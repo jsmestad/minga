@@ -63,6 +63,29 @@ defmodule Minga.Buffer.UndoPatchTest do
              "#{binary} reductions for the image against #{ascii} for ASCII"
     end
 
+    # Removing 10,000 lines, or replacing them with one marker line, is far over the word cap. The cap is found by
+    # reading words up to it, so the work is a few reductions per byte (about 4 measured). Splitting the whole text
+    # into grapheme clusters to count its words took more than 40 per byte, a second for this text in a buffer call.
+    test "a removal or replacement far over the word cap reads words only up to the cap" do
+      block =
+        Enum.map_join(1..10_000, fn n ->
+          "  result_#{n} = compute(alpha, beta_#{n}) # note #{n}\n"
+        end)
+
+      for {replacement, words?} <- [{"", false}, {"", true}, {"[10000 lines removed]\n", true}] do
+        {:reductions, before} = Process.info(self(), :reductions)
+        changes = UndoPatch.segment_changes(7, block, replacement, words?)
+        {:reductions, after_changes} = Process.info(self(), :reductions)
+        work = after_changes - before
+
+        assert rebuild(String.duplicate("-", 7) <> block, changes) ==
+                 String.duplicate("-", 7) <> replacement
+
+        assert work < 10 * byte_size(block),
+               "#{work} reductions for #{byte_size(block)} bytes replaced with #{inspect(replacement)}"
+      end
+    end
+
     # Round 3's boundary cases around the 512-word cap: under it each changed word is its own change, past it the
     # trimmed span is one change; either way the changes rebuild the new text.
     test "changed words at both ends of a line are separate changes up to the word cap" do

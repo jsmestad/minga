@@ -430,7 +430,7 @@ defmodule Minga.Buffer.UndoPatch do
   defp unpaired_changes(at, old, new, {old_lines, new_lines}, words?) do
     anchors =
       if match?([_, _ | _], old_lines ++ new_lines) and String.valid?(old) and String.valid?(new) and
-           not within_word_budget?(words(old), words(new)),
+           words_within_budget(old, new) == :over_budget,
          do: unique_anchors(old_lines, new_lines),
          else: []
 
@@ -514,49 +514,76 @@ defmodule Minga.Buffer.UndoPatch do
         ]
   defp word_changes(at, old, new) do
     if String.valid?(old) and String.valid?(new),
-      do: diff_words(at, old, new, words(old), words(new)),
+      do: diff_words(at, old, new),
       else: [{at, old, new}]
   end
 
-  @spec diff_words(non_neg_integer(), String.t(), String.t(), [String.t()], [String.t()]) :: [
+  @spec diff_words(non_neg_integer(), String.t(), String.t()) :: [
           {non_neg_integer(), byte_fragment(), byte_fragment()}
         ]
-  defp diff_words(at, old, new, old_words, new_words) do
-    if within_word_budget?(old_words, new_words) do
-      old_words
-      |> List.myers_difference(new_words)
-      |> script_changes(at)
-      |> Enum.flat_map(fn {change_at, removed, inserted} ->
-        trimmed_change(change_at, removed, inserted)
-      end)
-    else
-      [{at, old, new}]
+  defp diff_words(at, old, new) do
+    case words_within_budget(old, new) do
+      {:ok, old_words, new_words} ->
+        old_words
+        |> List.myers_difference(new_words)
+        |> script_changes(at)
+        |> Enum.flat_map(fn {change_at, removed, inserted} ->
+          trimmed_change(change_at, removed, inserted)
+        end)
+
+      :over_budget ->
+        [{at, old, new}]
+    end
+  end
+
+  # Both sides as words when they hold at most `@max_words` in all. Reading stops at the first word past the budget,
+  # so a text far over it costs about what the budget's worth of words costs, not a pass over the whole text.
+  @spec words_within_budget(String.t(), String.t()) ::
+          {:ok, [String.t()], [String.t()]} | :over_budget
+  defp words_within_budget(old, new) do
+    with {:ok, old_words} <- words(old, @max_words),
+         {:ok, new_words} <- words(new, @max_words - length(old_words)) do
+      {:ok, old_words, new_words}
     end
   end
 
   # Words, runs of white space within a line, line breaks, and single other grapheme clusters, so a token never ends
-  # inside a cluster: a combining mark stays with its letter, and a flag or a ZWJ sequence is one token.
-  @spec words(String.t()) :: [String.t()]
-  defp words(text) do
-    text
-    |> String.graphemes()
-    |> Enum.chunk_while(
-      nil,
-      fn cluster, acc ->
-        kind = cluster_kind(cluster)
+  # inside a cluster: a combining mark stays with its letter, and a flag or a ZWJ sequence is one token. Gives up as
+  # soon as the text holds more than `limit` of them.
+  @spec words(String.t(), non_neg_integer()) :: {:ok, [String.t()]} | :over_budget
+  defp words(text, limit), do: scan_words(String.next_grapheme(text), nil, [], limit)
 
-        case acc do
-          {^kind, pieces} when kind != :other -> {:cont, {kind, [cluster | pieces]}}
-          nil -> {:cont, {kind, [cluster]}}
-          {_kind, pieces} -> {:cont, join_reversed(pieces), {kind, [cluster]}}
-        end
-      end,
-      fn
-        nil -> {:cont, nil}
-        {_kind, pieces} -> {:cont, join_reversed(pieces), nil}
-      end
-    )
+  @typep word_run :: {:word | :space | :other, [String.t()]} | nil
+
+  @spec scan_words({String.t(), String.t()} | nil, word_run(), [String.t()], non_neg_integer()) ::
+          {:ok, [String.t()]} | :over_budget
+  defp scan_words(nil, run, words, left) do
+    case close_word(run, words, left) do
+      {words, _left} -> {:ok, Enum.reverse(words)}
+      :over_budget -> :over_budget
+    end
   end
+
+  defp scan_words({cluster, rest}, run, words, left) do
+    kind = cluster_kind(cluster)
+
+    case run do
+      {^kind, pieces} when kind != :other ->
+        scan_words(String.next_grapheme(rest), {kind, [cluster | pieces]}, words, left)
+
+      _closed ->
+        case close_word(run, words, left) do
+          {words, left} -> scan_words(String.next_grapheme(rest), {kind, [cluster]}, words, left)
+          :over_budget -> :over_budget
+        end
+    end
+  end
+
+  @spec close_word(word_run(), [String.t()], non_neg_integer()) ::
+          {[String.t()], non_neg_integer()} | :over_budget
+  defp close_word(nil, words, left), do: {words, left}
+  defp close_word(_run, _words, 0), do: :over_budget
+  defp close_word({_kind, pieces}, words, left), do: {[join_reversed(pieces) | words], left - 1}
 
   @spec join_reversed([String.t()]) :: String.t()
   defp join_reversed(pieces), do: pieces |> Enum.reverse() |> Enum.join()
@@ -582,10 +609,6 @@ defmodule Minga.Buffer.UndoPatch do
       true -> :other
     end
   end
-
-  @spec within_word_budget?([String.t()], [String.t()]) :: boolean()
-  defp within_word_budget?(old_words, new_words),
-    do: length(old_words) + length(new_words) <= @max_words
 
   # Turns an edit script over words into changes located in the old text, in document order.
   @spec script_changes([{:eq | :del | :ins, [String.t()]}], non_neg_integer()) :: [

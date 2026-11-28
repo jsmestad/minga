@@ -680,6 +680,29 @@ defmodule Minga.Buffer.UndoHistoryTest do
       end
     end
 
+    # You delete 10,000 lines and the copy of a line that follows them, right after a copy of that line Minga wrote.
+    # The deletion reads the same one line earlier, where it covers Minga's copy, so it takes that place and the line
+    # left behind is yours. Deciding it needs the cluster boundaries around the two ends of the deletion only: a few
+    # reductions per byte removed (about 5 measured), where segmenting everything between the ends took more than 60.
+    test "a deletion of 10000 lines slides over Minga's copy of a line without segmenting what it removes" do
+      block =
+        Enum.map_join(1..10_000, fn n ->
+          "  result_#{n} = compute(alpha, beta_#{n}) # note #{n}\n"
+        end)
+
+      world =
+        world(block <> "done\n", shadow: false)
+        |> edit(@step_one, 0, 0, "done\n")
+
+      assert author_at(world, 0) == {:minga, "task-1"}
+
+      {work, world} = work(fn -> edit(world, :user, 5, byte_size(block) + 5, "") end)
+
+      assert text(world) == "done\n"
+      assert author_at(world, 0) == :unattributed
+      assert work < 12 * byte_size(block), "#{work} reductions for #{byte_size(block)} bytes"
+    end
+
     # Work, not time: the reductions this process spends recording 8000 steps against 800 of them, in the same run.
     # Linear work is ten times as much, measured about 16 with the tree's log factor; the bound of 30 catches anything
     # quadratic (a hundred times).

@@ -2929,6 +2929,8 @@ defmodule Minga.Buffer.UndoHistory do
       end
     end
 
+    slice = &text_slice({start, old, context}, &1, &2)
+
     {low, high} = if context, do: {0, Document.content_byte_size(context)}, else: {start, old_end}
     # Where the text ends, when the whole document is known.
     text_end = if context, do: high
@@ -2947,7 +2949,7 @@ defmodule Minga.Buffer.UndoHistory do
           change,
           {at, byte_size(removed)},
           {lower, upper},
-          {byte, text_end},
+          {byte, slice, text_end},
           {provenance, writer}
         )
 
@@ -2969,14 +2971,14 @@ defmodule Minga.Buffer.UndoHistory do
           change(),
           {non_neg_integer(), pos_integer()},
           {integer(), integer()},
-          {(non_neg_integer() -> byte()), non_neg_integer() | nil},
+          text(),
           {Provenance.t(), Provenance.author()}
         ) :: change()
   defp slide_deletion(
          change,
          {at, length},
          {lower, upper},
-         {byte, text_end},
+         {byte, slice, _text_end} = text,
          {provenance, writer}
        ) do
     lowest = slide_on(at, length, -1, &(&1 > lower and byte.(&1 - 1) == byte.(&1 + length - 1)))
@@ -2989,7 +2991,7 @@ defmodule Minga.Buffer.UndoHistory do
       spans = Provenance.spans(provenance, lowest, highest + length)
       covered = &foreign_bytes(spans, &1, length, foreign?)
       # A deletion moves only to a place where both its ends are grapheme cluster boundaries.
-      cuts = cluster_boundaries({byte, text_end}, lowest, highest + length)
+      cuts = deletion_cuts(text, lowest, highest, length)
 
       candidates =
         for place <- lowest..highest,
@@ -2998,7 +3000,7 @@ defmodule Minga.Buffer.UndoHistory do
 
       best = Enum.max_by([at | candidates], covered)
 
-      if covered.(best) > covered.(at), do: {best, bytes_at(byte, best, length), ""}, else: change
+      if covered.(best) > covered.(at), do: {best, slice.(best, length), ""}, else: change
     end
   end
 
@@ -3006,32 +3008,114 @@ defmodule Minga.Buffer.UndoHistory do
   # the text between two of them segments the same as the whole document.
   @cluster_window 1_024
 
-  # The grapheme cluster boundaries (UAX #29, as `String.graphemes/1` finds them) from `from` to `to`, read in a window
-  # that starts after a line break (or at the start of the text) and ends at a line break (or the end of the text).
-  # Without such bounds within `@cluster_window` bytes, or on text that is not valid UTF-8, there are none, so the
-  # deletion stays where the patch put it. The cost is the window's length.
-  @spec cluster_boundaries(
-          {(non_neg_integer() -> byte() | nil), non_neg_integer() | nil},
-          non_neg_integer(),
-          non_neg_integer()
-        ) :: %{non_neg_integer() => true}
-  defp cluster_boundaries({byte, text_end}, from, to) do
-    with {:ok, first} <- window_start(byte, from, from),
-         {:ok, last} <- window_end({byte, text_end}, to, to),
-         window = for(offset <- first..(last - 1)//1, into: <<>>, do: <<byte.(offset)>>),
-         :ok <- valid_text(window) do
-      window
-      |> String.graphemes()
-      |> Enum.scan(first, &(byte_size(&1) + &2))
-      |> Map.new(&{&1, true})
-      |> Map.put(first, true)
+  # How a slide reads the text: one byte, a run of bytes, and where the text ends when the whole document is known.
+  @typep text ::
+           {(non_neg_integer() -> byte() | nil),
+            (non_neg_integer(), non_neg_integer() -> binary()), non_neg_integer() | nil}
+
+  # The grapheme cluster boundaries (UAX #29, as `String.graphemes/1` finds them) that a deletion of `length` bytes can
+  # end on at the places `lowest..highest`, read in a window that starts after a line break (or at the start of the
+  # text) and ends at a line break (or the end of the text). Without such bounds within `@cluster_window` bytes, or on
+  # text that is not valid UTF-8, there are none, so the deletion stays where the patch put it.
+  #
+  # A deletion starts in `lowest..highest` and ends `length` bytes later, so only those two stretches need their
+  # boundaries. When a line break separates them, each is segmented on its own and the text between them is only
+  # checked for validity; the cost is then the slide's distance, not the deletion's length.
+  @spec deletion_cuts(text(), non_neg_integer(), non_neg_integer(), pos_integer()) ::
+          %{non_neg_integer() => true}
+  defp deletion_cuts({byte, slice, text_end}, lowest, highest, length) do
+    ends_from = lowest + length
+    ends_to = highest + length
+
+    with {:ok, first} <- window_start(byte, lowest, lowest),
+         {:ok, last} <- window_end({byte, text_end}, ends_to, ends_to) do
+      case separate_windows({byte, text_end}, highest, ends_from) do
+        {:ok, starts_end, ends_start} ->
+          with {:ok, starts} <- window_boundaries(slice, first, starts_end),
+               :ok <- valid_text(slice.(starts_end, ends_start - starts_end)),
+               {:ok, ends} <- window_boundaries(slice, ends_start, last) do
+            Map.merge(starts, ends)
+          else
+            :none -> %{}
+          end
+
+        :none ->
+          case window_boundaries(slice, first, last) do
+            {:ok, cuts} -> cuts
+            :none -> %{}
+          end
+      end
     else
       :none -> %{}
     end
   end
 
+  # Where the window around the deletion's starts ends and the window around its ends starts, when a line break lies
+  # between them.
+  @spec separate_windows(
+          {(non_neg_integer() -> byte() | nil), non_neg_integer() | nil},
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: {:ok, non_neg_integer(), non_neg_integer()} | :none
+  defp separate_windows({byte, _text_end} = text, highest, ends_from) do
+    with {:ok, starts_end} <- window_end(text, highest, highest),
+         {:ok, ends_start} <- window_start(byte, ends_from, ends_from) do
+      if starts_end <= ends_start, do: {:ok, starts_end, ends_start}, else: :none
+    end
+  end
+
+  # The cluster boundaries of the window `first..last`, both of which are boundaries.
+  @spec window_boundaries(
+          (non_neg_integer(), non_neg_integer() -> binary()),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: {:ok, %{non_neg_integer() => true}} | :none
+  defp window_boundaries(slice, first, last) do
+    window = slice.(first, last - first)
+
+    with :ok <- valid_text(window) do
+      {:ok,
+       window
+       |> String.graphemes()
+       |> Enum.scan(first, &(byte_size(&1) + &2))
+       |> Map.new(&{&1, true})
+       |> Map.put(first, true)}
+    end
+  end
+
   @spec valid_text(binary()) :: :ok | :none
   defp valid_text(text), do: if(String.valid?(text), do: :ok, else: :none)
+
+  # `count` bytes of the text from `from`: the patch's old text inside the patch, the document around it elsewhere.
+  @spec text_slice(
+          {non_neg_integer(), binary(), Document.t() | nil},
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: binary()
+  defp text_slice(_text, _from, 0), do: ""
+
+  defp text_slice({start, old, context} = text, from, count) do
+    old_end = start + byte_size(old)
+    to = from + count
+
+    cond do
+      from >= start and to <= old_end ->
+        binary_part(old, from - start, count)
+
+      to <= start or from >= old_end ->
+        Document.slice_byte_range(context, from, count)
+
+      true ->
+        inside_from = max(from, start)
+        inside_to = min(to, old_end)
+
+        IO.iodata_to_binary([
+          text_slice(text, from, inside_from - from),
+          binary_part(old, inside_from - start, inside_to - inside_from),
+          text_slice(text, inside_to, to - inside_to)
+        ])
+    end
+  end
 
   # The offset just after the nearest line break at or before `offset`, or 0.
   @spec window_start((non_neg_integer() -> byte() | nil), non_neg_integer(), non_neg_integer()) ::
@@ -3070,10 +3154,6 @@ defmodule Minga.Buffer.UndoHistory do
   rescue
     _out_of_range -> nil
   end
-
-  @spec bytes_at((non_neg_integer() -> byte()), non_neg_integer(), pos_integer()) :: binary()
-  defp bytes_at(byte, from, length),
-    do: for(offset <- from..(from + length - 1), into: <<>>, do: <<byte.(offset)>>)
 
   @spec slide_on(non_neg_integer(), pos_integer(), -1 | 1, (non_neg_integer() -> boolean())) ::
           non_neg_integer()
