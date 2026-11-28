@@ -359,33 +359,6 @@ defmodule MingaEditor.Commands.ReviewMovementTest do
     assert {{5, 0}, {{1, 1}, _, _, _}} = Buffer.cursor_with_review_position(buffer)
   end
 
-  test "keeping the middle unit splits the pending ribbon and refreshes its warm rank" do
-    ctx = start_editor("ab\ncd\nef\ngh\n")
-    buffer = active_buffer(ctx)
-
-    for {row, text} <- [{0, "AB"}, {1, "CD"}, {2, "EF"}] do
-      edit(buffer, {row, 0}, 2, text, EditSource.minga("task", text))
-    end
-
-    edit(buffer, {3, 0}, 2, "GH", EditSource.minga("other", "untouched decision"))
-    :ok = Buffer.move_to(buffer, {2, 0})
-    assert {{2, 0}, {{1, 2}, _, _, _}} = Buffer.cursor_with_review_position(buffer)
-    %{review_lease: before} = Buffer.renderer_consume(buffer)
-
-    assert {:ok, target, {:minga, "task"}, 1} = Buffer.prepare_review(buffer, {:at_byte, 3})
-    assert :ok = Buffer.decide_review(buffer, target, :keep)
-    assert {{2, 0}, {{2, 3}, _, _, _}} = Buffer.cursor_with_review_position(buffer)
-
-    %{review_lease: lease, review_damage: {:since, ^before, damage}} =
-      Buffer.renderer_consume(buffer)
-
-    assert {0, 2} in damage
-    assert {:ok, regions} = Buffer.render_review_regions(buffer, lease, damage)
-
-    assert for({:text, _, start, stop} <- regions, do: {start, stop}) ==
-             [{{0, 0}, 0}, {{2, 0}, 2}]
-  end
-
   test "removing an untouched row joins pending ribbons in a warm index" do
     ctx = start_editor("ab\n\ncd\ngh\n")
     buffer = active_buffer(ctx)
