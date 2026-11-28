@@ -197,6 +197,7 @@ type WindowRowSplice struct {
 
 const (
 	WindowRowNormal           byte = 0
+	WindowRowFoldStart        byte = 1
 	WindowRowWrapContinuation byte = 4
 )
 

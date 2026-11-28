@@ -478,7 +478,6 @@ struct GUIStatusBarDecoderTests {
         appendU16(&diagnostics, 7) // warningCount
         appendU16(&diagnostics, 1) // infoCount
         appendU16(&diagnostics, 2) // hintCount
-        appendString16(&diagnostics, "") // diagnosticHint
 
         var language = Data()
         language.append(1) // lspStatus = ready
@@ -706,7 +705,6 @@ struct GUIStatusBarDecoderTests {
         appendU16(&diagnostics, 2) // warningCount
         appendU16(&diagnostics, 0) // infoCount
         appendU16(&diagnostics, 1) // hintCount
-        appendString16(&diagnostics, "")
 
         var language = Data()
         language.append(1) // lspStatus
@@ -1867,6 +1865,32 @@ struct GUIGutterDecoderTests {
         #expect(identity == Wire.ResidentGutterIdentity(contentEpoch: 7, lineCount: 100))
     }
 
+    @Test("A cursor diagnostic belongs to an active gutter and a valid source line")
+    func cursorDiagnosticOwnership() throws {
+        let cases: [(active: Bool, lineCount: UInt32, valid: Bool)] = [
+            (true, 11, true), (false, 11, false), (true, 10, false),
+        ]
+        for (active, lineCount, valid) in cases {
+            var data = residentGutterData(epoch: 7, lineCount: lineCount, retain: true, active: active)
+            var message = Data()
+            appendString16(&message, "Probe: unused")
+            data[1] += 1
+            data.append(contentsOf: buildSectionData(0x09, message))
+
+            if valid {
+                guard case .guiGutter(let update) = try decodeCommand(data: data, offset: 0).0 else {
+                    Issue.record("Expected cursor diagnostic gutter")
+                    return
+                }
+                #expect(update.cursorDiagnostic == "Probe: unused")
+            } else {
+                #expect(throws: ProtocolDecodeError.self) {
+                    _ = try decodeCommand(data: data, offset: 0)
+                }
+            }
+        }
+    }
+
     @Test("Authorship patch keeps the exact selected region against the committed base")
     func decodeResidentGutterAuthorshipPatch() throws {
         let snapshot = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5])
@@ -1961,14 +1985,15 @@ struct GUIGutterDecoderTests {
         epoch: UInt32,
         lineCount: UInt32,
         retain: Bool,
-        overrides: [Wire.GutterEntry]? = nil
+        overrides: [Wire.GutterEntry]? = nil,
+        active: Bool = true
     ) -> Data {
         var window = Data()
         appendU16(&window, 1)
         appendU16(&window, 0)
         appendU16(&window, 0)
         appendU16(&window, 24)
-        window.append(1)
+        window.append(active ? 1 : 0)
         appendU16(&window, 80)
 
         var config = Data()

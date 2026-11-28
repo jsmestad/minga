@@ -130,6 +130,12 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   end
 
   @spec plain?(Model.t()) :: boolean()
+  defp plain?(%Model{
+         ui: %{status_bar: %{data: %{diagnostics: %{counts: {errors, warnings, _, _}}}}}
+       })
+       when errors > 0 or warnings > 0,
+       do: false
+
   defp plain?(%Model{} = model) do
     home?(model) and
       not Enum.any?(Model.modeline_segments(model), fn

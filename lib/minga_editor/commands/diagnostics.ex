@@ -61,7 +61,7 @@ defmodule MingaEditor.Commands.Diagnostics do
 
           diag ->
             Buffer.move_to(buf, start_position(diag, buf))
-            NoticeWorkflow.publish(state, diag.message)
+            state
         end
     end
   end

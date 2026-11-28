@@ -871,9 +871,9 @@ struct PreparedFrameTransactionBuilder {
                     actual: identity.contentEpoch
                 )
             }
-            let store = content.rowStore
-            let sourceLineCount = store.mode == .sequentialWrapped ? store.normalStartCount : store.count
-            guard store.mode.isResident, sourceLineCount == Int(identity.lineCount) else {
+            // Resident geometry was validated before checking its gutter.
+            guard content.rowStore.mode.isResident,
+                  content.paneGeometry?.viewport.totalLines == identity.lineCount else {
                 return .invalidResidentGutter(
                     windowId: gutter.windowId,
                     contentEpoch: identity.contentEpoch

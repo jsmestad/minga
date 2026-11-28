@@ -268,7 +268,7 @@ public enum PreviewFixtures {
             infoCount: 0, hintCount: 0, macroRecording: 0, parserStatus: 1, agentStatus: working ? 2 : 0,
             activeToolName: working ? "read" : "",
             gitAdded: 0, gitModified: 0, gitDeleted: 0,
-            icon: "", iconColorR: 0x88, iconColorG: 0x57, iconColorB: 0xA6, filename: "editor.ex", diagnosticHint: "",
+            icon: "", iconColorR: 0x88, iconColorG: 0x57, iconColorB: 0xA6, filename: "editor.ex",
             backgroundSubagentCount: 0, backgroundSubagentLabel: "",
             modelineLeftSegments: statusLeftSegments(mode: mode),
             modelineRightSegments: statusRightSegments()

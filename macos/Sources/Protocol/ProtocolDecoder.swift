@@ -1251,7 +1251,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var warningCount: UInt16 = 0
         var infoCount: UInt16 = 0
         var hintCount: UInt16 = 0
-        var diagnosticHint = ""
         var backgroundSubagentCount: UInt16 = 0
         var backgroundSubagentLabel = ""
         var lspStatus: UInt8 = 0
@@ -1306,19 +1305,12 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 cursorCol = try readU32(data, sStart + 4)
                 lineCount = try readU32(data, sStart + 8)
 
-            case 0x03: // Diagnostics: error(2) + warning(2) + info(2) + hint(2) + diag_hint_len(2) + diag_hint
-                guard sectionLen >= 8 else { break }
+            case 0x03: // Diagnostic counts: error(2) + warning(2) + info(2) + hint(2)
+                guard sectionLen == 8 else { throw ProtocolDecodeError.malformed }
                 errorCount = try readU16(data, sStart)
                 warningCount = try readU16(data, sStart + 2)
                 infoCount = try readU16(data, sStart + 4)
                 hintCount = try readU16(data, sStart + 6)
-                if sectionLen >= 10 {
-                    let dhLen = Int(try readU16(data, sStart + 8))
-                    guard sectionLen >= 10 + dhLen else { throw ProtocolDecodeError.malformed }
-                    if dhLen > 0 {
-                        diagnosticHint = try decodeUTF8(data[(sStart + 10)..<(sStart + 10 + dhLen)]) ?? ""
-                    }
-                }
 
             case 0x04: // Language: lsp_status(1) + parser_status(1)
                 guard sectionLen >= 2 else { break }
@@ -1535,7 +1527,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             activeToolName: activeToolName,
             gitAdded: gitAdded, gitModified: gitModified, gitDeleted: gitDeleted,
             icon: icon, iconColorR: iconColorR, iconColorG: iconColorG, iconColorB: iconColorB,
-            filename: filename, diagnosticHint: diagnosticHint,
+            filename: filename,
             backgroundSubagentCount: backgroundSubagentCount,
             backgroundSubagentLabel: backgroundSubagentLabel,
             indent: indent,
@@ -2104,6 +2096,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var contentWidth: UInt16 = 0
         var isActive = false
         var cursorLine: UInt32 = 0
+        var cursorDiagnostic: String?
         var style: Wire.LineNumberStyle = .hybrid
         var lnWidth: UInt8 = 0
         var signWidth: UInt8 = 0
@@ -2193,6 +2186,14 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                 guard authorshipHeader?.kind == 2 else { throw ProtocolDecodeError.malformed }
                 try decodeAuthoredGutterRegions(data: data, start: gsStart, end: gsEnd, into: &removedRegions)
 
+            case 0x09:
+                guard cursorDiagnostic == nil, (3...4098).contains(gsLen),
+                      Int(try readU16(data, gsStart)) == gsLen - 2,
+                      let message = try decodeUTF8(data[(gsStart + 2)..<gsEnd]),
+                      !message.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+                else { throw ProtocolDecodeError.malformed }
+                cursorDiagnostic = message
+
             default: break
             }
 
@@ -2234,11 +2235,19 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             }
         }
 
+        if cursorDiagnostic != nil {
+            guard sawWindow, sawConfig, isActive else { throw ProtocolDecodeError.malformed }
+            if let residentIdentity, cursorLine >= residentIdentity.lineCount {
+                throw ProtocolDecodeError.malformed
+            }
+        }
+
         let windowGutter = Wire.WindowGutterUpdate(
             windowId: windowId, contentRow: contentRow, contentCol: contentCol,
             contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
             cursorLine: cursorLine, lineNumberStyle: style, lineNumberWidth: lnWidth,
-            signColWidth: signWidth, entryUpdate: entryUpdate, authorshipUpdate: authorship
+            signColWidth: signWidth, entryUpdate: entryUpdate, authorshipUpdate: authorship,
+            cursorDiagnostic: cursorDiagnostic
         )
         return (.guiGutter(data: windowGutter), gutterPos - offset)
 

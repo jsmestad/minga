@@ -51,7 +51,9 @@ defmodule MingaEditor.Mouse.HitTest do
          top = scroll_top(window, content_height, content_width, cursor_line, buffer),
          local_row = row - content_row,
          local_col = max(col - content_col - gutter_width, 0),
-         fold_gutter? = mode == :click and col == content_col + Gutter.fold_column_offset(),
+         fold_gutter? =
+           mode == :click and not Capabilities.semantic_ui?(state.frontend.capabilities) and
+             col == content_col + Gutter.fold_column_offset(gutter_width),
          position_result <-
            position_for_target(
              state,

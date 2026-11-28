@@ -135,8 +135,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilder do
   defp projected_message(%EditorStatusCommon{notice: message}) when is_binary(message),
     do: message
 
-  defp projected_message(%EditorStatusCommon{status: %SemanticStatusData{} = status}),
-    do: status.diagnostics.hint
+  defp projected_message(%EditorStatusCommon{}), do: nil
 
   @spec operation_model(EditorOperation.t() | nil) :: StatusOperation.t() | nil
   defp operation_model(nil), do: nil

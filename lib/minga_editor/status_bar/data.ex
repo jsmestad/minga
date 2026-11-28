@@ -129,7 +129,6 @@ defmodule MingaEditor.StatusBar.Data do
     {git_branch, git_diff_summary} = git_modeline_data(buf)
     git_degraded? = git_degraded?(file_path)
     diagnostic_counts = diagnostic_modeline_data_from_path(file_path)
-    diagnostic_hint = cursor_line_diagnostic_hint_from_path(file_path, line)
     {minga_path, minga_here?} = minga_file(state, buf)
 
     mode = Minga.Editing.mode(state)
@@ -150,8 +149,7 @@ defmodule MingaEditor.StatusBar.Data do
         dirty?: dirty?,
         cursor: %StatusCursor{line: line, col: col, line_count: line_count},
         diagnostics: %StatusDiagnostics{
-          counts: diagnostic_counts || {0, 0, 0, 0},
-          hint: diagnostic_hint
+          counts: diagnostic_counts || {0, 0, 0, 0}
         },
         language: %StatusLanguage{
           lsp_status: state.lsp.status,
@@ -597,57 +595,6 @@ defmodule MingaEditor.StatusBar.Data do
   defp diagnostic_modeline_data_from_path(path) do
     Diagnostics.count_tuple(SyncServer.path_to_uri(path))
   end
-
-  # ── Diagnostic hint for status bar ──────────────────────────────────────────
-
-  @doc """
-  Returns the first diagnostic message on the given cursor line, formatted
-  as a human-readable hint string (icon + message + source). Returns nil
-  if no diagnostics exist on that line.
-
-  Used by the GUI status bar center segment to show diagnostic context
-  when idle (no status message, no active minibuffer).
-  """
-  @spec cursor_line_diagnostic_hint(pid() | nil, non_neg_integer()) :: String.t() | nil
-  def cursor_line_diagnostic_hint(nil, _line), do: nil
-
-  def cursor_line_diagnostic_hint(buf, line) when is_pid(buf) do
-    file_path =
-      try do
-        BufferAPI.file_path(buf)
-      catch
-        :exit, _ -> nil
-      end
-
-    cursor_line_diagnostic_hint_from_path(file_path, line)
-  end
-
-  @spec cursor_line_diagnostic_hint_from_path(String.t() | nil, non_neg_integer()) ::
-          String.t() | nil
-  defp cursor_line_diagnostic_hint_from_path(nil, _line), do: nil
-
-  defp cursor_line_diagnostic_hint_from_path(path, line) do
-    path
-    |> SyncServer.path_to_uri()
-    |> Diagnostics.on_line(line)
-    |> List.first()
-    |> format_diagnostic_hint()
-  end
-
-  @spec format_diagnostic_hint(Diagnostics.Diagnostic.t() | nil) :: String.t() | nil
-  defp format_diagnostic_hint(nil), do: nil
-
-  defp format_diagnostic_hint(diag) do
-    icon = diagnostic_severity_icon(diag.severity)
-    source = if diag.source, do: " [#{diag.source}]", else: ""
-    "#{icon} #{diag.message}#{source}"
-  end
-
-  @spec diagnostic_severity_icon(Diagnostics.Diagnostic.severity()) :: String.t()
-  defp diagnostic_severity_icon(:error), do: "✖"
-  defp diagnostic_severity_icon(:warning), do: "⚠"
-  defp diagnostic_severity_icon(:info), do: "ℹ"
-  defp diagnostic_severity_icon(:hint), do: "💡"
 
   # ── Adapters for Modeline.render/5 ────────────────────────────────────────
 

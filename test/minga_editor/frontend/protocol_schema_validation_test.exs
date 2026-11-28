@@ -417,6 +417,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       is_active: true,
       content_width: 4,
       cursor_line: 1,
+      cursor_diagnostic: "Expert: undefined",
       line_number_style: :hybrid,
       line_number_width: 4,
       sign_col_width: 2,
@@ -828,7 +829,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
     data = %Data{
       mode: :normal,
       cursor: %Cursor{line: 10, col: 5, line_count: 100},
-      diagnostics: %Diagnostics{counts: {1, 2, 0, 0}, hint: "test hint"},
+      diagnostics: %Diagnostics{counts: {1, 2, 0, 0}},
       language: %Language{lsp_status: :ready, parser_status: :available},
       git: %Git{branch: "main", diff_summary: {1, 2, 0}},
       file: %StatusFile{name: "test.ex", filetype: :elixir, icon: "", icon_color: 0xAA00FF},

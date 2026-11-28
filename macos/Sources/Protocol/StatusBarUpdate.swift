@@ -110,7 +110,6 @@ public struct StatusBarUpdate: Sendable {
     public let iconColorG: UInt8
     public let iconColorB: UInt8
     public let filename: String
-    public let diagnosticHint: String
     public let backgroundSubagentCount: UInt16
     public let backgroundSubagentLabel: String
     public let indent: IndentInfo
@@ -157,7 +156,6 @@ public struct StatusBarUpdate: Sendable {
         iconColorG: UInt8,
         iconColorB: UInt8,
         filename: String,
-        diagnosticHint: String,
         backgroundSubagentCount: UInt16,
         backgroundSubagentLabel: String,
         indent: IndentInfo = .init(kind: 0, size: 2),
@@ -202,7 +200,6 @@ public struct StatusBarUpdate: Sendable {
         self.iconColorG = iconColorG
         self.iconColorB = iconColorB
         self.filename = filename
-        self.diagnosticHint = diagnosticHint
         self.backgroundSubagentCount = backgroundSubagentCount
         self.backgroundSubagentLabel = backgroundSubagentLabel
         self.indent = indent

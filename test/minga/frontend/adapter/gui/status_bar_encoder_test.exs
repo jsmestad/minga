@@ -31,7 +31,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
 
       assert <<0::8, 0::8, 0x07::8>> = sections[0x01]
       assert <<1::32, 2::32, 10::32>> = sections[0x02]
-      assert <<1::16, 0::16, 0::16, 0::16, 7::16, "warning">> = sections[0x03]
+      assert <<1::16, 0::16, 0::16, 0::16>> = sections[0x03]
       assert <<1::8, 0::8>> = sections[0x04]
       assert <<4::8, "main", 1::16, 2::16, 3::16>> = sections[0x05]
 
@@ -539,7 +539,7 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoderTest do
       mode: :normal,
       dirty?: true,
       cursor: %Cursor{line: 0, col: 1, line_count: 10},
-      diagnostics: %Diagnostics{counts: {1, 0, 0, 0}, hint: "warning"},
+      diagnostics: %Diagnostics{counts: {1, 0, 0, 0}},
       language: %Language{lsp_status: :ready, parser_status: :available},
       git: %Git{branch: "main", diff_summary: {1, 2, 3}},
       file: %File{name: "README.md", filetype: :markdown, icon: "󰍔", icon_color: 0xFFFFFF},

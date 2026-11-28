@@ -4,6 +4,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
   import ExUnit.Assertions
   import Minga.Test.Storyboard.Assertions
 
+  alias Minga.Diagnostics.Diagnostic
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
   alias Minga.Test.Storyboard.Model
@@ -30,15 +31,38 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
   """
 
   @diagnostic "Unused argument name"
+  @diagnostic_error "Undefined function fetch/1"
+  @diagnostic_content """
+  defmodule Example do
+    def load do
+      name = fetch(:missing)
+      size = 1
+      name
+    end
+  end
+  """
 
   @doc "Every `code` entry."
   @spec entries() :: [Entry.t()]
   def entries do
     [
-      Entry.pending(
-        "code.diagnostics.in_file",
-        4059,
-        "diagnostics share one gutter and one grammar"
+      Entry.built("code.diagnostics.in_file",
+        start: [
+          content: @diagnostic_content,
+          diagnostics: [
+            diagnostic(:error, 2, {11, 16}, @diagnostic_error),
+            diagnostic(:warning, 3, {4, 8}, "Unused variable size")
+          ]
+        ],
+        reach: "] e",
+        recognize: &in_file_diagnostics?/1,
+        checks: [
+          Check.new("the diagnostic key lands on the error without a duplicate echo", fn model ->
+            assert in_file_diagnostics?(model)
+            refute (model.echo || "") =~ @diagnostic_error
+            model
+          end)
+        ]
       ),
       Entry.built("code.hover",
         start: [content: "greet(name)\n", hover_source: [markdown: @hover_doc]],
@@ -57,7 +81,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
       Entry.built("code.diagnostics.hover",
         start: [
           content: "greet(name)\n",
-          hover_source: [diagnostic: @diagnostic, markdown: @hover_doc]
+          diagnostics: [diagnostic(:warning, 0, {0, 5}, @diagnostic)],
+          hover_source: [markdown: @hover_doc]
         ],
         reach: "K",
         recognize: &diagnostic_hover?/1,
@@ -129,6 +154,33 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
       )
     ]
   end
+
+  @spec diagnostic(
+          Diagnostic.severity(),
+          non_neg_integer(),
+          {non_neg_integer(), non_neg_integer()},
+          String.t()
+        ) :: Diagnostic.t()
+  defp diagnostic(severity, line, {first, last}, message) do
+    %Diagnostic{
+      range: %{start_line: line, start_col: first, end_line: line, end_col: last},
+      severity: severity,
+      source: "Expert",
+      message: message
+    }
+  end
+
+  @spec in_file_diagnostics?(Model.t()) :: boolean()
+  defp in_file_diagnostics?(%Model{
+         ui: %{
+           status_bar: %{
+             data: %{cursor: %{line: 2, col: 11}, diagnostics: %{counts: {1, 1, 0, 0}}}
+           }
+         }
+       }),
+       do: true
+
+  defp in_file_diagnostics?(_model), do: false
 
   @spec compact_hover(Model.t()) :: Model.t()
   defp compact_hover(model) do

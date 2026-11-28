@@ -96,7 +96,6 @@ defmodule Minga.Frontend.Adapter.GUI.StatusBarEncoder do
         |> Writer.uint16(:diagnostic_warning_count, warning_count)
         |> Writer.uint16(:diagnostic_info_count, info_count)
         |> Writer.uint16(:diagnostic_hint_count, hint_count)
-        |> Writer.string16(:diagnostic_hint, data.diagnostics.hint || "")
         |> Writer.finish()
       ),
       section(

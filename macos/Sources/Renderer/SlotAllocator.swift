@@ -14,6 +14,7 @@ struct AtlasKey: Hashable, CustomStringConvertible {
         case gutterLineNumber
         case gutterTwist
         case diagnosticSign
+        case cursorDiagnostic
         case annotationIcon
         case lineAnnotation
         case splitLabel

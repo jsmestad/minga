@@ -11,6 +11,8 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
   alias Minga.Diagnostics
   alias Minga.Diagnostics.Diagnostic
 
+  @max_cursor_message_bytes 4096
+
   @enforce_keys [:revision, :diagnostics, :signs, :index]
   defstruct @enforce_keys
 
@@ -65,6 +67,46 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
     |> Enum.map(& &1.value)
     |> Enum.sort()
     |> Enum.map(fn {_position, diagnostic} -> diagnostic end)
+  end
+
+  @doc "Returns the most severe one-line diagnostic message for a source line."
+  @spec cursor_message(t(), non_neg_integer()) :: String.t() | nil
+  def cursor_message(%__MODULE__{} = diagnostics, line) do
+    diagnostics
+    |> visible(line, line)
+    |> Enum.reduce(nil, fn %Diagnostic{range: range} = candidate, best ->
+      touches_line? =
+        range.start_line <= line and
+          (line < range.end_line or
+             (line == range.end_line and (line == range.start_line or range.end_col > 0)))
+
+      if touches_line? and
+           (is_nil(best) or Diagnostic.compare_severity(candidate.severity, best.severity) == :lt),
+         do: candidate,
+         else: best
+    end)
+    |> format_cursor_message()
+  end
+
+  @spec format_cursor_message(Diagnostic.t() | nil) :: String.t() | nil
+  defp format_cursor_message(nil), do: nil
+
+  defp format_cursor_message(%Diagnostic{source: source, message: message}) do
+    [first | _] = String.split(message, ["\r", "\n"], parts: 2)
+    text = first |> String.replace(~r/\p{Cc}/u, " ") |> String.trim()
+
+    case {source, text} do
+      {_, ""} -> nil
+      {value, text} when value in [nil, ""] -> fit_cursor_message(text)
+      {value, text} -> fit_cursor_message(String.replace(value, ~r/\p{Cc}/u, " ") <> ": " <> text)
+    end
+  end
+
+  @spec fit_cursor_message(String.t()) :: String.t()
+  defp fit_cursor_message(text) when byte_size(text) <= @max_cursor_message_bytes, do: text
+
+  defp fit_cursor_message(text) do
+    String.byte_slice(text, 0, @max_cursor_message_bytes - byte_size("…")) <> "…"
   end
 
   @spec build_index([Diagnostic.t()]) :: IntervalTree.t()

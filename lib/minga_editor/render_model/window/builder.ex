@@ -2832,6 +2832,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       is_active: is_active,
       content_width: full_width,
       cursor_line: max(cursor_line, 0),
+      cursor_diagnostic:
+        if(is_active and content_kind == :buffer,
+          do: WindowDiagnostics.cursor_message(ctx.diagnostics, max(cursor_line, 0))
+        ),
       line_number_style: line_number_style,
       line_number_width: line_number_width,
       sign_col_width: sign_col_width,
@@ -3238,9 +3242,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           annotation.kind == :gutter_icon,
           do: annotation.line
 
+    diagnostic_lines =
+      for {line, sign} <- ctx.diagnostics.signs, sign not in [:info, :hint], do: line
+
     overrides =
       (Map.keys(ctx.git_signs) ++
-         Map.keys(ctx.diagnostics.signs) ++
+         diagnostic_lines ++
          MapSet.to_list(fold_start_lines) ++ annotation_lines)
       |> Enum.uniq()
       |> Enum.filter(&(&1 >= 0 and &1 < line_count))
@@ -3425,10 +3432,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     case Map.get(diag_signs, buf_line) do
       :error -> :diag_error
       :warning -> :diag_warning
-      :info -> :diag_info
-      :hint -> :diag_hint
       :diag_advisory -> :diag_advisory
-      nil -> resolve_git_sign(buf_line, git_signs)
+      severity when severity in [nil, :info, :hint] -> resolve_git_sign(buf_line, git_signs)
     end
   end
 

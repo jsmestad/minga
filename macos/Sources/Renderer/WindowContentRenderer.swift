@@ -242,11 +242,12 @@ final class WindowContentRenderer {
     ///   - text: The string to render.
     ///   - fg: Foreground color as 24-bit RGB.
     ///   - bold: Whether to use the bold font variant.
+    ///   - italic: Whether to use the italic font variant.
     ///   - key: Atlas cache key (must be unique within the atlas namespace).
     ///   - contentHash: Content hash for cache invalidation.
     ///   - atlas: The texture atlas to upload into.
     /// - Returns: An atlas entry, or nil if the text is empty.
-    func renderSimpleText(_ text: String, fg: UInt32, bold: Bool = false,
+    func renderSimpleText(_ text: String, fg: UInt32, bold: Bool = false, italic: Bool = false,
                           key: AtlasKey, contentHash: Int,
                           atlas: LineTextureAtlas, metrics: inout FrameMetrics) -> AtlasEntry? {
         guard !text.isEmpty else { return nil }
@@ -257,15 +258,16 @@ final class WindowContentRenderer {
             metrics.otherTexturesReused += 1
             return entry
         case .reserved(let reservation):
-            return rasterizeSimpleTextToAtlas(text, fg: fg, bold: bold, reservation: reservation, atlas: atlas, metrics: &metrics)
+            return rasterizeSimpleTextToAtlas(text, fg: fg, bold: bold, italic: italic, reservation: reservation, atlas: atlas, metrics: &metrics)
         }
     }
 
-    private func rasterizeSimpleTextToAtlas(_ text: String, fg: UInt32, bold: Bool,
+    private func rasterizeSimpleTextToAtlas(_ text: String, fg: UInt32, bold: Bool, italic: Bool,
                                             reservation: Reservation, atlas: LineTextureAtlas,
                                             metrics: inout FrameMetrics) -> AtlasEntry? {
         let fgColor = nsColor(from: fg)
-        let font = bold ? (fontManager.primary.ctFontBold ?? fontManager.primary.ctFont) : fontManager.primary.ctFont
+        let face = fontManager.primary
+        let font = (italic ? face.ctFontItalic : bold ? face.ctFontBold : nil) ?? face.ctFont
         let ligatures = fontManager.primary.ligaturesEnabled ? 2 : 0
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,

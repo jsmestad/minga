@@ -298,6 +298,49 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       end
     end
 
+    @tag :tmp_dir
+    test "resident gutters reserve diagnostic signs for errors and warnings", %{tmp_dir: tmp_dir} do
+      state = gui_state(rows: 12, content: Enum.map_join(1..120, "\n", &"line #{&1}"))
+      buffer = state.workspace.buffers.active
+      path = Path.join(tmp_dir, "severity.txt")
+      :ok = Buffer.save_as(buffer, path)
+      assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+      uri = SyncServer.path_to_uri(path)
+      severities = [:error, :warning, :info, :hint]
+
+      diagnostics =
+        for {severity, line} <- Enum.with_index(severities) do
+          %Diagnostic{
+            range: %{start_line: line, start_col: 0, end_line: line, end_col: 1},
+            severity: severity,
+            message: "#{severity}\ndetails",
+            source: "fixture"
+          }
+        end
+
+      Diagnostics.publish(:builder_test, uri, diagnostics)
+      on_exit(fn -> Diagnostics.clear(:builder_test, uri) end)
+
+      {[_arming], _, state} = build_content(state)
+      {[hydrated], _, state} = build_content(state)
+
+      assert %{overrides: overrides} = hydrated.window_model.gutter.entries
+
+      assert Enum.map(overrides, &{&1.buf_line, &1.sign_type}) ==
+               [{0, :diag_error}, {1, :diag_warning}]
+
+      assert {:replace, underlines} = hydrated.window_model.resident_semantics.diagnostics
+      assert Enum.map(underlines, & &1.start_row) == [0, 1, 2, 3]
+
+      assert hydrated.window_model.gutter.cursor_diagnostic == "fixture: error"
+      :ok = BufferProcess.move_to(buffer, {1, 0})
+      {[moved], _, state} = build_content(state)
+      assert moved.window_model.gutter.cursor_diagnostic == "fixture: warning"
+      :ok = BufferProcess.move_to(buffer, {4, 0})
+      {[clean], _, _state} = build_content(state)
+      assert clean.window_model.gutter.cursor_diagnostic == nil
+    end
+
     test "ordinary and virtual rows share one explicit font registry in encounter order" do
       state = gui_state(content: "hello")
       buffer = state.workspace.buffers.active

@@ -3,11 +3,7 @@ defmodule Minga.RenderModel.UI.StatusBar.Diagnostics do
 
   @type counts :: {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}
 
-  @type t :: %__MODULE__{
-          counts: counts(),
-          hint: String.t() | nil
-        }
+  @type t :: %__MODULE__{counts: counts()}
 
-  defstruct counts: {0, 0, 0, 0},
-            hint: nil
+  defstruct counts: {0, 0, 0, 0}
 end
