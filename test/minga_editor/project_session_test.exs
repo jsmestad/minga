@@ -9,6 +9,10 @@ defmodule MingaEditor.ProjectSessionTest do
   alias Minga.Session.BufferEntry
   alias Minga.Session.Pane
   alias Minga.Session.Snapshot
+  alias MingaEditor.Session.Capture
+  alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.State.Windows
+  alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
   @moduletag :tmp_dir
@@ -192,7 +196,7 @@ defmodule MingaEditor.ProjectSessionTest do
     editor = open_project(ctx)
     state = wait_until(editor, &match?([_, _], &1.workspace.buffers.list), max_attempts: 100)
 
-    captured = MingaEditor.Session.Capture.snapshot(state)
+    captured = Capture.snapshot(state)
 
     assert captured.project_root == ctx.root
 
@@ -206,6 +210,26 @@ defmodule MingaEditor.ProjectSessionTest do
              captured.layout
 
     assert {a, b} == {ctx.lib_a, ctx.lib_b}
+  end
+
+  test "capture focuses the second of two identical saved panes after omitting a non-file window",
+       %{lib_a: path} do
+    state = "file" |> start_editor(file_path: path, rendering: :disabled) |> editor_state()
+    buffer = state.workspace.buffers.active
+    tree = {:split, :horizontal, {:leaf, 1}, {:split, :vertical, {:leaf, 2}, {:leaf, 3}, 20}, 0}
+
+    windows =
+      Windows.new(tree, 3, 4, %{
+        1 => Window.new_agent_chat(1, 24, 40),
+        2 => Window.new(2, buffer, 24, 40),
+        3 => Window.new(3, buffer, 24, 40)
+      })
+
+    state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+    pane = {:pane, %Pane{file: path}}
+
+    assert %{layout: {:split, :vertical, ^pane, ^pane, 20}, active_pane: 1} =
+             Capture.snapshot(state)
   end
 
   test "a session saved from a conversation, with its workspaces on disk, brings its files back into view",

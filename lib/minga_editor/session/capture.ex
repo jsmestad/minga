@@ -79,23 +79,26 @@ defmodule MingaEditor.Session.Capture do
     Layout.build(tree, fn id -> pane(Map.get(map, id), paths, id == active) end)
   end
 
-  # The focused window's cursor lives in its buffer; other windows keep their own.
   @spec pane(Window.t() | nil, %{pid() => String.t()}, boolean()) :: Pane.t() | nil
-  defp pane(window, paths, active? \\ false)
-
-  defp pane(%Window{content: {:buffer, pid}} = window, paths, active?) do
-    case Map.fetch(paths, pid) do
-      {:ok, path} ->
-        {line, col} = if active?, do: cursor(pid), else: window.cursor
-
-        %Pane{file: path, cursor_line: line, cursor_col: col, top: window.viewport.top}
-
-      :error ->
+  defp pane(window, paths, active?) do
+    case file_path(window, paths) do
+      nil ->
         nil
+
+      path ->
+        {line, col} = pane_cursor(window, active?)
+        %Pane{file: path, cursor_line: line, cursor_col: col, top: window.viewport.top}
     end
   end
 
-  defp pane(_window, _paths, _active?), do: nil
+  @spec file_path(Window.t() | nil, %{pid() => String.t()}) :: String.t() | nil
+  defp file_path(%Window{content: {:buffer, pid}}, paths), do: Map.get(paths, pid)
+  defp file_path(_window, _paths), do: nil
+
+  # The focused window's cursor lives in its buffer; other windows keep their own.
+  @spec pane_cursor(Window.t(), boolean()) :: {non_neg_integer(), non_neg_integer()}
+  defp pane_cursor(%Window{content: {:buffer, pid}}, true), do: cursor(pid)
+  defp pane_cursor(%Window{cursor: cursor}, false), do: cursor
 
   # The focused window's position among the saved panes, in leaf order.
   @spec active_pane(MingaEditor.State.Windows.t(), %{pid() => String.t()}) :: non_neg_integer()
@@ -104,7 +107,7 @@ defmodule MingaEditor.Session.Capture do
   defp active_pane(%{tree: tree, map: map, active: active}, paths) do
     tree
     |> MingaEditor.WindowTree.leaves()
-    |> Enum.filter(&pane(Map.get(map, &1), paths))
+    |> Enum.filter(&file_path(Map.get(map, &1), paths))
     |> Enum.find_index(&(&1 == active))
     |> Kernel.||(0)
   end
