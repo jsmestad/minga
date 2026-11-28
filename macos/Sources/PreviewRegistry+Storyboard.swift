@@ -293,11 +293,21 @@ enum StoryboardCapture {
             throw Failure.notPresented("native tooltip has no needs-you anchor or HID source on the primary display")
         }
         let y = host.isFlipped ? segment.frame.midY : host.bounds.maxY - segment.frame.midY
-        let target = window.convertPoint(toScreen: host.convert(CGPoint(x: segment.frame.midX, y: y), to: nil))
-        let away = CGPoint(x: target.x, y: target.y + 64)
+        let anchor = host.convert(CGPoint(x: segment.frame.midX, y: y), to: nil)
+        let visible = screen.visibleFrame
+        let departureDistance: CGFloat = 64
+        var target = window.convertPoint(toScreen: anchor)
+        if !visible.contains(target) || !visible.contains(CGPoint(x: target.x, y: target.y + departureDistance)) {
+            // Move the window, not its aperture. Hosted displays can be smaller than either canonical frame.
+            let center = CGPoint(x: visible.midX, y: visible.midY - departureDistance / 2)
+            window.setFrameOrigin(CGPoint(x: window.frame.minX + center.x - target.x,
+                                          y: window.frame.minY + center.y - target.y))
+            target = window.convertPoint(toScreen: anchor)
+        }
+        let away = CGPoint(x: target.x, y: target.y + departureDistance)
         let editorID = CGWindowID(window.windowNumber)
-        guard screen.visibleFrame.contains(target), screen.visibleFrame.contains(away) else {
-            throw Failure.notPresented("native tooltip anchor or departure point is offscreen")
+        guard visible.contains(target), visible.contains(away) else {
+            throw Failure.notPresented("native tooltip anchor or departure point is offscreen: window=\(window.frame) visible=\(visible) target=\(target) away=\(away)")
         }
 
         func quartz(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x, y: screen.frame.maxY - point.y) }
