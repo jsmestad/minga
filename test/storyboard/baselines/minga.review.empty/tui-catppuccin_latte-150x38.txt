@@ -108,7 +108,7 @@
 6 74-74 #7c7f93 #eff1f5 -
 6 75-80 #5c5f77 #eff1f5 -
 6 81-149 #4c4f69 #eff1f5 -
-7 0-5 #7287fd #ccd0da bold
+7 0-5 #1650c0 #ccd0da bold
 7 6-73 #4c4f69 #ccd0da -
 7 74-74 #7c7f93 #eff1f5 -
 7 75-80 #5c5f77 #eff1f5 -

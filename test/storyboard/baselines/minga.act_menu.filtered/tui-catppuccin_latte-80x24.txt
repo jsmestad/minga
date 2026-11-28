@@ -50,9 +50,9 @@
 1 26-26 #9ea0af #eff1f5 -
 1 27-28 #7c629f #eff1f5 bold
 1 29-79 #9ea0af #eff1f5 -
-2 0-2 #b1bcf9 #e7e9ef bold
-2 3-3 #616789 #e7e9ef bold
-2 4-4 #b1bcf9 #e7e9ef bold
+2 0-2 #83a1db #e7e9ef bold
+2 3-3 #56698f #e7e9ef bold
+2 4-4 #83a1db #e7e9ef bold
 2 5-5 #765d98 #e9e6f5 -
 2 6-7 #9ea0af #e7e9ef -
 2 8-10 #7c629f #eff1f5 bold

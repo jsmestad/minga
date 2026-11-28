@@ -18,7 +18,6 @@ pairs = [
   "#7c7f93 on #ccd0da",
   "#8c8fa1 on #ccd0da",
   "#8c8fa1 on #eff1f5",
-  "#7287fd on #eff1f5",
 ]
 reason = "Empty-line tildes, fold marks, separators and icon colours miss 3:1 in this theme."
 issue = 4137
@@ -1694,8 +1693,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#7287fd on #ccd0da", "#a86d10 on #eff1f5", "#fe640b on #eff1f5"]
-reason = "The same dirty-file control without review UI measures these colors on the line number, dirty tab marker and Elixir literals."
+pairs = ["#a86d10 on #eff1f5", "#fe640b on #eff1f5"]
+reason = "The same dirty-file control without review UI measures these colors on the dirty tab marker and Elixir literals."
 issue = 4137
 
 [[exception]]
@@ -1881,8 +1880,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#40a02b on #eff1f5", "#7287fd on #ccd0da"]
-reason = "The existing Latte string and active-row syntax ink miss text contrast."
+pairs = ["#40a02b on #eff1f5"]
+reason = "The Latte string ink misses text contrast."
 issue = 4137
 
 # The task review split still uses the ordinary editor, gutter and Normal pill.
@@ -1932,18 +1931,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#1e66f5 on #eff1f5", "#40a02b on #eff1f5", "#7287fd on #ccd0da", "#8c8fa1 on #eff1f5", "#df8e1d on #eff1f5", "#eff1f5 on #1e66f5", "#fe640b on #eff1f5"]
-reason = "The existing syntax, gutter and Normal pill colours miss text contrast beside Task Review."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided"]
-frontend = "tui"
-part = "text"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#7287fd on #eff1f5"]
-reason = "The existing Lavender ink on the editor background, already measured for glyphs elsewhere, is measured here as an editor gutter numeral."
+pairs = ["#1e66f5 on #eff1f5", "#40a02b on #eff1f5", "#8c8fa1 on #eff1f5", "#df8e1d on #eff1f5", "#eff1f5 on #1e66f5", "#fe640b on #eff1f5"]
+reason = "The existing syntax and Normal pill colours miss text contrast beside Task Review."
 issue = 4137
 
 [[exception]]

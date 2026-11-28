@@ -94,7 +94,7 @@
 4 20-23 #d20f39 #eff1f5 -
 4 24-25 #fe640b #eff1f5 -
 4 26-119 #4c4f69 #eff1f5 -
-5 0-4 #7287fd #ccd0da bold
+5 0-4 #1650c0 #ccd0da bold
 5 5-5 #8839ef #d5c3f4 -
 5 6-7 #4c4f69 #ccd0da -
 5 8-10 #8839ef #eff1f5 bold
