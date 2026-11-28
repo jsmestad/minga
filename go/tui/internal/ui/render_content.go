@@ -1260,7 +1260,9 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEn
 		if entry.BufferLine == gutter.CursorLine && gutter.LineNumberStyle != 2 {
 			foldStyle = foldStyle.Bold(true)
 		}
-		return style.Render(fitStyled(foldStyle.Render(sign)+number+" ", width)) + mark
+		numStyle := style.Width(0)
+		content := foldStyle.Render(sign) + numStyle.Render(number+" ")
+		return style.Render(fitStyled(content, width)) + mark
 	}
 
 	// Apply theme-derived git sign colors (added/modified/deleted).

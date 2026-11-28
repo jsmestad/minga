@@ -203,6 +203,48 @@ func TestResidentGutterAuthorshipPatchAndUnmatchedBase(t *testing.T) {
 	}
 }
 
+func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
+	theme := testThemeCommand()
+	theme.Chrome.Theme.Colors[themeGutterFG] = 0x445566
+	theme.Chrome.Theme.Colors[themeGutterCurrentFG] = 0x99AABB
+	theme.Chrome.Theme.Colors[themeGutterFoldFG] = 0x112233
+	model := applyTo(t, New(26, 6, nil), beginFrame(1, 0), theme, commitFrame(1))
+
+	for _, fold := range []struct {
+		display uint8
+		glyph   string
+	}{{1, "▸"}, {4, "▾"}} {
+		for mode, name := range []string{"hybrid", "absolute", "relative", "hidden"} {
+			for _, current := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/current=%t", fold.glyph, name, current), func(t *testing.T) {
+					gutter := protocol.Gutter{SignColWidth: 2, LineNumberWidth: 4, LineNumberStyle: uint8(mode), CursorLine: 8}
+					if !current {
+						gutter.CursorLine = 10
+					}
+					width := gutterRenderWidth(gutter)
+					plain := protocol.GutterEntry{BufferLine: 8}
+					folded := protocol.GutterEntry{BufferLine: 8, DisplayType: fold.display}
+					paint := func(entry protocol.GutterEntry) *lipgloss.Canvas {
+						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, entry, true, 0, current, 0x223344)))
+					}
+					want, got := paint(plain), paint(folded)
+					sign := got.CellAt(0, 0)
+					if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
+						t.Fatalf("fold sign lost its glyph or ink: %+v", sign)
+					}
+					for col := gutterSignCells; col < width; col++ {
+						a, b := got.CellAt(col, 0), want.CellAt(col, 0)
+						if a == nil || b == nil || a.Content != b.Content ||
+							!effectiveStyle(a.Style, "", "").sameStyle(effectiveStyle(b.Style, "", "")) {
+							t.Errorf("number cell %d differs from a plain gutter: got %+v, want %+v", col, a, b)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestResidentGutterDrawsAndPinsTwistWithoutMovingCodeOrDiagnostics(t *testing.T) {
 	const windowID, epoch = 7, 10
 	content := residentWindowCommand(windowID, epoch, 6, protocol.CommandWindowContent)

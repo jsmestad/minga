@@ -84,9 +84,10 @@
 1 80-119 #9ea0af #eff1f5 -
 2 0-0 #6c6d73 #eff1f5 -
 2 1-1 #bec0cb #eff1f5 -
-2 2-2 #9ea0af #eff1f5 -
-2 3-3 #6c6d77 #eff1f5 -
-2 4-5 #9ea0af #eff1f5 -
+2 2-2 #a6a8b6 #eff1f5 -
+2 3-3 #6c6d76 #eff1f5 -
+2 4-4 #a6a8b6 #eff1f5 -
+2 5-5 #9ea0af #eff1f5 -
 2 6-14 #7c629f #eff1f5 bold
 2 15-15 #9ea0af #eff1f5 -
 2 16-25 #806a4c #eff1f5 -
