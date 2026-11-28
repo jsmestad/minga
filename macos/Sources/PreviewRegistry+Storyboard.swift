@@ -25,6 +25,12 @@ enum StoryboardCapture {
         let output: String
     }
 
+    private final class TooltipProbeWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
+    }
+
     private struct Transcript: Decodable {
         struct Window: Decodable {
             let width: Int
@@ -117,17 +123,13 @@ enum StoryboardCapture {
             }
         }
         let probeScreen = tooltipProbe ? NSScreen.screens.first : nil
-        let aperture: NSSize
         if tooltipProbe {
             guard let screen = probeScreen, screen.visibleFrame.width >= 700, screen.visibleFrame.height >= 500 else {
                 throw Failure.notPresented("no usable screen for the hosted tooltip test")
             }
-            // This probe checks native help on the physical display, not canonical storyboard geometry.
-            aperture = NSSize(width: min(CGFloat(size.width), screen.visibleFrame.width - 40),
-                              height: min(CGFloat(size.height), screen.visibleFrame.height - 120))
-        } else {
-            aperture = NSSize(width: size.width, height: size.height)
         }
+        // Native help needs an on-screen anchor, not an entirely on-screen window. Keep the transcript's true geometry.
+        let aperture = NSSize(width: size.width, height: size.height)
 
         let recorder = AnatomyPartRecorder()
         AnatomyPartRecorder.shared = recorder
@@ -146,10 +148,11 @@ enum StoryboardCapture {
         }
         renderer.setupRenderers(fontManager: fontManager)
 
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: aperture),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
+        let rect = NSRect(origin: .zero, size: aperture)
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let window = tooltipProbe
+            ? TooltipProbeWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+            : NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
@@ -221,11 +224,6 @@ enum StoryboardCapture {
             requiresPrompt: transcript.prompt != nil
         )
 
-        if tooltipProbe {
-            try await probeTooltip(window: window, host: host, recorder: recorder, output: URL(fileURLWithPath: job.output))
-            return
-        }
-
         let measured = view.reportedGrid
         guard Int(measured.cols) == transcript.cols, Int(measured.rows) == transcript.rows else {
             throw Failure.gridMismatch(
@@ -255,6 +253,11 @@ enum StoryboardCapture {
             }
         }
 
+        if tooltipProbe {
+            try await probeTooltip(window: window, host: host, recorder: recorder, aperture: aperture, output: URL(fileURLWithPath: job.output))
+            return
+        }
+
         let png = try await settledPNG(window: window, host: host)
         let export = exportJSON(transcript: transcript, window: window, host: host, parts: recorder.frames,
                                 pixels: StoryboardPixels(png: png, scale: window.backingScaleFactor),
@@ -267,7 +270,7 @@ enum StoryboardCapture {
         print(job.output + ".png")
     }
 
-    private static func probeTooltip(window: NSWindow, host: NSView, recorder: AnatomyPartRecorder, output: URL) async throws {
+    private static func probeTooltip(window: NSWindow, host: NSView, recorder: AnatomyPartRecorder, aperture: NSSize, output: URL) async throws {
         guard let activationPath = ProcessInfo.processInfo.environment["MINGA_TOOLTIP_ACTIVATION_RECEIPT"] else {
             throw Failure.rejected("the hosted tooltip probe has no activation receipt path")
         }
@@ -284,6 +287,10 @@ enum StoryboardCapture {
         guard NSApp.isActive && window.isKeyWindow else {
             throw Failure.notPresented("LaunchServices did not foreground the original PreviewHost process")
         }
+        guard host.bounds.size == aperture else {
+            throw Failure.notPresented("native storyboard aperture changed during activation: expected=\(aperture) observed=\(host.bounds.size)")
+        }
+        print("TOOLTIP_PROBE canonical_aperture=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
         guard let screen = window.screen, screen.frame.origin == .zero,
               let target = recorder.frames.first(where: { $0.name == "modeline.segment" && $0.text == "needs_you: Needs you" }) else {
             throw Failure.notPresented("no needs-you modeline anchor on the main display")
