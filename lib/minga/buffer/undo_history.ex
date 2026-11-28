@@ -3028,25 +3028,32 @@ defmodule Minga.Buffer.UndoHistory do
     ends_to = highest + length
 
     with {:ok, first} <- window_start(byte, lowest, lowest),
-         {:ok, last} <- window_end({byte, text_end}, ends_to, ends_to) do
-      case separate_windows({byte, text_end}, highest, ends_from) do
-        {:ok, starts_end, ends_start} ->
-          with {:ok, starts} <- window_boundaries(slice, first, starts_end),
-               :ok <- valid_text(slice.(starts_end, ends_start - starts_end)),
-               {:ok, ends} <- window_boundaries(slice, ends_start, last) do
-            Map.merge(starts, ends)
-          else
-            :none -> %{}
-          end
-
-        :none ->
-          case window_boundaries(slice, first, last) do
-            {:ok, cuts} -> cuts
-            :none -> %{}
-          end
-      end
+         {:ok, last} <- window_end({byte, text_end}, ends_to, ends_to),
+         {:ok, cuts} <-
+           window_cuts(
+             slice,
+             {first, last},
+             separate_windows({byte, text_end}, highest, ends_from)
+           ) do
+      cuts
     else
       :none -> %{}
+    end
+  end
+
+  # The boundaries of the whole window, or of its two ends when a line break separates them.
+  @spec window_cuts(
+          (non_neg_integer(), non_neg_integer() -> binary()),
+          {non_neg_integer(), non_neg_integer()},
+          {:ok, non_neg_integer(), non_neg_integer()} | :none
+        ) :: {:ok, %{non_neg_integer() => true}} | :none
+  defp window_cuts(slice, {first, last}, :none), do: window_boundaries(slice, first, last)
+
+  defp window_cuts(slice, {first, last}, {:ok, starts_end, ends_start}) do
+    with {:ok, starts} <- window_boundaries(slice, first, starts_end),
+         :ok <- valid_text(slice.(starts_end, ends_start - starts_end)),
+         {:ok, ends} <- window_boundaries(slice, ends_start, last) do
+      {:ok, Map.merge(starts, ends)}
     end
   end
 
