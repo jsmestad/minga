@@ -33,6 +33,7 @@ public protocol EditorFocusControlling: AnyObject, Sendable {
     func register(_ responder: NSResponder, as kind: Wire.FocusOwner.Responder)
     func unregister(_ responder: NSResponder, as kind: Wire.FocusOwner.Responder)
     func nativeTextEditingDidEnd()
+    func routeHoverSelectionKey(_ event: NSEvent, from document: NSView) -> Bool
     func beginLocalTextEditing(_ editing: LocalTextEditing)
     func endLocalTextEditing(_ editing: LocalTextEditing)
 }

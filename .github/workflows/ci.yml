@@ -403,7 +403,7 @@ jobs:
       - name: Draw the macOS frames
         env:
           STORYBOARD_DERIVED_DATA: ${{ runner.temp }}/storyboard-derived
-        run: python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard"
+        run: python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard" --interactive-tooltip
 
       - name: Upload macOS frames
         if: always()

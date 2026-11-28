@@ -31,7 +31,7 @@ POLICY_FUNCTIONS = {
     "markedTextDefersOwner", "localLeasesDeferLatestOwner", "iconSearchMirrorFocusesNativeField",
     "lifecycleAppliesOnlyDecodedOwner", "inlineStemSelectionPrecedesTyping",
     "productionInlineRebuildDoesNotCommit", "productionFieldsRegisterAfterLateInjection",
-    "actMenuReclaimsAndReturnsQueryFocus",
+    "actMenuReclaimsAndReturnsQueryFocus", "hoverSelectionHandsOffToFind",
 }
 GEOMETRY_WIDTHS = (220, 320, 760)
 GEOMETRY_LABELS = {"Approve (y)", "Trust for session (a)", "Trust for this turn (t)", "Deny (n)"}

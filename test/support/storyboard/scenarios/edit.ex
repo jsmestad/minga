@@ -121,7 +121,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
           end)
         ]
       ),
-      Entry.pending("chrome.tooltip", 4053, "hover teaches a modeline segment's meaning and key"),
+      Entry.frontend("chrome.tooltip", "edit.working"),
       Entry.built("edit.command_line",
         reach: "1 :",
         recognize: &(&1.mode == :command and not Model.open?(&1, :which_key))

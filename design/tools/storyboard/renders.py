@@ -32,9 +32,12 @@ import hashlib
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -94,8 +97,17 @@ def cmd_render_macos(args):
         raise Failure(f"no macOS transcripts under {out / 'transcripts'}; run `renders.py render` first")
     renders = out / "renders"
     jobs = [{"transcript": str(path), "output": str(renders / path.parent.name / path.stem)} for path in transcripts]
+    tooltip_jobs = [job for job in jobs if Path(job["transcript"]).parent.name == "chrome.tooltip"]
+    passive_jobs = [job for job in jobs if Path(job["transcript"]).parent.name != "chrome.tooltip"]
+    if tooltip_jobs and not args.interactive_tooltip:
+        print(f"warning: skipping {len(tooltip_jobs)} native tooltip frames; pass --interactive-tooltip on a dedicated desktop",
+              file=sys.stderr)
+        jobs = passive_jobs
+        tooltip_jobs = []
+        if not jobs:
+            return
     jobs_path = out / "macos-jobs.json"
-    jobs_path.write_text(json.dumps(jobs, indent=2) + "\n")
+    jobs_path.write_text(json.dumps(passive_jobs, indent=2) + "\n")
     derived = Path(os.environ.get("STORYBOARD_DERIVED_DATA", out / "DerivedData"))
     if not args.skip_build:
         run(["mix", "protocol.gen"])
@@ -107,11 +119,50 @@ def cmd_render_macos(args):
         raise Failure(f"PreviewHost executable missing: {binary}")
     env = dict(os.environ, PREVIEW_VIEW="Storyboard", PREVIEW_STORYBOARD_JOBS=str(jobs_path),
                LC_ALL="en_US.UTF-8", TZ="UTC")
-    run([str(binary)], env=env)
+    if passive_jobs:
+        run([str(binary)], env=env)
+    # AppKit's help window can retain the previous editor window's tooltip position.
+    for job in tooltip_jobs:
+        run_native_tooltip(binary, [job], env)
     missing = [job["output"] for job in jobs if not Path(job["output"] + ".json").is_file()]
     if missing:
         raise Failure(f"PreviewHost did not write {len(missing)} renders, first {missing[0]}")
     print(f"rendered {len(jobs)} macOS frames into {renders}")
+
+
+def run_native_tooltip(binary, jobs, env):
+    # Direct launch can post HID events; opening that same app bundle gives the existing process a key window.
+    # Keep the passive batch out of this session. It needs neither foreground focus nor control of the pointer.
+    with tempfile.TemporaryDirectory(prefix="minga-storyboard-tooltip-") as directory:
+        # An activation race can launch a replacement. Give this run a private bundle so cleanup owns either PID.
+        bundle = Path(directory) / binary.parents[2].name
+        shutil.copytree(binary.parents[2], bundle, symlinks=True)
+        executable = bundle / "Contents" / "MacOS" / binary.name
+        receipt = Path(directory) / "ready"
+        batch = Path(directory) / "jobs.json"
+        batch.write_text(json.dumps(jobs))
+        env = dict(env, PREVIEW_STORYBOARD_JOBS=str(batch), PREVIEW_TOOLTIP_READY=str(receipt))
+        with subprocess.Popen([str(executable)], env=env, cwd=ROOT) as preview:
+            try:
+                deadline = time.monotonic() + 15
+                while not receipt.is_file() and preview.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if not receipt.is_file() or receipt.read_text() != str(preview.pid) or preview.poll() is not None:
+                    raise Failure("the original PreviewHost did not present a tooltip activation receipt")
+                subprocess.run(["/usr/bin/open", str(bundle)], env=env, check=True, timeout=5)
+                if preview.wait(timeout=90) != 0:
+                    raise Failure("PreviewHost failed native tooltip capture")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                raise Failure(f"native tooltip capture did not finish: {error}") from error
+            finally:
+                if preview.poll() is None:
+                    preview.terminate()
+                    try:
+                        preview.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        preview.kill()
+                        preview.wait()
+                subprocess.run(["/usr/bin/pkill", "-TERM", "-f", f"^{re.escape(str(executable))}$"], check=False)
 
 
 # -- baselines and diff ------------------------------------------------------
@@ -615,6 +666,8 @@ def main(argv=None):
     add("render")
     macos = add("render-macos")
     macos.add_argument("--skip-build", action="store_true", help="reuse the PreviewHost in STORYBOARD_DERIVED_DATA")
+    macos.add_argument("--interactive-tooltip", action="store_true",
+                       help="allow PreviewHost to take focus and send mouse motion on a dedicated desktop")
     diff = add("diff")
     diff.add_argument("--base", default="main")
     diff.add_argument("--frontends", default="tui,macos")

@@ -317,10 +317,13 @@ func (m Model) renderStatusSegments(status protocol.StatusBar) string {
 	if shortest := m.shortestNotice(status); shortest > reserved {
 		reserved = min(shortest+2*modelineSegmentGap.cols(), m.width*75/100)
 	}
-	// Hover text is a local preview: it fills only the room the segments leave and never moves them.
+	hovered := -1
+	hoverWidth := 0
 	if message == "" {
 		if hover := m.modelineHoverText(status); hover != "" {
-			message = lipgloss.NewStyle().Foreground(m.palette().Muted()).Background(m.palette().ChromeSurface()).Render(sanitizeTerminalText(hover))
+			message = surface.Foreground(m.palette().ChromeText()).Render(sanitizeTerminalText(hover))
+			hovered = m.modelineHoverSegment - 1
+			hoverWidth = lipgloss.Width(message) + 2*modelineSegmentGap.cols()
 		}
 	}
 	// showcmd: echo the pending key sequence as a dim segment at the head of the right cluster so every keypress is acknowledged instantly (issue #2666).
@@ -334,7 +337,7 @@ func (m Model) renderStatusSegments(status protocol.StatusBar) string {
 	budget := max(m.width-2*inset-lipgloss.Width(pending), 0)
 	segments := make([]protocol.StatusSegment, 0, len(status.Left)+len(status.Right))
 	segments = append(append(segments, status.Left...), status.Right...)
-	fitted := fitModeline(segments, len(status.Left), budget-reserved, m.modelineSegmentWidth)
+	fitted := fitModeline(segments, len(status.Left), budget-reserved, hovered, hoverWidth, m.modelineSegmentWidth)
 	left := m.renderModelineCluster(fitted.left)
 	right := pending + m.renderModelineCluster(fitted.right)
 	available := max(m.width-2*inset-lipgloss.Width(left)-lipgloss.Width(right), 0)
@@ -363,17 +366,25 @@ type fittedModeline struct {
 
 // fitModeline applies the BEAM's drop ranks in ascending order until the segments, with one segment gap between neighbours in each cluster, fit in width.
 // Every segment at the current rank goes at once; a segment with a compact form collapses instead and stays. Rank 0 never drops.
-func fitModeline(segments []protocol.StatusSegment, leftCount int, width int, measure func(protocol.StatusSegment, bool) int) fittedModeline {
+func fitModeline(segments []protocol.StatusSegment, leftCount int, width int, hovered int, hoverWidth int, measure func(protocol.StatusSegment, bool) int) fittedModeline {
 	compact := make([]bool, len(segments))
 	dropped := make([]bool, len(segments))
-	total := func() int {
+	// The left cluster is anchored to its left edge, the right cluster to its right edge.
+	// Keep the hovered segment and all segments between it and its edge unchanged.
+	canYield := func(i int) bool {
+		return hovered < leftCount && i > hovered || hovered >= leftCount && i < hovered
+	}
+	total := func(forHover, minimum bool) int {
 		sum := 0
 		clusters := [2]int{}
 		for i, segment := range segments {
 			if dropped[i] {
 				continue
 			}
-			sum += measure(segment, compact[i])
+			if minimum && canYield(i) && segment.Drop != 0 && !segment.HasCompact {
+				continue
+			}
+			sum += measure(segment, compact[i] || minimum && canYield(i) && segment.Drop != 0)
 			if i < leftCount {
 				clusters[0]++
 			} else {
@@ -385,24 +396,34 @@ func fitModeline(segments []protocol.StatusSegment, leftCount int, width int, me
 				sum += (count - 1) * modelineSegmentGap.cols()
 			}
 		}
-		if clusters[0] > 0 && clusters[1] > 0 {
+		if !forHover && clusters[0] > 0 && clusters[1] > 0 {
 			sum += modelineSegmentGap.cols()
 		}
 		return sum
 	}
-	for _, rank := range modelineDropRanks(segments) {
-		if total() <= width {
-			break
+	ranks := modelineDropRanks(segments)
+	fit := func(limit int, forHover bool) {
+		for _, rank := range ranks {
+			if total(forHover, false) <= limit {
+				break
+			}
+			for i, segment := range segments {
+				if segment.Drop != rank || forHover && !canYield(i) {
+					continue
+				}
+				if segment.HasCompact {
+					compact[i] = true
+				} else {
+					dropped[i] = true
+				}
+			}
 		}
-		for i, segment := range segments {
-			if segment.Drop != rank {
-				continue
-			}
-			if segment.HasCompact {
-				compact[i] = true
-			} else {
-				dropped[i] = true
-			}
+	}
+	fit(width, false)
+	if hovered >= 0 && !dropped[hovered] {
+		limit := width - hoverWidth
+		if total(true, false) > limit && total(true, true) <= limit {
+			fit(limit, true)
 		}
 	}
 	var fitted fittedModeline

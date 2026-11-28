@@ -12,11 +12,29 @@
 import AppKit
 import MingaProtocol
 import ScreenCaptureKit
+import os
 import MingaUI
 import SwiftUI
+import Vision
 
 @MainActor
 enum StoryboardCapture {
+    // A canonical aperture may exceed the hosted display. Position the modeline on-screen without resizing it.
+    private final class TooltipWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
+    private struct NativeTooltip {
+        static let text = "1 task needs you · SPC a a"
+
+        let png: Data
+        let frame: CGRect
+    }
+
+    private struct ScreenWindow {
+        let alpha: Double?
+    }
+
     /// One capture: a transcript in, a PNG and an export out (`output` has no extension).
     struct Job: Decodable {
         let transcript: String
@@ -124,14 +142,17 @@ enum StoryboardCapture {
         }
         renderer.setupRenderers(fontManager: fontManager)
 
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
+        let rect = NSRect(x: 0, y: 0, width: size.width, height: size.height)
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let tooltip = transcript.scenario == "chrome.tooltip"
+        let window = tooltip
+            ? TooltipWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+            : NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.ignoresMouseEvents = true
+        window.ignoresMouseEvents = !tooltip
+        window.acceptsMouseMovedEvents = tooltip
 
         var editor: EditorNSView?
         let dispatcher = CommandDispatcher(
@@ -183,7 +204,11 @@ enum StoryboardCapture {
                 })
         window.contentView = host
         window.setContentSize(NSSize(width: size.width, height: size.height))
-        window.orderFrontRegardless()
+        if tooltip {
+            try await presentTooltipWindow(window)
+        } else {
+            window.orderFrontRegardless()
+        }
 
         let presented = try await waitForPresentation(
             of: dispatcher, view: view, host: host, scenario: transcript.scenario,
@@ -219,15 +244,239 @@ enum StoryboardCapture {
             }
         }
 
-        let png = try await settledPNG(window: window, host: host)
+        let (png, nativeTooltip): (Data, NativeTooltip?) = if tooltip {
+            try await captureNativeTooltip(window: window, host: host, parts: recorder.frames)
+        } else {
+            (try await settledPNG(window: window, host: host), nil)
+        }
         let export = exportJSON(transcript: transcript, window: window, host: host, parts: recorder.frames,
                                 pixels: StoryboardPixels(png: png, scale: window.backingScaleFactor),
                                 scale: window.backingScaleFactor, fontManager: fontManager,
-                                snapshot: presented.snapshot)
+                                snapshot: presented.snapshot, nativeTooltip: nativeTooltip)
         let base = URL(fileURLWithPath: job.output)
         try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try png.write(to: base.appendingPathExtension("png"), options: .atomic)
+        try (nativeTooltip?.png ?? png).write(to: base.appendingPathExtension("png"), options: .atomic)
         try export.write(to: base.appendingPathExtension("json"), options: .atomic)
+    }
+
+    private static func presentTooltipWindow(_ window: NSWindow) async throws {
+        guard let path = ProcessInfo.processInfo.environment["PREVIEW_TOOLTIP_READY"],
+              let screen = NSScreen.screens.first, screen.frame.origin == .zero else {
+            throw Failure.rejected("native tooltip capture needs the interactive PreviewHost launcher and a primary display")
+        }
+        window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 80))
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        let ready = URL(fileURLWithPath: path)
+        if !FileManager.default.fileExists(atPath: path) {
+            try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: ready, options: .atomic)
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(8))
+        while !(NSApp.isActive && window.isKeyWindow) && clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(25))
+        }
+        guard NSApp.isActive && window.isKeyWindow else {
+            throw Failure.notPresented("the original PreviewHost did not become active with a key window")
+        }
+        guard CGPreflightPostEventAccess() else {
+            throw Failure.rejected("PreviewHost is not permitted to post mouse events")
+        }
+    }
+
+    private static func captureNativeTooltip(window: NSWindow, host: NSView, parts: [AnatomyPartFrame]) async throws -> (Data, NativeTooltip?) {
+        guard let screen = window.screen, screen.frame.origin == .zero,
+              let segment = parts.first(where: { $0.name == "modeline.segment" && $0.text == "needs_you: Needs you" }),
+              let source = CGEventSource(stateID: .hidSystemState) else {
+            throw Failure.notPresented("native tooltip has no needs-you anchor or HID source on the primary display")
+        }
+        let y = host.isFlipped ? segment.frame.midY : host.bounds.maxY - segment.frame.midY
+        let anchor = host.convert(CGPoint(x: segment.frame.midX, y: y), to: nil)
+        let visible = screen.visibleFrame
+        let departureDistance: CGFloat = 64
+        var target = window.convertPoint(toScreen: anchor)
+        if !visible.contains(target) || !visible.contains(CGPoint(x: target.x, y: target.y + departureDistance)) {
+            // Move the window, not its aperture. Hosted displays can be smaller than either canonical frame.
+            let center = CGPoint(x: visible.midX, y: visible.midY - departureDistance / 2)
+            window.setFrameOrigin(CGPoint(x: window.frame.minX + center.x - target.x,
+                                          y: window.frame.minY + center.y - target.y))
+            target = window.convertPoint(toScreen: anchor)
+        }
+        let away = CGPoint(x: target.x, y: target.y + departureDistance)
+        let editorID = CGWindowID(window.windowNumber)
+        guard visible.contains(target), visible.contains(away) else {
+            throw Failure.notPresented("native tooltip anchor or departure point is offscreen: window=\(window.frame) visible=\(visible) target=\(target) away=\(away)")
+        }
+
+        func quartz(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x, y: screen.frame.maxY - point.y) }
+        func move(_ point: CGPoint) {
+            let location = quartz(point)
+            let previous = CGEvent(source: nil)?.location ?? location
+            guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                      mouseCursorPosition: location, mouseButton: .left) else { return }
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(location.x - previous.x))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(location.y - previous.y))
+            event.post(tap: .cghidEventTap)
+        }
+
+        var received: CGPoint?
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            if event.windowNumber == window.windowNumber {
+                received = window.convertPoint(toScreen: event.locationInWindow)
+            }
+            return event
+        }
+        let original = NSEvent.mouseLocation
+        let lostFocus = OSAllocatedUnfairLock(initialState: false)
+        let notifications = NotificationCenter.default
+        let inactive = notifications.addObserver(forName: NSApplication.didResignActiveNotification, object: NSApp, queue: nil) { _ in
+            lostFocus.withLock { $0 = true }
+        }
+        let resigned = notifications.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) { _ in
+            lostFocus.withLock { $0 = true }
+        }
+        defer {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            notifications.removeObserver(inactive)
+            notifications.removeObserver(resigned)
+            move(original)
+        }
+
+        func requireFocus() throws {
+            guard NSApp.isActive, window.isKeyWindow, !lostFocus.withLock({ $0 }) else {
+                throw Failure.notPresented("PreviewHost lost focus during tooltip capture")
+            }
+        }
+        func requirePointer(_ point: CGPoint) throws {
+            let actual = NSEvent.mouseLocation
+            guard hypot(actual.x - point.x, actual.y - point.y) < 2 else {
+                throw Failure.notPresented("the pointer is not at the expected position \(point)")
+            }
+            try requireFocus()
+        }
+        func verifyMotion(_ point: CGPoint) async throws {
+            received = nil
+            move(point)
+            try await Task.sleep(for: .milliseconds(200))
+            guard let delivered = received, hypot(delivered.x - point.x, delivered.y - point.y) < 2 else {
+                throw Failure.notPresented("PreviewHost did not receive mouse motion at \(point)")
+            }
+            try requirePointer(point)
+        }
+        func depart() async throws {
+            // Cross the tracking edge. A single jump can leave AppKit help visible.
+            for step in 1..<8 {
+                try requireFocus()
+                move(CGPoint(x: target.x, y: target.y + (away.y - target.y) * CGFloat(step) / 8))
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try await verifyMotion(away)
+        }
+        func onScreen() throws -> [CGWindowID: ScreenWindow] {
+            guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+                throw Failure.notPresented("cannot observe whether the native tooltip is on-screen")
+            }
+            let owner = ProcessInfo.processInfo.processIdentifier
+            var own: [CGWindowID: ScreenWindow] = [:]
+            for entry in windows where entry[kCGWindowOwnerPID as String] as? pid_t == owner {
+                if let id = entry[kCGWindowNumber as String] as? CGWindowID {
+                    own[id] = ScreenWindow(alpha: entry[kCGWindowAlpha as String] as? Double)
+                }
+            }
+            guard let alpha = own[editorID]?.alpha, alpha > 0 else {
+                throw Failure.notPresented("the native tooltip capture window is not visibly on-screen")
+            }
+            return own
+        }
+        func nearbyHelp(_ bounds: CGRect) -> Bool {
+            bounds.width > 1 && bounds.height > 1 && bounds.width <= 400 && bounds.height <= 100
+                && bounds.insetBy(dx: -100, dy: -100).contains(quartz(target))
+        }
+
+        try await depart()
+        let clock = ContinuousClock()
+        // The cursor may have started on this segment. Do not admit an already-visible panel as the dwell frame.
+        let restingDeadline = clock.now.advanced(by: .seconds(4))
+        while true {
+            try requirePointer(away)
+            let visible = try onScreen()
+            let own = try await shareablePopups(excluding: editorID)
+            if !own.contains(where: { candidate in
+                guard nearbyHelp(candidate.frame), let presentation = visible[candidate.windowID] else { return false }
+                return presentation.alpha != 0
+            }) { break }
+            guard clock.now < restingDeadline else {
+                throw Failure.notPresented("a native help window remained visible in the resting frame")
+            }
+            try await clock.sleep(for: .milliseconds(150))
+        }
+        let resting = try await settledPNG(window: window, host: host)
+        try requirePointer(away)
+        try await verifyMotion(target)
+        let scale = window.backingScaleFactor
+        var observedText: Set<String> = []
+        for _ in 0..<24 {
+            try requirePointer(target)
+            let own = try await shareablePopups(excluding: editorID)
+            let visible = try onScreen()
+            for popup in own where (visible[popup.windowID]?.alpha ?? 0) > 0 {
+                let bounds = popup.frame
+                guard nearbyHelp(bounds) else { continue }
+                let image = try await captureWindow(windowID: popup.windowID, width: Int(bounds.width * scale),
+                                                    height: Int(bounds.height * scale))
+                let request = VNRecognizeTextRequest()
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                let words = request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ") ?? ""
+                let text = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                observedText.insert(text)
+                // Vision sometimes reads the native middle dot as a hyphen. Require the entire hint either way.
+                guard text == NativeTooltip.text || text == "1 task needs you - SPC a a",
+                      let alpha = try onScreen()[popup.windowID]?.alpha, alpha > 0 else { continue }
+                try requirePointer(target)
+                try await depart()
+                let deadline = clock.now.advanced(by: .seconds(4))
+                while clock.now < deadline {
+                    try requirePointer(away)
+                    let presentation = try onScreen()[popup.windowID]
+                    if presentation == nil || presentation?.alpha == 0 {
+                        let origin = quartz(CGPoint(x: window.frame.minX, y: window.frame.maxY))
+                        let frame = bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+                        let tooltip = try compositeTooltip(editor: resting, tooltip: image, frame: frame, scale: scale)
+                        return (resting, tooltip)
+                    }
+                    try await clock.sleep(for: .milliseconds(150))
+                }
+                throw Failure.notPresented("the native tooltip remained visible after moving away")
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw Failure.notPresented("dwell did not display the owned needs-you tooltip and its exact shortcut; OCR: \(observedText.sorted())")
+    }
+
+    private static func compositeTooltip(editor: Data, tooltip: CGImage, frame: CGRect, scale: CGFloat) throws -> NativeTooltip {
+        guard let base = NSBitmapImageRep(data: editor)?.cgImage else {
+            throw Failure.rejected("cannot decode the editor capture for the detached native tooltip")
+        }
+        let box = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: CGFloat(tooltip.width), height: CGFloat(tooltip.height))
+        let window = CGRect(x: 0, y: 0, width: CGFloat(base.width), height: CGFloat(base.height))
+        let canvas = window.union(box).integral
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: Int(canvas.width), height: Int(canvas.height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw Failure.rejected("cannot compose the editor and its native tooltip")
+        }
+        func draw(_ image: CGImage, in box: CGRect) {
+            context.draw(image, in: CGRect(x: box.minX - canvas.minX, y: canvas.maxY - box.maxY, width: box.width, height: box.height))
+        }
+        draw(base, in: window)
+        draw(tooltip, in: box)
+        guard let image = context.makeImage(), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw Failure.rejected("cannot encode the editor and its native tooltip")
+        }
+        return NativeTooltip(png: png, frame: frame)
     }
 
     /// The application effects a real app applies from the same packets; the rest have no visible effect in a still.
@@ -303,6 +552,13 @@ enum StoryboardCapture {
         throw Failure.notPresented("the window did not settle to three identical frames")
     }
 
+    private nonisolated static func shareablePopups(excluding editorID: CGWindowID) async throws -> [(windowID: CGWindowID, frame: CGRect)] {
+        let content = try await SCShareableContent.currentProcess
+        return content.windows.compactMap { window in
+            window.windowID == editorID ? nil : (window.windowID, window.frame)
+        }
+    }
+
     /// The window as the compositor draws it, Metal editor included. PreviewHost's own capture transport stays private
     /// to its delegate, so the chrome preview evidence can share it between revisions unchanged.
     private nonisolated static func captureWindow(windowID: CGWindowID, width: Int, height: Int) async throws -> CGImage {
@@ -324,8 +580,15 @@ enum StoryboardCapture {
     private static func samples(_ parts: [AnatomyPartFrame], pixels: StoryboardPixels?, covered: [CGRect]) -> [[String: Any]] {
         guard let pixels else { return [] }
         return parts.compactMap { part in
+            var inkFrame = part.frame
+            if part.name == "hover.document" {
+                // Native scrollbars can reserve more width than the text inset on hosted runners.
+                let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+                inkFrame = inkFrame.insetBy(dx: Spacing.lg, dy: 2 * Spacing.pixel)
+                inkFrame.size.width -= max(0, scrollerWidth - Spacing.lg)
+            }
             guard let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
-                  let sample = pixels.sample(part.frame, excluding: part.name == "breadcrumb.segment" ? covered : [],
+                  let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
                                              singleInk: part.name == "actMenu.key") else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
         }
@@ -374,14 +637,14 @@ enum StoryboardCapture {
     /// The accessibility tree as a flat list in document order, frames in window points with a top-left origin, rounded to half a point.
     private static func exportJSON(transcript: Transcript, window: NSWindow, host: NSView, parts: [AnatomyPartFrame],
                                    pixels: StoryboardPixels?, scale: CGFloat, fontManager: FontManager,
-                                   snapshot: CommittedEditorSnapshot) -> Data {
+                                   snapshot: CommittedEditorSnapshot, nativeTooltip: NativeTooltip?) -> Data {
         var elements: [[String: Any]] = []
         walk(host, depth: 0, window: window, into: &elements)
         // Sample visible editor and breadcrumb ink, not the overlaid panel's fill or text.
-        // Two interior bars of the rounded Act menu leave its transparent corners and shadow in the sample.
+        // Retain the Act menu's transparent corners and shadow in the editor sample.
         let covered = parts.flatMap { part -> [CGRect] in
             switch part.name {
-            case "picker.panel":
+            case "picker.panel", "hover.panel":
                 [part.frame]
             case "actMenu.panel":
                 [part.frame.insetBy(dx: Radius.lg, dy: 0), part.frame.insetBy(dx: 0, dy: Radius.lg)]
@@ -389,7 +652,7 @@ enum StoryboardCapture {
                 []
             }
         }
-        let measured: [[String: Any]] = parts.filter { $0.name != "picker.panel" }.map { part in
+        var measured: [[String: Any]] = parts.filter { $0.name != "picker.panel" }.map { part in
             var entry: [String: Any] = [
                 "part": part.name,
                 "frame": [half(part.frame.minX), half(part.frame.minY), half(part.frame.width), half(part.frame.height)],
@@ -397,6 +660,13 @@ enum StoryboardCapture {
             if let text = part.text { entry["text"] = text }
             if let baseline = part.baseline { entry["baseline"] = half(baseline) }
             return entry
+        }
+        if let tooltip = nativeTooltip {
+            let frame = tooltip.frame
+            measured.append([
+                "part": "modeline.tooltip", "text": NativeTooltip.text,
+                "frame": [half(frame.minX), half(frame.minY), half(frame.width), half(frame.height)],
+            ])
         }
         var object: [String: Any] = [
             "version": 1,
