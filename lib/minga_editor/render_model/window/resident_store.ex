@@ -128,10 +128,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
 
   @doc "Returns the first rank and row count of the group a source line starts. A line with no rows of its own has no extent."
   @spec line_extent(t(), non_neg_integer()) :: {non_neg_integer(), pos_integer()} | nil
-  def line_extent(%__MODULE__{root: root} = store, line) do
-    with first when is_integer(first) <- visual_rank(store, line),
-         {:ok, _node, _offset, ^line, next_line} <- locate(root, first, &local_rank_header/1),
-         last when is_integer(last) <- visual_rank(store, next_line) do
+  def line_extent(%__MODULE__{root: root, size: size}, line) when line >= 0 do
+    lines = tree_lines(root)
+
+    with {:ok, _node, _offset, first, ^line, next_line} <- select_local_group(root, line, lines),
+         last when is_integer(last) <-
+           rank_of_line(root, next_line, {size, lines}, &local_rank_header/1) do
       {first, last - first}
     else
       _ -> nil
@@ -149,8 +151,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
           (rank_node() -> {:ok, rank_header()} | :error)
         ) :: {non_neg_integer(), non_neg_integer()} | nil
   def group_ranks(root, line, {size, lines}, header) do
-    with first when is_integer(first) <- select_start(root, line, header),
-         {:ok, _node, _offset, _line, next_line} <- locate(root, first, header),
+    with {:ok, _node, _offset, first, _line, next_line} <- select_group(root, line, header),
          last when is_integer(last) <- rank_of_line(root, next_line, {size, lines}, header) do
       {first, last}
     else
@@ -169,15 +170,20 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
 
   @doc "Reads the payload of the first row of the group a source line starts. A line with no rows of its own has none."
   @spec source_row(t(), non_neg_integer()) :: {:ok, VisualRow.t()} | :error
-  def source_row(%__MODULE__{root: root} = store, line) do
-    with rank when is_integer(rank) <- visual_rank(store, line),
-         {:ok, {:chunk, _, _, _, _, _, {entries, _}, _, _}, offset, ^line, _next_line} <-
-           locate(root, rank, &local_rank_header/1) do
-      {:ok, project_payload(elem(entries, offset).payload, line)}
-    else
-      _ -> :error
+  def source_row(%__MODULE__{root: root}, line) when line >= 0 do
+    case select_local_group(root, line, tree_lines(root)) do
+      {:ok, {:chunk, _, _, _, _, _, {entries, _}, _, _}, offset, _rank, ^line, _next_line} ->
+        {:ok, project_payload(elem(entries, offset).payload, line)}
+
+      _ ->
+        :error
     end
   end
+
+  defp select_local_group(root, line, lines) when line < lines,
+    do: select_group(root, line, &local_rank_header/1)
+
+  defp select_local_group(_root, _line, _lines), do: nil
 
   @doc "Projects a source byte to its absolute visual rank and display column."
   @spec source_position(t(), non_neg_integer(), non_neg_integer(), :start | :end) ::
@@ -344,14 +350,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
   @spec select_start(rank_node() | nil, non_neg_integer(), (rank_node() ->
                                                               {:ok, rank_header()} | :error)) ::
           non_neg_integer() | nil
-  def select_start(root, line, header), do: select_start(root, line, header, 0)
+  def select_start(root, line, header), do: select_start(root, line, header, 0, :rank)
 
-  defp select_start(nil, _line, _header, _rank), do: nil
+  defp select_group(root, line, header), do: select_start(root, line, header, 0, line)
 
-  defp select_start(root, line, header, rank) do
+  defp select_start(nil, _line, _header, _rank, _result), do: nil
+
+  defp select_start(root, line, header, rank, result) do
     case header.(root) do
       {:ok, {left, _, left_lines, _, _, _}} when line < left_lines ->
-        select_start(left, line, header, rank)
+        select_start(left, line, header, rank, result)
 
       {:ok, {_, left_size, left_lines, line_index, right, _}} ->
         width = index_width(line_index)
@@ -361,14 +369,26 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
         rank = rank + left_size
 
         if line < own_lines do
-          rank + select_chunk_start({line_index, width}, line, 0, own_size)
+          index = {line_index, width}
+          offset = select_chunk_start(index, line, 0, own_size)
+          selected_start(result, root, index, offset, rank + offset, line)
         else
-          select_start(right, line - own_lines, header, rank + own_size)
+          select_start(right, line - own_lines, header, rank + own_size, result)
         end
 
       :error ->
         nil
     end
+  end
+
+  # The rank-only callers need neither the row's location nor the group's source boundaries.
+  defp selected_start(:rank, _node, _index, _offset, rank, _line), do: rank
+
+  defp selected_start(requested_line, node, {line_index, width}, offset, rank, line) do
+    chunk_line = requested_line - line
+    first = chunk_line + running_lines(line_index, width, offset)
+    next = chunk_line + running_lines(line_index, width, offset + 1)
+    {:ok, node, offset, rank, first, next}
   end
 
   # The running total is 0 before the first row and exceeds `line` after the last, so the search ends on the one
