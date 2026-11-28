@@ -58,6 +58,17 @@ defmodule MingaEditor.ProjectHomeTest do
              Path.join(ctx.root, "lib/a.ex")
   end
 
+  test "an absent number is a no-op that disarms the pending home chord", ctx do
+    editor = open_home(ctx)
+
+    send_keys_sync(editor, "g")
+    assert editor_state(editor).workspace.launchpad.pending_g?
+
+    send_keys_sync(editor, "9")
+    assert showing_home?(editor)
+    refute editor_state(editor).workspace.launchpad.pending_g?
+  end
+
   test "SPC p h shows the home over open buffers, and editing keys never reach them", ctx do
     editor = open_home(ctx)
     send_keys_sync(editor, "1")

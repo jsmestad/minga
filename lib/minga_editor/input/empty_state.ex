@@ -68,14 +68,8 @@ defmodule MingaEditor.Input.EmptyState do
   end
 
   # `1` to `9` open the numbered row, when there is one.
-  defp route_key(state, home, cp, 0) when cp in ?1..?9 do
-    state = disarm(state, home)
-
-    case Launchpad.numbered_id(home, cp - ?0) do
-      nil -> {:handled, state}
-      id -> {:handled, LaunchpadCommands.activate(state, id)}
-    end
-  end
+  defp route_key(state, home, cp, 0) when cp in ?1..?9,
+    do: {:handled, LaunchpadCommands.activate_number(disarm(state, home), cp - ?0)}
 
   defp route_key(state, home, cp, 0) when cp in @insert_entry_keys do
     {:handled, LaunchpadCommands.materialize_and_insert(disarm(state, home))}
