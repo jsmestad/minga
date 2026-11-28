@@ -6,6 +6,7 @@ defmodule MingaEditor.ProjectHomeTest do
   use Minga.Test.EditorCase, async: true
 
   alias MingaEditor.Input.EmptyState, as: HomeInput
+  alias MingaEditor.Shell.Runtime
 
   @moduletag :tmp_dir
 
@@ -18,12 +19,18 @@ defmodule MingaEditor.ProjectHomeTest do
     %{root: root}
   end
 
-  defp open_home(ctx) do
-    start_editor("",
-      empty: true,
-      project_root: ctx.root,
-      home: [place: :project, recents: ["lib/a.ex"], git: nil],
-      rendering: :disabled
+  defp open_home(ctx, opts \\ []) do
+    start_editor(
+      "",
+      Keyword.merge(
+        [
+          empty: true,
+          project_root: ctx.root,
+          home: [place: :project, recents: ["lib/a.ex"], git: nil],
+          rendering: :disabled
+        ],
+        opts
+      )
     )
   end
 
@@ -198,33 +205,15 @@ defmodule MingaEditor.ProjectHomeTest do
   end
 
   test "a task started from the home returns to the home and its row opens it again", ctx do
-    editor = open_home(ctx)
-
-    send_keys_sync(editor, "<Space>aSn")
-    assert editor_state(editor).workspace.keymap_scope == :agent
-
-    send_keys_sync(editor, "<Esc><Esc><Esc>")
-    assert showing_home?(editor)
-    assert editor_state(editor).workspace.keymap_scope == :editor
-
-    # The task model follows a session once it reports in; a stand-in session reports for this one.
-    session = spawn(fn -> receive do: (:stop -> :ok) end)
-    :sys.replace_state(editor.editor, &follow_task(&1, session, "Add tests"))
-    state = editor_state(editor)
-
-    assert [%{label: "Add tests"}] = home_task_rows(state)
-
-    [task_id] =
-      MingaEditor.State.Launchpad.task_ids(
-        state.agent_connection.tasks,
-        state.shell_runtime.state.tab_bar,
-        state.workspace.launchpad
-      )
+    {editor, session} = start_task_and_return_home(ctx)
+    send(editor.editor, {:agent_event, session, {:title_changed, "Add tests"}})
+    assert [%{id: task_id, label: "Add tests"}] = home_task_rows(editor_state(editor))
 
     send(editor.editor, {:minga_input, {:gui_action, {:empty_state_activate, task_id}}})
 
     refute showing_home?(editor)
     assert editor_state(editor).workspace.keymap_scope == :agent
+    assert Runtime.active_session(editor_state(editor).shell_runtime) == session
   end
 
   test "the home's New task opens the New task prompt, and a task started there keeps the home in front",
@@ -257,14 +246,7 @@ defmodule MingaEditor.ProjectHomeTest do
 
   test "a first message admitted while the model counts is named by its session, on the home and in the drawer",
        ctx do
-    editor = open_home(ctx)
-    # A conversation started from the home, then left: the home is in front again.
-    send_keys_sync(editor, "<Space>aSn")
-    send_keys_sync(editor, "<Esc><Esc><Esc>")
-    assert showing_home?(editor)
-
-    session = spawn(fn -> receive do: (:stop -> :ok) end)
-    :sys.replace_state(editor.editor, &follow_task(&1, session, nil))
+    {editor, session} = start_task_and_return_home(ctx)
 
     # While the send is admitting, the session reports a working turn with the targets it will carry.
     send(editor.editor, {:agent_event, session, {:status_changed, :thinking}})
@@ -349,24 +331,23 @@ defmodule MingaEditor.ProjectHomeTest do
     assert [_, _] = file_tab_ids(editor)
   end
 
-  defp follow_task(state, session, title) do
-    alias MingaEditor.Shell.Runtime
-    alias MingaEditor.Shell.Traditional.State, as: ShellState
+  defp start_task_and_return_home(ctx) do
+    editor = open_home(ctx, agent_session_manager: self())
+    send_keys_sync(editor, "<Space>aSn")
+    assert editor_state(editor).workspace.keymap_scope == :agent
+    assert_receive {:"$gen_call", from, {:start_session, _opts}}, 5_000
 
-    [%{id: workspace_id} | _] =
-      Enum.filter(state.shell_runtime.state.tab_bar.workspaces, &(&1.kind == :agent))
+    send_keys_sync(editor, "<Esc><Esc><Esc>")
+    assert showing_home?(editor)
+    assert editor_state(editor).workspace.keymap_scope == :editor
 
-    tab_bar =
-      MingaEditor.State.TabBar.set_workspace_session(
-        state.shell_runtime.state.tab_bar,
-        workspace_id,
-        session
-      )
+    # Only this reply can bind the workspace. Send the task's events from that same identity.
+    session =
+      start_supervised!({Task, fn -> receive do: (:stop -> :ok) end}, id: :home_task_session)
 
-    shell_state = ShellState.install_tab_bar(Runtime.state(state.shell_runtime), tab_bar)
-
-    %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)}
-    |> MingaEditor.State.follow_agent_task(session, 0, title: title)
+    GenServer.reply(from, {:ok, "home-task", session})
+    send(editor.editor, {:agent_event, session, {:credentials_status, true}})
+    {editor, session}
   end
 
   defp home_task_rows(state) do
