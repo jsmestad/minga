@@ -568,36 +568,34 @@ defmodule MingaAgent.Session.TurnExecution do
           :either | :withdrawn
         ) ::
           {:ok, t()} | {:error, queue_place_error()}
-  defp place_queued_input(execution, {id, revision}, placement, source) do
-    case take_placeable(execution, id) do
-      {:ok, {:pending, _kind}, _entry, _rest} when source == :withdrawn ->
+  defp place_queued_input(execution, {id, revision} = identity, placement, source) do
+    case find_pending_entry(execution, id) do
+      {:ok, _field, _queue, _entry} when source == :withdrawn ->
         {:error, :not_removed}
 
-      {:ok, origin, {^id, ^revision, _, _, _} = entry, rest} ->
-        place_taken(execution, rest, origin, entry, placement)
+      {:ok, field, queue, {^id, ^revision, _, _, _} = entry} ->
+        move_pending_input(execution, field, queue, entry, placement)
 
-      {:ok, _origin, _changed, _rest} ->
+      {:ok, _field, _queue, _changed} ->
         {:error, :stale_queue_revision}
 
-      {:error, _reason} = error ->
-        error
+      {:error, _reason} = not_pending ->
+        place_withdrawn_input(execution, identity, placement, not_pending)
     end
   end
 
-  @spec place_taken(
+  @spec move_pending_input(
           t(),
-          t(),
-          {:pending | :withdrawn, prompt_kind()},
+          :steering_queue | :follow_up_queue,
+          [queued_input()],
           queued_input(),
           restore_position()
-        ) ::
-          {:ok, t()}
-          | {:error, queue_place_error()}
+        ) :: {:ok, t()} | {:error, queue_place_error()}
   # A pending input placed beside itself stays where it is.
-  defp place_taken(
+  defp move_pending_input(
          execution,
-         _rest,
-         {:pending, _kind},
+         _field,
+         _queue,
          {id, revision, _, _, _},
          {side, {id, anchor_revision}}
        )
@@ -605,10 +603,38 @@ defmodule MingaAgent.Session.TurnExecution do
     if revision == anchor_revision, do: {:ok, execution}, else: {:error, :stale_queue_revision}
   end
 
-  defp place_taken(_execution, rest, {from, kind}, entry, placement) do
-    entry = if from == :withdrawn, do: put_elem(entry, 1, elem(entry, 1) + 1), else: entry
+  defp move_pending_input(execution, field, queue, {id, _, _, _, _} = entry, placement) do
+    %{execution | field => List.keydelete(queue, id, 0)}
+    |> place_in_queue(queue_kind(field), entry, placement)
+  end
 
-    with {:ok, placed} <- insert_placed(rest, kind, entry, placement) do
+  @spec place_withdrawn_input(
+          t(),
+          {pos_integer(), pos_integer()},
+          restore_position(),
+          {:error, :already_consumed | :queued_input_not_found}
+        ) :: {:ok, t()} | {:error, queue_place_error()}
+  defp place_withdrawn_input(execution, {id, revision}, placement, not_pending) do
+    case Enum.find(execution.withdrawn, fn {_kind, entry} -> elem(entry, 0) == id end) do
+      nil ->
+        not_pending
+
+      {kind, {^id, ^revision, _, _, _} = entry} = found ->
+        entry = put_elem(entry, 1, revision + 1)
+
+        with {:ok, placed} <- place_in_queue(execution, kind, entry, placement) do
+          {:ok, %{placed | withdrawn: List.delete(execution.withdrawn, found)}}
+        end
+
+      {_kind, _changed} ->
+        {:error, :stale_queue_revision}
+    end
+  end
+
+  @spec place_in_queue(t(), prompt_kind(), queued_input(), restore_position()) ::
+          {:ok, t()} | {:error, queue_place_error()}
+  defp place_in_queue(execution, kind, entry, placement) do
+    with {:ok, placed} <- insert_placed(execution, kind, entry, placement) do
       if pending_size_allowed?(placed), do: {:ok, placed}, else: {:error, :prompt_queue_full}
     end
   end
@@ -666,36 +692,6 @@ defmodule MingaAgent.Session.TurnExecution do
   @spec queue_field(prompt_kind()) :: :steering_queue | :follow_up_queue
   defp queue_field(:steering), do: :steering_queue
   defp queue_field(:follow_up), do: :follow_up_queue
-
-  # Takes the input out of where it is, a queue or the removed inputs.
-  # The result says where it was and which queue it belongs to.
-  @spec take_placeable(t(), pos_integer()) ::
-          {:ok, {:pending | :withdrawn, prompt_kind()}, queued_input(), t()}
-          | {:error, :already_consumed | :queued_input_not_found}
-  defp take_placeable(execution, id) do
-    case find_pending_entry(execution, id) do
-      {:ok, field, queue, entry} ->
-        rest = %{execution | field => List.keydelete(queue, id, 0)}
-        {:ok, {:pending, queue_kind(field)}, entry, rest}
-
-      {:error, _reason} = not_pending ->
-        take_withdrawn(execution, id, not_pending)
-    end
-  end
-
-  @spec take_withdrawn(t(), pos_integer(), {:error, reason}) ::
-          {:ok, {:withdrawn, prompt_kind()}, queued_input(), t()} | {:error, reason}
-        when reason: :already_consumed | :queued_input_not_found
-  defp take_withdrawn(execution, id, not_pending) do
-    case Enum.find(execution.withdrawn, fn {_kind, entry} -> elem(entry, 0) == id end) do
-      nil ->
-        not_pending
-
-      {kind, entry} = found ->
-        rest = %{execution | withdrawn: List.delete(execution.withdrawn, found)}
-        {:ok, {:withdrawn, kind}, entry, rest}
-    end
-  end
 
   @spec insert_placed(t(), prompt_kind(), queued_input(), restore_position()) ::
           {:ok, t()} | {:error, queue_place_error()}

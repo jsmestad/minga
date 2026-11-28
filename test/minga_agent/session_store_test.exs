@@ -1095,13 +1095,31 @@ defmodule MingaAgent.SessionStoreTest do
       assert loaded.continuation.active_request.messages == request.messages
     end
 
-    test "rejects omitted and out-of-range continuation history fields" do
+    test "distinguishes incomplete supported continuations from unknown versions" do
       encoded = ContinuationCodec.encode(Continuation.new())
 
-      for field <- ["boundaries", "branches"] do
-        assert {:error, :invalid_continuation} =
-                 encoded |> Map.delete(field) |> ContinuationCodec.decode()
+      required_fields = [
+        "provenance",
+        "messages",
+        "active_request",
+        "tool_checkpoint",
+        "boundaries",
+        "branches",
+        "revision",
+        "durable_revision"
+      ]
+
+      for version <- [2, 3, 4], field <- required_fields do
+        incomplete = Map.delete(%{encoded | "version" => version}, field)
+        assert ContinuationCodec.decode(incomplete) == {:error, :invalid_continuation}
       end
+
+      assert ContinuationCodec.decode(%{"version" => 99}) ==
+               {:error, {:unknown_continuation_version, 99}}
+    end
+
+    test "rejects an out-of-range continuation history boundary" do
+      encoded = ContinuationCodec.encode(Continuation.new())
 
       assert {:ok, history} =
                Continuation.seed_messages(Continuation.new(), [Context.user("fixture")], 1)

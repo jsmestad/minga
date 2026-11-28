@@ -846,8 +846,11 @@ defmodule MingaAgent.Session.TurnExecutionTest do
       {:ok, edited} = TurnExecution.change_queued_input(mixed, 2, 1, {:replace_text, "s2 edited"})
       {["s1", "s2 edited"], drained} = TurnExecution.dequeue_steering(edited)
 
+      assert {:ok, ^edited} = TurnExecution.place_queued_input(edited, {2, 2}, {:before, {2, 2}})
+
       for {state, identity, placement, reason} <- [
             {edited, {2, 1}, :end, :stale_queue_revision},
+            {edited, {2, 1}, {:removed, :end}, :not_removed},
             {edited, {1, 1}, {:before, {2, 1}}, :stale_queue_revision},
             {edited, {2, 2}, {:before, {2, 1}}, :stale_queue_revision},
             {drained, {1, 1}, :end, :already_consumed},
@@ -856,6 +859,7 @@ defmodule MingaAgent.Session.TurnExecutionTest do
             {mixed, {1, 1}, {:before, {9, 1}}, :anchor_gone},
             {drained, {3, 1}, {:after, {1, 1}}, :anchor_gone},
             {mixed, {1, 1}, {:before, {3, 1}}, :different_queue},
+            {edited, {3, 1}, {:before, {2, 1}}, :different_queue},
             {mixed, {3, 1}, {:after, {2, 1}}, :different_queue}
           ] do
         assert TurnExecution.place_queued_input(state, identity, placement) == {:error, reason}

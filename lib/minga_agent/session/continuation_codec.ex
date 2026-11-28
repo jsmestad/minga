@@ -184,49 +184,45 @@ defmodule MingaAgent.Session.ContinuationCodec do
 
   @doc "Decodes the current lossless format and the previous one-way-import format."
   @spec decode(map()) :: {:ok, Continuation.t()} | {:error, term()}
-  def decode(%{"version" => version} = encoded) when version in [@legacy_version, 3, @version] do
-    required_fields = [
-      "provenance",
-      "messages",
-      "active_request",
-      "tool_checkpoint",
-      "boundaries",
-      "branches",
-      "revision",
-      "durable_revision"
-    ]
+  def decode(%{"version" => version}) when version not in [@legacy_version, 3, @version],
+    do: {:error, {:unknown_continuation_version, version}}
 
-    with true <-
-           Enum.all?(required_fields, &Map.has_key?(encoded, &1)) ||
-             {:error, :invalid_continuation},
-         :ok <- validate_version_tags(encoded, version),
+  def decode(
+        %{
+          "version" => version,
+          "provenance" => provenance,
+          "messages" => messages,
+          "active_request" => active_request,
+          "tool_checkpoint" => tool_checkpoint,
+          "boundaries" => boundaries,
+          "branches" => branches,
+          "revision" => revision,
+          "durable_revision" => durable_revision
+        } = encoded
+      ) do
+    with :ok <- validate_version_tags(encoded, version),
          :ok <- validate_current_epoch_fields(encoded, version),
          {:ok, prefixes} <- decode_prefixes(encoded, version),
-         {:ok, provenance} <- decode_provenance(encoded["provenance"]),
-         {:ok, messages} <- decode_terms(encoded["messages"]),
-         {:ok, active_request} <- decode_request(encoded["active_request"], prefixes),
-         {:ok, tool_checkpoint} <- decode_checkpoint(encoded["tool_checkpoint"]),
-         {:ok, boundaries} <- decode_boundaries(encoded["boundaries"]),
-         {:ok, branches} <- decode_branches(encoded["branches"]),
-         {:ok, continuation} <-
-           Continuation.restore(
-             messages,
-             encoded["revision"],
-             encoded["durable_revision"],
-             boundaries,
-             branches,
-             provenance,
-             tool_checkpoint,
-             active_request: active_request,
-             prefixes: prefixes
-           ) do
-      {:ok, continuation}
-    else
-      {:error, _reason} = error -> error
+         {:ok, provenance} <- decode_provenance(provenance),
+         {:ok, messages} <- decode_terms(messages),
+         {:ok, active_request} <- decode_request(active_request, prefixes),
+         {:ok, tool_checkpoint} <- decode_checkpoint(tool_checkpoint),
+         {:ok, boundaries} <- decode_boundaries(boundaries),
+         {:ok, branches} <- decode_branches(branches) do
+      Continuation.restore(
+        messages,
+        revision,
+        durable_revision,
+        boundaries,
+        branches,
+        provenance,
+        tool_checkpoint,
+        active_request: active_request,
+        prefixes: prefixes
+      )
     end
   end
 
-  def decode(%{"version" => version}), do: {:error, {:unknown_continuation_version, version}}
   def decode(_encoded), do: {:error, :invalid_continuation}
 
   @spec validate_version_tags(map(), pos_integer()) :: :ok | {:error, :invalid_continuation}
