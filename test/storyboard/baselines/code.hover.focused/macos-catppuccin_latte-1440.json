@@ -13,173 +13,23 @@
   },
   {
    "frame": [
-    118,
-    94,
-    77,
-    17
+    111,
+    93,
+    461,
+    288
    ],
-   "role": "AXStaticText",
-   "value": "\u250c\u2500 elixir "
+   "role": "AXTextArea",
+   "value": "\u250c\u2500 elixir \u2500\ngreet(name :: String.t()) :: String.t()\n\u2514\u2500\n\nReturns a greeting for the given name.\n\nThe name is preserved exactly, including whitespace and punctuation. The return value is a string, not terminal output.\n\nExamples\n\n\u250c\u2500 elixir \u2500\ngreet(\"Maya\")\n#=> \"Hello, Maya\"\n\u2514\u2500\n\nA caller can use the same function for dialog labels, notifications and logs. It does not read the active project or modify the editor.\n\nSee the String reference for character and encoding examples."
   },
   {
    "frame": [
-    193,
-    94,
-    10,
-    17
+    160.5,
+    365,
+    97.5,
+    16
    ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    118,
-    115,
-    292,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "greet(name :: String.t()) :: String.t()"
-  },
-  {
-   "frame": [
-    118,
-    136,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2514"
-  },
-  {
-   "frame": [
-    126,
-    136,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    110,
-    163,
-    234,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Returns a greeting for the given name."
-  },
-  {
-   "frame": [
-    110,
-    189,
-    457,
-    34
-   ],
-   "role": "AXStaticText",
-   "value": "The name is preserved exactly, including whitespace and punctuation. The return value is a string, not terminal output."
-  },
-  {
-   "frame": [
-    110,
-    231,
-    69,
-    19
-   ],
-   "role": "AXStaticText",
-   "value": "Examples"
-  },
-  {
-   "frame": [
-    118,
-    262,
-    77,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u250c\u2500 elixir "
-  },
-  {
-   "frame": [
-    193,
-    262,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    118,
-    283,
-    99,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "greet(\"Maya\")"
-  },
-  {
-   "frame": [
-    118,
-    304,
-    129,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "#=> \"Hello, Maya\""
-  },
-  {
-   "frame": [
-    118,
-    325,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2514"
-  },
-  {
-   "frame": [
-    126,
-    325,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    110,
-    352,
-    463,
-    34
-   ],
-   "role": "AXStaticText",
-   "value": "A caller can use the same function for dialog labels, notifications and logs. It does not read the active project or modify the editor."
-  },
-  {
-   "frame": [
-    110,
-    394,
-    52,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "See the "
-  },
-  {
-   "frame": [
-    258,
-    394,
-    235,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": " for character and encoding examples."
+   "label": "String reference",
+   "role": "AXLink"
   }
  ],
  "grid": {

@@ -33,7 +33,7 @@
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-79 #4c4f69 #eff1f5 -
-1 0-5 #7287fd #ccd0da bold
+1 0-5 #1650c0 #ccd0da bold
 1 6-6 #eff1f5 #1e66f5 reverse
 1 7-10 #1e66f5 #eff1f5 -
 1 11-11 #8c8fa1 #eff1f5 -

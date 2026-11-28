@@ -36,23 +36,13 @@
   },
   {
    "frame": [
-    251,
-    108,
-    238,
-    18
+    252,
+    109,
+    476,
+    34
    ],
-   "role": "AXStaticText",
-   "value": "Minga \u00b7 Clarify the plan limit message"
-  },
-  {
-   "frame": [
-    251,
-    126,
-    135,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Unreviewed \u00b7 just now"
+   "role": "AXTextArea",
+   "value": "Minga \u00b7 Clarify the plan limit message\nUnreviewed \u00b7 just now"
   }
  ],
  "grid": {
@@ -152,7 +142,7 @@
    "frame": [
     240,
     101,
-    260,
+    500,
     50
    ],
    "part": "hover.document",

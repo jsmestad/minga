@@ -2153,8 +2153,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#7287fd on #ccd0da", "#8c8fa1 on #eff1f5", "#eff1f5 on #1e66f5"]
-reason = "The existing chrome, gutter numerals and Normal label use the same inks outside the popup."
+pairs = ["#8c8fa1 on #eff1f5", "#eff1f5 on #1e66f5"]
+reason = "The existing muted chrome text and Normal label use the same inks outside the popup."
 issue = 4137
 
 [[exception]]

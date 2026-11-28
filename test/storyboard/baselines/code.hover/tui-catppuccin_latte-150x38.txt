@@ -60,7 +60,7 @@
 1 57-59 #4c4f69 #eff1f5 -
 1 60-62 #8c8fa1 #eff1f5 -
 1 63-149 #4c4f69 #eff1f5 -
-2 0-5 #7287fd #ccd0da bold
+2 0-5 #1650c0 #ccd0da bold
 2 6-6 #eff1f5 #1e66f5 reverse
 2 7-10 #1e66f5 #eff1f5 -
 2 11-11 #8c8fa1 #eff1f5 -

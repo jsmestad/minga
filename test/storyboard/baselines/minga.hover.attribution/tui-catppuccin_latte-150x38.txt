@@ -70,7 +70,7 @@
 2 26-26 #4c4f69 #eff1f5 -
 2 27-28 #8839ef #eff1f5 bold
 2 29-149 #4c4f69 #eff1f5 -
-3 0-4 #7287fd #ccd0da bold
+3 0-4 #1650c0 #ccd0da bold
 3 5-5 #8839ef #d5c3f4 -
 3 6-7 #4c4f69 #ccd0da -
 3 8-10 #8839ef #eff1f5 bold

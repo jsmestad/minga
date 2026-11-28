@@ -13,73 +13,13 @@
   },
   {
    "frame": [
-    110,
-    92,
-    147,
-    18
+    111,
+    93,
+    476,
+    101
    ],
-   "role": "AXStaticText",
-   "value": "Unused argument name"
-  },
-  {
-   "frame": [
-    118,
-    120,
-    77,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u250c\u2500 elixir "
-  },
-  {
-   "frame": [
-    193,
-    120,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    118,
-    141,
-    292,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "greet(name :: String.t()) :: String.t()"
-  },
-  {
-   "frame": [
-    118,
-    162,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2514"
-  },
-  {
-   "frame": [
-    126,
-    162,
-    10,
-    17
-   ],
-   "role": "AXStaticText",
-   "value": "\u2500"
-  },
-  {
-   "frame": [
-    110,
-    189,
-    234,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Returns a greeting for the given name."
+   "role": "AXTextArea",
+   "value": "Unused argument name\n\n\u250c\u2500 elixir \u2500\ngreet(name :: String.t()) :: String.t()\n\u2514\u2500\n\nReturns a greeting for the given name."
   }
  ],
  "grid": {
@@ -180,7 +120,7 @@
     99,
     85,
     500,
-    129
+    117
    ],
    "part": "hover.document",
    "text": "Hover documentation"
@@ -190,15 +130,15 @@
     99,
     85,
     500,
-    157
+    145
    ],
    "part": "hover.panel"
   },
   {
-   "baseline": 230.5,
+   "baseline": 218.5,
    "frame": [
     512,
-    219,
+    207,
     75,
     15
    ],
