@@ -648,19 +648,16 @@ defmodule Minga.Session.StagedDrafts do
     end
   end
 
-  # The view id and workspace id come from the decoded drafts; a view whose
-  # drafts are all unreadable is still reported so its losses are named.
-  @spec stored_view(String.t(), [{entry(), String.t() | nil, non_neg_integer() | nil}, ...]) ::
+  @spec stored_view(String.t(), [entry(), ...], {String.t(), non_neg_integer()} | nil) ::
           stored_view()
-  defp stored_view(dir, decoded) do
-    owner = Enum.find_value(decoded, fn {_entry, view_id, ws} -> view_id && {view_id, ws} end)
+  defp stored_view(dir, entries, owner) do
     {view_id, workspace_id} = owner || {"", nil}
 
     %{
       dir: dir,
       view_id: view_id,
       workspace_id: workspace_id,
-      entries: Enum.map(decoded, &elem(&1, 0)),
+      entries: entries,
       retired: false
     }
   end
@@ -674,33 +671,41 @@ defmodule Minga.Session.StagedDrafts do
   defp load_names(dir, names, project_root, opts) do
     case read_pending(dir) do
       {:ok, pending} ->
-        {skipped, kept} = Enum.split_with(names, &MapSet.member?(pending, &1))
-
-        case {Enum.flat_map(kept, &load_entry(Path.join(dir, &1), project_root, opts)), skipped} do
-          {[], []} -> nil
-          {[], _pending_only} -> retired_view(dir)
-          {entries, _skipped} -> stored_view(dir, entries)
-        end
+        load_live_names(dir, names, pending, project_root, opts)
 
       {:error, reason} ->
         retained =
           for name <- names, String.ends_with?(name, @extension) do
-            {{:retained, Path.join(dir, name), name, {:read_failed, reason}}, nil, nil}
+            {:retained, Path.join(dir, name), name, {:read_failed, reason}}
           end
 
-        if retained == [], do: nil, else: stored_view(dir, retained)
+        if retained == [], do: nil, else: stored_view(dir, retained, nil)
     end
   end
 
-  @spec load_entry(String.t(), String.t(), keyword()) :: [
-          {entry(), String.t() | nil, non_neg_integer() | nil}
-        ]
-  defp load_entry(file, project_root, opts) do
-    # A temporary file may belong to a write that is still in progress, in
-    # this process or another; loading never touches it.
-    if String.ends_with?(file, @extension),
-      do: [read_entry(file, project_root, opts)],
-      else: []
+  @spec load_live_names(String.t(), [String.t()], MapSet.t(String.t()), String.t(), keyword()) ::
+          stored_view() | nil
+  defp load_live_names(dir, names, pending, project_root, opts) do
+    # A temporary file can belong to a write in progress. Load only published drafts.
+    live =
+      for name <- names,
+          String.ends_with?(name, @extension),
+          not MapSet.member?(pending, name),
+          do: name
+
+    case live do
+      [] ->
+        if Enum.any?(names, &MapSet.member?(pending, &1)), do: retired_view(dir)
+
+      _ ->
+        {entries, owner} =
+          Enum.map_reduce(live, nil, fn name, owner ->
+            {entry, view_id, workspace_id} = read_entry(Path.join(dir, name), project_root, opts)
+            {entry, owner || (view_id && {view_id, workspace_id})}
+          end)
+
+        stored_view(dir, entries, owner)
+    end
   end
 
   @spec read_entry(String.t(), String.t(), keyword()) ::
@@ -798,9 +803,9 @@ defmodule Minga.Session.StagedDrafts do
   @spec decode(String.t(), map(), String.t()) ::
           {entry(), String.t() | nil, non_neg_integer() | nil}
   defp decode(file, %{"format" => @format, "version" => @current_version} = map, root) do
-    name = lost_name(map, file)
+    raw_path = decode_raw_path(map)
 
-    with {:ok, path} <- decode_path(Map.get(map, "path")),
+    with {:ok, path} <- relative_path(raw_path),
          {:ok, view_id, workspace_id} <- decode_owner(map, root),
          :ok <- not_lost(map),
          {:ok, base} <- decode_optional_bytes(Map.get(map, "base")),
@@ -811,16 +816,16 @@ defmodule Minga.Session.StagedDrafts do
 
       {{:ok, file, draft}, view_id, workspace_id}
     else
-      {:error, reason} -> {{:lost, file, name, reason}, nil, nil}
+      {:error, reason} -> lost_entry(file, raw_path, reason)
     end
   end
 
   defp decode(file, %{"format" => @format, "version" => version} = map, _root)
        when version != @current_version,
-       do: {{:lost, file, lost_name(map, file), {:unsupported_version, version}}, nil, nil}
+       do: lost_entry(file, decode_raw_path(map), {:unsupported_version, version})
 
   defp decode(file, map, _root),
-    do: {{:lost, file, lost_name(map, file), :invalid_format}, nil, nil}
+    do: lost_entry(file, decode_raw_path(map), :invalid_format)
 
   @spec decode_origins(StagedDraft.content(), term()) :: [DraftOrigins.range()]
   defp decode_origins(bytes, [fingerprint, records]) when is_binary(bytes) and is_list(records) do
@@ -864,27 +869,23 @@ defmodule Minga.Session.StagedDrafts do
   defp not_lost(%{"lost" => "too_large"}), do: {:error, :too_large}
   defp not_lost(_map), do: :ok
 
-  @spec lost_name(map(), String.t()) :: String.t()
-  defp lost_name(map, file) do
-    with encoded when is_binary(encoded) <- Map.get(map, "path"),
-         {:ok, path} when path != "" <- Base.decode64(encoded) do
-      path
-    else
-      _unnamed -> Path.basename(file)
-    end
-  end
+  @spec lost_entry(String.t(), String.t() | nil, term()) :: {entry(), nil, nil}
+  defp lost_entry(file, raw_path, reason),
+    do: {{:lost, file, raw_path || Path.basename(file), reason}, nil, nil}
 
-  @spec decode_path(term()) :: {:ok, String.t()} | {:error, :invalid_path}
-  defp decode_path(encoded) when is_binary(encoded) do
+  @spec decode_raw_path(map()) :: String.t() | nil
+  defp decode_raw_path(%{"path" => encoded}) when is_binary(encoded) do
     case Base.decode64(encoded) do
-      {:ok, path} when path != "" -> relative_path(path)
-      _invalid -> {:error, :invalid_path}
+      {:ok, path} when path != "" -> path
+      _unnamed -> nil
     end
   end
 
-  defp decode_path(_encoded), do: {:error, :invalid_path}
+  defp decode_raw_path(_map), do: nil
 
-  @spec relative_path(String.t()) :: {:ok, String.t()} | {:error, :invalid_path}
+  @spec relative_path(String.t() | nil) :: {:ok, String.t()} | {:error, :invalid_path}
+  defp relative_path(nil), do: {:error, :invalid_path}
+
   defp relative_path(path) do
     if Path.type(path) == :relative and ".." not in Path.split(path),
       do: {:ok, path},

@@ -163,6 +163,73 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
            )
   end
 
+  test "consuming a code-action reply keeps its generation but frees its reference" do
+    client = self()
+    buffer = spawn_process()
+    context = document_context(client, buffer)
+    ref = make_ref()
+    next_ref = make_ref()
+
+    assert {:ok, pending} =
+             PendingRequests.track_workspace_response(
+               PendingRequests.new(),
+               ref,
+               :code_action,
+               context,
+               nil,
+               {0, 0}
+             )
+
+    assert {:error, :duplicate_ref} =
+             PendingRequests.track_workspace_response(
+               pending,
+               ref,
+               :code_action,
+               context,
+               nil,
+               {0, 0}
+             )
+
+    assert {:ok, {:workspace_response, :code_action, generation, ^context, nil, {0, 0}}, pending} =
+             PendingRequests.take(pending, ref)
+
+    assert PendingRequests.take(pending, ref) == :error
+
+    assert PendingRequests.workspace_generation_current?(
+             pending,
+             :code_action,
+             buffer,
+             generation
+           )
+
+    assert {:ok, pending} = PendingRequests.track_hover(pending, ref, client)
+
+    assert {:ok, newer} =
+             PendingRequests.track_workspace_response(
+               pending,
+               next_ref,
+               :code_action,
+               context,
+               nil,
+               {0, 0}
+             )
+
+    retired = PendingRequests.retire_buffer(pending, buffer)
+
+    for state <- [newer, retired] do
+      assert PendingRequests.fetch(state, ref) == {:ok, {:hover, client}}
+
+      refute PendingRequests.workspace_generation_current?(
+               state,
+               :code_action,
+               buffer,
+               generation
+             )
+    end
+
+    assert PendingRequests.fetch(PendingRequests.retire_buffer(newer, buffer), next_ref) == :error
+  end
+
   test "L07 responses and L08 inlay use typed variants" do
     client = spawn_process()
     buffer = spawn_process()
@@ -370,6 +437,9 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
     current_ref = make_ref()
     other_ref = make_ref()
     response_ref = make_ref()
+    rename_ref = make_ref()
+    workspace_ref = make_ref()
+    context = document_context(self(), spawn_process())
     format = operation(spawn_process(), make_ref())
 
     assert {:ok, pending} =
@@ -395,11 +465,40 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
                nil
              )
 
+    assert {:ok, pending} =
+             PendingRequests.track_workspace_operation(
+               pending,
+               rename_ref,
+               :rename,
+               3,
+               10,
+               context
+             )
+
+    assert {:ok, pending} =
+             PendingRequests.track_workspace_response(
+               pending,
+               workspace_ref,
+               :code_action,
+               context,
+               10,
+               {0, 0}
+             )
+
     assert {:ok, pending} = PendingRequests.track_format(pending, format)
 
-    {_requests, pending} = PendingRequests.take_operations_for_tab(pending, 10)
+    expected =
+      for {ref, request} <- pending.by_ref, ref in [current_ref, rename_ref], do: request
+
+    assert {^expected, pending} = PendingRequests.take_operations_for_tab(pending, 10)
+    assert {[], ^pending} = PendingRequests.take_operations_for_tab(pending, 10)
 
     assert PendingRequests.fetch(pending, current_ref) == :error
+    assert PendingRequests.fetch(pending, rename_ref) == :error
+
+    assert {:ok, {:workspace_response, :code_action, _, ^context, 10, {0, 0}}} =
+             PendingRequests.fetch(pending, workspace_ref)
+
     assert PendingRequests.fetch(pending, other_ref) == {:ok, {:operation, :rename, 2, 20}}
 
     assert {:ok, {:response, :code_lens, _client, _buffer, 0, nil, nil}} =
