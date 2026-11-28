@@ -1300,7 +1300,7 @@ defmodule Minga.Buffer.ProvenanceTest do
       end
     end
 
-    # Found by the property above (#4441). Your 4-byte run was made by a replacement. The last batch replaces one of
+    # Found by the property above (#4441). Your 4-byte run was made by a replacement. The last command replaces one of
     # its bytes and deletes its first. One change at a time, the replacement's record retires after the first change
     # and the second edits the run in place: one 3-byte run. In one pass the record is still there when the run is
     # split, so the new byte gets a record of its own. Both records retire when the pass ends, and the two runs must
@@ -1328,7 +1328,8 @@ defmodule Minga.Buffer.ProvenanceTest do
             else: edit_command(state, a, b, c, inserted)
         end)
 
-      state |> batch_edit(102, 169, 10, "xéx") |> assert_matches()
+      # `batch_edit/5` compares the one pass with one change at a time on every command it applies.
+      assert_matches(state)
     end
 
     # Chains of steps of one task over one spot, then your replacement around it, then the task's reject.
