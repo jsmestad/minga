@@ -567,6 +567,40 @@ defmodule MingaEditor.Window do
     end
   end
 
+  @doc """
+  Carries the closed folds and the available fold ranges through one buffer edit.
+
+  Without this, a line added above a closed fold leaves the fold on the old lines until the next parse, and that parse then drops it because no range starts there any more. The cursor and viewport are not touched: the buffer and the scroll stage own those.
+
+  `mode` is `:reveal` for the window the writer is typing in and `:move` for every other window; see `t:MingaEditor.FoldMap.edit_mode/0`.
+  """
+  @spec apply_edit(t(), Minga.Buffer.EditDelta.t(), FoldMap.edit_mode()) :: t()
+  def apply_edit(
+        %__MODULE__{fold_ranges: [], fold_map: %FoldMap{folds: []}} = window,
+        _delta,
+        _mode
+      ),
+      do: window
+
+  # An edit that starts and ends on one line, which is nearly every keystroke, leaves every line where it was.
+  def apply_edit(
+        %__MODULE__{} = window,
+        %Minga.Buffer.EditDelta{
+          start_position: {line, _},
+          old_end_position: {line, _},
+          new_end_position: {line, _}
+        },
+        _mode
+      ),
+      do: window
+
+  def apply_edit(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, delta, mode) do
+    case {FoldMap.apply_edit(fm, delta, mode), FoldRange.apply_edits(ranges, delta)} do
+      {^fm, ^ranges} -> window
+      {new_fm, new_ranges} -> %{window | fold_map: new_fm, fold_ranges: new_ranges}
+    end
+  end
+
   @doc "Unfolds any folds that contain the given lines (used by search auto-unfold)."
   @spec unfold_containing(t(), [non_neg_integer()]) :: t()
   def unfold_containing(%__MODULE__{fold_map: fm} = window, lines) do

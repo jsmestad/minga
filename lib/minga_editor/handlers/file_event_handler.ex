@@ -196,11 +196,33 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     state = GuiSearchWorkflow.buffer_changed(state, event)
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
     state = %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
+    {state, folds_moved?} = move_folds(state, event)
 
-    if redraw_shown_buffer?(state, event) or FileTreeFreshness.buffer_under_tree?(state, buffer) do
+    if folds_moved? or redraw_shown_buffer?(state, event) or
+         FileTreeFreshness.buffer_under_tree?(state, buffer) do
       {state, [{:render, 16}]}
     else
       {state, []}
+    end
+  end
+
+  # Folds are stored as line numbers, so an edit that adds or removes lines has to move them. A frame follows
+  # for any writer: the frame the user's own command drew may have been built before this event arrived.
+  # A bulk change (undo, redo, a replaced document) carries no delta; its folds wait for the next parse.
+  @spec move_folds(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
+          {EditorState.t(), boolean()}
+  defp move_folds(state, %Minga.Events.BufferChangedEvent{delta: nil}), do: {state, false}
+
+  defp move_folds(state, %Minga.Events.BufferChangedEvent{buffer: buffer, delta: delta} = event) do
+    windows = state.workspace.windows
+
+    case MingaEditor.State.Windows.apply_buffer_edit(windows, buffer, delta, event.source) do
+      ^windows ->
+        {state, false}
+
+      moved ->
+        workspace = MingaEditor.Session.State.set_windows(state.workspace, moved)
+        {%{state | workspace: workspace}, true}
     end
   end
 

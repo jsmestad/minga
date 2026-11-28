@@ -500,4 +500,64 @@ defmodule MingaEditor.FoldMapTest do
       end
     end
   end
+
+  describe "apply_edit/3" do
+    test "nested folds move together and a fold the edit removed is dropped" do
+      fm =
+        FoldMap.from_ranges([
+          FoldRange.new!(5, 30),
+          FoldRange.new!(10, 20),
+          FoldRange.new!(40, 45)
+        ])
+
+      added_above = Minga.Buffer.EditDelta.insertion(0, {2, 0}, "", {4, 0})
+      assert ranges(FoldMap.apply_edit(fm, added_above, :move)) == [{7, 32}, {12, 22}, {42, 47}]
+
+      first_line_removed = Minga.Buffer.EditDelta.deletion(0, 0, {40, 0}, {41, 0})
+      assert ranges(FoldMap.apply_edit(fm, first_line_removed, :move)) == [{5, 30}, {10, 20}]
+    end
+
+    test "in reveal mode a fold opens when the edit adds a line it would hide; in move mode it grows" do
+      fm =
+        FoldMap.from_ranges([
+          FoldRange.new!(5, 30),
+          FoldRange.new!(10, 20),
+          FoldRange.new!(40, 45)
+        ])
+
+      # `o` on the summary line of the outer fold: the new line, and the cursor on it, would be hidden.
+      opened_below_summary = Minga.Buffer.EditDelta.insertion(0, {5, 9}, "", {6, 0})
+
+      assert ranges(FoldMap.apply_edit(fm, opened_below_summary, :reveal)) == [{11, 21}, {41, 46}]
+
+      assert ranges(FoldMap.apply_edit(fm, opened_below_summary, :move)) ==
+               [{5, 31}, {11, 21}, {41, 46}]
+    end
+
+    test "typing or indenting on a hidden line keeps the fold closed in both modes" do
+      fm = FoldMap.from_ranges([FoldRange.new!(10, 20)])
+
+      for delta <- [
+            Minga.Buffer.EditDelta.insertion(0, {15, 3}, "", {15, 4}),
+            Minga.Buffer.EditDelta.insertion(0, {15, 0}, "", {15, 2}),
+            Minga.Buffer.EditDelta.deletion(0, 0, {10, 0}, {10, 2})
+          ],
+          mode <- [:move, :reveal] do
+        assert FoldMap.apply_edit(fm, delta, mode) === fm
+      end
+    end
+
+    test "an edit below every fold returns the same fold map" do
+      fm = FoldMap.from_ranges([FoldRange.new!(5, 30)])
+
+      assert FoldMap.apply_edit(
+               fm,
+               Minga.Buffer.EditDelta.insertion(0, {31, 0}, "", {32, 0}),
+               :reveal
+             ) ===
+               fm
+    end
+
+    defp ranges(fm), do: Enum.map(FoldMap.folds(fm), &{&1.start_line, &1.end_line})
+  end
 end

@@ -78,4 +78,84 @@ defmodule MingaEditor.WindowTest do
       assert Window.popup?(popup_window)
     end
   end
+
+  describe "apply_edit/3" do
+    alias Minga.Buffer.EditDelta
+    alias Minga.Editing.Fold.Range, as: FoldRange
+    alias MingaEditor.FoldMap
+
+    defp folded_window do
+      make_window()
+      |> Window.set_fold_ranges([FoldRange.new!(2, 4), FoldRange.new!(10, 20)])
+      |> Window.fold_at(10)
+    end
+
+    defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
+
+    test "a closed fold stays closed when a line is added above it and the parser reports the moved range" do
+      window =
+        Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal)
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{11, 21}]
+      assert spans(window.fold_ranges) == [{3, 5}, {11, 21}]
+
+      reparsed = Window.set_fold_ranges(window, [FoldRange.new!(3, 5), FoldRange.new!(11, 21)])
+      assert spans(FoldMap.folds(reparsed.fold_map)) == [{11, 21}]
+    end
+
+    test "the available ranges move before the parser answers, so a fold toggled in between lands on the right lines" do
+      window =
+        folded_window()
+        |> Window.apply_edit(EditDelta.insertion(0, {0, 0}, "", {1, 0}), :move)
+        |> Window.fold_at(3)
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{3, 5}, {11, 21}]
+    end
+
+    test "a line opened below a closed fold's summary line opens the fold where the writer types and grows it elsewhere" do
+      opened = EditDelta.insertion(0, {10, 8}, "", {11, 0})
+
+      typing = Window.apply_edit(folded_window(), opened, :reveal)
+      assert FoldMap.folds(typing.fold_map) == []
+      assert spans(typing.fold_ranges) == [{2, 4}, {10, 21}]
+
+      other = Window.apply_edit(folded_window(), opened, :move)
+      assert spans(FoldMap.folds(other.fold_map)) == [{10, 21}]
+      assert spans(other.fold_ranges) == [{2, 4}, {10, 21}]
+    end
+
+    test "an edit below every fold returns the same window" do
+      window = folded_window()
+
+      assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0}), :reveal) ===
+               window
+    end
+
+    test "an edit that stays on one line returns the same window" do
+      window = folded_window()
+
+      for delta <- [
+            EditDelta.insertion(0, {15, 2}, "", {15, 3}),
+            EditDelta.deletion(0, 0, {10, 0}, {10, 2}),
+            EditDelta.replacement(0, 0, {20, 0}, {20, 4}, "", {20, 2})
+          ] do
+        assert Window.apply_edit(window, delta, :reveal) === window
+      end
+    end
+
+    test "lines replaced by the same number of lines still remove a fold whose first line they replaced" do
+      replaced = EditDelta.replacement(0, 0, {9, 0}, {11, 4}, "", {11, 2})
+      window = Window.apply_edit(folded_window(), replaced, :move)
+
+      assert FoldMap.folds(window.fold_map) == []
+      assert spans(window.fold_ranges) == [{2, 4}]
+    end
+
+    test "a window with no folds is returned as it is" do
+      window = make_window()
+
+      assert Window.apply_edit(window, EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal) ===
+               window
+    end
+  end
 end

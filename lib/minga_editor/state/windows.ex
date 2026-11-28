@@ -187,6 +187,26 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
+  @doc """
+  Carries the folds of every window showing a buffer through one edit to it.
+
+  Only the user's own edit, and only in the active window, opens a fold whose hidden lines it adds to or removes from: that is the one window whose cursor follows the edit. Other windows and other writers leave every fold closed.
+  """
+  @spec apply_buffer_edit(t(), pid(), Minga.Buffer.EditDelta.t(), Minga.Buffer.EditSource.t()) ::
+          t()
+  def apply_buffer_edit(%__MODULE__{active: active} = state, buffer, delta, source)
+      when is_pid(buffer) do
+    replacements =
+      for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map,
+          mode = if(id == active and source == :user, do: :reveal, else: :move),
+          moved = Window.apply_edit(window, delta, mode),
+          moved != window,
+          into: %{},
+          do: {id, moved}
+
+    if replacements == %{}, do: state, else: replace_buffer_windows(state, buffer, replacements)
+  end
+
   @doc "Replaces text-object positions in one window."
   @spec set_textobject_positions(t(), Window.id(), map()) :: t()
   def set_textobject_positions(%__MODULE__{} = state, id, positions) when is_map(positions) do
