@@ -556,18 +556,11 @@ defmodule Minga.Extension.ArtifactInventory do
 
   defp decode_atoms(rest, remaining, encoding, length_mode, acc) when remaining > 0 do
     with {:ok, size, after_length} <- decode_atom_length(rest, length_mode),
-         true <- byte_size(after_length) >= size do
-      <<name::binary-size(^size), tail::binary>> = after_length
-
-      case normalize_atom_name(name, encoding) do
-        {:ok, normalized} ->
-          decode_atoms(tail, remaining - 1, encoding, length_mode, [normalized | acc])
-
-        {:error, _reason} = error ->
-          error
-      end
+         <<name::binary-size(^size), tail::binary>> <- after_length,
+         {:ok, normalized} <- normalize_atom_name(name, encoding) do
+      decode_atoms(tail, remaining - 1, encoding, length_mode, [normalized | acc])
     else
-      false -> {:error, :truncated_atom_name}
+      short when is_binary(short) -> {:error, :truncated_atom_name}
       {:error, _reason} = error -> error
     end
   end

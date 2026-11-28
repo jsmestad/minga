@@ -137,8 +137,7 @@ defmodule MingaAgent.MCP.ServerConfig do
   defp reject_duplicate_names(configs) do
     duplicate_names =
       configs
-      |> Enum.map(& &1.name)
-      |> Enum.frequencies()
+      |> Enum.frequencies_by(& &1.name)
       |> Enum.filter(fn {_name, count} -> count > 1 end)
       |> Enum.map(&elem(&1, 0))
 

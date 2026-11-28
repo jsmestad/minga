@@ -196,15 +196,16 @@ defmodule MingaAgent.MCP.ServerConfigTest do
     assert reason =~ "cannot contain nil"
   end
 
-  test "normalize_list rejects duplicate enabled server names" do
-    assert {:error, reason} =
-             ServerConfig.normalize_list([
-               %{name: "tools", command: "node"},
-               %{name: "tools", command: "python"}
-             ])
+  test "normalize_list reports every duplicate name after validating enabled configs" do
+    configs =
+      for name <- ["tools", "files", "tools", "files", "tools"],
+          do: %{name: name, command: "node"}
 
-    assert reason =~ "unique"
-    assert reason =~ "tools"
+    assert ServerConfig.normalize_list(configs) ==
+             {:error, "MCP server names must be unique, duplicates: files, tools"}
+
+    assert ServerConfig.normalize_list(configs ++ [%{name: "broken"}]) ==
+             {:error, "MCP server command is required"}
   end
 
   test "normalize_list ignores disabled duplicate names" do
