@@ -154,57 +154,31 @@ defmodule MingaEditor.Agent.SemanticUI.Entry do
 
   @spec payload(surface(), term()) :: {:ok, payload()} | {:error, term()}
   defp payload(:panel, %ExtensionPanel.Panel{} = panel), do: panel(panel)
-  defp payload(:dashboard_section, blocks) when is_list(blocks), do: dashboard_content(blocks, [])
+
+  defp payload(:dashboard_section, blocks) do
+    if content_blocks_valid?(blocks),
+      do: {:ok, blocks},
+      else: {:error, {:invalid_payload, :dashboard_section}}
+  end
+
   defp payload(:transcript_enrichment, body), do: transcript_body(body)
   defp payload(surface, _payload), do: {:error, {:invalid_payload, surface}}
 
-  @spec dashboard_content([term()], [Content.t()]) :: {:ok, [Content.t()]} | {:error, term()}
-  defp dashboard_content([], acc), do: {:ok, Enum.reverse(acc)}
-
-  defp dashboard_content([%module{} = block | rest], acc),
-    do: dashboard_content_module(module, block, rest, acc)
-
-  defp dashboard_content([_block | _rest], _acc),
-    do: {:error, {:invalid_payload, :dashboard_section}}
-
-  @spec dashboard_content_module(module(), struct(), [term()], [Content.t()]) ::
-          {:ok, [Content.t()]} | {:error, term()}
-  defp dashboard_content_module(module, block, rest, acc) do
-    if extension_panel_content_module?(module) and content_block_valid?(block) do
-      dashboard_content(rest, [block | acc])
-    else
-      {:error, {:invalid_payload, :dashboard_section}}
-    end
-  end
-
-  @spec extension_panel_content_module?(module()) :: boolean()
-  defp extension_panel_content_module?(module) do
-    module in [
-      Minga.RenderModel.UI.ExtensionPanel.Content.Text,
-      Minga.RenderModel.UI.ExtensionPanel.Content.StyledText,
-      Minga.RenderModel.UI.ExtensionPanel.Content.Table,
-      Minga.RenderModel.UI.ExtensionPanel.Content.KeyValue,
-      Minga.RenderModel.UI.ExtensionPanel.Content.Separator,
-      Minga.RenderModel.UI.ExtensionPanel.Content.Progress,
-      Minga.RenderModel.UI.ExtensionPanel.Content.Tree,
-      Minga.RenderModel.UI.ExtensionPanel.Content.Unknown
-    ]
-  end
-
   @spec panel(ExtensionPanel.Panel.t()) :: {:ok, ExtensionPanel.Panel.t()} | {:error, term()}
   defp panel(%ExtensionPanel.Panel{} = panel) do
-    with true <- is_binary(panel.extension),
-         true <- is_binary(panel.panel_id),
-         true <- is_binary(panel.title),
-         true <- panel.position in [:bottom, :right, :float],
-         true <- valid_panel_size?(panel.size),
-         true <- is_boolean(panel.visible?),
-         true <- is_list(panel.content) and Enum.all?(panel.content, &content_block_valid?/1) do
+    if is_binary(panel.extension) and is_binary(panel.panel_id) and
+         is_binary(panel.title) and panel.position in [:bottom, :right, :float] and
+         valid_panel_size?(panel.size) and is_boolean(panel.visible?) and
+         content_blocks_valid?(panel.content) do
       {:ok, panel}
     else
-      false -> {:error, {:invalid_payload, :panel}}
+      {:error, {:invalid_payload, :panel}}
     end
   end
+
+  @spec content_blocks_valid?(term()) :: boolean()
+  defp content_blocks_valid?(blocks),
+    do: is_list(blocks) and Enum.all?(blocks, &content_block_valid?/1)
 
   @spec valid_panel_size?(term()) :: boolean()
   defp valid_panel_size?({:percent, value}) when is_integer(value),
