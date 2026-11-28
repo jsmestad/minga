@@ -300,7 +300,7 @@ defmodule Minga.Parser.EventRouter do
       with buffer_pid when is_pid(buffer_pid) <- BufferRegistry.resolve(work.buffers, buffer_id),
            {:ok, next_work, completed} <-
              ParseSync.complete_parse(work, port, buffer_pid, version) do
-        correlation = EventCorrelation.new(completed.generation, version)
+        correlation = BufferRegistration.completed_correlation(completed)
         broadcast_buffer_event(subscribers, :parse_complete, buffer_pid, correlation)
         next_work
       else

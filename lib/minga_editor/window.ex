@@ -32,6 +32,7 @@ defmodule MingaEditor.Window do
           pinned: boolean(),
           fold_map: FoldMap.t(),
           fold_ranges: [FoldRange.t()],
+          fold_sequence: Minga.Buffer.ChangeLog.sequence(),
           textobject_positions: %{atom() => [{non_neg_integer(), non_neg_integer()}]},
           document_symbols: [Symbol.t()],
           popup_meta: PopupActive.t() | nil,
@@ -53,6 +54,7 @@ defmodule MingaEditor.Window do
     pinned: false,
     fold_map: %FoldMap{folds: []},
     fold_ranges: [],
+    fold_sequence: 0,
     textobject_positions: %{},
     document_symbols: [],
     popup_meta: nil,
@@ -162,7 +164,8 @@ defmodule MingaEditor.Window do
     %{
       window
       | content: Content.buffer(buffer),
-        accessibility_generation: new_accessibility_generation()
+        accessibility_generation: new_accessibility_generation(),
+        fold_sequence: 0
     }
     |> set_document_symbols([])
   end
@@ -600,6 +603,41 @@ defmodule MingaEditor.Window do
       {new_fm, new_ranges} -> %{window | fold_map: new_fm, fold_ranges: new_ranges}
     end
   end
+
+  @doc """
+  Takes fold ranges the parser computed after reading the buffer through `sequence`.
+
+  Ranges older than a change the folds already followed describe text that has since moved, so they are ignored: matching them would drop every closed fold the newer change moved. The parse of the newer text follows.
+  """
+  @spec set_fold_ranges(t(), [FoldRange.t()], Minga.Buffer.ChangeLog.sequence()) :: t()
+  def set_fold_ranges(%__MODULE__{fold_sequence: seen} = window, _ranges, sequence)
+      when sequence < seen,
+      do: window
+
+  def set_fold_ranges(%__MODULE__{} = window, ranges, sequence) do
+    %{set_fold_ranges(window, ranges) | fold_sequence: sequence}
+  end
+
+  @doc """
+  Records one buffer change, numbered `sequence`, and carries the folds through its `delta`.
+
+  A change the folds already reflect, because newer parser ranges arrived first, is skipped so it is not applied twice. A bulk change has no delta: its folds wait for the next parse, and older parser ranges are ignored from here on.
+  """
+  @spec apply_buffer_change(
+          t(),
+          Minga.Buffer.EditDelta.t() | nil,
+          Minga.Buffer.ChangeLog.sequence(),
+          FoldMap.edit_mode()
+        ) :: t()
+  def apply_buffer_change(%__MODULE__{fold_sequence: seen} = window, _delta, sequence, _mode)
+      when sequence <= seen,
+      do: window
+
+  def apply_buffer_change(%__MODULE__{} = window, nil, sequence, _mode),
+    do: %{window | fold_sequence: sequence}
+
+  def apply_buffer_change(%__MODULE__{} = window, delta, sequence, mode),
+    do: %{apply_edit(window, delta, mode) | fold_sequence: sequence}
 
   @doc "Unfolds any folds that contain the given lines (used by search auto-unfold)."
   @spec unfold_containing(t(), [non_neg_integer()]) :: t()

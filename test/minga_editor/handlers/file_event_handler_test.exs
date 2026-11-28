@@ -418,7 +418,43 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         delta: added_below
       }
 
-      assert {^state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, below})
+      assert {after_below, []} =
+               FileEventHandler.handle(state, {:minga_event, :buffer_changed, below})
+
+      for window_id <- [id, other.id] do
+        {:ok, window} = MingaEditor.State.Windows.fetch(after_below.workspace.windows, window_id)
+        assert [%{start_line: 10, end_line: 20}] = window.fold_ranges
+      end
+    end
+
+    test "a change the windows have already recorded moves no fold a second time" do
+      state = base_state()
+      windows = state.workspace.windows
+      {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
+
+      # The parser's ranges for change 5 arrived before the change event did.
+      windows =
+        MingaEditor.State.Windows.set_fold_ranges(
+          windows,
+          id,
+          [Minga.Editing.Fold.Range.new!(11, 21)],
+          5
+        )
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+      event = %Minga.Events.BufferChangedEvent{
+        sequence: 5,
+        buffer: buffer,
+        source: {:lsp, :elixir_ls},
+        delta: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      }
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, id)
+      assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
     end
 
     test "a line the user opens inside a closed fold opens it only in the window they type in" do

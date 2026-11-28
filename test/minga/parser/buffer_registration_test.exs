@@ -67,6 +67,40 @@ defmodule Minga.Parser.BufferRegistrationTest do
     assert :stale = BufferRegistration.correlation_for(next, 2)
   end
 
+  test "a correlation names the buffer sequence its parse read" do
+    initial = BufferRegistration.new(1, %BufferConfig{language: "elixir"}, make_ref())
+
+    assert {:ok, %EventCorrelation{sequence: 0}} =
+             BufferRegistration.correlation_for(initial, :unversioned)
+
+    parsing =
+      initial
+      |> BufferRegistration.await_snapshot(make_ref())
+      |> BufferRegistration.begin_parse(3, 7, true)
+
+    for version <- [3, :unversioned] do
+      assert {:ok, %EventCorrelation{version: 3, sequence: 7}} =
+               BufferRegistration.correlation_for(parsing, version)
+    end
+
+    {:ok, completed} = BufferRegistration.complete_parse(parsing, 3)
+
+    assert %EventCorrelation{version: 3, sequence: 7} =
+             BufferRegistration.completed_correlation(completed)
+
+    # While parse 4 reads sequence 9, a late event of parse 3 still names sequence 7.
+    next =
+      completed
+      |> BufferRegistration.await_snapshot(make_ref())
+      |> BufferRegistration.begin_parse(4, 9, false)
+
+    assert {:ok, %EventCorrelation{version: 3, sequence: 7}} =
+             BufferRegistration.correlation_for(next, 3)
+
+    assert {:ok, %EventCorrelation{version: 4, sequence: 9}} =
+             BufferRegistration.correlation_for(next, 4)
+  end
+
   test "restart discards in-flight work and requires a full snapshot" do
     registration =
       BufferRegistration.new(1, %BufferConfig{language: "elixir"}, make_ref())

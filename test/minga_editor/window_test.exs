@@ -151,6 +151,53 @@ defmodule MingaEditor.WindowTest do
       assert spans(window.fold_ranges) == [{2, 4}]
     end
 
+    test "parser ranges computed before a change the folds followed are ignored, and the next parse reconciles" do
+      # Two lines are added above the closed fold while the parse of the first one is still running.
+      window =
+        folded_window()
+        |> Window.apply_buffer_change(EditDelta.insertion(0, {0, 0}, "", {1, 0}), 1, :move)
+        |> Window.apply_buffer_change(EditDelta.insertion(0, {0, 0}, "", {1, 0}), 2, :move)
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{12, 22}]
+
+      stale = Window.set_fold_ranges(window, [FoldRange.new!(3, 5), FoldRange.new!(11, 21)], 1)
+      assert stale === window
+
+      current = Window.set_fold_ranges(window, [FoldRange.new!(4, 6), FoldRange.new!(12, 22)], 2)
+      assert spans(FoldMap.folds(current.fold_map)) == [{12, 22}]
+      assert spans(current.fold_ranges) == [{4, 6}, {12, 22}]
+    end
+
+    test "a change the parser's ranges already cover is not applied again" do
+      window = Window.set_fold_ranges(folded_window(), [FoldRange.new!(11, 21)], 4)
+
+      late =
+        Window.apply_buffer_change(window, EditDelta.insertion(0, {0, 0}, "", {1, 0}), 4, :move)
+
+      assert late === window
+    end
+
+    test "a bulk change moves nothing, and parser ranges older than it are ignored" do
+      window = Window.apply_buffer_change(folded_window(), nil, 3, :move)
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{10, 20}]
+      assert Window.set_fold_ranges(window, [FoldRange.new!(30, 40)], 2) === window
+
+      assert spans(Window.set_fold_ranges(window, [FoldRange.new!(30, 40)], 3).fold_ranges) == [
+               {30, 40}
+             ]
+    end
+
+    test "a window that shows another buffer takes that buffer's ranges from its first sequence" do
+      window =
+        folded_window()
+        |> Window.apply_buffer_change(nil, 90, :move)
+        |> Window.show_buffer(spawn(fn -> :ok end))
+        |> Window.set_fold_ranges([FoldRange.new!(1, 3)], 0)
+
+      assert spans(window.fold_ranges) == [{1, 3}]
+    end
+
     test "a window with no folds is returned as it is" do
       window = make_window()
 

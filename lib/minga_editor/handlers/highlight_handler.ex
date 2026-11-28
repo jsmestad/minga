@@ -123,7 +123,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   def handle(state, {:minga_highlight, {:fold_ranges, buffer_pid, ranges}})
       when is_pid(buffer_pid) do
-    handle_fold_ranges(state, buffer_pid, ranges)
+    handle_fold_ranges(state, buffer_pid, ranges, :unversioned)
   end
 
   # ── textobject_positions ─────────────────────────────────────────────────
@@ -325,7 +325,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   end
 
   defp apply_correlated(state, pid, _highlight, correlation, payload) do
-    {state, effects} = handle(state, {:minga_highlight, attach_buffer(payload, pid)})
+    {state, effects} = apply_payload(state, pid, correlation, payload)
 
     updated =
       state
@@ -334,6 +334,15 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
     {HighlightSync.put_highlight(state, pid, updated), effects}
   end
+
+  # Fold ranges are line numbers in the text the parse read, so they carry the sequence that parse read through.
+  @spec apply_payload(EditorState.t(), pid(), EventCorrelation.t(), term()) ::
+          {EditorState.t(), [highlight_effect()]}
+  defp apply_payload(state, pid, %EventCorrelation{sequence: sequence}, {:fold_ranges, ranges}),
+    do: handle_fold_ranges(state, pid, ranges, sequence)
+
+  defp apply_payload(state, pid, _correlation, payload),
+    do: handle(state, {:minga_highlight, attach_buffer(payload, pid)})
 
   @spec install_spans(EditorState.t(), pid(), Highlight.t()) ::
           {EditorState.t(), [highlight_effect()]}
@@ -372,33 +381,29 @@ defmodule MingaEditor.Handlers.HighlightHandler do
       else: {state, [{:conceal_spans, pid, spans}]}
   end
 
-  @spec handle_fold_ranges(EditorState.t(), pid(), [
-          {non_neg_integer(), non_neg_integer()}
-        ]) :: {EditorState.t(), [highlight_effect()]}
+  @spec handle_fold_ranges(
+          EditorState.t(),
+          pid(),
+          [{non_neg_integer(), non_neg_integer()}],
+          Minga.Buffer.ChangeLog.sequence() | :unversioned
+        ) :: {EditorState.t(), [highlight_effect()]}
   # Fold ranges arrive after the parse's highlights, so the frame those highlights scheduled has no fold marks.
   # Every window that shows the buffer takes the ranges, and a frame is scheduled so the gutter draws them without
-  # waiting for the next key (#4314). A buffer no window shows keeps nothing.
-  defp handle_fold_ranges(state, pid, ranges) do
+  # waiting for the next key (#4314). A buffer no window shows keeps nothing. Ranges a window ignores, because it
+  # has already followed a newer change to the buffer, change nothing and need no frame.
+  defp handle_fold_ranges(state, pid, ranges, sequence) do
     windows = state.workspace.windows
+    ids = for {id, %Window{content: {:buffer, ^pid}}} <- windows.map, do: id
+    fold_ranges = Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end)
 
-    case for({id, %Window{content: {:buffer, ^pid}}} <- windows.map, do: id) do
-      [] ->
+    case Enum.reduce(ids, windows, &put_fold_ranges(&2, &1, fold_ranges, sequence)) do
+      ^windows ->
         {state, []}
 
-      ids ->
-        fold_ranges =
-          Enum.map(ranges, fn {start_line, end_line} -> FoldRange.new!(start_line, end_line) end)
-
-        windows =
-          Enum.reduce(
-            ids,
-            windows,
-            &MingaEditor.State.Windows.set_fold_ranges(&2, &1, fold_ranges)
-          )
-
+      updated ->
         state = %{
           state
-          | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)
+          | workspace: MingaEditor.Session.State.set_windows(state.workspace, updated)
         }
 
         effects = [
@@ -410,6 +415,18 @@ defmodule MingaEditor.Handlers.HighlightHandler do
         {state, effects}
     end
   end
+
+  @spec put_fold_ranges(
+          MingaEditor.State.Windows.t(),
+          Window.id(),
+          [FoldRange.t()],
+          Minga.Buffer.ChangeLog.sequence() | :unversioned
+        ) :: MingaEditor.State.Windows.t()
+  defp put_fold_ranges(windows, id, ranges, :unversioned),
+    do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges)
+
+  defp put_fold_ranges(windows, id, ranges, sequence),
+    do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges, sequence)
 
   @spec handle_textobject_positions(EditorState.t(), pid(), map()) ::
           {EditorState.t(), [highlight_effect()]}

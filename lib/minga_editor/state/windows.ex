@@ -187,24 +187,43 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
+  @doc "Gives one window the fold ranges the parser computed after reading its buffer through `sequence`."
+  @spec set_fold_ranges(t(), Window.id(), list(), Minga.Buffer.ChangeLog.sequence()) :: t()
+  def set_fold_ranges(%__MODULE__{} = state, id, ranges, sequence) when is_list(ranges) do
+    case fetch(state, id) do
+      {:ok, window} -> replace_window(state, id, Window.set_fold_ranges(window, ranges, sequence))
+      :error -> state
+    end
+  end
+
   @doc """
-  Carries the folds of every window showing a buffer through one edit to it.
+  Records one change to a buffer in every window showing it, and carries their folds through it.
+
+  Returns whether any fold or fold range moved, so the caller knows a frame is due.
 
   Only the user's own edit, and only in the active window, opens a fold whose hidden lines it adds to or removes from: that is the one window whose cursor follows the edit. Other windows and other writers leave every fold closed.
   """
-  @spec apply_buffer_edit(t(), pid(), Minga.Buffer.EditDelta.t(), Minga.Buffer.EditSource.t()) ::
-          t()
-  def apply_buffer_edit(%__MODULE__{active: active} = state, buffer, delta, source)
-      when is_pid(buffer) do
-    replacements =
+  @spec apply_buffer_change(t(), Minga.Events.BufferChangedEvent.t()) :: {t(), boolean()}
+  def apply_buffer_change(
+        %__MODULE__{active: active} = state,
+        %Minga.Events.BufferChangedEvent{buffer: buffer} = event
+      ) do
+    changed =
       for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map,
-          mode = if(id == active and source == :user, do: :reveal, else: :move),
-          moved = Window.apply_edit(window, delta, mode),
-          moved != window,
-          into: %{},
-          do: {id, moved}
+          mode = if(id == active and event.source == :user, do: :reveal, else: :move),
+          next = Window.apply_buffer_change(window, event.delta, event.sequence, mode),
+          next != window,
+          do: {id, next, folds_moved?(window, next)}
 
-    if replacements == %{}, do: state, else: replace_buffer_windows(state, buffer, replacements)
+    replacements = Map.new(changed, fn {id, next, _moved?} -> {id, next} end)
+    moved? = Enum.any?(changed, fn {_id, _next, moved?} -> moved? end)
+
+    {replace_buffer_windows(state, buffer, replacements), moved?}
+  end
+
+  @spec folds_moved?(Window.t(), Window.t()) :: boolean()
+  defp folds_moved?(%Window{} = before, %Window{} = next) do
+    before.fold_map != next.fold_map or before.fold_ranges != next.fold_ranges
   end
 
   @doc "Replaces text-object positions in one window."
