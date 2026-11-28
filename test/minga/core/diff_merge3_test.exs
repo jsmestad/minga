@@ -119,6 +119,23 @@ defmodule Minga.Core.DiffMerge3Test do
 
       assert Diff.resolve_merge(ancestor, regions, [:accepted]) == {:error, :invalid_decisions}
     end
+
+    test "projected and reviewed clean merges retain the same shared and fork positions" do
+      ancestor = ~w(a gap b mid c)
+      fork = ~w(A gap F mid c)
+      parent = ~w(A gap b mid P)
+      regions = Diff.merge_regions(ancestor, fork, parent)
+
+      assert {:ok, {{merged, [{0, 0, 1}, {2, 2, 1}]}, alignment} = projection} =
+               Diff.merge3_projected(ancestor, fork, parent)
+
+      assert merged == ~w(A gap F mid P)
+      assert {:keep, {0, 0, 1}} in alignment
+      assert {:replay, 2, 2, 1, 2, 2, 1} in alignment
+
+      assert Diff.resolve_merge(ancestor, regions, []) ==
+               {:ok, projection, {fork, [{0, 0, 1}, {2, 2, 1}]}}
+    end
   end
 
   describe "merge3/3 adjacent edits" do

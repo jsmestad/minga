@@ -30,14 +30,14 @@ defmodule MingaAgent.Changeset.Server do
   @restore_tmp_suffix ".__restore_tmp__"
 
   @typep pending_change :: binary() | :deleted
+  @typep pending_entry :: {pending_change(), DraftOrigins.t()}
   @typep change :: pending_change() | :unmodified
 
   @typedoc "Internal server state."
   @type state :: %{
           project_root: String.t(),
           overlay: Overlay.t(),
-          changes: %{String.t() => pending_change()},
-          origins: %{String.t() => DraftOrigins.t()},
+          changes: %{String.t() => pending_entry()},
           originals: %{String.t() => binary() | nil},
           history: %{String.t() => [{change(), DraftOrigins.t()}]},
           budget: pos_integer() | :unlimited,
@@ -68,7 +68,6 @@ defmodule MingaAgent.Changeset.Server do
           project_root: project_root,
           overlay: overlay,
           changes: %{},
-          origins: %{},
           originals: %{},
           history: %{},
           budget: budget,
@@ -189,7 +188,7 @@ defmodule MingaAgent.Changeset.Server do
 
   def handle_call({:stage_fork_content, relative_path, {content, origins}}, _from, state) do
     with {:ok, path} <- normalize_path(state, relative_path),
-         true <- Map.has_key?(state.originals, path),
+         :ok <- require_publication_baseline(state, path),
          :ok <- Overlay.commit_file(state.overlay, path, content) do
       state =
         state
@@ -199,7 +198,6 @@ defmodule MingaAgent.Changeset.Server do
 
       {:reply, :ok, state}
     else
-      false -> {:reply, {:error, :publication_baseline_unavailable}, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
@@ -307,12 +305,12 @@ defmodule MingaAgent.Changeset.Server do
     drafts =
       state.changes
       |> Enum.sort_by(fn {path, _change} -> path end)
-      |> Enum.map(fn {path, change} ->
+      |> Enum.map(fn {path, {change, origins}} ->
         StagedDraft.new(
           path,
           Map.get(state.originals, path),
           change,
-          DraftOrigins.ranges(current_origins(state, path))
+          DraftOrigins.ranges(origins)
         )
       end)
 
@@ -371,10 +369,10 @@ defmodule MingaAgent.Changeset.Server do
   def handle_call(:summary, _from, state) do
     summary =
       Enum.map(state.changes, fn
-        {path, :deleted} ->
+        {path, {:deleted, _origins}} ->
           %{path: path, kind: :deleted, size: 0}
 
-        {path, content} ->
+        {path, {content, _origins}} ->
           kind = if is_binary(Map.get(state.originals, path)), do: :modified, else: :new
           %{path: path, kind: kind, size: byte_size(content)}
       end)
@@ -512,12 +510,12 @@ defmodule MingaAgent.Changeset.Server do
   defp plan_merge(state) do
     # Plan modifications first so their disk reads precede deletion planning.
     modification_plans =
-      for {path, content} <- state.changes, is_binary(content) do
+      for {path, {content, _origins}} <- state.changes, is_binary(content) do
         plan_one_file(state, path, content)
       end
 
     deletion_plans =
-      for {path, :deleted} <- state.changes do
+      for {path, {:deleted, _origins}} <- state.changes do
         plan_one_deletion(state, path)
       end
 
@@ -868,21 +866,17 @@ defmodule MingaAgent.Changeset.Server do
   end
 
   @spec current_origins(state(), String.t()) :: DraftOrigins.t()
-  defp current_origins(state, path), do: Map.get(state.origins, path, DraftOrigins.empty())
+  defp current_origins(state, path), do: elem(current_entry(state, path), 1)
 
   @spec install_mutation(state(), String.t(), change(), DraftOrigins.t()) :: state()
   defp install_mutation(state, path, change, origins \\ DraftOrigins.empty())
 
   defp install_mutation(state, path, :unmodified, _origins) do
-    %{state | changes: Map.delete(state.changes, path), origins: Map.delete(state.origins, path)}
+    %{state | changes: Map.delete(state.changes, path)}
   end
 
   defp install_mutation(state, path, change, origins) do
-    %{
-      state
-      | changes: Map.put(state.changes, path, change),
-        origins: Map.put(state.origins, path, origins)
-    }
+    %{state | changes: Map.put(state.changes, path, {change, origins})}
   end
 
   @spec undo_path(String.t(), state()) :: {:reply, :ok | {:error, term()}, state()}
@@ -1002,7 +996,20 @@ defmodule MingaAgent.Changeset.Server do
   defp read_project_file(state, path), do: Overlay.read_project_file(state.overlay, path)
 
   @spec current_change(state(), String.t()) :: change()
-  defp current_change(state, path), do: Map.get(state.changes, path, :unmodified)
+  defp current_change(state, path) do
+    case state.changes do
+      %{^path => {change, _origins}} -> change
+      %{} -> :unmodified
+    end
+  end
+
+  @spec current_entry(state(), String.t()) :: {change(), DraftOrigins.t()}
+  defp current_entry(state, path) do
+    case Map.fetch(state.changes, path) do
+      {:ok, entry} -> entry
+      :error -> {:unmodified, DraftOrigins.empty()}
+    end
+  end
 
   @spec capture_original(state(), String.t()) :: state()
   defp capture_original(state, path) do
@@ -1018,7 +1025,7 @@ defmodule MingaAgent.Changeset.Server do
 
   @spec push_history(state(), String.t()) :: state()
   defp push_history(state, path) do
-    previous = {current_change(state, path), current_origins(state, path)}
+    previous = current_entry(state, path)
 
     history = Map.get(state.history, path, [])
     put_in(state.history[path], [previous | history])
@@ -1322,7 +1329,6 @@ defmodule MingaAgent.Changeset.Server do
     %{
       state
       | changes: Map.delete(state.changes, path),
-        origins: Map.delete(state.origins, path),
         originals: Map.delete(state.originals, path),
         history: Map.delete(state.history, path)
     }
@@ -1390,12 +1396,12 @@ defmodule MingaAgent.Changeset.Server do
     Enum.any?(components, &String.ends_with?(&1, @tombstone_suffix))
   end
 
-  @spec changed_paths(%{String.t() => pending_change()}) :: {[String.t()], [String.t()]}
+  @spec changed_paths(%{String.t() => pending_entry()}) :: {[String.t()], [String.t()]}
   defp changed_paths(changes) do
     {modified, deleted} =
       Enum.reduce(changes, {[], []}, fn
-        {path, :deleted}, {modified, deleted} -> {modified, [path | deleted]}
-        {path, _content}, {modified, deleted} -> {[path | modified], deleted}
+        {path, {:deleted, _origins}}, {modified, deleted} -> {modified, [path | deleted]}
+        {path, _entry}, {modified, deleted} -> {[path | modified], deleted}
       end)
 
     {Enum.sort(modified), Enum.sort(deleted)}

@@ -36,12 +36,22 @@ defmodule Minga.Buffer.FileMutationTest do
              )
   end
 
+  test "an unchanged edit protects its bytes but adds no undo splice" do
+    content = "a b"
+    expected = FileMutation.revision(content, 0, @identity)
+    edits = [{"a", "a"}, {"b", "B"}]
+
+    assert {:ok, "a B", [{2, "b", "B"}]} =
+             FileMutation.prepare({:ok, content}, 0, @identity, expected, {:edit, edits})
+  end
+
   test "every rejection identifies the failed edit and returns no prepared content" do
     for {content, edits, reason} <- [
           {"one two", [{"one", "ONE"}, {"missing", "new"}], {:edit_failed, 2, :not_found}},
           {"one one", [{"one", "ONE"}], {:edit_failed, 1, :ambiguous_match}},
           {"aaa", [{"aa", "b"}], {:edit_failed, 1, :ambiguous_match}},
           {"one two", [{"one", "ONE"}, {"ONE", "new"}], {:edit_failed, 2, :overlapping_edit}},
+          {"a b", [{"a", "a"}, {"a", "A"}], {:edit_failed, 2, :overlapping_edit}},
           {"one", [{"", ""}], {:edit_failed, 1, :empty_edit}},
           {"one", [{"", <<255>>}], {:edit_failed, 1, :invalid_text}},
           {"one", [{"", "two"}, {"one\ntwo", "x"}], {:edit_failed, 2, :overlapping_edit}},

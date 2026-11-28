@@ -538,7 +538,7 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
     docs = HoverContent.markdown(contents)
 
     if docs == "" do
-      finish_lines(state, popup, trigger, Builder.local_code(sections), "No hover information")
+      finish_local(state, popup, trigger, sections, "No hover information")
     else
       {full, compact} = Builder.code_document(sections, docs, state.appearance.theme)
       HoverPopupWorkflow.show(state, HoverPopup.resolve_code(popup, full, compact))
@@ -547,24 +547,25 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
 
   defp finish_current(state, popup, trigger, sections, {:error, error}) do
     Log.debug(:lsp, "Hover request failed: #{inspect(error)}")
-    finish_lines(state, popup, trigger, Builder.local_code(sections), "Hover request failed")
+    finish_local(state, popup, trigger, sections, "Hover request failed")
   end
 
   defp finish_current(state, popup, trigger, sections, {:ok, _unavailable}) do
-    finish_lines(state, popup, trigger, Builder.local_code(sections), "No hover information")
+    finish_local(state, popup, trigger, sections, "No hover information")
   end
 
-  @spec finish_lines(
+  @spec finish_local(
           State.t(),
           HoverPopup.t(),
           :cursor | :pointer,
-          [MingaAgent.Markdown.parsed_line()],
+          HoverPopup.code_sections(),
           String.t()
         ) :: State.t()
-  defp finish_lines(state, _popup, trigger, [], message), do: no_content(state, trigger, message)
+  defp finish_local(state, _popup, trigger, {[], []}, message),
+    do: no_content(state, trigger, message)
 
-  defp finish_lines(state, popup, _trigger, lines, _message) do
-    HoverPopupWorkflow.show(state, HoverPopup.resolve_code(popup, lines))
+  defp finish_local(state, popup, _trigger, _sections, _message) do
+    HoverPopupWorkflow.show(state, HoverPopup.resolve_code(popup, popup.content_lines))
   end
 
   @spec no_content(State.t(), :cursor | :pointer, String.t()) :: State.t()

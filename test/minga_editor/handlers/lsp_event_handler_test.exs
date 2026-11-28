@@ -1266,6 +1266,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
     test "empty or failed hover clears the loading view and distinguishes the keyboard notices" do
       for {response, notice} <- [
             {{:ok, nil}, "No hover information"},
+            {{:ok, %{"contents" => "  "}}, "No hover information"},
             {{:ok, %{"range" => %{}}}, "No hover information"},
             {{:error, "unavailable"}, "Hover request failed"}
           ] do
@@ -1278,6 +1279,25 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         assert Runtime.state(state.shell_runtime).hover_popup == nil
         assert NoticeWorkflow.message(state) == notice
       end
+    end
+
+    test "an empty pointer hover dismisses the loading card without changing the notice" do
+      state = file_buffer_state("one\ntwo\nthree\nfour\n")
+      state = NoticeWorkflow.publish(state, "Existing notice")
+      register_lsp_client(state.workspace.buffers.active, start_fake_lsp_client())
+
+      workspace =
+        SessionState.set_mouse(state.workspace, Mouse.set_hover(state.workspace.mouse, 2, 20))
+
+      state = CodeHoverWorkflow.open_pointer(%{state | workspace: workspace})
+      assert_receive {:lsp_request, "textDocument/hover", _, _, ref}
+      assert %HoverPopup{} = Runtime.state(state.shell_runtime).hover_popup
+
+      {state, [:render_now]} =
+        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"contents" => "  "}}})
+
+      assert Runtime.state(state.shell_runtime).hover_popup == nil
+      assert NoticeWorkflow.message(state) == "Existing notice"
     end
 
     test "inlay debounce clears the timer ref" do
