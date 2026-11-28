@@ -269,6 +269,33 @@ defmodule Minga.Buffer.RendererAPITest do
              Buffer.renderer_consume(buffer)
   end
 
+  test "keeping the middle unit splits the pending ribbon and refreshes its warm rank" do
+    buffer = start_supervised!({Buffer, content: "ab\ncd\nef\ngh\n"})
+
+    for {row, text} <- [{0, "AB"}, {1, "CD"}, {2, "EF"}] do
+      assert :ok = Buffer.apply_edit(buffer, row, 0, row, 1, text, EditSource.minga("task", text))
+    end
+
+    other_source = EditSource.minga("other", "untouched decision")
+    assert :ok = Buffer.apply_edit(buffer, 3, 0, 3, 1, "GH", other_source)
+    :ok = Buffer.move_to(buffer, {2, 0})
+    assert {{2, 0}, {{1, 2}, _, _, _}} = Buffer.cursor_with_review_position(buffer)
+    %{review_lease: before} = Buffer.renderer_consume(buffer)
+
+    assert {:ok, target, {:minga, "task"}, 1} = Buffer.prepare_review(buffer, {:at_byte, 3})
+    assert :ok = Buffer.decide_review(buffer, target, :keep)
+    assert {{2, 0}, {{2, 3}, _, _, _}} = Buffer.cursor_with_review_position(buffer)
+
+    assert %RendererConsume{review_lease: lease, review_damage: {:since, ^before, damage}} =
+             Buffer.renderer_consume(buffer)
+
+    assert {0, 2} in damage
+    assert {:ok, regions} = Buffer.render_review_regions(buffer, lease, damage)
+
+    assert for({:text, _, start, stop} <- regions, do: {start, stop}) ==
+             [{{0, 0}, 0}, {{2, 0}, 2}]
+  end
+
   test "a presented ribbon prepares exactly its grouped units without using the caret" do
     buffer = start_supervised!({Buffer, content: "one\ntwo\nthree\nunchanged\nfour\n"})
 
