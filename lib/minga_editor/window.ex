@@ -361,6 +361,8 @@ defmodule MingaEditor.Window do
   @doc """
   Records that an authoritative BEAM-initiated viewport jump must discard any
   frontend-held local scroll offset, even if the committed top is unchanged (#2652).
+  The jump also replaces any earlier wheel detachment, even when the cursor stays
+  at the same position. A later wheel event can detach the viewport again.
 
   Command handlers call this on the live window (editor process): at dispatch
   for the always-authoritative viewport commands, and from the success branches
@@ -383,7 +385,13 @@ defmodule MingaEditor.Window do
   """
   @spec mark_authoritative_scroll(t()) :: t()
   def mark_authoritative_scroll(%__MODULE__{authoritative_scroll_seq: seq} = window) do
-    %{window | authoritative_scroll_seq: seq + 1}
+    %{
+      window
+      | authoritative_scroll_seq: seq + 1,
+        scroll_detach_cursor: nil,
+        scroll_echo_anchor: nil,
+        scroll_velocity: ScrollVelocity.new()
+    }
   end
 
   @doc "Returns the editor-owned authoritative-scroll request counter (#2652)."
