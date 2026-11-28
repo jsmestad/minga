@@ -298,9 +298,26 @@ enum StoryboardCapture {
         func quartz(_ point: CGPoint) -> CGPoint {
             CGPoint(x: point.x, y: screen.frame.maxY - point.y)
         }
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            throw Failure.rejected("the hosted tooltip probe cannot construct a HID event source")
+        }
+        var received: CGPoint?
+        let motionMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            if event.windowNumber == window.windowNumber {
+                received = window.convertPoint(toScreen: event.locationInWindow)
+            }
+            return event
+        }
+        defer {
+            if let motionMonitor { NSEvent.removeMonitor(motionMonitor) }
+        }
         func move(_ point: CGPoint) {
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: quartz(point), mouseButton: .left)?
-                .post(tap: .cghidEventTap)
+            let target = quartz(point)
+            let previous = CGEvent(source: nil)?.location ?? target
+            guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left) else { return }
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(target.x - previous.x))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(target.y - previous.y))
+            event.post(tap: .cghidEventTap)
         }
         func requirePointer(_ point: CGPoint) throws {
             let observed = NSEvent.mouseLocation
@@ -309,10 +326,15 @@ enum StoryboardCapture {
             }
         }
         func verify(_ point: CGPoint) async throws {
+            received = nil
             move(point)
             try await Task.sleep(for: .milliseconds(200))
             try requirePointer(point)
-            print("TOOLTIP_PROBE pointer=\(NSEvent.mouseLocation)")
+            let delivered = received.map { hypot($0.x - point.x, $0.y - point.y) < 2 } ?? false
+            print("TOOLTIP_PROBE pointer=\(NSEvent.mouseLocation) window_motion=\(delivered) received=\(String(describing: received))")
+            guard delivered else {
+                throw Failure.notPresented("the pointer moved to \(point) without delivering motion to the preview window")
+            }
         }
         func onScreen() throws -> [[String: Any]] {
             guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
@@ -331,9 +353,22 @@ enum StoryboardCapture {
         let before = try Set(onScreen().compactMap(id))
         try await settledPNG(window: window, host: host).write(to: output.appendingPathExtension("before.png"))
         try await verify(targetPoint)
+        var seenNearby: Set<CGWindowID> = []
+        let targetLocation = quartz(targetPoint)
         for _ in 0..<24 {
+            let windows = try onScreen()
             let owned = try await ownWindowFrames()
-            let visible = try Set(onScreen().compactMap(id))
+            let visible = Set(windows.compactMap(id))
+            for entry in windows {
+                guard let number = id(entry), !before.contains(number),
+                      let box = entry[kCGWindowBounds as String] as? [String: CGFloat],
+                      let x = box["X"], let y = box["Y"],
+                      hypot(x - targetLocation.x, y - targetLocation.y) < 150,
+                      seenNearby.insert(number).inserted else { continue }
+                let owner = entry[kCGWindowOwnerPID as String] as? Int ?? -1
+                let layer = entry[kCGWindowLayer as String] as? Int ?? -1
+                print("TOOLTIP_PROBE nearby_new_window=\(number) owner=\(owner) layer=\(layer) shareable_own=\(owned.contains { $0.windowID == number }) bounds=\(box)")
+            }
             for popup in owned where popup.windowID != editorID && !before.contains(popup.windowID) && visible.contains(popup.windowID) {
                 let bounds = popup.frame
                 guard bounds.width > 1, bounds.height > 1, bounds.width <= 400, bounds.height <= 100,
@@ -363,14 +398,6 @@ enum StoryboardCapture {
                 throw Failure.notPresented("the verified help did not dismiss when the pointer left")
             }
             try await Task.sleep(for: .milliseconds(150))
-        }
-        for entry in try onScreen() {
-            guard let number = id(entry), !before.contains(number),
-                  let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            let origin = CGPoint(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0)
-            let pointer = quartz(targetPoint)
-            guard hypot(origin.x - pointer.x, origin.y - pointer.y) < 150 else { continue }
-            print("TOOLTIP_PROBE nearby_new_window=\(number) owner=\(String(describing: entry[kCGWindowOwnerPID as String])) bounds=\(bounds)")
         }
         throw Failure.notPresented("verified pointer dwell did not produce an OCR-positive, own-process shareable help window")
     }
