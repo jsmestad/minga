@@ -3,6 +3,8 @@ defmodule MingaEditor.State.LSP.PendingRequests do
   Pure indexes for Editor-global LSP request correlations.
 
   One response reference has exactly one semantic owner. Formatting keeps extra Buffer and newest indexes for cancellation while all request variants share the `by_ref` authority.
+
+  Workspace admissions keep the current generation after delivery for preview freshness. Only a pending admission has a reference to remove on supersession or retirement.
   """
 
   alias MingaEditor.State.LSP.FormatOperation
@@ -10,7 +12,7 @@ defmodule MingaEditor.State.LSP.PendingRequests do
   defstruct by_ref: %{},
             format_by_buffer: %{},
             newest_formats: [],
-            workspace_generations: %{},
+            workspace_admissions: %{},
             next_workspace_generation: 1
 
   @type operation_kind :: :references | :rename
@@ -45,7 +47,7 @@ defmodule MingaEditor.State.LSP.PendingRequests do
           by_ref: %{reference() => request()},
           format_by_buffer: %{pid() => reference()},
           newest_formats: [reference()],
-          workspace_generations: %{workspace_key() => workspace_generation()},
+          workspace_admissions: %{workspace_key() => {workspace_generation(), reference() | nil}},
           next_workspace_generation: workspace_generation()
         }
 
@@ -198,7 +200,7 @@ defmodule MingaEditor.State.LSP.PendingRequests do
         ) :: boolean()
   def workspace_generation_current?(pending, :code_action, buffer, generation)
       when is_pid(buffer) and is_integer(generation) and generation > 0 do
-    Map.get(pending.workspace_generations, {:code_action, buffer}) == generation
+    match?({^generation, _ref}, Map.get(pending.workspace_admissions, {:code_action, buffer}))
   end
 
   @spec track_inlay_hint(
@@ -316,6 +318,12 @@ defmodule MingaEditor.State.LSP.PendingRequests do
       {{:format, %FormatOperation{} = operation} = request, by_ref} ->
         {:ok, request, drop_format_indexes(%{pending | by_ref: by_ref}, operation, ref)}
 
+      {{:workspace_response, :code_action, generation, %{buffer: buffer}, _tab, _cursor} = request,
+       by_ref} ->
+        key = {:code_action, buffer}
+        admissions = Map.put(pending.workspace_admissions, key, {generation, nil})
+        {:ok, request, %{pending | by_ref: by_ref, workspace_admissions: admissions}}
+
       {request, by_ref} ->
         {:ok, request, %{pending | by_ref: by_ref}}
     end
@@ -325,16 +333,16 @@ defmodule MingaEditor.State.LSP.PendingRequests do
   def take_operations_for_tab(%__MODULE__{} = pending, tab_id)
       when is_integer(tab_id) and tab_id > 0 do
     {requests, by_ref} =
-      Enum.reduce(pending.by_ref, {[], %{}}, fn
-        {_ref, {:operation, _kind, _operation_id, ^tab_id} = request}, {requests, by_ref} ->
-          {[request | requests], by_ref}
+      Enum.reduce(pending.by_ref, {[], pending.by_ref}, fn
+        {ref, {:operation, _kind, _operation_id, ^tab_id} = request}, {requests, by_ref} ->
+          {[request | requests], Map.delete(by_ref, ref)}
 
-        {_ref, {:workspace_operation, _kind, _operation_id, ^tab_id, _context} = request},
+        {ref, {:workspace_operation, _kind, _operation_id, ^tab_id, _context} = request},
         {requests, by_ref} ->
-          {[request | requests], by_ref}
+          {[request | requests], Map.delete(by_ref, ref)}
 
-        {ref, request}, {requests, by_ref} ->
-          {requests, Map.put(by_ref, ref, request)}
+        _entry, acc ->
+          acc
       end)
 
     {Enum.reverse(requests), %{pending | by_ref: by_ref}}
@@ -368,21 +376,10 @@ defmodule MingaEditor.State.LSP.PendingRequests do
   @doc "Drops pending workspace responses and generation state for a retired buffer."
   @spec retire_buffer(t(), pid()) :: t()
   def retire_buffer(%__MODULE__{} = pending, buffer) when is_pid(buffer) do
-    by_ref =
-      Map.reject(pending.by_ref, fn
-        {_ref,
-         {:workspace_response, :code_action, _generation, %{buffer: ^buffer}, _tab, _cursor}} ->
-          true
+    {admission, admissions} = Map.pop(pending.workspace_admissions, {:code_action, buffer})
+    by_ref = drop_workspace_ref(pending.by_ref, admission)
 
-        {_ref, _request} ->
-          false
-      end)
-
-    %{
-      pending
-      | by_ref: by_ref,
-        workspace_generations: Map.delete(pending.workspace_generations, {:code_action, buffer})
-    }
+    %{pending | by_ref: by_ref, workspace_admissions: admissions}
   end
 
   @spec fetch(t(), reference()) :: {:ok, request()} | :error
@@ -451,7 +448,7 @@ defmodule MingaEditor.State.LSP.PendingRequests do
     else
       generation = pending.next_workspace_generation
       key = {:code_action, context.buffer}
-      by_ref = drop_workspace_requests(pending.by_ref, context.buffer)
+      by_ref = drop_workspace_ref(pending.by_ref, Map.get(pending.workspace_admissions, key))
 
       request =
         {:workspace_response, :code_action, generation, context, tab_id, cursor}
@@ -460,24 +457,20 @@ defmodule MingaEditor.State.LSP.PendingRequests do
        %{
          pending
          | by_ref: Map.put(by_ref, ref, request),
-           workspace_generations: Map.put(pending.workspace_generations, key, generation),
+           workspace_admissions: Map.put(pending.workspace_admissions, key, {generation, ref}),
            next_workspace_generation: generation + 1
        }}
     end
   end
 
-  @spec drop_workspace_requests(%{reference() => request()}, pid()) :: %{
-          reference() => request()
-        }
-  defp drop_workspace_requests(by_ref, buffer) do
-    Map.reject(by_ref, fn
-      {_ref, {:workspace_response, :code_action, _generation, %{buffer: ^buffer}, _tab, _cursor}} ->
-        true
+  @spec drop_workspace_ref(
+          %{reference() => request()},
+          {workspace_generation(), reference() | nil} | nil
+        ) :: %{reference() => request()}
+  defp drop_workspace_ref(by_ref, {_generation, ref}) when is_reference(ref),
+    do: Map.delete(by_ref, ref)
 
-      {_ref, _request} ->
-        false
-    end)
-  end
+  defp drop_workspace_ref(by_ref, _no_pending_ref), do: by_ref
 
   defp track_format_ref({:ok, _request}, %__MODULE__{}, %FormatOperation{}),
     do: {:error, :duplicate_ref}

@@ -34,6 +34,36 @@ defmodule Minga.Session.StagedDraftsTest do
                Enum.sort_by([edit, created, deleted], & &1.path)
     end
 
+    test "uses the first restored draft's identity without reordering entries",
+         %{opts: opts, root: root} do
+      first = StagedDraft.new("a", "", "first")
+      later = StagedDraft.new("b", "", "later")
+      assert :ok = StagedDrafts.write_lost(root, "lost-view", 1, "lost", :too_large, opts)
+      assert :ok = StagedDrafts.write(root, "first-view", 2, first, opts)
+      assert :ok = StagedDrafts.write(root, "later-view", 3, later, opts)
+
+      dir = StagedDrafts.view_dir(root, "first-view", opts)
+      lost_file = Path.join(dir, "01.json")
+      first_file = Path.join(dir, "02.json")
+      later_file = Path.join(dir, "03.json")
+
+      File.rename!(StagedDrafts.draft_file(root, "later-view", "b", opts), later_file)
+      File.rename!(StagedDrafts.draft_file(root, "first-view", "a", opts), first_file)
+      File.rename!(StagedDrafts.draft_file(root, "lost-view", "lost", opts), lost_file)
+
+      assert [
+               %{
+                 view_id: "first-view",
+                 workspace_id: 2,
+                 entries: [
+                   {:lost, ^lost_file, "lost", :too_large},
+                   {:ok, ^first_file, ^first},
+                   {:ok, ^later_file, ^later}
+                 ]
+               }
+             ] = load!(root, opts)
+    end
+
     test "different writing steps survive as separate UTF-8 byte ranges", %{
       opts: opts,
       root: root
@@ -205,6 +235,21 @@ defmodule Minga.Session.StagedDraftsTest do
       assert load!(root, opts) == []
       assert StagedDrafts.delete_view(root, "v", opts) == :ok
     end
+
+    test "a pending record retires the view only while a named draft remains",
+         %{opts: opts, root: root} do
+      assert :ok = StagedDrafts.write(root, "v", 1, StagedDraft.new("a", "", "x"), opts)
+      dir = StagedDrafts.view_dir(root, "v", opts)
+      draft = StagedDrafts.draft_file(root, "v", "a", opts)
+      record = dir <> ".pending"
+      File.write!(record, Path.basename(draft) <> "\n")
+      File.chmod!(record, 0o600)
+
+      assert [%{dir: ^dir, retired: true, entries: []}] = load!(root, opts)
+
+      File.rm!(draft)
+      assert load!(root, opts) == []
+    end
   end
 
   describe "a draft that can never be restored is reported as lost" do
@@ -243,6 +288,31 @@ defmodule Minga.Session.StagedDraftsTest do
       :ok = StagedDrafts.write(root, "v", 1, StagedDraft.new("../outside", "base", "x"), opts)
 
       assert [%{entries: [{:lost, _file, "../outside", :invalid_path}]}] = load!(root, opts)
+    end
+
+    test "retains the decoded name and the first failure when multiple fields are invalid",
+         %{opts: opts, root: root} do
+      assert :ok = StagedDrafts.write(root, "v", 1, StagedDraft.new("a", "", "x"), opts)
+      file = StagedDrafts.draft_file(root, "v", "a", opts)
+
+      envelope =
+        file
+        |> File.read!()
+        |> JSON.decode!()
+        |> Map.merge(%{"project_root" => Base.encode64("other"), "lost" => "too_large"})
+
+      basename = Path.basename(file)
+      outside = <<"../", 255>>
+
+      for {encoded, name, reason} <- [
+            {"***", basename, :invalid_path},
+            {"", basename, :invalid_path},
+            {Base.encode64(outside), outside, :invalid_path},
+            {Base.encode64("lib/a"), "lib/a", :project_mismatch}
+          ] do
+        File.write!(file, JSON.encode!(%{envelope | "path" => encoded}))
+        assert [%{entries: [{:lost, ^file, ^name, ^reason}]}] = load!(root, opts)
+      end
     end
   end
 
