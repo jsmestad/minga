@@ -65,7 +65,7 @@ defmodule Minga.Test.Storyboard.Registry do
 
   @doc "Entries whose surface waits on a ticket."
   @spec pending() :: [Entry.t()]
-  def pending, do: Enum.reject(entries(), &Entry.built?/1)
+  def pending, do: Enum.filter(entries(), &match?({:pending, _, _}, &1.status))
 
   @doc "The id of plain editing, the scenario the flow explorer presses every key from."
   @spec home() :: String.t()
@@ -81,7 +81,7 @@ defmodule Minga.Test.Storyboard.Registry do
   def resting?(:unknown), do: false
 
   @doc """
-  Starts a headless editor and drives it to the scenario. Raises for a pending entry.
+  Starts a headless editor and drives it to a built scenario. Raises for pending and frontend-local entries.
 
   `opts` go to `Minga.Test.Storyboard.Session.start/1`, merged over the entry's own `start` options.
   """
@@ -100,6 +100,10 @@ defmodule Minga.Test.Storyboard.Registry do
 
   def drive(%Entry{id: id, status: {:pending, issue, reason}}, _opts) do
     raise ArgumentError, "#{id} is pending ##{issue} (#{reason}) and cannot be driven yet"
+  end
+
+  def drive(%Entry{id: id, status: {:frontend, _}}, _opts) do
+    raise ArgumentError, "#{id} needs a frontend replay and cannot run headlessly"
   end
 
   # Some keys finish their work after the key is handled (opening the

@@ -321,7 +321,7 @@ func (m Model) renderStatusSegments(status protocol.StatusBar) string {
 	hoverWidth := 0
 	if message == "" {
 		if hover := m.modelineHoverText(status); hover != "" {
-			message = lipgloss.NewStyle().Foreground(m.palette().Muted()).Background(m.palette().ChromeSurface()).Render(sanitizeTerminalText(hover))
+			message = surface.Foreground(m.palette().ChromeText()).Render(sanitizeTerminalText(hover))
 			hovered = m.modelineHoverSegment - 1
 			hoverWidth = lipgloss.Width(message) + 2*modelineSegmentGap.cols()
 		}

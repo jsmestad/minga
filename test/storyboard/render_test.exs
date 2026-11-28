@@ -66,7 +66,7 @@ defmodule Minga.Storyboard.RenderTest do
   end
 
   # One export test per scenario keeps each test short and lets them run side by side.
-  for id <- @built do
+  for %{id: id} <- Render.exported_scenarios() do
     @id id
     @tag :storyboard_export
     @tag scenario: id

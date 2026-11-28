@@ -19,9 +19,11 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/jsmestad/minga/go/tui/internal/port"
+	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
 
 // storyboardTranscript is one recorded scenario capture, as test/support/storyboard/render.ex writes it.
@@ -120,7 +122,54 @@ func renderStoryboardTranscript(t *testing.T, transcript storyboardTranscript) (
 	if grid := int(model.layout.gridSize().rows); transcript.GridRows > 0 && grid != transcript.GridRows {
 		t.Fatalf("%s: the TUI reports a %d-row grid at %s, but the transcript was laid out for %d rows", transcript.Scenario, grid, transcript.Size, transcript.GridRows)
 	}
+	if transcript.Scenario == "chrome.tooltip" {
+		model = dwellOnStoryboardModeline(t, model)
+	}
 	return serializeStoryboardFrame(transcript, model)
+}
+
+func dwellOnStoryboardModeline(t *testing.T, model Model) Model {
+	t.Helper()
+	const hint = "1 task needs you · SPC a a"
+	resting := model.View().Content
+	if strings.Contains(ansi.Strip(resting), hint) {
+		t.Fatal("the modeline hint was visible before pointer motion")
+	}
+	status, ok := model.statusBar()
+	if !ok {
+		t.Fatal("the tooltip scene has no committed modeline")
+	}
+	index := 0
+	for _, cluster := range [2][]protocol.StatusSegment{status.Left, status.Right} {
+		for _, segment := range cluster {
+			if segment.Name != "needs_you" {
+				index++
+				continue
+			}
+			zone := waitForZone(t, model, zoneIDModelineSegment(index))
+			point := tea.Mouse{X: zone.StartX + 1, Y: zone.StartY}
+			updated, _ := model.Update(tea.MouseMotionMsg(point))
+			dwell := updated.(Model)
+			footer := strings.TrimSpace(ansi.Strip(dwell.footerLines()[0]))
+			_, echo, found := strings.Cut(footer, " 1 task needs you")
+			body, _, _ := strings.Cut(echo, "  ")
+			if !found || "1 task needs you"+body != hint {
+				t.Fatalf("pointer over needs-you did not draw the exact echo %q: %q", hint, footer)
+			}
+			point.Button = tea.MouseLeft
+			packet, hit := dwell.semanticMousePacket(tea.MouseClickMsg(point))
+			if !hit || string(packet) != string(protocol.EncodeGUIExecuteCommand("agent_tasks")) {
+				t.Fatal("showing the hint changed the needs-you click target")
+			}
+			updated, _ = dwell.Update(tea.MouseMotionMsg(tea.Mouse{X: 0, Y: 0}))
+			if updated.(Model).View().Content != resting {
+				t.Fatal("leaving the modeline did not restore the resting frame")
+			}
+			return dwell
+		}
+	}
+	t.Fatal("the committed modeline has no needs-you segment")
+	return model
 }
 
 // serializeStoryboardFrame draws the view into a cell buffer and writes the text grid, then one line per style run.

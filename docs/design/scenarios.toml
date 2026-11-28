@@ -2249,7 +2249,7 @@ exits = [
   { key = "SPC a a", click = "the needs-you segment", to = "minga.tasks.needs_you" },
   { key = "]h", click = "the change 1/2 segment", to = "minga.review.in_file" },
   { key = "SPC a v", click = "the Minga segment", to = "minga.conversation" },
-  { key = "esc", click = "move the pointer away", to = "edit.plain" },
+  { key = "esc", click = "move the pointer away", to = "edit.working" },
 ]
 reached_by = "the pointer resting on a modeline segment or state glyph"
 notes = "In the TUI the text goes to the echo area, only when the terminal reports pointer motion."

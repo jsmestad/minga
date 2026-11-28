@@ -229,15 +229,26 @@ defmodule Minga.Test.Storyboard.Render do
     export_journeys!(dir)
   end
 
-  @doc "The built, designed scenarios the export renders."
+  @doc "The designed editor scenes and frontend replays the export renders."
   @spec exported_scenarios() :: [Entry.t()]
-  def exported_scenarios, do: Enum.filter(Registry.built(), &designed?(&1.id))
+  def exported_scenarios do
+    Enum.filter(Registry.entries(), fn entry ->
+      designed?(entry.id) and (Entry.built?(entry) or match?({:frontend, _}, entry.status))
+    end)
+  end
 
   @doc "Writes one scenario's transcripts for every target under `dir/transcripts/<id>/`."
   @spec export_scenario!(Path.t(), Entry.t()) :: :ok
   def export_scenario!(dir, %Entry{} = entry) do
     transcripts = Path.join(dir, "transcripts")
-    Enum.each(targets(), &capture!(transcripts, entry.id, entry, [], &1))
+
+    source =
+      case entry.status do
+        {:frontend, source} -> source
+        :built -> entry
+      end
+
+    Enum.each(targets(), &capture!(transcripts, entry.id, source, [], &1))
   end
 
   @doc "Writes the journey strips' transcripts and the manifest under `dir`."
@@ -418,6 +429,7 @@ defmodule Minga.Test.Storyboard.Render do
     status =
       case Registry.fetch(id) do
         {:ok, %Entry{status: :built}} -> %{"status" => "built"}
+        {:ok, %Entry{status: {:frontend, _}}} -> %{"status" => "built"}
         {:ok, %Entry{status: {:pending, issue, reason}}} -> pending(issue, reason)
         :error -> pending(nil, "no registry entry")
       end
