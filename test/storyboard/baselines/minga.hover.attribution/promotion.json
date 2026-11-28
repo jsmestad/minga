@@ -20,17 +20,17 @@
   },
   "scenario": "minga.hover.attribution",
   "tui": {
-    "commit": "f53502abf2d6cb57714c2c29f32aa5b152789c1f",
+    "commit": "e7de5fc1c0d802f408f17591e909e5309e9cfd9b",
     "files": {
-      "tui-astrodark-120x40.txt": "d7315427eb20794c9d14ff2278b00656940faa8e7d891bf8efb23f8d1ac374e4",
-      "tui-astrodark-150x38.txt": "a9e836fc37d1b583155cc22c2c4c82457c3abd53e1f1832b7427125a565516a0",
-      "tui-astrodark-80x24.txt": "76e19c4780fc17d1043d6317a1dad08eb7b775447b749c838d8c9ef9556fce01",
-      "tui-catppuccin_frappe-120x40.txt": "174fc5b6f0ee77912be9da70d89fa4e4f555b993e59be3adaadf5e56a1586d79",
-      "tui-catppuccin_frappe-150x38.txt": "05fc94b336155be1c1b671d3670215d208dcb1ececbe801bc3e55c1fbc91a741",
-      "tui-catppuccin_frappe-80x24.txt": "78dc3f178bddc8cc4712e42692bd26d4afda4b6e75bb5219caade08b66299d5c",
-      "tui-catppuccin_latte-120x40.txt": "e56b3fa12139f71ba9ff04d98e4bf8737b3982bbf3f34aace9e6c8ecd0b127c4",
-      "tui-catppuccin_latte-150x38.txt": "1f32d365b5a44ccd9a6bb3e527818bdc83dfec4de3c54d24aa0daf1f4166c93f",
-      "tui-catppuccin_latte-80x24.txt": "fcc377160c9e945fd53ac0c2df95c5040508132654cfd98650d8c655d9781514"
+      "tui-astrodark-120x40.txt": "a12104725a9280b4131dac93621d4d1e4f902095557c5d8901a2961296e83e17",
+      "tui-astrodark-150x38.txt": "c0e9c6f351f5f824767950901ecda1d3cb4cb83ccb1f63d1fb4ea146568abadc",
+      "tui-astrodark-80x24.txt": "b850e7b42839dc5051a270305e7fc4a99699764477f62d65460ceb06322886d6",
+      "tui-catppuccin_frappe-120x40.txt": "14dfb11c1b38e10f2e80bc944445614614292c74fedfc7814274d22366559915",
+      "tui-catppuccin_frappe-150x38.txt": "ad2dcf2a556f96b4a7ed868efbd7e4de19bf48b8cd0411cdb93f4e4cee9f08c9",
+      "tui-catppuccin_frappe-80x24.txt": "7137c5dd72a2ed40b2d6e68e63a363ae108f38e2094ed680536d6fb5ee45bcdc",
+      "tui-catppuccin_latte-120x40.txt": "ea3337cec7be0b4864478f1366484a2e1727a24d0d11e0c305bceb1fd17575dd",
+      "tui-catppuccin_latte-150x38.txt": "3fbbfbffdf6cd9db129e47a080de635c25c4a5ee85043e5c740d91194f35fd5a",
+      "tui-catppuccin_latte-80x24.txt": "1b3c1f95730f28dd688a72955c5a65e52c9c5910fdaf83d6e5514bc5ef0bfcef"
     }
   }
 }

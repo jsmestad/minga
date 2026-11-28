@@ -36,7 +36,8 @@
 0 18-19 #a86d10 #eff1f5 -
 0 20-79 #4c4f69 #eff1f5 -
 1 0-1 #8c8fa1 #eff1f5 -
-1 2-5 #4c4f69 #eff1f5 -
+1 2-4 #5c5f77 #eff1f5 -
+1 5-5 #4c4f69 #eff1f5 -
 1 6-14 #8839ef #eff1f5 bold
 1 15-15 #4c4f69 #eff1f5 -
 1 16-25 #df8e1d #eff1f5 -
