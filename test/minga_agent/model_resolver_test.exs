@@ -9,6 +9,7 @@ defmodule MingaAgent.ModelResolverTest do
   alias MingaAgent.ModelSelection
   alias MingaAgent.ModelSelection.Credential.OAuth
   alias MingaAgent.ProviderPacks.Native
+  alias MingaAgent.ProviderRegistry
   alias MingaAgent.Test.ModelSelectionFixture
 
   @provider %{
@@ -384,16 +385,53 @@ defmodule MingaAgent.ModelResolverTest do
              ModelResolver.restore(wrong_backend, unavailable)
 
     assert message =~ "The saved model selection belongs to a different backend"
+
+    assert {:error, {:selection_correction_required, message}} =
+             ModelResolver.restore(encoded, unavailable)
+
+    assert message =~ "Credential profile"
+
+    name = :"model_resolver_registry_#{System.unique_integer([:positive])}"
+    registry = start_supervised!({ProviderRegistry, name: name})
+
+    missing_backend =
+      unavailable
+      |> Keyword.delete(:backend_spec)
+      |> Keyword.put(:registry, registry)
+
+    assert ModelResolver.restore(encoded, missing_backend) ==
+             {:error,
+              {:selection_correction_required,
+               ~s(Agent backend "native" is unavailable. Enable it or pick another backend.)}}
   end
 
-  test "display-name changes preserve the executable selection identity" do
+  test "catalog restore refreshes the provider name and accepts numerically equal metadata" do
     opts = resolver_opts(Snapshot.new(%{"openai" => :env}, nil))
+    opts = Keyword.put(opts, :models, [%{@catalog_model | cost: %{"input" => 1}}])
     {:ok, original} = ModelResolver.resolve("openai:not-a-codex-name", opts)
-    updated = Keyword.put(opts, :models, [%{@catalog_model | name: "Renamed Catalog Label"}])
-    {:ok, renamed} = ModelResolver.resolve("openai:not-a-codex-name", updated)
+    model = %{@catalog_model | name: "Renamed Catalog Label", cost: %{"input" => 1.0}}
+
+    updated =
+      opts
+      |> Keyword.put(:models, [model])
+      |> Keyword.put(:providers, [Map.put(@provider, :name, "Renamed Provider")])
+
+    assert {:ok, renamed} = ModelResolver.resolve("openai:not-a-codex-name", updated)
     assert ModelSelection.id(original) == ModelSelection.id(renamed)
     assert {:ok, restored} = ModelResolver.restore(original, updated)
+    assert ModelSelection.id(restored) == ModelSelection.id(original)
     assert restored.route.execution == original.route.execution
+    assert restored.route.display_name == original.route.display_name
+    assert restored.request_model.name == original.request_model.name
+    assert restored.route.provider_label == "Renamed Provider"
+    assert restored.route.metadata.cost.input === 1
+
+    changed = Keyword.put(updated, :models, [%{model | cost: %{"input" => 2}}])
+
+    assert {:error, {:selection_correction_required, message}} =
+             ModelResolver.restore(original, changed)
+
+    assert message =~ "The saved route no longer matches its source-owned"
   end
 
   test "built-in routes name their provider by its catalog name, and restore names it again" do

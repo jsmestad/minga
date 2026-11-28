@@ -315,11 +315,11 @@ defmodule MingaAgent.ModelResolver do
 
   @spec restore_stored(Stored.t(), keyword()) ::
           {:ok, ModelSelection.t()} | {:error, resolution_error()}
-  defp restore_stored(%Stored{} = stored, opts) do
+  defp restore_stored(%Stored{backend_id: backend_id} = stored, opts) do
     snapshot = Keyword.get_lazy(opts, :credential_snapshot, &Credentials.snapshot/0)
 
-    with {:ok, spec} <- backend_spec(Keyword.put(opts, :backend_id, stored.backend_id)),
-         true <- spec.id == stored.backend_id,
+    with {:ok, %Spec{id: ^backend_id} = spec} <-
+           backend_spec(Keyword.put(opts, :backend_id, backend_id)),
          :ok <- credential_available(stored.credential, snapshot, opts),
          {:ok, route} <- validate_stored_source(stored, snapshot, spec, opts),
          {:ok, selection} <- materialize_stored(stored, route, spec, snapshot),
@@ -335,7 +335,7 @@ defmodule MingaAgent.ModelResolver do
       {:error, reason} ->
         correction(message(reason))
 
-      false ->
+      {:ok, %Spec{}} ->
         correction(
           "The saved model selection belongs to a different backend. Choose the exact route again."
         )
@@ -416,8 +416,15 @@ defmodule MingaAgent.ModelResolver do
     end
   end
 
-  defp validate_stored_source(stored, snapshot, spec, opts) do
-    {:catalog, provider, model_id} = stored.route.origin
+  defp validate_stored_source(%Stored{route: saved_route} = stored, snapshot, spec, opts) do
+    %Route{
+      origin: {:catalog, provider, model_id},
+      execution: execution,
+      request_provider: request_provider,
+      id: id,
+      metadata: saved_metadata
+    } = saved_route
+
     context = %{config: %Config{}, snapshot: snapshot, spec: spec, opts: opts}
 
     input = %{
@@ -426,14 +433,20 @@ defmodule MingaAgent.ModelResolver do
       credential: stored.credential
     }
 
+    # Match route identity exactly, but keep numeric equality for source metadata.
     with {:ok, source} <- stored_source(stored, opts),
-         {:ok, expected} <- build_route(Map.put(input, :source, source), context),
-         true <- expected.execution == stored.route.execution,
-         true <- expected.request_provider == stored.route.request_provider,
-         true <- expected.id == stored.route.id,
-         true <- expected.metadata == stored.route.metadata,
+         {:ok,
+          %Route{
+            execution: ^execution,
+            request_provider: ^request_provider,
+            id: ^id,
+            metadata: observed_metadata,
+            provider_label: label
+          }}
+         when observed_metadata == saved_metadata <-
+           build_route(Map.put(input, :source, source), context),
          true <- stored_policy_matches?(stored.policy, source) do
-      {:ok, Route.with_provider_label(stored.route, expected.provider_label)}
+      {:ok, Route.with_provider_label(saved_route, label)}
     else
       _changed ->
         correction(
