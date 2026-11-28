@@ -8,6 +8,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
   alias Minga.Test.Storyboard.Model
+  alias Minga.Test.Storyboard.Scenarios.Edit
 
   @hover_doc """
   ```elixir
@@ -32,6 +33,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
 
   @diagnostic "Unused argument name"
   @diagnostic_error "Undefined function fetch/1"
+  @diagnostic_warning "Unused variable size"
   @diagnostic_content """
   defmodule Example do
     def load do
@@ -51,7 +53,7 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
           content: @diagnostic_content,
           diagnostics: [
             diagnostic(:error, 2, {11, 16}, @diagnostic_error),
-            diagnostic(:warning, 3, {4, 8}, "Unused variable size")
+            diagnostic(:warning, 3, {4, 8}, @diagnostic_warning)
           ]
         ],
         reach: "] e",
@@ -171,14 +173,17 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
   end
 
   @spec in_file_diagnostics?(Model.t()) :: boolean()
-  defp in_file_diagnostics?(%Model{
-         ui: %{
-           status_bar: %{
-             data: %{cursor: %{line: 2, col: 11}, diagnostics: %{counts: {1, 1, 0, 0}}}
+  defp in_file_diagnostics?(
+         %Model{
+           ui: %{
+             status_bar: %{
+               data: %{cursor: %{line: line}, diagnostics: %{counts: {1, 1, 0, 0}}}
+             }
            }
-         }
-       }),
-       do: true
+         } = model
+       )
+       when line in [2, 3],
+       do: Edit.home?(model)
 
   defp in_file_diagnostics?(_model), do: false
 
@@ -196,6 +201,9 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
   @spec diagnostic_hover?(Model.t()) :: boolean()
   defp diagnostic_hover?(model) do
     case hover_lines(model, false) do
+      [first | _rest] when first in [@diagnostic_error, @diagnostic_warning] ->
+        true
+
       [first | rest] ->
         first =~ @diagnostic and Enum.any?(rest, &String.contains?(&1, "Returns a greeting"))
 

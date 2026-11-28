@@ -404,7 +404,8 @@ struct WindowContentFrameMetricsTests {
             preparedSurfaces: [preparedSurface(leftSurface), preparedSurface(rightSurface)]
         )
 
-        #expect(demand >= 2 + 1 + 4 + 1 + 32)
+        // Two rows, an inline annotation, two line numbers, one text sign and one separator, plus slack. Diagnostic shapes do not use atlas slots.
+        #expect(demand == 2 + 1 + 2 + 1 + 1 + 32)
     }
 
     @Test("Atlas slot demand ignores retained rows outside the visible pane")

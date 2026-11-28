@@ -22,9 +22,9 @@ defmodule Minga.Test.Storyboard.Registry do
 
   @journeys [
     Scenarios.Start,
+    Scenarios.Code,
     Scenarios.Edit,
     Scenarios.Search,
-    Scenarios.Code,
     Scenarios.Git,
     Scenarios.Minga,
     Scenarios.Terminal,

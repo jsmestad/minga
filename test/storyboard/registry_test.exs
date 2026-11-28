@@ -93,10 +93,13 @@ defmodule Minga.Storyboard.RegistryTest do
       session = Session.press(session, "] e")
       assert [warning] = messages.(session)
       assert warning =~ "size = 1  Expert: Unused variable size"
+      assert session |> Session.model() |> Registry.classify() == "code.diagnostics.in_file"
 
       session = Session.press(session, "[ e")
       assert messages.(session) == [error]
-      assert session |> Session.press("j j") |> messages.() == []
+      session = Session.press(session, "j j")
+      assert messages.(session) == []
+      assert session |> Session.model() |> Registry.classify() == "edit.plain"
     after
       Session.stop(session)
     end
