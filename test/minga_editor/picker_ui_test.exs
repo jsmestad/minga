@@ -1184,6 +1184,37 @@ defmodule MingaEditor.PickerUITest do
       assert Map.get(result, :previewed_id) == :first
     end
 
+    test "an action rejects a refreshed item whose activation ID survived" do
+      item = %Item{id: :first, label: "first", meta: %{revision: 1}}
+
+      picker_state =
+        %PickerState{picker: Picker.new([item]), source: NoBulkActionsSource, restore: 0}
+        |> PickerState.begin_query_session()
+
+      state =
+        TestHelpers.base_state(content: "initial")
+        |> ModalWorkflow.open({:picker, PickerPayload.new(picker_state)})
+        |> PickerUI.handle_key(?., MingaEditor.Input.mod_ctrl())
+
+      model = state |> ActMenuWorkflow.current() |> ActMenu.model()
+      [%{id: delete_id, label: "Delete"}] = model.rows
+
+      updated =
+        PickerUI.update_picker(state, fn ps ->
+          picker = Picker.replace_items(ps.picker, [%{item | meta: %{revision: 2}}])
+          PickerState.update_picker(ps, picker)
+        end)
+
+      result = GuiActionHandler.dispatch(updated, {:act_menu_action, model.id, delete_id})
+
+      assert {:picker, _} = result.shell_runtime.state.modal
+
+      assert result.shell_runtime.state.notice.message ==
+               "The target changed. Open the act menu again."
+
+      refute Map.has_key?(result, :action_item_id)
+    end
+
     test "action activation preserves the source's existing visible failure behavior" do
       item = %Item{id: :first, label: "first"}
       picker = Picker.new([item], title: "Test")

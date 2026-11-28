@@ -1185,9 +1185,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
          state,
          %Target{} = _target,
          :activate_item,
-         {:picker_item, generation, id}
+         {:picker_item, index, item}
        ) do
-    case PickerUI.activate_item(state, generation, id) do
+    case PickerUI.activate_item(state, index, item) do
       {next, {:execute_command, command}} -> MingaEditor.dispatch_command(next, command)
       next -> next
     end

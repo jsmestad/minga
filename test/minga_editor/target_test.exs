@@ -32,7 +32,8 @@ defmodule MingaEditor.TargetTest do
     completion = Completion.new([item], {0, 0})
     payload = CompletionPayload.new(17, completion: completion)
     completions = ModalWorkflow.open(state, {:completion, payload})
-    {pickers, picker_generation, picker_id} = picker_state(state)
+    picker_item = %Item{id: :named, label: "Named"}
+    {pickers, picker_generation, picker_id} = picker_state(state, picker_item)
 
     entry = %{
       path: "/project/named.ex",
@@ -68,7 +69,7 @@ defmodule MingaEditor.TargetTest do
          intent: :resolve,
          generation: picker_generation,
          item_id: <<picker_id::32>>
-       }, {:picker_item, picker_generation, picker_id}},
+       }, {:picker_item, 0, picker_item}},
       {trees,
        %MingaEditor.Target{
          surface: :file_tree,
