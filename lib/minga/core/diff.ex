@@ -475,8 +475,8 @@ defmodule Minga.Core.Diff do
   def merge3_projected(ancestor, fork, parent, retained) do
     regions = merge_regions(ancestor, fork, parent, retained)
 
-    case resolve_regions(regions, [], [], []) do
-      {:ok, ordered, _edits} -> {:ok, place_results(ordered)}
+    case resolve_regions(regions, [], [], :projection_only) do
+      {:ok, ordered} -> {:ok, place_results(ordered)}
       {:error, :invalid_decisions} -> {:conflict, Enum.map(regions, &review_region/1)}
     end
   end
@@ -501,13 +501,17 @@ defmodule Minga.Core.Diff do
            | {:replay, non_neg_integer(), non_neg_integer()}
            | {:replace, non_neg_integer()}
   @typep chosen_region :: {[String.t()], non_neg_integer() | nil, parent_choice()}
+  @typep retained_edits :: :projection_only | [merge_edit()]
+  @typep resolution :: {:ok, [chosen_region()]} | {:ok, [chosen_region()], [merge_edit()]}
 
   @spec resolve_regions(
           [merge_region()],
           [:accepted | :rejected],
           [chosen_region()],
-          [merge_edit()]
-        ) :: {:ok, [chosen_region()], [merge_edit()]} | {:error, :invalid_decisions}
+          retained_edits()
+        ) :: resolution() | {:error, :invalid_decisions}
+  defp resolve_regions([], [], merged, :projection_only), do: {:ok, Enum.reverse(merged)}
+
   defp resolve_regions([], [], merged, edits),
     do: {:ok, Enum.reverse(merged), Enum.reverse(edits)}
 
@@ -521,7 +525,7 @@ defmodule Minga.Core.Diff do
          edits
        ) do
     choice = {lines, start, {:replay, ancestor, count}}
-    resolve_regions(rest, decisions, [choice | merged], [edit | edits])
+    resolve_regions(rest, decisions, [choice | merged], retain_edits(edits, edit))
   end
 
   defp resolve_regions(
@@ -530,7 +534,13 @@ defmodule Minga.Core.Diff do
          merged,
          edits
        ),
-       do: resolve_regions(rest, decisions, [{lines, start, :keep} | merged], [edit | edits])
+       do:
+         resolve_regions(
+           rest,
+           decisions,
+           [{lines, start, :keep} | merged],
+           retain_edits(edits, edit)
+         )
 
   defp resolve_regions(
          [{:conflict, lines, lines, {selected, start}} | rest],
@@ -543,7 +553,7 @@ defmodule Minga.Core.Diff do
            rest,
            decisions,
            [{lines, start, :keep} | merged],
-           Enum.reverse(selected, edits)
+           retain_edits(edits, selected)
          )
 
   defp resolve_regions(
@@ -557,7 +567,7 @@ defmodule Minga.Core.Diff do
            rest,
            decisions,
            [{fork, start, {:replace, length(parent)}} | merged],
-           Enum.reverse(selected, edits)
+           retain_edits(edits, selected)
          )
 
   defp resolve_regions(
@@ -569,6 +579,11 @@ defmodule Minga.Core.Diff do
        do: resolve_regions(rest, decisions, [{parent, nil, :keep} | merged], edits)
 
   defp resolve_regions(_regions, _decisions, _merged, _edits), do: {:error, :invalid_decisions}
+
+  @spec retain_edits(retained_edits(), merge_edit() | [merge_edit()]) :: retained_edits()
+  defp retain_edits(:projection_only, _edits), do: :projection_only
+  defp retain_edits(acc, edits) when is_list(edits), do: Enum.reverse(edits, acc)
+  defp retain_edits(acc, edit), do: [edit | acc]
 
   @spec kept_parent([String.t()]) :: projected_merge()
   defp kept_parent([]), do: {{[], []}, []}

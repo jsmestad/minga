@@ -71,6 +71,7 @@ defmodule MingaAgent.Changeset.ConditionalMutationTest do
              Changeset.staged_drafts(cs)
 
     assert :ok = Changeset.undo(cs, file)
+    assert Changeset.staged_drafts(cs, [file]) == {[], %{file => bytes}}
     assert :ok = Changeset.restore_draft(cs, draft)
     {:ok, bytes, version} = Changeset.read_file_with_version(cs, file)
     expected = FileMutation.revision(bytes, version, identity)

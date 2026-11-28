@@ -110,22 +110,26 @@ defmodule Minga.Buffer.FileMutation do
          {:ok, start} <- unique_match(content, old),
          :ok <- reject_overlap(touched, start, byte_size(old)) do
       old_size = byte_size(old)
-      new_size = byte_size(new)
-      suffix_start = start + old_size
 
-      prepared =
-        :binary.list_to_bin([
-          binary_part(content, 0, start),
-          new,
-          binary_part(content, suffix_start, byte_size(content) - suffix_start)
-        ])
+      if old == new do
+        prepare_edits(content, rest, index + 1, [{start, old_size} | touched], splices)
+      else
+        new_size = byte_size(new)
+        suffix_start = start + old_size
 
-      next_touched = [
-        {start, new_size} | move_touched(touched, suffix_start, new_size - old_size)
-      ]
+        prepared =
+          :binary.list_to_bin([
+            binary_part(content, 0, start),
+            new,
+            binary_part(content, suffix_start, byte_size(content) - suffix_start)
+          ])
 
-      splices = if old == new, do: splices, else: [{start, old, new} | splices]
-      prepare_edits(prepared, rest, index + 1, next_touched, splices)
+        next_touched = [
+          {start, new_size} | move_touched(touched, suffix_start, new_size - old_size)
+        ]
+
+        prepare_edits(prepared, rest, index + 1, next_touched, [{start, old, new} | splices])
+      end
     else
       {:error, reason} -> {:error, {:edit_failed, index, reason}}
     end
