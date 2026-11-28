@@ -510,11 +510,33 @@ defmodule MingaEditor.FoldMapTest do
           FoldRange.new!(40, 45)
         ])
 
-      added = Minga.Buffer.EditDelta.insertion(0, {7, 0}, "", {9, 0})
-      assert ranges(FoldMap.apply_edit(fm, added)) == [{5, 32}, {12, 22}, {42, 47}]
+      added_above = Minga.Buffer.EditDelta.insertion(0, {2, 0}, "", {4, 0})
+      assert ranges(FoldMap.apply_edit(fm, added_above)) == [{7, 32}, {12, 22}, {42, 47}]
 
-      removed = Minga.Buffer.EditDelta.deletion(0, 0, {10, 0}, {11, 0})
-      assert ranges(FoldMap.apply_edit(fm, removed)) == [{5, 29}, {39, 44}]
+      first_line_removed = Minga.Buffer.EditDelta.deletion(0, 0, {40, 0}, {41, 0})
+      assert ranges(FoldMap.apply_edit(fm, first_line_removed)) == [{5, 30}, {10, 20}]
+    end
+
+    test "a fold opens when an edit changes a line it hides, and the folds below still move" do
+      fm =
+        FoldMap.from_ranges([
+          FoldRange.new!(5, 30),
+          FoldRange.new!(10, 20),
+          FoldRange.new!(40, 45)
+        ])
+
+      # `o` on the summary line of the outer fold: the new line, and the cursor on it, would be hidden.
+      opened_below_summary = Minga.Buffer.EditDelta.insertion(0, {5, 9}, "", {6, 0})
+      assert ranges(FoldMap.apply_edit(fm, opened_below_summary)) == [{11, 21}, {41, 46}]
+
+      typed_inside_both = Minga.Buffer.EditDelta.insertion(0, {15, 0}, "", {15, 1})
+      assert ranges(FoldMap.apply_edit(fm, typed_inside_both)) == [{40, 45}]
+    end
+
+    test "a dedent of a fold's summary line keeps it closed" do
+      fm = FoldMap.from_ranges([FoldRange.new!(10, 20)])
+      dedent = Minga.Buffer.EditDelta.deletion(0, 0, {10, 0}, {10, 2})
+      assert FoldMap.apply_edit(fm, dedent) === fm
     end
 
     test "an edit below every fold returns the same fold map" do

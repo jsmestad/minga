@@ -111,6 +111,13 @@ defmodule MingaEditor.WindowTest do
       assert spans(FoldMap.folds(window.fold_map)) == [{3, 5}, {11, 21}]
     end
 
+    test "a line opened below a closed fold's summary line opens the fold and keeps the range available" do
+      window = Window.apply_edit(folded_window(), EditDelta.insertion(0, {10, 8}, "", {11, 0}))
+
+      assert FoldMap.folds(window.fold_map) == []
+      assert spans(window.fold_ranges) == [{2, 4}, {10, 21}]
+    end
+
     test "an edit below every fold returns the same window" do
       window = folded_window()
       assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0})) === window

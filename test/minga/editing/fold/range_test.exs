@@ -132,6 +132,10 @@ defmodule Minga.Editing.Fold.RangeTest do
   end
 
   describe "apply_edit/2" do
+    # Drops the first `count` bytes of the first line, as a deletion that ends mid-line does.
+    defp tail_of([line | rest], count),
+      do: [binary_part(line, count, byte_size(line) - count) | rest]
+
     # Lines 10..20 are folded. Bytes are not read by the rule, so they stay 0.
     defp insert(at, new_end), do: EditDelta.insertion(0, at, "", new_end)
     defp delete(from, to), do: EditDelta.deletion(0, 0, from, to)
@@ -148,6 +152,12 @@ defmodule Minga.Editing.Fold.RangeTest do
         {"a line break at column 0 of the last line", insert({20, 0}, {21, 0}), {10, 21}},
         {"text typed on the first line", insert({10, 4}, {10, 5}), {10, 20}},
         {"text typed on the last line", insert({20, 0}, {20, 1}), {10, 20}},
+        {"the first line dedented", delete({10, 0}, {10, 2}), {10, 20}},
+        {"the last line dedented", delete({20, 0}, {20, 2}), {10, 20}},
+        {"the start of the first line replaced",
+         EditDelta.replacement(0, 0, {10, 0}, {10, 3}, "", {10, 5}), {10, 20}},
+        {"the first line joined mid-line to the line above", delete({9, 5}, {10, 3}), {9, 19}},
+        {"the tail removed up to part of the last line", delete({15, 2}, {20, 3}), {10, 15}},
         {"a line removed above", delete({3, 0}, {4, 0}), {9, 19}},
         {"the line just above removed", delete({9, 0}, {10, 0}), {9, 19}},
         {"the first line joined to the line above", delete({9, 5}, {10, 0}), {9, 19}},
@@ -164,7 +174,7 @@ defmodule Minga.Editing.Fold.RangeTest do
       end
     end
 
-    test "an edit that removes the start of the first or last line removes the range" do
+    test "an edit that removes the whole first or last line removes the range" do
       cases = [
         {"the first line removed", delete({10, 0}, {11, 0})},
         {"the last line removed", delete({20, 0}, {21, 0})},
@@ -178,6 +188,27 @@ defmodule Minga.Editing.Fold.RangeTest do
       end
     end
 
+    test "only an edit to a line after the first edits the lines the range hides" do
+      cases = [
+        {"a line added above", insert({0, 0}, {1, 0}), false},
+        {"a line break at column 0 of the first line", insert({10, 0}, {11, 0}), false},
+        {"text typed on the first line", insert({10, 4}, {10, 5}), false},
+        {"the first line dedented", delete({10, 0}, {10, 2}), false},
+        {"a line added below", insert({21, 0}, {22, 0}), false},
+        {"a removal from above into the range", delete({8, 2}, {12, 1}), false},
+        {"a line break at the end of the first line", insert({10, 8}, {11, 0}), true},
+        {"the second line joined to the first", delete({10, 8}, {11, 0}), true},
+        {"text typed inside", insert({15, 2}, {15, 3}), true},
+        {"text typed on the last line", insert({20, 3}, {20, 4}), true},
+        {"a line added just below, typed at the end of the last line", insert({20, 3}, {21, 0}),
+         true}
+      ]
+
+      for {name, delta, expected} <- cases do
+        assert FoldRange.edits_hidden_lines?(FoldRange.new!(10, 20), delta) == expected, name
+      end
+    end
+
     test "a range left with one line is removed" do
       assert FoldRange.apply_edit(FoldRange.new!(10, 11), delete({10, 3}, {11, 0})) == :removed
     end
@@ -188,23 +219,24 @@ defmodule Minga.Editing.Fold.RangeTest do
               length <- integer(1..10),
               at <- integer(0..50),
               count <- integer(1..5),
-              add? <- boolean()
+              add? <- boolean(),
+              tail <- integer(0..3)
             ) do
         last = first + length
         lines = Enum.map(0..60, &"line #{&1}")
 
         delta =
-          if add?, do: insert({at, 0}, {at + count, 0}), else: delete({at, 0}, {at + count, 0})
+          if add?, do: insert({at, 0}, {at + count, 0}), else: delete({at, 0}, {at + count, tail})
 
         edited =
           if add?,
             do: Enum.take(lines, at) ++ List.duplicate("new", count) ++ Enum.drop(lines, at),
-            else: Enum.take(lines, at) ++ Enum.drop(lines, at + count)
+            else: Enum.take(lines, at) ++ tail_of(Enum.drop(lines, at + count), tail)
 
         case FoldRange.apply_edit(FoldRange.new!(first, last), delta) do
           {:ok, moved} ->
-            assert Enum.at(edited, moved.start_line) == "line #{first}"
-            assert Enum.at(edited, moved.end_line) == "line #{last}"
+            assert String.ends_with?("line #{first}", Enum.at(edited, moved.start_line))
+            assert String.ends_with?("line #{last}", Enum.at(edited, moved.end_line))
 
           :removed ->
             refute add?

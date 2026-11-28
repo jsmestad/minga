@@ -380,10 +380,14 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       windows = state.workspace.windows
       {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
 
+      ranges = [Minga.Editing.Fold.Range.new!(10, 20)]
+      other = MingaEditor.Window.new(id + 100, buffer, 24, 80)
+
       windows =
-        MingaEditor.State.Windows.set_fold_ranges(windows, id, [
-          Minga.Editing.Fold.Range.new!(10, 20)
-        ])
+        windows
+        |> MingaEditor.State.Windows.add_window(other)
+        |> MingaEditor.State.Windows.set_fold_ranges(id, ranges)
+        |> MingaEditor.State.Windows.set_fold_ranges(other.id, ranges)
 
       state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
       added_above = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
@@ -401,8 +405,10 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         assert {new_state, [{:render, 16}]} =
                  FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
 
-        {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, id)
-        assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+        for window_id <- [id, other.id] do
+          {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, window_id)
+          assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+        end
       end
 
       below = %Minga.Events.BufferChangedEvent{

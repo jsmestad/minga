@@ -99,13 +99,14 @@ defmodule Minga.Editing.Fold.Range do
   @doc """
   Carries the range through one edit, so it still names the same text.
 
-  The range is anchored at the start of its first line and the start of its last line. An edit before an anchor moves it by the lines the edit added or removed; an edit after it leaves it alone. This covers the usual cases:
+  The range follows its first and its last line. A line the edit starts after stays where it is. Any other line moves by the lines the edit added or removed, unless the edit deleted the whole line. This covers the usual cases:
 
   - an edit below the range changes nothing;
   - an edit above it, including a line break typed at column 0 of the first line, moves the whole range;
-  - an edit inside it, including a line break at the end of the first line, moves only the last line.
+  - an edit inside it, including a line break at the end of the first line, moves only the last line;
+  - an edit that stays on the first or the last line, such as a dedent, moves nothing.
 
-  Returns `:removed` when the edit deletes the start of the first or the last line, or leaves fewer than two lines. The text the range named is no longer intact, and the next parse reports what replaced it.
+  Returns `:removed` when the edit deletes the whole first or last line, or leaves fewer than two lines. The text the range named is no longer intact, and the next parse reports what replaced it.
   """
   @spec apply_edit(t(), EditDelta.t()) :: {:ok, t()} | :removed
   def apply_edit(
@@ -116,8 +117,25 @@ defmodule Minga.Editing.Fold.Range do
          {:ok, new_end} when new_end > new_start <- line_after_edit(end_line, delta) do
       {:ok, %{range | start_line: new_start, end_line: new_end}}
     else
-      _removed_or_degenerate -> :removed
+      _removed_or_too_short -> :removed
     end
+  end
+
+  @doc """
+  Returns whether the edit changes a line this range hides when folded: any line after the first.
+
+  An edit that only moves the whole range, or stays on its first line, does not.
+  """
+  @spec edits_hidden_lines?(t(), EditDelta.t()) :: boolean()
+  def edits_hidden_lines?(%__MODULE__{start_line: first, end_line: last}, %EditDelta{
+        start_position: {start_line, _} = start,
+        old_end_position: {old_end_line, _} = old_end,
+        new_end_position: {new_end_line, _}
+      }) do
+    starts_in_range? = start >= {first, 0} and start_line <= last
+    range_wholly_after? = {first, 0} >= old_end
+
+    starts_in_range? and not range_wholly_after? and max(old_end_line, new_end_line) > first
   end
 
   @doc "Carries a list of ranges through one edit, dropping those the edit removed. See `apply_edit/2`."
@@ -136,10 +154,10 @@ defmodule Minga.Editing.Fold.Range do
     do: {:ok, line}
 
   defp line_after_edit(line, %EditDelta{
-         old_end_position: {old_end_line, _} = old_end,
+         old_end_position: {old_end_line, _},
          new_end_position: {new_end_line, _}
        })
-       when {line, 0} >= old_end,
+       when line >= old_end_line,
        do: {:ok, line + new_end_line - old_end_line}
 
   defp line_after_edit(_line, %EditDelta{}), do: :removed
