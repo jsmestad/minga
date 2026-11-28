@@ -27,15 +27,33 @@ defmodule Minga.Buffer.UndoHistoryTest do
     UndoHistory.reject_review(history, target, document, nonce)
   end
 
+  test "exact publication keeps the other identical byte instead of sliding a deletion" do
+    world = world("x", shadow: false) |> edit(:user, 1, 0, "x")
+    history = UndoHistory.before_change(world.history, world.doc)
+    patch = UndoPatch.replacement(0, "x", "", {0, 0})
+
+    for {alignment, author} <- [exact: :you, derived: :unattributed] do
+      recorded =
+        UndoHistory.record_publication(history, world.version, [patch], @step_one, [], alignment)
+
+      assert Provenance.author_at(UndoHistory.provenance(recorded), 0) == author
+    end
+  end
+
   describe "your groups" do
     test "same-source edits inside the window coalesce, at signed monotonic times" do
       for {first, second} <- [{@t0, @t0 + @window - 1}, {-@t0, -@t0}] do
+        world = world("xy")
+
         world =
-          world("") |> edit(:user, 0, 0, "a", at: first) |> edit(:user, 1, 0, "b", at: second)
+          %{world | doc: Document.new_at("xy", {0, 2})}
+          |> edit(:user, 1, 0, "a", at: first)
+          |> edit(:user, 2, 0, "b", at: second)
 
         assert UndoHistory.undo_count(world.history) == 1
-        assert {:ok, world, %{version: 0}} = step(world, :undo)
-        assert text(world) == ""
+        assert {:ok, world, %{version: 0, document: restored}} = step(world, :undo)
+        assert text(world) == "xy"
+        assert Document.cursor(restored) == {0, 2}
       end
     end
 

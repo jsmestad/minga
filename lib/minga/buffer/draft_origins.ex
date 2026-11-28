@@ -90,9 +90,9 @@ defmodule Minga.Buffer.DraftOrigins do
   @doc "Builds the net splices, in undo order, using the original bytes the fork actually retained."
   @spec splices_from_base(t(), binary(), binary()) :: [FileMutation.splice()]
   def splices_from_base({tree, _serial}, base, draft) do
-    {old_at, new_at, splices} = base_splices(tree, base, draft, {0, 0, []})
-    rest = add_splice(splices, base, old_at, byte_size(base), draft, new_at, byte_size(draft))
-    Enum.reverse(rest)
+    tree
+    |> base_splices(base, draft, {0, 0, []})
+    |> finish_splices(base, draft)
   end
 
   @typep next_splice :: {non_neg_integer(), non_neg_integer(), [FileMutation.splice()]}
@@ -103,19 +103,40 @@ defmodule Minga.Buffer.DraftOrigins do
     %{key: key, value: {count, owner}, left: left, right: right} =
       Tree.view(tree, &shift_stop/2)
 
-    {old_at, new_at, splices} = base_splices(left, base, draft, acc)
+    acc = base_splices(left, base, draft, acc)
 
     next =
       case owner do
         {:base, old_start} ->
-          splices = add_splice(splices, base, old_at, old_start, draft, new_at, key)
-          {old_start + count, key + count, splices}
+          retain(base, draft, old_start, key, count, acc)
 
         _writer ->
-          {old_at, new_at, splices}
+          acc
       end
 
     base_splices(right, base, draft, next)
+  end
+
+  @spec retain(
+          binary(),
+          binary(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          next_splice()
+        ) :: next_splice()
+  defp retain(_base, _draft, _from, _into, 0, acc), do: acc
+
+  defp retain(base, draft, from, into, count, {old_at, new_at, splices}) do
+    splices = add_splice(splices, base, old_at, from, draft, new_at, into)
+    {from + count, into + count, splices}
+  end
+
+  @spec finish_splices(next_splice(), binary(), binary()) :: [FileMutation.splice()]
+  defp finish_splices({old_at, new_at, splices}, base, draft) do
+    splices
+    |> add_splice(base, old_at, byte_size(base), draft, new_at, byte_size(draft))
+    |> Enum.reverse()
   end
 
   @spec add_splice(
@@ -147,34 +168,40 @@ defmodule Minga.Buffer.DraftOrigins do
     result = Document.new(bytes)
     old = Document.content(parent)
 
-    keep = fn {parent_at, result_at, count}, {old_at, new_at, splices} ->
-      splices = add_splice(splices, old, old_at, parent_at, bytes, new_at, result_at)
-      {parent_at + count, result_at + count, splices}
-    end
-
     inputs = {ancestor, parent, fork, result, tree}
 
-    {old_at, new_at, splices} =
-      Enum.reduce(alignment, {0, 0, []}, &replay_region(&1, inputs, keep, &2))
+    splices =
+      alignment
+      |> Enum.reduce({0, 0, []}, &replay_region(&1, inputs, old, bytes, &2))
+      |> finish_splices(old, bytes)
 
-    splices = add_splice(splices, old, old_at, byte_size(old), bytes, new_at, byte_size(bytes))
-    {Enum.reverse(splices), project_document(tree, fork, result, placed)}
+    {splices, project_document(tree, fork, result, placed)}
   end
 
-  @typep byte_placement :: {non_neg_integer(), non_neg_integer(), pos_integer()}
   @typep replay_inputs :: {Document.t(), Document.t(), Document.t(), Document.t(), tree()}
-  @typep retain_bytes :: (byte_placement(), next_splice() -> next_splice())
-  @spec replay_region(Diff.parent_alignment(), replay_inputs(), retain_bytes(), next_splice()) ::
+  @spec replay_region(
+          Diff.parent_alignment(),
+          replay_inputs(),
+          binary(),
+          binary(),
           next_splice()
-  defp replay_region({:keep, {old_row, new_row, count}}, {_, parent, _, result, _}, keep, acc) do
+        ) :: next_splice()
+  defp replay_region(
+         {:keep, {old_row, new_row, count}},
+         {_, parent, _, result, _},
+         old_bytes,
+         new_bytes,
+         acc
+       ) do
     {from, into, size} = paired_lines(parent, old_row, result, new_row, count)
-    if size > 0, do: keep.({from, into, size}, acc), else: acc
+    retain(old_bytes, new_bytes, from, into, size, acc)
   end
 
   defp replay_region(
          {:replay, ancestor_row, parent_row, parent_count, fork_row, result_row, count},
          {ancestor, parent, fork, result, tree},
-         keep,
+         old_bytes,
+         new_bytes,
          acc
        ) do
     {original, in_parent, old_size} =
@@ -190,7 +217,7 @@ defmodule Minga.Buffer.DraftOrigins do
         if first < last do
           parent_byte = in_parent + first - original
           result_byte = into + start - from + first - base
-          keep.({parent_byte, result_byte, last - first}, acc)
+          retain(old_bytes, new_bytes, parent_byte, result_byte, last - first, acc)
         else
           acc
         end
@@ -203,7 +230,8 @@ defmodule Minga.Buffer.DraftOrigins do
   defp replay_region(
          {:reconcile, old_row, new_row, old_count, new_count},
          {_, parent, _, result, _},
-         keep,
+         old_bytes,
+         new_bytes,
          acc
        ) do
     old_at = line_boundary(parent, old_row)
@@ -218,23 +246,12 @@ defmodule Minga.Buffer.DraftOrigins do
       |> UndoPatch.segment_changes(old, new, true)
       |> Enum.reduce({old_at, new_at, acc}, fn {from, removed, inserted}, {prev, into, acc} ->
         retained = from - prev
-        acc = keep_bytes(keep, prev, into, retained, acc)
+        acc = retain(old_bytes, new_bytes, prev, into, retained, acc)
         {from + byte_size(removed), into + retained + byte_size(inserted), acc}
       end)
 
-    keep_bytes(keep, old_at, new_at, old_end - old_at, acc)
+    retain(old_bytes, new_bytes, old_at, new_at, old_end - old_at, acc)
   end
-
-  @spec keep_bytes(
-          retain_bytes(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          next_splice()
-        ) ::
-          next_splice()
-  defp keep_bytes(_keep, _from, _into, 0, acc), do: acc
-  defp keep_bytes(keep, from, into, count, acc), do: keep.({from, into, count}, acc)
 
   @spec paired_lines(
           Document.t(),
