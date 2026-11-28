@@ -131,16 +131,24 @@ defmodule MingaEditor.WindowTest do
                window
     end
 
-    test "an edit that keeps the line count returns the same window, even when it replaces whole lines" do
+    test "an edit that stays on one line returns the same window" do
       window = folded_window()
 
       for delta <- [
             EditDelta.insertion(0, {15, 2}, "", {15, 3}),
             EditDelta.deletion(0, 0, {10, 0}, {10, 2}),
-            EditDelta.replacement(0, 0, {9, 0}, {11, 4}, "", {11, 2})
+            EditDelta.replacement(0, 0, {20, 0}, {20, 4}, "", {20, 2})
           ] do
         assert Window.apply_edit(window, delta, :reveal) === window
       end
+    end
+
+    test "lines replaced by the same number of lines still remove a fold whose first line they replaced" do
+      replaced = EditDelta.replacement(0, 0, {9, 0}, {11, 4}, "", {11, 2})
+      window = Window.apply_edit(folded_window(), replaced, :move)
+
+      assert FoldMap.folds(window.fold_map) == []
+      assert spans(window.fold_ranges) == [{2, 4}]
     end
 
     test "a window with no folds is returned as it is" do

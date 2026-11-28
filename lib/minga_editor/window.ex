@@ -606,10 +606,14 @@ defmodule MingaEditor.Window do
       ),
       do: window
 
-  # An edit that keeps the line count, which is nearly every keystroke, leaves every line where it was.
+  # An edit that starts and ends on one line, which is nearly every keystroke, leaves every line where it was.
   def apply_edit(
         %__MODULE__{} = window,
-        %Minga.Buffer.EditDelta{old_end_position: {line, _}, new_end_position: {line, _}},
+        %Minga.Buffer.EditDelta{
+          start_position: {line, _},
+          old_end_position: {line, _},
+          new_end_position: {line, _}
+        },
         _mode
       ),
       do: window
