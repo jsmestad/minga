@@ -61,7 +61,7 @@ defmodule MingaEditor.FilesystemFindFileTest do
 
     assert project_picker.source == FileSource
     assert project_picker.picker.query == "readme"
-    assert project_picker.context == FindFileSession.project_context(session)
+    assert project_picker.context.find_file_session == session
     assert project_picker.restore == 0
   end
 
@@ -465,14 +465,15 @@ defmodule MingaEditor.FilesystemFindFileTest do
     project = Path.join(tmp_dir, "project")
     File.mkdir!(project)
     {:ok, root} = Root.directory(project)
-    assert {:ok, _snapshot} = Project.activate(root)
+    assert {:ok, %WorkspaceSnapshot{activation_id: activation_id}} = Project.activate(root)
 
     on_exit(fn -> restore_project(original_workspace) end)
 
     general = FindFileWorkflow.open(TestHelpers.base_state(content: "general"))
     assert picker_state(general).source == FileSource
-    assert picker_state(general).context.project_root == root
-    assert %FindFileSession{project_root: ^root} = picker_state(general).context.find_file_session
+
+    assert %FindFileSession{project_root: ^root, project_activation_id: ^activation_id} =
+             picker_state(general).context.find_file_session
 
     project_only =
       ProjectCommands.execute(TestHelpers.base_state(content: "project"), :project_find_file)

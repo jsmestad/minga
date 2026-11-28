@@ -8,9 +8,7 @@ defmodule MingaEditor.Renderer.ResidentWindowState do
   buffer-delta queue held by `WindowCache`.
   """
 
-  alias Minga.Buffer.EditDelta
   alias Minga.Buffer.RendererConsume
-  alias Minga.Buffer.RenderSnapshot
   alias MingaEditor.Renderer.RenderWindow
   alias MingaEditor.Window
   alias MingaEditor.Renderer.WindowCache, as: RenderCache
@@ -63,54 +61,42 @@ defmodule MingaEditor.Renderer.ResidentWindowState do
     %{state | render_cache: window.render_cache, hydration: nil}
   end
 
-  @doc "Applies newly consumed deltas exactly once and retains them until a frame commits."
-  @spec apply_deltas(
-          t(),
-          [EditDelta.t()],
-          RenderSnapshot.t() | nil,
-          non_neg_integer(),
-          pos_integer(),
-          non_neg_integer()
-        ) :: t()
-  def apply_deltas(
-        %__MODULE__{} = state,
-        deltas,
-        changed_snapshot,
-        version,
-        line_count,
-        change_sequence
-      )
-      when is_list(deltas) do
-    cache =
-      RenderCache.apply_edit_deltas(
-        state.render_cache,
-        state.buffer,
-        deltas,
-        changed_snapshot
-      )
+  @doc "Applies one atomic buffer observation before rendering this window."
+  @spec observe(t(), RendererConsume.t()) :: t()
+  def observe(%__MODULE__{} = state, %RendererConsume{} = source) do
+    {cache, hydration} =
+      case source.changes do
+        {:ok, deltas} ->
+          cache =
+            RenderCache.apply_edit_deltas(
+              state.render_cache,
+              state.buffer,
+              deltas,
+              source.snapshot
+            )
 
-    %{
-      state
-      | render_cache: cache,
-        last_version: version,
-        line_count: line_count,
-        change_sequence: change_sequence,
-        hydration: state.hydration
-    }
-  end
+          {cache, state.hydration}
 
-  @doc "Associates the buffer's current authorship observation with this window's next frame."
-  @spec observe_review(t(), RendererConsume.t()) :: t()
-  def observe_review(%__MODULE__{} = state, %RendererConsume{} = source) do
+        :reset_required ->
+          {RenderCache.require_hydration(state.render_cache, :reset_required), :reset_required}
+      end
+
     cache =
       RenderCache.with_review_lease(
-        state.render_cache,
+        cache,
         source.review_lease,
         source.review_damage,
         source.changes
       )
 
-    %{state | render_cache: cache}
+    %{
+      state
+      | render_cache: cache,
+        hydration: hydration,
+        last_version: source.version,
+        line_count: source.line_count,
+        change_sequence: source.change_sequence
+    }
   end
 
   @doc "Requests one explicit full hydration in a fresh content epoch."

@@ -129,29 +129,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
   defp fanout(residents, buffer, %RendererConsume{} = consumed) do
     Map.new(residents, fn
       {id, %ResidentWindowState{buffer: ^buffer} = resident} ->
-        updated =
-          case consumed.changes do
-            {:ok, deltas} ->
-              ResidentWindowState.apply_deltas(
-                resident,
-                deltas,
-                consumed.snapshot,
-                consumed.version,
-                consumed.line_count,
-                consumed.change_sequence
-              )
-
-            :reset_required ->
-              ResidentWindowState.require_hydration(
-                resident,
-                :reset_required,
-                consumed.version,
-                consumed.line_count,
-                consumed.change_sequence
-              )
-          end
-
-        {id, ResidentWindowState.observe_review(updated, consumed)}
+        {id, ResidentWindowState.observe(resident, consumed)}
 
       pair ->
         pair

@@ -5,11 +5,13 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
 
   alias Minga.Project
   alias Minga.Project.Root
+  alias Minga.Project.SlowFileFind
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.FileTree
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.FileSource
+  alias MingaEditor.UI.Picker.FindFileSession
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.ProjectFileCandidate
 
@@ -82,6 +84,57 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
       |> Context.from_editor_state(%{project_error: "Project service is unavailable"})
 
     assert FileSource.async_fetch(context) == {:error, "Project service is unavailable"}
+  end
+
+  test "inventory errors take precedence over a replaced activation of the same root",
+       %{tmp_dir: project} do
+    events = :"picker_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Registry, keys: :duplicate, name: events})
+    Minga.Events.subscribe(:project_rebuild_failed, events)
+    Minga.Events.subscribe(:project_rebuilt, events)
+
+    server =
+      start_supervised!(
+        {Project,
+         name: nil,
+         subscribe: false,
+         command_frecency: %{},
+         file_find_module: SlowFileFind,
+         events_registry: events}
+      )
+
+    {:ok, root} = Root.directory(project)
+    {:ok, first} = Project.activate(server, root)
+    session = FindFileSession.new(project, project, first)
+    state = TestHelpers.base_state(content: "initial")
+    context = Context.from_editor_state(state, FindFileSession.project_context(session))
+    pinned = %{context | project_server: server}
+
+    {:ok, current} = Project.activate(server, root)
+    assert FileSource.async_fetch(pinned) == {:error, "Project file inventory is loading"}
+
+    %{rebuild_pid: worker} = :sys.get_state(server)
+    :ok = SlowFileFind.complete(worker, {:error, "permission denied"})
+
+    assert_receive {:minga_event, :project_rebuild_failed, %{root: ^project}}, 1_000
+
+    assert FileSource.async_fetch(pinned) ==
+             {:error, "Project file inventory failed: permission denied"}
+
+    :ok = Project.invalidate(server)
+    %{rebuild_pid: worker} = :sys.get_state(server)
+    :ok = SlowFileFind.complete(worker, {:ok, ["current.txt"]})
+
+    assert_receive {:minga_event, :project_rebuilt, %{root: ^project}}, 1_000
+    assert FileSource.async_fetch(pinned) == {:error, "Directory workspace is no longer active"}
+
+    live = Context.with_picker_context(pinned, nil)
+    activation_id = current.activation_id
+
+    assert {:ok, [%Item{id: %ProjectFileCandidate{path: "current.txt"}} = item],
+            %{project_activation_id: ^activation_id}} = FileSource.async_fetch(live)
+
+    assert [^item] = FileSource.candidates(live)
   end
 
   test "selection uses the candidate root after the file tree changes", %{tmp_dir: tmp_dir} do

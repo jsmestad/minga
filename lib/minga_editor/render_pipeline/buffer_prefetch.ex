@@ -530,31 +530,36 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         changed_snapshot
       )
 
-    lines = snapshot.lines
-    report_line_fetch(window.id, buffer_pid(window), length(lines), full_residence?)
+    report_line_fetch(window.id, buffer_pid(window), length(snapshot.lines), full_residence?)
 
-    # Cursor byte → display col
-    {viewport, first_line, snapshot, lines, _cursor_line_text, cursor_col} =
-      maybe_adjust_wrapped_viewport(%{
-        window: window,
-        wrap_on: wrap_on,
-        is_active: is_active,
-        follow_cursor: follow_cursor,
-        viewport: viewport,
-        first_line: fetch_first,
-        lines: lines,
-        snapshot: snapshot,
-        buf: buffer_pid(window),
-        cursor_line: cursor_line,
-        cursor_byte_col: cursor_byte_col,
-        content_w: content_w,
-        visible_rows: visible_rows,
-        scroll_margin: scroll_margin,
-        fetch_count: fetch_count,
-        oracle: width_oracle,
-        preview: preview_owner(state, is_active and wrap_on),
-        preserve_anchor?: preserve_resident_anchor?(full_residence?, is_active, window, viewport)
-      })
+    {viewport, snapshot} =
+      if wrap_on do
+        adjust_wrapped_viewport(%{
+          window: window,
+          is_active: is_active,
+          follow_cursor: follow_cursor,
+          viewport: viewport,
+          snapshot: snapshot,
+          buf: buffer_pid(window),
+          cursor_line: cursor_line,
+          cursor_byte_col: cursor_byte_col,
+          content_w: content_w,
+          visible_rows: visible_rows,
+          scroll_margin: scroll_margin,
+          fetch_count: fetch_count,
+          oracle: width_oracle,
+          preview: preview_owner(state, is_active),
+          preserve_anchor?:
+            preserve_resident_anchor?(full_residence?, is_active, window, viewport)
+        })
+      else
+        {viewport, snapshot}
+      end
+
+    cursor_col =
+      snapshot
+      |> cursor_source_text(cursor_line, wrap_on)
+      |> Unicode.display_col(cursor_byte_col)
 
     # Horizontal scroll (disabled when wrapping).
     # Use content_w (text area excluding gutter) as the effective width,
@@ -567,14 +572,15 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         viewport
       end
 
-    {lines, preview_matches} = preview_lines(state, is_active, lines, first_line)
+    {lines, preview_matches} =
+      preview_lines(state, is_active, snapshot.lines, snapshot.first_line)
 
     %{
       scroll
       | window: window,
         viewport: viewport,
         cursor_col: cursor_col,
-        first_line: first_line,
+        first_line: snapshot.first_line,
         lines: lines,
         snapshot: snapshot,
         preview_matches: preview_matches,
@@ -1037,52 +1043,33 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     }
   end
 
-  @spec maybe_adjust_wrapped_viewport(map()) ::
-          {Viewport.t(), non_neg_integer(), map(), [String.t()], String.t(), non_neg_integer()}
-  defp maybe_adjust_wrapped_viewport(%{
-         wrap_on: false,
-         viewport: viewport,
-         first_line: first_line,
-         lines: lines,
-         snapshot: snapshot,
-         cursor_line: cursor_line,
-         cursor_byte_col: cursor_byte_col
-       }) do
-    text = unwrapped_cursor_text(snapshot, lines, cursor_line, first_line)
-    {viewport, first_line, snapshot, lines, text, Unicode.display_col(text, cursor_byte_col)}
-  end
-
-  defp maybe_adjust_wrapped_viewport(%{wrap_on: true, is_active: false} = params),
+  @spec adjust_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
+  defp adjust_wrapped_viewport(%{is_active: false} = params),
     do: detached_wrapped_viewport(params)
 
-  defp maybe_adjust_wrapped_viewport(%{wrap_on: true, follow_cursor: false} = params),
+  defp adjust_wrapped_viewport(%{follow_cursor: false} = params),
     do: detached_wrapped_viewport(params)
 
-  defp maybe_adjust_wrapped_viewport(
+  defp adjust_wrapped_viewport(
          %{
-           wrap_on: true,
-           is_active: true,
-           first_line: first_line,
-           lines: lines,
+           snapshot: %RenderSnapshot{first_line: first_line, lines: lines},
            cursor_line: cursor_line
          } = params
        ) do
-    if cursor_line < first_line or cursor_line >= first_line + Enum.count(lines) do
+    if cursor_line < first_line or cursor_line >= first_line + length(lines) do
       refetch_wrapped_viewport(Map.merge(params, %{top: cursor_line, offset: 0}))
     else
       adjust_wrapped_viewport_from_map(params)
     end
   end
 
-  @spec detached_wrapped_viewport(map()) ::
-          {Viewport.t(), non_neg_integer(), RenderSnapshot.t(), [String.t()], String.t(),
-           non_neg_integer()}
-  defp detached_wrapped_viewport(%{preserve_anchor?: true} = params) do
-    text = cursor_line_text(params.lines, params.cursor_line, params.first_line)
-
-    {params.viewport, params.first_line, params.snapshot, params.lines, text,
-     Unicode.display_col(text, params.cursor_byte_col)}
-  end
+  @spec detached_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
+  defp detached_wrapped_viewport(%{
+         preserve_anchor?: true,
+         viewport: viewport,
+         snapshot: snapshot
+       }),
+       do: {viewport, snapshot}
 
   defp detached_wrapped_viewport(params), do: present_free_scroll_wrapped_viewport(params)
 
@@ -1111,18 +1098,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   # Validate a detached anchor against the current composition, not the old wheel
   # echo. A reflow can move the last full page behind the fetched logical line.
-  @spec present_free_scroll_wrapped_viewport(map()) ::
-          {Viewport.t(), non_neg_integer(), RenderSnapshot.t(), [String.t()], String.t(),
-           non_neg_integer()}
+  @spec present_free_scroll_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
   defp present_free_scroll_wrapped_viewport(%{
          window: window,
          viewport: viewport,
-         first_line: first_line,
-         lines: lines,
-         snapshot: snapshot,
+         snapshot: %RenderSnapshot{first_line: first_line, lines: lines} = snapshot,
          buf: buf,
          cursor_line: cursor_line,
-         cursor_byte_col: cursor_byte_col,
          content_w: width,
          visible_rows: visible_rows,
          oracle: oracle,
@@ -1156,8 +1138,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         do: snapshot,
         else: fetch_at_version!(buf, snapshot.version, top, snapshot.line_count - top)
 
-    text = cursor_line_text(snapshot.lines, cursor_line, top)
-    {viewport, top, snapshot, snapshot.lines, text, Unicode.display_col(text, cursor_byte_col)}
+    {viewport, snapshot}
   end
 
   defp retained_wrap_counts(window, snapshot, width, oracle, cursor_line, nil) do
@@ -1186,14 +1167,11 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     WrapLayout.row_counts(snapshot, width, oracle, cursor_line, lines, retained)
   end
 
-  @spec adjust_wrapped_viewport_from_map(map()) ::
-          {Viewport.t(), non_neg_integer(), map(), [String.t()], String.t(), non_neg_integer()}
+  @spec adjust_wrapped_viewport_from_map(map()) :: {Viewport.t(), RenderSnapshot.t()}
   defp adjust_wrapped_viewport_from_map(
          %{
            viewport: viewport,
-           first_line: first_line,
-           lines: lines,
-           snapshot: snapshot,
+           snapshot: %RenderSnapshot{first_line: first_line, lines: lines} = snapshot,
            buf: buf,
            cursor_line: cursor_line,
            cursor_byte_col: cursor_byte_col,
@@ -1243,10 +1221,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     new_viewport = Viewport.put_top_visual(viewport, new_top, new_offset, top_count)
 
     if new_top == first_line and not near_eof do
-      text = cursor_line_text(lines, cursor_line, first_line)
-
-      {new_viewport, first_line, snapshot, lines, text,
-       Unicode.display_col(text, cursor_byte_col)}
+      {new_viewport, snapshot}
     else
       refetch_wrapped_viewport(
         Map.merge(params, %{
@@ -1260,23 +1235,19 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     end
   end
 
-  @spec refetch_wrapped_viewport(map()) ::
-          {Viewport.t(), non_neg_integer(), map(), [String.t()], String.t(), non_neg_integer()}
+  @spec refetch_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
   defp refetch_wrapped_viewport(%{
          viewport: viewport,
          snapshot: prior_snapshot,
          top: top,
          offset: offset,
          buf: buf,
-         cursor_line: cursor_line,
-         cursor_byte_col: cursor_byte_col,
          content_w: content_w,
          fetch_count: fetch_count,
          oracle: oracle
        }) do
     snapshot = fetch_at_version!(buf, prior_snapshot.version, top, fetch_count)
-    lines = snapshot.lines
-    wrap_map = compute_wrap_map(buf, lines, content_w, oracle)
+    wrap_map = compute_wrap_map(buf, snapshot.lines, content_w, oracle)
 
     top_count =
       wrap_map
@@ -1285,8 +1256,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       |> max(1)
 
     viewport = Viewport.put_top_visual(viewport, top, offset, top_count)
-    text = cursor_line_text(lines, cursor_line, top)
-    {viewport, top, snapshot, lines, text, Unicode.display_col(text, cursor_byte_col)}
+    {viewport, snapshot}
   end
 
   @spec desired_visual_start(
@@ -1546,27 +1516,29 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     {true, Gutter.total_width(line_number_style, line_count)}
   end
 
-  # A frame that carries edits fetches only the lines the edits changed. When the cursor's line is not one of
-  # them, its text comes from the changed snapshot, which reads it in the same buffer call.
-  @spec unwrapped_cursor_text(
-          RenderSnapshot.t(),
-          [String.t()],
-          non_neg_integer(),
-          non_neg_integer()
-        ) ::
-          String.t()
-  defp unwrapped_cursor_text(snapshot, lines, cursor_line, first_line) do
-    in_lines? = cursor_line >= first_line and cursor_line < first_line + length(lines)
+  # An unwrapped frame can fetch only the edited lines. Its atomic observation holds
+  # the caret's text separately when the caret sits outside that slice.
+  @spec cursor_source_text(RenderSnapshot.t(), non_neg_integer(), boolean()) :: String.t()
+  defp cursor_source_text(
+         %RenderSnapshot{
+           first_line: first_line,
+           lines: lines,
+           cursor: {cursor_line, _col},
+           cursor_text: text
+         },
+         cursor_line,
+         false
+       )
+       when is_binary(text) and
+              (cursor_line < first_line or cursor_line >= first_line + length(lines)),
+       do: text
 
-    case snapshot do
-      %RenderSnapshot{cursor: {^cursor_line, _col}, cursor_text: text}
-      when is_binary(text) and not in_lines? ->
-        text
-
-      _other ->
-        cursor_line_text(lines, cursor_line, first_line)
-    end
-  end
+  defp cursor_source_text(
+         %RenderSnapshot{first_line: first_line, lines: lines},
+         cursor_line,
+         _wrap
+       ),
+       do: cursor_line_text(lines, cursor_line, first_line)
 
   @spec cursor_line_text([String.t()], non_neg_integer(), non_neg_integer()) :: String.t()
   defp cursor_line_text(lines, cursor_line, first_line) do

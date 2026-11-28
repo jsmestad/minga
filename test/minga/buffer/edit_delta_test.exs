@@ -180,6 +180,17 @@ defmodule Minga.Buffer.EditDeltaTest do
       assert [{0, _} | _] = ranges
       assert ranges |> Enum.map(&elem(&1, 1)) |> Enum.max() == 400
     end
+
+    test "equal closest gaps merge the left pair and preserve its net insertions" do
+      deltas =
+        [delta(0, 0, 0), delta(10, 10, 11), delta(13, 13, 14), delta(16, 16, 16)] ++
+          for line <- 26..146//10, do: delta(line, line, line)
+
+      splices = EditDelta.line_splices(deltas)
+
+      assert [{0, 1, 1}, {10, 3, 5}, {14, 1, 1} | _] = splices
+      assert length(splices) == 16
+    end
   end
 
   describe "clamp_line_ranges/2" do

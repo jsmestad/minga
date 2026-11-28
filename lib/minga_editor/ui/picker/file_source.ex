@@ -101,7 +101,8 @@ defmodule MingaEditor.UI.Picker.FileSource do
   def current_candidate?(%ProjectFileCandidate{activation_id: activation_id}, project),
     do: current_activation?(activation_id, project)
 
-  @typep inventory :: {Root.t(), WorkspaceSnapshot.activation_id(), [String.t()]}
+  @inactive_workspace "Directory workspace is no longer active"
+  @typep project_request :: FindFileSession.t() | Root.t() | :active | :no_workspace
   @typep candidate_result ::
            {:ok, {[Item.t()], WorkspaceSnapshot.activation_id()}} | {:error, String.t()}
 
@@ -113,23 +114,19 @@ defmodule MingaEditor.UI.Picker.FileSource do
 
   @spec candidate_result(Context.t() | nil, GenServer.server()) :: candidate_result()
   defp candidate_result(ctx, project) do
-    ctx
-    |> accepted_inventory(project)
-    |> ranked_candidates(project)
-  end
-
-  @spec accepted_inventory(Context.t() | nil, GenServer.server()) ::
-          {:ok, inventory()} | {:error, String.t()}
-  defp accepted_inventory(ctx, project) do
     with {:ok, workspace} <- active_workspace(project),
-         {:ok, root, activation_id} <- project_identity(ctx, workspace) do
-      admit_inventory(root, activation_id, workspace)
+         {:ok, root} <- admit_inventory(workspace, project_request(ctx)) do
+      ranked_candidates(workspace, root, project)
     end
   end
 
-  @spec ranked_candidates({:ok, inventory()} | {:error, String.t()}, GenServer.server()) ::
+  @spec ranked_candidates(WorkspaceSnapshot.t(), Root.t(), GenServer.server()) ::
           candidate_result()
-  defp ranked_candidates({:ok, {root, activation_id, paths}}, project) do
+  defp ranked_candidates(
+         %WorkspaceSnapshot{files: paths, activation_id: activation_id},
+         root,
+         project
+       ) do
     frecency_map = build_frecency_map(project)
     git_status_map = build_git_status_map(root.path)
     score_map = build_score_map(frecency_map, git_status_map)
@@ -142,47 +139,43 @@ defmodule MingaEditor.UI.Picker.FileSource do
     {:ok, {items, activation_id}}
   end
 
-  defp ranked_candidates({:error, _message} = error, _project), do: error
-
   # The picker reads only the Project-owned cache.
   # A managed `:project_rebuilt` event refreshes an open picker after an empty cache fills.
   # A `:project_rebuild_failed` event refreshes it too, so the picker shows the inventory failure.
   # Picker tasks never start recursive inventory.
-  @spec admit_inventory(Root.t(), WorkspaceSnapshot.activation_id(), WorkspaceSnapshot.t() | nil) ::
-          {:ok, inventory()} | {:error, String.t()}
-  defp admit_inventory(%Root{}, _activation_id, nil),
-    do: {:error, "Directory workspace is no longer active"}
+  @spec admit_inventory(WorkspaceSnapshot.t() | nil, project_request()) ::
+          {:ok, Root.t()} | {:error, String.t()}
+  defp admit_inventory(nil, %FindFileSession{}), do: {:error, @inactive_workspace}
 
-  defp admit_inventory(
-         %Root{},
-         _activation_id,
-         %WorkspaceSnapshot{rebuilding?: true, files: []}
-       ),
-       do: {:error, "Project file inventory is loading"}
+  defp admit_inventory(workspace, request) when is_nil(workspace) or request == :no_workspace,
+    do: {:error, "No directory workspace active. Open a folder or switch project."}
 
-  defp admit_inventory(
-         %Root{},
-         _activation_id,
-         %WorkspaceSnapshot{inventory_error: message}
-       )
+  defp admit_inventory(%WorkspaceSnapshot{rebuilding?: true, files: []}, _request),
+    do: {:error, "Project file inventory is loading"}
+
+  defp admit_inventory(%WorkspaceSnapshot{inventory_error: message}, _request)
        when is_binary(message),
        do: {:error, "Project file inventory failed: #{message}"}
 
+  defp admit_inventory(%WorkspaceSnapshot{root: root}, :active), do: {:ok, root}
+
   defp admit_inventory(
-         %Root{} = root,
-         activation_id,
-         %WorkspaceSnapshot{
-           root: active_root,
-           activation_id: active_activation_id,
-           files: files
-         }
-       ) do
-    if Path.expand(root.path) == Path.expand(active_root.path) and
-         identity_matches?(activation_id, active_activation_id) do
-      {:ok, {root, activation_id, files}}
-    else
-      {:error, "Directory workspace is no longer active"}
-    end
+         %WorkspaceSnapshot{activation_id: activation_id, root: active_root},
+         %FindFileSession{project_root: root, project_activation_id: activation_id}
+       ),
+       do: admit_root(root, active_root)
+
+  defp admit_inventory(%WorkspaceSnapshot{}, %FindFileSession{}),
+    do: {:error, @inactive_workspace}
+
+  defp admit_inventory(%WorkspaceSnapshot{root: active_root}, %Root{} = root),
+    do: admit_root(root, active_root)
+
+  @spec admit_root(Root.t(), Root.t()) :: {:ok, Root.t()} | {:error, String.t()}
+  defp admit_root(%Root{} = requested, %Root{} = active) do
+    if Path.expand(requested.path) == Path.expand(active.path),
+      do: {:ok, requested},
+      else: {:error, @inactive_workspace}
   end
 
   # Lean candidate: just enough to match (filename label, full-path search text)
@@ -436,40 +429,25 @@ defmodule MingaEditor.UI.Picker.FileSource do
   defp git_status_annotation(:conflict), do: "!"
   defp git_status_annotation(_), do: nil
 
-  @spec project_identity(Context.t() | nil, WorkspaceSnapshot.t() | nil) ::
-          {:ok, Root.t(), WorkspaceSnapshot.activation_id()} | {:error, String.t()}
-  defp project_identity(
-         %Context{
-           picker_ui: %{
-             context: %{
-               find_file_session: %FindFileSession{
-                 project_root: %Root{} = root,
-                 project_activation_id: activation_id
-               }
-             }
+  @spec project_request(Context.t() | nil) :: project_request()
+  defp project_request(%Context{
+         picker_ui: %{
+           context: %{
+             find_file_session:
+               %FindFileSession{project_root: %Root{}, project_activation_id: activation_id} =
+                 session
            }
-         },
-         _workspace
-       )
+         }
+       })
        when is_integer(activation_id),
-       do: {:ok, root, activation_id}
+       do: session
 
-  defp project_identity(%Context{picker_ui: %{context: %{project_root: nil}}}, _workspace),
-    do: {:error, "No directory workspace active. Open a folder or switch project."}
+  defp project_request(%Context{picker_ui: %{context: %{project_root: nil}}}),
+    do: :no_workspace
 
-  defp project_identity(
-         %Context{picker_ui: %{context: %{project_root: %Root{} = root}}},
-         %WorkspaceSnapshot{activation_id: activation_id}
-       ),
-       do: {:ok, root, activation_id}
-
-  defp project_identity(
-         %Context{file_tree: %{project_root: %Root{} = root}},
-         %WorkspaceSnapshot{activation_id: activation_id}
-       ),
-       do: {:ok, root, activation_id}
-
-  defp project_identity(_ctx, workspace), do: workspace_identity(workspace)
+  defp project_request(%Context{picker_ui: %{context: %{project_root: %Root{} = root}}}), do: root
+  defp project_request(%Context{file_tree: %{project_root: %Root{} = root}}), do: root
+  defp project_request(_ctx), do: :active
 
   @spec active_workspace(GenServer.server()) ::
           {:ok, WorkspaceSnapshot.t() | nil} | {:error, String.t()}
@@ -478,14 +456,6 @@ defmodule MingaEditor.UI.Picker.FileSource do
   catch
     :exit, _ -> {:error, "Project service is unavailable"}
   end
-
-  @spec workspace_identity(WorkspaceSnapshot.t() | nil) ::
-          {:ok, Root.t(), WorkspaceSnapshot.activation_id()} | {:error, String.t()}
-  defp workspace_identity(nil),
-    do: {:error, "No directory workspace active. Open a folder or switch project."}
-
-  defp workspace_identity(%WorkspaceSnapshot{root: root, activation_id: activation_id}),
-    do: {:ok, root, activation_id}
 
   @spec identity_matches?(
           {:project_activation, WorkspaceSnapshot.activation_id()}

@@ -35,18 +35,11 @@ defmodule MingaEditor.UI.Picker.FindFileSession do
   end
 
   @doc "Returns the original FileSource context for a project-backed general finder."
-  @spec project_context(t()) :: map() | nil
+  @spec project_context(t()) :: %{find_file_session: t()} | nil
   def project_context(%__MODULE__{project_root: nil}), do: nil
 
-  def project_context(
-        %__MODULE__{project_root: %Root{} = root, project_activation_id: activation_id} = session
-      ) do
-    %{
-      project_root: root,
-      project_activation_id: activation_id,
-      find_file_session: session
-    }
-  end
+  def project_context(%__MODULE__{project_root: %Root{}} = session),
+    do: %{find_file_session: session}
 
   @doc "Returns whether removing filesystem intent should restore project fuzzy search."
   @spec project_backed?(t()) :: boolean()
