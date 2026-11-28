@@ -103,6 +103,28 @@ final class EditorFocusPolicy: EditorFocusControlling {
         scheduleDeferredReclaim()
     }
 
+    /// Selection is native, but hover navigation and dismissal still go to the editor's committed route.
+    func routeHoverSelectionKey(_ event: NSEvent, from document: NSView) -> Bool {
+        guard nativeModalDepth == 0, localTextEditing == nil,
+              decodedOwner?.retainsNativeHoverSelection == true,
+              let window = attachedWindow, window.firstResponder === document,
+              document.window === window, event.windowNumber == window.windowNumber,
+              let editor = editorView as? EditorNSView, editor.window === window else { return false }
+
+        switch event.type {
+        case .keyDown:
+            guard !shouldYieldShortcut(event) else { return false }
+            editor.keyDown(with: event)
+        case .keyUp:
+            editor.keyUp(with: event)
+        case .flagsChanged:
+            editor.flagsChanged(with: event)
+        default:
+            return false
+        }
+        return true
+    }
+
     deinit {
         firstResponderTask?.cancel()
         firstResponderTask = nil
@@ -484,6 +506,8 @@ final class EditorFocusPolicy: EditorFocusControlling {
             && (pickerQuery.map { hasFocus($0, in: window) } == true
                 || searchQuery.map { hasFocus($0, in: window) } == true)
             && (window.firstResponder as? NSTextView)?.hasMarkedText() != true
+        let hoverHandsOff = decodedOwner?.retainsNativeHoverSelection == false
+            && HoverPopupOverlay.isNativeDocumentResponder(window.firstResponder)
         return FocusResolution.resolve(
             committed: decodedOwner,
             lifecycle: FocusLifecycleState(
@@ -493,7 +517,7 @@ final class EditorFocusPolicy: EditorFocusControlling {
                 windowIsKey: window.isKeyWindow || !window.isVisible,
                 nativeTextEditingActive: localTextEditing != nil
                     || (editorView as? EditorNSView)?.hasMarkedText() == true
-                    || (nativeTextEditingIsActive() && !alreadyFocused && !overlayFieldHandsOff)
+                    || (nativeTextEditingIsActive() && !alreadyFocused && !overlayFieldHandsOff && !hoverHandsOff)
             )
         )
     }

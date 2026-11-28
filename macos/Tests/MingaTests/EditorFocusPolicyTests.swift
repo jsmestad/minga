@@ -94,6 +94,30 @@ struct EditorFocusPolicyTests {
         )
     }
 
+    @Test("Read-only hover selection survives its own frames but yields to the committed Find field")
+    func hoverSelectionHandsOffToFind() throws {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        let hover = HoverDocumentTextView(usingTextLayoutManager: false)
+        hover.isEditable = false
+        hover.isSelectable = true
+        hover.string = "select this"
+        fixture.container.addSubview(hover)
+        fixture.policy.register(fixture.search, as: .searchQuery)
+        fixture.policy.focusOwnerDidChange(owner(.editorView, surface: 12))
+        try #require(fixture.window.makeFirstResponder(hover))
+        let selection = NSRange(location: 0, length: 6)
+        hover.setSelectedRange(selection)
+
+        fixture.policy.focusOwnerDidChange(owner(.editorView, surface: 12))
+        #expect(fixture.window.firstResponder === hover)
+        #expect(hover.selectedRange() == selection)
+
+        fixture.policy.focusOwnerDidChange(owner(.searchQuery, surface: 11))
+        #expect(fixture.hasFocus(fixture.search))
+        #expect(hover.window === fixture.window)
+    }
+
     @Test("Act menu hands focus back to the same picker or Find field without changing its query")
     func actMenuReclaimsAndReturnsQueryFocus() throws {
         let targets: [(Wire.FocusOwner.Responder, UInt8)] = [(.pickerQuery, 8), (.searchQuery, 11)]

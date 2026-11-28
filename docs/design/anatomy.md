@@ -243,6 +243,8 @@ On a narrow terminal, optional modeline segments can give way to the hover hint,
 
 The macOS card uses a border without a shadow, so it does not darken the text outside the card. Documentation and footer actions use the popup's text colour; links and actions are underlined.
 
+On macOS the documentation is one selectable native text area. A selection can cross styles, links and lines; selecting link text does not activate the link.
+
 ## The layout audit
 
 `design/tools/storyboard/audit.py` measures every rendered storyboard scenario against this file and fails CI on a violation (the **Storyboard renders** job). It reads each expected value from the token scales (`ChromeTokens.swift`, `chrome_tokens.go`), the row pitch from this file and the contrast targets from [themes.md](themes.md), so it carries no numbers of its own.

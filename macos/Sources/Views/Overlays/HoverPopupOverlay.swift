@@ -36,6 +36,12 @@ public struct HoverPopupOverlay: View {
         self.sendAction = sendAction
         self.maxWidth = min(maxWidth, 500)
     }
+
+    /// Identifies the exact read-only selection responder without changing the behavior of native editors.
+    @_spi(FocusPolicy) public static func isNativeDocumentResponder(_ responder: NSResponder?) -> Bool {
+        responder is HoverDocumentTextView
+    }
+
     public let state: HoverPopupState
     @Environment(\.themeColors) private var theme
 
@@ -106,15 +112,10 @@ public struct HoverPopupOverlay: View {
         }
     }
 
-    @ViewBuilder
     private func popupContent(_ content: HoverPopupContent) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.hairline) {
-            ForEach(content.visibleLines) { line in
-                lineView(line, offer: content.offer)
-            }
-        }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.md)
+        HoverSelectableDocument(content: content, theme: theme, maximumWidth: max(1, maxWidth - 2 * Spacing.lg), sendAction: sendAction)
+            .padding(.horizontal, Spacing.lg)
+            .padding(.vertical, Spacing.md)
     }
 
     private func footer(_ offer: Wire.HoverOffer) -> some View {
@@ -149,139 +150,257 @@ public struct HoverPopupOverlay: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
+}
 
-    @ViewBuilder
-    private func lineView(_ line: HoverLine, offer: Wire.HoverOffer?) -> some View {
-        switch line.lineType {
-        case .empty:
-            Spacer().frame(height: 6)
+/// AppKit owns the transient selection. Text, styles and link identities still come from the committed offer.
+struct HoverSelectableDocument: NSViewRepresentable {
+    let content: HoverPopupContent
+    let theme: ThemeColors
+    let maximumWidth: CGFloat
+    let sendAction: ViewActionHandler<HoverPopupOverlay.Action>?
 
-        case .rule:
-            Divider()
-                .background(theme.popupBorder.opacity(0.3))
-                .padding(.vertical, Spacing.xs)
+    @Environment(\.editorFocusPolicy) private var focusPolicy
 
-        case .code, .codeHeader:
-            HStack(spacing: 0) {
-                ForEach(line.segments) { seg in
-                    segmentView(seg, offer: offer)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, Spacing.md)
-            .padding(.vertical, Spacing.hairline)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.sm)
-                    .fill(theme.popupBg.opacity(0.6))
-            )
-            .font(Typography.font(.body, design: .monospaced))
+    func makeNSView(context: Context) -> HoverDocumentTextView {
+        let view = HoverDocumentTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = true
+        view.drawsBackground = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.heightTracksTextView = false
+        view.setAccessibilityIdentifier("editor-hover-document")
+        view.delegate = view
+        return view
+    }
 
-        case .blockquote:
-            HStack(spacing: Spacing.md) {
-                Rectangle()
-                    .fill(theme.popupBorder.opacity(0.5))
-                    .frame(width: 3)
+    func updateNSView(_ view: HoverDocumentTextView, context: Context) {
+        let foreground = NSColor(theme.popupFg)
+        view.focusPolicy = focusPolicy
+        view.sendAction = sendAction
+        view.markerColor = NSColor(theme.popupBorder)
+        view.linkTextAttributes = [.foregroundColor: foreground, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        let document = document(foreground: foreground)
+        view.fillsAvailableWidth = document.hasRule
+        view.install(document.text, offerID: content.offer?.id, selectedLink: document.selectedLink)
+    }
 
-                HStack(spacing: 0) {
-                    ForEach(line.segments) { seg in
-                        segmentView(seg, offer: offer)
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: HoverDocumentTextView, context: Context) -> CGSize? {
+        guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
+        func measure(width: CGFloat) -> CGRect {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layout.ensureLayout(for: container)
+            return layout.usedRect(for: container)
+        }
+
+        let limit = max(1, min(proposal.width ?? maximumWidth, maximumWidth))
+        let available = measure(width: limit)
+        let width = view.fillsAvailableWidth ? limit : max(1, min(limit, ceil(available.maxX)))
+        let height = width == limit ? available.height : measure(width: width).height
+        return CGSize(width: width, height: ceil(height))
+    }
+
+    static func dismantleNSView(_ view: HoverDocumentTextView, coordinator: ()) {
+        view.focusPolicy?.nativeTextEditingDidEnd()
+    }
+
+    func document(foreground: NSColor) -> (text: NSAttributedString, selectedLink: URL?, hasRule: Bool) {
+        let value = NSMutableAttributedString(string: "")
+        var selectedLink: URL?
+        var hasRule = false
+        let lines = content.visibleLines
+        for index in lines.indices {
+            let line = lines[index]
+            let start = value.length
+            if line.lineType != .empty && line.lineType != .rule {
+                for span in line.segments {
+                    var attributes: [NSAttributedString.Key: Any] = [.font: font(span), .foregroundColor: foreground]
+                    if span.style == .syntaxHighlighted {
+                        if let rgb = span.fgColor {
+                            attributes[.foregroundColor] = NSColor(
+                                red: CGFloat((rgb >> 16) & 255) / 255,
+                                green: CGFloat((rgb >> 8) & 255) / 255,
+                                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+                        }
+                        if span.flags & 4 != 0 { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
                     }
+                    if let action = span.linkID, let offer = content.offer,
+                       let link = URL(string: "minga-hover://\(offer.id)/\(action)") {
+                        attributes[.link] = link
+                        attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                        if span.style == .selectedLink { selectedLink = link }
+                    }
+                    value.append(NSAttributedString(string: span.text, attributes: attributes))
                 }
             }
-            .padding(.vertical, Spacing.pixel)
-
-        case .header:
-            HStack(spacing: 0) {
-                ForEach(line.segments) { seg in
-                    segmentView(seg, offer: offer)
-                }
+            if lines.index(after: index) < lines.endIndex || line.lineType == .rule || line.lineType == .empty {
+                value.append(NSAttributedString(string: "\n", attributes: [.font: font(line.segments.last)]))
             }
-            .padding(.bottom, Spacing.hairline)
-
-        default:
-            HStack(spacing: 0) {
-                ForEach(line.segments) { seg in
-                    segmentView(seg, offer: offer)
-                }
+            let range = NSRange(location: start, length: value.length - start)
+            guard range.length > 0 else { continue }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.paragraphSpacing = Spacing.hairline
+            switch line.lineType {
+            case .empty:
+                paragraph.minimumLineHeight = Spacing.sm
+                paragraph.maximumLineHeight = Spacing.sm
+            case .rule:
+                hasRule = true
+                paragraph.minimumLineHeight = 2 * Spacing.xs + 1
+                paragraph.maximumLineHeight = paragraph.minimumLineHeight
+                value.addAttribute(.hoverRule, value: true, range: range)
+            case .blockquote:
+                paragraph.firstLineHeadIndent = Spacing.md + 3
+                paragraph.headIndent = paragraph.firstLineHeadIndent
+                value.addAttribute(.hoverQuote, value: true, range: range)
+            case .code, .codeHeader:
+                paragraph.firstLineHeadIndent = Spacing.md
+                paragraph.headIndent = Spacing.md
+            default:
+                break
             }
+            value.addAttribute(.paragraphStyle, value: paragraph, range: range)
         }
+        return (value, selectedLink, hasRule)
     }
 
-    @ViewBuilder
-    private func segmentView(_ segment: HoverSegment, offer: Wire.HoverOffer?) -> some View {
-        if let id = segment.linkID, let offer {
-            Button {
-                sendAction?(.activate(offer: offer.id, action: id))
-            } label: {
-                Text(segment.text)
-                    .font(Typography.font(.emphasis, weight: segment.style == .selectedLink ? .semibold : .regular))
-                    .foregroundStyle(theme.popupFg)
-                    .underline()
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(segment.style == .selectedLink ? [.isLink, .isSelected] : .isLink)
-        } else {
-            segmentText(segment)
-        }
-    }
-
-    private func segmentText(_ seg: HoverSegment) -> some View {
-        Text(seg.text)
-            .font(segmentFont(seg))
-            .foregroundStyle(segmentColor(seg))
-            .underline(segmentUnderline(seg))
-            .textSelection(.enabled)
-    }
-
-    private func segmentFont(_ seg: HoverSegment) -> Font {
-        let style = seg.style
-        switch style {
-        case .bold:
-            return Typography.font(.emphasis, weight: .semibold)
+    private func font(_ span: HoverSegment?) -> NSFont {
+        let emphasis = Typography.Step.emphasis.rawValue
+        switch span?.style {
+        case .bold, .header3, .selectedLink:
+            return NSFont.systemFont(ofSize: emphasis, weight: .semibold)
         case .italic:
-            return Typography.font(.emphasis).italic()
+            return NSFontManager.shared.convert(NSFont.systemFont(ofSize: emphasis), toHaveTrait: .italicFontMask)
         case .boldItalic:
-            return Typography.font(.emphasis, weight: .semibold).italic()
+            return NSFontManager.shared.convert(NSFont.systemFont(ofSize: emphasis, weight: .semibold), toHaveTrait: .italicFontMask)
         case .code, .codeBlock, .codeContent:
-            return Typography.font(.body, design: .monospaced)
+            return NSFont.monospacedSystemFont(ofSize: Typography.Step.body.rawValue, weight: .regular)
         case .syntaxHighlighted:
-            let weight: Font.Weight = seg.flags & 0x01 != 0 ? .semibold : .regular
-            let font = Typography.font(.body, weight: weight, design: .monospaced)
-            return seg.flags & 0x02 != 0 ? font.italic() : font
+            let flags = span?.flags ?? 0
+            let font = NSFont.monospacedSystemFont(ofSize: Typography.Step.body.rawValue, weight: flags & 1 != 0 ? .semibold : .regular)
+            return flags & 2 != 0 ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font
         case .header1:
-            return Typography.font(.heading, weight: .bold)
+            return NSFont.systemFont(ofSize: Typography.Step.heading.rawValue, weight: .bold)
         case .header2:
-            return Typography.font(.title, weight: .bold)
-        case .header3:
-            return Typography.font(.emphasis, weight: .semibold)
+            return NSFont.systemFont(ofSize: Typography.Step.title.rawValue, weight: .bold)
         default:
-            return Typography.font(.emphasis)
+            return NSFont.systemFont(ofSize: emphasis)
+        }
+    }
+}
+
+private extension NSAttributedString.Key {
+    static let hoverQuote = Self("MingaHoverQuote")
+    static let hoverRule = Self("MingaHoverRule")
+}
+
+final class HoverDocumentTextView: NSTextView, NSTextViewDelegate {
+    private var offerID: UInt64?
+    private var selectedLink: URL?
+    weak var focusPolicy: (any EditorFocusControlling)?
+    var sendAction: ViewActionHandler<HoverPopupOverlay.Action>?
+    var markerColor: NSColor = .secondaryLabelColor
+    var fillsAvailableWidth = false
+
+    func install(_ document: NSAttributedString, offerID: UInt64?, selectedLink: URL? = nil) {
+        guard let storage = textStorage else { return }
+        let sameText = storage.string.utf16.elementsEqual(document.string.utf16)
+        let selection = self.offerID == offerID && sameText ? selectedRange() : NSRange(location: 0, length: 0)
+        let documentChanged = !sameText || !storage.isEqual(to: document)
+        if documentChanged { storage.setAttributedString(document) }
+        if selectedRange() != selection { setSelectedRange(selection) }
+        self.offerID = offerID
+        let linkChanged = self.selectedLink != selectedLink
+        self.selectedLink = selectedLink
+        if linkChanged || (documentChanged && selectedLink != nil) { publishLinkSelection() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if selectedLink != nil { publishLinkSelection() }
+    }
+
+    private func publishLinkSelection() {
+        guard window != nil else { return }
+        // A native child registers with its parent on a setter. Do not write from the AX children getter.
+        var current: NSAccessibilityElement?
+        for case let child as NSAccessibilityElement in accessibilityChildren() ?? [] where child.accessibilityRole() == .link {
+            let selected = selectedLink != nil && child.accessibilityURL() == selectedLink
+            if child.isAccessibilitySelected() != selected { child.setAccessibilitySelected(selected) }
+            if selected { current = child }
+        }
+        let previous = accessibilitySelectedChildren()?.first as? NSAccessibilityElement
+        guard previous !== current else { return }
+        setAccessibilitySelectedChildren(current.map { [$0] })
+        NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        if let url = link as? URL, url.scheme == "minga-hover",
+           let offer = url.host.flatMap(UInt64.init), offer == offerID,
+           let action = UInt16(url.lastPathComponent) {
+            sendAction?(.activate(offer: offer, action: action))
+        }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.shift) {
+            switch event.specialKey {
+            case .leftArrow, .rightArrow, .upArrow, .downArrow:
+                super.keyDown(with: event)
+                return
+            default:
+                break
+            }
+        }
+        if focusPolicy?.routeHoverSelectionKey(event, from: self) != true {
+            super.keyDown(with: event)
         }
     }
 
-    private func segmentUnderline(_ seg: HoverSegment) -> Bool {
-        seg.style == .syntaxHighlighted && seg.flags & 0x04 != 0
-    }
-
-    private func segmentColor(_ seg: HoverSegment) -> Color {
-        let style = seg.style
-        switch style {
-        case .syntaxHighlighted:
-            guard let fgColor = seg.fgColor else { return theme.popupFg }
-            return rgbColor(fgColor)
-        case .rule:
-            return theme.popupBorder
-        default:
-            return theme.popupFg
+    override func keyUp(with event: NSEvent) {
+        if focusPolicy?.routeHoverSelectionKey(event, from: self) != true {
+            super.keyUp(with: event)
         }
     }
 
-    private func rgbColor(_ rgb: UInt32) -> Color {
-        Color(
-            red: Double((rgb >> 16) & 0xFF) / 255.0,
-            green: Double((rgb >> 8) & 0xFF) / 255.0,
-            blue: Double(rgb & 0xFF) / 255.0
-        )
+    override func flagsChanged(with event: NSEvent) {
+        if focusPolicy?.routeHoverSelectionKey(event, from: self) != true {
+            super.flagsChanged(with: event)
+        }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let storage = textStorage, let layout = layoutManager, let container = textContainer else { return }
+        let glyphs = layout.glyphRange(forBoundingRect: rect, in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = storage.string as NSString
+        var index = characters.location
+        while index < NSMaxRange(characters) {
+            let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
+            index = NSMaxRange(paragraph)
+            let quote = storage.attribute(.hoverQuote, at: paragraph.location, effectiveRange: nil) != nil
+            let rule = storage.attribute(.hoverRule, at: paragraph.location, effectiveRange: nil) != nil
+            guard quote || rule else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: paragraph, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            if quote {
+                let bounds = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                markerColor.withAlphaComponent(0.5).setFill()
+                NSRect(x: 0, y: bounds.minY, width: 3, height: bounds.height).fill()
+            } else {
+                let bounds = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+                markerColor.withAlphaComponent(0.3).setFill()
+                NSRect(x: 0, y: bounds.midY, width: self.bounds.width, height: 1).fill()
+            }
+        }
     }
 }
 
