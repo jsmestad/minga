@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "0f803fdd7c3148ffc652696b086fb958d8eac202-dirty",
+    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
     "files": {
       "macos-astrodark-1280.json": "69eb661f0616de6597129ae4507555131c056f2a8aecfc6681ac63525388fb5f",
       "macos-astrodark-1440.json": "8377a2b58c3f3df013d32854a95f99c0b6e4e53d55c9b8be6bfb89f34e420d55",
@@ -10,17 +10,21 @@
       "macos-catppuccin_latte-1440.json": "bbc610c1bc48db942d87d894a9bd88e02cdcea4a8dd842a2899e656aaf6cd056"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "dbbbe255b05a68c714c4a847600c1b8be32cf327221db9b8d415617ecb5a4b8a",
-      "macos-astrodark-1440.json": "c06aa595945188a56843f2deaaaf3f0ec795f3b6238fa76200765c6214018c9e",
-      "macos-catppuccin_frappe-1280.json": "7fea4137e1e760d31dc843ce692a135cf581f1eccc3e6a7a855e4c8704b4e4fc",
-      "macos-catppuccin_frappe-1440.json": "c89b2dedc7fbdb1298999cc8017bd8440d758903eab872966665aeba6be074c7",
-      "macos-catppuccin_latte-1280.json": "a338fdfbe25df936bfc15d7d3415dde51e3a3178b6deced2b6786986c79e5a97",
-      "macos-catppuccin_latte-1440.json": "60fc4a4f91d712c8fb56889142922577a46a263b4da525f4f4daed83884c2b75"
+      "macos-astrodark-1280.json": "eae4e56ea2781682bd5f738fc5d9c9bfe4a7128c43ce1c4f0ae6dd659087c09c",
+      "macos-astrodark-1440.json": "4f896d4af6d6e50d16d9847a595b514472fee1f953cd33c32e647f673b0beb39",
+      "macos-catppuccin_frappe-1280.json": "313a688f08c01b2802c9018e1c3df6c64945128182bd2911b3722486220b1c22",
+      "macos-catppuccin_frappe-1440.json": "63be5226d67dd39ed6f24db96188f98e8101bb2a9fe81aa3cb1efff486b17cc9",
+      "macos-catppuccin_latte-1280.json": "d3ad28eab92fe22985476a0fe9db75230d045c90086d9316280e588c452eab79",
+      "macos-catppuccin_latte-1440.json": "02a8a0270077d5b6aa3eeaab0446d06007a9b2c1fcb4f8c058f938f178b4b875"
     }
+  },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "Both frontends paint the new shared Latte ink. The TUI baseline records gutter-cell styles; the native baseline does not record gutter pixels. Hosted macOS PNGs show the changed current number."
   },
   "scenario": "minga.review.keep_all.confirm",
   "tui": {
-    "commit": "0f803fdd7c3148ffc652696b086fb958d8eac202-dirty",
+    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
     "files": {
       "tui-astrodark-120x40.txt": "0eeedeef8eb0466157d2efdc6852d93aeaf1cafbda7423f6de107267d7445246",
       "tui-astrodark-150x38.txt": "084076b854e965d40f9bb1b559e154046420ecf4d9ec17e0d50153a404a01ec2",
@@ -28,9 +32,9 @@
       "tui-catppuccin_frappe-120x40.txt": "05bd1eacdc91eec862c04dafc4a50223d6bb6d48413c060ad2289cfd22c037ec",
       "tui-catppuccin_frappe-150x38.txt": "f11271363afef6ce712fc3b6aa0efd5639d2d07fbc4cd722cfd682759637fb94",
       "tui-catppuccin_frappe-80x24.txt": "be46d82a6da8a52f7a930bf38126fc2d0c0c557fed8efdf920e932c801880a60",
-      "tui-catppuccin_latte-120x40.txt": "180ff6728ba5674d23e4ac37df1334957831515759abfbdfb3db2de5e6d9e84c",
-      "tui-catppuccin_latte-150x38.txt": "893bdd0c2dfbdf7584410e9fb004f862de0c48da38887da2cc62e9c1a1f6245d",
-      "tui-catppuccin_latte-80x24.txt": "2eceab737edb30b352a7b55ba48b5578171afb2df3606eb9a4378629c9e19786"
+      "tui-catppuccin_latte-120x40.txt": "b94db5292ff0e6d9823886e88d05bc53418c4eb3437fa238a5f9c73f3e27c046",
+      "tui-catppuccin_latte-150x38.txt": "83d697a4f2def0da2e7911b2358ef3335eccfa0245899bfd7554f31c436e4407",
+      "tui-catppuccin_latte-80x24.txt": "9ec0248ecaf5e34800f3636407a0e231514ffacf1ccff8b632f0f8a308795deb"
     }
   }
 }

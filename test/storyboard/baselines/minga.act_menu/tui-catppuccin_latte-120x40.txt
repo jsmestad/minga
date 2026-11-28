@@ -93,9 +93,9 @@
 2 26-26 #9ea0af #eff1f5 -
 2 27-28 #7c629f #eff1f5 bold
 2 29-119 #9ea0af #eff1f5 -
-3 0-2 #b1bcf9 #e7e9ef bold
-3 3-3 #616789 #e7e9ef bold
-3 4-4 #b1bcf9 #e7e9ef bold
+3 0-2 #83a1db #e7e9ef bold
+3 3-3 #56698f #e7e9ef bold
+3 4-4 #83a1db #e7e9ef bold
 3 5-5 #765d98 #e9e6f5 -
 3 6-7 #9ea0af #e7e9ef -
 3 8-10 #7c629f #eff1f5 bold

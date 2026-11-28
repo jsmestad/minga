@@ -97,7 +97,7 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 5 0-5 #5c5f77 #eff1f5 -
 5 6-58 #4c4f69 #eff1f5 -
 5 59-59 #7c7f93 #eff1f5 -
-5 60-64 #7287fd #eff1f5 bold
+5 60-64 #1650c0 #eff1f5 bold
 5 65-65 #a267f1 #eff1f5 -
 5 66-67 #4c4f69 #eff1f5 -
 5 68-70 #8839ef #eff1f5 bold
@@ -119,7 +119,7 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 7 59-59 #7c7f93 #eff1f5 -
 7 60-65 #5c5f77 #eff1f5 -
 7 66-119 #4c4f69 #eff1f5 -
-8 0-5 #7287fd #ccd0da bold
+8 0-5 #1650c0 #ccd0da bold
 8 6-58 #4c4f69 #ccd0da -
 8 59-59 #7c7f93 #eff1f5 -
 8 60-65 #5c5f77 #eff1f5 -

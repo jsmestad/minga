@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "f777d3e78615c1651d423d05be0640b817531a3b",
+    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
     "files": {
       "macos-astrodark-1280.json": "de6cff2eb48dfdfa779040f133a9fbe78cfaa25afa5b48c20a5dc1335921e10a",
       "macos-astrodark-1440.json": "468605d9db73b335cd9d6a662071bc74d29529ec7e640364e1ca3ee6becb7365",
@@ -10,21 +10,21 @@
       "macos-catppuccin_latte-1440.json": "cafee919a7a44d6f6db0b8f4c405e0fe28d245888b324d951173e7801bf24f15"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "2c053e0f17b891546a4b25a0c26734fd140f05a49a7e2f80976312ff1df3518d",
-      "macos-astrodark-1440.json": "4141cef83444d838a9c68e2ac2ee2d354634e7edcea49fb3e591aebd8c887a94",
-      "macos-catppuccin_frappe-1280.json": "e25e2d7ce05141508f6773a90b4b1863e6f40c3e5199b9fe91de7e45a828914e",
-      "macos-catppuccin_frappe-1440.json": "18f870a9feb9f990182ec8c2ea4cb3154f1d705eb79a8fe092f6cd819c230b86",
-      "macos-catppuccin_latte-1280.json": "2a8390e340597737e5cac0c3f079a7bb147574751739221efb36983afc74e3f9",
-      "macos-catppuccin_latte-1440.json": "110e80d5bb2267e3e5fda11df5f82bef4cd209d7275e95af1b370e1edc0ae7f5"
+      "macos-astrodark-1280.json": "07feca755991668fecf19d5a618106d4dba40f37d9f28c3012abcd4a4d757e39",
+      "macos-astrodark-1440.json": "bb6070336380c30b7d50a346845d27521e3e3fea641171da19f6e30e06722839",
+      "macos-catppuccin_frappe-1280.json": "6f65664d7065e1f17a524e611b52c43285f519d50a01404b7a24b5944faf6867",
+      "macos-catppuccin_frappe-1440.json": "dce6bcbca5ad47401701b3ecc707982afeccb3753d1c060b98d700b2e6307cea",
+      "macos-catppuccin_latte-1280.json": "7448990b5003efc3c2f08cd95db472c2ec63588663e7ab84f4273370d943c7e4",
+      "macos-catppuccin_latte-1440.json": "926f7b223ee9be5792b7ba43f3881f001bfb87b17739c84b6fdcdca9c2e2aaf6"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "fold marks draw now that the parse says when it is complete (#4337); macOS baselines record no fold marks, and the 80x24 empty-list inset is terminal only"
+    "reason": "Both frontends paint the new shared Latte ink. The TUI baseline records gutter-cell styles; the native baseline does not record gutter pixels. Hosted macOS PNGs show the changed current number. Earlier promotion: fold marks draw now that the parse says when it is complete (#4337); macOS baselines record no fold marks, and the 80x24 empty-list inset is terminal only."
   },
   "scenario": "start.open_dir.restored",
   "tui": {
-    "commit": "1aef18e78943df542633b1e8e28b6da4977aaf23-dirty",
+    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
     "files": {
       "tui-astrodark-120x40.txt": "a4ad363e170fe06c5b1fd22347ec6544ab18ff8bf0ff486b15c5eaf2a6bf41ca",
       "tui-astrodark-150x38.txt": "6a00c21d1d02750a6b4fdfbdae75b066014fd1bd3b0a403891f34144bb02968f",
@@ -32,9 +32,9 @@
       "tui-catppuccin_frappe-120x40.txt": "00a3100cd09f191371a44eb13605692123502cdd264608ce4726f92d3fbd2fc3",
       "tui-catppuccin_frappe-150x38.txt": "eb4ef907a86f1b603c24c6d63b514bfe57c9a444ea03f4364936764adde4f159",
       "tui-catppuccin_frappe-80x24.txt": "c4c392a2e4d5917daa4b17781b6b28918def268e842a95afe4ddc0c33ef46f17",
-      "tui-catppuccin_latte-120x40.txt": "0c91cef712283e945509389e151169fd5270726f1ce19e173caef56f5ba5959c",
-      "tui-catppuccin_latte-150x38.txt": "5dcda2f581d0e27d7f99e34c21ca6fcec9d0ee320c93035bdc37cad4f5b02498",
-      "tui-catppuccin_latte-80x24.txt": "b4cc46e4f741fc9007f083c75dbefbd4afb568e1a202a9997e958b103eefa1f8"
+      "tui-catppuccin_latte-120x40.txt": "c8ec21bafb3f2818e25a0aef6920aa2f7ecf3be586caf53c0ca342fc7d444bc0",
+      "tui-catppuccin_latte-150x38.txt": "d702f117b24e2227d964b6f4d57580d6ddfbe42b19705bfae6c03b84d3af0543",
+      "tui-catppuccin_latte-80x24.txt": "6409fb7c3a55b1d87ee0e231bc14089b074a5040b9154e0dde15b5a58000d99c"
     }
   }
 }

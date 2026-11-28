@@ -83,9 +83,9 @@
 3 23-23 #e18097 #dfe1e8 -
 3 24-25 #845b44 #dfe1e8 -
 3 26-79 #9ea0af #eff1f5 -
-4 0-2 #b1bcf9 #e7e9ef bold
-4 3-3 #616789 #e7e9ef bold
-4 4-4 #b1bcf9 #e7e9ef bold
+4 0-2 #83a1db #e7e9ef bold
+4 3-3 #56698f #e7e9ef bold
+4 4-4 #83a1db #e7e9ef bold
 4 5-5 #765d98 #e9e6f5 -
 4 6-7 #9ea0af #dfe1e8 -
 4 8-10 #715991 #dfe1e8 bold

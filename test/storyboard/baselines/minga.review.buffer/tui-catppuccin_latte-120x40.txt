@@ -91,7 +91,7 @@
 4 0-5 #5c5f77 #eff1f5 -
 4 6-58 #4c4f69 #eff1f5 -
 4 59-59 #7c7f93 #eff1f5 -
-4 60-64 #7287fd #eff1f5 bold
+4 60-64 #1650c0 #eff1f5 bold
 4 65-65 #8839ef #d5c3f4 -
 4 66-67 #4c4f69 #eff1f5 -
 4 68-70 #8839ef #eff1f5 bold
@@ -118,7 +118,7 @@
 7 59-59 #7c7f93 #eff1f5 -
 7 60-65 #5c5f77 #eff1f5 -
 7 66-119 #8c8fa1 #eff1f5 -
-8 0-5 #7287fd #ccd0da bold
+8 0-5 #1650c0 #ccd0da bold
 8 6-23 #4c4f69 #ccd0da -
 8 24-58 #4c4f69 #eff1f5 -
 8 59-59 #7c7f93 #eff1f5 -

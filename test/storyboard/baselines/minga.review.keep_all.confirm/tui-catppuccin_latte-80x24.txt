@@ -74,7 +74,7 @@ Keep all 3 pending changes?                                 [Yes y] [No n / Esc]
 4 0-5 #5c5f77 #eff1f5 -
 4 6-38 #4c4f69 #eff1f5 -
 4 39-39 #7c7f93 #eff1f5 -
-4 40-44 #7287fd #eff1f5 bold
+4 40-44 #1650c0 #eff1f5 bold
 4 45-45 #8839ef #d5c3f4 -
 4 46-47 #4c4f69 #eff1f5 -
 4 48-50 #8839ef #eff1f5 bold
@@ -111,7 +111,7 @@ Keep all 3 pending changes?                                 [Yes y] [No n / Esc]
 9 39-39 #7c7f93 #eff1f5 -
 9 40-45 #5c5f77 #eff1f5 -
 9 46-79 #8c8fa1 #eff1f5 -
-10 0-5 #7287fd #ccd0da bold
+10 0-5 #1650c0 #ccd0da bold
 10 6-23 #4c4f69 #ccd0da -
 10 24-38 #4c4f69 #eff1f5 -
 10 39-39 #7c7f93 #eff1f5 -

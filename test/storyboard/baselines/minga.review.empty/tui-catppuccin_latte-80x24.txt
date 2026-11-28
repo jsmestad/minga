@@ -94,7 +94,7 @@
 6 39-39 #7c7f93 #eff1f5 -
 6 40-45 #5c5f77 #eff1f5 -
 6 46-79 #4c4f69 #eff1f5 -
-7 0-5 #7287fd #ccd0da bold
+7 0-5 #1650c0 #ccd0da bold
 7 6-38 #4c4f69 #ccd0da -
 7 39-39 #7c7f93 #eff1f5 -
 7 40-45 #5c5f77 #eff1f5 -
