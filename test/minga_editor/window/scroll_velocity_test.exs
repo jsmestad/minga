@@ -1,12 +1,6 @@
 defmodule MingaEditor.Window.ScrollVelocityTest do
   use ExUnit.Case, async: true
 
-  # The `direction/2` estimator and its `record/3` arity were deleted with the
-  # velocity-aware overscan and directional prefetch (#2680, epic #2652). Only the
-  # rate tier survives, feeding scroll-gesture detection in
-  # `MingaEditor.Window.scroll_follow_cursor?/3`, so the direction describe block
-  # was removed with the machinery it tested.
-
   alias MingaEditor.Window.ScrollVelocity
 
   describe "tier/2" do
