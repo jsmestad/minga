@@ -1632,8 +1632,8 @@ pub const Highlighter = struct {
     /// Dynamically load a grammar from a shared library.
     /// The library must export `tree_sitter_{name}() -> *TSLanguage`.
     pub fn loadGrammar(self: *Highlighter, name: []const u8, lib_path: []const u8) !void {
-        var buf: [256]u8 = undefined;
-        const symbol_name = std.fmt.bufPrint(&buf, "tree_sitter_{s}", .{name}) catch
+        var symbol_buf: [256]u8 = undefined;
+        const symbol_name = std.fmt.bufPrintZ(&symbol_buf, "tree_sitter_{s}", .{name}) catch
             return error.NameTooLong;
 
         // Null-terminate for dlopen/dlsym
@@ -1644,13 +1644,10 @@ pub const Highlighter = struct {
 
         var lib = std.DynLib.open(path_buf[0..lib_path.len :0]) catch
             return error.LibraryLoadFailed;
+        // A rejected library is unloaded. A registered one stays loaded: the language points into its memory.
+        errdefer lib.close();
 
-        // Null-terminate symbol name
-        var sym_buf: [256]u8 = undefined;
-        @memcpy(sym_buf[0..symbol_name.len], symbol_name);
-        sym_buf[symbol_name.len] = 0;
-
-        const func = lib.lookup(LanguageFn, sym_buf[0..symbol_name.len :0]) orelse
+        const func = lib.lookup(LanguageFn, symbol_name) orelse
             return error.SymbolNotFound;
 
         const lang = func() orelse return error.LanguageInitFailed;
@@ -1659,18 +1656,18 @@ pub const Highlighter = struct {
         // the load failed, instead of reporting success and failing every later parse.
         if (!languageAbiSupported(c.ts_language_abi_version(lang))) return error.IncompatibleLanguageVersion;
 
-        // Note: we intentionally don't close the DynLib — the language
-        // struct points into the library's memory and must stay loaded.
-
         try self.registerDynamicLanguage(name, lang);
     }
 
-    /// Registers a dynamically loaded language under its own copy of `name`, replacing an earlier registration.
+    /// Registers a dynamically loaded language under its own copy of `name`.
     /// `name` is usually a slice of a protocol frame that is freed after the command, so the registry cannot borrow it.
+    ///
+    /// Loading the same library again is a no-op. A different language under a registered name is refused: compiled
+    /// queries and buffer trees for that name belong to the first language and cannot be used with another one.
     fn registerDynamicLanguage(self: *Highlighter, name: []const u8, lang: *const c.TSLanguage) !void {
-        if (self.languages.getPtr(name)) |existing| {
-            existing.* = lang;
-            return;
+        if (self.languages.get(name)) |existing| {
+            if (existing == lang) return;
+            return error.LanguageAlreadyRegistered;
         }
         const owned = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(owned);
@@ -2774,18 +2771,33 @@ test "highlighter: a dynamic language stays registered after the caller's name b
     try std.testing.expect(hl.tree != null);
 }
 
-test "highlighter: registering a dynamic language twice keeps one name" {
+test "highlighter: a registered language name keeps its first language" {
     var hl = try Highlighter.init(std.testing.allocator);
     defer hl.deinit();
 
     const json = hl.languages.get("json") orelse return error.MissingGrammar;
     const zig_lang = hl.languages.get("zig") orelse return error.MissingGrammar;
 
+    // Loading the same library again is accepted and changes nothing.
     try hl.registerDynamicLanguage("reloaded", json);
-    try hl.registerDynamicLanguage("reloaded", zig_lang);
-
+    try hl.registerDynamicLanguage("reloaded", json);
     try std.testing.expectEqual(@as(usize, 1), hl.dynamic_language_names.items.len);
-    try std.testing.expect(hl.languages.get("reloaded").? == zig_lang);
+
+    // Queries and trees cached for a name belong to its first language, so another language is refused.
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("reloaded", zig_lang));
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("json", zig_lang));
+    try std.testing.expect(hl.languages.get("reloaded").? == json);
+    try std.testing.expect(hl.languages.get("json").? == json);
+}
+
+test "highlighter: loadGrammar rejects a name too long for its symbol without loading anything" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // "tree_sitter_" plus 244 bytes fills the symbol buffer and leaves no room for the terminator.
+    const name = "n" ** 244;
+    try std.testing.expectError(error.NameTooLong, hl.loadGrammar(name, "/nonexistent/lib.dylib"));
+    try std.testing.expectError(error.LibraryLoadFailed, hl.loadGrammar("n" ** 243, "/nonexistent/lib.dylib"));
 }
 
 test "highlighter: the active language name does not borrow the caller's buffer" {
