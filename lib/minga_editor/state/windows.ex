@@ -307,16 +307,12 @@ defmodule MingaEditor.State.Windows do
   @spec set_document_symbols_for_buffer(t(), pid(), list()) :: t()
   def set_document_symbols_for_buffer(%__MODULE__{} = state, buffer, symbols)
       when is_pid(buffer) and is_list(symbols) do
-    replacements =
-      Map.new(state.map, fn
-        {id, %Window{content: {:buffer, ^buffer}} = window} ->
-          {id, Window.set_document_symbols(window, symbols)}
+    map =
+      for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map, reduce: state.map do
+        map -> Map.put(map, id, Window.set_document_symbols(window, symbols))
+      end
 
-        {id, window} ->
-          {id, window}
-      end)
-
-    replace_buffer_windows(state, buffer, replacements)
+    set_map(state, map)
   end
 
   @doc "Finds the first window showing a buffer."
