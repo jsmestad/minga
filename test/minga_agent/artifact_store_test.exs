@@ -658,6 +658,27 @@ defmodule MingaAgent.ArtifactStoreTest do
     assert {:error, :artifact_corrupt} = ArtifactStore.fetch(store, item_ref, item_page)
   end
 
+  test "verifies full touched blocks before slicing a short final block", %{tmp_dir: root} do
+    session_id = "short-final-block"
+    {_quota, store} = start_pair(root, session_id)
+    capture = begin_capture(store, "short-final", :bytes, "application/octet-stream")
+    block_bytes = Limits.integrity_block_bytes()
+
+    assert {:ok, _progress} = ArtifactStore.append(store, capture, :binary.copy("A", block_bytes))
+    assert {:ok, _progress} = ArtifactStore.append(store, capture, "BCD")
+    assert {:ok, %{reference: reference}} = ArtifactStore.finish(store, capture, :complete)
+
+    {:ok, crossing} = Range.new(:page, :bytes, block_bytes - 1, 2, :unknown)
+    {:ok, first_only} = Range.new(:page, :bytes, block_bytes - 1, 1, :unknown)
+    assert {:ok, %{bytes: "AB"}} = ArtifactStore.fetch(store, reference, crossing)
+
+    paths = artifact_paths(root, session_id, reference)
+    overwrite_byte(paths.blob, Limits.blob_header_bytes() + block_bytes + 2, ?X)
+
+    assert {:error, :artifact_corrupt} = ArtifactStore.fetch(store, reference, crossing)
+    assert {:ok, %{bytes: "A"}} = ArtifactStore.fetch(store, reference, first_only)
+  end
+
   test "terminal fetch rejects a missing proof instead of backfilling it", %{tmp_dir: root} do
     quota = start_quota(root, {:quota, make_ref()})
     store_id = {:store, make_ref()}
