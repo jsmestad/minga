@@ -1,0 +1,37 @@
+name: Probe provenance seed on main
+
+on:
+  push:
+    branches: [scratch/elixir-provenance-seed-163877]
+    paths: [.github/workflows/probe-provenance-seed.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MIX_ENV: test
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 16ad4cec8bd3b95804951f149ea9350f2e76a410
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            deps
+            _build
+          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get
+      - run: mix test --warnings-as-errors --seed 163877 test/minga/buffer/provenance_test.exs:1201
