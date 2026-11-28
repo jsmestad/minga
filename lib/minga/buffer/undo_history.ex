@@ -3116,11 +3116,9 @@ defmodule Minga.Buffer.UndoHistory do
         inside_from = max(from, start)
         inside_to = min(to, old_end)
 
-        IO.iodata_to_binary([
-          text_slice(text, from, inside_from - from),
-          binary_part(old, inside_from - start, inside_to - inside_from),
+        text_slice(text, from, inside_from - from) <>
+          binary_part(old, inside_from - start, inside_to - inside_from) <>
           text_slice(text, inside_to, to - inside_to)
-        ])
     end
   end
 
