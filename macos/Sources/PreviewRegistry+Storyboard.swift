@@ -209,6 +209,7 @@ enum StoryboardCapture {
                 })
         window.contentView = host
         window.setContentSize(aperture)
+        let storyboardFrameSize = window.frame.size
         if let screen = probeScreen {
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 80))
             NSApp.setActivationPolicy(.regular)
@@ -254,7 +255,8 @@ enum StoryboardCapture {
         }
 
         if tooltipProbe {
-            try await probeTooltip(window: window, host: host, recorder: recorder, aperture: aperture, output: URL(fileURLWithPath: job.output))
+            try await probeTooltip(window: window, host: host, recorder: recorder,
+                                   aperture: aperture, frameSize: storyboardFrameSize, output: URL(fileURLWithPath: job.output))
             return
         }
 
@@ -270,7 +272,8 @@ enum StoryboardCapture {
         print(job.output + ".png")
     }
 
-    private static func probeTooltip(window: NSWindow, host: NSView, recorder: AnatomyPartRecorder, aperture: NSSize, output: URL) async throws {
+    private static func probeTooltip(window: NSWindow, host: NSView, recorder: AnatomyPartRecorder,
+                                     aperture: NSSize, frameSize: NSSize, output: URL) async throws {
         guard let activationPath = ProcessInfo.processInfo.environment["MINGA_TOOLTIP_ACTIVATION_RECEIPT"] else {
             throw Failure.rejected("the hosted tooltip probe has no activation receipt path")
         }
@@ -287,12 +290,11 @@ enum StoryboardCapture {
         guard NSApp.isActive && window.isKeyWindow else {
             throw Failure.notPresented("LaunchServices did not foreground the original PreviewHost process")
         }
-        // Full-size content spans the title bar, so host.bounds is taller than the transcript's AppKit content rect.
-        let actualAperture = window.contentRect(forFrameRect: window.frame).size
-        guard actualAperture == aperture else {
-            throw Failure.notPresented("native storyboard aperture changed during activation: expected=\(aperture) observed=\(actualAperture)")
+        // Compare the AppKit frame before and after activation, not the transcript request to the full-size host.
+        guard window.frame.size == frameSize else {
+            throw Failure.notPresented("native storyboard frame changed during activation: expected=\(frameSize) observed=\(window.frame.size)")
         }
-        print("TOOLTIP_PROBE canonical_aperture=\(actualAperture) full_size_host=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
+        print("TOOLTIP_PROBE canonical_aperture=\(aperture) frame_size=\(frameSize) full_size_host=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
         guard let screen = window.screen, screen.frame.origin == .zero,
               let target = recorder.frames.first(where: { $0.name == "modeline.segment" && $0.text == "needs_you: Needs you" }) else {
             throw Failure.notPresented("no needs-you modeline anchor on the main display")
