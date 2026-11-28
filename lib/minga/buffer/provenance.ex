@@ -3924,16 +3924,14 @@ defmodule Minga.Buffer.Provenance do
   # looking each run up. Offsets advance by each run's bytes in the original document.
   @spec flip_every_run(t(), binary()) :: {[change()], t()}
   defp flip_every_run(prov, content) do
-    {runs, changes, sites, strands, _offset} =
+    {runs, changes, sites, strands} =
       prov.tree
-      |> RunTree.to_list()
-      |> Enum.reduce({[], [], [], [], 0}, fn run, {runs, changes, sites, strands, offset} ->
+      |> RunTree.reduce({[], [], [], []}, fn run, offset, {runs, changes, sites, strands} ->
         {flipped, change} = flip(run, prov.groups, content, offset)
         sites = if review_site?(flipped, prov.groups), do: [run.id | sites], else: sites
         strands = if strand_role(flipped), do: [run.id | strands], else: strands
 
-        {[flipped | runs], List.wrap(change) ++ changes, sites, strands,
-         offset + Run.live_bytes(run)}
+        {[flipped | runs], List.wrap(change) ++ changes, sites, strands}
       end)
 
     runs = Enum.reverse(runs)
@@ -4092,9 +4090,9 @@ defmodule Minga.Buffer.Provenance do
     {discarded, groups} = Map.split(prov.groups, ids)
 
     {runs, dropped} =
-      prov.tree
-      |> RunTree.to_list()
-      |> Enum.reduce({[], []}, fn run, acc -> settle_in_pass(run, discarded, acc, gaps) end)
+      RunTree.reduce(prov.tree, {[], []}, fn run, _offset, acc ->
+        settle_in_pass(run, discarded, acc, gaps)
+      end)
 
     {groups, sites, strands} = rebuild_group_runs(runs, groups)
     runs = Enum.reverse(runs)
@@ -4233,9 +4231,10 @@ defmodule Minga.Buffer.Provenance do
   @spec edit_in_one_pass(t(), group_id() | :untracked, [change()], Run.attribution() | nil) :: t()
   defp edit_in_one_pass(prov, group, changes, attribution) do
     {group_id, author} = writer(prov, group)
+    left = RunTree.reduce(prov.tree, [], fn run, _offset, acc -> [run | acc] end)
 
     pass = %{
-      left: prov.tree |> RunTree.to_list() |> Enum.reverse(),
+      left: left,
       right: [],
       pos: RunTree.size(prov.tree),
       next_change: prov.next_change,
@@ -4302,17 +4301,15 @@ defmodule Minga.Buffer.Provenance do
   defp settle_then_merge(prov) do
     settled = settle_changes(prov)
 
-    {merged, _previous} =
-      settled.tree
-      |> RunTree.to_list()
-      |> Enum.reduce({settled, nil}, &absorb_into_previous/2)
+    {merged, _previous} = RunTree.reduce(settled.tree, {settled, nil}, &absorb_into_previous/3)
 
     merged
   end
 
-  @spec absorb_into_previous(Run.t(), {t(), Run.t() | nil}) :: {t(), Run.t()}
+  @spec absorb_into_previous(Run.t(), non_neg_integer(), {t(), Run.t() | nil}) :: {t(), Run.t()}
   defp absorb_into_previous(
          %Run{made_by: nil, replaced_by: []} = run,
+         _offset,
          {prov, %Run{made_by: nil, replaced_by: []} = previous}
        ) do
     if mergeable_live?(previous, run) do
@@ -4323,7 +4320,7 @@ defmodule Minga.Buffer.Provenance do
     end
   end
 
-  defp absorb_into_previous(run, {prov, _previous}), do: {prov, run}
+  defp absorb_into_previous(run, _offset, {prov, _previous}), do: {prov, run}
 
   # Takes a live run that names no record and carries no mark out of the tree and of every index that lists it.
   @spec forget_absorbed(t(), Run.t()) :: t()
