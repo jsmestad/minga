@@ -992,10 +992,15 @@ pub const Highlighter = struct {
             return self.parse(new_source);
         };
 
-        c.ts_tree_delete(old_tree);
-        self.tree = new_tree;
         self.current_source = new_source;
         self.setChangedRangeForEdits(edits, new_source);
+        // Must run before the old tree is deleted: it compares the two trees.
+        if (self.has_changed_range and !syntaxChangeStaysWithin(old_tree, new_tree, self.changed_new_start_byte, self.changed_new_end_byte)) {
+            self.has_changed_range = false;
+        }
+
+        c.ts_tree_delete(old_tree);
+        self.tree = new_tree;
     }
 
     fn clearHighlightCache(self: *Highlighter) void {
@@ -1654,6 +1659,25 @@ pub const Highlighter = struct {
         try self.languages.put(self.allocator, name, lang);
     }
 };
+
+/// Returns whether every syntactic difference between the two trees lies inside `[start_byte, end_byte]` of the new source.
+///
+/// An edit on one line can change the structure of later lines: an opening quote or comment delimiter turns the
+/// text after it into a string or a comment. Cached highlight spans outside the edited line are then stale, so the
+/// caller must run the full query instead of the changed-line query. `old_tree` must already carry the edit.
+fn syntaxChangeStaysWithin(old_tree: *c.TSTree, new_tree: *c.TSTree, start_byte: u32, end_byte: u32) bool {
+    var count: u32 = 0;
+    const ranges = c.ts_tree_get_changed_ranges(old_tree, new_tree, &count);
+    defer if (ranges != null) std.c.free(ranges);
+    if (count == 0) return true;
+    // A null result with a nonzero count would mean the comparison failed; treat it as a change everywhere.
+    if (ranges == null) return false;
+
+    for (ranges[0..count]) |range| {
+        if (range.start_byte < start_byte or range.end_byte > end_byte) return false;
+    }
+    return true;
+}
 
 // ── Match-item helpers ────────────────────────────────────────────────────
 
@@ -2952,6 +2976,88 @@ test "highlighter: injection query loaded for markdown" {
     // Switch back: injection query restored from cache
     try std.testing.expect(hl.setLanguage("markdown"));
     try std.testing.expect(hl.injection_query != null);
+}
+
+/// Highlights `source` with `text` inserted at the start of `row`, once through an incremental edit of a highlighted
+/// buffer and once through a cold parse of the edited bytes, and expects the same spans from both.
+fn expectIncrementalHighlightMatchesColdParse(language: []const u8, source: []const u8, row: u32, text: []const u8) !void {
+    const alloc = std.testing.allocator;
+
+    var start: usize = 0;
+    var line: u32 = 0;
+    while (line < row) : (line += 1) start = std.mem.indexOfScalarPos(u8, source, start, '\n').? + 1;
+
+    const edited = try std.mem.concat(alloc, u8, &.{ source[0..start], text, source[start..] });
+    defer alloc.free(edited);
+
+    var incremental = try Highlighter.init(alloc);
+    defer incremental.deinit();
+    try std.testing.expect(incremental.setLanguage(language));
+    try incremental.parse(source);
+    var before = try incremental.highlightWithInjections();
+    before.deinit();
+
+    const edit = protocol.EditDelta{
+        .start_byte = @intCast(start),
+        .old_end_byte = @intCast(start),
+        .new_end_byte = @intCast(start + text.len),
+        .start_row = row,
+        .start_col = 0,
+        .old_end_row = row,
+        .old_end_col = 0,
+        .new_end_row = row,
+        .new_end_col = @intCast(text.len),
+        .inserted_text = text,
+    };
+    try incremental.parseIncremental(&.{edit}, edited);
+    var after = try incremental.highlightWithInjections();
+    defer after.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage(language));
+    try cold.parse(edited);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
+}
+
+test "highlighter: an edit that changes later lines highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\  def h(z), do: "s"
+        \\end
+        \\
+    ;
+    const swift =
+        \\struct A {
+        \\    let x = 1
+        \\    let y = "s"
+        \\    func f() -> Int { return x } /* done */
+        \\}
+        \\
+    ;
+
+    // An opening quote or comment delimiter turns the following lines into a string or a comment.
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "\"");
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "\"");
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "/* ");
+}
+
+test "highlighter: an edit confined to its line highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\end
+        \\
+    ;
+
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, " ");
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "x");
 }
 
 test "highlighter: highlightWithInjections falls back for non-injection language" {
