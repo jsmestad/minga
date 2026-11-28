@@ -303,8 +303,40 @@ defmodule MingaEditor.Agent.PromptInputTest do
     end
   end
 
-  test "initial physical fit admits the published owner lease before text activation without admitting scroll or text" do
+  test "prompt focus switches to the chat pane and preserves the outgoing cursor error" do
+    {state, regular} = prompt_state("draft")
+    {:ok, tree} = MingaEditor.WindowTree.split(state.workspace.windows.tree, 1, :vertical, 2)
+
+    windows =
+      Windows.new(tree, 1, 3, %{
+        1 => Window.new(1, regular, 24, 80),
+        2 => Window.new_agent_chat(2, 24, 80)
+      })
+
+    workspace =
+      state.workspace
+      |> SessionState.set_windows(windows)
+      |> SessionState.set_buffers(Buffers.set_active_override(state.workspace.buffers, regular))
+
+    {state, _output, model, _lease, registry} = present(%{state | workspace: workspace}, 8, 102)
+    pointer = event(model, 0, hd(model.rows).row_id, 0)
+    assert {:ok, target} = Reader.resolve(TextPresentations.reader(registry), pointer)
+
+    assert {:ok, %{workspace: %{windows: %{active: 2}}}} = PromptInput.focus(state, target)
+    focused = PromptInput.focus_presentation(state, 65_534, 102)
+    assert focused.workspace.windows.active == 2
+
+    buffers = Buffers.set_active_override(state.workspace.buffers, nil)
+    mismatched = %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+
+    assert PromptInput.focus(mismatched, target) == {:error, :cursor_source_mismatch}
+    assert PromptInput.focus_presentation(mismatched, 65_534, 102) == mismatched
+  end
+
+  test "initial fit accepts a retained generation that cannot scroll, focus, or hit text" do
     {state, _regular} = prompt_state("long enough to wrap")
+    ui = UIState.set_input_focused(state.workspace.agent_ui, false)
+    state = %{state | workspace: SessionState.set_agent_ui(state.workspace, ui)}
 
     {model, lease} =
       PromptRenderWindow.build_presented(ViewContext.from_editor_state(state), 10, nil,
@@ -322,6 +354,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
     fitted = PromptInput.fit(state, 65_534, 701, 3, 2)
     assert fitted.workspace.agent_ui.panel.prompt_viewport.fit == {3, 2}
     assert PromptInput.scroll(state, 65_534, 701, 1) == state
+    assert PromptInput.focus_presentation(state, 65_534, 701) == state
     pointer = event(model, 0, hd(model.rows).row_id, 1)
     assert {:error, :inactive} = Reader.resolve(reader, pointer)
     registry = TextPresentations.discard(registry, 65_534, 701)
@@ -346,6 +379,7 @@ defmodule MingaEditor.Agent.PromptInputTest do
     row = hd(model.rows)
     pointer = event(model, 0, row.row_id, 1)
     assert {:ok, old_target} = Reader.resolve(TextPresentations.reader(registry), pointer)
+    assert PromptInput.focus(replaced, old_target) == {:error, :target_mismatch}
     assert Mouse.handle_text_event(replaced, pointer, old_target) == replaced
 
     {_model, pending} =

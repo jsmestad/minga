@@ -119,11 +119,14 @@ defmodule MingaEditor.Agent.PromptInput do
   @spec fit(state(), pos_integer(), pos_integer(), pos_integer(), pos_integer()) :: state()
   def fit(state, window_id, generation, columns, rows)
       when columns > 0 and columns <= 0xFFFF and rows > 0 and rows <= 0xFFFF do
-    with {:ok, panel} <- admit(state, window_id, generation, :fit),
-         true <- fits_resource_policy?(state, rows) do
-      install_panel(state, Panel.fit_prompt(panel, columns, rows))
-    else
-      _rejected -> state
+    case admit(state, window_id, generation, :fit) do
+      {:ok, panel, _id} ->
+        if fits_resource_policy?(state, rows),
+          do: install_panel(state, Panel.fit_prompt(panel, columns, rows)),
+          else: state
+
+      {:error, _reason} ->
+        state
     end
   end
 
@@ -132,7 +135,7 @@ defmodule MingaEditor.Agent.PromptInput do
   @spec scroll(state(), pos_integer(), pos_integer(), integer()) :: state()
   def scroll(state, window_id, generation, delta) do
     case admit(state, window_id, generation, :scroll) do
-      {:ok, _panel} -> scroll_current(state, delta)
+      {:ok, panel, _id} -> scroll_panel(state, panel, delta)
       {:error, _reason} -> state
     end
   end
@@ -141,11 +144,15 @@ defmodule MingaEditor.Agent.PromptInput do
   @spec scroll_current(state(), integer()) :: state()
   def scroll_current(state, 0), do: state
 
-  def scroll_current(state, delta) do
-    panel = state.workspace.agent_ui.panel
+  def scroll_current(state, delta),
+    do: scroll_panel(state, state.workspace.agent_ui.panel, delta)
 
+  @spec scroll_panel(state(), Panel.t(), integer()) :: state()
+  defp scroll_panel(state, _panel, 0), do: state
+
+  defp scroll_panel(state, panel, delta) do
     projection =
-      PromptProjection.build(panel, fallback_columns(state),
+      PromptProjection.build(panel, fallback_columns(panel, state),
         oracle: Capabilities.width_oracle(state.frontend.capabilities)
       )
 
@@ -186,33 +193,35 @@ defmodule MingaEditor.Agent.PromptInput do
 
   @doc "Focuses the actual agent pane while retaining the exact prompt-buffer owner."
   @spec focus(state(), Text.t()) :: {:ok, state()} | {:error, atom()}
-  def focus(state, %Text{window_id: 65_534, buffer: buffer}), do: focus_owner(state, buffer)
+  def focus(
+        %{workspace: %{agent_ui: %{panel: %{prompt_buffer: buffer}}}} = state,
+        %Text{window_id: 65_534, buffer: buffer}
+      ) do
+    with {:ok, id} <- agent_window(state) do
+      focus_window(state, id)
+    end
+  end
 
   def focus(_state, %Text{}), do: {:error, :target_mismatch}
 
   @doc "Focuses the prompt named by its exact active source presentation, without a row hit."
   @spec focus_presentation(state(), pos_integer(), pos_integer()) :: state()
   def focus_presentation(state, window_id, generation) do
-    with {:ok, panel} <- admit(state, window_id, generation, :focus),
-         {:ok, focused} <- focus_owner(state, panel.prompt_buffer) do
+    with {:ok, _panel, id} <- admit(state, window_id, generation, :focus),
+         {:ok, focused} <- focus_window(state, id) do
       focused
     else
       {:error, _reason} -> state
     end
   end
 
-  @spec focus_owner(state(), pid()) :: {:ok, state()} | {:error, atom()}
-  defp focus_owner(state, buffer) do
-    with true <- state.workspace.agent_ui.panel.prompt_buffer == buffer,
-         {:ok, id} <- agent_window(state),
-         {:ok, state} <- WindowFocus.focus_result(state, id) do
+  @spec focus_window(state(), pos_integer()) :: {:ok, state()} | {:error, atom()}
+  defp focus_window(state, id) do
+    with {:ok, state} <- WindowFocus.focus_result(state, id) do
       state = MingaEditor.Commands.FileTree.leave_focus(state)
       state = %{state | workspace: SessionState.set_keymap_scope(state.workspace, :agent)}
       ui = UIState.set_input_focused(state.workspace.agent_ui, true)
       {:ok, Workflow.install_agent_ui(state, ui)}
-    else
-      false -> {:error, :target_mismatch}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -225,15 +234,14 @@ defmodule MingaEditor.Agent.PromptInput do
   def current_source?(_state, %Text{}), do: false
 
   @spec admit(state(), pos_integer(), pos_integer(), :fit | :scroll | :focus) ::
-          {:ok, Panel.t()} | {:error, atom()}
+          {:ok, Panel.t(), pos_integer()} | {:error, atom()}
   defp admit(state, 65_534, generation, action) do
-    panel = state.workspace.agent_ui.panel
+    %Panel{prompt_buffer: buffer} = panel = state.workspace.agent_ui.panel
 
     with reader when reader != nil <- state.render.text_interaction_reader,
-         {:ok, {owner, _version}} <- source_for_action(reader, generation, action),
-         true <- owner == panel.prompt_buffer,
-         {:ok, _id} <- agent_window(state) do
-      {:ok, panel}
+         {:ok, {^buffer, _version}} <- source_for_action(reader, generation, action),
+         {:ok, id} <- agent_window(state) do
+      {:ok, panel, id}
     else
       _rejected -> {:error, :stale_prompt}
     end
@@ -269,9 +277,9 @@ defmodule MingaEditor.Agent.PromptInput do
       min(rows, 8) <= policy.max_window_rows
   end
 
-  @spec fallback_columns(state()) :: pos_integer()
-  defp fallback_columns(state) do
-    case state.workspace.agent_ui.panel.prompt_viewport.fit do
+  @spec fallback_columns(Panel.t(), state()) :: pos_integer()
+  defp fallback_columns(panel, state) do
+    case panel.prompt_viewport.fit do
       {columns, _rows} ->
         columns
 
