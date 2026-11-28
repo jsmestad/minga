@@ -187,6 +187,19 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
+  @doc "Carries the folds of every window showing a buffer through one edit to it."
+  @spec apply_buffer_edit(t(), pid(), Minga.Buffer.EditDelta.t()) :: t()
+  def apply_buffer_edit(%__MODULE__{} = state, buffer, delta) when is_pid(buffer) do
+    replacements =
+      for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map,
+          moved = Window.apply_edit(window, delta),
+          moved != window,
+          into: %{},
+          do: {id, moved}
+
+    if replacements == %{}, do: state, else: replace_buffer_windows(state, buffer, replacements)
+  end
+
   @doc "Replaces text-object positions in one window."
   @spec set_textobject_positions(t(), Window.id(), map()) :: t()
   def set_textobject_positions(%__MODULE__{} = state, id, positions) when is_map(positions) do

@@ -500,4 +500,30 @@ defmodule MingaEditor.FoldMapTest do
       end
     end
   end
+
+  describe "apply_edit/2" do
+    test "nested folds move together and a fold the edit removed is dropped" do
+      fm =
+        FoldMap.from_ranges([
+          FoldRange.new!(5, 30),
+          FoldRange.new!(10, 20),
+          FoldRange.new!(40, 45)
+        ])
+
+      added = Minga.Buffer.EditDelta.insertion(0, {7, 0}, "", {9, 0})
+      assert ranges(FoldMap.apply_edit(fm, added)) == [{5, 32}, {12, 22}, {42, 47}]
+
+      removed = Minga.Buffer.EditDelta.deletion(0, 0, {10, 0}, {11, 0})
+      assert ranges(FoldMap.apply_edit(fm, removed)) == [{5, 29}, {39, 44}]
+    end
+
+    test "an edit below every fold returns the same fold map" do
+      fm = FoldMap.from_ranges([FoldRange.new!(5, 30)])
+
+      assert FoldMap.apply_edit(fm, Minga.Buffer.EditDelta.insertion(0, {31, 0}, "", {32, 0})) ===
+               fm
+    end
+
+    defp ranges(fm), do: Enum.map(FoldMap.folds(fm), &{&1.start_line, &1.end_line})
+  end
 end

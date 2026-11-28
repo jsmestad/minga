@@ -9,6 +9,8 @@ defmodule Minga.Editing.Fold.Range do
   numbers. A range must span at least two lines (`end_line > start_line`).
   """
 
+  alias Minga.Buffer.EditDelta
+
   @enforce_keys [:start_line, :end_line]
   defstruct [:start_line, :end_line, summary: nil, kind: :block]
 
@@ -93,4 +95,52 @@ defmodule Minga.Editing.Fold.Range do
       }) do
     s1 <= e2 and s2 <= e1
   end
+
+  @doc """
+  Carries the range through one edit, so it still names the same text.
+
+  The range is anchored at the start of its first line and the start of its last line. An edit before an anchor moves it by the lines the edit added or removed; an edit after it leaves it alone. This covers the usual cases:
+
+  - an edit below the range changes nothing;
+  - an edit above it, including a line break typed at column 0 of the first line, moves the whole range;
+  - an edit inside it, including a line break at the end of the first line, moves only the last line.
+
+  Returns `:removed` when the edit deletes the start of the first or the last line, or leaves fewer than two lines. The text the range named is no longer intact, and the next parse reports what replaced it.
+  """
+  @spec apply_edit(t(), EditDelta.t()) :: {:ok, t()} | :removed
+  def apply_edit(
+        %__MODULE__{start_line: start_line, end_line: end_line} = range,
+        %EditDelta{} = delta
+      ) do
+    with {:ok, new_start} <- line_after_edit(start_line, delta),
+         {:ok, new_end} when new_end > new_start <- line_after_edit(end_line, delta) do
+      {:ok, %{range | start_line: new_start, end_line: new_end}}
+    else
+      _removed_or_degenerate -> :removed
+    end
+  end
+
+  @doc "Carries a list of ranges through one edit, dropping those the edit removed. See `apply_edit/2`."
+  @spec apply_edits([t()], EditDelta.t()) :: [t()]
+  def apply_edits(ranges, %EditDelta{} = delta) when is_list(ranges) do
+    Enum.flat_map(ranges, fn range ->
+      case apply_edit(range, delta) do
+        {:ok, moved} -> [moved]
+        :removed -> []
+      end
+    end)
+  end
+
+  @spec line_after_edit(non_neg_integer(), EditDelta.t()) :: {:ok, non_neg_integer()} | :removed
+  defp line_after_edit(line, %EditDelta{start_position: start}) when {line, 0} < start,
+    do: {:ok, line}
+
+  defp line_after_edit(line, %EditDelta{
+         old_end_position: {old_end_line, _} = old_end,
+         new_end_position: {new_end_line, _}
+       })
+       when {line, 0} >= old_end,
+       do: {:ok, line + new_end_line - old_end_line}
+
+  defp line_after_edit(_line, %EditDelta{}), do: :removed
 end

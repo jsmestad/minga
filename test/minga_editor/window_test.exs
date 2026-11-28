@@ -78,4 +78,47 @@ defmodule MingaEditor.WindowTest do
       assert Window.popup?(popup_window)
     end
   end
+
+  describe "apply_edit/2" do
+    alias Minga.Buffer.EditDelta
+    alias Minga.Editing.Fold.Range, as: FoldRange
+    alias MingaEditor.FoldMap
+
+    defp folded_window do
+      make_window()
+      |> Window.set_fold_ranges([FoldRange.new!(2, 4), FoldRange.new!(10, 20)])
+      |> Window.fold_at(10)
+    end
+
+    defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
+
+    test "a closed fold stays closed when a line is added above it and the parser reports the moved range" do
+      window = Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}))
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{11, 21}]
+      assert spans(window.fold_ranges) == [{3, 5}, {11, 21}]
+
+      reparsed = Window.set_fold_ranges(window, [FoldRange.new!(3, 5), FoldRange.new!(11, 21)])
+      assert spans(FoldMap.folds(reparsed.fold_map)) == [{11, 21}]
+    end
+
+    test "the available ranges move before the parser answers, so a fold toggled in between lands on the right lines" do
+      window =
+        folded_window()
+        |> Window.apply_edit(EditDelta.insertion(0, {0, 0}, "", {1, 0}))
+        |> Window.fold_at(3)
+
+      assert spans(FoldMap.folds(window.fold_map)) == [{3, 5}, {11, 21}]
+    end
+
+    test "an edit below every fold returns the same window" do
+      window = folded_window()
+      assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0})) === window
+    end
+
+    test "a window with no folds is returned as it is" do
+      window = make_window()
+      assert Window.apply_edit(window, EditDelta.insertion(0, {0, 0}, "", {1, 0})) === window
+    end
+  end
 end

@@ -168,6 +168,21 @@ defmodule MingaEditor.FoldMap do
     end
   end
 
+  @doc """
+  Carries every fold through one buffer edit, so each still covers the text it covered before.
+
+  A fold whose first or last line the edit removed is dropped; see `Minga.Editing.Fold.Range.apply_edit/2`.
+  """
+  @spec apply_edit(t(), Minga.Buffer.EditDelta.t()) :: t()
+  def apply_edit(%__MODULE__{folds: []} = fm, _delta), do: fm
+
+  def apply_edit(%__MODULE__{folds: folds} = fm, delta) do
+    case FoldRange.apply_edits(folds, delta) do
+      ^folds -> fm
+      moved -> from_ranges(moved)
+    end
+  end
+
   @doc "Finds the outermost (largest) fold range containing the given line."
   @spec outermost_range([FoldRange.t()], non_neg_integer()) :: FoldRange.t() | nil
   def outermost_range(ranges, line) do

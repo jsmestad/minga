@@ -375,6 +375,46 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       assert {_state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
     end
 
+    test "an edit that moves a fold moves it in every window showing the buffer and schedules a frame" do
+      state = base_state()
+      windows = state.workspace.windows
+      {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
+
+      windows =
+        MingaEditor.State.Windows.set_fold_ranges(windows, id, [
+          Minga.Editing.Fold.Range.new!(10, 20)
+        ])
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      added_above = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      added_below = Minga.Buffer.EditDelta.insertion(0, {30, 0}, "\n", {31, 0})
+
+      # The user's own command draws its edit, but that frame may predate this event, so a moved fold needs one more.
+      for source <- [:user, :unknown] do
+        event = %Minga.Events.BufferChangedEvent{
+          sequence: 1,
+          buffer: buffer,
+          source: source,
+          delta: added_above
+        }
+
+        assert {new_state, [{:render, 16}]} =
+                 FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+        {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, id)
+        assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+      end
+
+      below = %Minga.Events.BufferChangedEvent{
+        sequence: 1,
+        buffer: buffer,
+        source: :user,
+        delta: added_below
+      }
+
+      assert {^state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, below})
+    end
+
     test "project rebuild immediately publishes the new root loading state", %{tmp_dir: tmp_dir} do
       old_root = Path.join(tmp_dir, "old")
       new_root = Path.join(tmp_dir, "new")
