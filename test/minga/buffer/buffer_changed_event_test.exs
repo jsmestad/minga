@@ -327,6 +327,59 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       assert [_] = buf |> BufferProcess.decorations() |> Decorations.virtual_texts_for_line(2)
     end
 
+    test "undo of an edit in two places leaves decorations between them on their lines" do
+      content = Enum.map_join(0..9, "\n", &"foo #{&1}")
+      buf = start_supervised!({BufferProcess, content: content})
+
+      BufferProcess.batch_decorations(buf, fn decorations ->
+        Enum.reduce(2..7, decorations, fn line, acc ->
+          {_id, acc} =
+            Decorations.add_virtual_text(acc, {line, 0},
+              segments: [{"note", Minga.Core.Face.new()}],
+              placement: :eol
+            )
+
+          acc
+        end)
+      end)
+
+      noted = fn ->
+        decorations = BufferProcess.decorations(buf)
+        for line <- 0..9, Decorations.virtual_texts_for_line(decorations, line) != [], do: line
+      end
+
+      assert :ok =
+               BufferProcess.apply_edits(
+                 buf,
+                 [{{0, 0}, {0, 3}, "bar"}, {{9, 0}, {9, 3}, "bar"}],
+                 :user
+               )
+
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{}}
+
+      BufferProcess.undo(buf)
+      assert BufferProcess.content(buf) == content
+      assert noted.() == [2, 3, 4, 5, 6, 7]
+
+      # The undo is two edits, the later place first, each under its own sequence.
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{
+                        delta: %EditDelta{start_position: {9, 0}},
+                        sequence: last
+                      }}
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{
+                        delta: %EditDelta{start_position: {0, 0}},
+                        sequence: first
+                      }}
+
+      assert first == last + 1
+
+      BufferProcess.redo(buf)
+      assert noted.() == [2, 3, 4, 5, 6, 7]
+    end
+
     test "the conflict index after an undo is the one a fresh read of the text gives" do
       conflict = "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n"
       buf = start_supervised!({BufferProcess, content: "top\n" <> conflict <> "end"})

@@ -12,56 +12,65 @@ defmodule Minga.Buffer.DocumentChangeTest do
   defp change(old, new, limit \\ @limit),
     do: DocumentChange.describe(Document.new(old), Document.new(new), limit)
 
-  # Applies a delta to the old content by its byte range, as every consumer of a delta does.
-  defp replay(old, %EditDelta{} = delta) do
-    binary_part(old, 0, delta.start_byte) <>
+  # Applies the deltas in order to the old content by their byte ranges, as every consumer of deltas does.
+  defp replay(old, deltas) when is_list(deltas), do: Enum.reduce(deltas, old, &apply_one/2)
+
+  defp apply_one(%EditDelta{} = delta, text) do
+    binary_part(text, 0, delta.start_byte) <>
       delta.inserted_text <>
-      binary_part(old, delta.old_end_byte, byte_size(old) - delta.old_end_byte)
+      binary_part(text, delta.old_end_byte, byte_size(text) - delta.old_end_byte)
   end
 
+  defp positions(%EditDelta{} = delta),
+    do: {delta.start_position, delta.old_end_position, delta.new_end_position}
+
   describe "describe/3" do
-    test "one changed place is described exactly" do
-      assert {:ok, delta} = change("one\ntwo\nthree", "one\ntwo!\nthree")
+    test "a change on one line is described exactly" do
+      assert {:ok, [delta]} = change("one\ntwo\nthree", "one\ntwo!\nthree")
 
       assert {delta.start_byte, delta.old_end_byte, delta.new_end_byte} == {7, 7, 8}
       assert delta.inserted_text == "!"
-      assert delta.start_position == {1, 3}
-      assert delta.old_end_position == {1, 3}
-      assert delta.new_end_position == {1, 4}
+      assert positions(delta) == {{1, 3}, {1, 3}, {1, 4}}
     end
 
     test "lines added and removed carry their line positions" do
-      assert {:ok, added} = change("a\nb", "a\nx\ny\nb")
+      assert {:ok, [added]} = change("a\nb", "a\nx\ny\nb")
+      assert positions(added) == {{1, 0}, {1, 0}, {3, 0}}
 
-      assert {added.start_position, added.old_end_position, added.new_end_position} ==
-               {{1, 0}, {1, 0}, {3, 0}}
-
-      assert {:ok, removed} = change("a\nx\ny\nb", "a\nb")
-
-      assert {removed.start_position, removed.old_end_position, removed.new_end_position} ==
-               {{1, 0}, {3, 0}, {1, 0}}
+      assert {:ok, [removed]} = change("a\nx\ny\nb", "a\nb")
+      assert positions(removed) == {{1, 0}, {3, 0}, {1, 0}}
     end
 
-    test "changes in two places become one delta that spans them" do
-      old = "alpha\nbeta\ngamma"
-      assert {:ok, delta} = change(old, "Alpha\nbeta\ngammA")
+    test "changes in two places are two deltas, the later place first, and the lines between are in neither" do
+      old = "alpha\nbeta\ngamma\ndelta\nomega"
+      new = "Alpha\nbeta\ngamma\ndelta\nomegA!"
+      assert {:ok, [last, first]} = change(old, new)
 
-      assert delta.start_byte == 0
-      assert delta.old_end_byte == byte_size(old)
-      assert replay(old, delta) == "Alpha\nbeta\ngammA"
+      assert positions(last) == {{4, 0}, {4, 5}, {4, 6}}
+      assert positions(first) == {{0, 0}, {1, 0}, {1, 0}}
+      assert first.inserted_text == "Alpha\n"
+      assert replay(old, [last, first]) == new
+    end
+
+    test "lines added in one place and removed in another are each exact" do
+      old = "a\nb\nc\nd\ne\nf"
+      new = "a\nx\ny\nb\nc\nd\nf"
+      assert {:ok, [removal, addition]} = change(old, new)
+
+      # Line "e" goes with the line break before it, so the region is "d\ne" becoming "d".
+      assert positions(removal) == {{3, 0}, {4, 1}, {3, 1}}
+      assert positions(addition) == {{1, 0}, {1, 0}, {3, 0}}
+      assert replay(old, [removal, addition]) == new
     end
 
     test "the range never splits a code point the two texts share in part" do
       # "é" and "è" share their first byte; "😀" and "😁" share their first three.
       for {old, new} <- [{"aéb", "aèb"}, {"x😀y", "x😁y"}, {"é", "èé"}, {"èé", "é"}, {"日本", "日本語"}] do
-        assert {:ok, delta} = change(old, new)
+        assert {:ok, [delta]} = change(old, new)
         assert String.valid?(delta.inserted_text), "#{old} -> #{new}"
-
-        assert String.valid?(
-                 binary_part(old, delta.start_byte, delta.old_end_byte - delta.start_byte)
-               )
-
-        assert replay(old, delta) == new
+        removed = binary_part(old, delta.start_byte, delta.old_end_byte - delta.start_byte)
+        assert String.valid?(removed), "#{old} -> #{new}"
+        assert replay(old, [delta]) == new
       end
     end
 
@@ -70,28 +79,39 @@ defmodule Minga.Buffer.DocumentChangeTest do
       assert change("", "") == :unchanged
       assert change("a", "a" <> String.duplicate("x", 11), 10) == :too_large
       assert change("a" <> String.duplicate("x", 11), "a", 10) == :too_large
-      assert {:ok, _delta} = change("a", "a" <> String.duplicate("x", 10), 10)
+      assert {:ok, [_delta]} = change("a", "a" <> String.duplicate("x", 10), 10)
     end
 
-    property "replaying the delta on the old text gives the new text, with positions that match its byte offsets" do
-      text = StreamData.string([?a, ?b, ?\n, 0xE9, 0x65E5, 0x1F600], max_length: 24)
+    property "replaying the deltas on the old text gives the new text, with positions that match their byte offsets" do
+      text = StreamData.string([?a, ?b, ?\n, 0xE9, 0x65E5, 0x1F600], max_length: 30)
 
       check all(old <- text, new <- text, max_runs: 500) do
         case change(old, new) do
           :unchanged ->
             assert old == new
 
-          {:ok, delta} ->
-            assert replay(old, delta) == new
-            assert String.valid?(delta.inserted_text)
-            assert delta.new_end_byte == delta.start_byte + byte_size(delta.inserted_text)
+          {:ok, deltas} ->
+            assert replay(old, deltas) == new
 
+            # Applied from the end to the start, so each delta names the same place in the old text.
+            assert deltas == Enum.sort_by(deltas, & &1.start_byte, :desc)
             old_document = Document.new(old)
-            assert delta.start_position == Position.from_point(old_document, delta.start_byte)
-            assert delta.old_end_position == Position.from_point(old_document, delta.old_end_byte)
 
-            assert delta.new_end_position ==
-                     Position.from_point(Document.new(new), delta.new_end_byte)
+            Enum.reduce(deltas, old, fn delta, text ->
+              assert String.valid?(delta.inserted_text)
+              assert delta.new_end_byte == delta.start_byte + byte_size(delta.inserted_text)
+              assert delta.start_position == Position.from_point(old_document, delta.start_byte)
+
+              assert delta.old_end_position ==
+                       Position.from_point(old_document, delta.old_end_byte)
+
+              text = apply_one(delta, text)
+
+              assert delta.new_end_position ==
+                       Position.from_point(Document.new(text), delta.new_end_byte)
+
+              text
+            end)
         end
       end
     end

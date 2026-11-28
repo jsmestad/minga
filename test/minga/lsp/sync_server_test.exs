@@ -107,11 +107,12 @@ defmodule Minga.LSP.SyncServerTest do
       assert changes == [{0, 0, 0, 0, "x"}, {0, 1, 0, 1, "y"}]
     end
 
-    test "several undos in one debounce window leave an incremental client on the buffer's text",
-         %{
-           tmp_dir: dir,
-           sync: sync
-         } do
+    # This covers the sync server's side only: it forwards every change in order. A client that refuses a change
+    # at a revision lower than its last one still drops an undo to an earlier version (#4453).
+    test "several undos in one debounce window are all forwarded, in order", %{
+      tmp_dir: dir,
+      sync: sync
+    } do
       path = Path.join(dir, "undo.txt")
       File.write!(path, "base\n")
       buf = start_buffer(sync, file_path: path)
@@ -485,21 +486,16 @@ defmodule Minga.LSP.SyncServerTest do
     :sys.get_state(buf)
     :sys.get_state(sync.name)
     send(sync.name, {:flush_did_change, buf})
-    :sys.get_state(sync.name)
-    apply_client_messages(client, text)
+
+    # One flush sends this client one change, which the client process forwards here.
+    assert_receive {:client_cast, ^client, message}, 1_000
+    apply_client_message(message, text)
   end
 
-  defp apply_client_messages(client, text) do
-    receive do
-      {:client_cast, ^client, {:did_change_incremental, _uri, changes, _buf, _revision}} ->
-        apply_client_messages(client, Enum.reduce(changes, text, &apply_lsp_change/2))
+  defp apply_client_message({:did_change_incremental, _uri, changes, _buf, _revision}, text),
+    do: Enum.reduce(changes, text, &apply_lsp_change/2)
 
-      {:client_cast, ^client, {:did_change, _uri, content, _buf, _revision}} ->
-        apply_client_messages(client, content)
-    after
-      0 -> text
-    end
-  end
+  defp apply_client_message({:did_change, _uri, content, _buf, _revision}, _text), do: content
 
   # Columns are bytes: the test client negotiates UTF-8 positions.
   defp apply_lsp_change({start_line, start_col, end_line, end_col, inserted}, text) do

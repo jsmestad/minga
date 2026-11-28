@@ -5327,19 +5327,39 @@ defmodule Minga.Buffer.Process do
     |> record_restore(state.document, EditSource.from_undo_source(restore.source))
   end
 
-  # A restore installs a whole document. Its consumers are told the one edit that leads there, so the parser, the
-  # renderer and a window's folds follow it as they follow typing. A restore too large to describe, or one that
-  # changed no byte, resets them as before.
+  # A restore installs a whole document. Its consumers are told the edits that lead there, so the parser, the
+  # renderer, decorations and a window's folds follow it as they follow typing. A restore too large to describe, or
+  # one that changed no byte, resets them as before.
   @spec record_restore(state(), Document.t(), EditSource.t()) :: state()
   defp record_restore(state, previous, source) do
     case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
-      {:ok, delta} ->
-        # The restore changed authorship in ways the delta does not describe, so review state is rebuilt.
-        record_edit(%{state | review_damage: nil, review_position_index: nil}, delta, source)
-
-      _unchanged_or_too_large ->
-        clear_edits(state, source)
+      {:ok, deltas} -> record_described(state, deltas, source)
+      _unchanged_or_too_large -> clear_edits(state, source)
     end
+  end
+
+  # Records deltas that describe a document already installed, each under its own change-log sequence.
+  # The conflict index is read from the final document, and review state is rebuilt: the restore changed authorship
+  # in ways the deltas do not describe.
+  @spec record_described(state(), [EditDelta.t(), ...], EditSource.t()) :: state()
+  defp record_described(state, deltas, source) do
+    first_sequence = ChangeLog.sequence(state.change_log) + 1
+
+    state = %{
+      state
+      | change_log: ChangeLog.record_changes(state.change_log, deltas),
+        review_damage: nil,
+        review_position_index: nil,
+        conflict_index: ConflictIndex.new(state.document)
+    }
+
+    deltas
+    |> Enum.with_index(first_sequence)
+    |> Enum.reduce(state, fn {delta, sequence}, acc ->
+      acc = adjust_decorations(acc, delta)
+      defer_buffer_changed(acc, delta, source, sequence)
+      acc
+    end)
   end
 
   @spec restore_candidate(state(), Restore.t(), UndoHistory.t()) :: state()
@@ -6364,29 +6384,32 @@ defmodule Minga.Buffer.Process do
       | conflict_index: ConflictIndex.apply_edit(state.conflict_index, state.document, delta)
     }
 
-    # Adjust decoration anchors based on the edit
-    state =
-      if Decorations.empty?(state.decorations) do
-        state
-      else
-        adjusted =
-          Decorations.adjust_for_edit(
-            state.decorations,
-            delta.start_position,
-            delta.old_end_position,
-            delta.new_end_position
-          )
-
-        %{state | decorations: adjusted}
-      end
-
+    state = adjust_decorations(state, delta)
     defer_buffer_changed(state, delta, source, sequence)
     state
   end
 
+  # Moves decoration anchors with one edit.
+  @spec adjust_decorations(state(), EditDelta.t()) :: state()
+  defp adjust_decorations(state, delta) do
+    if Decorations.empty?(state.decorations) do
+      state
+    else
+      adjusted =
+        Decorations.adjust_for_edit(
+          state.decorations,
+          delta.start_position,
+          delta.old_end_position,
+          delta.new_end_position
+        )
+
+      %{state | decorations: adjusted}
+    end
+  end
+
   # Clear pending edits to force HighlightSync into full content sync.
-  # Used for operations where computing accurate deltas is impractical
-  # (undo, redo, multi-edit batches, full content replacement).
+  # Used for operations that publish no description of their change (multi-edit batches, full content
+  # replacement), and for an undo or redo too large to describe.
   @spec clear_edits(state(), EditDelta.t(), EditSource.t()) :: state()
   defp clear_edits(state, delta, source) do
     state = %{
