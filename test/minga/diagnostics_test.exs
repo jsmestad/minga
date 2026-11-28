@@ -399,6 +399,21 @@ defmodule Minga.DiagnosticsTest do
       assert result.message == "line 2"
     end
 
+    test "uses the last published diagnostic on a strictly earlier line", %{server: s} do
+      error = make_diag(line: 7, col: 2, severity: :error)
+      hint_a = make_diag(line: 7, col: 2, severity: :hint, message: "hint A")
+      hint_b = make_diag(line: 7, col: 2, severity: :hint, message: "hint B")
+      on_cursor = make_diag(line: 9)
+      last = make_diag(line: 12)
+
+      Diagnostics.publish(s, :server_a, @uri, [last, hint_a, error])
+      Diagnostics.publish(s, :server_b, @uri, [on_cursor, hint_b])
+
+      assert [^error, _, previous, ^on_cursor, ^last] = Diagnostics.for_uri(s, @uri)
+      assert Diagnostics.prev(s, @uri, 9) == previous
+      assert Diagnostics.prev(s, @uri, 13) == last
+    end
+
     test "wraps around to last diagnostic when before first", %{server: s} do
       d1 = make_diag(line: 5, message: "line 5")
       d2 = make_diag(line: 10, message: "line 10")

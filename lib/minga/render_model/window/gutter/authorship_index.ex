@@ -11,6 +11,7 @@ defmodule Minga.RenderModel.Window.Gutter.AuthorshipIndex do
            | {:gap, pos_integer(), non_neg_integer()}
            | {:kept | :you | :shared, non_neg_integer(), non_neg_integer()}
   @typep row :: {[entry()], non_neg_integer()}
+  @typep hits :: [region()] | MapSet.t(region())
   @opaque t :: LazyRowTree.t(row(), non_neg_integer())
 
   @spec new([region()]) :: t()
@@ -28,7 +29,7 @@ defmodule Minga.RenderModel.Window.Gutter.AuthorshipIndex do
   @spec overlapping(t(), [RendererConsume.line_range()]) :: MapSet.t(region())
   def overlapping(root, ranges) do
     Enum.reduce(ranges, MapSet.new(), fn {first, last}, seen ->
-      root |> collect(first, last, []) |> Enum.reduce(seen, &MapSet.put(&2, &1))
+      collect(root, first, last, seen)
     end)
   end
 
@@ -115,7 +116,7 @@ defmodule Minga.RenderModel.Window.Gutter.AuthorshipIndex do
     end)
   end
 
-  @spec collect(t(), non_neg_integer(), non_neg_integer() | :all, [region()]) :: [region()]
+  @spec collect(t(), non_neg_integer(), non_neg_integer() | :all, hits()) :: hits()
   defp collect(nil, _first, _last, acc), do: acc
 
   defp collect(tree, first, last, acc) do
@@ -136,10 +137,14 @@ defmodule Minga.RenderModel.Window.Gutter.AuthorshipIndex do
     end
   end
 
-  @spec add_overlapping(entry(), non_neg_integer(), non_neg_integer(), [region()]) :: [region()]
+  @spec add_overlapping(entry(), non_neg_integer(), non_neg_integer(), hits()) :: hits()
   defp add_overlapping(entry, line, first, acc) do
-    if line + extent(entry) >= first, do: [absolute(entry, line) | acc], else: acc
+    if line + extent(entry) >= first, do: put_hit(absolute(entry, line), acc), else: acc
   end
+
+  @spec put_hit(region(), hits()) :: hits()
+  defp put_hit(region, hits) when is_list(hits), do: [region | hits]
+  defp put_hit(region, %MapSet{} = hits), do: MapSet.put(hits, region)
 
   @spec row([entry()]) :: row()
   defp row(entries), do: {Enum.sort(entries), Enum.reduce(entries, 0, &max(extent(&1), &2))}
