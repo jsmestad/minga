@@ -297,10 +297,13 @@ defmodule MingaEditor.UI.Picker.BufferSource do
       end
 
     lines
-    # Cap before trimming so a pathologically long first line doesn't get
-    # fully traversed on every picker rebuild.
-    |> Enum.map(&(&1 |> String.slice(0, 200) |> String.trim()))
-    |> Enum.find("", &(&1 != ""))
+    |> Enum.find_value("", fn line ->
+      # Limit trimming to the first 200 graphemes of each line.
+      case line |> String.slice(0, 200) |> String.trim() do
+        "" -> nil
+        preview -> preview
+      end
+    end)
     |> String.slice(0, @preview_max_chars)
   end
 end
