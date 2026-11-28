@@ -1300,6 +1300,37 @@ defmodule Minga.Buffer.ProvenanceTest do
       end
     end
 
+    # Found by the property above (#4441). Your 4-byte run was made by a replacement. The last batch replaces one of
+    # its bytes and deletes its first. One change at a time, the replacement's record retires after the first change
+    # and the second edits the run in place: one 3-byte run. In one pass the record is still there when the run is
+    # split, so the new byte gets a record of its own. Both records retire when the pass ends, and the two runs must
+    # then be one.
+    test "one pass leaves one run where its retired records had split a writer's live run in two" do
+      original = "aaaa"
+
+      commands = [
+        {0, 58, 708, 1, ""},
+        {99, 182, 626, 12, "caac"},
+        {24, 679, 336, 7, "aebc"},
+        {67, 786, 842, 4, "eecee"},
+        {0, 416, 6, 11, "abe"},
+        {55, 315, 314, 5, "eedcb"},
+        {25, 565, 133, 3, ""},
+        {36, 332, 734, 6, "\na"}
+      ]
+
+      initial = {Provenance.new(byte_size(original)), ProvenanceModel.new(original), original}
+
+      state =
+        Enum.reduce(commands, initial, fn {kind, a, b, c, inserted}, state ->
+          if rem(kind, 3) == 0,
+            do: batch_edit(state, a, b, c, inserted),
+            else: edit_command(state, a, b, c, inserted)
+        end)
+
+      state |> batch_edit(102, 169, 10, "xéx") |> assert_matches()
+    end
+
     # Chains of steps of one task over one spot, then your replacement around it, then the task's reject.
     property "your replacement over a chain of a task's steps covers every replaced text, matching the model" do
       check all(
