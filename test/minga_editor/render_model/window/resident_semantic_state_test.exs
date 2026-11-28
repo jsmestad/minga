@@ -288,12 +288,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
 
   defp resident_rows(entries, line_count, revision) do
     %ResidentBuild{
-      store:
-        ResidentStore.from_entries(
-          Enum.map(entries, fn %VisualRow{row: row} = payload ->
-            ResidentStore.entry(row.row_id, row.content_hash, payload)
-          end)
-        ),
+      store: ResidentStore.from_entries(Enum.map(entries, &ResidentBuild.store_entry/1)),
       line_count: line_count,
       revision: revision
     }

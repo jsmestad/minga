@@ -215,7 +215,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
     ResidentStore.entry(
       row.row_id,
       row.content_hash,
-      VisualRow.new(row, map, offset, offset + 1, 0)
+      VisualRow.new(row, map, offset, offset + 1, 0),
+      0
     )
   end
 
@@ -264,6 +265,189 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
   end
 
   # ── Property (a) + (b): incremental == from-scratch after every step ─────
+
+  describe "groups: rows that stand for zero, one or many source lines" do
+    # A list oracle: each row's group line and the first rank of its group, in order.
+    defp grouped_oracle(weights) do
+      {rows, _state} =
+        weights
+        |> Enum.with_index()
+        |> Enum.map_reduce({0, 0, 0}, fn
+          {0, _rank}, {line, start_rank, next_line} ->
+            {{line, start_rank}, {line, start_rank, next_line}}
+
+          {count, rank}, {_line, _start_rank, next_line} ->
+            {{next_line, rank}, {next_line, rank, next_line + count}}
+        end)
+
+      rows
+    end
+
+    defp weighted_entry(id, weight) do
+      row = %Row{
+        row_id: Row.stable_id(:normal, id),
+        row_type: :normal,
+        buf_line: 0,
+        visual_index: 0,
+        text: "row #{id}",
+        spans: [],
+        content_hash: Row.compute_hash("row #{id}", [])
+      }
+
+      payload =
+        VisualRow.new(row, SourceOffsetMap.new(row.text, row.text, Decorations.new(), 0), 0, 1, 0)
+
+      ResidentStore.entry(id, row.content_hash, payload, weight)
+    end
+
+    defp assert_matches_oracle(store, weights) do
+      rows = grouped_oracle(weights)
+      size = length(weights)
+      lines = Enum.sum(weights)
+
+      assert ResidentStore.size(store) == size
+      assert ResidentStore.line_count(store) == lines
+
+      for {{line, start_rank}, rank} <- Enum.with_index(rows) do
+        assert ResidentStore.anchor_at(store, rank) == {line, rank - start_rank}
+      end
+
+      assert Enum.map(ResidentStore.payloads(store), & &1.buf_line) ==
+               Enum.map(rows, fn {line, _start_rank} -> line end)
+
+      starts =
+        for {{count, rank}, {line, _}} <- Enum.zip(Enum.with_index(weights), rows),
+            count > 0,
+            do: {line, count, rank}
+
+      next_ranks = starts |> Enum.drop(1) |> Enum.map(&elem(&1, 2)) |> Enum.concat([size])
+
+      for {{line, count, rank}, next_rank} <- Enum.zip(starts, next_ranks) do
+        assert ResidentStore.line_extent(store, line) == {rank, next_rank - rank}
+
+        # Every line the group stands for resolves to its first row; only its first line has rows of its own.
+        for hidden <- Enum.uniq([line + 1, line + div(count, 2), line + count - 1]),
+            hidden > line and hidden < line + count do
+          assert ResidentStore.visual_rank(store, hidden) == rank
+          assert ResidentStore.line_extent(store, hidden) == nil
+          assert ResidentStore.source_row(store, hidden) == :error
+        end
+      end
+
+      assert ResidentStore.visual_rank(store, lines) == size
+      assert ResidentStore.visual_rank(store, lines + 1) == nil
+    end
+
+    defp weight_gen, do: frequency([{4, constant(0)}, {5, constant(1)}, {2, integer(2..70_000)}])
+
+    defp grouped_op_gen do
+      gen all(
+            position <- integer(0..400),
+            delete <- integer(0..90),
+            inserted <- list_of(weight_gen(), max_length: 90)
+          ) do
+        {position, delete, inserted}
+      end
+    end
+
+    property "every row reports its group's first line and every line resolves to its group, after any splice" do
+      check all(
+              initial <- list_of(weight_gen(), max_length: 200),
+              ops <- list_of(grouped_op_gen(), max_length: 12),
+              max_runs: 60
+            ) do
+        # The first row always starts a group: what rows before the first group mean is not decided yet.
+        initial = [1 | initial]
+        ids = Stream.iterate(0, &(&1 + 1))
+        entries = Enum.zip_with(initial, Enum.take(ids, length(initial)), &weighted_entry(&2, &1))
+        store = ResidentStore.from_entries(entries)
+        assert_matches_oracle(store, initial)
+
+        Enum.reduce(ops, {store, initial, length(initial)}, fn {position, delete, inserted},
+                                                               {store, weights, next_id} ->
+          start = 1 + rem(position, length(weights))
+          delete = min(delete, length(weights) - start)
+
+          new_entries =
+            Enum.with_index(inserted, fn weight, i -> weighted_entry(next_id + i, weight) end)
+
+          store = ResidentStore.replace_range(store, start, delete, new_entries)
+          weights = Enum.take(weights, start) ++ inserted ++ Enum.drop(weights, start + delete)
+
+          assert_matches_oracle(store, weights)
+          {store, weights, next_id + length(inserted)}
+        end)
+      end
+    end
+
+    test "a range read steps over the lines a many-line row stands for, from any starting row" do
+      # Lines: row 0 is line 0; rows 1..2 are a five-line group starting at line 1; row 3 is line 6.
+      weights = [1, 5, 0, 1]
+
+      store =
+        weights
+        |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+        |> ResidentStore.from_entries()
+
+      for start <- 0..3 do
+        assert Enum.map(ResidentStore.payload_range(store, start, 4), & &1.buf_line) ==
+                 Enum.drop([0, 1, 1, 6], start)
+      end
+    end
+
+    test "a zero-line row at the head of a chunk reports the group that started in the chunk before it" do
+      # 64 one-line rows fill the first chunk except its last row, a 9-line group whose second row opens chunk two.
+      weights = List.duplicate(1, 63) ++ [9, 0, 0, 1]
+
+      store =
+        weights
+        |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+        |> ResidentStore.from_entries()
+
+      assert_matches_oracle(store, weights)
+      assert ResidentStore.anchor_at(store, 65) == {63, 2}
+      assert ResidentStore.anchor_at(store, 66) == {72, 0}
+    end
+
+    test "scrolling by anchor walks a many-line group as one line" do
+      weights = [1, 5, 0, 0, 1, 1]
+
+      store =
+        weights
+        |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+        |> ResidentStore.from_entries()
+
+      index = TextInteractionIndex.new()
+      reader = TextInteractionIndex.reader(index)
+      identity = {:wrapped_resident, :width_basis, 1, :identity}
+
+      presentation =
+        TextPresentation.new(5, self(), 11, identity, {:resident, store}, 7)
+        |> TextPresentation.settle_scroll(4)
+
+      index = TextInteractionIndex.publish(index, presentation)
+      assert :ok = TextInteractionIndex.activate(index, 5, 7)
+
+      # From the group's last row, one row down is the line after the five the group stands for.
+      assert {:ok, {6, 0}, _bottom?} =
+               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {1, 2}, 1, 1)
+
+      assert {:ok, {1, 2}, _bottom?} =
+               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {6, 0}, -1, 1)
+
+      # An anchor on a line inside the group is read as the group.
+      assert {:ok, {1, 1}, _bottom?} =
+               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {3, 0}, 1, 1)
+    end
+
+    test "an entry cannot stand for more lines than the index can hold" do
+      assert_raise FunctionClauseError, fn ->
+        ResidentStore.entry(:id, 0, :payload, 0xFFFFFFFF)
+      end
+
+      assert_raise FunctionClauseError, fn -> ResidentStore.entry(:id, 0, :payload, -1) end
+    end
+  end
 
   describe "property: incremental store equals from-scratch rebuild" do
     property "entries and digest match the oracle after every mutation" do

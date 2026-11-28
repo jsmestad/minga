@@ -155,7 +155,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex do
   defp publish_node(_table, nil), do: {nil, 0}
 
   defp publish_node(table, tree) do
-    {:ok, {ref, size, lines, left, left_size, left_lines, starts, entries, right}} =
+    {:ok, {ref, size, lines, left, left_size, left_lines, line_index, entries, right, left_tail}} =
       ResidentStore.interaction_node(tree)
 
     if :ets.member(table, {:node_header, ref}) do
@@ -165,7 +165,8 @@ defmodule MingaEditor.Renderer.TextInteractionIndex do
       {right_ref, right_count} = publish_node(table, right)
 
       :ets.insert(table, [
-        {{:node_header, ref}, {size, lines, left_ref, left_size, left_lines, starts, right_ref}},
+        {{:node_header, ref},
+         {size, lines, left_ref, left_size, left_lines, line_index, right_ref, left_tail}},
         {{:node_entries, ref}, entries},
         {{:node_refs, ref}, 0}
       ])
@@ -319,7 +320,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex do
     header_key = {:node_header, root}
 
     case :ets.take(table, header_key) do
-      [{^header_key, {_, _, left, _, _, _, right}}] ->
+      [{^header_key, {_, _, left, _, _, _, right, _}}] ->
         :ets.delete(table, {:node_entries, root})
         :ets.delete(table, {:node_refs, root})
         release_root(table, left)
