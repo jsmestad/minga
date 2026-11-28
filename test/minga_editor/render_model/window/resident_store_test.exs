@@ -460,6 +460,44 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
       assert_raise FunctionClauseError, fn -> ResidentStore.entry(:id, 0, :payload, -1) end
     end
+
+    test "source lookup and published scroll retain the bounds of a group spanning chunks" do
+      largest = div(0xFFFFFFFF, 64) - 1
+      line = 65 * largest
+      weights = List.duplicate(largest, 65) ++ [300 | List.duplicate(0, 64)] ++ [1]
+
+      store =
+        weights
+        |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+        |> ResidentStore.from_entries()
+
+      assert {:ok, %VisualRow{buf_line: ^line, row: %Row{text: "row 65"}}} =
+               ResidentStore.source_row(store, line)
+
+      assert ResidentStore.line_extent(store, line) == {65, 65}
+      assert ResidentStore.visual_rank(store, line + 299) == 65
+      assert ResidentStore.source_row(store, line + 299) == :error
+      assert ResidentStore.line_extent(store, line + 299) == nil
+      assert ResidentStore.visual_rank(store, line + 301) == 131
+      assert ResidentStore.source_row(store, line + 301) == :error
+      assert ResidentStore.line_extent(store, line + 301) == nil
+
+      index = TextInteractionIndex.new()
+      identity = {:wrapped_resident, :width_basis, 1, :identity}
+
+      presentation =
+        TextPresentation.new(5, self(), 11, identity, {:resident, store}, 7)
+        |> TextPresentation.settle_scroll(4)
+
+      index = TextInteractionIndex.publish(index, presentation)
+      assert :ok = TextInteractionIndex.activate(index, 5, 7)
+
+      reader = TextInteractionIndex.reader(index)
+      next_line = line + 300
+
+      assert {:ok, {^next_line, 0}, true} =
+               Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {line + 299, 64}, 1, 1)
+    end
   end
 
   describe "property: incremental store equals from-scratch rebuild" do
