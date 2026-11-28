@@ -534,6 +534,14 @@ defmodule MingaEditor.FoldMapTest do
                [{5, 31}, {11, 21}, {41, 46}]
     end
 
+    test "joining adjacent folds opens the first in reveal mode and keeps it in move mode" do
+      fm = FoldMap.from_ranges([FoldRange.new!(2, 5), FoldRange.new!(6, 9)])
+      joined = Minga.Buffer.EditDelta.deletion(0, 0, {5, 3}, {6, 0})
+
+      assert ranges(FoldMap.apply_edit(fm, joined, :reveal)) == [{5, 8}]
+      assert ranges(FoldMap.apply_edit(fm, joined, :move)) == [{2, 5}]
+    end
+
     test "typing or indenting on a hidden line keeps the fold closed in both modes" do
       fm = FoldMap.from_ranges([FoldRange.new!(10, 20)])
 

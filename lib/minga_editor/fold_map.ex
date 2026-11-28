@@ -184,18 +184,32 @@ defmodule MingaEditor.FoldMap do
   @spec apply_edit(t(), Minga.Buffer.EditDelta.t(), edit_mode()) :: t()
   def apply_edit(%__MODULE__{folds: []} = fm, _delta, _mode), do: fm
 
-  def apply_edit(%__MODULE__{folds: folds} = fm, delta, mode) when mode in [:move, :reveal] do
-    case folds |> kept_closed(delta, mode) |> FoldRange.apply_edits(delta) do
+  def apply_edit(%__MODULE__{folds: folds} = fm, delta, :move) do
+    case FoldRange.apply_edits(folds, delta) do
       ^folds -> fm
       moved -> from_ranges(moved)
     end
   end
 
-  @spec kept_closed([FoldRange.t()], Minga.Buffer.EditDelta.t(), edit_mode()) :: [FoldRange.t()]
-  defp kept_closed(folds, _delta, :move), do: folds
+  def apply_edit(%__MODULE__{folds: folds} = fm, delta, :reveal) do
+    # Reveal mode opens folds at the join, so surviving ranges stay sorted and compatible.
+    case Enum.flat_map(folds, &keep_after_reveal(&1, delta)) do
+      ^folds -> fm
+      moved -> %{fm | folds: moved}
+    end
+  end
 
-  defp kept_closed(folds, delta, :reveal),
-    do: Enum.reject(folds, &FoldRange.adds_or_removes_hidden_lines?(&1, delta))
+  @spec keep_after_reveal(FoldRange.t(), Minga.Buffer.EditDelta.t()) :: [FoldRange.t()]
+  defp keep_after_reveal(range, delta) do
+    if FoldRange.adds_or_removes_hidden_lines?(range, delta) do
+      []
+    else
+      case FoldRange.apply_edit(range, delta) do
+        {:ok, moved} -> [moved]
+        :removed -> []
+      end
+    end
+  end
 
   @doc "Finds the outermost (largest) fold range containing the given line."
   @spec outermost_range([FoldRange.t()], non_neg_integer()) :: FoldRange.t() | nil
