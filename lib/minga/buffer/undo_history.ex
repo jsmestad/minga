@@ -292,10 +292,11 @@ defmodule Minga.Buffer.UndoHistory do
       Enum.map(history.undo_entries, & &1.group) ++ Enum.map(history.redo_entries, & &1.group)
 
     patches = UndoPatch.changes(old_document, new_document)
+    context = replay_context(history.recording, nil)
 
     provenance =
       Provenance.replace_base(history.provenance, groups, fn provenance ->
-        replay(%{history | before: nil}, provenance, :untracked, patches)
+        replay(context, provenance, :untracked, patches)
       end)
 
     {tick, history} = advance(history)
@@ -824,9 +825,24 @@ defmodule Minga.Buffer.UndoHistory do
 
   def record_edit(%__MODULE__{} = history, version, [_ | _] = patches, source, at, edited_at)
       when is_undo_source(source) and is_integer(at) do
-    if coalesces?(history, source, at),
-      do: coalesce(history, patches, at),
-      else: record_edit_batch(history, version, patches, source, at, edited_at)
+    case history.undo_entries do
+      [%Entry{source: ^source} = top | rest]
+      when source in @your_sources and history.tick == top.tick_from and
+             history.last_recorded_at != 0 and at - history.last_recorded_at < @coalesce_ms ->
+        {tick, history} = advance(history)
+        context = replay_context(history.recording, history.before)
+
+        %{
+          history
+          | provenance: replay(context, history.provenance, top.group, patches),
+            undo_entries: [%{top | tick_from: tick} | rest],
+            tick: tick,
+            last_recorded_at: at
+        }
+
+      _entries ->
+        record_edit_batch(history, version, patches, source, at, edited_at)
+    end
   end
 
   def record_edit(%__MODULE__{} = history, version, patch, source, at, edited_at),
@@ -863,9 +879,11 @@ defmodule Minga.Buffer.UndoHistory do
       tick_to: history.tick
     }
 
+    context = replay_context(history.recording, history.before)
+
     cap_entries(%{
       history
-      | provenance: replay(history, history.provenance, group, patches),
+      | provenance: replay(context, history.provenance, group, patches),
         undo_entries: [entry | history.undo_entries],
         undo_size: history.undo_size + 1,
         tick: tick,
@@ -937,13 +955,17 @@ defmodule Minga.Buffer.UndoHistory do
 
   @spec replay_minga(t(), Provenance.group_id(), patches(), minga_recording()) :: Provenance.t()
   defp replay_minga(history, group, patches, {:edit, origin}) do
-    replay(history, history.provenance, group, patches, origin)
+    context = replay_context(history.recording, history.before)
+    replay(context, history.provenance, group, patches, origin)
   end
 
   defp replay_minga(history, group, patches, {:publication, origins, alignment}) do
-    history = if alignment == :exact, do: %{history | recording: :coarse}, else: history
+    context =
+      if alignment == :exact,
+        do: :coarse,
+        else: replay_context(history.recording, history.before)
 
-    history
+    context
     |> replay(history.provenance, group, patches)
     |> Provenance.attribute_publication(group, origins)
   end
@@ -2740,32 +2762,6 @@ defmodule Minga.Buffer.UndoHistory do
 
   # ── Recording ───────────────────────────────────────────────────────
 
-  @spec coalesces?(t(), edit_source(), at()) :: boolean()
-  defp coalesces?(
-         %__MODULE__{undo_entries: [%Entry{source: source} = top | _]} = history,
-         source,
-         at
-       )
-       when source in @your_sources do
-    history.tick == top.tick_from and history.last_recorded_at != 0 and
-      at - history.last_recorded_at < @coalesce_ms
-  end
-
-  defp coalesces?(_history, _source, _at), do: false
-
-  @spec coalesce(t(), patches(), at()) :: t()
-  defp coalesce(%__MODULE__{undo_entries: [top | rest]} = history, patches, at) do
-    {tick, history} = advance(history)
-
-    %{
-      history
-      | provenance: replay(history, history.provenance, top.group, patches),
-        undo_entries: [%{top | tick_from: tick} | rest],
-        tick: tick,
-        last_recorded_at: at
-    }
-  end
-
   # A task's step continues the newest stretch of its steps when nothing else changed the document since.
   # Otherwise it starts a new stretch at the current version and tick.
   @spec extend_task_run(t(), task(), version()) :: task_run()
@@ -2907,8 +2903,10 @@ defmodule Minga.Buffer.UndoHistory do
   # coalescing does; otherwise the step continues in a new group under the same key. A group's edits are then
   # consecutive changes, so every dependency between groups points from an older group to a newer one.
   defp minga_group(history, key) when Author.is_key(key) do
-    if resumable?(history, Map.get(history.steps, key)),
-      do: {Map.fetch!(history.steps, key), history},
+    group = Map.get(history.steps, key)
+
+    if resumable?(history, group),
+      do: {group, history},
       else: open_minga_group(history, Author.author(key), key)
   end
 
@@ -2954,19 +2952,23 @@ defmodule Minga.Buffer.UndoHistory do
      |> add_pending(group, key)}
   end
 
+  @spec replay_context(recording(), Document.t() | nil) :: :coarse | Document.t() | nil
+  defp replay_context(:coarse, _before), do: :coarse
+  defp replay_context(_recording, before), do: before
+
   # Patches are in undo order, so the document saw them last to first.
   # Each patch is recorded as its smallest changes, from the last to the first so their offsets stay valid.
   @spec replay(
-          t(),
+          :coarse | Document.t() | nil,
           Provenance.t(),
           Provenance.group_id() | :untracked,
           [UndoPatch.t()],
           Provenance.Run.attribution() | nil
         ) ::
           Provenance.t()
-  defp replay(history, provenance, group, patches, attribution \\ nil)
+  defp replay(context, provenance, group, patches, attribution \\ nil)
 
-  defp replay(%__MODULE__{recording: :coarse}, provenance, group, patches, attribution) do
+  defp replay(:coarse, provenance, group, patches, attribution) do
     patches
     |> Enum.reverse()
     |> Enum.reduce(provenance, fn patch, acc ->
@@ -2975,7 +2977,7 @@ defmodule Minga.Buffer.UndoHistory do
     end)
   end
 
-  defp replay(%__MODULE__{before: before}, provenance, group, patches, attribution) do
+  defp replay(before, provenance, group, patches, attribution) do
     writer =
       if group == :untracked, do: :unattributed, else: Provenance.group_author(provenance, group)
 

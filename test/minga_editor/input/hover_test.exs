@@ -55,6 +55,16 @@ defmodule MingaEditor.Input.HoverTest do
       assert {:passthrough, new_state} = Hover.handle_key(state, @key_h, @none)
       assert Runtime.state(new_state.shell_runtime).hover_popup == nil
     end
+
+    test "Alt+Enter passes through when an unfocused non-code popup offers Open" do
+      popup =
+        HoverPopup.new("Documentation", 10, 20) |> HoverPopup.with_open_action(:open_messages)
+
+      state = HoverPopupWorkflow.show(base_state(), popup)
+
+      assert {:passthrough, updated} = Hover.handle_key(state, 13, 0x04)
+      assert Runtime.state(updated.shell_runtime).hover_popup == nil
+    end
   end
 
   describe "handle_key/3 with focused hover" do
