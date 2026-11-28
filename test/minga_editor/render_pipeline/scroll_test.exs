@@ -11,6 +11,7 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
   alias Minga.Core.WrapMap
   alias Minga.Mode.CommandState
   alias Minga.Project.FileRef
+  alias MingaEditor.Commands
   alias MingaEditor.Layout
   alias MingaEditor.Mouse
   alias MingaEditor.RenderPipeline
@@ -97,6 +98,34 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       assert "alpha" in scroll.lines
       assert "beta" in scroll.lines
       assert "gamma" in scroll.lines
+    end
+
+    test "document start reveals an unchanged cursor after the wheel moved the pane away" do
+      content = Enum.map_join(1..50, "\n", &"line #{&1}")
+      state = RenderPipeline.compute_layout(gui_state(rows: 18, cols: 80, content: content))
+      id = state.workspace.windows.active
+      buffer = state.workspace.buffers.active
+      state = Mouse.handle_scroll_batch(state, id, 6, :down)
+
+      {scrolled, _, _} = run_through_scroll(state)
+      assert scrolled[id].viewport.top == 6
+      assert BufferProcess.cursor(buffer) == {0, 0}
+
+      {jumped, _, _} = state |> Commands.execute(:move_to_document_start) |> run_through_scroll()
+      assert %{viewport: %{top: 0}, first_line: 0} = jumped[id]
+      assert jumped[id].scroll_seq == scrolled[id].scroll_seq + 1
+      assert BufferProcess.cursor(buffer) == {0, 0}
+    end
+
+    test "document start reveals an unchanged cursor above a scrolled wrapped continuation" do
+      state = prepared_wrapped_wheel_state()
+      id = state.workspace.windows.active
+      {scrolled, _, _} = run_through_scroll(state)
+      assert scrolled[id].viewport.visual_row_offset > 0
+
+      {jumped, _, _} = state |> Commands.execute(:move_to_document_start) |> run_through_scroll()
+      assert %{viewport: %{top: 0, visual_row_offset: 0}} = jumped[id]
+      assert jumped[id].scroll_seq == scrolled[id].scroll_seq + 1
     end
 
     test "wrapped pane measures its resident extent after the first windowed paint" do

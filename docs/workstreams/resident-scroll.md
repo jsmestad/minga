@@ -54,7 +54,7 @@ Considered and deliberately skipped for now (revisit only with evidence of real 
 
 These boundaries were litigated and stand:
 
-- **Cursor motion and selection stay BEAM-owned.** The responsiveness epic (#2445) dropped cursor prediction for good reason; the frontend never moves the cursor. Wheel/trackpad scrolling is VSCode-style (#2684): it is viewport-only and never moves the cursor at all, so the cursor can leave the viewport and the next cursor-moving keypress re-anchors via cursor-follow. (Explicit scroll commands keep their vim cursor semantics; earlier iterations dragged the wheel cursor through scrolloff, which #2684 reverted for wheel/trackpad input.)
+- **Cursor motion and selection stay BEAM-owned.** The responsiveness epic (#2445) dropped cursor prediction for good reason; the frontend never moves the cursor. Wheel and trackpad scrolling move only the viewport (#2684). The cursor may leave the viewport, and cursor motion reattaches it through cursor-follow. An explicit keyboard jump cancels any earlier wheel detachment even if the cursor position stays the same. Later wheel input stays free to detach the viewport again.
 - **No velocity-aware fallback.** Use the fixed windowed path when a pane cannot retain its full model. Do not treat missing rows as a frontend layout or scroll policy problem.
 - **This is not "move logic to the frontend."** The pattern is resident data plus local presentation, never local semantics.
 
