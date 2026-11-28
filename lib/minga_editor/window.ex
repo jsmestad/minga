@@ -595,13 +595,19 @@ defmodule MingaEditor.Window do
   Carries the closed folds and the available fold ranges through one buffer edit.
 
   Without this, a line added above a closed fold leaves the fold on the old lines until the next parse, and that parse then drops it because no range starts there any more. The cursor and viewport are not touched: the buffer and the scroll stage own those.
-  """
-  @spec apply_edit(t(), Minga.Buffer.EditDelta.t()) :: t()
-  def apply_edit(%__MODULE__{fold_ranges: [], fold_map: %FoldMap{folds: []}} = window, _delta),
-    do: window
 
-  def apply_edit(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, delta) do
-    case {FoldMap.apply_edit(fm, delta), FoldRange.apply_edits(ranges, delta)} do
+  `mode` is `:reveal` for the window the writer is typing in and `:move` for every other window; see `t:MingaEditor.FoldMap.edit_mode/0`.
+  """
+  @spec apply_edit(t(), Minga.Buffer.EditDelta.t(), FoldMap.edit_mode()) :: t()
+  def apply_edit(
+        %__MODULE__{fold_ranges: [], fold_map: %FoldMap{folds: []}} = window,
+        _delta,
+        _mode
+      ),
+      do: window
+
+  def apply_edit(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, delta, mode) do
+    case {FoldMap.apply_edit(fm, delta, mode), FoldRange.apply_edits(ranges, delta)} do
       {^fm, ^ranges} -> window
       {new_fm, new_ranges} -> %{window | fold_map: new_fm, fold_ranges: new_ranges}
     end

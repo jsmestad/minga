@@ -93,7 +93,8 @@ defmodule MingaEditor.WindowTest do
     defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
 
     test "a closed fold stays closed when a line is added above it and the parser reports the moved range" do
-      window = Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}))
+      window =
+        Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal)
 
       assert spans(FoldMap.folds(window.fold_map)) == [{11, 21}]
       assert spans(window.fold_ranges) == [{3, 5}, {11, 21}]
@@ -105,27 +106,36 @@ defmodule MingaEditor.WindowTest do
     test "the available ranges move before the parser answers, so a fold toggled in between lands on the right lines" do
       window =
         folded_window()
-        |> Window.apply_edit(EditDelta.insertion(0, {0, 0}, "", {1, 0}))
+        |> Window.apply_edit(EditDelta.insertion(0, {0, 0}, "", {1, 0}), :move)
         |> Window.fold_at(3)
 
       assert spans(FoldMap.folds(window.fold_map)) == [{3, 5}, {11, 21}]
     end
 
-    test "a line opened below a closed fold's summary line opens the fold and keeps the range available" do
-      window = Window.apply_edit(folded_window(), EditDelta.insertion(0, {10, 8}, "", {11, 0}))
+    test "a line opened below a closed fold's summary line opens the fold where the writer types and grows it elsewhere" do
+      opened = EditDelta.insertion(0, {10, 8}, "", {11, 0})
 
-      assert FoldMap.folds(window.fold_map) == []
-      assert spans(window.fold_ranges) == [{2, 4}, {10, 21}]
+      typing = Window.apply_edit(folded_window(), opened, :reveal)
+      assert FoldMap.folds(typing.fold_map) == []
+      assert spans(typing.fold_ranges) == [{2, 4}, {10, 21}]
+
+      other = Window.apply_edit(folded_window(), opened, :move)
+      assert spans(FoldMap.folds(other.fold_map)) == [{10, 21}]
+      assert spans(other.fold_ranges) == [{2, 4}, {10, 21}]
     end
 
     test "an edit below every fold returns the same window" do
       window = folded_window()
-      assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0})) === window
+
+      assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0}), :reveal) ===
+               window
     end
 
     test "a window with no folds is returned as it is" do
       window = make_window()
-      assert Window.apply_edit(window, EditDelta.insertion(0, {0, 0}, "", {1, 0})) === window
+
+      assert Window.apply_edit(window, EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal) ===
+               window
     end
   end
 end

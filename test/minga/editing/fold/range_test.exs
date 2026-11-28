@@ -188,24 +188,25 @@ defmodule Minga.Editing.Fold.RangeTest do
       end
     end
 
-    test "only an edit to a line after the first edits the lines the range hides" do
+    test "only an edit that adds or removes a line after the first changes the hidden lines" do
       cases = [
         {"a line added above", insert({0, 0}, {1, 0}), false},
         {"a line break at column 0 of the first line", insert({10, 0}, {11, 0}), false},
         {"text typed on the first line", insert({10, 4}, {10, 5}), false},
-        {"the first line dedented", delete({10, 0}, {10, 2}), false},
         {"a line added below", insert({21, 0}, {22, 0}), false},
         {"a removal from above into the range", delete({8, 2}, {12, 1}), false},
+        {"text typed inside", insert({15, 2}, {15, 3}), false},
+        {"a hidden line indented", insert({15, 0}, {15, 2}), false},
+        {"a hidden line dedented", delete({15, 0}, {15, 2}), false},
         {"a line break at the end of the first line", insert({10, 8}, {11, 0}), true},
         {"the second line joined to the first", delete({10, 8}, {11, 0}), true},
-        {"text typed inside", insert({15, 2}, {15, 3}), true},
-        {"text typed on the last line", insert({20, 3}, {20, 4}), true},
-        {"a line added just below, typed at the end of the last line", insert({20, 3}, {21, 0}),
-         true}
+        {"a line removed inside", delete({12, 0}, {13, 0}), true},
+        {"the line below removed from the end of the last line", delete({20, 3}, {21, 4}), true}
       ]
 
       for {name, delta, expected} <- cases do
-        assert FoldRange.edits_hidden_lines?(FoldRange.new!(10, 20), delta) == expected, name
+        assert FoldRange.adds_or_removes_hidden_lines?(FoldRange.new!(10, 20), delta) == expected,
+               name
       end
     end
 

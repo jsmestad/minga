@@ -168,22 +168,34 @@ defmodule MingaEditor.FoldMap do
     end
   end
 
+  @typedoc """
+  How closed folds follow an edit.
+
+  - `:move`: every fold keeps covering the text it covered, growing or shrinking with it.
+  - `:reveal`: as `:move`, but a fold opens when the edit adds or removes one of the lines it hides. Used for the window the writer is typing in, so the cursor is never left on a hidden line.
+  """
+  @type edit_mode :: :move | :reveal
+
   @doc """
   Carries every closed fold through one buffer edit, so each still covers the text it covered before.
 
-  A fold opens when the edit changes a line it hides, so the change, and a cursor that an edit such as `o` on the summary line leaves there, is never out of sight. A fold whose first or last line the edit deleted is dropped; see `Minga.Editing.Fold.Range.apply_edit/2`.
+  A fold whose first or last line the edit deleted is dropped; see `Minga.Editing.Fold.Range.apply_edit/2`.
   """
-  @spec apply_edit(t(), Minga.Buffer.EditDelta.t()) :: t()
-  def apply_edit(%__MODULE__{folds: []} = fm, _delta), do: fm
+  @spec apply_edit(t(), Minga.Buffer.EditDelta.t(), edit_mode()) :: t()
+  def apply_edit(%__MODULE__{folds: []} = fm, _delta, _mode), do: fm
 
-  def apply_edit(%__MODULE__{folds: folds} = fm, delta) do
-    moved =
-      folds
-      |> Enum.reject(&FoldRange.edits_hidden_lines?(&1, delta))
-      |> FoldRange.apply_edits(delta)
-
-    if moved == folds, do: fm, else: from_ranges(moved)
+  def apply_edit(%__MODULE__{folds: folds} = fm, delta, mode) when mode in [:move, :reveal] do
+    case folds |> kept_closed(delta, mode) |> FoldRange.apply_edits(delta) do
+      ^folds -> fm
+      moved -> from_ranges(moved)
+    end
   end
+
+  @spec kept_closed([FoldRange.t()], Minga.Buffer.EditDelta.t(), edit_mode()) :: [FoldRange.t()]
+  defp kept_closed(folds, _delta, :move), do: folds
+
+  defp kept_closed(folds, delta, :reveal),
+    do: Enum.reject(folds, &FoldRange.adds_or_removes_hidden_lines?(&1, delta))
 
   @doc "Finds the outermost (largest) fold range containing the given line."
   @spec outermost_range([FoldRange.t()], non_neg_integer()) :: FoldRange.t() | nil

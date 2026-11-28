@@ -122,12 +122,12 @@ defmodule Minga.Editing.Fold.Range do
   end
 
   @doc """
-  Returns whether the edit changes a line this range hides when folded: any line after the first.
+  Returns whether the edit adds or removes a line among those this range hides when folded: the lines after the first.
 
-  An edit that only moves the whole range, or stays on its first line, does not.
+  An edit that only moves the whole range, or that leaves every line in place (typing, an indent), does not. This is the case where the writer's cursor can end up on a hidden line, for example after `o` on the first line.
   """
-  @spec edits_hidden_lines?(t(), EditDelta.t()) :: boolean()
-  def edits_hidden_lines?(%__MODULE__{start_line: first, end_line: last}, %EditDelta{
+  @spec adds_or_removes_hidden_lines?(t(), EditDelta.t()) :: boolean()
+  def adds_or_removes_hidden_lines?(%__MODULE__{start_line: first, end_line: last}, %EditDelta{
         start_position: {start_line, _} = start,
         old_end_position: {old_end_line, _} = old_end,
         new_end_position: {new_end_line, _}
@@ -135,7 +135,7 @@ defmodule Minga.Editing.Fold.Range do
     starts_in_range? = start >= {first, 0} and start_line <= last
     range_wholly_after? = {first, 0} >= old_end
 
-    starts_in_range? and not range_wholly_after? and max(old_end_line, new_end_line) > first
+    starts_in_range? and not range_wholly_after? and old_end_line != new_end_line
   end
 
   @doc "Carries a list of ranges through one edit, dropping those the edit removed. See `apply_edit/2`."

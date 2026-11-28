@@ -213,10 +213,10 @@ defmodule MingaEditor.Handlers.FileEventHandler do
           {EditorState.t(), boolean()}
   defp move_folds(state, %Minga.Events.BufferChangedEvent{delta: nil}), do: {state, false}
 
-  defp move_folds(state, %Minga.Events.BufferChangedEvent{buffer: buffer, delta: delta}) do
+  defp move_folds(state, %Minga.Events.BufferChangedEvent{buffer: buffer, delta: delta} = event) do
     windows = state.workspace.windows
 
-    case MingaEditor.State.Windows.apply_buffer_edit(windows, buffer, delta) do
+    case MingaEditor.State.Windows.apply_buffer_edit(windows, buffer, delta, event.source) do
       ^windows ->
         {state, false}
 
