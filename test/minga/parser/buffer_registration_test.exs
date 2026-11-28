@@ -23,8 +23,11 @@ defmodule Minga.Parser.BufferRegistrationTest do
     assert {:ok, completed} = BufferRegistration.complete_parse(dirty, 1)
     assert completed.synced_sequence == 3
     assert BufferRegistration.synchronized?(completed, 3)
-    assert BufferRegistration.accepts_version?(completed, 1)
-    refute BufferRegistration.accepts_version?(completed, 2)
+
+    assert {:ok, %EventCorrelation{version: 1, sequence: 3}} =
+             BufferRegistration.correlation_for(completed, 1)
+
+    assert :stale = BufferRegistration.correlation_for(completed, 2)
     assert BufferRegistration.pumpable?(completed)
   end
 

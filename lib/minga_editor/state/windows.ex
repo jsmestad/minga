@@ -205,20 +205,20 @@ defmodule MingaEditor.State.Windows do
   """
   @spec apply_buffer_change(t(), Minga.Events.BufferChangedEvent.t()) :: {t(), boolean()}
   def apply_buffer_change(
-        %__MODULE__{active: active} = state,
+        %__MODULE__{active: active, map: windows} = state,
         %Minga.Events.BufferChangedEvent{buffer: buffer} = event
-      ) do
-    changed =
-      for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map,
+      )
+      when is_pid(buffer) do
+    {map, moved?} =
+      for {id, %Window{content: {:buffer, ^buffer}} = window} <- windows,
           mode = if(id == active and event.source == :user, do: :reveal, else: :move),
           next = Window.apply_buffer_change(window, event.delta, event.sequence, mode),
           next != window,
-          do: {id, next, folds_moved?(window, next)}
+          reduce: {windows, false} do
+        {map, moved?} -> {Map.put(map, id, next), moved? or folds_moved?(window, next)}
+      end
 
-    replacements = Map.new(changed, fn {id, next, _moved?} -> {id, next} end)
-    moved? = Enum.any?(changed, fn {_id, _next, moved?} -> moved? end)
-
-    {replace_buffer_windows(state, buffer, replacements), moved?}
+    {set_map(state, map), moved?}
   end
 
   @spec folds_moved?(Window.t(), Window.t()) :: boolean()
