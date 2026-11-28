@@ -4290,7 +4290,55 @@ defmodule Minga.Buffer.Provenance do
       {_seeds, nil, _pulled}, acc -> acc
       {_seeds, change, pulled}, acc -> Enum.reduce(pulled, acc, &pull(&2, change, &1))
     end)
-    |> settle_changes()
+    |> settle_then_merge()
+  end
+
+  # Settling can retire a replacement record and clear it from its runs. Two neighbours that differed only in that
+  # record are then one run, as they are when the same changes are made one at a time: there the record retires after
+  # the first change and the next one edits the run in place.
+  @spec settle_then_merge(t()) :: t()
+  defp settle_then_merge(%__MODULE__{stale: []} = prov), do: prov
+
+  defp settle_then_merge(prov) do
+    settled = settle_changes(prov)
+
+    {merged, _previous} =
+      settled.tree
+      |> RunTree.to_list()
+      |> Enum.reduce({settled, nil}, &absorb_into_previous/2)
+
+    merged
+  end
+
+  @spec absorb_into_previous(Run.t(), {t(), Run.t() | nil}) :: {t(), Run.t()}
+  defp absorb_into_previous(
+         %Run{made_by: nil, replaced_by: []} = run,
+         {prov, %Run{made_by: nil, replaced_by: []} = previous}
+       ) do
+    if mergeable_live?(previous, run) do
+      merged = %{previous | bytes: previous.bytes + run.bytes}
+      {prov |> forget_absorbed(run) |> put_run(previous, merged), merged}
+    else
+      {prov, run}
+    end
+  end
+
+  defp absorb_into_previous(run, {prov, _previous}), do: {prov, run}
+
+  # Takes a live run that names no record and carries no mark out of the tree and of every index that lists it.
+  @spec forget_absorbed(t(), Run.t()) :: t()
+  defp forget_absorbed(prov, run) do
+    groups = Enum.reduce(run_groups(run), prov.groups, &remove_run(&2, &1, run.id))
+
+    %{
+      prov
+      | tree: RunTree.delete(prov.tree, run.id),
+        groups: groups,
+        fresh: List.delete(prov.fresh, run.id),
+        recent: List.delete(prov.recent, run.id)
+    }
+    |> unindex_review_site(run.id)
+    |> unindex_strand_site(run)
   end
 
   @typep plan :: %{
@@ -4691,20 +4739,28 @@ defmodule Minga.Buffer.Provenance do
   defp merge_live_neighbours(runs) do
     runs
     |> Enum.reduce([], fn
-      %Run{live: true, deletions: [], overlaps: []} = run,
-      [%Run{live: true, deletions: [], overlaps: []} = previous | rest] = acc
-      when run.group == previous.group and run.author == previous.author and
-             run.made_by == previous.made_by and run.replaced_by == previous.replaced_by and
-             run.kept? == previous.kept? and run.attribution == previous.attribution ->
-        if adjacent_origins?(previous, run),
+      run, [previous | rest] = acc ->
+        if mergeable_live?(previous, run),
           do: [%{previous | bytes: previous.bytes + run.bytes} | rest],
           else: [run | acc]
 
-      run, acc ->
-        [run | acc]
+      run, [] ->
+        [run]
     end)
     |> Enum.reverse()
   end
+
+  @spec mergeable_live?(Run.t(), Run.t()) :: boolean()
+  defp mergeable_live?(
+         %Run{live: true, deletions: [], overlaps: []} = previous,
+         %Run{live: true, deletions: [], overlaps: []} = run
+       )
+       when run.group == previous.group and run.author == previous.author and
+              run.made_by == previous.made_by and run.replaced_by == previous.replaced_by and
+              run.kept? == previous.kept? and run.attribution == previous.attribution,
+       do: adjacent_origins?(previous, run)
+
+  defp mergeable_live?(_previous, _run), do: false
 
   # Gives every run an evenly spaced locator and rebuilds the tree, the groups' run sets, and both indexes from the
   # runs, in O(n).
