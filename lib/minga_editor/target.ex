@@ -18,6 +18,7 @@ defmodule MingaEditor.Target do
   alias MingaEditor.State.Prompt, as: PromptState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.UI.Picker.Item
   alias MingaEditor.Window
 
   @enforce_keys [:surface, :intent, :generation, :item_id]
@@ -41,7 +42,7 @@ defmodule MingaEditor.Target do
           {:tab, Tab.t()}
           | {:window, Window.t()}
           | {:completion, Completion.t()}
-          | {:picker_item, non_neg_integer(), non_neg_integer()}
+          | {:picker_item, non_neg_integer(), Item.t()}
           | :picker_dismissal
           | {:file_tree, FileTree.t(), FileTree.entry() | nil}
           | {:command_completion, String.t()}
@@ -231,21 +232,24 @@ defmodule MingaEditor.Target do
           {:ok, resolved()} | {:error, reason()}
   defp resolve_picker_item(state, offer, generation, id) do
     case ActivationOffer.resolve_item(offer, generation, id) do
-      {:ok, _index, item} -> resolve_picker_reference(state, item, {:picker_item, generation, id})
+      {:ok, index, item} -> resolve_picker_reference(state, {:picker_item, index, item})
       :error -> {:error, :not_found}
     end
   end
 
-  @spec resolve_picker_reference(EditorState.t(), MingaEditor.UI.Picker.Item.t(), resolved()) ::
+  @spec resolve_picker_reference(EditorState.t(), {:picker_item, non_neg_integer(), Item.t()}) ::
           {:ok, resolved()} | {:error, reason()}
   # A buffer row names a buffer that is still open: in the active tab, or in a tab behind the project home.
-  defp resolve_picker_reference(state, %{id: {:buffer, pid}}, resolved) do
+  defp resolve_picker_reference(
+         state,
+         {:picker_item, _index, %Item{id: {:buffer, pid}}} = resolved
+       ) do
     if Enum.member?(MingaEditor.Handlers.BufferRegistry.buffer_inventory(state), pid),
       do: {:ok, resolved},
       else: {:error, :not_found}
   end
 
-  defp resolve_picker_reference(_state, _item, resolved), do: {:ok, resolved}
+  defp resolve_picker_reference(_state, resolved), do: {:ok, resolved}
 
   @spec resolve_command_candidate([MingaEditor.MinibufferData.candidate()], binary()) ::
           {:ok, resolved()} | {:error, reason()}

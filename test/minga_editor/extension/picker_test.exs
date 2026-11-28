@@ -13,6 +13,7 @@ defmodule MingaEditor.Extension.PickerTest do
   alias MingaEditor.Extension.Picker.Item
   alias MingaEditor.Extension.SourceFinalizer
   alias MingaEditor.Frontend.Emit.Context
+  alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.PickerUI
   alias MingaEditor.RenderModel.UI.PickerBuilder
   alias MingaEditor.RenderPipeline.TestHelpers
@@ -152,7 +153,12 @@ defmodule MingaEditor.Extension.PickerTest do
     model = picker_model(state)
     assert [%{label: "First"}, second] = model.items
 
-    selected = PickerUI.activate_item(state, model.activation_generation, second.activation_id)
+    selected =
+      GuiActionHandler.dispatch(
+        state,
+        {:picker_item_activate, model.activation_generation, second.activation_id}
+      )
+
     assert_receive {:selected, %Item{id: :second}, ^args, :none}
     assert selected.shell_runtime.state.modal == :none
 
@@ -188,7 +194,12 @@ defmodule MingaEditor.Extension.PickerTest do
     refute_received {:candidates, _, {:continue, _}, _}
     refute_received {:preview, _, :more, _}
 
-    loading = PickerUI.activate_item(state, model.activation_generation, more.activation_id)
+    loading =
+      GuiActionHandler.dispatch(
+        state,
+        {:picker_item_activate, model.activation_generation, more.activation_id}
+      )
+
     assert_receive {:candidates, ^args, {:continue, {:offset, 50}}, worker}
     assert %PickerModel{items: [^first, ^more], load_status: :loading} = picker_model(loading)
     assert PickerUI.handle_key(loading, 13, 0) == loading
@@ -279,7 +290,9 @@ defmodule MingaEditor.Extension.PickerTest do
     model = picker_model(state)
     assert [%{label: "Create new", activation_id: id}] = model.items
 
-    picked = PickerUI.activate_item(state, model.activation_generation, id)
+    picked =
+      GuiActionHandler.dispatch(state, {:picker_item_activate, model.activation_generation, id})
+
     assert_receive {:selected, %Item{id: {:create, "new"}}, ^args, :none}
 
     state = picked |> open(args) |> apply_result(:picker_fetch)
@@ -330,7 +343,10 @@ defmodule MingaEditor.Extension.PickerTest do
     model = picker_model(state)
 
     stale_click =
-      PickerUI.activate_item(unloaded, model.activation_generation, model.selected_item_id)
+      GuiActionHandler.dispatch(
+        unloaded,
+        {:picker_item_activate, model.activation_generation, model.selected_item_id}
+      )
 
     assert stale_click.shell_runtime.state.modal == :none
     refute_received {:selected, _item, _args, _modal}
