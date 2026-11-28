@@ -392,10 +392,9 @@ enum StoryboardCapture {
         while true {
             try requirePointer(away)
             let visible = try onScreen()
-            let own = try await SCShareableContent.currentProcess.windows
+            let own = try await shareablePopups(excluding: editorID)
             if !own.contains(where: { candidate in
-                guard candidate.windowID != editorID, nearbyHelp(candidate.frame),
-                      let presentation = visible[candidate.windowID] else { return false }
+                guard nearbyHelp(candidate.frame), let presentation = visible[candidate.windowID] else { return false }
                 return presentation.alpha != 0
             }) { break }
             guard clock.now < restingDeadline else {
@@ -410,9 +409,9 @@ enum StoryboardCapture {
         var observedText: Set<String> = []
         for _ in 0..<24 {
             try requirePointer(target)
-            let own = try await SCShareableContent.currentProcess.windows
+            let own = try await shareablePopups(excluding: editorID)
             let visible = try onScreen()
-            for popup in own where popup.windowID != editorID && (visible[popup.windowID]?.alpha ?? 0) > 0 {
+            for popup in own where (visible[popup.windowID]?.alpha ?? 0) > 0 {
                 let bounds = popup.frame
                 guard nearbyHelp(bounds) else { continue }
                 let image = try await captureWindow(windowID: popup.windowID, width: Int(bounds.width * scale),
@@ -541,6 +540,13 @@ enum StoryboardCapture {
             try await Task.sleep(for: .milliseconds(80))
         }
         throw Failure.notPresented("the window did not settle to three identical frames")
+    }
+
+    private nonisolated static func shareablePopups(excluding editorID: CGWindowID) async throws -> [(windowID: CGWindowID, frame: CGRect)] {
+        let content = try await SCShareableContent.currentProcess
+        return content.windows.compactMap { window in
+            window.windowID == editorID ? nil : (window.windowID, window.frame)
+        }
     }
 
     /// The window as the compositor draws it, Metal editor included. PreviewHost's own capture transport stays private
