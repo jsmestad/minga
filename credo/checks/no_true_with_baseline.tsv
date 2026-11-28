@@ -96,7 +96,6 @@ lib/minga_agent/session/continuation.ex	9db5b688ab6d80d8aebe85f563ec5f3b69e4835d
 lib/minga_agent/session/continuation.ex	c9ad0c715a79600feb851a4b42b2a3774ab6fcab4acba901fab9631ecf8dc607	"Prefix.requalifies?(captured, candidate)"
 lib/minga_agent/session/continuation.ex	d0175e26652835bda1f192548a4e1eecd5b67d5efbb5ab2f95fa7556334aaf43	"Enum.all?(branches, fn {_name, snapshot} ->\n  epoch_matches?(epoch_reference(snapshot), List.last(snapshot.boundaries))\nend) or {:error, :inconsistent_prefix_epoch}"
 lib/minga_agent/session/continuation_codec.ex	1838fede5aefb9d03bcf2eddcde1ee5769135bec0e8451e369b8d24bd0c36e31	"TurnExecution.valid_pending_inputs?(inputs)"
-lib/minga_agent/session/continuation_codec.ex	227898bc5a8725de490f608ad827a3b5df726e023beaf29f190a0a67cfbc6dc7	"Enum.all?(required_fields, &Map.has_key?(encoded, &1)) || {:error, :invalid_continuation}"
 lib/minga_agent/session/continuation_codec.ex	fe7f5538c5828819f2c26fbd52c550abec0389951486feca3167c0128b4fc4cc	"PrefixStore.known?(prefixes, epoch_id) or {:error, :dangling_prefix_epoch}"
 lib/minga_agent/session/turn_execution.ex	1f9f97403080d628a7d0018fc102a8e5b02731d074ec135cdb4ce1da028488cc	":erlang.external_size({steering, follow_up}) <= @max_pending_bytes"
 lib/minga_agent/session/turn_execution.ex	37b24cc8c13ba27df02ce3a7d3287781c67645a11285aad9f14bd23709d1a55e	"active?(execution) || {:error, :turn_not_active}"
