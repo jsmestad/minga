@@ -121,8 +121,9 @@ def cmd_render_macos(args):
                LC_ALL="en_US.UTF-8", TZ="UTC")
     if passive_jobs:
         run([str(binary)], env=env)
-    if tooltip_jobs:
-        run_native_tooltip(binary, tooltip_jobs, env)
+    # AppKit's help window can retain the previous editor window's tooltip position.
+    for job in tooltip_jobs:
+        run_native_tooltip(binary, [job], env)
     missing = [job["output"] for job in jobs if not Path(job["output"] + ".json").is_file()]
     if missing:
         raise Failure(f"PreviewHost did not write {len(missing)} renders, first {missing[0]}")

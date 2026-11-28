@@ -1,21 +1,21 @@
 {
   "macos": {
-    "commit": "e7de5fc1c0d802f408f17591e909e5309e9cfd9b",
+    "commit": "f72f4f40d68aaa53cd5a3931d8e61b9dc83c2ff7",
     "files": {
       "macos-astrodark-1280.json": "49bb80a8cbd8cb6d7f3a459806c4e80ba9b10ed13e48cad60f94cb2f078471ea",
       "macos-astrodark-1440.json": "006dea579ff09e407bd320acb9fd7e0f072bbab1f282c1e34b48ba30091a9027",
       "macos-catppuccin_frappe-1280.json": "91bde53836cb12009ca6359f9985862cd9ebe14ba281c467ce8c841745355070",
-      "macos-catppuccin_frappe-1440.json": "d307bf73d257777ae2ab3c68dfbce30fa72452cb8a954a09ee420f4acf9d14df",
+      "macos-catppuccin_frappe-1440.json": "f3658a9178df621f8a9d208756f5f6d64a131b21b0eda5c0e4b4d51519c064dc",
       "macos-catppuccin_latte-1280.json": "4e97afc515ac73235e000c65ac57776b6dd9c0c37a720867605e38ef72478d59",
       "macos-catppuccin_latte-1440.json": "5cdf06018de0c2a8a470adab103530671ac038ea0b3c6b119ccf36838bd3128e"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "8f2d096bda310ea163fe0642b99e4f7ab9e19b838c130ad34c3480e385a97a11",
-      "macos-astrodark-1440.json": "abc636980fcb3eb8c96028fccfa078ce8ee20297b2361d401598a6c2e1e549c2",
-      "macos-catppuccin_frappe-1280.json": "cad611cc865a7bcd73b40d0bdd016d8a8b7d9e7b1e0f19fb1e380f3290b768b9",
-      "macos-catppuccin_frappe-1440.json": "3a299365718126bffe5b382e12de989033efee8d435801106936602d6016957d",
-      "macos-catppuccin_latte-1280.json": "364bf4567d4ef6efcc9eb94668a8429f28d9e4519456525fa3e9a73d6c26f422",
-      "macos-catppuccin_latte-1440.json": "e54a9fa16e6a18dcf1954a03d2f94d8974a062467d33c8a759e865afbcd223de"
+      "macos-astrodark-1280.json": "815bf53baafe423c42bb581c37e298fd6950e753427e7ad22df927e6bcca5205",
+      "macos-astrodark-1440.json": "a9c09884ec640f688c9ffd628773d85a401d4f0c8f4f5f8c1d3729d10dcd3415",
+      "macos-catppuccin_frappe-1280.json": "db46fa3a64c16c55aa81c5d360626c4d6f200bc443212950574c28784a39313f",
+      "macos-catppuccin_frappe-1440.json": "81e98e8f8ae2a96cd7580e5fe71d7a0d6f7eaafac1410a191715b1b45918cf8e",
+      "macos-catppuccin_latte-1280.json": "2392d6d8d0fbb0543313bcba8edeb6d5d8166701e9c587c48cdd033e2ff675eb",
+      "macos-catppuccin_latte-1440.json": "68a68f7684b46e714af6836d92b764052c1446b1d540093959ff20c3504d9ed2"
     }
   },
   "scenario": "chrome.tooltip",
