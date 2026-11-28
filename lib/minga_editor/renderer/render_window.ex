@@ -189,26 +189,12 @@ defmodule MingaEditor.Renderer.RenderWindow do
     %{window | render_cache: RenderCache.settle_scroll_seq(cache, anchor, echo_anchor, auth_seq)}
   end
 
-  @spec scroll_follow_cursor?(t(), Buffer.position(), integer()) :: {t(), boolean()}
+  @doc "Tests whether this frame should follow the cursor without changing the editor's gesture."
+  @spec scroll_follow_cursor?(t(), Buffer.position(), integer()) :: boolean()
   def scroll_follow_cursor?(%__MODULE__{} = window, cursor_pos, now_ms) do
-    resolve_scroll_follow(
-      window,
-      cursor_pos,
-      window.scroll_detach_cursor,
-      ScrollVelocity.tier(window.scroll_velocity, now_ms)
-    )
+    ScrollVelocity.tier(window.scroll_velocity, now_ms) == :idle and
+      (is_nil(window.scroll_detach_cursor) or window.scroll_detach_cursor !== cursor_pos)
   end
-
-  defp resolve_scroll_follow(window, _cursor_pos, _detached_at, tier) when tier != :idle,
-    do: {window, false}
-
-  defp resolve_scroll_follow(window, cursor_pos, cursor_pos, :idle) when cursor_pos != nil,
-    do: {window, false}
-
-  defp resolve_scroll_follow(window, _cursor_pos, detached_at, :idle) when detached_at != nil,
-    do: {%{window | scroll_detach_cursor: nil}, true}
-
-  defp resolve_scroll_follow(window, _cursor_pos, nil, :idle), do: {window, true}
 
   # ── Full invalidation ─────────────────────────────────────────────────────
 

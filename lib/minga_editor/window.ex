@@ -338,10 +338,8 @@ defmodule MingaEditor.Window do
   Records a wheel/trackpad scroll event so the render pipeline can tell a scroll
   gesture is in progress.
 
-  Advances the scroll-rate estimator (`scroll_follow_cursor?/3` reads its tier to
-  suppress cursor re-anchoring mid-gesture) and marks `scroll_detach_cursor` at
-  the cursor position at gesture start, so the viewport stays put until the cursor
-  actually moves.
+  The renderer uses the scroll-rate estimator to suppress cursor re-anchoring during a gesture.
+  The detachment marker holds the viewport at the recorded cursor position even after the gesture becomes idle.
   """
   @spec record_scroll_event(t(), integer(), Buffer.position()) :: t()
   def record_scroll_event(%__MODULE__{} = window, now_ms, cursor_pos) do
@@ -397,28 +395,6 @@ defmodule MingaEditor.Window do
   @doc "Returns the editor-owned authoritative-scroll request counter (#2652)."
   @spec authoritative_scroll_seq(t()) :: non_neg_integer()
   def authoritative_scroll_seq(%__MODULE__{authoritative_scroll_seq: seq}), do: seq
-
-  @spec scroll_follow_cursor?(t(), Buffer.position(), integer()) :: {t(), boolean()}
-  def scroll_follow_cursor?(%__MODULE__{} = window, cursor_pos, now_ms) do
-    cond do
-      scroll_velocity_tier(window, now_ms) != :idle ->
-        {window, false}
-
-      window.scroll_detach_cursor != nil and cursor_pos == window.scroll_detach_cursor ->
-        {window, false}
-
-      window.scroll_detach_cursor != nil ->
-        {%{window | scroll_detach_cursor: nil}, true}
-
-      true ->
-        {window, true}
-    end
-  end
-
-  @spec scroll_velocity_tier(t(), integer()) :: ScrollVelocity.tier()
-  def scroll_velocity_tier(%__MODULE__{} = window, now_ms) do
-    ScrollVelocity.tier(window.scroll_velocity, now_ms)
-  end
 
   # ── Popup queries ──────────────────────────────────────────────────────────
 

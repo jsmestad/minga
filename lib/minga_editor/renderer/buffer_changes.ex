@@ -2,9 +2,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
   @moduledoc """
   Renderer-side buffer ChangeLog consumption and per-window fanout.
 
-  Windows are grouped by buffer PID. A changed buffer/version advances the
-  `:renderer` consumer cursor exactly once, then the ordered result is applied
-  to every resident window showing that PID.
+  Each monitored buffer in the intent is consumed once per prepare, including retries. Its observation is applied to every resident window showing that PID.
   """
 
   alias Minga.Buffer.EditDelta
@@ -26,7 +24,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
   def prepare(%State{} = state, %Intent{} = intent) do
     state = State.reconcile_windows(state, intent)
     versions = ObservedBuffers.monitored_versions(state.observed_buffers, intent.buffer_versions)
-    state = consume_changed_buffers(state, versions)
+    state = consume_buffers(state, versions)
     {state, highlights} = State.prepare_highlights(state, intent)
     {state, materialize(state, intent, highlights)}
   end
@@ -38,8 +36,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
       Enum.reduce(output.windows.map, state.resident_windows, fn {id, window}, acc ->
         case Map.get(acc, id) do
           %ResidentWindowState{} = resident ->
-            version = ObservedBuffers.recorded_version(state.observed_buffers, resident.buffer)
-            Map.put(acc, id, ResidentWindowState.commit_window(resident, window, version))
+            Map.put(acc, id, ResidentWindowState.commit_window(resident, window))
 
           nil ->
             acc
@@ -67,15 +64,15 @@ defmodule MingaEditor.Renderer.BufferChanges do
     |> State.invalidate_review_window(window_id)
   end
 
-  @spec consume_changed_buffers(State.t(), %{optional(pid()) => non_neg_integer()}) :: State.t()
-  defp consume_changed_buffers(state, versions) do
+  @spec consume_buffers(State.t(), %{optional(pid()) => non_neg_integer()}) :: State.t()
+  defp consume_buffers(state, versions) do
     Enum.reduce(versions, state, fn {buffer, version}, acc ->
-      consume_buffer_if_changed(acc, buffer, version)
+      consume_buffer(acc, buffer, version)
     end)
   end
 
-  @spec consume_buffer_if_changed(State.t(), pid(), non_neg_integer()) :: State.t()
-  defp consume_buffer_if_changed(%State{} = state, buffer, observed_version) do
+  @spec consume_buffer(State.t(), pid(), non_neg_integer()) :: State.t()
+  defp consume_buffer(%State{} = state, buffer, observed_version) do
     # This call is intentionally unconditional. Besides advancing changed buffers,
     # it closes the consume/fetch race when a retry reuses an older editor intent.
     prior_ranges = pending_affected_ranges(state.resident_windows, buffer)
@@ -98,10 +95,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
       }
     )
 
-    observed_buffers =
-      ObservedBuffers.record_version(state.observed_buffers, buffer, consumed.version)
-
-    %{state | resident_windows: residents, observed_buffers: observed_buffers}
+    %{state | resident_windows: residents}
   end
 
   @spec safe_consume(pid(), non_neg_integer(), [{non_neg_integer(), non_neg_integer()}]) ::

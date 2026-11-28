@@ -56,8 +56,8 @@ defmodule MingaEditor.Renderer.ResidentWindowState do
   end
 
   @doc "Copies the renderer-owned cache from a successful pipeline window."
-  @spec commit_window(t(), RenderWindow.t(), non_neg_integer() | nil) :: t()
-  def commit_window(%__MODULE__{} = state, %RenderWindow{} = window, _observed_version) do
+  @spec commit_window(t(), RenderWindow.t()) :: t()
+  def commit_window(%__MODULE__{} = state, %RenderWindow{} = window) do
     %{state | render_cache: window.render_cache, hydration: nil}
   end
 

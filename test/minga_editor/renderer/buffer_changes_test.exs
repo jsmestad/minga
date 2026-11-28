@@ -2,7 +2,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
   use ExUnit.Case, async: true
 
   alias MingaEditor.RenderPipeline.{Intent, TestHelpers, WindowIntent}
-  alias MingaEditor.Renderer.{BufferChanges, ObservedBuffers, RenderWindow, State, WindowCache}
+  alias MingaEditor.Renderer.{BufferChanges, RenderWindow, State, WindowCache}
   alias MingaEditor.Shell.Traditional.ClickRegions
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Windows
@@ -19,16 +19,17 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
     :ok = Minga.Buffer.move_to(buffer, {1, 0})
     :ok = Minga.Buffer.insert_text(buffer, "changed ")
-    changed = %{intent | buffer_versions: %{buffer => Minga.Buffer.version(buffer)}}
+    version = Minga.Buffer.version(buffer)
 
-    calls = trace_buffer_calls(buffer, fn -> BufferChanges.prepare(state, changed) end)
-    {state, _input} = calls.result
+    calls = trace_buffer_calls(buffer, fn -> BufferChanges.prepare(state, intent) end)
+    {state, input} = calls.result
 
     assert Enum.count(calls.messages, &match?({:renderer_consume, _}, &1)) == 1
     refute Enum.any?(calls.messages, &match?(:version, &1))
 
-    assert ObservedBuffers.recorded_version(state.observed_buffers, buffer) ==
-             Minga.Buffer.version(buffer)
+    for id <- [1, 2] do
+      assert RenderWindow.expected_buffer_version(input.windows.map[id]) == version
+    end
 
     first_pending = state.resident_windows[1].render_cache.pending_edit_deltas
     second_pending = state.resident_windows[2].render_cache.pending_edit_deltas
@@ -131,7 +132,6 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
     {state, _} = BufferChanges.prepare(state, intent(second, 0))
     refute Map.has_key?(state.observed_buffers.monitors, first)
-    refute Map.has_key?(state.observed_buffers.versions, first)
     assert Map.has_key?(state.observed_buffers.monitors, second)
 
     assert Enum.all?(state.resident_windows, fn {_id, resident} ->
@@ -147,7 +147,6 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
     assert {dropped, true} = State.drop_buffer_down(state, second_ref, second)
     assert dropped.resident_windows == %{}
     assert dropped.observed_buffers.monitors == %{}
-    assert dropped.observed_buffers.versions == %{}
   end
 
   test "focused receipt excludes resident/cache stores and stays within a fixed small bound" do
