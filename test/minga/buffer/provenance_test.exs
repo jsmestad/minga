@@ -78,13 +78,14 @@ defmodule Minga.Buffer.ProvenanceTest do
       assert Provenance.review_sites(prov, 2, 3) == [{replacement, 1, 3}]
       assert Provenance.review_sites(prov, 3, 4) == [{deletion, 3, 3}]
 
-      assert {:ok, document, _, parked} =
+      assert {:ok, document, 1, parked} =
                Provenance.revert(prov, replacement, Document.new("aXYe"))
 
       assert Document.content(document) == "abde"
       assert Provenance.review_sites(parked, 0, 4) == [{deletion, 2, 2}]
 
-      assert {:ok, _, _, reapplied} = Provenance.reapply(parked, replacement, document)
+      assert {:ok, document, 1, reapplied} = Provenance.reapply(parked, replacement, document)
+      assert Document.content(document) == "aXYe"
       assert Provenance.review_sites(reapplied, 0, 4) == [{replacement, 1, 3}, {deletion, 3, 3}]
     end
 
