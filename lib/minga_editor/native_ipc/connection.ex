@@ -696,8 +696,7 @@ defmodule MingaEditor.NativeIPC.Connection do
 
   @spec send_untracked_completion(port(), String.t(), 0 | 1, String.t() | nil) :: :ok
   defp send_untracked_completion(socket, request_id, code, message) do
-    :ok = send_json(socket, completed(request_id, code, message))
-    _acknowledged? = await_client_ack(socket, request_id)
+    _acknowledged? = send_completed_and_receive_ack(socket, request_id, code, message)
     :ok
   end
 
@@ -710,9 +709,7 @@ defmodule MingaEditor.NativeIPC.Connection do
           String.t() | nil
         ) :: :ok
   defp send_completion_and_await_ack(socket, request_id, tracker, tracker_monitor, code, message) do
-    :ok = send_json(socket, completed(request_id, code, message))
-
-    if await_client_ack(socket, request_id) do
+    if send_completed_and_receive_ack(socket, request_id, code, message) do
       Minga.Frontend.WaitRequests.acknowledge(request_id, tracker)
     end
 
@@ -720,9 +717,12 @@ defmodule MingaEditor.NativeIPC.Connection do
     :ok
   end
 
-  @spec await_client_ack(port(), String.t()) :: boolean()
-  defp await_client_ack(socket, request_id) do
+  @spec send_completed_and_receive_ack(port(), String.t(), 0 | 1, String.t() | nil) :: boolean()
+  defp send_completed_and_receive_ack(socket, request_id, code, message) do
+    # A client can acknowledge as soon as it reads the completion. Switch to
+    # passive mode first so that reply cannot be delivered to this mailbox.
     :ok = :inet.setopts(socket, active: false)
+    :ok = send_json(socket, completed(request_id, code, message))
 
     match?(
       {:ok, %{"version" => @version, "type" => "completion_ack", "request_id" => ^request_id}},

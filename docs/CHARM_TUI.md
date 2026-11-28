@@ -147,6 +147,8 @@ A finite wheel burst must finish without another input event. The input filter f
 
 Minga asks the terminal for all pointer motion (DECSET 1003), so moving without a button held can show an explanation in the echo area or a hover in the editor. If your terminal or multiplexer does not forward free motion, use `K` to open editor hover and `K` again to focus it. Clicks, wheel input, and drags still work where the terminal reports them. The absence of hover reports does not change keyboard behavior.
 
+Signature help keeps the current argument marked with `>` when the whole signature does not fit. Use `Ctrl-J` and `Ctrl-K` to switch overloads without moving the caret.
+
 ## Capture actual terminal output
 
 Use the production capture when a renderer change looks correct in a model test but leaves stale cells or loses updates in a terminal. `scripts/go_tui_capture.py` launches the supplied production binary with a real PTY, sends committed protocol frames through separate pipes, and reconstructs the emitted ANSI stream into terminal cells. It does not call `Model.View` in place of running the renderer.
