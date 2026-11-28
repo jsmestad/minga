@@ -251,20 +251,95 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     end
   end
 
-  describe "undo broadcasts nil delta" do
-    test "undo sends nil delta for full sync" do
-      buf = start_supervised!({BufferProcess, content: "original"})
-      BufferProcess.insert_char(buf, "x")
-      # Drain the insert event
+  describe "undo and redo broadcast the edit they make" do
+    test "undo of an insertion publishes its removal, and redo publishes the insertion again" do
+      buf = start_supervised!({BufferProcess, content: "one\ntwo\nthree"})
+      BufferProcess.move_to(buf, {1, 3})
+      BufferProcess.insert_text(buf, "\nnew")
       assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: %EditDelta{}}}
+      BufferProcess.break_undo_coalescing(buf)
 
-      # Break coalescing so undo has something to pop
+      BufferProcess.undo(buf)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{
+                        buffer: ^buf,
+                        delta: %EditDelta{} = removal,
+                        sequence: 2
+                      }}
+
+      # The same change as the insertion undone, described from the text: "new\n" leaves line 2.
+      assert removal.start_position == {2, 0}
+      assert removal.old_end_position == {3, 0}
+      assert removal.new_end_position == {2, 0}
+      assert removal.inserted_text == ""
+      assert {removal.start_byte, removal.old_end_byte, removal.new_end_byte} == {8, 12, 8}
+
+      BufferProcess.redo(buf)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{
+                        buffer: ^buf,
+                        delta: %EditDelta{} = insertion,
+                        sequence: 3
+                      }}
+
+      assert insertion.start_position == {2, 0}
+      assert insertion.old_end_position == {2, 0}
+      assert insertion.new_end_position == {3, 0}
+      assert insertion.inserted_text == "new\n"
+    end
+
+    test "a consumer that read the edit follows the undo without a reset" do
+      buf = start_supervised!({BufferProcess, content: "hello"})
+      BufferProcess.move_to(buf, {0, 5})
+      BufferProcess.insert_char(buf, "!")
+      assert {:ok, [_insertion]} = BufferProcess.consume_edit_deltas(buf, :lsp)
+      BufferProcess.break_undo_coalescing(buf)
+
+      BufferProcess.undo(buf)
+
+      assert {:ok, [%EditDelta{inserted_text: "", start_byte: 5, old_end_byte: 6}]} =
+               BufferProcess.consume_edit_deltas(buf, :lsp)
+    end
+
+    test "undo moves a decoration below the restored text, as the edit it undoes moved it" do
+      buf = start_supervised!({BufferProcess, content: "one\ntwo\nthree"})
+
+      BufferProcess.batch_decorations(buf, fn decorations ->
+        {_id, decorations} =
+          Decorations.add_virtual_text(decorations, {2, 0},
+            segments: [{"note", Minga.Core.Face.new()}],
+            placement: :eol
+          )
+
+        decorations
+      end)
+
+      BufferProcess.move_to(buf, {0, 3})
+      BufferProcess.insert_text(buf, "\nnew")
+      BufferProcess.break_undo_coalescing(buf)
+      assert [_] = buf |> BufferProcess.decorations() |> Decorations.virtual_texts_for_line(3)
+
+      BufferProcess.undo(buf)
+
+      assert [_] = buf |> BufferProcess.decorations() |> Decorations.virtual_texts_for_line(2)
+    end
+
+    test "an undo too large to describe resets its consumers" do
+      big = String.duplicate("x", 300_000)
+      buf = start_supervised!({BufferProcess, content: "start"})
+      BufferProcess.move_to(buf, {0, 5})
+      BufferProcess.insert_text(buf, big)
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: %EditDelta{}}}
       BufferProcess.break_undo_coalescing(buf)
 
       BufferProcess.undo(buf)
 
       assert_receive {:minga_event, :buffer_changed,
                       %BufferChangedEvent{buffer: ^buf, delta: nil}}
+
+      assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
     end
   end
 

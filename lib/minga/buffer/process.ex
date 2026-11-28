@@ -44,6 +44,7 @@ defmodule Minga.Buffer.Process do
   }
 
   alias Minga.Buffer.Author
+  alias Minga.Buffer.DocumentChange
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{GitEvidence, Ledger, Observation}
@@ -497,6 +498,10 @@ defmodule Minga.Buffer.Process do
   end
 
   @file_io_call_timeout 30_000
+
+  # The change log and its consumers keep a described edit's inserted text. Past this size a restore resets them:
+  # a full resync then costs less than following an edit that replaces most of a large file.
+  @max_described_restore_bytes 262_144
 
   @doc "Saves the buffer content to the associated file."
   @spec save(GenServer.server()) :: :ok | {:error, term()}
@@ -5319,7 +5324,22 @@ defmodule Minga.Buffer.Process do
     state
     |> restore_candidate(restore, history)
     |> restore_swap()
-    |> clear_edits(EditSource.from_undo_source(restore.source))
+    |> record_restore(state.document, EditSource.from_undo_source(restore.source))
+  end
+
+  # A restore installs a whole document. Its consumers are told the one edit that leads there, so the parser, the
+  # renderer and a window's folds follow it as they follow typing. A restore too large to describe, or one that
+  # changed no byte, resets them as before.
+  @spec record_restore(state(), Document.t(), EditSource.t()) :: state()
+  defp record_restore(state, previous, source) do
+    case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
+      {:ok, delta} ->
+        # The restore changed authorship in ways the delta does not describe, so review state is rebuilt.
+        record_edit(%{state | review_damage: nil, review_position_index: nil}, delta, source)
+
+      _unchanged_or_too_large ->
+        clear_edits(state, source)
+    end
   end
 
   @spec restore_candidate(state(), Restore.t(), UndoHistory.t()) :: state()
