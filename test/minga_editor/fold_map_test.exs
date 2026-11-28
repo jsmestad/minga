@@ -501,7 +501,7 @@ defmodule MingaEditor.FoldMapTest do
     end
   end
 
-  describe "apply_edit/2" do
+  describe "apply_edit/3" do
     test "nested folds move together and a fold the edit removed is dropped" do
       fm =
         FoldMap.from_ranges([

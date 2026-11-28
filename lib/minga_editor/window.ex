@@ -606,6 +606,14 @@ defmodule MingaEditor.Window do
       ),
       do: window
 
+  # An edit that keeps the line count, which is nearly every keystroke, leaves every line where it was.
+  def apply_edit(
+        %__MODULE__{} = window,
+        %Minga.Buffer.EditDelta{old_end_position: {line, _}, new_end_position: {line, _}},
+        _mode
+      ),
+      do: window
+
   def apply_edit(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, delta, mode) do
     case {FoldMap.apply_edit(fm, delta, mode), FoldRange.apply_edits(ranges, delta)} do
       {^fm, ^ranges} -> window

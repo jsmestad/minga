@@ -79,7 +79,7 @@ defmodule MingaEditor.WindowTest do
     end
   end
 
-  describe "apply_edit/2" do
+  describe "apply_edit/3" do
     alias Minga.Buffer.EditDelta
     alias Minga.Editing.Fold.Range, as: FoldRange
     alias MingaEditor.FoldMap
@@ -129,6 +129,18 @@ defmodule MingaEditor.WindowTest do
 
       assert Window.apply_edit(window, EditDelta.insertion(0, {30, 0}, "", {31, 0}), :reveal) ===
                window
+    end
+
+    test "an edit that keeps the line count returns the same window, even when it replaces whole lines" do
+      window = folded_window()
+
+      for delta <- [
+            EditDelta.insertion(0, {15, 2}, "", {15, 3}),
+            EditDelta.deletion(0, 0, {10, 0}, {10, 2}),
+            EditDelta.replacement(0, 0, {9, 0}, {11, 4}, "", {11, 2})
+          ] do
+        assert Window.apply_edit(window, delta, :reveal) === window
+      end
     end
 
     test "a window with no folds is returned as it is" do
