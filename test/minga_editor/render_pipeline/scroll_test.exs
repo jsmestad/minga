@@ -155,6 +155,22 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       assert BufferProcess.cursor(buffer) == {0, 0}
     end
 
+    test "wrapping uses the fetched caret line for display after jumping outside the viewport" do
+      content = Enum.map_join(0..59, "\n", &if(&1 == 39, do: "界target", else: "line #{&1}"))
+      state = gui_state(rows: 8, cols: 30, content: content, filetype: :text)
+      buffer = state.workspace.buffers.active
+      assert {:ok, true} = BufferProcess.set_option(buffer, :wrap, true)
+      assert :ok = BufferProcess.move_to(buffer, {39, byte_size("界")})
+
+      {scrolls, _state, _layout} = run_through_scroll(state)
+      scroll = Map.fetch!(scrolls, state.workspace.windows.active)
+
+      assert scroll.viewport.top == 39
+      assert scroll.first_line == 39
+      assert ["界target" | _] = scroll.lines
+      assert scroll.cursor_col == 2
+    end
+
     test "windowed display does not skip rows when wrap is disabled while detached" do
       state = prepared_wrapped_wheel_state()
       id = state.workspace.windows.active

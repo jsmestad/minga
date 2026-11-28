@@ -209,14 +209,12 @@ defmodule Minga.Buffer.EditDelta do
 
   @spec merge_closest_pair([hunk()]) :: [hunk()]
   defp merge_closest_pair(hunks) do
-    {_gap, index} =
-      hunks
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.with_index()
-      |> Enum.map(fn {[{_first, last, _net}, {next_first, _next_last, _next_net}], index} ->
-        {next_first - last, index}
+    gaps =
+      Stream.zip_with(hunks, tl(hunks), fn {_, last, _}, {next_first, _, _} ->
+        next_first - last
       end)
-      |> Enum.min()
+
+    {_gap, index} = gaps |> Stream.with_index() |> Enum.min()
 
     {head, [{first, _last, net}, {_next_first, next_last, next_net} | tail]} =
       Enum.split(hunks, index)
