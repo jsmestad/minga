@@ -486,8 +486,9 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     content = BufferProcess.content(buf)
     graphemes = String.graphemes(content)
     before = graphemes |> Enum.take(rem(index, length(graphemes) + 1)) |> Enum.join()
-    lines = String.split(before, "\n")
-    {length(lines) - 1, byte_size(List.last(lines))}
+    breaks = :binary.matches(before, "\n")
+    line_start = Enum.reduce(breaks, 0, fn {at, 1}, _start -> at + 1 end)
+    {length(breaks), byte_size(before) - line_start}
   end
 
   defp apply_delta(%EditDelta{} = delta, text) do
