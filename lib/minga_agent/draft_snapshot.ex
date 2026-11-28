@@ -63,19 +63,16 @@ defmodule MingaAgent.DraftSnapshot do
       })
       when is_binary(text) and is_list(paste_blocks) and is_list(attachments) do
     with :ok <- validate_inline_size(text, paste_blocks, attachments),
-         true <- String.valid?(text) and valid_position?(text, line, byte_col),
+         {:ok, cursor} <- decode_cursor(text, line, byte_col),
          {:ok, blocks} <- decode_list(paste_blocks, &decode_paste_block/1),
          {:ok, attachments} <- decode_list(attachments, &decode_attachment/1) do
       {:ok,
        %__MODULE__{
          text: text,
-         cursor: {line, byte_col},
+         cursor: cursor,
          paste_blocks: blocks,
          attachments: attachments
        }}
-    else
-      false -> {:error, :invalid_draft_snapshot}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -174,6 +171,14 @@ defmodule MingaAgent.DraftSnapshot do
   @spec inline_size_result(non_neg_integer() | {:error, term()}) :: :ok | {:error, term()}
   defp inline_size_result(size) when is_integer(size), do: :ok
   defp inline_size_result({:error, _} = error), do: error
+
+  @spec decode_cursor(binary(), term(), term()) ::
+          {:ok, position()} | {:error, :invalid_draft_snapshot}
+  defp decode_cursor(text, line, byte_col) do
+    if String.valid?(text) and valid_position?(text, line, byte_col),
+      do: {:ok, {line, byte_col}},
+      else: {:error, :invalid_draft_snapshot}
+  end
 
   @spec valid_position?(binary(), term(), term()) :: boolean()
   defp valid_position?(text, line, byte_col)
