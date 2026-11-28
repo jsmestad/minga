@@ -204,8 +204,9 @@ defmodule MingaEditor.CompletionHandling do
   defp flush_resolve_request(state, trigger, session, identity, buf) do
     {_session_id, provider_id, item_id} = identity
     item = Session.find_item(session, item_id)
+    client = Session.accepted_client(session, provider_id)
 
-    case {resolve_client(session, provider_id), item, buffer_value(buf, &Buffer.version/1)} do
+    case {client, item, buffer_value(buf, &Buffer.version/1)} do
       {client, %Item{raw: raw_item}, version}
       when is_pid(client) and is_map(raw_item) and is_integer(version) and version >= 0 ->
         ref = Client.request(client, "completionItem/resolve", raw_item)
@@ -1237,8 +1238,8 @@ defmodule MingaEditor.CompletionHandling do
   @spec maybe_finish_failed(EditorState.t()) :: EditorState.t()
   defp maybe_finish_failed(state) do
     case CompletionTrigger.session(ModalWorkflow.completion_trigger(state)) do
-      %Session{provider_requests: requests, batches: batches}
-      when map_size(requests) == 0 and map_size(batches) == 0 ->
+      %Session{provider_requests: requests, accepted_clients: clients}
+      when map_size(requests) == 0 and map_size(clients) == 0 ->
         dismiss(state)
 
       _ ->
@@ -1273,14 +1274,6 @@ defmodule MingaEditor.CompletionHandling do
     case CompletionTrigger.session(trigger) do
       %Session{id: id} -> id
       nil -> make_ref()
-    end
-  end
-
-  @spec resolve_client(Session.t(), Item.provider_id()) :: pid() | nil
-  defp resolve_client(%Session{} = session, provider_id) do
-    case Map.fetch(session.batches, provider_id) do
-      {:ok, %ProviderBatch{client: client}} -> client
-      :error -> nil
     end
   end
 
