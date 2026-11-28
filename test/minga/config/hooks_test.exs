@@ -328,7 +328,7 @@ defmodule Minga.Config.HooksTest do
       refute_receive {^ref, :should_not_fire}, 100
     end
 
-    test "an event after reset waits for the runner that was in flight before reset", %{
+    test "reset preserves the old runner while queued events use the latest hooks", %{
       hooks: hooks,
       task_sup: task_sup
     } do
@@ -345,25 +345,48 @@ defmodule Minga.Config.HooksTest do
         send(test_pid, {gate, :effect, {:old, path}})
       end)
 
+      Hooks.register(hooks, :after_save, fn _buf, path ->
+        send(test_pid, {gate, :effect, {:old_second, path}})
+      end)
+
       Hooks.run(hooks, :after_save, [:buf, "/before-reload"])
       assert_receive {^gate, :old_started, "/before-reload", old_runner}, 500
+      Hooks.run(hooks, :after_save, [:buf, "/discarded"])
 
       Hooks.reset(hooks)
+      Hooks.run(hooks, :after_save, [:buf, "/unregistered"])
 
       Hooks.register(hooks, :after_save, fn _buf, path ->
         send(test_pid, {gate, :effect, {:new, path}})
       end)
 
-      Hooks.run(hooks, :after_save, [:buf, "/after-reload"])
-      :sys.get_state(hooks)
+      Hooks.run(hooks, :after_save, [:buf, "/first-after-reload"])
+      Hooks.run(hooks, :after_save, [:buf, "/second-after-reload"])
+
+      assert :ok =
+               Hooks.register(hooks, :after_save, fn _buf, path ->
+                 send(test_pid, {gate, :effect, {:new_second, path}})
+               end)
 
       assert [^old_runner] = Task.Supervisor.children(task_sup)
       refute_received {^gate, :effect, _}
 
       send(old_runner, {gate, :release})
-      assert_receive {^gate, :effect, first}, 500
-      assert_receive {^gate, :effect, second}, 500
-      assert [first, second] == [{:old, "/before-reload"}, {:new, "/after-reload"}]
+
+      effects =
+        for _ <- 1..6 do
+          assert_receive {^gate, :effect, effect}, 500
+          effect
+        end
+
+      assert effects == [
+               {:old, "/before-reload"},
+               {:old_second, "/before-reload"},
+               {:new, "/first-after-reload"},
+               {:new_second, "/first-after-reload"},
+               {:new, "/second-after-reload"},
+               {:new_second, "/second-after-reload"}
+             ]
     end
 
     test "reset discards invocations queued before reset", %{hooks: hooks} do

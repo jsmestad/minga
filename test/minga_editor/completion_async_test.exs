@@ -704,6 +704,53 @@ defmodule MingaEditor.CompletionAsyncTest do
       assert CompletionSession.incomplete_providers(live_session) == [{provider_id, self()}]
     end
 
+    test "an empty batch and the last provider failure keep their distinct outcomes" do
+      state = "h" |> start_editor() |> editor_state()
+      buffer = state.workspace.buffers.active
+      version = Minga.Buffer.version(buffer)
+      session_id = make_ref()
+      empty_ref = make_ref()
+      failed_ref = make_ref()
+
+      session =
+        CompletionSession.new(session_id, 1, buffer, version, {0, 0})
+        |> CompletionSession.register_requests([
+          {:empty, self(), empty_ref},
+          {:failed, self(), failed_ref}
+        ])
+
+      trigger = %CompletionTrigger{phase: {:pending, {0, 0}}, gen: 1, session: session}
+      owner = state.shell_runtime.state.tab_bar.active_id
+      payload = CompletionPayload.new(owner, trigger: trigger)
+
+      state =
+        state
+        |> Map.put(:workspace, SessionState.transition_mode(state.workspace, :insert))
+        |> ModalWorkflow.open({:completion, payload})
+
+      empty = ProviderBatch.from_response(session_id, 1, :empty, self(), empty_ref, [])
+      empty_fact = {empty_ref, :primary, :empty, self(), buffer, version, session_id, 1, {0, 0}}
+
+      failed_fact =
+        {failed_ref, :secondary, :failed, self(), buffer, version, session_id, 1, {0, 0}}
+
+      empty_then_failed =
+        state
+        |> CompletionHandling.apply_processed(empty_fact, empty)
+        |> CompletionHandling.apply_processed(failed_fact, :failed)
+
+      assert %Completion{} = ModalWorkflow.completion(empty_then_failed)
+
+      still_pending = CompletionHandling.apply_processed(state, failed_fact, :failed)
+
+      assert %CompletionSession{} =
+               still_pending |> ModalWorkflow.completion_trigger() |> CompletionTrigger.session()
+
+      failed_then_empty = CompletionHandling.apply_processed(still_pending, empty_fact, empty)
+
+      assert ModalWorkflow.completion(failed_then_empty) == nil
+    end
+
     test "complete results remain resolvable after additional prefix input" do
       ctx = start_editor("he")
       on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(ctx.buffer) end)

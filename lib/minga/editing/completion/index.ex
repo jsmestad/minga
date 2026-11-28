@@ -108,6 +108,11 @@ defmodule Minga.Editing.Completion.Index do
     }
   end
 
+  @doc "Returns whether this provider's accepted batch requires another request."
+  @spec incomplete?(t(), Item.provider_id()) :: boolean()
+  def incomplete?(%__MODULE__{providers: providers}, provider_id),
+    do: match?(%Provider{incomplete?: true}, Map.get(providers, provider_id))
+
   @doc "Finds one exact stable item identity."
   @spec find_item(t(), Item.id() | nil) :: Item.t() | nil
   def find_item(%__MODULE__{}, nil), do: nil

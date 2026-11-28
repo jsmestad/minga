@@ -123,6 +123,9 @@ defmodule MingaAgent.Tool.SpecTest do
 
       assert {:ok, %{"path" => "file", "limit" => 2}} =
                Spec.validate_arguments(spec, %{"path" => "file", "limit" => 2})
+
+      mixed_keys = %{"limit" => 2, path: "file"}
+      assert {:ok, ^mixed_keys} = Spec.validate_arguments(spec, mixed_keys)
     end
   end
 
@@ -181,7 +184,11 @@ defmodule MingaAgent.Tool.SpecTest do
         build: fn _context -> raise "validation must not build a callback" end
       )
 
-    valid = %{entries: [%{mode: :read, limit: 2}]}
+    atom_keyed = %{entries: [%{mode: :read, limit: 2}]}
+    assert {:ok, ^atom_keyed} = Spec.validate_arguments(spec, atom_keyed)
+
+    unchanged = %{"mode" => "read", "limit" => 1}
+    valid = %{"entries" => [unchanged, unchanged, %{"mode" => :read, "limit" => 2}]}
     assert {:ok, ^valid} = Spec.validate_arguments(spec, valid)
 
     assert {:error, %JSV.ValidationError{}} =
@@ -191,6 +198,11 @@ defmodule MingaAgent.Tool.SpecTest do
              Spec.validate_arguments(spec, %{
                entries: [%{"limit" => 2, limit: 5, mode: :read}]
              })
+
+    malformed = %{"entries" => [%{"mode" => "read", mode: self()} | :bad_tail]}
+
+    assert {:error, {:invalid_tool_arguments, {:ambiguous_key, "mode"}}} =
+             Spec.validate_arguments(spec, malformed)
 
     for value <- [self(), make_ref(), fn -> :unexpected end, %URI{}, [1 | :improper]] do
       assert {:error, {:invalid_tool_arguments, :non_json_value}} =
