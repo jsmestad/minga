@@ -209,7 +209,6 @@ enum StoryboardCapture {
                 })
         window.contentView = host
         window.setContentSize(aperture)
-        let storyboardFrameSize = window.frame.size
         if let screen = probeScreen {
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 80))
             NSApp.setActivationPolicy(.regular)
@@ -256,7 +255,7 @@ enum StoryboardCapture {
 
         if tooltipProbe {
             try await probeTooltip(window: window, host: host, recorder: recorder,
-                                   aperture: aperture, frameSize: storyboardFrameSize, output: URL(fileURLWithPath: job.output))
+                                   aperture: aperture, output: URL(fileURLWithPath: job.output))
             return
         }
 
@@ -273,7 +272,7 @@ enum StoryboardCapture {
     }
 
     private static func probeTooltip(window: NSWindow, host: NSView, recorder: AnatomyPartRecorder,
-                                     aperture: NSSize, frameSize: NSSize, output: URL) async throws {
+                                     aperture: NSSize, output: URL) async throws {
         guard let activationPath = ProcessInfo.processInfo.environment["MINGA_TOOLTIP_ACTIVATION_RECEIPT"] else {
             throw Failure.rejected("the hosted tooltip probe has no activation receipt path")
         }
@@ -290,11 +289,13 @@ enum StoryboardCapture {
         guard NSApp.isActive && window.isKeyWindow else {
             throw Failure.notPresented("LaunchServices did not foreground the original PreviewHost process")
         }
-        // Compare the AppKit frame before and after activation, not the transcript request to the full-size host.
-        guard window.frame.size == frameSize else {
-            throw Failure.notPresented("native storyboard frame changed during activation: expected=\(frameSize) observed=\(window.frame.size)")
+        // The normal edit.working capture at this aperture is 1280×828 pt, including the title bar.
+        // The paired artifact from CI 46149710266 records 1280×828 pixels at backing scale 1.
+        let referenceFrame = NSSize(width: 1280, height: 828)
+        guard aperture == NSSize(width: 1280, height: 800), window.frame.size == referenceFrame else {
+            throw Failure.notPresented("native tooltip fixture no longer matches the canonical reference: aperture=\(aperture), frame=\(window.frame.size), reference=\(referenceFrame)")
         }
-        print("TOOLTIP_PROBE canonical_aperture=\(aperture) frame_size=\(frameSize) full_size_host=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
+        print("TOOLTIP_PROBE canonical_aperture=\(aperture) reference_frame=\(referenceFrame) full_size_host=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
         guard let screen = window.screen, screen.frame.origin == .zero,
               let target = recorder.frames.first(where: { $0.name == "modeline.segment" && $0.text == "needs_you: Needs you" }) else {
             throw Failure.notPresented("no needs-you modeline anchor on the main display")
