@@ -55,8 +55,17 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     handle_buffer_saved(state, buf)
   end
 
-  def handle(state, {:minga_event, :buffer_changed, %Minga.Events.BufferChangedEvent{} = event}) do
-    handle_buffer_changed(state, event)
+  def handle(
+        state,
+        {:minga_event, :buffer_changed, %Minga.Events.BufferChangedEvent{buffer: buffer} = event}
+      ) do
+    {state, effects} = handle_buffer_changed(state, event)
+
+    case CodeHoverWorkflow.source_edited(state, buffer, event.version) do
+      {:dismissed, state} when effects == [] -> {state, [{:render, 16}]}
+      {:dismissed, state} -> {state, effects}
+      :unchanged -> {state, effects}
+    end
   end
 
   def handle(
@@ -198,17 +207,10 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
     state = %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
 
-    case CodeHoverWorkflow.source_edited(state, buffer, event.version) do
-      {:dismissed, state} ->
-        {state, [{:render, 16}]}
-
-      :unchanged ->
-        if redraw_shown_buffer?(state, event) or
-             FileTreeFreshness.buffer_under_tree?(state, buffer) do
-          {state, [{:render, 16}]}
-        else
-          {state, []}
-        end
+    if redraw_shown_buffer?(state, event) or FileTreeFreshness.buffer_under_tree?(state, buffer) do
+      {state, [{:render, 16}]}
+    else
+      {state, []}
     end
   end
 
