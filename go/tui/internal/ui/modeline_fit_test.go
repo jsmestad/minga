@@ -132,18 +132,64 @@ func TestModelineHoverEchoesMeaningAndKey(t *testing.T) {
 	}
 }
 
-// Hover text fills only the room the segments leave; it never drops a segment.
-func TestModelineHoverNeverMovesSegments(t *testing.T) {
+func TestNarrowModelineMakesRoomWithoutMovingTheHoveredSegment(t *testing.T) {
+	status := protocol.StatusBar{
+		Left: []protocol.StatusSegment{
+			{Name: "mode", Text: "NORMAL"},
+			{Name: "needs_you", Text: "Needs you", State: 2, Label: "1 task needs you", Key: "SPC a a", Command: "agent_tasks"},
+			{Name: "filename", Text: "storyboard.ex ●"},
+			{Name: "git", Text: "main +11", Drop: 4},
+			{Name: "minga", Text: "Minga here", Drop: 5, HasCompact: true, State: 1},
+		},
+		Right: []protocol.StatusSegment{
+			{Name: "filetype", Text: "Elixir", Label: "Select file type", Key: "SPC f t", Drop: 2},
+			{Name: "position", Text: "1:1"},
+		},
+	}
+	for _, tc := range []struct {
+		index int
+		label string
+		cue   string
+	}{
+		{1, "◉ Needs you", "1 task needs you · SPC a a"},
+		{5, "Elixir", "Select file type · SPC f t"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			model := New(80, 24, nil)
+			model.chrome[generated.OPGuiStatusBar] = protocol.ChromePayload{Status: status}
+			model.layout = model.computeLayout()
+			_ = model.View()
+			zone := waitForZone(t, model, zoneIDModelineSegment(tc.index))
+			x, y := zone.StartX, zone.StartY
+			before := ansi.Strip(model.footerLines()[0])
+			updated, _ := model.Update(tea.MouseMotionMsg(tea.Mouse{X: x, Y: y}))
+			model = updated.(Model)
+			after := ansi.Strip(model.footerLines()[0])
+			start := strings.Index(after, tc.label)
+			if start < 0 || ansi.StringWidth(after[:start]) != x || !strings.Contains(after, tc.cue) {
+				t.Fatalf("missing cue or moved target at column %d:\nbefore %q\nafter  %q", x, before, after)
+			}
+			updated, _ = model.Update(tea.MouseMotionMsg(tea.Mouse{X: 0, Y: 0}))
+			if cleared := ansi.Strip(updated.(Model).footerLines()[0]); cleared != before {
+				t.Fatalf("leaving the modeline should restore its original layout:\nbefore %q\nafter  %q", before, cleared)
+			}
+		})
+	}
+}
+
+func TestNarrowModelineKeepsOptionalSegmentsWhenTheFullCueCannotFit(t *testing.T) {
 	model := New(70, 24, nil)
-	status := boardModeline()
-	model.chrome[generated.OPGuiStatusBar] = protocol.ChromePayload{Status: status}
-	before := ansi.Strip(model.renderStatusSegments(status))
-	model.modelineHoverSegment = 2
-	after := ansi.Strip(model.renderStatusSegments(status))
-	for _, kept := range []string{"NORMAL", "◉ Needs you", "change 1/2", "◐ 2/3", "W 2"} {
-		if strings.Contains(before, kept) != strings.Contains(after, kept) {
-			t.Fatalf("hovering changed whether %q shows:\nbefore %q\nafter  %q", kept, before, after)
-		}
+	model.chrome[generated.OPGuiStatusBar] = protocol.ChromePayload{Status: boardModeline()}
+	model.layout = model.computeLayout()
+	_ = model.View()
+	zone := waitForZone(t, model, zoneIDModelineSegment(1))
+	before := ansi.Strip(model.footerLines()[0])
+	if !strings.Contains(before, "W 2") {
+		t.Fatalf("the fixture must have optional content that would be hidden by an unsuccessful squeeze: %q", before)
+	}
+	updated, _ := model.Update(tea.MouseMotionMsg(tea.Mouse{X: zone.StartX, Y: zone.StartY}))
+	if after := ansi.Strip(updated.(Model).footerLines()[0]); after != before {
+		t.Fatalf("hovering should not hide optional content when the full cue cannot fit:\nbefore %q\nafter  %q", before, after)
 	}
 }
 

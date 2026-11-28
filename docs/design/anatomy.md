@@ -239,6 +239,8 @@ The message uses `body`; keys use `Typography.monospacedSmall` in the accent col
 
 The section order is diagnostic, signature, docs, attribution, as in [surfaces.md](surfaces.md#hover). Headings use `body` semibold, prose `body`, code `Typography.monospacedSmall`, attribution `caption` in the secondary colour. Pointer tooltips in the TUI go to the echo line instead of a popover.
 
+On a narrow terminal, optional modeline segments can give way to the hover hint, but the segment under the pointer stays in place. Move off the modeline to restore the normal layout.
+
 The macOS card uses a border without a shadow, so it does not darken the text outside the card. Documentation and footer actions use the popup's text colour; links and actions are underlined.
 
 ## The layout audit
