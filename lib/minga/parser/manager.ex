@@ -475,8 +475,7 @@ defmodule Minga.Parser.Manager do
     {_buffer_id, work} = BufferLifecycle.register(state.work, state.port.handle, buffer, config)
     {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
 
-    correlation =
-      EventCorrelation.new(registration.generation, registration.last_completed_version)
+    correlation = Minga.Parser.BufferRegistration.completed_correlation(registration)
 
     work = ParseSync.pump(work, state.port.handle, buffer)
     {:reply, correlation, %{state | work: work}}

@@ -120,20 +120,39 @@ defmodule Minga.Parser.BufferRegistration do
 
   @doc "Returns the correlation to publish for an admitted parser event."
   @spec correlation_for(t(), pos_integer() | :unversioned) :: {:ok, EventCorrelation.t()} | :stale
-  def correlation_for(%__MODULE__{phase: {:parsing, version, _}, generation: gen}, :unversioned) do
-    {:ok, EventCorrelation.new(gen, version)}
+  def correlation_for(
+        %__MODULE__{phase: {:parsing, version, target}, generation: gen},
+        :unversioned
+      ) do
+    {:ok, EventCorrelation.new(gen, version, target)}
   end
 
   def correlation_for(%__MODULE__{} = registration, :unversioned) do
-    {:ok, EventCorrelation.new(registration.generation, registration.last_completed_version)}
+    {:ok, completed_correlation(registration)}
   end
 
-  def correlation_for(%__MODULE__{} = registration, version) do
-    if accepts_version?(registration, version) do
-      {:ok, EventCorrelation.new(registration.generation, version)}
-    else
-      :stale
-    end
+  def correlation_for(
+        %__MODULE__{phase: {:parsing, version, target}, generation: gen},
+        version
+      ) do
+    {:ok, EventCorrelation.new(gen, version, target)}
+  end
+
+  def correlation_for(%__MODULE__{last_completed_version: version} = registration, version)
+      when version > 0 do
+    {:ok, completed_correlation(registration)}
+  end
+
+  def correlation_for(%__MODULE__{}, _version), do: :stale
+
+  @doc "Returns the correlation of the most recently completed parse, which read the buffer through `synced_sequence`."
+  @spec completed_correlation(t()) :: EventCorrelation.t()
+  def completed_correlation(%__MODULE__{} = registration) do
+    EventCorrelation.new(
+      registration.generation,
+      registration.last_completed_version,
+      registration.synced_sequence
+    )
   end
 
   @doc "Resets volatile parser state and requires a fresh full snapshot."

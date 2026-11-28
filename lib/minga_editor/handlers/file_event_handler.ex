@@ -211,18 +211,16 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   # A bulk change (undo, redo, a replaced document) carries no delta; its folds wait for the next parse.
   @spec move_folds(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           {EditorState.t(), boolean()}
-  defp move_folds(state, %Minga.Events.BufferChangedEvent{delta: nil}), do: {state, false}
-
-  defp move_folds(state, %Minga.Events.BufferChangedEvent{buffer: buffer, delta: delta} = event) do
+  defp move_folds(state, %Minga.Events.BufferChangedEvent{} = event) do
     windows = state.workspace.windows
 
-    case MingaEditor.State.Windows.apply_buffer_edit(windows, buffer, delta, event.source) do
-      ^windows ->
+    case MingaEditor.State.Windows.apply_buffer_change(windows, event) do
+      {^windows, _moved?} ->
         {state, false}
 
-      moved ->
-        workspace = MingaEditor.Session.State.set_windows(state.workspace, moved)
-        {%{state | workspace: workspace}, true}
+      {changed, moved?} ->
+        workspace = MingaEditor.Session.State.set_windows(state.workspace, changed)
+        {%{state | workspace: workspace}, moved?}
     end
   end
 

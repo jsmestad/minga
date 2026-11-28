@@ -307,6 +307,43 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert :render in effects
     end
 
+    test "fold ranges a parse computed before a newer change to the buffer are ignored and draw no frame" do
+      state = base_state()
+      buffer = active_buffer(state)
+      registered = EventCorrelation.new(make_ref(), 0)
+
+      state =
+        state
+        |> with_highlight(buffer)
+        |> then(fn state ->
+          current = HighlightSync.get_highlight(state, buffer)
+          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
+        end)
+
+      change = %Minga.Events.BufferChangedEvent{buffer: buffer, source: :user, sequence: 2}
+
+      {windows, false} =
+        MingaEditor.State.Windows.apply_buffer_change(state.workspace.windows, change)
+
+      state = %{
+        state
+        | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)
+      }
+
+      ranges = fn sequence ->
+        parse = %{registered | version: sequence, sequence: sequence}
+        {:minga_highlight, {:buffer_event, buffer, parse, {:fold_ranges, [{0, 5}]}}}
+      end
+
+      {stale_state, effects} = HighlightHandler.handle(state, ranges.(1))
+      refute :render in effects
+      assert active_window(stale_state).fold_ranges == []
+
+      {current_state, effects} = HighlightHandler.handle(stale_state, ranges.(2))
+      assert :render in effects
+      assert [%{start_line: 0, end_line: 5}] = active_window(current_state).fold_ranges
+    end
+
     test "every window that shows the buffer takes its fold ranges, the active one or not" do
       {state, other_buf} = state_with_visible_other_buffer(base_state())
 
