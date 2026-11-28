@@ -15,6 +15,7 @@ import ScreenCaptureKit
 import MingaUI
 import SwiftUI
 import Vision
+import os
 
 @MainActor
 enum StoryboardCapture {
@@ -390,21 +391,51 @@ enum StoryboardCapture {
                       let alphaAtExit = visibleAtExit[kCGWindowAlpha as String] as? Double,
                       alphaAtExit > 0 else { continue }
                 try requirePointer(targetPoint)
+                let lostFocus = OSAllocatedUnfairLock(initialState: false)
+                let notifications = NotificationCenter.default
+                let inactive = notifications.addObserver(forName: NSApplication.didResignActiveNotification, object: NSApp, queue: nil) { _ in
+                    lostFocus.withLock { $0 = true }
+                }
+                let resigned = notifications.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) { _ in
+                    lostFocus.withLock { $0 = true }
+                }
+                defer {
+                    notifications.removeObserver(inactive)
+                    notifications.removeObserver(resigned)
+                }
+                func requireFocus() throws {
+                    guard !lostFocus.withLock({ $0 }), NSApp.isActive, window.isKeyWindow else {
+                        throw Failure.notPresented("the preview lost focus during pointer departure")
+                    }
+                }
+                let pointedAtTarget = NSCursor.current.isEqual(NSCursor.pointingHand)
+                // Cross the rendered tracking edge with a sequence of real HID moves, not one warp.
+                for step in 1..<8 {
+                    try requireFocus()
+                    let y = targetPoint.y + (away.y - targetPoint.y) * CGFloat(step) / 8
+                    move(CGPoint(x: targetPoint.x, y: y))
+                    try await clock.sleep(for: .milliseconds(25))
+                }
+                try requireFocus()
                 try await verify(away)
+                print("TOOLTIP_PROBE departure_hand target=\(pointedAtTarget) away=\(NSCursor.current.isEqual(NSCursor.pointingHand))")
                 let dismissDeadline = clock.now.advanced(by: .seconds(4))
                 var lastAlpha: Double?
                 while clock.now < dismissDeadline {
+                    try requireFocus()
                     let listed = try onScreen().first { id($0) == popup.windowID }
                     lastAlpha = listed?[kCGWindowAlpha as String] as? Double
                     if listed == nil || lastAlpha == 0 {
                         try requirePointer(away)
                         try await settledPNG(window: window, host: host).write(to: output.appendingPathExtension("after.png"))
+                        try requireFocus()
                         print("TOOLTIP_PROBE dismissed reason=\(listed == nil ? "not_on_screen" : "transparent_panel")")
                         print("TOOLTIP_PROBE result=verified_owned_detached_help")
                         return
                     }
                     try await Task.sleep(for: .milliseconds(150))
                 }
+                try requireFocus()
                 print("TOOLTIP_PROBE away_window=\(popup.windowID) alpha=\(String(describing: lastAlpha))")
                 try await settledPNG(window: window, host: host).write(to: output.appendingPathExtension("away-editor.png"))
                 if let stillOwned = try await ownWindowFrames().first(where: { $0.windowID == popup.windowID }) {
