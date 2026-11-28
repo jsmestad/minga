@@ -75,6 +75,18 @@ struct AnchoredOverlayPlacementTests {
         #expect(clamped == 192)
     }
 
+    @Test("pointer hover leaves a different displayed caret row uncovered", arguments: [true, false])
+    func pointerHoverProtectsCaret(caretIsAbove: Bool) {
+        let caret = CGRect(x: 80, y: caretIsAbove ? 72 : 160, width: 8, height: cellHeight)
+        let placement = AnchoredOverlayPlacement.resolve(anchorRow: 6, cellHeight: cellHeight, measuredHeight: 260, viewportHeight: viewportHeight, desiredMaxHeight: desiredMaxHeight, preferredSide: .above, gap: gap, bottomInset: bottomInset, protectedCaret: caret)
+        #expect(placement.showsAbove != caretIsAbove)
+        if caretIsAbove {
+            #expect(placement.offsetY >= 7 * cellHeight + gap)
+        } else {
+            #expect(placement.offsetY + placement.maxHeight <= 6 * cellHeight - gap)
+        }
+    }
+
     private func resolve(anchorRow: Int, measuredHeight: CGFloat) -> AnchoredOverlayPlacement {
         AnchoredOverlayPlacement.resolve(anchorRow: anchorRow, cellHeight: cellHeight, measuredHeight: measuredHeight, viewportHeight: viewportHeight, desiredMaxHeight: desiredMaxHeight, preferredSide: .above, gap: gap, bottomInset: bottomInset)
     }
@@ -235,7 +247,7 @@ struct CompletionOverlayViewTests {
 
 @Suite("Semantic popup view structure")
 struct SemanticPopupViewTests {
-    @Test("Hover popup renders current lines and action")
+    @Test("Hover popup keeps its committed footer actions")
     @MainActor func hoverContent() throws {
         let state = HoverPopupState()
         state.update(visible: true, anchorRow: 2, anchorCol: 3, focused: true, scrollOffset: 0, rawLines: [
@@ -243,7 +255,7 @@ struct SemanticPopupViewTests {
                 Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "Current hover"),
             ]),
         ])
-        state.updateOpenAction(visible: true, name: "Open source")
+        state.updateOpenAction(.init(id: 45, showsActions: true, openLabel: "↩ conversation"))
 
         let strings = try HoverPopupOverlay(state: state, sendAction: nil)
             .environment(\.themeColors, ThemeColors())
@@ -251,8 +263,126 @@ struct SemanticPopupViewTests {
             .findAll(ViewInspectorQuery.text)
             .compactMap { try? $0.string() }
 
-        #expect(strings.contains("Current hover"))
-        #expect(strings.contains("Open"))
+        #expect(strings.contains("↩ conversation"))
+        #expect(strings.contains("g. actions"))
+    }
+
+    @Test("Native hover selection copies across logical lines, styling and link text")
+    @MainActor func hoverSelectionAcrossRichText() throws {
+        let state = HoverPopupState()
+        state.update(visible: true, anchorRow: 2, anchorCol: 3, focused: true, scrollOffset: 0, rawLines: [
+            Wire.HoverLine(lineType: .text, segments: [
+                Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: "zzalpha "),
+                Wire.HoverSegment(style: .bold, fgColor: nil, flags: 0, text: "BOLD"),
+            ]),
+            Wire.HoverLine(lineType: .text, segments: [
+                Wire.HoverSegment(style: .code, fgColor: nil, flags: 0, text: "x🙂 "),
+                Wire.HoverSegment(style: .link, fgColor: nil, flags: 0, text: "Guide", linkID: 2),
+                Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: " omegaqq"),
+            ]),
+        ], openAction: .init(id: 45, showsActions: true, openLabel: ""))
+        let content = try #require(state.content)
+        let document = HoverSelectableDocument(content: content, theme: ThemeColors(), maximumWidth: 320, sendAction: nil)
+            .document(foreground: .labelColor).text
+        let view = HoverDocumentTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.install(document, offerID: 45)
+        let expected = "alpha BOLD\nx🙂 Guide omega"
+        let range = NSRange(location: 2, length: expected.utf16.count)
+        view.setSelectedRange(range)
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        // TextKit's writer expects the native alias; consumers read it using the current plain-text type.
+        let nativeString = NSPasteboard.PasteboardType("NSStringPboardType")
+        #expect(view.writeSelection(to: pasteboard, types: [nativeString]))
+        #expect(pasteboard.string(forType: .string) == expected)
+
+        view.install(document, offerID: 45)
+        #expect(view.selectedRange() == range)
+        view.install(document, offerID: 46)
+        #expect(view.selectedRange().length == 0)
+
+        view.install(NSAttributedString(string: "e\u{301} Link"), offerID: 47)
+        view.setSelectedRange(NSRange(location: 3, length: 3))
+        view.install(NSAttributedString(string: "é Link"), offerID: 47)
+        #expect(Array(view.string.utf16) == Array("é Link".utf16))
+        #expect(view.selectedRange().length == 0)
+    }
+
+    @Test("The native accessibility links reflect the BEAM-selected link without changing the text range")
+    @MainActor func hoverAccessibilityLinkSelection() throws {
+        let state = HoverPopupState()
+        let view = HoverDocumentTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        defer { window.close() }
+
+        let links: [(UInt16, String)] = [(2, "One"), (3, "Two")]
+        for (selectedID, label) in links {
+            let segments = links.map { id, text in
+                Wire.HoverSegment(style: id == selectedID ? .selectedLink : .link, fgColor: nil, flags: 0, text: text, linkID: id)
+            }
+            state.update(visible: true, anchorRow: 0, anchorCol: 0, focused: true, scrollOffset: 0, rawLines: [
+                Wire.HoverLine(lineType: .text, segments: segments),
+            ], openAction: .init(id: 45, showsActions: true, openLabel: ""))
+            let content = try #require(state.content)
+            let document = HoverSelectableDocument(content: content, theme: ThemeColors(), maximumWidth: 320, sendAction: nil).document(foreground: .labelColor)
+            view.install(document.text, offerID: 45, selectedLink: document.selectedLink)
+            let selected = (view.accessibilitySelectedChildren() ?? []).compactMap {
+                ($0 as? NSAccessibilityElement)?.accessibilityTitle()
+            }
+            #expect(selected == [label])
+            #expect(view.selectedRange().length == 0)
+        }
+    }
+
+    @Test("A short review preview fits its content inside a narrow hover")
+    @MainActor func shortReviewPreviewFits() {
+        let state = HoverPopupState()
+        state.update(visible: true, anchorRow: 1, anchorCol: 3, focused: true, scrollOffset: 0, rawLines: [
+            "Minga’s change", "sticky.txt:2", "− gamma", "+ GAMMA",
+        ].map { line in
+            Wire.HoverLine(lineType: .text, segments: [Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: line)])
+        })
+
+        let hover = HoverPopupOverlay(state: state, maxWidth: 320, sendAction: nil)
+            .environment(\.themeColors, ThemeColors())
+            .frame(maxHeight: 300)
+        let size = NSHostingView(rootView: hover).fittingSize
+
+        #expect((60..<280).contains(size.width))
+        #expect((50..<160).contains(size.height))
+    }
+
+    @Test("Hover lays out trailing rules and wraps long lines at its width cap")
+    @MainActor func styledHoverExtent() {
+        let state = HoverPopupState()
+        func line(_ text: String) -> Wire.HoverLine {
+            Wire.HoverLine(lineType: .text, segments: [Wire.HoverSegment(style: .plain, fgColor: nil, flags: 0, text: text)])
+        }
+        func measure(_ lines: [Wire.HoverLine]) -> CGSize {
+            state.update(visible: true, anchorRow: 0, anchorCol: 0, focused: false, scrollOffset: 0, rawLines: lines)
+            let hover = HoverPopupOverlay(state: state, maxWidth: 180, sendAction: nil)
+                .environment(\.themeColors, ThemeColors())
+                .frame(maxHeight: 300)
+            return NSHostingView(rootView: hover).fittingSize
+        }
+
+        let short = measure([line("Short")])
+        let rule = Wire.HoverLine(lineType: .rule, segments: [])
+        let trailingRule = measure([line("Short"), rule])
+        #expect(trailingRule.height >= short.height + Spacing.xs)
+        #expect((170...180).contains(measure([rule]).width))
+
+        let long = measure([line(String(repeating: "A wrapped documentation line. ", count: 30))])
+        #expect((150...180).contains(long.width))
+        #expect((short.height * 2...300).contains(long.height))
     }
 
     @Test("Signature help renders current signature and parameter documentation")

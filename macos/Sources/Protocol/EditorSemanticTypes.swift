@@ -287,4 +287,7 @@ public extension Wire.FocusOwner {
     /// The shared menu uses the editor responder, not a native query field.
     static let actMenuSurface: UInt8 = 16
     var ownsActMenu: Bool { surface == Self.actMenuSurface }
+
+    /// An unfocused hover leaves keyboard ownership in the editor. A focused hover still routes through the editor view.
+    var retainsNativeHoverSelection: Bool { responderKind == .editorView && (surface == 0 || surface == 12) }
 }
