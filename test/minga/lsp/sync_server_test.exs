@@ -107,6 +107,41 @@ defmodule Minga.LSP.SyncServerTest do
       assert changes == [{0, 0, 0, 0, "x"}, {0, 1, 0, 1, "y"}]
     end
 
+    test "several undos in one debounce window leave an incremental client on the buffer's text",
+         %{
+           tmp_dir: dir,
+           sync: sync
+         } do
+      path = Path.join(dir, "undo.txt")
+      File.write!(path, "base\n")
+      buf = start_buffer(sync, file_path: path)
+      client = start_client(:incremental)
+      SyncServer.put_clients(buf, [client], sync.table)
+
+      for text <- ["one\n", "two\n", "three\n"] do
+        BufferProcess.move_to(buf, {0, 0})
+        BufferProcess.insert_text(buf, text)
+        BufferProcess.break_undo_coalescing(buf)
+      end
+
+      server_text = flush_to_client(sync, buf, client, "base\n")
+      assert server_text == BufferProcess.content(buf)
+
+      # Each undo returns the buffer to an earlier version, so the revisions of these changes go down.
+      for _ <- 1..3, do: assert(:ok = BufferProcess.undo(buf))
+
+      server_text = flush_to_client(sync, buf, client, server_text)
+      assert BufferProcess.content(buf) == "base\n"
+      assert server_text == "base\n"
+
+      # An edit and its undo in one window: the undo returns to the version before the edit.
+      BufferProcess.insert_text(buf, "x")
+      BufferProcess.break_undo_coalescing(buf)
+      assert :ok = BufferProcess.undo(buf)
+
+      assert flush_to_client(sync, buf, client, server_text) == "base\n"
+    end
+
     test "request admission flushes the latest revision before registering the request", %{
       tmp_dir: dir,
       sync: sync
@@ -442,6 +477,36 @@ defmodule Minga.LSP.SyncServerTest do
     start_supervised!({BufferProcess, [events_registry: sync.events] ++ opts},
       id: {:buffer, make_ref()}
     )
+  end
+
+  # Flushes the buffer's pending changes and returns the text a client holds after applying what it was sent.
+  defp flush_to_client(sync, buf, client, text) do
+    # The buffer publishes its changes after it replies, so wait for it and then for the sync server.
+    :sys.get_state(buf)
+    :sys.get_state(sync.name)
+    send(sync.name, {:flush_did_change, buf})
+    :sys.get_state(sync.name)
+    apply_client_messages(client, text)
+  end
+
+  defp apply_client_messages(client, text) do
+    receive do
+      {:client_cast, ^client, {:did_change_incremental, _uri, changes, _buf, _revision}} ->
+        apply_client_messages(client, Enum.reduce(changes, text, &apply_lsp_change/2))
+
+      {:client_cast, ^client, {:did_change, _uri, content, _buf, _revision}} ->
+        apply_client_messages(client, content)
+    after
+      0 -> text
+    end
+  end
+
+  # Columns are bytes: the test client negotiates UTF-8 positions.
+  defp apply_lsp_change({start_line, start_col, end_line, end_col, inserted}, text) do
+    starts = [0 | text |> :binary.matches("\n") |> Enum.map(fn {at, 1} -> at + 1 end)]
+    from = Enum.at(starts, start_line) + start_col
+    to = Enum.at(starts, end_line) + end_col
+    binary_part(text, 0, from) <> inserted <> binary_part(text, to, byte_size(text) - to)
   end
 
   defp changed_event(buf, delta, source, version) do

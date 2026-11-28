@@ -1,5 +1,6 @@
 defmodule Minga.Buffer.BufferChangedEventTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.EditSource
@@ -326,6 +327,65 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       assert [_] = buf |> BufferProcess.decorations() |> Decorations.virtual_texts_for_line(2)
     end
 
+    test "the conflict index after an undo is the one a fresh read of the text gives" do
+      conflict = "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n"
+      buf = start_supervised!({BufferProcess, content: "top\n" <> conflict <> "end"})
+      before = BufferProcess.conflicts(buf)
+      assert [_one] = before
+
+      BufferProcess.move_to(buf, {0, 0})
+      BufferProcess.insert_text(buf, "a\nb\n")
+      BufferProcess.break_undo_coalescing(buf)
+      refute BufferProcess.conflicts(buf) == before
+
+      BufferProcess.undo(buf)
+      assert BufferProcess.conflicts(buf) == before
+
+      BufferProcess.redo(buf)
+
+      assert BufferProcess.conflicts(buf) ==
+               start_supervised!({BufferProcess, content: "a\nb\ntop\n" <> conflict <> "end"},
+                 id: :fresh
+               )
+               |> BufferProcess.conflicts()
+    end
+
+    property "a consumer that applies every published edit holds the buffer's text after any edits, undos and redos" do
+      step =
+        StreamData.one_of([
+          StreamData.tuple(
+            {StreamData.constant(:insert), StreamData.integer(0..40),
+             StreamData.string([?a, ?\n, 0xE9, 0x1F600], min_length: 1, max_length: 4)}
+          ),
+          StreamData.tuple(
+            {StreamData.constant(:delete), StreamData.integer(0..40), StreamData.integer(1..3)}
+          ),
+          StreamData.constant(:undo),
+          StreamData.constant(:redo)
+        ])
+
+      check all(steps <- StreamData.list_of(step, max_length: 25), max_runs: 60) do
+        {:ok, buf} = BufferProcess.start_link(content: "one\ntwo\n")
+
+        final =
+          Enum.reduce(steps, "one\ntwo\n", fn step, shadow ->
+            apply_step(buf, step)
+
+            shadow =
+              case BufferProcess.consume_edit_deltas(buf, :shadow) do
+                {:ok, deltas} -> Enum.reduce(deltas, shadow, &apply_delta/2)
+                :reset_required -> BufferProcess.content(buf)
+              end
+
+            assert shadow == BufferProcess.content(buf)
+            shadow
+          end)
+
+        assert final == BufferProcess.content(buf)
+        GenServer.stop(buf)
+      end
+    end
+
     test "an undo too large to describe resets its consumers" do
       big = String.duplicate("x", 300_000)
       buf = start_supervised!({BufferProcess, content: "start"})
@@ -404,5 +464,35 @@ defmodule Minga.Buffer.BufferChangedEventTest do
 
       assert is_integer(version)
     end
+  end
+
+  defp apply_step(buf, {:insert, at, text}) do
+    BufferProcess.move_to(buf, position_at(buf, at))
+    BufferProcess.insert_text(buf, text)
+    BufferProcess.break_undo_coalescing(buf)
+  end
+
+  defp apply_step(buf, {:delete, at, count}) do
+    BufferProcess.move_to(buf, position_at(buf, at))
+    for _ <- 1..count, do: BufferProcess.delete_at(buf)
+    BufferProcess.break_undo_coalescing(buf)
+  end
+
+  defp apply_step(buf, :undo), do: BufferProcess.undo(buf)
+  defp apply_step(buf, :redo), do: BufferProcess.redo(buf)
+
+  # A position at a grapheme boundary of the buffer's text, chosen by an index that wraps.
+  defp position_at(buf, index) do
+    content = BufferProcess.content(buf)
+    graphemes = String.graphemes(content)
+    before = graphemes |> Enum.take(rem(index, length(graphemes) + 1)) |> Enum.join()
+    lines = String.split(before, "\n")
+    {length(lines) - 1, byte_size(List.last(lines))}
+  end
+
+  defp apply_delta(%EditDelta{} = delta, text) do
+    binary_part(text, 0, delta.start_byte) <>
+      delta.inserted_text <>
+      binary_part(text, delta.old_end_byte, byte_size(text) - delta.old_end_byte)
   end
 end

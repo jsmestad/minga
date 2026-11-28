@@ -32,4 +32,18 @@ defmodule MingaEditor.FoldUndoTest do
     send_keys_sync(ctx, "<C-r>")
     assert closed_folds(ctx) == [{11, 16}]
   end
+
+  test "undoing a line added inside a closed fold opens the fold, so the cursor the undo restores is in view" do
+    content = Enum.map_join(0..19, "\n", &"line #{&1}")
+    ctx = start_editor(content)
+    buffer = editor_state(ctx).workspace.buffers.active
+
+    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
+    send_keys_sync(ctx, "12GOinside<Esc>zM")
+    assert closed_folds(ctx) == [{10, 16}]
+
+    send_keys_sync(ctx, "u")
+    assert buffer_content(ctx) == content
+    assert closed_folds(ctx) == []
+  end
 end
