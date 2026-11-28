@@ -28,6 +28,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
   @chunk_size 64
   # Marks a row whose group starts in an earlier chunk.
   @earlier_chunk 0xFFFFFFFF
+  # One entry stands for fewer lines than this, so a full chunk's line total stays below the 32-bit marker.
+  @max_source_lines div(@earlier_chunk, @chunk_size)
 
   @type entry :: %{
           required(:id) => term(),
@@ -78,10 +80,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
   @spec new() :: t()
   def new, do: %__MODULE__{digest: ContentDigest.empty()}
 
-  @doc "Builds an entry that stands for `source_lines` source lines: one unless given."
+  @doc "Builds an entry that stands for `source_lines` source lines: one unless given, and fewer than #{@max_source_lines}."
   @spec entry(term(), non_neg_integer(), term(), non_neg_integer()) :: entry()
   def entry(id, content_hash, payload, source_lines \\ 1)
-      when is_integer(source_lines) and source_lines >= 0 and source_lines < @earlier_chunk,
+      when is_integer(source_lines) and source_lines >= 0 and source_lines < @max_source_lines,
       do: %{id: id, content_hash: content_hash, payload: payload, source_lines: source_lines}
 
   @spec from_entries([entry()]) :: t()

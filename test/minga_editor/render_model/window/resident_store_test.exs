@@ -440,9 +440,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
                Reader.scroll_anchor(reader, 5, self(), 11, :width_basis, {3, 0}, 1, 1)
     end
 
-    test "an entry cannot stand for more lines than the index can hold" do
+    test "a full chunk of the largest entries still counts its lines exactly" do
+      largest = div(0xFFFFFFFF, 64) - 1
+      weights = List.duplicate(largest, 64) ++ [0, 1]
+
+      store =
+        weights
+        |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+        |> ResidentStore.from_entries()
+
+      assert ResidentStore.line_count(store) == 64 * largest + 1
+      assert ResidentStore.anchor_at(store, 63) == {63 * largest, 0}
+      assert ResidentStore.anchor_at(store, 64) == {63 * largest, 1}
+      assert ResidentStore.visual_rank(store, 64 * largest - 1) == 63
+
       assert_raise FunctionClauseError, fn ->
-        ResidentStore.entry(:id, 0, :payload, 0xFFFFFFFF)
+        ResidentStore.entry(:id, 0, :payload, largest + 1)
       end
 
       assert_raise FunctionClauseError, fn -> ResidentStore.entry(:id, 0, :payload, -1) end
