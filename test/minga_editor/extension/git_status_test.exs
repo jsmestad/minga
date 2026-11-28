@@ -126,15 +126,14 @@ defmodule MingaEditor.Extension.GitStatusTest do
   end
 
   test "commit preparation reports a resolved repository without a running service", ctx do
-    file_path = Path.join(ctx.tmp_dir, "current.txt")
-    File.write!(file_path, "tracked text\n")
-    :ok = Stub.set_root(file_path, ctx.tmp_dir)
-    on_exit(fn -> Stub.clear(file_path) end)
+    :ok = Stub.set_root(ctx.tmp_dir, ctx.tmp_dir)
+    on_exit(fn -> Stub.clear(ctx.tmp_dir) end)
 
     assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
     assert :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
     state = TestHelpers.base_state(sidebar_registry: Sidebar.default_table())
-    :ok = Buffer.open(state.workspace.buffers.active, file_path)
+    tree = FileTree.set_project_root(state.workspace.file_tree, ctx.tmp_dir)
+    state = %{state | workspace: SessionState.set_file_tree(state.workspace, tree)}
 
     assert {unavailable, :repo_unavailable} = GitStatus.prepare_commit(state)
     assert NoticeWorkflow.message(unavailable) == "Git.Repo not available"
