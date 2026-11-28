@@ -552,22 +552,14 @@ defmodule MingaAgent.ArtifactStore.Blob do
          total,
          start,
          last,
-         [{number, expected} | rest],
+         [proof | rest],
          slices
        ) do
-    block_start = number * Limits.integrity_block_bytes()
-    block_count = min(Limits.integrity_block_bytes(), total - block_start)
-
-    with true <- block_count > 0,
-         {:ok, block} <- read_exact(io, header_size + block_start, block_count),
-         true <- :crypto.hash(:sha256, block) == expected do
+    with {:ok, block_start, block} <- read_verified_block(io, header_size, total, proof) do
       slice_start = max(start, block_start) - block_start
-      slice_end = min(last, block_start + block_count) - block_start
+      slice_end = min(last, block_start + byte_size(block)) - block_start
       slice = binary_part(block, slice_start, slice_end - slice_start)
       read_verified_slices(io, header_size, total, start, last, rest, [slice | slices])
-    else
-      false -> {:error, :artifact_corrupt}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -599,17 +591,33 @@ defmodule MingaAgent.ArtifactStore.Blob do
         ) :: {:ok, %{optional(non_neg_integer()) => binary()}} | {:error, term()}
   defp read_verified_blocks(_io, _header_size, _total, [], blocks), do: {:ok, blocks}
 
-  defp read_verified_blocks(io, header_size, total, [{number, expected} | rest], blocks) do
-    block_start = number * Limits.integrity_block_bytes()
-    count = min(Limits.integrity_block_bytes(), total - block_start)
-
-    with true <- count > 0,
-         {:ok, bytes} <- read_exact(io, header_size + block_start, count),
-         true <- :crypto.hash(:sha256, bytes) == expected do
+  defp read_verified_blocks(io, header_size, total, [{number, _digest} = proof | rest], blocks) do
+    with {:ok, _block_start, bytes} <- read_verified_block(io, header_size, total, proof) do
       read_verified_blocks(io, header_size, total, rest, Map.put(blocks, number, bytes))
+    end
+  end
+
+  @spec read_verified_block(
+          Files.io_device(),
+          non_neg_integer(),
+          non_neg_integer(),
+          block_hash()
+        ) :: {:ok, non_neg_integer(), binary()} | {:error, term()}
+  defp read_verified_block(io, header_size, total, {number, expected}) do
+    block_bytes = Limits.integrity_block_bytes()
+    block_start = number * block_bytes
+    count = min(block_bytes, total - block_start)
+
+    if count > 0 do
+      with {:ok, bytes} <- read_exact(io, header_size + block_start, count),
+           ^expected <- :crypto.hash(:sha256, bytes) do
+        {:ok, block_start, bytes}
+      else
+        {:error, _reason} = error -> error
+        _wrong_digest -> {:error, :artifact_corrupt}
+      end
     else
-      false -> {:error, :artifact_corrupt}
-      {:error, _reason} = error -> error
+      {:error, :artifact_corrupt}
     end
   end
 

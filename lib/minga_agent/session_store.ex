@@ -1550,38 +1550,54 @@ defmodule MingaAgent.SessionStore do
   end
 
   @spec validate_versioned_record(map(), String.t()) :: :ok | {:error, atom()}
-  defp validate_versioned_record(data, requested_id) do
-    version = data["version"]
+  defp validate_versioned_record(
+         %{
+           "version" => version,
+           "id" => id,
+           "timestamp" => timestamp,
+           "last_message_at" => last_message_at,
+           "title" => title,
+           "model_name" => model_name,
+           "provider_name" => provider_name,
+           "messages" => messages,
+           "message_ids" => message_ids,
+           "branches" => branches,
+           "pinned_ids" => pinned_ids,
+           "usage" => usage,
+           "continuation" => %{}
+         } = data,
+         id
+       )
+       when is_list(messages) do
     schema = snapshot_schema(data)
+    memory = data["memory"]
 
-    with true <- data["id"] == requested_id,
-         true <- non_empty_string?(data["id"]),
-         true <- valid_timestamp?(data["timestamp"]),
-         true <- valid_timestamp?(data["last_message_at"]),
-         true <- non_empty_string?(data["title"]),
-         true <- non_empty_string?(data["model_name"]),
-         true <- non_empty_string?(data["provider_name"]),
-         true <- valid_model_selection_field?(data),
-         true <-
-           is_list(data["messages"]) and
-             Enum.all?(data["messages"], &valid_snapshot_message?(&1, schema)),
-         true <- valid_v2_message_ids?(data["message_ids"], data["messages"]),
-         true <- valid_snapshot_branches?(data["branches"], schema),
-         true <- valid_v2_pins?(data["pinned_ids"], data["message_ids"], data["branches"]),
-         true <- valid_v2_usage?(data["usage"]),
-         true <- is_nil(data["memory"]) or is_binary(data["memory"]),
-         true <- is_map(data["continuation"]),
-         true <- valid_record_generation?(data, version) do
+    if non_empty_string?(id) and valid_timestamp?(timestamp) and
+         valid_timestamp?(last_message_at) and non_empty_string?(title) and
+         non_empty_string?(model_name) and non_empty_string?(provider_name) and
+         valid_model_selection_field?(data) and
+         valid_snapshot_transcript?(messages, message_ids, branches, pinned_ids, usage, schema) and
+         (is_nil(memory) or is_binary(memory)) and valid_record_generation?(data, version) do
       :ok
     else
-      _invalid -> {:error, :invalid_session_record}
+      {:error, :invalid_session_record}
     end
   end
+
+  defp validate_versioned_record(_data, _requested_id), do: {:error, :invalid_session_record}
 
   @spec snapshot_schema(map()) :: snapshot_schema()
   defp snapshot_schema(%{"version" => 3, "artifact_generation" => _generation}), do: :retention_v3
   defp snapshot_schema(%{"version" => 3}), do: :model_v3
   defp snapshot_schema(%{"version" => version}) when version in [2, 4, 5, @version], do: version
+
+  @spec valid_snapshot_transcript?([term()], term(), term(), term(), term(), snapshot_schema()) ::
+          boolean()
+  defp valid_snapshot_transcript?(messages, ids, branches, pins, usage, schema) do
+    Enum.all?(messages, &valid_snapshot_message?(&1, schema)) and
+      valid_v2_message_ids?(ids, messages) and valid_snapshot_branches?(branches, schema) and
+      valid_v2_pins?(pins, ids, branches) and valid_v2_usage?(usage)
+  end
 
   @spec non_empty_string?(term()) :: boolean()
   defp non_empty_string?(value), do: is_binary(value) and value != ""
