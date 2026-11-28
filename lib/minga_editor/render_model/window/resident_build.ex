@@ -143,7 +143,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
     Minga.Telemetry.execute([:minga, :render, :full_hydration], %{count: 1}, %{reason: reason})
     {payloads, font_registry} = inputs.build_all.(inputs.font_registry)
-    store = ResidentStore.from_entries(Enum.map(payloads, &to_store_entry/1))
+    store = ResidentStore.from_entries(Enum.map(payloads, &store_entry/1))
 
     validate_line_count!(store, count)
 
@@ -236,7 +236,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
               store,
               first + shift,
               removed,
-              Enum.map(inserted, &to_store_entry/1)
+              Enum.map(inserted, &store_entry/1)
             )
 
           splice = RowSplice.new(first, removed, Enum.map(inserted, & &1.row))
@@ -302,8 +302,17 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp hydration_reason(_, %{reset?: true}), do: :reset_required
   defp hydration_reason(_, _), do: :composition_context
 
-  defp to_store_entry(%VisualRow{row: %Row{} = row} = payload),
-    do: ResidentStore.entry(row.row_id, row.content_hash, payload)
+  @doc """
+  Builds the store entry for a visual row, with the number of source lines the row stands for.
+
+  A wrap continuation belongs to the line its first row starts, so it stands for none. Every other row stands for one line.
+  """
+  @spec store_entry(VisualRow.t()) :: ResidentStore.entry()
+  def store_entry(%VisualRow{row: %Row{row_type: :wrap_continuation} = row} = payload),
+    do: ResidentStore.entry(row.row_id, row.content_hash, payload, 0)
+
+  def store_entry(%VisualRow{row: %Row{} = row} = payload),
+    do: ResidentStore.entry(row.row_id, row.content_hash, payload, 1)
 
   defp retained_of(payloads),
     do: Map.new(payloads, &VisualRow.retained_row/1)

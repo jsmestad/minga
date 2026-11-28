@@ -143,11 +143,10 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
 
     # Relative wheel input uses the live anchor, independent of settled scroll authority.
     with {:ok, {^buffer, ^version, ^basis, root, _}} <- read(table, key),
-         {:ok, {size, lines, _, _, _, _, _}} when lines > 0 <-
+         {:ok, {size, lines, _, _, _, _, _, _}} when lines > 0 <-
            read(table, {:node_header, root}),
          line = min(line, lines - 1),
-         first when is_integer(first) <- ResidentStore.select_start(root, line, header),
-         last when is_integer(last) <- next_line_rank(root, line + 1, lines, size, header),
+         {first, last} <- ResidentStore.group_ranks(root, line, {size, lines}, header),
          bottom = max(size - fitted, 0),
          current = min(first + min(offset, last - first - 1), bottom),
          target = current |> Kernel.+(delta) |> max(0) |> min(bottom),
@@ -187,7 +186,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
            read(table, {:lease, window_id, presentation_id}),
          identity = {buffer, version, basis, root, settled_scroll_seq},
          {:ok, ^identity} <- read(table, key),
-         {:ok, {size, _, _, _, _, _, _}} <- read(table, {:node_header, root}),
+         {:ok, {size, _, _, _, _, _, _, _}} <- read(table, {:node_header, root}),
          bottom = max(size - fitted, 0),
          target = min(rank, bottom),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, &rank_header(table, &1)),
@@ -199,15 +198,10 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
     end
   end
 
-  defp next_line_rank(_root, lines, lines, size, _header), do: size
-
-  defp next_line_rank(root, line, _lines, _size, header),
-    do: ResidentStore.select_start(root, line, header)
-
   defp rank_header(table, ref) do
     case read(table, {:node_header, ref}) do
-      {:ok, {_, _, left, left_size, left_lines, starts, right}} ->
-        {:ok, {left, left_size, left_lines, starts, right}}
+      {:ok, {_, _, left, left_size, left_lines, line_index, right, left_tail}} ->
+        {:ok, {left, left_size, left_lines, line_index, right, left_tail}}
 
       _ ->
         :error
@@ -223,7 +217,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
   defp row_at(_table, {:resident, nil}, _row_index), do: {:error, :row_not_found}
 
   defp row_at(table, {:resident, root}, row_index) do
-    with {:ok, {size, _, _, _, _, _, _}} when row_index >= 0 and row_index < size <-
+    with {:ok, {size, _, _, _, _, _, _, _}} when row_index >= 0 and row_index < size <-
            read(table, {:node_header, root}),
          {:ok, node, offset, line} <-
            ResidentStore.locate_rank(root, row_index, &rank_header(table, &1)),
@@ -231,7 +225,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
          %{payload: payload} <- elem(entries, offset) do
       {:ok, ResidentStore.project_payload(payload, line)}
     else
-      {:ok, {_, _, _, _, _, _, _}} -> {:error, :row_not_found}
+      {:ok, {_, _, _, _, _, _, _, _}} -> {:error, :row_not_found}
       false -> {:error, :row_not_found}
       :error -> {:error, :unavailable}
       {:error, :unavailable} -> {:error, :unavailable}
