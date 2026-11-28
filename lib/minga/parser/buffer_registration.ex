@@ -109,15 +109,6 @@ defmodule Minga.Parser.BufferRegistration do
 
   def synchronized?(%__MODULE__{}, _required_sequence), do: false
 
-  @doc "Returns whether a version belongs to the current or most recently completed parse."
-  @spec accepts_version?(t(), pos_integer()) :: boolean()
-  def accepts_version?(%__MODULE__{phase: {:parsing, version, _target}}, version), do: true
-
-  def accepts_version?(%__MODULE__{last_completed_version: version}, version) when version > 0,
-    do: true
-
-  def accepts_version?(%__MODULE__{}, _version), do: false
-
   @doc "Returns the correlation to publish for an admitted parser event."
   @spec correlation_for(t(), pos_integer() | :unversioned) :: {:ok, EventCorrelation.t()} | :stale
   def correlation_for(
