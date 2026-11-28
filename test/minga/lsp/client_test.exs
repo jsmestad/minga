@@ -571,6 +571,30 @@ defmodule Minga.LSP.ClientTest do
       assert_cancel_diagnostic(diag_server)
       refute_receive {:lsp_response, ^abandoned_ref, _result}, 100
     end
+
+    @tag report_cancellations: true
+    test "a timed-out request is canceled once and ignores its late response", %{
+      client: client,
+      diag_server: diag_server
+    } do
+      ref = Client.request(client, "mock/stall", %{})
+      assert %{"events" => [%{"method" => "mock/stall", "id" => id}]} = transcript(client)
+
+      send(client, {:request_timeout, id})
+      assert_receive {:lsp_response, ^ref, {:error, :timeout}}, @event_timeout
+      assert_cancel_diagnostic(diag_server)
+
+      send(client, {:request_timeout, id})
+
+      assert %{
+               "events" => [
+                 %{"method" => "mock/stall", "id" => ^id},
+                 %{"method" => "$/cancelRequest", "id" => ^id}
+               ]
+             } = transcript(client)
+
+      refute_received {:lsp_response, ^ref, _result}
+    end
   end
 
   defp assert_cancel_diagnostic(diag_server) do

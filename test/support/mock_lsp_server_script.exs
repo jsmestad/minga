@@ -150,8 +150,8 @@ defmodule MockServer do
     record_transcript("textDocument/didClose", %{"uri" => uri})
   end
 
-  defp handle_message(%{"method" => "mock/stall", "id" => _id}) do
-    :ok
+  defp handle_message(%{"method" => "mock/stall", "id" => id}) do
+    record_transcript("mock/stall", %{"id" => id})
   end
 
   # Declares a body larger than the client's framing limit without sending it, so the client stops on the header.
@@ -212,6 +212,7 @@ defmodule MockServer do
 
   defp handle_message(%{"method" => "$/cancelRequest", "params" => %{"id" => id}}) do
     if report_cancellations?() do
+      record_transcript("$/cancelRequest", %{"id" => id})
       send_test_diagnostic("file:///tmp/cancel-request-test.ex", "CANCEL", inspect(id))
       send_response(id, "late response after cancellation")
     end

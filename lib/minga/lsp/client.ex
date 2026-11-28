@@ -706,13 +706,13 @@ defmodule Minga.LSP.Client do
   end
 
   def handle_info({:request_timeout, id}, state) do
-    case RequestRegistry.fetch(state.requests, id) do
-      :error ->
+    case RequestRegistry.pop(state.requests, id) do
+      {nil, _requests} ->
         {:noreply, state}
 
-      {:ok, %{from: from, method: method}} ->
+      {%{from: from, method: method} = entry, requests} ->
         Log.warning(:lsp, "LSP request #{method} (id=#{id}) timed out")
-        state = cancel_request_by_id(state, id)
+        state = cancel_popped_request(%{state | requests: requests}, id, entry)
         reply_to_caller(from, {:error, :timeout})
         {:noreply, state}
     end
@@ -853,12 +853,12 @@ defmodule Minga.LSP.Client do
 
   @spec handle_response(JsonRpc.id(), {:ok, term()} | {:error, map()}, State.t()) :: State.t()
   defp handle_response(id, result, state) do
-    case RequestRegistry.fetch(state.requests, id) do
-      :error ->
+    case RequestRegistry.pop(state.requests, id) do
+      {nil, _requests} ->
         discard_or_log_unknown_response(state, id)
 
-      {:ok, %{method: method, from: from}} ->
-        state = drop_pending(state, id)
+      {%{method: method, from: from} = entry, requests} ->
+        release_pending(entry)
 
         case result do
           {:ok, _} ->
@@ -868,7 +868,7 @@ defmodule Minga.LSP.Client do
             Log.debug(:lsp, "← #{method} (id: #{id}, error: #{inspect(err)})")
         end
 
-        handle_method_response(method, result, from, state)
+        handle_method_response(method, result, from, %{state | requests: requests})
     end
   end
 
@@ -1531,27 +1531,27 @@ defmodule Minga.LSP.Client do
 
   @spec cancel_request_by_id(State.t(), integer()) :: State.t()
   defp cancel_request_by_id(state, id) do
-    case RequestRegistry.fetch(state.requests, id) do
-      {:ok, _entry} ->
-        send_notification(state, "$/cancelRequest", %{"id" => id})
-        state |> drop_pending(id) |> put_canceled_tombstone(id)
-
-      :error ->
-        state
-    end
-  end
-
-  @spec drop_pending(State.t(), integer()) :: State.t()
-  defp drop_pending(state, id) do
     case RequestRegistry.pop(state.requests, id) do
       {nil, _requests} ->
         state
 
       {entry, requests} ->
-        if entry.timer, do: Process.cancel_timer(entry.timer)
-        if entry.caller_monitor, do: Process.demonitor(entry.caller_monitor, [:flush])
-        %{state | requests: requests}
+        cancel_popped_request(%{state | requests: requests}, id, entry)
     end
+  end
+
+  @spec cancel_popped_request(State.t(), integer(), State.pending_entry()) :: State.t()
+  defp cancel_popped_request(state, id, entry) do
+    send_notification(state, "$/cancelRequest", %{"id" => id})
+    release_pending(entry)
+    put_canceled_tombstone(state, id)
+  end
+
+  @spec release_pending(State.pending_entry()) :: :ok
+  defp release_pending(%{timer: timer, caller_monitor: monitor}) do
+    if timer, do: Process.cancel_timer(timer)
+    if monitor, do: Process.demonitor(monitor, [:flush])
+    :ok
   end
 
   @spec put_canceled_tombstone(State.t(), integer()) :: State.t()

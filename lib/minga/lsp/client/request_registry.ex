@@ -37,10 +37,6 @@ defmodule Minga.LSP.Client.RequestRegistry do
     }
   end
 
-  @doc "Fetches a pending request by JSON-RPC id."
-  @spec fetch(t(), integer()) :: {:ok, pending_entry()} | :error
-  def fetch(%__MODULE__{} = registry, id), do: Map.fetch(registry.pending, id)
-
   @doc "Returns every pending request entry."
   @spec pending_entries(t()) :: [pending_entry()]
   def pending_entries(%__MODULE__{} = registry), do: Map.values(registry.pending)
