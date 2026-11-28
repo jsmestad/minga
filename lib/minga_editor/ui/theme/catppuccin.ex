@@ -12,6 +12,8 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   alias MingaEditor.UI.Theme.Builder
   alias MingaEditor.UI.Theme.Palette
 
+  @latte_accent_ink 0x1650C0
+
   @doc "Builds a full `MingaEditor.UI.Theme.t()` struct from a Catppuccin palette map."
   @spec build(atom(), map()) :: MingaEditor.UI.Theme.t()
   def build(name, p) do
@@ -68,7 +70,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
       warning: 0xA86D10,
       waiting: 0x7C7F93,
       done: 0x388E25,
-      group: 0x1650C0
+      group: @latte_accent_ink
     }
   end
 
@@ -85,7 +87,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   defp overrides(:catppuccin_latte, p) do
     %{
       syntax: syntax(p),
-      gutter: %{current_fg: p.lavender, fg: p.subtext1},
+      gutter: %{current_fg: @latte_accent_ink, fg: p.subtext1},
       popup: %{border_fg: p.overlay2},
       editor: %{split_border_fg: p.overlay2}
     }

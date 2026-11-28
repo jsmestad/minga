@@ -77,6 +77,17 @@ defmodule MingaEditor.UI.Theme.RoleContrastTest do
     assert failures == [], Enum.join(failures, "\n")
   end
 
+  test "Latte distinguishes the current line number on both editor backgrounds" do
+    theme = Theme.CatppuccinLatte.theme()
+    current = theme.gutter.current_fg
+
+    assert current != theme.gutter.fg
+
+    for bg <- [theme.editor.bg, theme.editor.cursorline_bg] do
+      assert contrast(current, bg) >= Tokens.contrast_target(:text)
+    end
+  end
+
   test "needs_you, failure and done keep distinct colours in every theme" do
     for module <- @theme_modules do
       theme = module.theme()
