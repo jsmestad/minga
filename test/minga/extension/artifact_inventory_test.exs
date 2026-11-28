@@ -37,4 +37,18 @@ defmodule Minga.Extension.ArtifactInventoryTest do
     assert {:error, {:invalid_beam, ^trailing, :invalid_container}} =
              ArtifactInventory.validate_in_disposable(dir, staging, max_total_bytes: total)
   end
+
+  test "checks that an atom name is complete before decoding UTF-8", %{tmp_dir: dir} do
+    filename = "Elixir.AtomNameFixture.beam"
+
+    for {size, reason} <- [{2, :truncated_atom_name}, {1, :invalid_utf8_atom}] do
+      atoms = <<1::unsigned-big-32, size, 255>>
+      chunk = <<"AtU8", byte_size(atoms)::unsigned-big-32, atoms::binary, 0::16>>
+      beam = <<"FOR1", byte_size(chunk) + 4::unsigned-big-32, "BEAM", chunk::binary>>
+      File.write!(Path.join(dir, filename), beam)
+
+      assert {:error, {:invalid_beam, ^filename, ^reason}} =
+               ArtifactInventory.validate_in_disposable(dir, {:staging, []}, [])
+    end
+  end
 end

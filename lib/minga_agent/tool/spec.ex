@@ -55,7 +55,7 @@ defmodule MingaAgent.Tool.Spec do
   @type build_fun :: (term() -> callback())
 
   @typep argument_validation ::
-           {:ok, term()} | {:error, {:invalid_tool_arguments, term()}}
+           {:ok, term(), boolean()} | {:error, {:invalid_tool_arguments, term()}}
 
   @typedoc "A tool specification."
   @type t :: %__MODULE__{
@@ -195,7 +195,7 @@ defmodule MingaAgent.Tool.Spec do
   @spec validate_arguments(t(), map()) :: {:ok, map()} | {:error, term()}
   def validate_arguments(%__MODULE__{parameter_validator: validator} = spec, args)
       when is_map(args) do
-    with {:ok, json_args} <- validation_value(args),
+    with {:ok, json_args, _changed?} <- validation_value(args),
          {:ok, _validated} <- JSV.validate(json_args, validator, cast: false) do
       validate_sdk_arguments(spec, args)
     end
@@ -219,58 +219,63 @@ defmodule MingaAgent.Tool.Spec do
   defp validation_value(%_{}), do: {:error, {:invalid_tool_arguments, :non_json_value}}
 
   defp validation_value(value) when is_map(value),
-    do: Enum.reduce_while(value, {:ok, value}, &validation_entry(&1, &2, value))
+    do: Enum.reduce_while(value, {:ok, value, false}, &validation_entry(&1, &2, value))
 
   defp validation_value([_ | _] = value), do: validation_list(value)
-  defp validation_value([]), do: {:ok, []}
+  defp validation_value([]), do: {:ok, [], false}
 
   defp validation_value(value) when is_atom(value) and value not in [true, false, nil],
-    do: {:ok, Atom.to_string(value)}
+    do: {:ok, Atom.to_string(value), true}
 
   defp validation_value(value)
        when is_binary(value) or is_number(value) or value in [true, false, nil],
-       do: {:ok, value}
+       do: {:ok, value, false}
 
   defp validation_value(_value), do: {:error, {:invalid_tool_arguments, :non_json_value}}
 
-  @spec validation_entry({term(), term()}, {:ok, map()}, map()) ::
-          {:cont, {:ok, map()}} | {:halt, argument_validation()}
-  defp validation_entry({key, value}, {:ok, normalized}, original) do
-    with {:ok, json_key} <- validation_key(key, original),
-         {:ok, json_value} <- validation_value(value) do
-      updated =
-        if key === json_key and value === json_value,
-          do: normalized,
-          else: normalized |> Map.delete(key) |> Map.put(json_key, json_value)
+  @spec validation_entry({term(), term()}, {:ok, map(), boolean()}, map()) ::
+          {:cont, {:ok, map(), boolean()}} | {:halt, argument_validation()}
+  defp validation_entry({key, value}, {:ok, normalized, _changed?} = current, original) do
+    with {:ok, json_key, renamed?} <- validation_key(key, original),
+         {:ok, json_value, value_changed?} <- validation_value(value) do
+      cond do
+        renamed? ->
+          next = normalized |> Map.delete(key) |> Map.put(json_key, json_value)
+          {:cont, {:ok, next, true}}
 
-      {:cont, {:ok, updated}}
+        value_changed? ->
+          {:cont, {:ok, Map.put(normalized, key, json_value), true}}
+
+        true ->
+          {:cont, current}
+      end
     else
       {:error, _reason} = error -> {:halt, error}
     end
   end
 
   @spec validation_key(term(), map()) :: argument_validation()
-  defp validation_key(key, _original) when is_binary(key), do: {:ok, key}
+  defp validation_key(key, _original) when is_binary(key), do: {:ok, key, false}
 
   defp validation_key(key, original) when is_atom(key) do
     json_key = Atom.to_string(key)
 
     if Map.has_key?(original, json_key),
       do: {:error, {:invalid_tool_arguments, {:ambiguous_key, json_key}}},
-      else: {:ok, json_key}
+      else: {:ok, json_key, true}
   end
 
   defp validation_key(_key, _original), do: {:error, {:invalid_tool_arguments, :non_json_key}}
 
   @spec validation_list(term()) :: argument_validation()
-  defp validation_list([]), do: {:ok, []}
+  defp validation_list([]), do: {:ok, [], false}
 
   defp validation_list([head | tail] = original) do
-    with {:ok, json_head} <- validation_value(head),
-         {:ok, json_tail} <- validation_list(tail) do
-      if head === json_head and tail === json_tail,
-        do: {:ok, original},
-        else: {:ok, [json_head | json_tail]}
+    with {:ok, json_head, head_changed?} <- validation_value(head),
+         {:ok, json_tail, tail_changed?} <- validation_list(tail) do
+      if head_changed? or tail_changed?,
+        do: {:ok, [json_head | json_tail], true},
+        else: {:ok, original, false}
     end
   end
 

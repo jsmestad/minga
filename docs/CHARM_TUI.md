@@ -37,7 +37,7 @@ bin/minga path/to/file
 
 The Charm renderer targets the Semantic UI path, not the legacy cell-grid path. It decodes and renders:
 
-- semantic editor rows and spans
+- semantic editor rows and spans. A fold chevron keeps its own color without changing the line number's style or the gutter's current-line background.
 - tab bar and workspace chrome
 - status bar and minibuffer
 - file tree, including BEAM-gated zero-latency local selection preview for unmodified j/k and Up/Down

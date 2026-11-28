@@ -200,16 +200,16 @@ defmodule Minga.Config.Hooks do
 
   @spec dispatch_event(state(), event(), [term()]) :: state()
   defp dispatch_event(state, event, args) do
-    hooks = state.hooks |> Map.get(event, []) |> Enum.reverse()
+    case Map.get(state.hooks, event, []) do
+      [] ->
+        state
 
-    if hooks == [] do
-      state
-    else
-      if Map.has_key?(state.runners, event) do
-        enqueue_or_drop(state, event, args)
-      else
-        start_runner(state, event, hooks, args)
-      end
+      [_ | _] = registrations ->
+        if Map.has_key?(state.runners, event) do
+          enqueue_or_drop(state, event, args)
+        else
+          start_runner(state, event, registrations, args)
+        end
     end
   end
 
@@ -229,11 +229,11 @@ defmodule Minga.Config.Hooks do
     end
   end
 
-  @spec start_runner(state(), event(), [function()], [term()]) :: state()
-  defp start_runner(state, event, hooks, args) do
+  @spec start_runner(state(), event(), nonempty_list(function()), [term()]) :: state()
+  defp start_runner(state, event, [_ | _] = registrations, args) do
     {:ok, pid} =
       Task.Supervisor.start_child(state.task_supervisor, fn ->
-        run_hooks_sequentially(hooks, event, args)
+        registrations |> Enum.reverse() |> run_hooks_sequentially(event, args)
       end)
 
     ref = Process.monitor(pid)
@@ -242,7 +242,7 @@ defmodule Minga.Config.Hooks do
 
   @spec run_hooks_sequentially([function()], event(), [term()]) :: :ok
   defp run_hooks_sequentially(hooks, event, args) do
-    for hook <- hooks do
+    Enum.each(hooks, fn hook ->
       try do
         apply(hook, args)
       rescue
@@ -255,9 +255,7 @@ defmodule Minga.Config.Hooks do
             "Hook #{event} crashed: #{inspect(kind)} #{inspect(reason)}"
           )
       end
-    end
-
-    :ok
+    end)
   end
 
   @spec maybe_drain_queue(state(), event()) :: state()
@@ -266,14 +264,10 @@ defmodule Minga.Config.Hooks do
 
     case :queue.out(queue) do
       {{:value, args}, rest} ->
-        hooks = state.hooks |> Map.get(event, []) |> Enum.reverse()
+        # Reset clears both registrations and queues, so an admitted invocation still has hooks.
+        registrations = Map.fetch!(state.hooks, event)
         state = %{state | queues: Map.put(state.queues, event, rest)}
-
-        if hooks == [] do
-          maybe_drain_queue(state, event)
-        else
-          start_runner(state, event, hooks, args)
-        end
+        start_runner(state, event, registrations, args)
 
       {:empty, _} ->
         state

@@ -314,10 +314,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     # Viewport stays where the user scrolled it until the cursor moves.
     now = System.monotonic_time(:millisecond)
 
-    {window, follow_cursor} =
-      if is_active,
-        do: Window.scroll_follow_cursor?(window, {cursor_line, cursor_byte_col}, now),
-        else: {window, true}
+    follow_cursor =
+      not is_active or Window.scroll_follow_cursor?(window, {cursor_line, cursor_byte_col}, now)
 
     {expected_version, changed_snapshot, base_snapshot} = render_observation!(window)
 

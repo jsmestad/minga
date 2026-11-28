@@ -128,16 +128,24 @@ defmodule Minga.Editing.Completion.SessionTest do
     assert Session.incomplete_providers(session) == [{incomplete_provider, self()}]
 
     new_ref = make_ref()
-    retriggered = Session.retrigger(session, 2, 8, [{incomplete_provider, self(), new_ref}])
+    new_client = start_supervised!({Agent, fn -> :provider end})
+    retriggered = Session.retrigger(session, 2, 8, [{incomplete_provider, new_client, new_ref}])
 
     assert Enum.map(Session.items(retriggered), & &1.label) == ["kept", "old"]
     assert Session.accept_batch(retriggered, old_incomplete) == :stale
+    assert Session.accepted_client(retriggered, incomplete_provider) == self()
+    assert Session.incomplete_providers(retriggered) == [{incomplete_provider, self()}]
+    assert Session.retrigger_providers(retriggered) == [{incomplete_provider, new_client}]
+
+    assert {:ok, failed} = Session.fail_request(retriggered, incomplete_provider, new_ref)
+    assert Session.accepted_client(failed, incomplete_provider) == self()
+    assert Session.retrigger_providers(failed) == [{incomplete_provider, self()}]
 
     refreshed =
       batch(
         retriggered,
         incomplete_provider,
-        self(),
+        new_client,
         new_ref,
         [%{"label" => "new"}],
         false
@@ -145,6 +153,7 @@ defmodule Minga.Editing.Completion.SessionTest do
 
     assert {:ok, refreshed_session} = Session.accept_batch(retriggered, refreshed)
     assert Enum.map(Session.items(refreshed_session), & &1.label) == ["kept", "new"]
+    assert Session.accepted_client(refreshed_session, incomplete_provider) == new_client
   end
 
   test "selection remains attached to the same item across provider merges" do
@@ -312,7 +321,7 @@ defmodule Minga.Editing.Completion.SessionTest do
 
     assert dismissed.dismissed?
     assert dismissed.provider_requests == %{}
-    assert dismissed.batches == %{}
+    assert Session.accepted_client(dismissed, :provider) == nil
     assert dismissed.selected_item_id == nil
     assert dismissed.previewed_item_id == nil
     assert dismissed.resolve == nil

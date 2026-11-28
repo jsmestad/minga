@@ -375,6 +375,101 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       assert {_state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
     end
 
+    test "an edit that moves a fold moves it in every window showing the buffer and schedules a frame" do
+      state = base_state()
+      windows = state.workspace.windows
+      {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
+
+      ranges = [Minga.Editing.Fold.Range.new!(10, 20)]
+      other = MingaEditor.Window.new(id + 100, buffer, 24, 80)
+
+      windows =
+        windows
+        |> MingaEditor.State.Windows.add_window(other)
+        |> MingaEditor.State.Windows.set_fold_ranges(id, ranges)
+        |> MingaEditor.State.Windows.set_fold_ranges(other.id, ranges)
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      added_above = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      added_below = Minga.Buffer.EditDelta.insertion(0, {30, 0}, "\n", {31, 0})
+
+      # The user's own command draws its edit, but that frame may predate this event, so a moved fold needs one more.
+      for source <- [:user, :unknown] do
+        event = %Minga.Events.BufferChangedEvent{
+          sequence: 1,
+          buffer: buffer,
+          source: source,
+          delta: added_above
+        }
+
+        assert {new_state, [{:render, 16}]} =
+                 FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+        for window_id <- [id, other.id] do
+          {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, window_id)
+          assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+        end
+      end
+
+      below = %Minga.Events.BufferChangedEvent{
+        sequence: 1,
+        buffer: buffer,
+        source: :user,
+        delta: added_below
+      }
+
+      assert {^state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, below})
+    end
+
+    test "a line the user opens inside a closed fold opens it only in the window they type in" do
+      state = base_state()
+      windows = state.workspace.windows
+      {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
+      assert windows.active == id
+
+      ranges = [Minga.Editing.Fold.Range.new!(10, 20)]
+      other = MingaEditor.Window.new(id + 100, buffer, 24, 80)
+
+      windows =
+        Enum.reduce(
+          [id, other.id],
+          MingaEditor.State.Windows.add_window(windows, other),
+          fn window_id, acc ->
+            {:ok, window} = MingaEditor.State.Windows.fetch(acc, window_id)
+
+            window =
+              window
+              |> MingaEditor.Window.set_fold_ranges(ranges)
+              |> MingaEditor.Window.fold_at(10)
+
+            MingaEditor.State.Windows.replace_buffer_windows(acc, buffer, %{window_id => window})
+          end
+        )
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      opened_below_summary = Minga.Buffer.EditDelta.insertion(0, {10, 4}, "\n", {11, 0})
+
+      closed = fn new_state, window_id ->
+        {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, window_id)
+        Enum.map(MingaEditor.FoldMap.folds(window.fold_map), &{&1.start_line, &1.end_line})
+      end
+
+      for {source, typing_window} <- [{:user, []}, {{:lsp, :elixir_ls}, [{10, 21}]}] do
+        event = %Minga.Events.BufferChangedEvent{
+          sequence: 1,
+          buffer: buffer,
+          source: source,
+          delta: opened_below_summary
+        }
+
+        {new_state, [{:render, 16}]} =
+          FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+        assert closed.(new_state, id) == typing_window
+        assert closed.(new_state, other.id) == [{10, 21}]
+      end
+    end
+
     test "project rebuild immediately publishes the new root loading state", %{tmp_dir: tmp_dir} do
       old_root = Path.join(tmp_dir, "old")
       new_root = Path.join(tmp_dir, "new")

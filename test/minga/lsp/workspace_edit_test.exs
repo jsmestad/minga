@@ -50,35 +50,18 @@ defmodule Minga.LSP.WorkspaceEditTest do
       assert second["range"]["start"]["line"] == 2
     end
 
-    test "parses changes format with multiple files" do
-      edit = %{
-        "changes" => %{
-          "file:///project/a.ex" => [
-            %{
-              "range" => %{
-                "start" => %{"line" => 0, "character" => 0},
-                "end" => %{"line" => 0, "character" => 3}
-              },
-              "newText" => "foo"
-            }
-          ],
-          "file:///project/b.ex" => [
-            %{
-              "range" => %{
-                "start" => %{"line" => 1, "character" => 0},
-                "end" => %{"line" => 1, "character" => 3}
-              },
-              "newText" => "bar"
-            }
-          ]
-        }
-      }
+    test "parses changes in sorted URI order" do
+      changes = for n <- 0..35, into: %{}, do: {"file:///project/#{n}.ex", []}
+      assert {:ok, documents} = WorkspaceEdit.parse(%{"changes" => changes})
+      assert Enum.map(documents, & &1.uri) == Enum.sort(Map.keys(changes))
+    end
 
-      assert {:ok, documents} = WorkspaceEdit.parse(edit)
-      assert Enum.count(documents) == 2
-      paths = Enum.map(documents, & &1.path) |> Enum.sort()
-      assert Enum.any?(paths, &String.ends_with?(&1, "a.ex"))
-      assert Enum.any?(paths, &String.ends_with?(&1, "b.ex"))
+    test "returns the first invalid document in sorted URI order" do
+      changes = %{"file:///a" => [], "file:///b" => [%{}], "file:///c" => nil}
+      assert WorkspaceEdit.parse(%{"changes" => changes}) == {:error, :invalid_text_edit}
+
+      changes = %{changes | "file:///b" => nil, "file:///c" => [%{}]}
+      assert WorkspaceEdit.parse(%{"changes" => changes}) == {:error, :invalid_document_change}
     end
 
     test "parses documentChanges format" do
@@ -203,6 +186,45 @@ defmodule Minga.LSP.WorkspaceEditTest do
       assert {:ok, [document]} = WorkspaceEdit.parse(edit)
       cols = Enum.map(document.edits, & &1["range"]["start"]["character"])
       assert cols == [10, 2]
+    end
+
+    test "keeps explicit document order, repeated URIs, and version zero" do
+      changes = [
+        %{"textDocument" => %{"uri" => "file:///z"}, "edits" => []},
+        %{"textDocument" => %{"uri" => "file:///a", "version" => 0}, "edits" => []},
+        %{"textDocument" => %{"uri" => "file:///z", "version" => nil}, "edits" => []}
+      ]
+
+      assert {:ok, documents} = WorkspaceEdit.parse(%{"documentChanges" => changes})
+
+      assert Enum.map(documents, &{&1.uri, &1.version}) == [
+               {"file:///z", nil},
+               {"file:///a", 0},
+               {"file:///z", nil}
+             ]
+    end
+
+    test "returns the first explicit document error without scanning ahead" do
+      malformed = %{"textDocument" => %{"uri" => "file:///a"}, "edits" => [%{}]}
+      unsupported = %{"kind" => "rename"}
+
+      assert WorkspaceEdit.parse(%{"documentChanges" => [malformed, unsupported]}) ==
+               {:error, :invalid_text_edit}
+
+      assert WorkspaceEdit.parse(%{"documentChanges" => [unsupported, malformed]}) ==
+               {:error, :unsupported_resource_operation}
+    end
+
+    test "rejects an invalid version before inspecting its text edits" do
+      for version <- [false, -1, "7"] do
+        change = %{
+          "textDocument" => %{"uri" => "file:///a", "version" => version},
+          "edits" => [%{}]
+        }
+
+        assert WorkspaceEdit.parse(%{"documentChanges" => [change]}) ==
+                 {:error, :invalid_document_change}
+      end
     end
 
     test "rejects unsupported resource operations before returning documents" do

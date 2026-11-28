@@ -28,7 +28,6 @@ defmodule MingaEditor.Renderer.ServerTest do
   alias MingaEditor.Renderer.AckLease
   alias MingaEditor.Renderer.FrameAttempt
   alias MingaEditor.Renderer.State, as: RendererState
-  alias MingaEditor.Renderer.ObservedBuffers
   alias MingaEditor.Renderer.RenderReceipt
   alias MingaEditor.Renderer.Server, as: RendererServer
   alias MingaEditor.Renderer.Submission
@@ -1742,8 +1741,7 @@ defmodule MingaEditor.Renderer.ServerTest do
       assert LineIdentity.source_ids(identity_after) == ids_before
       assert resident_after.render_cache.content_epoch == epoch_before
 
-      observed = :sys.get_state(edited.render.renderer).observed_buffers
-      assert ObservedBuffers.recorded_version(observed, buffer) == Minga.Buffer.version(buffer)
+      assert resident_after.last_version == Minga.Buffer.version(buffer)
 
       assert resident_after.render_cache.pending_edit_deltas == []
       assert {:ok, []} = Minga.Buffer.consume_edit_deltas(buffer, :renderer)

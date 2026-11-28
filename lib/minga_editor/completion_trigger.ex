@@ -149,7 +149,7 @@ defmodule MingaEditor.CompletionTrigger do
     cancel_request(request)
     cancel_timer(old_timer)
 
-    case provider_client(session, item.provider_id) do
+    case Session.accepted_client(session, item.provider_id) do
       nil ->
         :stale
 
@@ -544,14 +544,6 @@ defmodule MingaEditor.CompletionTrigger do
   end
 
   defp cancel_timer(nil), do: :ok
-
-  @spec provider_client(Session.t(), Item.provider_id()) :: pid() | nil
-  defp provider_client(%Session{} = session, provider_id) do
-    case Map.fetch(session.batches, provider_id) do
-      {:ok, %ProviderBatch{client: client}} -> client
-      :error -> nil
-    end
-  end
 
   @spec completion_params(String.t(), map(), map() | nil) :: map()
   defp completion_params(uri, position, nil),

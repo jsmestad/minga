@@ -67,7 +67,8 @@ git main  ahead 2             │▾  1  defmodule Storyboard do
 2 0-29 #8c8fa1 #ccd0da bold
 2 30-30 #8c8fa1 #eff1f5 -
 2 31-32 #8c8fa1 #ccd0da bold
-2 33-36 #4c4f69 #eff1f5 -
+2 33-35 #1650c0 #ccd0da bold
+2 36-36 #4c4f69 #eff1f5 -
 2 37-45 #8839ef #eff1f5 bold
 2 46-46 #4c4f69 #ccd0da -
 2 47-56 #df8e1d #eff1f5 -
@@ -93,7 +94,8 @@ git main  ahead 2             │▾  1  defmodule Storyboard do
 5 3-9 #4c4f69 #ccd0da bold
 5 10-29 #4c4f69 #ccd0da -
 5 30-32 #8c8fa1 #eff1f5 -
-5 33-38 #4c4f69 #eff1f5 -
+5 33-35 #5c5f77 #eff1f5 -
+5 36-38 #4c4f69 #eff1f5 -
 5 39-41 #8839ef #eff1f5 bold
 5 42-42 #4c4f69 #eff1f5 -
 5 43-47 #1e66f5 #eff1f5 -

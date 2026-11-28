@@ -4,7 +4,7 @@ defmodule MingaEditor.Window.ScrollVelocity do
 
   Tracks a sliding window of scroll event timestamps and computes a velocity
   tier (:idle, :medium, :fast) based on event rate. The tier is read by
-  `MingaEditor.Window.scroll_follow_cursor?/3` to tell whether a wheel/trackpad
+  `MingaEditor.Renderer.RenderWindow.scroll_follow_cursor?/3` to tell whether a wheel/trackpad
   scroll gesture is in progress, so the render pipeline holds the free-scrolled
   viewport instead of re-anchoring to the cursor mid-gesture.
 

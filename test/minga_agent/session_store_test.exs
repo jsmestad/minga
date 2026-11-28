@@ -1095,13 +1095,31 @@ defmodule MingaAgent.SessionStoreTest do
       assert loaded.continuation.active_request.messages == request.messages
     end
 
-    test "rejects omitted and out-of-range continuation history fields" do
+    test "distinguishes incomplete supported continuations from unknown versions" do
       encoded = ContinuationCodec.encode(Continuation.new())
 
-      for field <- ["boundaries", "branches"] do
-        assert {:error, :invalid_continuation} =
-                 encoded |> Map.delete(field) |> ContinuationCodec.decode()
+      required_fields = [
+        "provenance",
+        "messages",
+        "active_request",
+        "tool_checkpoint",
+        "boundaries",
+        "branches",
+        "revision",
+        "durable_revision"
+      ]
+
+      for version <- [2, 3, 4], field <- required_fields do
+        incomplete = Map.delete(%{encoded | "version" => version}, field)
+        assert ContinuationCodec.decode(incomplete) == {:error, :invalid_continuation}
       end
+
+      assert ContinuationCodec.decode(%{"version" => 99}) ==
+               {:error, {:unknown_continuation_version, 99}}
+    end
+
+    test "rejects an out-of-range continuation history boundary" do
+      encoded = ContinuationCodec.encode(Continuation.new())
 
       assert {:ok, history} =
                Continuation.seed_messages(Continuation.new(), [Context.user("fixture")], 1)
@@ -1614,6 +1632,42 @@ defmodule MingaAgent.SessionStoreTest do
       File.write!(path, JSON.encode!(record))
 
       assert {:error, {:unknown_continuation_version, 99}} = SessionStore.load(data.id, dir)
+
+      File.write!(path, JSON.encode!(Map.delete(record, "message_ids")))
+      assert {:error, :invalid_session_record} = SessionStore.load(data.id, dir)
+    end
+
+    test "requires the saved record envelope but preserves absent and null memory", %{
+      tmp_dir: dir
+    } do
+      data = sample_data("record-envelope")
+      assert :ok = SessionStore.save(data, dir)
+
+      path = Path.join(SessionStore.sessions_dir(dir), "#{data.id}.json")
+      record = path |> File.read!() |> JSON.decode!()
+
+      required = ~w(
+        id timestamp last_message_at title model_name provider_name
+        messages message_ids branches pinned_ids usage continuation
+      )
+
+      for key <- required do
+        File.write!(path, JSON.encode!(Map.delete(record, key)))
+
+        assert SessionStore.load(data.id, dir) == {:error, :invalid_session_record},
+               "accepted a record without #{key}"
+      end
+
+      File.write!(path, JSON.encode!(%{record | "id" => "other-session"}))
+      assert {:error, :invalid_session_record} = SessionStore.load(data.id, dir)
+
+      File.write!(path, JSON.encode!(Map.delete(record, "memory")))
+      assert {:ok, without_memory} = SessionStore.load(data.id, dir)
+      assert Map.fetch(without_memory, :memory) == :error
+
+      File.write!(path, JSON.encode!(Map.put(record, "memory", nil)))
+      assert {:ok, with_null_memory} = SessionStore.load(data.id, dir)
+      assert Map.fetch(with_null_memory, :memory) == {:ok, nil}
     end
 
     test "rejects unknown version-two message types and tool statuses", %{tmp_dir: dir} do

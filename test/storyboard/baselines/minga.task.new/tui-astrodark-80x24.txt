@@ -34,7 +34,8 @@ New task › fix                                    [Submit Enter] [Cancel Escap
 0 1-1 #50a4e9 #1a1d23 bold
 0 2-79 #adb0bb #1a1d23 -
 1 0-1 #595c66 #1e222a bold
-1 2-5 #adb0bb #1a1d23 -
+1 2-4 #adb0bb #1e222a bold
+1 5-5 #adb0bb #1a1d23 -
 1 6-14 #dd97f1 #1a1d23 bold
 1 15-15 #adb0bb #1e222a -
 1 16-25 #dfab25 #1a1d23 -
@@ -50,7 +51,8 @@ New task › fix                                    [Submit Enter] [Cancel Escap
 3 0-5 #858892 #1a1d23 -
 3 6-79 #adb0bb #1a1d23 -
 4 0-1 #595c66 #1a1d23 -
-4 2-7 #adb0bb #1a1d23 -
+4 2-4 #858892 #1a1d23 -
+4 5-7 #adb0bb #1a1d23 -
 4 8-10 #dd97f1 #1a1d23 bold
 4 11-11 #adb0bb #1a1d23 -
 4 12-16 #5eb7ff #1a1d23 -

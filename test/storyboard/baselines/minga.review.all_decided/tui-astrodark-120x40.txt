@@ -60,7 +60,8 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 2 6-58 #adb0bb #1a1d23 -
 2 59-59 #696c76 #1a1d23 -
 2 60-61 #595c66 #1a1d23 -
-2 62-65 #adb0bb #1a1d23 -
+2 62-64 #858892 #1a1d23 -
+2 65-65 #adb0bb #1a1d23 -
 2 66-74 #dd97f1 #1a1d23 bold
 2 75-75 #adb0bb #1a1d23 -
 2 76-85 #dfab25 #1a1d23 -

@@ -35,7 +35,7 @@ defmodule Minga.Editing.Completion.Session do
             provider_order: [],
             provider_requests: %{},
             request_origins: %{},
-            batches: %{},
+            accepted_clients: %{},
             index: %Index{},
             selected_item_id: nil,
             selection_origin: :automatic,
@@ -53,7 +53,7 @@ defmodule Minga.Editing.Completion.Session do
           provider_order: [Item.provider_id()],
           provider_requests: %{Item.provider_id() => provider_request()},
           request_origins: %{reference() => Item.request_origin()},
-          batches: %{Item.provider_id() => ProviderBatch.t()},
+          accepted_clients: %{Item.provider_id() => pid()},
           index: Index.t(),
           selected_item_id: Item.id() | nil,
           selection_origin: selection_origin(),
@@ -172,12 +172,7 @@ defmodule Minga.Editing.Completion.Session do
   @doc "Returns incomplete providers that require an LSP trigger-kind-3 refresh."
   @spec incomplete_providers(t()) :: [{Item.provider_id(), pid()}]
   def incomplete_providers(%__MODULE__{} = session) do
-    Enum.flat_map(session.provider_order, fn provider_id ->
-      case Map.fetch(session.batches, provider_id) do
-        {:ok, %ProviderBatch{incomplete: true, client: client}} -> [{provider_id, client}]
-        _ -> []
-      end
-    end)
+    Enum.flat_map(session.provider_order, &incomplete_provider(session, &1))
   end
 
   @doc "Returns providers whose incomplete batch or pending request must refresh after input."
@@ -194,10 +189,17 @@ defmodule Minga.Editing.Completion.Session do
     if batch.session_id == session.id and batch.generation == session.generation and
          expected == {batch.client, batch.request_ref} do
       provider_requests = Map.delete(session.provider_requests, batch.provider_id)
-      batches = Map.put(session.batches, batch.provider_id, batch)
+      accepted_clients = Map.put(session.accepted_clients, batch.provider_id, batch.client)
       items = with_origin(batch.items, Map.get(session.request_origins, batch.request_ref))
       index = Index.put_provider(session.index, batch.provider_id, items, batch.incomplete)
-      next = %{session | provider_requests: provider_requests, batches: batches, index: index}
+
+      next = %{
+        session
+        | provider_requests: provider_requests,
+          accepted_clients: accepted_clients,
+          index: index
+      }
+
       {:ok, next |> prune_origins() |> preserve_selection()}
     else
       :stale
@@ -205,6 +207,11 @@ defmodule Minga.Editing.Completion.Session do
   end
 
   def accept_batch(%__MODULE__{}, %ProviderBatch{}), do: :stale
+
+  @doc "Returns the client that supplied this provider's accepted items, even during a refresh."
+  @spec accepted_client(t(), Item.provider_id()) :: pid() | nil
+  def accepted_client(%__MODULE__{accepted_clients: clients}, provider_id),
+    do: Map.get(clients, provider_id)
 
   @spec with_origin([Item.t()], Item.request_origin() | nil) :: [Item.t()]
   defp with_origin(items, nil), do: items
@@ -332,15 +339,11 @@ defmodule Minga.Editing.Completion.Session do
       when is_binary(documentation) do
     {_session_id, provider_id, item_id} = identity
 
-    case Map.fetch(session.batches, provider_id) do
-      {:ok, batch} ->
-        items = Enum.map(batch.items, &resolve_matching_item(&1, item_id, documentation))
-        batches = Map.put(session.batches, provider_id, %{batch | items: items})
-        index = Index.update_item(session.index, item_id, &Item.resolve(&1, documentation))
-        {:ok, %{session | batches: batches, index: index, resolve: nil}}
-
-      :error ->
-        :stale
+    if Map.has_key?(session.accepted_clients, provider_id) do
+      index = Index.update_item(session.index, item_id, &Item.resolve(&1, documentation))
+      {:ok, %{session | index: index, resolve: nil}}
+    else
+      :stale
     end
   end
 
@@ -356,7 +359,7 @@ defmodule Minga.Editing.Completion.Session do
        session
        | provider_requests: %{},
          request_origins: %{},
-         batches: %{},
+         accepted_clients: %{},
          index: Index.empty(),
          selected_item_id: nil,
          selection_origin: :automatic,
@@ -403,18 +406,18 @@ defmodule Minga.Editing.Completion.Session do
   defp first_item_id([%Item{id: id} | _]), do: id
   defp first_item_id([]), do: nil
 
-  @spec resolve_matching_item(Item.t(), Item.id(), String.t()) :: Item.t()
-  defp resolve_matching_item(%Item{id: item_id} = item, item_id, documentation),
-    do: Item.resolve(item, documentation)
-
-  defp resolve_matching_item(%Item{} = item, _item_id, _documentation), do: item
+  @spec incomplete_provider(t(), Item.provider_id()) :: [{Item.provider_id(), pid()}]
+  defp incomplete_provider(%__MODULE__{} = session, provider_id) do
+    if Index.incomplete?(session.index, provider_id),
+      do: [{provider_id, Map.fetch!(session.accepted_clients, provider_id)}],
+      else: []
+  end
 
   @spec retrigger_provider(t(), Item.provider_id()) :: [{Item.provider_id(), pid()}]
   defp retrigger_provider(%__MODULE__{} = session, provider_id) do
-    case {Map.get(session.provider_requests, provider_id), Map.get(session.batches, provider_id)} do
-      {{client, _request_ref}, _batch} -> [{provider_id, client}]
-      {nil, %ProviderBatch{incomplete: true, client: client}} -> [{provider_id, client}]
-      _ -> []
+    case Map.get(session.provider_requests, provider_id) do
+      {client, _request_ref} -> [{provider_id, client}]
+      nil -> incomplete_provider(session, provider_id)
     end
   end
 

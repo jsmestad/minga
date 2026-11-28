@@ -17,34 +17,30 @@ defmodule Minga.LSP.WorkspaceEdit do
   @doc "Parses a WorkspaceEdit into ordered per-document values."
   @spec parse(map()) :: {:ok, [Document.t()]} | {:error, error()}
   def parse(%{"documentChanges" => changes}) when is_list(changes),
-    do: parse_document_changes(changes, [])
+    do: parse_documents(changes, &parse_document_change/1, [])
 
   def parse(%{"documentChanges" => _}), do: {:error, :invalid_workspace_edit}
 
   def parse(%{"changes" => changes}) when is_map(changes) do
     changes
     |> Enum.sort_by(fn {uri, _edits} -> uri end)
-    |> Enum.reduce_while({:ok, []}, fn {uri, edits}, {:ok, documents} ->
-      case build_document(uri, nil, edits) do
-        {:ok, document} -> {:cont, {:ok, [document | documents]}}
-        {:error, _reason} = error -> {:halt, error}
-      end
-    end)
-    |> reverse_documents()
+    |> parse_documents(fn {uri, edits} -> build_document(uri, nil, edits) end, [])
   end
 
   def parse(%{"changes" => _}), do: {:error, :invalid_workspace_edit}
   def parse(edit) when is_map(edit) and map_size(edit) == 0, do: {:ok, []}
   def parse(_), do: {:error, :invalid_workspace_edit}
 
-  @spec parse_document_changes([term()], [Document.t()]) ::
-          {:ok, [Document.t()]} | {:error, error()}
-  defp parse_document_changes([], documents), do: {:ok, Enum.reverse(documents)}
+  @spec parse_documents(
+          [term()],
+          (term() -> {:ok, Document.t()} | {:error, error()}),
+          [Document.t()]
+        ) :: {:ok, [Document.t()]} | {:error, error()}
+  defp parse_documents([], _parse_one, documents), do: {:ok, Enum.reverse(documents)}
 
-  defp parse_document_changes([change | rest], documents) do
-    case parse_document_change(change) do
-      {:ok, document} -> parse_document_changes(rest, [document | documents])
-      {:error, _reason} = error -> error
+  defp parse_documents([entry | rest], parse_one, documents) do
+    with {:ok, document} <- parse_one.(entry) do
+      parse_documents(rest, parse_one, [document | documents])
     end
   end
 
@@ -56,26 +52,15 @@ defmodule Minga.LSP.WorkspaceEdit do
          "textDocument" => %{"uri" => uri} = text_document,
          "edits" => edits
        }) do
-    case Map.fetch(text_document, "version") do
-      {:ok, version} when is_integer(version) and version >= 0 ->
-        build_document(uri, version, edits)
-
-      {:ok, nil} ->
-        build_document(uri, nil, edits)
-
-      {:ok, _invalid} ->
-        {:error, :invalid_document_change}
-
-      :error ->
-        build_document(uri, nil, edits)
-    end
+    build_document(uri, Map.get(text_document, "version"), edits)
   end
 
   defp parse_document_change(_), do: {:error, :invalid_document_change}
 
-  @spec build_document(term(), non_neg_integer() | nil, term()) ::
-          {:ok, Document.t()} | {:error, error()}
-  defp build_document(uri, version, edits) when is_binary(uri) and is_list(edits) do
+  @spec build_document(term(), term(), term()) :: {:ok, Document.t()} | {:error, error()}
+  defp build_document(uri, version, edits)
+       when is_binary(uri) and is_list(edits) and
+              (is_nil(version) or (is_integer(version) and version >= 0)) do
     if Enum.all?(edits, &valid_text_edit?/1) do
       {:ok,
        %Document{uri: uri, path: SyncServer.uri_to_path(uri), version: version, edits: edits}}
@@ -103,9 +88,4 @@ defmodule Minga.LSP.WorkspaceEdit do
   @spec valid_position?(term(), term()) :: boolean()
   defp valid_position?(line, character),
     do: is_integer(line) and line >= 0 and is_integer(character) and character >= 0
-
-  @spec reverse_documents({:ok, [Document.t()]} | {:error, error()}) ::
-          {:ok, [Document.t()]} | {:error, error()}
-  defp reverse_documents({:ok, documents}), do: {:ok, Enum.reverse(documents)}
-  defp reverse_documents({:error, _reason} = error), do: error
 end
