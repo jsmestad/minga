@@ -207,7 +207,17 @@ enum StoryboardCapture {
                     transaction.animation = nil
                     transaction.disablesAnimations = true
                 })
-        window.contentView = host
+        if tooltipProbe {
+            // AppKit can resize a full-size content view to include the title bar after activation.
+            // Keep the measured storyboard host at the transcript size inside that outer view.
+            let container = NSView(frame: rect)
+            host.frame = rect
+            host.autoresizingMask = []
+            container.addSubview(host)
+            window.contentView = container
+        } else {
+            window.contentView = host
+        }
         window.setContentSize(aperture)
         if let screen = probeScreen {
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 80))
@@ -296,7 +306,9 @@ enum StoryboardCapture {
             throw Failure.notPresented("no needs-you modeline anchor on the main display")
         }
 
-        let targetPoint = CGPoint(x: window.frame.minX + target.frame.midX, y: window.frame.maxY - target.frame.midY)
+        let targetY = host.isFlipped ? target.frame.midY : host.bounds.maxY - target.frame.midY
+        let targetInWindow = host.convert(NSPoint(x: target.frame.midX, y: targetY), to: nil)
+        let targetPoint = window.convertPoint(toScreen: targetInWindow)
         let away = CGPoint(x: targetPoint.x, y: targetPoint.y + 64)
         let original = NSEvent.mouseLocation
         let editorID = CGWindowID(window.windowNumber)
