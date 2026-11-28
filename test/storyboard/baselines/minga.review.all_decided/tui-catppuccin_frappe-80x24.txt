@@ -41,7 +41,8 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 2 0-5 #949cbb #303446 -
 2 6-38 #c6d0f5 #303446 -
 2 39-41 #838ba7 #303446 -
-2 42-45 #c6d0f5 #303446 -
+2 42-44 #949cbb #303446 -
+2 45-45 #c6d0f5 #303446 -
 2 46-54 #ca9ee6 #303446 bold
 2 55-55 #c6d0f5 #303446 -
 2 56-65 #e5c890 #303446 -

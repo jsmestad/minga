@@ -37,7 +37,8 @@ Keep all 3 pending changes?                                 [Yes y] [No n / Esc]
 1 6-38 #adb0bb #1a1d23 -
 1 39-39 #696c76 #1a1d23 -
 1 40-41 #595c66 #1a1d23 -
-1 42-45 #adb0bb #1a1d23 -
+1 42-44 #858892 #1a1d23 -
+1 45-45 #adb0bb #1a1d23 -
 1 46-54 #dd97f1 #1a1d23 bold
 1 55-55 #adb0bb #1a1d23 -
 1 56-65 #dfab25 #1a1d23 -

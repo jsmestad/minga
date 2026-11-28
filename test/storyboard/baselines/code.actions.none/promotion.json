@@ -18,19 +18,23 @@
       "macos-catppuccin_latte-1440.json": "2b701091097b04c326592b07c53f6c7ac3dc790e420f170bbe6fa894503c9327"
     }
   },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "The Go renderer applies the existing number and current-line styles next to fold chevrons; native output is unchanged."
+  },
   "scenario": "code.actions.none",
   "tui": {
-    "commit": "cc1b0c99b1a479223fadcff8923a9eaee93af640-dirty",
+    "commit": "d38bb5b6f52933fd9a8229d5480ff1fb05aaa957-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "9ddeaa8b390d1d70c5713f25304e7a45f123246b8aaa749b2217b449451c136e",
-      "tui-astrodark-150x38.txt": "70e36accc3ddd67301479c19066d7239b59bc8b72501dcf0673e44e7c2c844e9",
-      "tui-astrodark-80x24.txt": "f9ca232d13f8731e2c26fe224c18bc845b6434e4316795ac6f1eaa7b58b7c287",
-      "tui-catppuccin_frappe-120x40.txt": "06bd1c80acaefbf05f721cbb629ec8aaa80958c37d6127306de6d045866444ca",
-      "tui-catppuccin_frappe-150x38.txt": "00c4cfc784a3836f53d86e241b8b893c08fdfc9afdc67a85d37e7bc9371590f2",
-      "tui-catppuccin_frappe-80x24.txt": "7f8f968703f5851ea35d4d8d84e0e3d8fe86eb742946a97bcb34339dd2ebd7e4",
-      "tui-catppuccin_latte-120x40.txt": "346a90a78a48f55dc9598bfd6c0c3079547b2cd5b5c53fd189f488bb2cc33560",
-      "tui-catppuccin_latte-150x38.txt": "a9ce098861c4361244b8b3bafe9b4b50306be2b32c27b3e9b39fb3a5addbb745",
-      "tui-catppuccin_latte-80x24.txt": "8a7062fe62728e86a9dc84ce60e5322100ac9c1c5540f34e1dcc098aeda40e71"
+      "tui-astrodark-120x40.txt": "6454914b2521d9a23087396fdfbfbf3a7f54a8bf5b2e0a22eb0359d4a465cff3",
+      "tui-astrodark-150x38.txt": "1c3d4ad3af72d43cdac2ae851d4a582b7018b0afb56ebdfb9bb87ae2ccb3494d",
+      "tui-astrodark-80x24.txt": "7f143ade93d301bb766c05119de6e2a54c0002dd7ce3a84dca16fce161c7f4de",
+      "tui-catppuccin_frappe-120x40.txt": "aac1c475db9633aa0df628657fc61049d4a590d66cf911c4b7dddb8d5fb07087",
+      "tui-catppuccin_frappe-150x38.txt": "c48940b2a18cfca1c67fbf9852008fa6bc2ae24b4cc960132343d044a7a8faed",
+      "tui-catppuccin_frappe-80x24.txt": "b694ddfd99dd12874773d093df5d3d7190b98e188da7e85f495ca02b047b855b",
+      "tui-catppuccin_latte-120x40.txt": "e7df1253680c098c8cb6c954fc683ba14a49d198e0c6653c89cb9d42df592fc0",
+      "tui-catppuccin_latte-150x38.txt": "3d541ca3d8e4d2dd819d744a3299a018a8292e3c35a3118d89e45d1e9c1379c4",
+      "tui-catppuccin_latte-80x24.txt": "c3ffca736197bed9699d355ef9dd145d60755524381c47de76e9c44db9439070"
     }
   }
 }
