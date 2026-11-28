@@ -207,17 +207,7 @@ enum StoryboardCapture {
                     transaction.animation = nil
                     transaction.disablesAnimations = true
                 })
-        if tooltipProbe {
-            // AppKit can resize a full-size content view to include the title bar after activation.
-            // Keep the measured storyboard host at the transcript size inside that outer view.
-            let container = NSView(frame: rect)
-            host.frame = rect
-            host.autoresizingMask = []
-            container.addSubview(host)
-            window.contentView = container
-        } else {
-            window.contentView = host
-        }
+        window.contentView = host
         window.setContentSize(aperture)
         if let screen = probeScreen {
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 80))
@@ -297,10 +287,12 @@ enum StoryboardCapture {
         guard NSApp.isActive && window.isKeyWindow else {
             throw Failure.notPresented("LaunchServices did not foreground the original PreviewHost process")
         }
-        guard host.bounds.size == aperture else {
-            throw Failure.notPresented("native storyboard aperture changed during activation: expected=\(aperture) observed=\(host.bounds.size)")
+        // Full-size content spans the title bar, so host.bounds is taller than the transcript's AppKit content rect.
+        let actualAperture = window.contentRect(forFrameRect: window.frame).size
+        guard actualAperture == aperture else {
+            throw Failure.notPresented("native storyboard aperture changed during activation: expected=\(aperture) observed=\(actualAperture)")
         }
-        print("TOOLTIP_PROBE canonical_aperture=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
+        print("TOOLTIP_PROBE canonical_aperture=\(actualAperture) full_size_host=\(host.bounds.size) backing_scale=\(window.backingScaleFactor)")
         guard let screen = window.screen, screen.frame.origin == .zero,
               let target = recorder.frames.first(where: { $0.name == "modeline.segment" && $0.text == "needs_you: Needs you" }) else {
             throw Failure.notPresented("no needs-you modeline anchor on the main display")
