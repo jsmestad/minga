@@ -383,19 +383,37 @@ enum StoryboardCapture {
                 guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                     throw Failure.rejected("the verified help window could not be encoded")
                 }
-                guard try onScreen().compactMap(id).contains(popup.windowID) else { continue }
+                guard let presented = try onScreen().first(where: { id($0) == popup.windowID }),
+                      let alpha = presented[kCGWindowAlpha as String] as? Double, alpha > 0 else { continue }
+                try png.write(to: output.appendingPathExtension("dwell.png"))
+                guard let visibleAtExit = try onScreen().first(where: { id($0) == popup.windowID }),
+                      let alphaAtExit = visibleAtExit[kCGWindowAlpha as String] as? Double,
+                      alphaAtExit > 0 else { continue }
                 try requirePointer(targetPoint)
                 try await verify(away)
-                try png.write(to: output.appendingPathExtension("dwell.png"))
-                for _ in 0..<12 {
-                    guard try onScreen().compactMap(id).contains(popup.windowID) else {
+                let dismissDeadline = clock.now.advanced(by: .seconds(4))
+                var lastAlpha: Double?
+                while clock.now < dismissDeadline {
+                    let listed = try onScreen().first { id($0) == popup.windowID }
+                    lastAlpha = listed?[kCGWindowAlpha as String] as? Double
+                    if listed == nil || lastAlpha == 0 {
+                        try requirePointer(away)
                         try await settledPNG(window: window, host: host).write(to: output.appendingPathExtension("after.png"))
+                        print("TOOLTIP_PROBE dismissed reason=\(listed == nil ? "not_on_screen" : "transparent_panel")")
                         print("TOOLTIP_PROBE result=verified_owned_detached_help")
                         return
                     }
                     try await Task.sleep(for: .milliseconds(150))
                 }
-                throw Failure.notPresented("the verified help did not dismiss when the pointer left")
+                print("TOOLTIP_PROBE away_window=\(popup.windowID) alpha=\(String(describing: lastAlpha))")
+                try await settledPNG(window: window, host: host).write(to: output.appendingPathExtension("away-editor.png"))
+                if let stillOwned = try await ownWindowFrames().first(where: { $0.windowID == popup.windowID }) {
+                    let awayImage = try await captureWindow(
+                        windowID: stillOwned.windowID, width: Int(stillOwned.frame.width * scale), height: Int(stillOwned.frame.height * scale))
+                    try NSBitmapImageRep(cgImage: awayImage).representation(using: .png, properties: [:])?
+                        .write(to: output.appendingPathExtension("away-popup.png"))
+                }
+                throw Failure.notPresented("the verified help remained on-screen and was not reported transparent after moving away")
             }
             try await Task.sleep(for: .milliseconds(150))
         }
