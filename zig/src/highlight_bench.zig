@@ -221,8 +221,10 @@ const Counts = struct {
     /// Injected layers parsed (always from nothing), and the layers kept from the previous highlight without a parse.
     injected_parses: u64 = 0,
     injected_layers_kept: u64 = 0,
-    /// Injected trees the buffer holds after the parse.
+    /// Injected trees the buffer holds after the parse, and of those the ones with a syntax error, which the next
+    /// highlight parses again even if no edit touches them.
     injected_layers: u64 = 0,
+    injected_layers_with_errors: u64 = 0,
     /// Regions and parses per injected language, in the order the languages were first highlighted; the names are in
     /// `Sample.injected_languages`.
     injected_language_regions: [8]u64 = @splat(0),
@@ -336,6 +338,9 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     counts.injected_parses = work.injected_parses;
     counts.injected_layers_kept = work.injected_layers_kept;
     counts.injected_layers = injections.count();
+    for (injections.layers.items) |layer| {
+        if (highlighter_mod.c.ts_node_has_error(highlighter_mod.c.ts_tree_root_node(layer.tree))) counts.injected_layers_with_errors += 1;
+    }
     for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| {
         counts.injected_language_regions[i] = entry.regions;
         counts.injected_language_parses[i] = entry.parses;
@@ -480,8 +485,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         const separator = if (i + 1 == counts.work.len) "" else ",";
         try out.print("\"{s}\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d}}}{s}", .{ @tagName(query), work.cursors, work.matches, work.captures, separator });
     }
-    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},\"injected_layers_kept\":{d},\"injected_layers\":{d},", .{
-        counts.injection_regions, counts.injected_parses, counts.injected_layers_kept, counts.injected_layers,
+    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},\"injected_layers_kept\":{d},\"injected_layers\":{d},\"injected_layers_with_errors\":{d},", .{
+        counts.injection_regions, counts.injected_parses, counts.injected_layers_kept, counts.injected_layers, counts.injected_layers_with_errors,
     });
     try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},", .{
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds,

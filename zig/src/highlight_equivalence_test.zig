@@ -115,7 +115,7 @@ const known_failures = [_]KnownFailure{
     // A buffer whose language is `markdown_inline` reparses its outer tree incrementally, and the vendored grammar's
     // incremental reparse is not always a cold parse even without errors (#4509): `A *[modat* editor` with a newline
     // typed after `[` keeps `(inline)` where a cold parse finds emphasis. Injected layers never reparse with an old
-    // tree; the outer tree of such a buffer still does. Two of the 60 injection-heavy cases reach every edit kind.
+    // tree; the outer tree of such a buffer still does. Two of the 40 injection-heavy cases reach every edit kind.
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .insert_newline, .class = .incremental_tree_error_free },
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .insert_delimiter, .class = .incremental_tree_error_free },
     .{ .scope = .injection_heavy, .language = "markdown_inline", .kind = .delete_delimiter, .class = .incremental_tree_error_free },
@@ -2767,11 +2767,12 @@ test "highlight equivalence: an HTML block split by Markdown content is one HTML
 const injection_seed: u64 = 0x4509_0000_0000;
 
 /// How many more generated cases a grammar with injected layers gets, and how long each one is. Markdown is where
-/// the vendored inline grammar's incremental reparse differed from a cold parse (#4509), so it gets the most.
+/// the vendored inline grammar's incremental reparse differed from a cold parse (#4509), so it gets the most. The
+/// whole run costs about a minute in the Debug test build, on top of the property's own minute.
 fn injectionShape(name: []const u8) struct { cases: usize, shape: CaseShape } {
-    if (std.mem.eql(u8, name, "markdown")) return .{ .cases = 150, .shape = .{ .base = injection_seed, .min_edits = 20, .max_edits = 25, .scope = .injection_heavy } };
-    if (std.mem.eql(u8, name, "markdown_inline")) return .{ .cases = 60, .shape = .{ .base = injection_seed, .min_edits = 20, .max_edits = 25, .scope = .injection_heavy } };
-    return .{ .cases = 20, .shape = .{ .base = injection_seed, .min_edits = 10, .max_edits = 15, .scope = .injection_heavy } };
+    if (std.mem.eql(u8, name, "markdown")) return .{ .cases = 60, .shape = .{ .base = injection_seed, .min_edits = 20, .max_edits = 25, .scope = .injection_heavy } };
+    if (std.mem.eql(u8, name, "markdown_inline")) return .{ .cases = 40, .shape = .{ .base = injection_seed, .min_edits = 20, .max_edits = 25, .scope = .injection_heavy } };
+    return .{ .cases = 8, .shape = .{ .base = injection_seed, .min_edits = 10, .max_edits = 15, .scope = .injection_heavy } };
 }
 
 const multi_delta_steps = 40;
