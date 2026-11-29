@@ -899,17 +899,17 @@ content past the viewport's left edge becomes visible. The gutter stays fixed.
 content_epoch: BEAM-authored version for retained frontend resources owned by this window. A frontend must discard retained row state for a window when the epoch changes or when `full_refresh` is set.
 
 Per visual row:
-  row_type(1) + row_id(8) + buf_line(4) + content_hash(4) + [source_lines(4) if row_type == 1] + text_len(4) + text(text_len) + span_count(2) + spans...
+  row_type(1) + row_id(8) + buf_line(4) + content_hash(4) + source_lines(4) + text_len(4) + text(text_len) + span_count(2) + spans...
 
 Row types:
   0 = normal, 1 = fold_start, 2 = virtual_line, 3 = block_decoration, 4 = wrap_continuation
 
-Source-line count (protocol_version 64): the number of buffer lines a row stands for.
-  normal = 1; wrap_continuation, virtual_line and block_decoration = 0; these are implied by the row type and not encoded.
-  fold_start = source_lines, at least 1 and at most 67,108,862: the header's own line plus the lines the closed fold hides.
-  Lines hidden by a fold have no rows. A fold_start row carries the field in every store mode, including windowed.
+source_lines (protocol_version 64): the number of buffer lines a row stands for. Every full row carries it, in every store mode.
+  normal = 1; wrap_continuation, virtual_line and block_decoration = 0.
+  fold_start = at least 1 and at most 67,108,862: the header's own line plus the lines the closed fold hides.
+  Lines hidden by a fold have no rows. A decoder rejects a row whose count does not fit its row type.
 
-content_hash covers every payload field that a row reference (`row_id + content_hash`) leaves out: the text, the spans, and a fold_start row's source_lines. Two rows with the same row_id and content_hash are the same row.
+content_hash covers what a row reference (`row_id + content_hash`) leaves out and the row id does not fix: the text, the spans, and a fold_start row's source_lines. A row id never changes its row type, so two rows with the same row_id and content_hash are the same row.
 
 Per highlight span:
   start_col(2) + end_col(2) + fg(3) + bg(3) + attrs(1) + font_weight(1) + font_id(1)
@@ -1820,7 +1820,7 @@ A client reports text hits using that presentation ID, the absolute row-store ra
 For a windowed wrapped payload, `ScrollPresentation.anchor_visual_row_offset` counts continuation rows retained before the visible anchor in that payload. Rows already trimmed from the payload are not counted again. The document viewport's visual-row offset can therefore differ from the payload-relative offset.
 
 <a id="resident-source-lines"></a>
-**Resident source lines (protocol_version 64).** Both resident modes use one rule. Every row stands for a number of source lines: a normal row for 1, a `fold_start` row for its `source_lines`, and every other row for 0. A row that stands for at least one line starts a group, and the rows after it that stand for none (its wrap continuations, virtual lines and block rows) belong to that group. A row's current source line is the sum of the counts before its group's count-bearing row, so the embedded `buf_line` can be historical. A source line inside a closed fold resolves to that fold's group. The frontend never decides what a fold hides: it holds the rows it was sent and sums their counts.
+**Resident source lines (protocol_version 64).** Both resident modes use one rule. Every row stands for the number of source lines in its `source_lines` field: 1 for a normal row, the fold's length for a `fold_start` row, and 0 for every other row. A row that stands for at least one line starts a group, and the rows after it that stand for none (its wrap continuations, virtual lines and block rows) belong to that group. A row's current source line is the sum of the counts before its group's count-bearing row, so the embedded `buf_line` can be historical. A source line inside a closed fold resolves to that fold's group. The frontend never decides what a fold hides: it holds the rows it was sent and sums their counts.
 
 A resident store may begin with virtual or block rows that stand for no line (for example a virtual line above line 0). That leading run belongs to line 0's group, so line 0's group begins at rank 0 and its count-bearing row is not its first rank. A frontend draws a gutter entry and matches the cursor line on the count-bearing row of a group, never on the group's first rank, and gives virtual and block rows neither.
 

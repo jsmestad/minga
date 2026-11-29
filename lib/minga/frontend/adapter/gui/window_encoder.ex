@@ -24,7 +24,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     row_id:             u64      (stable retained-render identity)
     buf_line:           u32
     content_hash:       u32      (covers text, spans and a fold header's source_lines)
-    source_lines:       u32      (fold_start rows only: the lines the row stands for)
+    source_lines:       u32      (the source lines the row stands for; fixed by row_type except for fold_start)
     text_len:           u32
     text:               [text_len]  UTF-8
     span_count:         u16
@@ -991,24 +991,13 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     |> Writer.uint64(:row_id, row.row_id)
     |> Writer.uint32(:buf_line, row.buf_line)
     |> Writer.uint32(:content_hash, row.content_hash)
-    |> Writer.append(encode_source_lines(row, command))
+    # `Row.source_lines/1` owns the count and raises on a fold header without one in range.
+    |> Writer.uint32(:source_lines, Row.source_lines(row))
     |> Writer.string32(:row_text, row.text)
     |> Writer.uint16(:span_count, Enum.count(row.spans))
     |> Writer.append(Enum.map(row.spans, &encode_span(&1, command)))
     |> Writer.finish()
   end
-
-  # Only a fold header carries its source-line count; every other row type implies its own. `Row.source_lines/1`
-  # raises on a fold header without a count in range, so a bad count never reaches the wire.
-  @spec encode_source_lines(Row.t(), atom()) :: iodata()
-  defp encode_source_lines(%Row{row_type: :fold_start} = row, command) do
-    command
-    |> Writer.new()
-    |> Writer.uint32(:source_lines, Row.source_lines(row))
-    |> Writer.finish()
-  end
-
-  defp encode_source_lines(%Row{}, _command), do: []
 
   @spec encode_row_type(Row.row_type()) :: non_neg_integer()
   defp encode_row_type(:normal), do: 0

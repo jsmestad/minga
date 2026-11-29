@@ -2187,8 +2187,8 @@ defmodule Minga.Integration.GUIProtocolTest do
           entry
       end
 
-    assert <<1::8, _row_type::8, _row_id::64, _buf_line::32, _content_hash::32, text_length::32,
-             row_text::binary-size(text_length), 0::16>> = row_entry
+    assert <<1::8, _row_type::8, _row_id::64, _buf_line::32, _content_hash::32, _source_lines::32,
+             text_length::32, row_text::binary-size(text_length), 0::16>> = row_entry
 
     assert text_length == byte_size(text)
     assert text_length > 65_535

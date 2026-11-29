@@ -6,10 +6,10 @@ defmodule Minga.RenderModel.Window.Row do
   row_slot:28`. Producers must allocate stable row slots; this module never
   hashes, truncates, or derives a positional fallback.
 
-  Every row stands for a number of source lines (`source_lines/1`). The row type implies it, except for a
-  `:fold_start` row, which carries its own count in `source_lines`: its header line plus the lines the closed
-  fold hides. A frontend derives a resident row's source line from these counts, so a fold header's count is
-  part of its content hash (`compute_fold_hash/3`).
+  Every row stands for a number of source lines (`source_lines/1`), and the wire carries that number on every row. The
+  row type fixes it, except for a `:fold_start` row, which holds its own count in `source_lines`: its header line plus
+  the lines the closed fold hides. A frontend derives a resident row's source line from these counts, so a fold
+  header's count is part of its content hash (`compute_fold_hash/3`).
   """
 
   import Bitwise

@@ -513,7 +513,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
   end
 
   describe "source-line counts (protocol version 64)" do
-    test "only a fold header carries its count, after the content hash" do
+    test "every row carries its count after the content hash, and only a fold header's varies" do
       header = fold_header(1, "def run do", 201)
 
       rows = [
@@ -535,7 +535,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
       for %Row{row_type: type} = row <- rows, type != :fold_start do
         plain_bytes =
           <<type_tag(type), row.row_id::64, row.buf_line::32, row.content_hash::32,
-            byte_size(row.text)::32, row.text::binary, 0::16>>
+            Row.source_lines(row)::32, byte_size(row.text)::32, row.text::binary, 0::16>>
 
         assert :binary.match(encoded, plain_bytes) != :nomatch
       end
