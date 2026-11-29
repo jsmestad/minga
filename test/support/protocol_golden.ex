@@ -47,6 +47,8 @@ defmodule Minga.Test.ProtocolGolden do
   alias Minga.RenderModel.UI.SearchState
   alias MingaEditor.RenderModel.UI.GitStatusBuilder
 
+  @picker_opcode Minga.Protocol.Opcodes.gui_picker()
+
   @typedoc """
   One golden fixture: a human name, the generated decoder unit name (matches a
   `case` in the generated `GoldenDecode`), the payload bytes a frontend decodes,
@@ -69,7 +71,7 @@ defmodule Minga.Test.ProtocolGolden do
       picker_item_fixtures() ++
       act_menu_fixtures() ++
       picker_load_status_fixtures() ++
-      picker_movement_key_fixtures() ++
+      picker_key_fixtures() ++
       picker_query_fixtures() ++
       breadcrumb_fixtures() ++
       git_status_fixtures() ++
@@ -141,26 +143,25 @@ defmodule Minga.Test.ProtocolGolden do
     payload
   end
 
-  # A sectioned opcode wraps each section as id(1) + len(u16) + body. Pull the
-  # body of the section with the given id out of the full encoded command.
+  # Extract a generated section body from its production command envelope.
+  # The picker uses u32 section lengths; the other commands here use u16.
   @spec section_body(binary(), non_neg_integer()) :: binary()
-  defp section_body(<<_op::8, count::8, sections::binary>>, target_id) do
-    find_section(sections, count, target_id)
+  defp section_body(<<opcode::8, count::8, sections::binary>>, target_id) do
+    length_bits = if opcode == @picker_opcode, do: 32, else: 16
+    find_section(sections, count, target_id, length_bits)
   end
 
-  @spec find_section(binary(), non_neg_integer(), non_neg_integer()) :: binary()
-  defp find_section(_data, 0, target_id),
+  @spec find_section(binary(), non_neg_integer(), non_neg_integer(), 16 | 32) :: binary()
+  defp find_section(_data, 0, target_id, _length_bits),
     do: raise("section #{target_id} not found in encoded command")
 
-  defp find_section(
-         <<id::8, len::16, body::binary-size(len), rest::binary>>,
-         remaining,
-         target_id
-       ) do
+  defp find_section(data, remaining, target_id, length_bits) do
+    <<id::8, len::size(^length_bits), body::binary-size(len), rest::binary>> = data
+
     if id == target_id do
       body
     else
-      find_section(rest, remaining - 1, target_id)
+      find_section(rest, remaining - 1, target_id, length_bits)
     end
   end
 
@@ -458,7 +459,7 @@ defmodule Minga.Test.ProtocolGolden do
 
   @spec picker_header_fixtures() :: [fixture()]
   defp picker_header_fixtures do
-    model = picker_model([])
+    model = %{picker_model([]) | list_revision: 42}
 
     [
       %{
@@ -473,7 +474,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "Files",
           marked_count: 3,
-          activation_generation: 0
+          activation_generation: 0,
+          list_revision: 42
         }
       },
       %{
@@ -488,7 +490,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 0,
           title: "",
           marked_count: 3,
-          activation_generation: 0
+          activation_generation: 0,
+          list_revision: 42
         }
       },
       # Short-section tolerance fixtures (ticket #2225). The Elixir encoder always
@@ -511,7 +514,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "Files",
           marked_count: 0,
-          activation_generation: 0
+          activation_generation: 0,
+          list_revision: 0
         }
       },
       %{
@@ -528,7 +532,8 @@ defmodule Minga.Test.ProtocolGolden do
           has_preview: 1,
           title: "",
           marked_count: 0,
-          activation_generation: 0
+          activation_generation: 0,
+          list_revision: 0
         }
       }
     ]
@@ -774,33 +779,33 @@ defmodule Minga.Test.ProtocolGolden do
     ]
   end
 
-  # ── Fixtures: gui_picker movement keys (GuiPickerMovementKeys) ────────────
+  # ── Fixtures: gui_picker keys (GuiPickerKeys) ────────────────────────────
 
-  # Decoders surface the movement as its wire byte (next 1, previous 2), so the expectation carries the byte.
-  @spec picker_movement_key_fixtures() :: [fixture()]
-  defp picker_movement_key_fixtures do
+  @spec picker_key_fixtures() :: [fixture()]
+  defp picker_key_fixtures do
     keys = [
-      %{codepoint: ?j, modifiers: 0x02, movement: :next},
-      %{codepoint: 57_353, modifiers: 0, movement: :next},
-      %{codepoint: ?k, modifiers: 0x02, movement: :previous},
-      %{codepoint: 0xF700, modifiers: 0, movement: :previous}
+      %{codepoint: ?j, modifiers: 0x02, preview: :next},
+      %{codepoint: 57_353, modifiers: 0, preview: :next},
+      %{codepoint: ?k, modifiers: 0x02, preview: :previous},
+      %{codepoint: 0xF700, modifiers: 0, preview: :previous},
+      %{codepoint: 27, modifiers: 0, preview: :none}
     ]
 
     expected =
       Enum.map(keys, fn key ->
-        %{key | movement: Map.fetch!(%{next: 1, previous: 2}, key.movement)}
+        %{key | preview: Map.fetch!(%{none: 0, next: 1, previous: 2}, key.preview)}
       end)
 
     [
       %{
-        name: "picker_movement_keys_list",
-        decoder: "GuiPickerMovementKeys",
-        payload: section_body(picker_command(%{picker_model([]) | movement_keys: keys}), 0x08),
+        name: "picker_keys_list",
+        decoder: "GuiPickerKeys",
+        payload: section_body(picker_command(%{picker_model([]) | keys: keys}), 0x08),
         expected: expected
       },
       %{
-        name: "picker_movement_keys_empty",
-        decoder: "GuiPickerMovementKeys",
+        name: "picker_keys_empty",
+        decoder: "GuiPickerKeys",
         payload: section_body(picker_command(picker_model([])), 0x08),
         expected: []
       }

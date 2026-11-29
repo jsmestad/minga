@@ -1579,9 +1579,12 @@ defmodule Minga.Integration.GUIProtocolTest do
         ],
         mode_prefix: ">",
         load_status: :ready,
-        movement_keys: [
-          %{codepoint: ?j, modifiers: 0x02, movement: :next},
-          %{codepoint: 57_352, modifiers: 0, movement: :previous}
+        list_revision: 42,
+        enter_selects?: true,
+        keys: [
+          %{codepoint: ?j, modifiers: 0x02, preview: :next},
+          %{codepoint: 57_352, modifiers: 0, preview: :previous},
+          %{codepoint: 27, modifiers: 0, preview: :none}
         ]
       }
 
@@ -1627,10 +1630,13 @@ defmodule Minga.Integration.GUIProtocolTest do
       refute Map.has_key?(decoded, "empty")
       assert decoded["list_keys"] == false
 
-      # Movement keys reach the frontend as the exact key press identity and a row delta.
-      assert decoded["movement_keys"] == [
+      assert decoded["list_revision"] == 42
+      assert decoded["enter_selects"]
+
+      assert decoded["keys"] == [
                %{"codepoint" => ?j, "modifiers" => 2, "delta" => 1},
-               %{"codepoint" => 57_352, "modifiers" => 0, "delta" => -1}
+               %{"codepoint" => 57_352, "modifiers" => 0, "delta" => -1},
+               %{"codepoint" => 27, "modifiers" => 0, "delta" => 0}
              ]
     end
 

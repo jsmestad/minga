@@ -105,7 +105,7 @@ struct DecodedFrameTests {
             0, 0, 0,
             0, 0
         ])
-        var packet = Data([OP_GUI_PICKER, 1, 0x03, 0, UInt8(items.count)])
+        var packet = Data([OP_GUI_PICKER, 1, 0x03, 0, 0, 0, UInt8(items.count)])
         packet.append(items)
         let defaults = FrameResourcePolicy.default
         let constrained = FrameResourcePolicy(

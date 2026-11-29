@@ -1252,26 +1252,34 @@ struct CommandDispatcherRoutingTests {
             Wire.PickerItem(iconColor: 0, flags: 0, label: "item\($0)", description: "", annotation: "", matchPositions: [], activationID: UInt32($0 + 1))
         }
         let keys = [
-            Wire.PickerMovementKey(codepoint: 106, modifiers: 0x02, delta: 1),
-            Wire.PickerMovementKey(codepoint: 107, modifiers: 0x02, delta: -1),
-            Wire.PickerMovementKey(codepoint: 57_353, modifiers: 0, delta: 1)
+            Wire.PickerKey(codepoint: 106, modifiers: 0x02, delta: 1),
+            Wire.PickerKey(codepoint: 107, modifiers: 0x02, delta: -1),
+            Wire.PickerKey(codepoint: 57_353, modifiers: 0, delta: 1)
         ]
-        dispatcher.applyForTesting(.guiPicker(visible: true, selectedIndex: 2, filteredCount: 5,
-                                        totalCount: 5, markedCount: 0, title: "Find File", query: "",
-                                        hasPreview: false, items: items, modePrefix: "", loadStatus: .ready,
-                                        queryGeneration: 7, acknowledgedQueryEditSeq: 0, activationGeneration: 7, movementKeys: keys))
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 2, filteredCount: 5,
+                                       totalCount: 5, markedCount: 0, title: "Find File", query: "",
+                                       hasPreview: false, items: items, modePrefix: "", loadStatus: .ready,
+                                       queryGeneration: 7, acknowledgedQueryEditSeq: 0, activationGeneration: 7, keys: keys))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         // Plain j and k type into the query on the BEAM, so they never move the preview.
-        #expect(dispatcher.previewPickerNavigation(codepoint: 106, modifiers: 0) == false)
-        #expect(dispatcher.previewPickerNavigation(codepoint: 107, modifiers: 0) == false)
+        #expect(dispatcher.previewPickerNavigation(codepoint: 106, modifiers: 0, sequence: 1) == false)
+        #expect(dispatcher.previewPickerNavigation(codepoint: 107, modifiers: 0, sequence: 2) == false)
         // ↑ is not in this picker's list, for example after a user unbound it.
-        #expect(dispatcher.previewPickerNavigation(codepoint: 57_352, modifiers: 0) == false)
+        #expect(dispatcher.previewPickerNavigation(codepoint: 57_352, modifiers: 0, sequence: 3) == false)
         #expect(gui.pickerState.effectiveSelectedIndex == 2)
 
-        #expect(dispatcher.previewPickerNavigation(codepoint: 106, modifiers: 0x02))
+        // Wait for the BEAM to confirm the raw keys before predicting another move.
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiPickerSelection(generation: 7, selectedItemID: 3))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 3))
+
+        #expect(dispatcher.previewPickerNavigation(codepoint: 106, modifiers: 0x02, sequence: 4))
         #expect(gui.pickerState.effectiveSelectedIndex == 3)
-        #expect(dispatcher.previewPickerNavigation(codepoint: 107, modifiers: 0x02))
-        #expect(dispatcher.previewPickerNavigation(codepoint: 57_353, modifiers: 0))
+        #expect(dispatcher.previewPickerNavigation(codepoint: 107, modifiers: 0x02, sequence: 5))
+        #expect(dispatcher.previewPickerNavigation(codepoint: 57_353, modifiers: 0, sequence: 6))
         #expect(gui.pickerState.effectiveSelectedIndex == 3)
         #expect(gui.pickerState.selectedIndex == 2)
     }
@@ -2319,9 +2327,10 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2, markedCount: 0,
                                        title: "Picker", query: "", hasPreview: false, items: rows, modePrefix: "",
-                                       loadStatus: .ready, queryGeneration: 1, acknowledgedQueryEditSeq: 0, activationGeneration: 1))
+                                       loadStatus: .ready, queryGeneration: 1, acknowledgedQueryEditSeq: 0, activationGeneration: 1,
+                                       keys: [.init(codepoint: 57_353, modifiers: 0, delta: 1)]))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
-        #expect(gui.pickerState.previewNavigation(delta: 1))
+        #expect(gui.pickerState.previewNavigation(codepoint: 57_353, modifiers: 0, sequence: 1))
 
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
         dispatcher.dispatch(.guiActMenu(menu))

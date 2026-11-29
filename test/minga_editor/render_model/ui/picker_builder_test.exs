@@ -19,6 +19,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.Picker.AgentDraftAttachmentSource
   alias MingaEditor.UI.Picker.AgentHistorySource
+  alias MingaEditor.UI.Picker.BufferSource
   alias MingaEditor.UI.Picker.Context, as: PickerContext
   alias MingaEditor.UI.Picker, as: PickerState
   alias MingaEditor.UI.Picker.Item
@@ -362,13 +363,13 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
      }}
   end
 
-  describe "movement keys" do
+  describe "resolved picker key offer" do
     @ctrl 0x02
 
-    defp movement_model(state) do
+    defp movement_model(state, source \\ RecentFileSource) do
       [%Item{id: :one, label: "one"}, %Item{id: :two, label: "two"}]
       |> PickerState.new(title: "Files")
-      |> picker_modal(RecentFileSource, "", :ready)
+      |> picker_modal(source, "", :ready)
       |> build_context(state)
       |> PickerBuilder.build()
     end
@@ -382,23 +383,35 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       }
     end
 
-    test "are the picker scope's one-row movement keys and never a plain letter" do
+    test "includes movement and nonmovement commands without stealing plain letters" do
       keymap = start_supervised!({Minga.Keymap.Active, name: nil})
       model = movement_model(state_with_keymap(keymap))
 
-      keys = Map.new(model.movement_keys, &{{&1.codepoint, &1.modifiers}, &1.movement})
+      keys = Map.new(model.keys, &{{&1.codepoint, &1.modifiers}, &1.preview})
 
-      assert keys == %{
+      assert %{
                {?j, @ctrl} => :next,
                {57_353, 0} => :next,
                {0xF701, 0} => :next,
                {?k, @ctrl} => :previous,
                {57_352, 0} => :previous,
-               {0xF700, 0} => :previous
-             }
+               {0xF700, 0} => :previous,
+               {13, 0} => :none,
+               {27, 0} => :none,
+               {9, 0} => :none,
+               {57_362, 0} => :none,
+               {57_363, 0} => :none,
+               {?., @ctrl} => :none
+             } = keys
 
       refute Map.has_key?(keys, {?j, 0})
       refute Map.has_key?(keys, {?k, 0})
+      refute Map.has_key?(keys, {?v, @ctrl})
+
+      split = movement_model(state_with_keymap(keymap), BufferSource)
+
+      assert %{preview: :none} =
+               Enum.find(split.keys, &(&1.codepoint == ?v and &1.modifiers == @ctrl))
     end
 
     test "follow a user override of the picker scope" do
@@ -409,11 +422,11 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       keys =
         state_with_keymap(keymap)
         |> movement_model()
-        |> Map.fetch!(:movement_keys)
-        |> Map.new(&{{&1.codepoint, &1.modifiers}, &1.movement})
+        |> Map.fetch!(:keys)
+        |> Map.new(&{{&1.codepoint, &1.modifiers}, &1.preview})
 
       assert keys[{?n, @ctrl}] == :next
-      refute Map.has_key?(keys, {?j, @ctrl})
+      assert keys[{?j, @ctrl}] == :none
     end
 
     test "Enter can open the preview only while it resolves to select" do
@@ -425,21 +438,25 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       refute movement_model(state).enter_selects?
     end
 
-    test "every sent key runs the movement it names when it reaches the picker" do
+    test "every projected move resolves to that move and all other commands have no preview" do
       keymap = start_supervised!({Minga.Keymap.Active, name: nil})
       Minga.Keymap.Active.bind(keymap, {:picker, :insert}, "C-n", :picker_next, "Next")
       model = movement_model(state_with_keymap(keymap))
 
-      for key <- model.movement_keys do
-        command = Map.fetch!(%{next: :picker_next, previous: :picker_prev}, key.movement)
-
-        assert {:command, ^command} =
+      for key <- model.keys do
+        assert {:command, command} =
                  Minga.Keymap.resolve_scoped_key(
                    :picker,
                    :insert,
                    {key.codepoint, key.modifiers},
                    keymap_server: keymap
                  )
+
+        case key.preview do
+          :next -> assert command == :picker_next
+          :previous -> assert command == :picker_prev
+          :none -> refute command in [:picker_next, :picker_prev]
+        end
       end
     end
   end

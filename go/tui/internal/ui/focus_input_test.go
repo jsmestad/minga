@@ -90,7 +90,7 @@ func TestFocusChangePreventsRetainedPreviewFromStealingEnter(t *testing.T) {
 	for _, owner := range []protocol.Command{focusOwnerCommand(0, 12), focusOwnerCommand(3, 5), focusOwnerCommand(3, 1)} {
 		initial := focusOwnerCommand(0, 1)
 		model := multipleVisibleFocusSurfaces(&initial)
-		model.localPresentation.setIdentityPreview(presentationFileTree, 7, "b")
+		model.localPresentation.setIdentityPreview(presentationFileTree, presentationIdentity{generation: 7, itemID: "b"})
 		applyProductionFrame(&model, 2, 1, 1, owner)
 		if _, retained := model.localPresentation.identityPreview(presentationFileTree); !retained {
 			t.Fatal("test requires a retained file-tree preview across the focus change")
@@ -155,9 +155,9 @@ func TestCommittedOwnerChoosesOnlyItsOwnRetainedPreviewActivation(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			owner := focusOwnerCommand(tc.responder, tc.surface)
 			model := multipleVisibleFocusSurfaces(&owner)
-			model.localPresentation.setIdentityPreview(presentationFileTree, 7, "b")
-			model.localPresentation.setIdentityPreview(presentationPicker, 7, "2")
-			model.localPresentation.setIdentityPreview(presentationCompletion, 7, "completion-1")
+			model.localPresentation.setIdentityPreview(presentationFileTree, presentationIdentity{generation: 7, itemID: "b"})
+			model.localPresentation.setIdentityPreview(presentationPicker, presentationIdentity{generation: 7, itemID: "2"})
+			model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "completion-1"})
 			out := make(chan []byte, 8)
 			model.out = out
 			_, _ = model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))

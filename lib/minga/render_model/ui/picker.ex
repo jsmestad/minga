@@ -31,13 +31,11 @@ defmodule Minga.RenderModel.UI.Picker do
           group: String.t()
         }
 
-  @typedoc """
-  A wire-shaped key that moves the highlighted row by one. `codepoint` and `modifiers` are the key press values the picker keymap scope resolves, so a frontend previews the move only for the exact key it sends.
-  """
-  @type movement_key :: %{
+  @typedoc "A key bound in the picker scope and the local preview, if any, the frontend can show before the editor answers."
+  @type key :: %{
           codepoint: non_neg_integer(),
           modifiers: non_neg_integer(),
-          movement: :next | :previous
+          preview: :none | :next | :previous
         }
 
   @typedoc """
@@ -56,12 +54,13 @@ defmodule Minga.RenderModel.UI.Picker do
           total_count: non_neg_integer(),
           marked_count: non_neg_integer(),
           activation_generation: non_neg_integer(),
+          list_revision: non_neg_integer(),
           selected_item_id: non_neg_integer(),
           has_preview?: boolean(),
           items: [item()],
           mode_prefix: String.t(),
           load_status: load_status(),
-          movement_keys: [movement_key()],
+          keys: [key()],
           enter_selects?: boolean(),
           preview_lines: [[preview_segment()]] | nil,
           empty: EmptyList.t() | nil,
@@ -79,12 +78,13 @@ defmodule Minga.RenderModel.UI.Picker do
             total_count: 0,
             marked_count: 0,
             activation_generation: 0,
+            list_revision: 0,
             selected_item_id: 0,
             has_preview?: false,
             items: [],
             mode_prefix: "",
             load_status: :ready,
-            movement_keys: [],
+            keys: [],
             enter_selects?: false,
             preview_lines: nil,
             empty: nil,
