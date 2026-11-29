@@ -840,6 +840,9 @@ defmodule MingaEditor.RenderModel.Window.SourceOffsetMap do
 
   defp utf16_length(<<>>, units), do: units
 
+  defp utf16_length(<<byte, rest::binary>>, units) when byte < 0x80,
+    do: utf16_length(rest, units + 1)
+
   defp utf16_length(<<cp::utf8, rest::binary>>, units),
     do: utf16_length(rest, units + if(cp > 0xFFFF, do: 2, else: 1))
 end

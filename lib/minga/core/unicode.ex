@@ -426,8 +426,32 @@ defmodule Minga.Core.Unicode do
   """
   @spec display_width(String.t()) :: non_neg_integer()
   def display_width(text) when is_binary(text) do
-    do_display_width(text, 0)
+    if printable_ascii?(text), do: byte_size(text), else: do_display_width(text, 0)
   end
+
+  @doc """
+  Returns true when every byte of `text` is a printable ASCII character (space to tilde).
+
+  Such text has one grapheme, one codepoint and one display column per byte, so callers can skip grapheme
+  segmentation. Tabs and other control characters are not printable.
+
+  ## Examples
+
+      iex> Minga.Core.Unicode.printable_ascii?("hello, world")
+      true
+
+      iex> Minga.Core.Unicode.printable_ascii?("a\tb")
+      false
+
+      iex> Minga.Core.Unicode.printable_ascii?("café")
+      false
+  """
+  @spec printable_ascii?(binary()) :: boolean()
+  def printable_ascii?(<<byte, rest::binary>>) when byte >= 0x20 and byte <= 0x7E,
+    do: printable_ascii?(rest)
+
+  def printable_ascii?(<<>>), do: true
+  def printable_ascii?(_other), do: false
 
   @spec do_display_width(String.t(), non_neg_integer()) :: non_neg_integer()
   defp do_display_width("", acc), do: acc

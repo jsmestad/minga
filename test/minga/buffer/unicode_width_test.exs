@@ -17,7 +17,24 @@ defmodule Minga.Core.UnicodeWidthTest do
 
   alias Minga.Core.Unicode
 
+  doctest Minga.Core.Unicode, only: [printable_ascii?: 1]
+
   describe "ASCII" do
+    property "a string's width is the sum of its graphemes' widths, for plain text and for mixed text" do
+      piece =
+        StreamData.one_of([
+          StreamData.string(?\s..?~, max_length: 12),
+          StreamData.member_of(["\t", "é", "你", "e\u0301", "👍"])
+        ])
+
+      check all(pieces <- StreamData.list_of(piece, max_length: 6)) do
+        text = Enum.join(pieces)
+        expected = text |> String.graphemes() |> Enum.map(&Unicode.grapheme_width/1) |> Enum.sum()
+
+        assert Unicode.display_width(text) == expected
+      end
+    end
+
     test "printable ASCII characters are width 1" do
       for cp <- ?!..?~ do
         char = <<cp::utf8>>

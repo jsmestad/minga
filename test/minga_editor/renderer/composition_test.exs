@@ -10,6 +10,7 @@ defmodule MingaEditor.Renderer.CompositionTest do
   the window render-model builder relies on.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Minga.Core.Face
   alias Minga.RenderModel.Window.Span
@@ -193,6 +194,58 @@ defmodule MingaEditor.Renderer.CompositionTest do
                {"→ ", @ws_face},
                {"value", @text_face}
              ]
+    end
+
+    test "plain text keeps its segments, and drops an empty one" do
+      other_face = Face.new(fg: :cyan)
+      segments = [{"def run", @text_face}, {"", other_face}, {"(arg)", other_face}]
+
+      assert Composition.present_whitespace(segments, 4, true, @ws_face) == [
+               {"def run", @text_face},
+               {"(arg)", other_face}
+             ]
+    end
+
+    test "plain text with a trailing space marks it only when invisibles are shown" do
+      segments = [{"value", @text_face}, {"  ", @text_face}]
+
+      assert Composition.present_whitespace(segments, 4, false, @ws_face) == segments
+
+      assert Composition.present_whitespace(segments, 4, true, @ws_face) == [
+               {"value", @text_face},
+               {"·", @ws_face},
+               {"·", @ws_face}
+             ]
+    end
+
+    # A leading non-ASCII segment one tab stop wide forces the per-grapheme pass without moving any tab stop
+    # or the trailing whitespace. Plain-text segments must come out of it as they do on their own.
+    property "plain text is presented as the per-grapheme pass presents it" do
+      faces = [@text_face, Face.new(fg: :cyan), Face.new(fg: :red)]
+
+      piece =
+        StreamData.one_of([
+          StreamData.string(?\s..?~, max_length: 8),
+          StreamData.constant("\t"),
+          StreamData.constant("é")
+        ])
+
+      text = StreamData.map(StreamData.list_of(piece, max_length: 4), &Enum.join/1)
+      segment = StreamData.tuple({text, StreamData.member_of(faces)})
+
+      check all(
+              segments <- StreamData.list_of(segment, max_length: 5),
+              show_invisible <- StreamData.boolean(),
+              tab_width <- StreamData.member_of([2, 4, 8])
+            ) do
+        lead = {String.duplicate("é", tab_width), Face.new(fg: :green)}
+
+        [^lead | rest] =
+          Composition.present_whitespace([lead | segments], tab_width, show_invisible, @ws_face)
+
+        assert Composition.present_whitespace(segments, tab_width, show_invisible, @ws_face) ==
+                 rest
+      end
     end
   end
 end
