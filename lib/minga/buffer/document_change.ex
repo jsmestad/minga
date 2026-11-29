@@ -12,7 +12,9 @@ defmodule Minga.Buffer.DocumentChange do
 
   - its described text, replaced or inserted, is over the caller's byte limit: consumers keep inserted text;
   - more than 256 lines must be deleted or inserted to make it (a changed line counts twice). The line diff stops as soon as it passes that count, so its cost follows how much changed and not how far apart the changes are;
-  - it has more than 64 regions: each region is one change event and one pass over the buffer's decorations.
+  - it has more than 64 regions: each region is one change event and one pass over the buffer's decorations;
+  - the text between its first and its last changed byte is over 2 MiB and needs splitting: finding the regions reads
+    every line in between, about 10 ms per 20,000 lines.
 
   ## A change and its reverse
 
@@ -27,6 +29,7 @@ defmodule Minga.Buffer.DocumentChange do
 
   @max_line_edits 256
   @max_regions 64
+  @max_split_bytes 2 * 1024 * 1024
 
   @doc """
   Returns the deltas that turn `old` into `new`, in the order to apply them: the one nearest the end of the document first.
@@ -71,16 +74,30 @@ defmodule Minga.Buffer.DocumentChange do
     removed = Document.slice_byte_range(old, first, old_end - first)
     inserted = Document.slice_byte_range(new, first, new_end - first)
 
-    if one_region?(removed, inserted) do
-      bounded([{0, removed, inserted}], old, first, max_bytes)
-    else
-      {first, old_end, new_end} = whole_lines(old, new, span)
-      removed = Document.slice_byte_range(old, first, old_end - first)
-      inserted = Document.slice_byte_range(new, first, new_end - first)
+    cond do
+      one_region?(removed, inserted) ->
+        bounded([{0, removed, inserted}], old, first, max_bytes)
 
-      with {:ok, regions} <- regions(removed, inserted) do
-        bounded(regions, old, first, max_bytes)
-      end
+      byte_size(removed) > @max_split_bytes or byte_size(inserted) > @max_split_bytes ->
+        :too_large
+
+      true ->
+        split(old, new, whole_lines(old, new, span), max_bytes)
+    end
+  end
+
+  @spec split(
+          Document.t(),
+          Document.t(),
+          {non_neg_integer(), non_neg_integer(), non_neg_integer()},
+          pos_integer()
+        ) :: {:ok, [EditDelta.t(), ...]} | :too_large
+  defp split(old, new, {first, old_end, new_end}, max_bytes) do
+    removed = Document.slice_byte_range(old, first, old_end - first)
+    inserted = Document.slice_byte_range(new, first, new_end - first)
+
+    with {:ok, regions} <- regions(removed, inserted) do
+      bounded(regions, old, first, max_bytes)
     end
   end
 

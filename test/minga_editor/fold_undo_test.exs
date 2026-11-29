@@ -25,7 +25,9 @@ defmodule MingaEditor.FoldUndoTest do
     send_keys_sync(ctx, "zM")
     assert closed_folds(ctx) == [{10, 15}]
 
-    send_keys_sync(ctx, "ggOabove<Esc>")
+    # One command, so it is one undo step however slowly the keys arrive. Typed text joins an undo step only
+    # within a time window.
+    send_keys_sync(ctx, "ggyyP")
     assert closed_folds(ctx) == [{11, 16}]
 
     send_keys_sync(ctx, "u")
@@ -42,7 +44,7 @@ defmodule MingaEditor.FoldUndoTest do
     buffer = editor_state(ctx).workspace.buffers.active
 
     send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
-    send_keys_sync(ctx, "12GOinside<Esc>zM")
+    send_keys_sync(ctx, "12GyyPzM")
     assert closed_folds(ctx) == [{10, 16}]
 
     send_keys_sync(ctx, "u")

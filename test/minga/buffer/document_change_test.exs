@@ -134,6 +134,15 @@ defmodule Minga.Buffer.DocumentChangeTest do
       assert replay(old, [added, changed]) == new
     end
 
+    test "two changes with more than the split allows between them are too large, in both directions" do
+      middle = String.duplicate(String.duplicate("x", 99) <> "\n", 21_000)
+      old = "first\n" <> middle <> "last\n"
+      new = "FIRST\n" <> middle <> "LAST\n"
+
+      assert change(old, new, 10_000_000) == :too_large
+      assert change(new, old, 10_000_000) == :too_large
+    end
+
     test "a rewrite of more lines than the diff may edit is too large" do
       old = Enum.map_join(1..130, &"line #{&1}\n")
       rewritten = Enum.map_join(1..130, &"LINE #{&1}\n")
