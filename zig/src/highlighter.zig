@@ -3242,6 +3242,29 @@ test "highlighter: the span cache of one buffer is not merged into another buffe
     try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
 }
 
+test "highlighter: deeply nested markdown block quotes parse without overrunning the scanner state" {
+    const alloc = std.testing.allocator;
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+
+    // The scanner saves one entry per open block into a 1,024-byte buffer, which holds 254 block quotes.
+    for ([_]usize{ 254, 255, 256, 4000 }) |depth| {
+        var source: std.ArrayListUnmanaged(u8) = .empty;
+        defer source.deinit(alloc);
+        for (0..depth) |_| try source.appendSlice(alloc, "> ");
+        try source.appendSlice(alloc, "x\n");
+
+        try hl.parse(source.items);
+        try std.testing.expect(hl.tree != null);
+    }
+
+    try hl.parse("# Title\n\n> quote\n\ntext\n");
+    var result = try hl.highlightWithInjections();
+    defer result.deinit();
+    try std.testing.expect(result.spans.len > 0);
+}
+
 test "highlighter: highlightWithInjections falls back for non-injection language" {
     var hl = try Highlighter.init(std.testing.allocator);
     defer hl.deinit();
