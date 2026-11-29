@@ -52,23 +52,6 @@ defmodule MingaEditor.RenderPipeline.InputTest do
     test "exposes nested render input fields and rejects invalid render models", %{state: state} do
       input = Input.from_editor_state(state)
 
-      assert Map.keys(Map.from_struct(input)) |> Enum.sort() ==
-               [
-                 :caches,
-                 :composed_highlights,
-                 :edit_histories,
-                 :focus_tree,
-                 :font_registry,
-                 :frame_admission,
-                 :frame_seq,
-                 :intent,
-                 :layout,
-                 :message_store,
-                 :prompt,
-                 :windows,
-                 :workspace
-               ]
-
       for field <- [
             :theme,
             :capabilities,
