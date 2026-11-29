@@ -855,7 +855,7 @@ defmodule Mix.Tasks.Conformance.Gen do
       "folded_resident_pointer_and_scroll_bounds",
       "input",
       %{swift: true, go: true},
-      "An unwrapped resident store with a closed fold has fewer rows than lines, so local scrolling works in rows: the committed anchor line 5 is rank 5, the last top a local scroll may reach is the row count minus the viewport rows, and a pointer row is resolved through the local offset to a rank and then to that row's source line.",
+      "An unwrapped resident store with a closed fold has fewer rows than lines, so local scrolling works in rows: the committed anchor line 5 is rank 5, the last top a local scroll may reach is the last row, and a pointer row is resolved through the local offset to a rank and then to that row's source line.",
       [
         frame(
           @op_window_content,
@@ -864,7 +864,8 @@ defmodule Mix.Tasks.Conformance.Gen do
           %{
             "store_present" => true,
             "anchor" => anchor(win),
-            "scroll_bounds" => %{"anchor_rank" => 5, "max_top_rank" => length(rows) - 10}
+            # A local scroll in a resident store may bring the last row to the top, as it does in a plain file.
+            "scroll_bounds" => %{"anchor_rank" => 5, "max_top_rank" => length(rows) - 1}
           }
         ),
         inject_offset(1, row_offset, 0),
