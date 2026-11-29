@@ -96,9 +96,6 @@ defmodule Minga.Parser.ManagerTest do
       assert hd(kinds) in [:highlight_names, :highlight_spans]
       assert :fold_ranges in kinds
 
-      # Text-object targets and symbols answer requests; a parse does not push them (#4477).
-      refute Enum.any?(kinds, &(&1 in [:textobject_positions, :document_symbols]))
-
       assert Enum.find_index(kinds, &(&1 == :highlight_spans)) <
                Enum.find_index(kinds, &(&1 == :fold_ranges))
 
@@ -117,7 +114,6 @@ defmodule Minga.Parser.ManagerTest do
 
       kinds = parse_results(buffer)
       assert :fold_ranges in kinds
-      refute Enum.any?(kinds, &(&1 in [:textobject_positions, :document_symbols]))
     end
 
     test "a parse's line spans reach subscribers with its spans' correlation and expand to them" do

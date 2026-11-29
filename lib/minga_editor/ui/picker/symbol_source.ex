@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.Picker.SymbolSource do
   @moduledoc """
   Picker source for tree-sitter document symbols in the active buffer.
 
-  `open/1` asks the parser for the active buffer's symbols, which come from its `tags.scm` query, and opens the picker with them in the source context. Buffers without tag support, or without a parser, open an empty picker.
+  `open/1` asks the parser for the active buffer's symbols, which come from its `tags.scm` query, and opens the picker with them in the source context. For a buffer without tag support, or without a parser, no picker opens.
   """
 
   @behaviour MingaEditor.UI.Picker.Source
