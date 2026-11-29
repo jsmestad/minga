@@ -30,8 +30,10 @@ type presentationScroll struct {
 	layoutGeneration uint32
 	wrapped          bool
 	wrappedResident  bool
-	anchorOffset     uint16
-	anchorRank       int
+	// resident marks an unwrapped resident store, whose anchor is a line plus a row offset in its group.
+	resident     bool
+	anchorOffset uint16
+	anchorRank   int
 	// A zero offset is not an acknowledgement: a reversal can return to the
 	// original rank while earlier wheel frames are still in flight.
 	predictingWrapped bool
@@ -48,7 +50,7 @@ func (s presentationScroll) keysMatch(scroll protocol.ScrollPresentation) bool {
 	return s.basisMatches(scroll) &&
 		s.anchorTop == scroll.AnchorTop &&
 		s.anchorLeft == scroll.AnchorLeft &&
-		(!s.wrapped || s.anchorOffset == scroll.AnchorVisualRowOffset)
+		((!s.wrapped && !s.resident) || s.anchorOffset == scroll.AnchorVisualRowOffset)
 }
 
 func (s presentationScroll) basisMatches(scroll protocol.ScrollPresentation) bool {
@@ -63,7 +65,7 @@ func capturePresentationScroll(window protocol.WindowContent, anchorRank int) pr
 		anchorTop: scroll.AnchorTop, anchorLeft: scroll.AnchorLeft,
 		contentEpoch: scroll.ContentEpoch, layoutGeneration: scroll.LayoutGeneration,
 		scrollSeq: scroll.ScrollSeq, wrapped: scroll.Wrapped,
-		wrappedResident: window.WrappedResidentRows, anchorOffset: scroll.AnchorVisualRowOffset,
+		wrappedResident: window.WrappedResidentRows, resident: window.ResidentRows, anchorOffset: scroll.AnchorVisualRowOffset,
 		anchorRank: anchorRank, committedLeft: window.ScrollLeft,
 	}
 }
@@ -124,7 +126,8 @@ func (lp *localPresentation) reconcileScroll(window protocol.WindowContent, anch
 		lp.scrolls[window.ID] = scroll
 		return
 	}
-	if scroll.anchorTop != window.Scroll.AnchorTop {
+	// An unwrapped resident anchor can move to another row of the same line's group.
+	if scroll.anchorTop != window.Scroll.AnchorTop || (scroll.resident && scroll.anchorOffset != window.Scroll.AnchorVisualRowOffset) {
 		scroll.anchorTop = window.Scroll.AnchorTop
 		scroll.anchorOffset = window.Scroll.AnchorVisualRowOffset
 		scroll.rowOffset = 0

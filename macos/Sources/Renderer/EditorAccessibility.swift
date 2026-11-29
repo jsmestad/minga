@@ -179,7 +179,7 @@ struct EditorAccessibilityProjection: Sendable {
                 viewportRow: viewportRow,
                 text: text,
                 bufferLine: row.bufLine,
-                isSourceText: row.rowType == .normal || row.rowType == .wrapContinuation,
+                isSourceText: row.showsSourceText,
                 sourceDisplayRange: sourceStart..<sourceEnd,
                 sourceMap: map,
                 exposedUTF16Range: exposedUTF16,

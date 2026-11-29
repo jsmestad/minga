@@ -220,6 +220,19 @@ struct EditorAccessibilityTests {
         #expect(projection.logicalLine(atUTF16Offset: 3) == 0)
         #expect(projection.logicalLine(atUTF16Offset: 9) == 1)
     }
+    @Test("a fold header is source text, so its wrapped tail continues its logical line")
+    func foldHeaderContinuesIntoWrap() throws {
+        let projection = EditorAccessibilityProjection.build(
+            surface: try makeSurface(
+                texts: ["def run do", " ··· folded", "virtual", "tail"],
+                rowKinds: [.foldStart(sourceLines: 3), .wrapContinuation, .virtualLine, .normal],
+                bufferLines: [4, 4, 4, 7]
+            ),
+            connectionID: 1, isActivePane: true, localTransform: nil, cellWidth: 8, cellHeight: 16
+        )
+        #expect(projection.value == "def run do ··· folded\nvirtual\ntail")
+        #expect(projection.logicalLine(atUTF16Offset: 12) == 0)
+    }
     @Test("disjoint selected wrap fragments neither select omitted text nor invent a newline")
     func disjointSoftWrapSelection() throws {
         let projection = EditorAccessibilityProjection.build(

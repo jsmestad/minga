@@ -484,6 +484,10 @@ struct ConformanceTranscriptTests {
             }
         }
 
+        if let wantBounds = expect["scroll_bounds"] as? [String: Any] {
+            assertScrollBounds(wantBounds, window: window, index: index, name: name)
+        }
+
         if let wantAnchor = expect["anchor"] as? [String: Any], let sp = window?.scrollPresentation {
             let top = wantAnchor["top"] as? Int ?? -1
             let left = wantAnchor["left"] as? Int ?? -1
@@ -549,6 +553,22 @@ struct ConformanceTranscriptTests {
             #expect(offsetDiscarded == wantDiscarded,
                     "\(name) step \(index): offset_discarded = \(offsetDiscarded), want \(wantDiscarded)")
         }
+    }
+
+    /// Asserts the committed anchor's rank and the last top rank a local scroll may reach.
+    static func assertScrollBounds(_ want: [String: Any], window: GUIWindowContent?, index: Int, name: String) {
+        guard let window, let wantAnchor = want["anchor_rank"] as? Int, let wantMaxTop = want["max_top_rank"] as? Int,
+              let anchor = window.residentAnchorRank, let maxTop = window.residentMaxTop,
+              let scroll = window.scrollPresentation else {
+            Issue.record("\(name) step \(index): scroll_bounds needs a resident window and anchor_rank and max_top_rank, got \(want)")
+            return
+        }
+        #expect(anchor == wantAnchor && maxTop == wantMaxTop,
+                "\(name) step \(index): scroll_bounds = {anchor_rank:\(anchor) max_top_rank:\(maxTop)}, want {anchor_rank:\(wantAnchor) max_top_rank:\(wantMaxTop)}")
+        // The local scroll bounds start at the anchor and never pass the maximum top.
+        let bounds = EditorNSView.presentationScrollBounds(for: window, scrollPresentation: scroll)
+        #expect(bounds.payloadBefore == wantAnchor && wantAnchor + bounds.payloadAfter <= wantMaxTop,
+                "\(name) step \(index): local bounds = {before:\(bounds.payloadBefore) after:\(bounds.payloadAfter)}, want before \(wantAnchor) and a top at most \(wantMaxTop)")
     }
 
     static func assertRows(_ want: [[String: Any]], rows: [GUIVisualRow], index: Int, name: String) {
@@ -846,7 +866,7 @@ struct ConformanceTranscriptTests {
                               rowOffset: Int, colOffset: Int, index: Int, name: String) {
         guard let window = gui.windowContents[windowId],
               let rect = window.paneGeometry?.contentRect,
-              let sp = window.scrollPresentation else {
+              window.scrollPresentation != nil else {
             Issue.record("\(name) step \(index): pointer step needs a stored window with geometry and scroll")
             return
         }
@@ -862,7 +882,9 @@ struct ConformanceTranscriptTests {
         let normalized = NSPoint(x: raw.x + offset.x, y: raw.y + offset.y)
         let clamped = EditorNSView.clampPresentationPoint(normalized, to: rect, cellWidth: 1, cellHeight: 1)
         let normalizedRow = Int(clamped.y.rounded(.down))
-        let bufferLine = Int(sp.anchorTop) + normalizedRow
+        // The normalized row counts from the committed origin, so it resolves to a rank and then to that row's line.
+        let hit = window.row(atPresentationRow: normalizedRow - Int(rect.row))
+        let bufferLine = hit.map { Int($0.row.bufLine) } ?? -1
 
         if let expect = step["expect"] as? [String: Any], let want = expect["normalized_buffer_line"] as? Int {
             #expect(bufferLine == want,
