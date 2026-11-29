@@ -114,7 +114,7 @@ defmodule Minga.Buffer.DocumentChangeTest do
         end)
 
       assert {:ok, deltas} = change(few, within)
-      assert length(deltas) == 64
+      assert Enum.count(deltas) == 64
       assert replay(few, deltas) == within
     end
 
