@@ -353,23 +353,37 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
     {runtime, runtime_monitor} = start_picker_extension()
     ctx = start_editor("scratch", name: MingaEditor)
     source = {:extension, :finalized_picker}
+    table = ctx.sidebar_registry
 
     assert :ok =
-             Sidebar.register(source, %{
+             Sidebar.register(table, source, %{
                id: "owned_picker_sidebar",
                display_name: "Owned picker",
                action_handler: {SidebarCallback, :open}
              })
 
-    on_exit(fn -> Sidebar.unregister_source(source) end)
-
     :sys.replace_state(ctx.editor, fn state ->
-      Sidebar.dispatch_action(state, "owned_picker_sidebar", "open")
+      Sidebar.dispatch_action(table, state, "owned_picker_sidebar", "open", %{})
     end)
 
     {scheduler, picker_worker, picker_monitor} = assert_owned_picker(ctx, source)
-    stop_picker_extension(runtime, runtime_monitor, picker_worker, picker_monitor, scheduler, ctx)
-    assert Sidebar.get("owned_picker_sidebar") == nil
+
+    callbacks =
+      ContributionCleanup.merge_callbacks(%{
+        editor_sidebars: fn owner -> Sidebar.unregister_source(table, owner) end
+      })
+
+    stop_picker_extension(
+      runtime,
+      runtime_monitor,
+      picker_worker,
+      picker_monitor,
+      scheduler,
+      ctx,
+      callbacks: callbacks
+    )
+
+    assert Sidebar.get(table, "owned_picker_sidebar") == nil
   end
 
   test "input-event callback preserves its source for nested picker work and unload cancels it" do
@@ -467,7 +481,8 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
           pid(),
           reference(),
           pid(),
-          map()
+          map(),
+          keyword()
         ) :: :ok
   defp stop_picker_extension(
          runtime,
@@ -475,7 +490,8 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
          picker_worker,
          picker_monitor,
          scheduler,
-         ctx
+         ctx,
+         opts \\ []
        ) do
     {:ok, running_entry} = ExtensionRegistry.get(:finalized_picker)
 
@@ -484,7 +500,8 @@ defmodule MingaEditor.Extension.SourceFinalizerEditorTest do
                ExtensionSupervisor,
                ExtensionRegistry,
                :finalized_picker,
-               running_entry
+               running_entry,
+               opts
              )
 
     assert_receive {:DOWN, ^picker_monitor, :process, ^picker_worker, _reason}

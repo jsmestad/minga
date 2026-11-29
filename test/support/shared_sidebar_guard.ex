@@ -1,10 +1,10 @@
 defmodule Minga.Test.SharedSidebarGuard do
   @moduledoc """
-  Fails a test run that leaves a focused sidebar open in the sidebar table every editor shares by default.
+  Fails a test run that leaves a focused sidebar open in the application registry.
 
-  An `%MingaEditor.State{}` built by hand reads `MingaEditor.Extension.Sidebar.default_table/0` unless the test gives it a table of its own. A test that opens a sidebar through such a state, the BEAM Observatory for one, leaves a visible and focused sidebar there. The generic sidebar input handler then takes the keys of every later test that also reads the shared table, and that test fails far from the cause (#4271).
+  Tests should use private tables. Some lifecycle fixtures still exercise the application registry explicitly. A focused sidebar left there can affect the next test that uses that registry (#4271).
 
-  `install/0` remembers which left sidebars are on screen with focus when the suite starts and compares when it ends. Those are the ones that take keys. One that was opened and not closed fails the run with a message that says what to look for.
+  `install/0` compares focused left sidebars at the start and end of the suite.
 
   The fix for a named leak is a private table: start `{MingaEditor.Extension.Sidebar, name: table, notify: false}` under the test and build the state with `MingaEditor.State.ExtensionSurfaces.new(sidebar_registry: table)`.
   """
@@ -49,12 +49,11 @@ defmodule Minga.Test.SharedSidebarGuard do
   defp report(ids) do
     """
 
-    ERROR! A test left a focused sidebar open in the sidebar table that editors share by default. This run fails.
+    ERROR! A test left a focused sidebar open in the application registry. This run fails.
 
       * Still on screen with focus: #{inspect(ids)}.
 
-    A later test that builds an editor state by hand reads the same table, and a focused sidebar there takes its keys (#4271).
-    Look for a test that opens this sidebar through a state built with `%MingaEditor.State{}` and no sidebar table of its own.
+    Look for a test that opened the sidebar in `MingaEditor.Extension.Sidebar.default_table/0`.
     Give that state a private table: `MingaEditor.State.ExtensionSurfaces.new(sidebar_registry: table)`.
     """
   end

@@ -557,7 +557,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jsmestad/minga-git-extended
-          ref: 5abf5009f6018b88b7cb301d1e29f2c7836b04bc
+          ref: 763b979504be60726ae09a01a519025cd08a6504
           path: git-extended-checkout
           persist-credentials: false
 
