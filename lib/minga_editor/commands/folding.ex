@@ -111,7 +111,7 @@ defmodule MingaEditor.Commands.Folding do
   @doc """
   Toggles the fold at a specific buffer line in the given window.
 
-  The cursor and active window are left unchanged; the window id comes from the GUI gutter that was clicked.
+  The window id comes from the gutter that was clicked, and the active window is left unchanged. The cursor moves only when the clicked window is the active one and the fold closes over it: it goes to the fold's first line.
   """
   @spec execute_at_line(state(), Window.id(), non_neg_integer()) :: state()
   def execute_at_line(state, window_id, buffer_line) do
@@ -132,10 +132,31 @@ defmodule MingaEditor.Commands.Folding do
         :unfold_all -> MingaEditor.State.Windows.unfold_all(state.workspace.windows, id)
       end
 
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+    reveal_cursor(
+      %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)},
+      id
+    )
   end
 
   defp apply_active_window_fold(state, _action), do: state
+
+  # A fold that closes over the cursor leaves it on a line with no row. The active window's cursor is the buffer's,
+  # so it moves to the fold's first line there. An inactive window keeps a stored cursor, which the window moves.
+  @spec reveal_cursor(state(), Window.id()) :: state()
+  defp reveal_cursor(%{workspace: %{windows: %{active: id, map: map}}} = state, id) do
+    case Map.get(map, id) do
+      %Window{content: {:buffer, buffer}, fold_map: fold_map} when is_pid(buffer) ->
+        {line, col} = Buffer.cursor(buffer)
+        shown = FoldMap.shown_line(fold_map, line)
+        if shown != line, do: Buffer.move_to(buffer, {shown, col})
+        state
+
+      _other ->
+        state
+    end
+  end
+
+  defp reveal_cursor(state, _window_id), do: state
 
   # Dispatches a fold command at the cursor line. Checks both active folds
   # (already collapsed) and available fold ranges (from tree-sitter).
@@ -145,8 +166,9 @@ defmodule MingaEditor.Commands.Folding do
           Window.t(),
           :toggle | :close | :open | :close_recursive | :open_recursive
         ) :: state()
-  defp dispatch_fold_command(state, window, action) do
-    {cursor_line, _col} = window.cursor
+  defp dispatch_fold_command(state, %Window{content: {:buffer, buffer}} = window, action) do
+    # The active window's cursor is the buffer's. The window's stored cursor is only current for an inactive window.
+    {cursor_line, _col} = Buffer.cursor(buffer)
     dispatch_fold_command_at_line(state, window, cursor_line, action)
   end
 
@@ -166,7 +188,7 @@ defmodule MingaEditor.Commands.Folding do
     has_available_range = Enum.any?(window.fold_ranges, &FoldRange.contains?(&1, buffer_line))
 
     if has_active_fold or has_available_range do
-      apply_window_fold(state, window, buffer_line, action)
+      state |> apply_window_fold(window, buffer_line, action) |> reveal_cursor(window.id)
     else
       apply_decoration_fold(state, buffer, buffer_line, action)
     end
