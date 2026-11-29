@@ -1,11 +1,17 @@
 defmodule Minga.Parser.SnippetState do
   @moduledoc """
   Owned state for isolated synchronous snippet-highlight requests.
+
+  It also remembers the snippets the parser died or stalled on, keyed by grammar and source, so the editor asking for the same hover or review block again gets `:unavailable` at once instead of killing the parser again. The set keeps the newest `@max_struck` keys and survives parser restarts.
   """
 
   alias Minga.Language.Highlight.Span
 
   @snippet_buffer_id_start 4_000_000_000
+  @max_struck 64
+
+  @typedoc "Identifies a snippet by its grammar and a hash of its source."
+  @type key :: {String.t(), non_neg_integer()}
 
   @type pending_highlight :: %{
           from: GenServer.from(),
@@ -14,11 +20,16 @@ defmodule Minga.Parser.SnippetState do
           timer_ref: reference()
         }
 
-  defstruct next_buffer_id: @snippet_buffer_id_start, pending: %{}
+  defstruct next_buffer_id: @snippet_buffer_id_start,
+            pending: %{},
+            struck: MapSet.new(),
+            struck_order: :queue.new()
 
   @type t :: %__MODULE__{
           next_buffer_id: non_neg_integer(),
-          pending: %{non_neg_integer() => pending_highlight()}
+          pending: %{non_neg_integer() => pending_highlight()},
+          struck: MapSet.t(key()),
+          struck_order: :queue.queue(key())
         }
 
   @doc "Constructs empty snippet request state."
@@ -52,8 +63,40 @@ defmodule Minga.Parser.SnippetState do
     {request, %{state | pending: pending}}
   end
 
+  @doc "Returns the key of a snippet highlight request."
+  @spec key(String.t(), String.t()) :: key()
+  def key(language, source) when is_binary(language) and is_binary(source),
+    do: {language, :erlang.phash2(source, 4_294_967_296)}
+
+  @doc "Remembers a snippet the parser died or stalled on, forgetting the oldest beyond the limit."
+  @spec strike(t(), key()) :: t()
+  def strike(%__MODULE__{} = state, key) do
+    if MapSet.member?(state.struck, key) do
+      state
+    else
+      state
+      |> Map.update!(:struck, &MapSet.put(&1, key))
+      |> Map.update!(:struck_order, &:queue.in(key, &1))
+      |> forget_oldest_strike()
+    end
+  end
+
+  @doc "Returns whether the parser died or stalled on this snippet."
+  @spec struck?(t(), key()) :: boolean()
+  def struck?(%__MODULE__{struck: struck}, key), do: MapSet.member?(struck, key)
+
   @doc "Removes every pending snippet request."
   @spec take_all(t()) :: {[pending_highlight()], t()}
   def take_all(%__MODULE__{} = state),
     do: {Map.values(state.pending), %{state | pending: %{}}}
+
+  @spec forget_oldest_strike(t()) :: t()
+  defp forget_oldest_strike(%__MODULE__{} = state) do
+    if MapSet.size(state.struck) > @max_struck do
+      {{:value, oldest}, order} = :queue.out(state.struck_order)
+      %{state | struck: MapSet.delete(state.struck, oldest), struck_order: order}
+    else
+      state
+    end
+  end
 end

@@ -59,6 +59,48 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert restarted.parser.injection_ranges == %{}
     end
 
+    # Minga.Parser.Manager sends a quarantined buffer this empty result after :parser_restarted (#4476).
+    test "a buffer quarantined by a parser restart shows no highlights instead of its old colors" do
+      state = base_state()
+      buffer = active_buffer(state)
+      generation = make_ref()
+      parse = EventCorrelation.new(generation, 4, 3)
+
+      state =
+        state
+        |> with_highlight(buffer)
+        |> then(fn state ->
+          current = HighlightSync.get_highlight(state, buffer)
+
+          HighlightSync.put_highlight(
+            state,
+            buffer,
+            Highlight.correlate(current, EventCorrelation.new(generation, 0))
+          )
+        end)
+        |> apply_message(
+          {:minga_highlight,
+           {:buffer_event, buffer, parse, {:highlight_spans, [Span.new(0, 5, 0)]}}}
+        )
+
+      assert Highlight.has_spans?(HighlightSync.get_highlight(state, buffer))
+
+      quarantine = EventCorrelation.new(generation, 0, 7)
+
+      state =
+        [
+          {:minga_highlight, :parser_crashed},
+          {:minga_highlight, :parser_restarted},
+          {:minga_highlight, {:buffer_event, buffer, quarantine, {:highlight_spans, []}}},
+          {:minga_highlight, {:buffer_event, buffer, quarantine, :parse_complete}}
+        ]
+        |> Enum.reduce(state, &apply_message(&2, &1))
+
+      highlight = HighlightSync.get_highlight(state, buffer)
+      refute Highlight.has_spans?(highlight)
+      assert Highlight.parse_settled?(highlight)
+    end
+
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
       state = base_state()
       {_, setup_effects} = HighlightHandler.handle(state, :setup_highlight)
@@ -576,6 +618,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   end
 
   defp active_buffer(state), do: state.workspace.buffers.active
+
+  # Applies the state transition only; the effects (rendering, logs) are not under test.
+  defp apply_message(state, message), do: state |> HighlightHandler.handle(message) |> elem(0)
 
   # Returns the calls the buffer process received while `fun` ran.
   defp trace_buffer_calls(buffer, fun) do

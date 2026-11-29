@@ -1,8 +1,8 @@
 defmodule Minga.Parser.ParseSync do
   @moduledoc """
-  Editor-buffer synchronization work: registrations, global admission, and
-  sequence-fenced requests. Workflows run in the manager process; the port
-  stays explicit and the manager owns recovery after write failure.
+  Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the manager process; the port stays explicit and the manager owns recovery after write failure.
+
+  Admission holds one buffer from its snapshot request until its parse completes. The parser's progress is watched by `Minga.Parser.InFlight`, not by admission: a parse that the parser finishes without a `parse_complete` is ended when its barrier is answered, and a parser that stops answering is detected by the stall timer of the unit at the head of the record.
   """
 
   alias Minga.Buffer
@@ -10,26 +10,34 @@ defmodule Minga.Parser.ParseSync do
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
+  alias Minga.Parser.InFlight
   alias Minga.Parser.ParseScheduler
   alias Minga.Parser.PortLifecycle
   alias Minga.Parser.Protocol
   alias Minga.Parser.RequestHandler
   alias Minga.Parser.RequestState
 
-  @parse_admission_timeout_ms 10_000
+  @snapshot_timeout_ms 10_000
 
   defstruct buffers: BufferRegistry.new(),
             scheduler: ParseScheduler.new(),
-            requests: RequestState.new()
+            requests: RequestState.new(),
+            in_flight: InFlight.new()
 
   @type t :: %__MODULE__{
           buffers: BufferRegistry.t(),
           scheduler: ParseScheduler.t(),
-          requests: RequestState.t()
+          requests: RequestState.t(),
+          in_flight: InFlight.t()
         }
   @type snapshot_result :: t() | {:port_write_failed, t()}
   @type completion_result :: {:ok, t(), BufferRegistration.t()} | :stale
-  @type timeout_result :: :ok | :drop_buffer | :restart_port
+  @type timeout_result :: :ok | :drop_buffer
+  @type quarantine_result :: {:quarantined, pid(), BufferRegistration.t(), t()} | :not_registered
+
+  @doc "Creates empty work whose parser counts as stalled after `stall_timeout_ms` on one unit."
+  @spec new(pos_integer()) :: t()
+  def new(stall_timeout_ms), do: %__MODULE__{in_flight: InFlight.new(stall_timeout_ms)}
 
   @doc "Installs the registry returned by a buffer lifecycle operation."
   @spec put_buffers(t(), BufferRegistry.t()) :: t()
@@ -38,6 +46,52 @@ defmodule Minga.Parser.ParseSync do
   @doc "Installs the request state returned by a request operation."
   @spec put_requests(t(), RequestState.t()) :: t()
   def put_requests(work, requests), do: %{work | requests: requests}
+
+  @doc "Installs the unanswered-work record returned by a Port write."
+  @spec put_in_flight(t(), InFlight.t()) :: t()
+  def put_in_flight(work, in_flight), do: %{work | in_flight: in_flight}
+
+  @doc """
+  Consumes the answer to a unit's barrier.
+
+  A parse the parser finished without a `parse_complete`, such as an edit it could not decode, is still in flight when its barrier is answered. It is abandoned: the buffer releases admission and is parsed again from a full snapshot, which always completes.
+  """
+  @spec complete_unit(t(), port() | nil, InFlight.barrier_id()) ::
+          {:ok, InFlight.owner(), t()} | :unknown
+  def complete_unit(work, port, barrier_id) do
+    case PortLifecycle.answer_unit(work.in_flight, barrier_id) do
+      {:ok, owner, in_flight} ->
+        {:ok, owner, end_unit(%{work | in_flight: in_flight}, port, owner)}
+
+      :unknown ->
+        :unknown
+    end
+  end
+
+  @doc "Forgets every unit and every admission of a parser process that is gone."
+  @spec port_lost(t()) :: t()
+  def port_lost(work) do
+    reset_admission(%{work | in_flight: PortLifecycle.reset_units(work.in_flight)})
+  end
+
+  @doc """
+  Quarantines the registration whose work the parser died on.
+
+  Work that belongs to no current registration, because the buffer was closed or registered again with another language since it was written, quarantines nothing.
+  """
+  @spec quarantine(t(), InFlight.owner()) :: quarantine_result()
+  def quarantine(work, {:parse, buffer_pid, generation, _version, sequence}),
+    do: quarantine_registration(work, buffer_pid, generation, sequence)
+
+  def quarantine(work, {:request, buffer_pid, generation, sequence}),
+    do: quarantine_registration(work, buffer_pid, generation, sequence)
+
+  def quarantine(_work, _owner), do: :not_registered
+
+  @doc "Releases every quarantine for a manual parser restart."
+  @spec release_quarantines(t()) :: t()
+  def release_quarantines(work),
+    do: %{work | buffers: BufferRegistry.release_quarantines(work.buffers)}
 
   @doc "Releases admission for a buffer whose registration was removed or reset."
   @spec release_buffer(t(), pid()) :: t()
@@ -150,7 +204,7 @@ defmodule Minga.Parser.ParseSync do
     end
   end
 
-  @doc "Classifies an admission timeout without conflating snapshot and parser failures."
+  @doc "Classifies a snapshot timeout. A parser that stops answering is detected by the stall timer instead."
   @spec handle_timeout(t(), pid(), term()) :: timeout_result()
   def handle_timeout(work, buffer_pid, {:snapshot, _ref} = token) do
     if ParseScheduler.timeout?(work.scheduler, buffer_pid, token) do
@@ -160,15 +214,6 @@ defmodule Minga.Parser.ParseSync do
       )
 
       :drop_buffer
-    else
-      :ok
-    end
-  end
-
-  def handle_timeout(work, buffer_pid, {:parse, _ref} = token) do
-    if ParseScheduler.timeout?(work.scheduler, buffer_pid, token) do
-      Minga.Log.error(:port, "Parser: parse timed out for #{inspect(buffer_pid)}; restarting")
-      :restart_port
     else
       :ok
     end
@@ -263,22 +308,29 @@ defmodule Minga.Parser.ParseSync do
     work = %{work | buffers: buffers}
     commands = snapshot_commands(registration, version, snapshot.changes)
     full? = match?({:full, _content}, snapshot.changes)
+    owner = {:parse, buffer_pid, registration.generation, version, snapshot.sequence}
 
-    if PortLifecycle.send_batch(port, commands) do
-      parsing = BufferRegistration.begin_parse(registration, version, snapshot.sequence, full?)
+    case PortLifecycle.write_unit(port, work.in_flight, owner, commands) do
+      {:ok, in_flight} ->
+        cancel_admission_timer(work.scheduler)
+        scheduler = ParseScheduler.disarm_timeout(work.scheduler)
+        parsing = BufferRegistration.begin_parse(registration, version, snapshot.sequence, full?)
 
-      work
-      |> put_registration(buffer_pid, parsing)
-      |> arm_admission_timeout(buffer_pid, {:parse, make_ref()})
-    else
-      Minga.Log.warning(:port, "Parser: parse write failed; scheduling restart")
+        put_registration(
+          %{work | in_flight: in_flight, scheduler: scheduler},
+          buffer_pid,
+          parsing
+        )
 
-      work =
-        work
-        |> put_registration(buffer_pid, BufferRegistration.restart(registration))
-        |> reset_admission()
+      :closed ->
+        Minga.Log.warning(:port, "Parser: parse write failed; scheduling restart")
 
-      {:port_write_failed, work}
+        work =
+          work
+          |> put_registration(buffer_pid, BufferRegistration.restart(registration))
+          |> reset_admission()
+
+        {:port_write_failed, work}
     end
   end
 
@@ -294,7 +346,46 @@ defmodule Minga.Parser.ParseSync do
 
   @spec flush_buffer(t(), port() | nil, pid()) :: t()
   defp flush_buffer(work, port, buffer_pid) do
-    put_requests(work, RequestHandler.flush_buffer(port, work.requests, work.buffers, buffer_pid))
+    {requests, in_flight} =
+      RequestHandler.flush_buffer(port, work.requests, work.in_flight, work.buffers, buffer_pid)
+
+    %{work | requests: requests, in_flight: in_flight}
+  end
+
+  @spec end_unit(t(), port() | nil, InFlight.owner()) :: t()
+  defp end_unit(work, port, {:parse, buffer_pid, generation, version, _sequence}) do
+    with {:ok, %BufferRegistration{generation: ^generation} = registration} <-
+           BufferRegistry.fetch(work.buffers, buffer_pid),
+         {:ok, abandoned} <- BufferRegistration.abandon_parse(registration, version) do
+      Minga.Log.warning(
+        :port,
+        "Parser: parse #{version} of #{inspect(buffer_pid)} ended without completion; parsing it again"
+      )
+
+      work
+      |> put_registration(buffer_pid, abandoned)
+      |> release_admission(buffer_pid)
+      |> pump(port, buffer_pid)
+      |> dispatch_next(port)
+    else
+      _completed_or_gone -> work
+    end
+  end
+
+  defp end_unit(work, _port, _owner), do: work
+
+  @spec quarantine_registration(t(), pid(), reference(), Minga.Buffer.ChangeLog.sequence()) ::
+          quarantine_result()
+  defp quarantine_registration(work, buffer_pid, generation, sequence) do
+    case BufferRegistry.fetch(work.buffers, buffer_pid) do
+      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
+        quarantined = BufferRegistration.quarantine(registration, sequence)
+        work = work |> put_registration(buffer_pid, quarantined) |> release_buffer(buffer_pid)
+        {:quarantined, buffer_pid, quarantined, work}
+
+      _gone_or_replaced ->
+        :not_registered
+    end
   end
 
   @spec put_registration(t(), pid(), BufferRegistration.t()) :: t()
@@ -332,7 +423,7 @@ defmodule Minga.Parser.ParseSync do
       Process.send_after(
         self(),
         {:parse_admission_timeout, buffer_pid, token},
-        @parse_admission_timeout_ms
+        @snapshot_timeout_ms
       )
 
     %{work | scheduler: ParseScheduler.arm_timeout(work.scheduler, token, timer_ref)}

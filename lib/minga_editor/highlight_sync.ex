@@ -142,7 +142,8 @@ defmodule MingaEditor.HighlightSync do
     try do
       correlation =
         ParserManager.register_buffer_correlated(buf_pid, config,
-          server: state.parser.parser_manager
+          server: state.parser.parser_manager,
+          label: parser_label(buf_pid)
         )
 
       put_buffer_presentation(state, buf_pid, Keyword.get(opts, :syntax), correlation)
@@ -152,6 +153,10 @@ defmodule MingaEditor.HighlightSync do
         state
     end
   end
+
+  # The parser manager names the buffer with this when the parser dies on it.
+  @spec parser_label(pid()) :: String.t()
+  defp parser_label(buf_pid), do: Buffer.file_path(buf_pid) || Buffer.display_name(buf_pid)
 
   @spec buffer_config(String.t()) :: BufferConfig.t()
   defp buffer_config(language) do

@@ -762,6 +762,22 @@ Bundled grammars are compiled into the Zig binary (`zig/build.zig`). Queries are
 
 Users can override queries by placing `.scm` files in `~/.config/minga/queries/{lang}/highlights.scm`.
 
+### When the parser fails
+
+Grammars are C code running inside the parser process, so a generated or hostile file can crash it or keep it busy forever. One such file should cost that file its colors, not the session's ([#4476](https://github.com/jsmestad/minga/issues/4476)).
+
+**Knowing what the parser was doing.** `Parser.Manager` writes every unit of work (a buffer's parse, a request, a snippet highlight, a setup command, a closed buffer) as its own frame followed by a barrier frame: a `query_language_at` for a buffer ID that is never registered, which the parser always answers after everything written before it. `Minga.Parser.InFlight` keeps the units in the order they were written, and a barrier answer removes the oldest. The parser reads frames in order and handles one command at a time, so the oldest unanswered unit is exactly what it was doing when it died. The barrier is needed because some commands answer nothing, `request_indent` answers nothing for a missing buffer, and a command the parser cannot decode ends its frame.
+
+**Stopped answering.** The unit at the head of that record has a stall timer (10 seconds). When it fires, the manager kills the parser's OS process by pid (`Minga.Parser.OsProcess`) and closes the Port. Closing the Port alone only closes stdin, which a parser stuck in an external scanner or a grammar initializer never reads again.
+
+**Contained failures.** A death or stall on a buffer's parse, or on a request for that buffer, quarantines the buffer (`Minga.Parser.BufferRegistration`). The parser restarts, every other buffer is parsed again, and the quarantined buffer is sent an empty highlight after `:parser_restarted`, the same empty result the parser sends for a buffer without a grammar, so the editor shows it unhighlighted rather than with frozen colors. Its folds and conceals stay as they were. `*Messages*` names the file. The buffer is parsed again on its next edit; an edit made while the fatal parse ran does not count. Three deaths in a row on one buffer hold it until `:parser-restart`, until it is reopened, or until its language changes, which bounds the restarts one file can cause however fast the user types. A death on a snippet highlight (a hover or chat code block) remembers that snippet and answers it `:unavailable` from then on. Contained failures do not count toward the restart limit.
+
+**Everything else.** A death with nothing in flight, or on a setup command such as a grammar load, counts toward the global limit: five within 30 seconds disable highlighting until `:parser-restart`, and the message says so.
+
+**Busy is not dead.** The Port opens with `busy_limits_port: :disabled`, so a burst of large frames queues instead of making the next write fail. What can queue is bounded by the manager's own admission: one parse at a time, plus the requests and snippets of callers blocked on their answers. A dead parser is reported by its exit status, or by the Port's exit signal when a write meets a parser that has just died; the manager traps exits so that signal cannot take its quarantine state down with it.
+
+**Shutdown.** The manager's `terminate/2` runs on an orderly stop (`System.stop/1`, supervisor shutdown) and when one of its callbacks raises, and it kills a parser that still has work in flight before it closes the Port; an idle parser exits on its own when stdin closes. A BEAM that is killed outright (SIGKILL, `:erlang.halt/1`) or a manager that is killed with `:kill` runs no `terminate/2`. A parser stuck in grammar code at that moment never reads its closed stdin and keeps running until something outside the editor kills it; nothing on the BEAM side can cover that case.
+
 ---
 
 ## Buffer Architecture

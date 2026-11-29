@@ -28,20 +28,32 @@ defmodule Minga.Parser.BufferRegistry do
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
-  @doc "Registers a buffer, preserving identity only while its inert configuration is unchanged."
-  @spec register(t(), pid(), BufferConfig.t(), integer()) ::
+  @doc """
+  Registers a buffer, preserving identity only while its inert configuration is unchanged.
+
+  `label` names the buffer in user-visible messages. It is not part of the identity: a new label on an unchanged configuration only renames the existing registration.
+  """
+  @spec register(t(), pid(), BufferConfig.t(), integer(), String.t() | nil) ::
           {pos_integer(), register_status(), t()}
-  def register(%__MODULE__{} = registry, buffer_pid, %BufferConfig{} = config, now) do
+  def register(%__MODULE__{} = registry, buffer_pid, %BufferConfig{} = config, now, label \\ nil) do
     case Map.fetch(registry.entries, buffer_pid) do
       {:ok, %BufferRegistration{config: ^config} = existing} ->
-        updated = %{registry | last_active_at: Map.put(registry.last_active_at, buffer_pid, now)}
+        updated = %{
+          registry
+          | entries: %{
+              registry.entries
+              | buffer_pid => BufferRegistration.relabel(existing, label)
+            },
+            last_active_at: Map.put(registry.last_active_at, buffer_pid, now)
+        }
+
         {existing.id, :existing, updated}
 
       {:ok, %BufferRegistration{id: old_id}} ->
-        replace_registration(registry, buffer_pid, config, old_id, now)
+        replace_registration(registry, buffer_pid, config, old_id, now, label)
 
       :error ->
-        insert_registration(registry, buffer_pid, config, now)
+        insert_registration(registry, buffer_pid, config, now, label)
     end
   end
 
@@ -156,6 +168,25 @@ defmodule Minga.Parser.BufferRegistry do
   @spec count(t()) :: non_neg_integer()
   def count(%__MODULE__{entries: entries}), do: map_size(entries)
 
+  @doc "Returns the quarantined registrations."
+  @spec quarantined(t()) :: [{pid(), meta()}]
+  def quarantined(%__MODULE__{entries: entries}) do
+    Enum.filter(entries, fn {_pid, registration} ->
+      BufferRegistration.quarantined?(registration)
+    end)
+  end
+
+  @doc "Releases every quarantine for a manual parser restart."
+  @spec release_quarantines(t()) :: t()
+  def release_quarantines(%__MODULE__{} = registry) do
+    entries =
+      Map.new(registry.entries, fn {pid, registration} ->
+        {pid, BufferRegistration.release_quarantine(registration)}
+      end)
+
+    %{registry | entries: entries}
+  end
+
   @doc "Resets parser versions and marks every registration for full resync."
   @spec restart_all(t()) :: t()
   def restart_all(%__MODULE__{} = registry) do
@@ -177,11 +208,11 @@ defmodule Minga.Parser.BufferRegistry do
   defp delete_reverse_id(pids, nil), do: pids
   defp delete_reverse_id(pids, buffer_id), do: Map.delete(pids, buffer_id)
 
-  @spec insert_registration(t(), pid(), BufferConfig.t(), integer()) ::
+  @spec insert_registration(t(), pid(), BufferConfig.t(), integer(), String.t() | nil) ::
           {pos_integer(), :new, t()}
-  defp insert_registration(registry, buffer_pid, config, now) do
+  defp insert_registration(registry, buffer_pid, config, now, label) do
     buffer_id = registry.next_id
-    registration = BufferRegistration.new(buffer_id, config, make_ref())
+    registration = BufferRegistration.new(buffer_id, config, make_ref(), label)
 
     updated = %{
       registry
@@ -194,11 +225,18 @@ defmodule Minga.Parser.BufferRegistry do
     {buffer_id, :new, updated}
   end
 
-  @spec replace_registration(t(), pid(), BufferConfig.t(), pos_integer(), integer()) ::
-          {pos_integer(), {:replaced, pos_integer()}, t()}
-  defp replace_registration(registry, buffer_pid, config, old_id, now) do
+  @spec replace_registration(
+          t(),
+          pid(),
+          BufferConfig.t(),
+          pos_integer(),
+          integer(),
+          String.t() | nil
+        ) :: {pos_integer(), {:replaced, pos_integer()}, t()}
+  defp replace_registration(registry, buffer_pid, config, old_id, now, label) do
     buffer_id = registry.next_id
-    registration = BufferRegistration.new(buffer_id, config, make_ref())
+    %BufferRegistration{label: old_label} = Map.fetch!(registry.entries, buffer_pid)
+    registration = BufferRegistration.new(buffer_id, config, make_ref(), label || old_label)
 
     updated = %{
       registry
