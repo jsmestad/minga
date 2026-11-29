@@ -47,7 +47,7 @@ Agreed with the session running the Spine epic (#4027) on 2026-11-28.
 
 ## Decisions needed before S1
 
-1. **Accept S0 as a prerequisite.** `*run*` folds its blocks and marks dropped output with a virtual row. S0 is done (#4388): an unwrapped window with folds, decoration fold regions or virtual lines is in the resident store. A wrapped one is not yet (#4518), and neither is a window that shows a block decoration; `*run*` uses neither.
+1. **Accept S0 as a prerequisite.** `*run*` folds its blocks and marks dropped output with a virtual row. S0's code is merged under #4388 (#4513, #4529): an unwrapped window with folds, decoration fold regions or virtual lines is in the resident store. The ticket stays open for its live measurements. A wrapped one is not yet (#4518), and neither is a window that shows a block decoration; `*run*` uses neither.
 2. **Accept or change ADR-0010 and ADR-0011. Done: both accepted on 2026-11-28, ADR-0010 with two conditions (#4397 and the row ceiling).** They fix the run record's owner, the shared runner, the PTY helper and how a buffer drawer is laid out.
 3. **Head and tail at the cap.** The design keeps the first 2,000 and last 8,000 lines of a run. Confirm, or pick another split.
 
