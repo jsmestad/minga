@@ -210,7 +210,7 @@ func TestOverlaySignatureHelpKeepsActiveParameterVisible(t *testing.T) {
 				Signature: protocol.SignatureHelp{
 					Visible: true, ActiveParameter: 4,
 					Signatures: []protocol.Signature{{
-						Label: "probe(first_long_operand, second_long_operand, third_long_operand, fourth_long_operand, LATE_TARGET)",
+						Label: "probe(first_long_operand,\n second_long_operand, third_long_operand, fourth_long_operand, LATE_TARGET)",
 						Doc:   "Probe documentation.\nSecond line.",
 						Parameters: []protocol.SignatureParameter{
 							{Label: "first_long_operand"}, {Label: "second_long_operand"}, {Label: "third_long_operand"},
@@ -231,9 +231,46 @@ func TestOverlaySignatureHelpKeepsActiveParameterVisible(t *testing.T) {
 		if w, h := lipgloss.Size(got); w > 28 || h > int(height) {
 			t.Errorf("height %d: signature overlay drew %dx%d outside placement", height, w, h)
 		}
-		if !strings.Contains(got, "> LATE_TARGET") {
+		if !strings.Contains(got, "5 > LATE_TARGET") {
 			t.Errorf("height %d: active parameter not visible in %q", height, got)
 		}
+		if !strings.Contains(got, "PgDn") {
+			t.Errorf("height %d: overflow not discoverable in %q", height, got)
+		}
+	}
+}
+
+func TestSignatureHelpFitsActiveLabelAndCompactCueInOneRow(t *testing.T) {
+	model := New(60, 16, nil)
+	got := strings.Join(model.renderSignature(protocol.SignatureHelp{
+		ActiveParameter: 4,
+		Signatures: []protocol.Signature{{
+			Label: "probe(first, second, third, fourth, limit)",
+			Parameters: []protocol.SignatureParameter{
+				{Label: "first"}, {Label: "second"}, {Label: "third"}, {Label: "fourth"},
+				{Label: "limit", Doc: "The maximum size.\nThe limit can be unlimited."},
+			},
+		}},
+	}, 16, 1), "\n")
+	if !strings.Contains(got, "5 > limit PgDn") {
+		t.Errorf("one row should retain the active label and action: %q", got)
+	}
+}
+
+func TestSignatureHelpDoesNotOfferDetailsWhenDocumentationFits(t *testing.T) {
+	model := New(60, 16, nil)
+	lines := model.renderSignature(protocol.SignatureHelp{
+		Signatures: []protocol.Signature{{
+			Label: "read(path)",
+			Doc:   "Read the file.",
+			Parameters: []protocol.SignatureParameter{{
+				Label: "path", Doc: "File to read.",
+			}},
+		}},
+	}, 40, 3)
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "File to read.") || strings.Contains(got, "PgDn details") {
+		t.Errorf("fitting documentation should be visible without an overflow cue: %q", got)
 	}
 }
 

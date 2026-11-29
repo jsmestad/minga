@@ -400,6 +400,7 @@ struct SemanticPopupViewTests {
             .findAll(ViewInspectorQuery.text)
             .compactMap { try? $0.string() }
 
+        #expect(strings.contains("Argument 1 · value"))
         #expect(strings.contains("call(value)"))
         #expect(strings.contains("Current parameter docs"))
     }

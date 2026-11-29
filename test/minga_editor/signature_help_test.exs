@@ -64,8 +64,8 @@ defmodule MingaEditor.SignatureHelpTest do
       resp = %{
         "signatures" => [
           %{
-            "label" => "func(a, b)",
-            "parameters" => [%{"label" => [5, 6]}, %{"label" => [8, 9]}]
+            "label" => "func(😀, a)",
+            "parameters" => [%{"label" => [9, 10]}, %{"label" => [6, 7]}]
           }
         ],
         "activeSignature" => 0,
@@ -74,8 +74,7 @@ defmodule MingaEditor.SignatureHelpTest do
 
       sh = SignatureHelp.from_response(resp, 10, 20)
       [sig | _] = sh.signatures
-      # Label offsets are stored as "start:end" strings
-      assert hd(sig.parameters).label == "5:6"
+      assert [%{label: "a"}, %{label: ""}] = sig.parameters
     end
   end
 
@@ -154,7 +153,7 @@ defmodule MingaEditor.SignatureHelpTest do
 
       sh = SignatureHelp.from_response(response, 4, 3)
 
-      assert Presenter.box(sh, @viewport) == {1, 3, 32, 3}
+      assert Presenter.box(sh, @viewport) == {2, 3, 32, 2}
     end
   end
 
