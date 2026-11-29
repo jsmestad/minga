@@ -19,27 +19,37 @@ type residentRows struct {
 type rowStoreMode byte
 
 const (
-	windowedRows rowStoreMode = iota
-	sequentialRows
-	wrappedRows
+	// windowedMode rows carry explicit, ordered buffer lines.
+	windowedMode rowStoreMode = iota
+	// residentMode is a complete store with an unwrapped presentation.
+	residentMode
+	// residentWrappedMode is a complete store with a wrapped presentation.
+	// It uses the same source-line rule as residentMode.
+	residentWrappedMode
 )
 
-func (s residentRows) complete() bool { return s.mode != windowedRows }
+func (s residentRows) complete() bool { return s.mode != windowedMode }
 
+// rowRope aggregates let every source-line lookup descend once and scan at most one leaf.
+// A row's current source line is the sum of the source-line counts before its group's count-bearing row.
 type rowRope struct {
 	left, right *rowRope
 	rows        []protocol.WindowRow
 	count       int
-	starts      int
-	height      int
+	// lines is the sum of the rows' source-line counts.
+	lines int
+	// tailLines is the count of the last count-bearing row, or 0 if none.
+	tailLines int
+	// firstKind and lastKind let a parent see the rows at its seam.
+	firstKind, lastKind byte
+	// orphans counts wrap continuations that follow a virtual or block row.
+	orphans int
+	height  int
 }
 
 const residentLeafRows = 256
 
 func newResidentRows(rows []protocol.WindowRow, mode rowStoreMode) (residentRows, error) {
-	if mode == wrappedRows && len(rows) > 0 && rows[0].Kind != protocol.WindowRowNormal {
-		return residentRows{}, fmt.Errorf("wrapped rows must begin with a source line start")
-	}
 	store := residentRows{mode: mode}
 	leaves := make([]*rowRope, 0, (len(rows)+residentLeafRows-1)/residentLeafRows)
 	var previousBufferLine uint32
@@ -47,12 +57,12 @@ func newResidentRows(rows []protocol.WindowRow, mode rowStoreMode) (residentRows
 	for start := 0; start < len(rows); start += residentLeafRows {
 		end := min(start+residentLeafRows, len(rows))
 		owned := append([]protocol.WindowRow(nil), rows[start:end]...)
-		leaves = append(leaves, ropeLeaf(owned, mode == wrappedRows))
+		leaves = append(leaves, ropeLeaf(owned))
 		for _, row := range owned {
-			if mode == wrappedRows && !wrappedRowKind(row.Kind) {
-				return residentRows{}, fmt.Errorf("invalid wrapped row kind")
+			if err := checkStoreRow(row, mode); err != nil {
+				return residentRows{}, err
 			}
-			if mode == windowedRows && hasPreviousBufferLine && row.BufferLine < previousBufferLine {
+			if mode == windowedMode && hasPreviousBufferLine && row.BufferLine < previousBufferLine {
 				return residentRows{}, fmt.Errorf("resident rows out of buffer-line order")
 			}
 			previousBufferLine = row.BufferLine
@@ -72,8 +82,19 @@ func newResidentRows(rows []protocol.WindowRow, mode rowStoreMode) (residentRows
 	return store, nil
 }
 
-func wrappedRowKind(kind byte) bool {
-	return kind == protocol.WindowRowNormal || kind == protocol.WindowRowWrapContinuation
+// checkStoreRow holds the rules a complete store can judge from one row.
+// Rules that need a row's neighbours hold on the final store instead.
+func checkStoreRow(row protocol.WindowRow, mode rowStoreMode) error {
+	if mode == windowedMode {
+		return nil
+	}
+	if !row.ValidSourceLines() {
+		return fmt.Errorf("resident row source-line count does not fit its kind")
+	}
+	if mode == residentMode && row.Kind == protocol.WindowRowWrapContinuation {
+		return fmt.Errorf("wrap continuation in an unwrapped resident store")
+	}
+	return nil
 }
 
 func buildRope(nodes []*rowRope) *rowRope {
@@ -94,20 +115,29 @@ func buildRope(nodes []*rowRope) *rowRope {
 	return nodes[0]
 }
 
-func ropeLeaf(rows []protocol.WindowRow, wrapped bool) *rowRope {
+func ropeLeaf(rows []protocol.WindowRow) *rowRope {
 	if len(rows) == 0 {
 		return nil
 	}
-	starts := 0
-	if wrapped {
-		for i := range rows {
-			if rows[i].Kind == protocol.WindowRowNormal {
-				starts++
-			}
+	leaf := &rowRope{rows: rows, count: len(rows), height: 1, firstKind: rows[0].Kind, lastKind: rows[len(rows)-1].Kind}
+	for i := range rows {
+		if count := int(rows[i].SourceLines); count > 0 {
+			leaf.lines += count
+			leaf.tailLines = count
+		}
+		if i > 0 && orphanSeam(rows[i-1].Kind, rows[i].Kind) {
+			leaf.orphans++
 		}
 	}
-	return &rowRope{rows: rows, count: len(rows), starts: starts, height: 1}
+	return leaf
 }
+
+// orphanSeam reports a wrap continuation whose previous row has no text to continue.
+func orphanSeam(previous, current byte) bool {
+	return current == protocol.WindowRowWrapContinuation &&
+		(previous == protocol.WindowRowVirtualLine || previous == protocol.WindowRowBlockDecoration)
+}
+
 func ropeCount(n *rowRope) int {
 	if n == nil {
 		return 0
@@ -127,7 +157,20 @@ func ropeBranch(left, right *rowRope) *rowRope {
 	if right == nil {
 		return left
 	}
-	return &rowRope{left: left, right: right, count: left.count + right.count, starts: left.starts + right.starts, height: max(left.height, right.height) + 1}
+	tailLines := left.tailLines
+	if right.lines > 0 {
+		tailLines = right.tailLines
+	}
+	orphans := left.orphans + right.orphans
+	if orphanSeam(left.lastKind, right.firstKind) {
+		orphans++
+	}
+	return &rowRope{
+		left: left, right: right, count: left.count + right.count,
+		lines: left.lines + right.lines, tailLines: tailLines,
+		firstKind: left.firstKind, lastKind: right.lastKind, orphans: orphans,
+		height: max(left.height, right.height) + 1,
+	}
 }
 func ropeBalance(n *rowRope) int {
 	if n == nil || n.rows != nil {
@@ -165,7 +208,7 @@ func rebalance(n *rowRope) *rowRope {
 	}
 	return n
 }
-func ropeSplit(n *rowRope, index int, wrapped bool) (*rowRope, *rowRope) {
+func ropeSplit(n *rowRope, index int) (*rowRope, *rowRope) {
 	if n == nil {
 		return nil, nil
 	}
@@ -176,17 +219,17 @@ func ropeSplit(n *rowRope, index int, wrapped bool) (*rowRope, *rowRope) {
 		return n, nil
 	}
 	if n.rows != nil {
-		return ropeLeaf(n.rows[:index], wrapped), ropeLeaf(n.rows[index:], wrapped)
+		return ropeLeaf(n.rows[:index]), ropeLeaf(n.rows[index:])
 	}
 	leftCount := ropeCount(n.left)
 	if index < leftCount {
-		a, b := ropeSplit(n.left, index, wrapped)
+		a, b := ropeSplit(n.left, index)
 		return a, ropeJoin(b, n.right)
 	}
 	if index == leftCount {
 		return n.left, n.right
 	}
-	a, b := ropeSplit(n.right, index-leftCount, wrapped)
+	a, b := ropeSplit(n.right, index-leftCount)
 	return ropeJoin(n.left, a), b
 }
 func ropeGet(n *rowRope, index int) (protocol.WindowRow, bool) {
@@ -217,47 +260,93 @@ func ropeRange(n *rowRope, start, end int, out *[]protocol.WindowRow) {
 
 func (s residentRows) count() int { return ropeCount(s.root) }
 
+// lineCount is the number of source lines a complete store stands for: the sum of its rows' counts.
+// A windowed store reports its row count.
 func (s residentRows) lineCount() int {
-	if s.mode != wrappedRows {
+	if !s.complete() {
 		return s.count()
 	}
 	if s.root == nil {
 		return 0
 	}
-	return s.root.starts
+	return s.root.lines
 }
 
-// wrappedLineStart selects a source start by zero-based logical line. The
-// end sentinel also gives the exclusive end of the final line group.
-func (s residentRows) wrappedLineStart(line int) int {
-	if line >= s.lineCount() {
-		return s.count()
+// locate returns the row at a rank of a complete store with its current source line, and the line the next group starts at.
+func (s residentRows) locate(index int) (protocol.WindowRow, int, int) {
+	node, lines, tail := s.root, 0, 0
+	for node.rows == nil {
+		if index < node.left.count {
+			node = node.left
+			continue
+		}
+		index -= node.left.count
+		lines += node.left.lines
+		if node.left.lines > 0 {
+			tail = node.left.tailLines
+		}
+		node = node.right
 	}
-	index := 0
+	for i := 0; i <= index; i++ {
+		if count := int(node.rows[i].SourceLines); count > 0 {
+			lines += count
+			tail = count
+		}
+	}
+	// lines now includes the group's own count, so the group began tail lines earlier.
+	return node.rows[index], lines - tail, lines
+}
+
+// lineRow finds the count-bearing row of the group that holds a source line below lineCount.
+// It returns the row's rank, the group's first source line and the group's count.
+func (s residentRows) lineRow(line int) (rank, first, count int) {
 	node := s.root
 	for node.rows == nil {
-		if line < node.left.starts {
+		if line < first+node.left.lines {
 			node = node.left
-		} else {
-			line -= node.left.starts
-			index += node.left.count
-			node = node.right
+			continue
 		}
+		first += node.left.lines
+		rank += node.left.count
+		node = node.right
 	}
 	for i := range node.rows {
-		if node.rows[i].Kind == protocol.WindowRowNormal {
-			if line == 0 {
-				return index + i
+		if count := int(node.rows[i].SourceLines); count > 0 {
+			if line < first+count {
+				return rank + i, first, count
 			}
-			line--
+			first += count
 		}
 	}
-	panic("inconsistent wrapped row start count")
+	panic("inconsistent resident source-line count")
 }
 
-// wrappedAnchor translates a logical line and its continuation offset to an
-// absolute visual rank without borrowing rows from the next line group.
-func (s residentRows) wrappedAnchor(scroll protocol.ScrollPresentation) (int, bool) {
+// lineCountRank returns the rank of the count-bearing row of a source line's group.
+// A line at or past lineCount returns the end sentinel count().
+func (s residentRows) lineCountRank(line int) int {
+	if line < 0 || line >= s.lineCount() {
+		return s.count()
+	}
+	rank, _, _ := s.lineRow(line)
+	return rank
+}
+
+// lineGroupStart returns the first rank of a source line's group.
+// Line 0's group also owns a leading run of rows that stand for no line.
+// A line at or past lineCount returns the end sentinel count().
+func (s residentRows) lineGroupStart(line int) int {
+	if line < 0 || line >= s.lineCount() {
+		return s.count()
+	}
+	rank, first, _ := s.lineRow(line)
+	if first == 0 {
+		return 0
+	}
+	return rank
+}
+
+// anchorRank translates the committed logical top and its visual-row offset to an absolute rank without borrowing rows from the next group.
+func (s residentRows) anchorRank(scroll protocol.ScrollPresentation) (int, bool) {
 	line, offset := int(scroll.AnchorTop), int(scroll.AnchorVisualRowOffset)
 	if s.count() == 0 {
 		return 0, line == 0 && offset == 0
@@ -265,40 +354,46 @@ func (s residentRows) wrappedAnchor(scroll protocol.ScrollPresentation) (int, bo
 	if line >= s.lineCount() {
 		return 0, false
 	}
-	start := s.wrappedLineStart(line)
-	end := s.wrappedLineStart(line + 1)
-	return start + offset, offset < end-start
+	rank, first, count := s.lineRow(line)
+	if first == 0 {
+		rank = 0
+	}
+	end := s.lineGroupStart(first + count)
+	return rank + offset, offset < end-rank
 }
 
-// wrappedRow projects the source line from the retained row's current rank;
-// its raw BufferLine may belong to the document before a splice.
-func (s residentRows) wrappedRow(index int) protocol.WindowRow {
-	node, starts := s.root, 0
-	for node.rows == nil {
-		if index < node.left.count {
-			node = node.left
-		} else {
-			index -= node.left.count
-			starts += node.left.starts
-			node = node.right
+// validateComplete checks the invariants a final resident store must hold against its window.
+// A windowed store is not checked here.
+func (s residentRows) validateComplete(window protocol.WindowContent) error {
+	if !s.complete() {
+		return nil
+	}
+	if !window.GeometrySet {
+		return fmt.Errorf("resident store without geometry")
+	}
+	if s.count() != int(window.Geometry.TotalVisualRows) {
+		return fmt.Errorf("resident row count mismatch")
+	}
+	// A count is below 2^26 and a store holds fewer than 2^32 rows, so the sum fits in the 64-bit int of every supported target.
+	if uint64(s.lineCount()) != uint64(window.Geometry.TotalLines) {
+		return fmt.Errorf("resident source-line count mismatch")
+	}
+	// A continuation must follow a normal, fold_start or continuation row.
+	// With that rule, a leading run of rows without a line holds only virtual and block rows.
+	if s.root != nil && (s.root.firstKind == protocol.WindowRowWrapContinuation || s.root.orphans > 0) {
+		return fmt.Errorf("wrap continuation without a source row")
+	}
+	if s.mode == residentMode {
+		if _, ok := s.anchorRank(window.Scroll); !ok {
+			return fmt.Errorf("resident anchor outside the store")
 		}
 	}
-	for i := range node.rows[:index+1] {
-		if node.rows[i].Kind == protocol.WindowRowNormal {
-			starts++
-		}
-	}
-	row := node.rows[index]
-	row.BufferLine = uint32(starts - 1)
-	return row
+	return nil
 }
 
 func (s residentRows) lowerBoundBufferLine(line uint32) int {
-	switch s.mode {
-	case wrappedRows:
-		return s.wrappedLineStart(int(line))
-	case sequentialRows:
-		return min(int(line), s.count())
+	if s.complete() {
+		return s.lineGroupStart(int(line))
 	}
 	low, high := 0, s.count()
 	for low < high {
@@ -312,35 +407,36 @@ func (s residentRows) lowerBoundBufferLine(line uint32) int {
 	}
 	return low
 }
+
+// get returns the row at a rank.
+// A complete store projects its current source line; its retained BufferLine may predate a structural splice.
 func (s residentRows) get(index int) (protocol.WindowRow, bool) {
-	if s.mode == wrappedRows && index >= 0 && index < s.count() {
-		return s.wrappedRow(index), true
+	if !s.complete() {
+		return ropeGet(s.root, index)
 	}
-	row, ok := ropeGet(s.root, index)
-	if ok && s.mode == sequentialRows {
-		row.BufferLine = uint32(index)
+	if index < 0 || index >= s.count() {
+		return protocol.WindowRow{}, false
 	}
-	return row, ok
+	row, line, _ := s.locate(index)
+	row.BufferLine = uint32(line)
+	return row, true
 }
+
+// rangeRows locates the first row once and walks forward, so a contiguous range costs one descent regardless of its length.
 func (s residentRows) rangeRows(start, count int) []protocol.WindowRow {
 	out := make([]protocol.WindowRow, 0, max(count, 0))
 	ropeRange(s.root, start, start+count, &out)
-	base := max(start, 0)
-	switch s.mode {
-	case sequentialRows:
-		for index := range out {
-			out[index].BufferLine = uint32(base + index)
+	if !s.complete() || len(out) == 0 {
+		return out
+	}
+	_, line, next := s.locate(max(start, 0))
+	out[0].BufferLine = uint32(line)
+	for index := 1; index < len(out); index++ {
+		if lines := int(out[index].SourceLines); lines > 0 {
+			line = next
+			next += lines
 		}
-	case wrappedRows:
-		if len(out) > 0 {
-			line := s.wrappedRow(base).BufferLine
-			for index := range out {
-				if index > 0 && out[index].Kind == protocol.WindowRowNormal {
-					line++
-				}
-				out[index].BufferLine = line
-			}
-		}
+		out[index].BufferLine = uint32(line)
 	}
 	return out
 }
@@ -397,8 +493,8 @@ func (s residentRows) splice(delta protocol.WindowContent, work *renderWorkColle
 				}
 				row = *found
 			}
-			if s.mode == wrappedRows && !wrappedRowKind(row.Kind) {
-				return s, false, fmt.Errorf("invalid wrapped row kind")
+			if err := checkStoreRow(row, s.mode); err != nil {
+				return s, false, err
 			}
 			if row.ID != 0 {
 				if _, exists := seen[row.ID]; exists {
@@ -409,9 +505,8 @@ func (s residentRows) splice(delta protocol.WindowContent, work *renderWorkColle
 			resolved[i] = row
 		}
 		actual := start + offset
-		wrapped := s.mode == wrappedRows
-		left, tail := ropeSplit(result.root, actual, wrapped)
-		removed, right := ropeSplit(tail, deleteCount, wrapped)
+		left, tail := ropeSplit(result.root, actual)
+		removed, right := ropeSplit(tail, deleteCount)
 		removedRows := make([]protocol.WindowRow, 0, deleteCount)
 		ropeRange(removed, 0, deleteCount, &removedRows)
 		locator := result.locator
@@ -429,11 +524,11 @@ func (s residentRows) splice(delta protocol.WindowContent, work *renderWorkColle
 			}
 			locator = locator.put(row.ID, row)
 		}
-		inserted := newRopeOnly(resolved, wrapped)
+		inserted := newRopeOnly(resolved)
 		result = residentRows{root: ropeJoin(ropeJoin(left, inserted), right), locator: locator, mode: s.mode}
 		checkStart := max(actual-1, 0)
 		checkEnd := min(actual+len(resolved)+1, result.count())
-		if s.mode == windowedRows {
+		if s.mode == windowedMode {
 			for index := checkStart + 1; index < checkEnd; index++ {
 				previous, _ := result.get(index - 1)
 				current, _ := result.get(index)
@@ -453,23 +548,17 @@ func (s residentRows) splice(delta protocol.WindowContent, work *renderWorkColle
 	if result.count() != int(delta.ResultRowCount) {
 		return s, false, fmt.Errorf("row splice result count mismatch")
 	}
-	if result.mode == wrappedRows && result.count() > 0 {
-		first, _ := ropeGet(result.root, 0)
-		if first.Kind != protocol.WindowRowNormal {
-			return s, false, fmt.Errorf("wrapped rows must begin with a source line start")
-		}
-	}
 	return result, false, nil
 }
 
 // rows is the owned, ref-resolved splice payload.
-func newRopeOnly(rows []protocol.WindowRow, wrapped bool) *rowRope {
+func newRopeOnly(rows []protocol.WindowRow) *rowRope {
 	if len(rows) == 0 {
 		return nil
 	}
 	leaves := make([]*rowRope, 0, (len(rows)+residentLeafRows-1)/residentLeafRows)
 	for i := 0; i < len(rows); i += residentLeafRows {
-		leaves = append(leaves, ropeLeaf(rows[i:min(i+residentLeafRows, len(rows))], wrapped))
+		leaves = append(leaves, ropeLeaf(rows[i:min(i+residentLeafRows, len(rows))]))
 	}
 	return buildRope(leaves)
 }

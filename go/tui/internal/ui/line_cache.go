@@ -69,7 +69,10 @@ type lineCacheKey struct {
 	hash     uint32
 	twist    uint8
 	rowIndex int
-	hover    [2]uint16
+	// line is the row's current source line when a gutter paints it.
+	// A resident row can move to another line while its id, hash and rank stay the same.
+	line  uint32
+	hover [2]uint16
 }
 
 func newLineCache() *lineCache {

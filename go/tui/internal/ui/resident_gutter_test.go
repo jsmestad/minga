@@ -25,6 +25,7 @@ func residentTestEncodeRow(row protocol.WindowRow) []byte {
 	body = binary.BigEndian.AppendUint64(body, row.ID)
 	body = binary.BigEndian.AppendUint32(body, row.BufferLine)
 	body = binary.BigEndian.AppendUint32(body, row.ContentHash)
+	body = binary.BigEndian.AppendUint32(body, row.SourceLines)
 	body = binary.BigEndian.AppendUint32(body, uint32(len(row.Text)))
 	body = append(body, row.Text...)
 	return binary.BigEndian.AppendUint16(body, 0)
@@ -88,9 +89,9 @@ func residentTestRowsDelta(t *testing.T, windowID uint16, contentEpoch, baseCoun
 func residentWindowCommand(windowID uint16, contentEpoch uint32, lineCount int, kind protocol.CommandKind) protocol.Command {
 	rows := make([]protocol.WindowRow, lineCount)
 	for index := range rows {
-		rows[index] = protocol.WindowRow{ID: uint64(index + 1), ContentHash: uint32(index + 1), BufferLine: uint32(index), Text: "line"}
+		rows[index] = protocol.WindowRow{ID: uint64(index + 1), ContentHash: uint32(index + 1), BufferLine: uint32(index), SourceLines: 1, Text: "line"}
 	}
-	return protocol.Command{Kind: kind, Window: protocol.WindowContent{ID: windowID, ContentEpoch: contentEpoch, Rows: rows, SequentialRows: true, GeometrySet: true, Geometry: protocol.PaneGeometry{TotalLines: uint32(lineCount), TotalVisualRows: uint32(lineCount)}}}
+	return protocol.Command{Kind: kind, Window: protocol.WindowContent{ID: windowID, ContentEpoch: contentEpoch, Rows: rows, ResidentRows: true, GeometrySet: true, Geometry: protocol.PaneGeometry{TotalLines: uint32(lineCount), TotalVisualRows: uint32(lineCount)}}}
 }
 
 func residentGutterCommand(windowID uint16, contentEpoch, lineCount uint32, retain bool, overrides map[uint32]protocol.GutterEntry) protocol.Command {
@@ -604,10 +605,10 @@ func TestResidentGutterTracksLocalPresentationScroll(t *testing.T) {
 		ID:           7,
 		ContentEpoch: 9,
 		Rows: []protocol.WindowRow{
-			{ID: 1, ContentHash: 1, BufferLine: 0, Text: "zero"},
-			{ID: 2, ContentHash: 2, BufferLine: 1, Text: "one"},
-			{ID: 3, ContentHash: 3, BufferLine: 2, Text: "two"},
-			{ID: 4, ContentHash: 4, BufferLine: 3, Text: "three"},
+			{ID: 1, ContentHash: 1, BufferLine: 0, Text: "zero", SourceLines: 1},
+			{ID: 2, ContentHash: 2, BufferLine: 1, Text: "one", SourceLines: 1},
+			{ID: 3, ContentHash: 3, BufferLine: 2, Text: "two", SourceLines: 1},
+			{ID: 4, ContentHash: 4, BufferLine: 3, Text: "three", SourceLines: 1},
 		},
 		GeometrySet: true,
 		Geometry:    protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 10, Height: 2}, ViewportRows: 2, TotalLines: 4},
@@ -656,7 +657,7 @@ func TestResidentGutterOverridesParticipateInLineCacheIdentity(t *testing.T) {
 	}
 }
 
-func TestSequentialResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *testing.T) {
+func TestUnwrappedResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *testing.T) {
 	const (
 		windowID = 7
 		epoch    = 19
@@ -667,19 +668,20 @@ func TestSequentialResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *t
 			ID:          uint64(index + 1),
 			BufferLine:  uint32(index),
 			ContentHash: uint32(index + 1),
+			SourceLines: 1,
 			Text:        fmt.Sprintf("line %03d", index),
 		}
 	}
 
 	windowCommand := func(rows []protocol.WindowRow) protocol.Command {
 		return protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
-			ID:             windowID,
-			ContentEpoch:   epoch,
-			SequentialRows: true,
-			Rows:           rows,
-			GeometrySet:    true,
-			Geometry:       protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 18, Height: 5}, ViewportRows: 5, TotalLines: uint32(len(rows)), TotalVisualRows: uint32(len(rows))},
-			ScrollSet:      true,
+			ID:           windowID,
+			ContentEpoch: epoch,
+			ResidentRows: true,
+			Rows:         rows,
+			GeometrySet:  true,
+			Geometry:     protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 18, Height: 5}, ViewportRows: 5, TotalLines: uint32(len(rows)), TotalVisualRows: uint32(len(rows))},
+			ScrollSet:    true,
 			Scroll: protocol.ScrollPresentation{
 				WindowID: windowID, ContentEpoch: epoch, VisibleEndLine: 5, OverscanEndLine: uint32(len(rows)), LayoutGeneration: 1,
 			},
@@ -708,14 +710,14 @@ func TestSequentialResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *t
 	model := scrollTo50(hydrate(baseRows))
 	_ = render(model)
 	inserted := []protocol.WindowRow{
-		{ID: 1_001, BufferLine: 50, ContentHash: 1_001, Text: "inserted A"},
-		{ID: 1_002, BufferLine: 51, ContentHash: 1_002, Text: "inserted B"},
-		{ID: 1_003, BufferLine: 52, ContentHash: 1_003, Text: "inserted C"},
+		{ID: 1_001, BufferLine: 50, ContentHash: 1_001, SourceLines: 1, Text: "inserted A"},
+		{ID: 1_002, BufferLine: 51, ContentHash: 1_002, SourceLines: 1, Text: "inserted B"},
+		{ID: 1_003, BufferLine: 52, ContentHash: 1_003, SourceLines: 1, Text: "inserted C"},
 	}
 	insertA2 := residentTestRowsDelta(t, windowID, epoch, 300, 303, 50, 0, inserted)
 	model = applyTo(t, model, beginFrame(2, 1), insertA2, gutterCommand(303), commitFrame(2))
-	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[windowID].mode != sequentialRows {
-		t.Fatalf("sequential A2 insert outcome = %v", model.lastFrameOutcome)
+	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[windowID].mode != residentMode {
+		t.Fatalf("unwrapped resident A2 insert outcome = %v", model.lastFrameOutcome)
 	}
 
 	expectedAfterInsert := make([]protocol.WindowRow, 0, 303)
@@ -739,7 +741,7 @@ func TestSequentialResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *t
 	deleteA2 := residentTestRowsDelta(t, windowID, epoch, 303, 300, 50, 3, nil)
 	model = applyTo(t, model, beginFrame(3, 2), deleteA2, gutterCommand(300), commitFrame(3))
 	if model.lastFrameOutcome != frameOutcomeApplied {
-		t.Fatalf("sequential A2 deletion outcome = %v", model.lastFrameOutcome)
+		t.Fatalf("unwrapped resident A2 deletion outcome = %v", model.lastFrameOutcome)
 	}
 	freshAfterDelete := scrollTo50(hydrate(baseRows))
 	if incremental, fresh := render(model), render(freshAfterDelete); incremental != fresh {
@@ -751,14 +753,14 @@ func TestSequentialResidentA2StructuralEditsKeepShiftedRowsAndGutterAligned(t *t
 	}
 }
 
-func TestFullSnapshotPromotesSequentialRowsWithinContentEpoch(t *testing.T) {
+func TestFullSnapshotPromotesResidentRowsWithinContentEpoch(t *testing.T) {
 	model := New(20, 8, nil)
 	windowed := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
-	windowed.Window.SequentialRows = false
+	windowed.Window.ResidentRows = false
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), windowed, commitFrame(1))
-	sequential := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
-	model = applyTo(t, model, beginFrame(2, 1), sequential, commitFrame(2))
-	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[7].mode != sequentialRows || model.lastCommittedSeq != 2 {
+	unwrapped := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
+	model = applyTo(t, model, beginFrame(2, 1), unwrapped, commitFrame(2))
+	if model.lastFrameOutcome != frameOutcomeApplied || model.residentRows[7].mode != residentMode || model.lastCommittedSeq != 2 {
 		t.Fatal("same-epoch full snapshot did not promote the row store")
 	}
 }
@@ -766,7 +768,7 @@ func TestFullSnapshotPromotesSequentialRowsWithinContentEpoch(t *testing.T) {
 func TestResidentGutterRejectsWindowedRows(t *testing.T) {
 	model := New(20, 8, nil)
 	window := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
-	window.Window.SequentialRows = false
+	window.Window.ResidentRows = false
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), window,
 		residentGutterCommand(7, 10, 3, false, nil), commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 0 {
@@ -774,13 +776,13 @@ func TestResidentGutterRejectsWindowedRows(t *testing.T) {
 	}
 }
 
-func TestSequentialRowsRejectIncompleteDocumentWithoutGutter(t *testing.T) {
+func TestResidentRowsRejectIncompleteDocumentWithoutGutter(t *testing.T) {
 	model := New(20, 8, nil)
 	window := residentWindowCommand(7, 10, 3, protocol.CommandWindowContent)
 	window.Window.Geometry.TotalLines = 300
 	window.Window.Geometry.TotalVisualRows = 300
 	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(), window, commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeRejected || model.lastCommittedSeq != 0 {
-		t.Fatal("incomplete sequential document without a gutter was published")
+		t.Fatal("incomplete unwrapped resident document without a gutter was published")
 	}
 }
