@@ -63,6 +63,7 @@ defmodule Minga.LSP.SyncServer do
           },
           pending_tool_buffers: %{String.t() => [pid()]},
           pending_changes: %{pid() => pending_change()},
+          pending_sequences: %{pid() => Minga.Buffer.ChangeLog.sequence()},
           events_registry: Events.registry(),
           table: atom(),
           buffer_registry: atom(),
@@ -174,6 +175,7 @@ defmodule Minga.LSP.SyncServer do
       client_monitors: %{},
       pending_tool_buffers: %{},
       pending_changes: %{},
+      pending_sequences: %{},
       events_registry: events_registry,
       table: table,
       buffer_registry: Keyword.get(opts, :buffer_registry, Minga.Buffer.Registry),
@@ -268,13 +270,14 @@ defmodule Minga.LSP.SyncServer do
   @spec handle_info(term(), state()) :: {:noreply, state()}
   def handle_info(
         {:minga_event, :buffer_changed,
-         %Events.BufferChangedEvent{buffer: buf, delta: delta, version: version}},
+         %Events.BufferChangedEvent{buffer: buf, delta: delta, version: version} = event},
         state
       ) do
     if clients_for_buffer(buf, state.table) == [] do
       {:noreply, state}
     else
-      state = accumulate_delta(state, buf, delta, event_revision(buf, version))
+      revision = event_revision(buf, version)
+      state = accumulate_delta(state, buf, delta, {event.sequence, revision})
       {:noreply, schedule_did_change(state, buf)}
     end
   end
@@ -332,7 +335,13 @@ defmodule Minga.LSP.SyncServer do
   defp resync_buffer(state, buffer_pid) when is_pid(buffer_pid) do
     state = demonitor_clients_for_buffer(state, buffer_pid)
     state = cancel_debounce(state, buffer_pid)
-    state = %{state | pending_changes: Map.delete(state.pending_changes, buffer_pid)}
+
+    state = %{
+      state
+      | pending_changes: Map.delete(state.pending_changes, buffer_pid),
+        pending_sequences: Map.delete(state.pending_sequences, buffer_pid)
+    }
+
     :ets.delete(state.table, buffer_pid)
     do_buffer_open(state, buffer_pid)
   end
@@ -457,7 +466,13 @@ defmodule Minga.LSP.SyncServer do
 
     :ets.delete(state.table, buffer_pid)
     state = demonitor_clients_for_buffer(state, buffer_pid)
-    state = %{state | pending_changes: Map.delete(state.pending_changes, buffer_pid)}
+
+    state = %{
+      state
+      | pending_changes: Map.delete(state.pending_changes, buffer_pid),
+        pending_sequences: Map.delete(state.pending_sequences, buffer_pid)
+    }
+
     cancel_debounce(state, buffer_pid)
   catch
     :exit, _ -> state
@@ -693,20 +708,31 @@ defmodule Minga.LSP.SyncServer do
 
   # Accumulates a delta for a buffer. When delta is nil (bulk operation),
   # marks the buffer as needing full sync by setting the value to :full_sync.
+  #
+  # A change is stale when its change sequence is not newer than the last one accumulated. The sequence only
+  # grows. The revision does not: an undo can return the buffer to an earlier version, and its change is as new as
+  # any other.
   @spec accumulate_delta(
           state(),
           pid(),
           Minga.Buffer.EditDelta.t() | nil,
-          non_neg_integer()
+          {Minga.Buffer.ChangeLog.sequence(), non_neg_integer()}
         ) :: state()
-  defp accumulate_delta(state, buffer_pid, delta, revision) do
-    case Map.get(state.pending_changes, buffer_pid) do
-      {previous_revision, _} when revision <= previous_revision ->
+  defp accumulate_delta(state, buffer_pid, delta, {sequence, revision}) do
+    pending = Map.get(state.pending_changes, buffer_pid)
+
+    case state.pending_sequences do
+      %{^buffer_pid => accumulated} when pending != nil and sequence <= accumulated ->
         state
 
-      previous ->
-        change = {revision, accumulate_deltas(previous, delta)}
-        %{state | pending_changes: Map.put(state.pending_changes, buffer_pid, change)}
+      sequences ->
+        change = {revision, accumulate_deltas(pending, delta)}
+
+        %{
+          state
+          | pending_changes: Map.put(state.pending_changes, buffer_pid, change),
+            pending_sequences: Map.put(sequences, buffer_pid, sequence)
+        }
     end
   end
 

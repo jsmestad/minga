@@ -76,6 +76,36 @@ defmodule Minga.Buffer.ProcessTest do
   end
 
   describe "request_sync_snapshot/4" do
+    test "a parser that is synced through an edit gets the undo and the redo as edits, not a full sync" do
+      {:ok, buffer} = BufferProcess.start_link(content: "one\ntwo")
+      BufferProcess.move_to(buffer, {0, 3})
+      :ok = Buffer.insert_text(buffer, "\nnew")
+      BufferProcess.break_undo_coalescing(buffer)
+
+      :ok = BufferProcess.undo(buffer)
+      undo_token = make_ref()
+      assert :ok = Buffer.request_sync_snapshot(buffer, 1, self(), undo_token)
+
+      assert_receive {:buffer_sync_snapshot,
+                      %Buffer.SyncSnapshot{
+                        token: ^undo_token,
+                        sequence: 2,
+                        changes: {:edits, [%{inserted_text: "", start_byte: 4, old_end_byte: 8}]}
+                      }}
+
+      :ok = BufferProcess.redo(buffer)
+      redo_token = make_ref()
+      assert :ok = Buffer.request_sync_snapshot(buffer, 2, self(), redo_token)
+
+      assert_receive {:buffer_sync_snapshot,
+                      %Buffer.SyncSnapshot{
+                        token: ^redo_token,
+                        sequence: 3,
+                        changes:
+                          {:edits, [%{inserted_text: "new\n", start_byte: 4, old_end_byte: 4}]}
+                      }}
+    end
+
     test "atomically returns full, edits, unchanged, and reset-required full snapshots" do
       {:ok, buffer} = BufferProcess.start_link(content: "one")
 
@@ -1663,7 +1693,7 @@ defmodule Minga.Buffer.ProcessTest do
       assert delta.inserted_text == ""
     end
 
-    test "undo clears pending edits" do
+    test "undo adds the edit it makes to the pending edits" do
       {:ok, pid} = BufferProcess.start_link(content: "hello")
       BufferProcess.move_to(pid, {0, 5})
       BufferProcess.insert_char(pid, "!")
@@ -1671,8 +1701,9 @@ defmodule Minga.Buffer.ProcessTest do
       # Make another edit then undo
       BufferProcess.insert_char(pid, "?")
       BufferProcess.undo(pid)
-      # Undo clears edits to force full sync
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :test)
+
+      assert [%{inserted_text: "?"}, %{inserted_text: "", start_byte: 5}] =
+               consume_edit_deltas(pid, :test)
     end
 
     test "replace_content clears pending edits" do
@@ -1795,7 +1826,7 @@ defmodule Minga.Buffer.ProcessTest do
       assert Enum.map(new_deltas, & &1.inserted_text) == ["a", "b", "c", "d", "e"]
     end
 
-    test "undo clears the edit log for all consumers" do
+    test "undo reaches every consumer as one more edit" do
       {:ok, pid} = BufferProcess.start_link(content: "hello")
       BufferProcess.move_to(pid, {0, 5})
       BufferProcess.insert_char(pid, "a")
@@ -1808,9 +1839,11 @@ defmodule Minga.Buffer.ProcessTest do
       BufferProcess.insert_char(pid, "c")
       BufferProcess.undo(pid)
 
-      # Both consumers must full-sync after history is cleared.
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :lsp)
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :highlight)
+      # Each consumer gets what it has not read yet, the undo last.
+      assert [%{inserted_text: "c"}, %{inserted_text: ""}] = consume_edit_deltas(pid, :lsp)
+
+      assert [_a, _b, %{inserted_text: "c"}, %{inserted_text: ""}] =
+               consume_edit_deltas(pid, :highlight)
     end
 
     test "replace_content clears the edit log for all consumers" do
