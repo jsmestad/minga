@@ -400,7 +400,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
   defp selection({:line, start_line, end_line}, store, true) do
     with {first, _} <- ResidentStore.line_extent(store, start_line),
          {last, count} <- ResidentStore.line_extent(store, end_line) do
-      selection({:line, first, last + count - 1}, store, false)
+      row_selection({:line, first, last + count - 1})
     end
   end
 
@@ -411,16 +411,29 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
          end_exclusive = VisualRow.source_character_end(entry, end_byte),
          {last, end_col} <- ResidentStore.source_position(store, end_line, end_exclusive, :end) do
       end_position = max({first, start_col}, {last, end_col})
-      selection({:char, {first, start_col}, end_position}, store, false)
+      row_selection({:char, {first, start_col}, end_position})
     else
       _ -> nil
     end
   end
 
-  defp selection({:line, start_row, end_row}, _store, false),
+  # An unwrapped store shows one row per visible line, and a closed fold shows one row for every line it covers.
+  # A selection end on a line inside a fold therefore lands on the fold's header.
+  defp selection({:line, start_line, end_line}, store, false),
+    do: row_selection({:line, line_row(store, start_line), line_row(store, end_line)})
+
+  defp selection({:char, {start_line, start_col}, {end_line, end_col}}, store, false),
+    do:
+      row_selection(
+        {:char, {line_row(store, start_line), start_col}, {line_row(store, end_line), end_col}}
+      )
+
+  defp line_row(store, line), do: ResidentStore.visual_rank(store, line) || line
+
+  defp row_selection({:line, start_row, end_row}),
     do: %Selection{type: :line, start_row: start_row, start_col: 0, end_row: end_row, end_col: 0}
 
-  defp selection({:char, {start_row, start_col}, {end_row, end_col}}, _store, false),
+  defp row_selection({:char, {start_row, start_col}, {end_row, end_col}}),
     do: %Selection{
       type: :char,
       start_row: start_row,

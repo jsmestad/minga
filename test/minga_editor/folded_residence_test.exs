@@ -1,0 +1,145 @@
+defmodule MingaEditor.FoldedResidenceTest do
+  @moduledoc """
+  A window with closed folds is held in full by the frontend, as a plain one is (#4388).
+
+  These tests drive the real editor with keys and read the screen the headless frontend draws from its
+  resident rows, so they cover the path from a fold command to what a user sees.
+  """
+
+  use Minga.Test.EditorCase, async: true
+
+  alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Test.HeadlessPort
+  alias MingaEditor.State.Windows
+
+  @lines 60
+
+  # An unwrapped 60-line buffer with lines 10 to 30 folded. The keys after the fold give the pane a second
+  # frame, which is the one that makes it resident.
+  defp start_folded do
+    ctx = start_editor(Enum.map_join(0..(@lines - 1), "\n", &"line #{&1}"), height: 24)
+    buffer = editor_state(ctx).workspace.buffers.active
+    BufferProcess.set_option(buffer, :wrap, false)
+    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+    send_keys_sync(ctx, "zMlh")
+    ctx
+  end
+
+  defp frontend_window(ctx) do
+    id = Windows.active_struct(editor_state(ctx).workspace.windows).id
+    HeadlessPort.window(ctx.port, id)
+  end
+
+  defp screen_rows(ctx), do: Enum.map(0..23, &screen_row(ctx, &1))
+
+  test "the frontend holds every row of a folded window, and the fold shows as one row" do
+    ctx = start_folded()
+    window = frontend_window(ctx)
+
+    assert window.sequential_rows
+    assert length(window.rows) == @lines - 20
+    assert Enum.sum_by(window.rows, & &1.source_lines) == @lines
+
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    assert header != nil
+    assert screen_row(ctx, header - 1) =~ "line 9"
+    assert screen_row(ctx, header + 1) =~ "line 31"
+  end
+
+  test "moving down from the fold's header lands on the line after the fold, on the row below it" do
+    ctx = start_folded()
+
+    send_keys_sync(ctx, "10j")
+    assert buffer_cursor(ctx) == {10, 0}
+    {header_row, _col} = screen_cursor(ctx)
+    assert screen_row(ctx, header_row) =~ "line 10 ··· 20 lines"
+
+    send_keys_sync(ctx, "j")
+    assert buffer_cursor(ctx) == {31, 0}
+    assert {header_row + 1, elem(screen_cursor(ctx), 1)} == screen_cursor(ctx)
+    assert screen_row(ctx, header_row + 1) =~ "line 31"
+  end
+
+  test "jumps past the fold put the cursor on the row that shows the target line" do
+    ctx = start_folded()
+
+    for {keys, line} <- [{":46<CR>", 45}, {"gg", 0}, {":33<CR>", 32}, {":5<CR>", 4}] do
+      send_keys_sync(ctx, keys)
+      assert elem(buffer_cursor(ctx), 0) == line, "after #{keys}"
+      {row, _col} = screen_cursor(ctx)
+
+      assert screen_row(ctx, row) =~ ~r/line #{line}\b/,
+             "after #{keys}: #{inspect(screen_row(ctx, row))}"
+    end
+
+    send_keys_sync(ctx, "G")
+    assert elem(buffer_cursor(ctx), 0) == @lines - 1
+  end
+
+  test "an edit below the fold shows on its row, and the fold stays closed" do
+    ctx = start_folded()
+
+    send_keys_sync(ctx, ":36<CR>Ohello below<Esc>")
+    assert Enum.at(String.split(buffer_content(ctx), "\n"), 35) == "hello below"
+
+    row = Enum.find_index(screen_rows(ctx), &(&1 =~ "hello below"))
+    assert row != nil
+    assert screen_row(ctx, row + 1) =~ "line 35"
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    assert length(frontend_window(ctx).rows) == @lines - 20 + 1
+  end
+
+  test "an edit above the fold moves the fold down with its lines" do
+    ctx = start_folded()
+
+    send_keys_sync(ctx, "ggOon top<Esc>")
+    assert hd(String.split(buffer_content(ctx), "\n")) == "on top"
+
+    window = frontend_window(ctx)
+    assert length(window.rows) == @lines - 20 + 1
+    assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
+
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    assert header != nil
+    assert screen_row(ctx, header + 1) =~ "line 31"
+    assert screen_row(ctx, 1) =~ "on top"
+  end
+
+  test "a change among the lines a fold hides updates its header and nothing else on screen" do
+    ctx = start_folded()
+    buffer = editor_state(ctx).workspace.buffers.active
+    before = screen_rows(ctx)
+
+    # Another writer adds a line inside the fold. The fold stays closed and now covers one more line.
+    lines = String.split(buffer_content(ctx), "\n")
+    changed = Enum.join(List.insert_at(lines, 20, "added inside"), "\n")
+    :ok = BufferProcess.replace_content(buffer, changed, :lsp)
+    send_keys_sync(ctx, "lh")
+
+    window = frontend_window(ctx)
+    assert length(window.rows) == @lines - 20
+    assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
+
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 21 lines"))
+    assert header != nil
+    assert screen_row(ctx, header + 1) =~ "line 31"
+    refute Enum.any?(screen_rows(ctx), &(&1 =~ "added inside"))
+    # Row 0 is the tab bar, which now marks the buffer as changed.
+    assert Enum.slice(screen_rows(ctx), 1, header - 1) == Enum.slice(before, 1, header - 1)
+  end
+
+  test "opening the fold shows its lines, and closing it again hides them" do
+    ctx = start_folded()
+
+    send_keys_sync(ctx, "zR")
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10\s*$/))
+    assert header != nil
+    assert screen_row(ctx, header + 1) =~ "line 11"
+    assert length(frontend_window(ctx).rows) == @lines
+
+    send_keys_sync(ctx, "zM")
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    assert length(frontend_window(ctx).rows) == @lines - 20
+    assert frontend_window(ctx).sequential_rows
+  end
+end

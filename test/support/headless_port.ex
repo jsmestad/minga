@@ -1000,21 +1000,36 @@ defmodule Minga.Test.HeadlessPort do
 
   defp project_resident_overlays(window, _visible_count), do: window
 
-  defp resident_visual_origin(%{wrapped_rows: true, rows: rows}, vp) do
-    {origin, _} =
-      Enum.reduce_while(rows, {0, 0}, fn row, {rank, next_line} ->
-        # The group that holds the viewport's top line starts at its count-bearing row.
-        if row.source_lines > 0 and vp.top < next_line + row.source_lines,
-          do: {:halt, {rank, next_line}},
-          else: {:cont, {rank + 1, next_line + row.source_lines}}
-      end)
+  # The viewport names a source line and a row within its group. The group that holds that line starts at the row
+  # that carries its count, except line 0's group, which also takes any rows before that row.
+  defp resident_visual_origin(%{rows: rows} = window, vp) do
+    if resident_store?(window) do
+      {origin, _} =
+        Enum.reduce_while(rows, {0, 0}, fn row, {rank, next_line} ->
+          if row.source_lines > 0 and vp.top < next_line + row.source_lines,
+            do: {:halt, {rank, next_line}},
+            else: {:cont, {rank + 1, next_line + row.source_lines}}
+        end)
 
-    origin + vp.visual_row_offset
+      if(vp.top == 0, do: 0, else: origin) + vp.visual_row_offset
+    else
+      vp.top
+    end
   end
 
-  defp resident_visual_origin(_window, vp), do: vp.top
+  defp resident_store?(window),
+    do: Map.get(window, :sequential_rows, false) or Map.get(window, :wrapped_rows, false)
 
-  defp visible_resident_rows(rows, _gutter, %{wrapped_rows: true, geometry: %{viewport: vp}}) do
+  defp visible_resident_rows(rows, gutter, %{geometry: %{viewport: vp}} = window)
+       when is_map_key(window, :sequential_rows) or is_map_key(window, :wrapped_rows) do
+    if resident_store?(window),
+      do: project_resident_rows(rows, window, vp),
+      else: windowed_rows(rows, gutter, window)
+  end
+
+  defp visible_resident_rows(rows, gutter, window), do: windowed_rows(rows, gutter, window)
+
+  defp project_resident_rows(rows, window, vp) do
     {rows, _last_line} =
       Enum.map_reduce(rows, {0, 0}, fn row, {line, next_line} ->
         # A row that stands for lines starts a group at the next line; the rows after it share that line.
@@ -1022,15 +1037,10 @@ defmodule Minga.Test.HeadlessPort do
         {%{row | buf_line: line}, {line, next_line + row.source_lines}}
       end)
 
-    rows
-    |> Enum.drop_while(&(&1.buf_line < vp.top))
-    |> Enum.slice(vp.visual_row_offset, vp.rows)
+    Enum.slice(rows, resident_visual_origin(window, vp), vp.rows)
   end
 
-  defp visible_resident_rows(rows, %{resident: {:committed, _epoch, _count, _overrides}}, window),
-    do: Enum.slice(rows, window.geometry.viewport.top, window.geometry.viewport.rows)
-
-  defp visible_resident_rows(rows, _gutter, _window), do: rows
+  defp windowed_rows(rows, _gutter, _window), do: rows
 
   @spec draw_window_tildes(
           non_neg_integer(),
@@ -1072,28 +1082,24 @@ defmodule Minga.Test.HeadlessPort do
     end)
   end
 
+  # A row that stands for a line shows that line's entry: its override, or a plain entry. A wrap continuation
+  # shows a continuation mark, and a virtual or block row shows nothing.
   defp visible_gutter_entries(
          %{resident: {:committed, _epoch, _count, overrides}} = gutter,
-         %{wrapped_rows: true, rows: rows} = window
+         %{rows: rows} = window
        ) do
     Enum.map(visible_resident_rows(rows, gutter, window), fn row ->
       case row.row_type do
-        :normal ->
+        type when type in [:normal, :fold_start] ->
           Map.get(overrides, row.buf_line, resident_gutter_entry(row.buf_line, :normal))
 
         :wrap_continuation ->
           resident_gutter_entry(row.buf_line, :wrap_continuation)
+
+        _virtual_or_block ->
+          resident_gutter_entry(row.buf_line, :blank)
       end
     end)
-  end
-
-  defp visible_gutter_entries(%{resident: {:committed, _epoch, count, overrides}}, window) do
-    top = window.geometry.viewport.top
-    visible = min(window.geometry.viewport.rows, max(count - top, 0))
-
-    for line <- top..(top + visible - 1)//1 do
-      Map.get(overrides, line, resident_gutter_entry(line, :normal))
-    end
   end
 
   defp visible_gutter_entries(gutter, _window), do: gutter.entries
@@ -1464,8 +1470,9 @@ defmodule Minga.Test.HeadlessPort do
 
     true =
       window.content_epoch == epoch and
-        ((window.wrapped_rows and window.geometry.viewport.total_lines == count) or
-           (window.sequential_rows and length(window.rows) == count))
+        (window.wrapped_rows or window.sequential_rows) and
+        window.geometry.viewport.total_lines == count and
+        Enum.sum_by(window.rows, & &1.source_lines) == count
 
     overrides =
       case operation do

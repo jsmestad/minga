@@ -211,6 +211,11 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         cursor_byte_col
       )
 
+    # The committed viewport names the source line at its top. Row arithmetic for an unwrapped resident window
+    # needs the top as a rank, which differs from that line once a fold is closed above it.
+    row_viewport =
+      row_viewport(viewport, resident_result, wrapped_coordinates?, visible_row_start_index)
+
     {display_cursor_row, display_cursor_col} =
       case resident_cursor do
         {rank, col} ->
@@ -221,7 +226,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
             cursor_line,
             cursor_byte_col,
             cursor_col,
-            viewport,
+            row_viewport,
             window.fold_map,
             ctx.decorations,
             visual_entries,
@@ -254,7 +259,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         nil ->
           cursor_on_screen?(
             {cursor_line, cursor_byte_col},
-            viewport,
+            row_viewport,
             window.fold_map,
             visual_entries,
             visible_row_count,
@@ -295,7 +300,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     {absolute_cursor_row, absolute_cursor_col} =
       resident_cursor ||
-        {cursor_line,
+        {resident_cursor_rank(resident_build_state, cursor_line),
          Decorations.buf_col_to_display_col(ctx.decorations, cursor_line, cursor_col)}
 
     accessibility_selection_ranges = accessibility_selection_ranges(raw_selection, visual_entries)
@@ -752,7 +757,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {state, result, font_registry} =
       ResidentBuild.run(Keyword.get(opts, :resident_build), inputs)
 
-    {visible_start, anchor} = resident_anchor(state.store, scroll.viewport)
+    {visible_start, anchor} = resident_anchor(state.store, scroll.viewport, scroll.wrap_on)
     context_before = 8
     context_start = max(visible_start - context_before, 0)
     context_count = Viewport.content_rows(scroll.viewport) + context_before * 2
@@ -767,15 +772,37 @@ defmodule MingaEditor.RenderModel.Window.Builder do
      }), font_registry}
   end
 
-  defp resident_anchor(%ResidentStore{size: 0}, _viewport), do: {0, {0, 0}}
+  defp resident_anchor(%ResidentStore{size: 0}, _viewport, _wrapped?), do: {0, {0, 0}}
 
-  defp resident_anchor(store, viewport) do
+  # An unwrapped viewport counts rows: its top is a rank in the store. With no closed fold that is also the line.
+  defp resident_anchor(store, viewport, false) do
+    bottom = max(ResidentStore.size(store) - Viewport.content_rows(viewport), 0)
+    rank = min(viewport.top, bottom)
+    {rank, ResidentStore.anchor_at(store, rank)}
+  end
+
+  # A wrapped viewport names a source line and a row within it.
+  defp resident_anchor(store, viewport, true) do
     line = min(viewport.top, ResidentStore.line_count(store) - 1)
     {first, count} = ResidentStore.line_extent(store, line)
     bottom = max(ResidentStore.size(store) - Viewport.content_rows(viewport), 0)
     rank = min(first + min(viewport.visual_row_offset, count - 1), bottom)
     {rank, ResidentStore.anchor_at(store, rank)}
   end
+
+  @spec row_viewport(Viewport.t(), map() | nil, boolean(), non_neg_integer()) :: Viewport.t()
+  defp row_viewport(viewport, nil, _wrapped?, _visible_start), do: viewport
+  defp row_viewport(viewport, _result, true, _visible_start), do: viewport
+
+  defp row_viewport(viewport, _result, false, visible_start),
+    do: Viewport.put_top(viewport, visible_start)
+
+  # The row the cursor's line shows on. A line inside a closed fold shows on the fold's header.
+  @spec resident_cursor_rank(ResidentBuild.t() | nil, non_neg_integer()) :: non_neg_integer()
+  defp resident_cursor_rank(%ResidentBuild{store: store}, line),
+    do: ResidentStore.visual_rank(store, line) || line
+
+  defp resident_cursor_rank(nil, line), do: line
 
   # DisplayMap already selected the visible rows, including a partial source group at the top.
   defp presentation_anchor(%WindowScroll{visible_line_map: %DisplayMap{}} = scroll, nil),
@@ -3509,6 +3536,11 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       collect_vertical_dividers(bottom, {row + top_height, col, width, bottom_height})
   end
 
+  # A closed fold's first line shows the closed-fold control, as its row does in a windowed pane.
+  @spec resident_gutter_kind(FoldLayout.role()) :: :normal | {:fold_start, pos_integer()}
+  defp resident_gutter_kind({:header, hidden}), do: {:fold_start, hidden}
+  defp resident_gutter_kind(_role), do: :normal
+
   @spec build_gutter_entries(
           WindowScroll.t(),
           Context.t(),
@@ -3521,6 +3553,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     fold_ranges = scroll.window.fold_ranges
     fold_start_lines = MapSet.new(fold_ranges, & &1.start_line)
     fold_end_by_start = Map.new(fold_ranges, &{&1.start_line, &1.end_line})
+    fold_layout = resident_fold_layout(scroll)
+    closed_fold_lines = for {first, _last} <- FoldLayout.folds(fold_layout), do: first
 
     # Normal rows have no sign by default; only semantic exceptions need stored entries.
     annotation_lines =
@@ -3534,13 +3568,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     overrides =
       (Map.keys(ctx.git_signs) ++
          diagnostic_lines ++
-         MapSet.to_list(fold_start_lines) ++ annotation_lines)
+         MapSet.to_list(fold_start_lines) ++ closed_fold_lines ++ annotation_lines)
       |> Enum.uniq()
       |> Enum.filter(&(&1 >= 0 and &1 < line_count))
       |> Enum.sort()
       |> Enum.map(fn line ->
         resolve_gutter_entry(
-          {line, :normal},
+          {line, resident_gutter_kind(FoldLayout.role(fold_layout, line))},
           fold_start_lines,
           fold_end_by_start,
           ctx,
