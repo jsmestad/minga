@@ -1327,9 +1327,14 @@ fn expectInjectedTreesOwnedByBuffers(p: *TestParser) !void {
 /// The highlight the last operation sent for `buffer_id` must describe a cold parse of `source` in a separate
 /// highlighter. A highlight builds its capture names from the source alone, so equal sources number them alike.
 fn expectSentSpansLikeColdParse(p: *TestParser, buffer_id: u32, source: []const u8) !void {
+    return expectSentSpansLikeColdParseOf(p, buffer_id, "markdown", source);
+}
+
+/// `expectSentSpansLikeColdParse` for a buffer of `language`.
+fn expectSentSpansLikeColdParseOf(p: *TestParser, buffer_id: u32, language: []const u8, source: []const u8) !void {
     var cold = try highlighter_mod.Highlighter.init(testing.allocator);
     defer cold.deinit();
-    try testing.expect(cold.setLanguage("markdown"));
+    try testing.expect(cold.setLanguage(language));
     try cold.parse(source);
     var expected = try cold.highlightWithInjections(null);
     defer expected.deinit();
@@ -1394,6 +1399,69 @@ test "parser: two Markdown buffers edited alternately each keep their own inject
         for (other.injections.layers.items, 0..) |layer, i| try testing.expectEqual(other_trees[i], layer.tree);
         try expectInjectedTreesOwnedByBuffers(&p);
     }
+}
+
+const elixir_doc_buffer_source =
+    \\defmodule Shop do
+    \\  defmodule Cart do
+    \\    @moduledoc """
+    \\    Keeps the items of one *cart*.
+    \\
+    \\    Add one with `add/2`:
+    \\
+    \\    ```elixir
+    \\    cart = Shop.Cart.add(cart, "item")
+    \\    ```
+    \\    """
+    \\
+    \\    @doc "Returns the `total`."
+    \\    def total(cart), do: Enum.sum(cart.items)
+    \\  end
+    \\end
+    \\
+;
+
+test "parser: edits in Elixir code, a doc paragraph and a doc's fenced block highlight like a cold parse and parse only what they touch" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const alloc = testing.allocator;
+
+    var source = try alloc.dupe(u8, elixir_doc_buffer_source);
+    defer alloc.free(source);
+    try p.open(1, "elixir", source);
+    try expectSentSpansLikeColdParseOf(&p, 1, "elixir", source);
+    const bs = p.buffers.getPtr(1).?;
+    // Two Markdown doc strings; the module doc's two paragraphs and the other doc's one are inline Markdown; the
+    // fence is Elixir.
+    try testing.expectEqual(highlighter_mod.LayerWork{ .parsed = 6 }, bs.injections.last);
+
+    const Step = struct { at: []const u8, parsed: u32 };
+    const steps = [_]Step{
+        // Code outside every doc string parses no injected layer.
+        .{ .at = "Enum.sum", .parsed = 0 },
+        // A doc paragraph parses its doc string's Markdown and the paragraph's inline Markdown.
+        .{ .at = "Keeps the", .parsed = 2 },
+        // The fenced block parses the doc string's Markdown and the fence's Elixir.
+        .{ .at = "cart = Shop", .parsed = 2 },
+        // The one-line doc string is its own Markdown layer.
+        .{ .at = "Returns the", .parsed = 2 },
+    };
+    for (steps) |step| {
+        const at: u32 = @intCast(std.mem.indexOf(u8, source, step.at).?);
+        try p.edit(1, source, at, "", "x");
+        const edited = try std.mem.concat(alloc, u8, &.{ source[0..at], "x", source[at..] });
+        alloc.free(source);
+        source = edited;
+
+        try expectSentSpansLikeColdParseOf(&p, 1, "elixir", source);
+        const work = p.buffers.getPtr(1).?.injections.last;
+        try testing.expectEqual(step.parsed, work.parsed);
+        try testing.expectEqual(@as(u32, 6), work.kept + work.parsed);
+        try expectInjectedTreesOwnedByBuffers(&p);
+    }
+    // The language at a position is the innermost one: the fence's Elixir, then the doc's inline Markdown.
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, @intCast(std.mem.indexOf(u8, source, "Shop.Cart.add").?)));
+    try testing.expectEqualStrings("markdown_inline", try p.languageAt(1, @intCast(std.mem.indexOf(u8, source, "one *cart*").?)));
 }
 
 test "parser: injected trees are freed on close, language change, full parse, lost regions, stale edits and exit" {
@@ -1924,6 +1992,64 @@ test "parser: a parse stopped in any stage sends only what that stage allows, an
     p.out.clearRetainingCapacity();
     try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = version, .source = source } });
     try expectHighlightedLikeColdParse(&p, 1, "markdown", source);
+}
+
+/// Elixir whose module doc holds a fenced Elixir block of `fence_lines` lines, each with a doc string of its own, so
+/// a parse runs every stage at every depth: the doc's Markdown, its inline Markdown and the fence's Elixir, then the
+/// fence's doc strings and their inline Markdown.
+fn elixirWithNestedDocs(alloc: std.mem.Allocator, fence_lines: usize) ![]u8 {
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+    try out.appendSlice(alloc, "defmodule Docs do\n  @moduledoc \"\"\"\n  Docs with *emphasis*.\n\n  ```elixir\n");
+    for (0..fence_lines) |i| try out.print(alloc, "  @doc \"Returns `f{d}`.\"\n  def f{d}(x), do: x + {d}\n", .{ i, i, i });
+    try out.appendSlice(alloc, "  ```\n  \"\"\"\n\n");
+    // Enough code that the outer parse and highlights reach a progress callback too.
+    for (0..25) |i| try out.print(alloc, "  def g{d}(x) do\n    Enum.map([x, {d}], fn n -> n * 2 end)\n  end\n\n", .{ i, i });
+    try out.appendSlice(alloc, "end\n");
+    return out.toOwnedSlice(alloc);
+}
+
+test "parser: a parse stopped at any check in nested embedded layers sends only what its stage allows, and keeps no tree" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const alloc = testing.allocator;
+
+    const source = try elixirWithNestedDocs(alloc, 5);
+    defer alloc.free(source);
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "elixir" } });
+
+    p.hl.budget = .{ .checks_left = std.math.maxInt(u64) };
+    try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 1, .source = source } });
+    const checks = std.math.maxInt(u64) - p.hl.budget.checks_left.?;
+    try testing.expect(!p.hl.budget.exceeded);
+    // The doc's Markdown, its paragraph's inline Markdown, the fence's Elixir, and a Markdown and an inline layer for
+    // each doc string in the fence.
+    try testing.expectEqual(@as(usize, 3 + 2 * 5), p.buffers.getPtr(1).?.injections.count());
+
+    var stages: std.EnumSet(Budget.Stage) = .empty;
+    var version: u32 = 2;
+    for (0..checks) |stop_at| {
+        p.out.clearRetainingCapacity();
+        p.hl.budget = .{ .checks_left = stop_at };
+        try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = version, .source = source } });
+        const stage = p.hl.budget.stopped_in.?;
+        try expectStopShape(&p, stage, 1, version, "elixir", source);
+        stages.insert(stage);
+        try testing.expect(p.buffers.getPtr(1).?.tree == null);
+        try testing.expectEqual(@as(usize, 0), p.buffers.getPtr(1).?.injections.count());
+        try expectInjectedTreesOwnedByBuffers(&p);
+        version += 1;
+    }
+    const expected = [_]Budget.Stage{ .parse, .injected_layers, .injected_parse, .highlights, .injections, .injected_highlights, .folds };
+    for (expected) |stage| {
+        errdefer std.debug.print("no stop landed in {t} among {d} checks\n", .{ stage, checks });
+        try testing.expect(stages.contains(stage));
+    }
+
+    p.hl.budget.clear();
+    p.out.clearRetainingCapacity();
+    try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = version, .source = source } });
+    try expectHighlightedLikeColdParse(&p, 1, "elixir", source);
 }
 
 test "parser: a request over its budget sends only budget_exceeded and keeps the buffer's tree" {

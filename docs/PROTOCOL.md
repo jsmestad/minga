@@ -716,7 +716,7 @@ end_col:       u32   byte column where the span ends on this line, 0xFFFFFFFF if
 width:         u32   the whole span's byte width (end_byte - start_byte), the same on every line
 capture_id:    u16   index into the capture names list (highlight_names)
 pattern_index: u16   index of the query pattern that matched (higher is more specific)
-layer:         u16   0 for the outer language, 1 or more for an injected language
+layer:         u16   0 for the outer language, else the depth of the injected language (1 for a region of the outer language, 2 for a region inside that, up to 8)
 flags:         u8    bit 0: continued_above, the span started on an earlier line
                      bit 1: continues_below, the span continues on the next line
 ```
@@ -734,7 +734,7 @@ Total size: 13 + line_count × 4 + records × 19 bytes, where records is the sum
 
 **Order.** The parser sorts a result's spans by `(start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC)`. Spans equal in all four keep the order in which the query cursor yields them within their match: parent node before child, and a node's names in the order the pattern lists them, so one node captured as `(comment) @comment @spell` lists `comment` first in every result. Within a line, records keep that order. So the records of spans that started on earlier lines come first, then the spans that start on this line, and the k-th record continued from above on a line belongs to the same span as the k-th record that continues below on the line before.
 
-**Precedence.** Where spans overlap, the editor paints the one with the higher layer (an injected language over the outer one), then the narrower span (`width`), then the higher `pattern_index`, and among equals the span that comes first.
+**Precedence.** Where spans overlap, the editor paints the one with the higher layer (an injected language over the language it is embedded in, at every depth), then the narrower span (`width`), then the higher `pattern_index`, and among equals the span that comes first.
 
 **Expanding back to spans.** Each span has exactly one record with `continued_above` clear. Reading those line by line, each gives `start_byte = line start + start_col` and `end_byte = start_byte + width`, and the list they make is the parser's spans, in order. `Minga.Language.Highlight.LineSpans.expand/2` does this for tests. The parser's tests compare every frame with the highlighter's spans in memory for every vendored grammar, after a cold parse and after generated edits.
 
@@ -808,7 +808,7 @@ name:       [name_len]u8  language name for this region
 
 Total size: 7 bytes plus the ranges.
 
-**Behavior:** Sent after `highlight_line_spans` and any `conceal_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
+**Behavior:** Sent after `highlight_line_spans` and any `conceal_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. Regions nest (Markdown in an Elixir doc string, Elixir in that Markdown's fenced block), and the ranges come innermost first: every region before the regions it is embedded in, so the first range that holds a position names the innermost language there. A range is a region's extent; a region can leave bytes inside it out, such as a doc string's heredoc indentation. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
 
 ### `0x36` fold_ranges
 
