@@ -61,20 +61,11 @@ defmodule MingaEditor.RenderModel.Window.ReviewSyntax do
         ) :: t()
   defp resolve(highlight, source_lines, lines, index) do
     texts = List.to_tuple(source_lines)
-    offsets = line_offsets(source_lines)
 
     for %DisplayLine{source: source, text: text} <- lines,
         line = index.(source),
         line < tuple_size(texts) and elem(texts, line) == text,
         into: %{},
-        do: {source, Highlight.styles_for_line(highlight, line, text, elem(offsets, line), nil)}
-  end
-
-  @spec line_offsets([String.t()]) :: tuple()
-  defp line_offsets(lines) do
-    {offsets, _next} =
-      Enum.map_reduce(lines, 0, fn line, offset -> {offset, offset + byte_size(line) + 1} end)
-
-    List.to_tuple(offsets)
+        do: {source, Highlight.styles_for_line(highlight, line, text, nil)}
   end
 end

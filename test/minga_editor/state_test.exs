@@ -509,8 +509,8 @@ defmodule MingaEditor.StateTest do
             |> Remote.put_buffer("server-a", "/remote/two.ex", buf2),
           lsp:
             state.lsp
-            |> LSPState.accept_semantic_tokens(buf1, 0, ["@lsp.type.variable"], [])
-            |> LSPState.accept_semantic_tokens(buf2, 0, ["@lsp.type.variable"], [])
+            |> LSPState.accept_semantic_tokens(buf1, {"@lsp.type.variable"}, {<<>>}, 0)
+            |> LSPState.accept_semantic_tokens(buf2, {"@lsp.type.variable"}, {<<>>}, 0)
       }
 
       removed_inactive = EditorState.remove_buffer(state, buf1)

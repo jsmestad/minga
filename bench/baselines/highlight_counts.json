@@ -1,6 +1,6 @@
 {
   "command": "MIX_ENV=test mix run bench/highlight_pipeline.exs --profile ci --update-baseline",
-  "commit": "989fea10dd8c5e13b054726e350ce5a7a50c9007",
+  "commit": "6b80a13c12f415a387a84325df2e5e166021e540",
   "counts": {
     "editor.elixir_200.nowrap.end.full_hydrations": 0,
     "editor.elixir_200.nowrap.middle.full_hydrations": 0,
@@ -12,6 +12,8 @@
     "editor.elixir_200.wrap.multiline.full_hydrations": 0,
     "editor.elixir_200.wrap.open_string.full_hydrations": 0,
     "editor.elixir_200.wrap.start.full_hydrations": 0,
+    "editor.elixir_7000.nowrap.agent_write.candidate_lines": 1,
+    "editor.elixir_7000.nowrap.agent_write.full_hydrations": 0,
     "editor.elixir_7000.nowrap.end.candidate_lines": 1,
     "editor.elixir_7000.nowrap.end.full_hydrations": 0,
     "editor.elixir_7000.nowrap.middle.candidate_lines": 1,
@@ -20,6 +22,10 @@
     "editor.elixir_7000.nowrap.multiline.full_hydrations": 0,
     "editor.elixir_7000.nowrap.open_string.candidate_lines": 2,
     "editor.elixir_7000.nowrap.open_string.full_hydrations": 0,
+    "editor.elixir_7000.nowrap.semantic_edit.candidate_lines": 1,
+    "editor.elixir_7000.nowrap.semantic_edit.full_hydrations": 0,
+    "editor.elixir_7000.nowrap.semantic_response.candidate_lines": 2,
+    "editor.elixir_7000.nowrap.semantic_response.full_hydrations": 0,
     "editor.elixir_7000.nowrap.start.candidate_lines": 1,
     "editor.elixir_7000.nowrap.start.full_hydrations": 0,
     "editor.elixir_7000.wrap.end.candidate_lines": 1,

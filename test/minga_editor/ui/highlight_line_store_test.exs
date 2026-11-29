@@ -1,6 +1,6 @@
 defmodule MingaEditor.UI.HighlightLineStoreTest do
   @moduledoc """
-  The line store in `MingaEditor.UI.Highlight` (#4475): line-addressed painting equals a naive painter over the same absolute spans (`Minga.Test.AbsoluteHighlightOracle`), results are taken by buffer change sequence, and a cursor reports the lines that may paint differently.
+  The line stores in `MingaEditor.UI.Highlight` (#4475): line-addressed painting of the parser's store and a semantic layer equals a naive painter over the same absolute spans (`Minga.Test.AbsoluteHighlightOracle`), results are taken by buffer change sequence, and a cursor reports the lines either store may paint differently.
   """
 
   use ExUnit.Case, async: true
@@ -12,6 +12,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
+  alias MingaEditor.UI.Highlight.SemanticLayer
 
   # Every name paints a different color, so a row painted from the wrong capture differs.
   @syntax %{
@@ -52,56 +53,66 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     end
   end
 
+  # A semantic token lies on one line, as the client's capabilities promise: from a column of the line to a later
+  # column or the line's end, zero-width included.
+  defp semantic_span_gen(text) do
+    lines = lines_with_offsets(text)
+
+    gen all(
+          {line, offset} <- member_of(lines),
+          start_col <- integer(0..byte_size(line)),
+          end_col <- integer(start_col..byte_size(line)),
+          capture_id <- integer(0..(length(@semantic_names) - 1))
+        ) do
+      Span.new(offset + start_col, offset + end_col, capture_id, 0, 2)
+    end
+  end
+
   defp case_gen do
     gen all(
           text <- document_gen(),
           spans <- list_of(span_gen(byte_size(text), @capture_names, [0, 1]), max_length: 60),
           semantic <-
-            one_of([
-              constant(nil),
-              list_of(span_gen(byte_size(text), @semantic_names, [2]), max_length: 20)
-            ])
+            one_of([constant(nil), list_of(semantic_span_gen(text), max_length: 20)])
         ) do
-      {text, Enum.sort_by(spans, & &1.start_byte), semantic}
+      {text, Enum.sort_by(spans, & &1.start_byte), sort_semantic(semantic)}
     end
   end
 
+  defp sort_semantic(nil), do: nil
+  defp sort_semantic(semantic), do: Enum.sort_by(semantic, & &1.start_byte)
+
   defp correlation(sequence), do: EventCorrelation.new(make_ref(), 1, sequence)
 
-  # The spans as one parse result's line records, with the semantic spans composed over them.
+  # The spans as one parse result's line records, with a semantic layer of the semantic spans attached.
   defp highlight(text, spans, semantic) do
     Highlight.new(@syntax)
     |> Highlight.put_names(@capture_names)
     |> Highlight.put_line_spans(correlation(0), LineSpansEncoder.encode(spans, text))
-    |> compose(semantic)
+    |> Highlight.with_semantic(semantic_layer(text, semantic))
   end
 
-  # The absolute spans the naive painter reads: the semantic spans take their composed ids, and the two sets are
-  # ordered by start, the parser's first on equal starts.
+  defp semantic_layer(_text, nil), do: nil
+
+  defp semantic_layer(text, semantic),
+    do:
+      SemanticLayer.install(
+        nil,
+        List.to_tuple(@semantic_names),
+        LineSpansEncoder.encode(semantic, text),
+        0
+      )
+
+  # The absolute spans the naive painter reads, under one names tuple: the semantic names follow the parser's, and
+  # the two sets are ordered by start, the parser's first on equal starts.
   defp absolute(hl, spans, nil), do: {spans, hl.capture_names}
 
   defp absolute(hl, spans, semantic) do
-    names = Tuple.to_list(hl.capture_names)
-
-    remapped =
-      semantic
-      |> Enum.map(fn span ->
-        name = Enum.at(@semantic_names, span.capture_id)
-        %{span | capture_id: Enum.find_index(names, &(&1 == name))}
-      end)
-      |> Enum.sort_by(& &1.start_byte)
-
-    {Enum.sort_by(spans ++ remapped, & &1.start_byte), hl.capture_names}
+    shift = tuple_size(hl.capture_names)
+    shifted = Enum.map(semantic, &%{&1 | capture_id: &1.capture_id + shift})
+    names = List.to_tuple(Tuple.to_list(hl.capture_names) ++ @semantic_names)
+    {Enum.sort_by(spans ++ shifted, & &1.start_byte), names}
   end
-
-  defp compose(hl, nil), do: hl
-
-  defp compose(hl, semantic),
-    do:
-      Highlight.compose_semantic_layer(
-        hl,
-        {List.to_tuple(@semantic_names), List.to_tuple(semantic)}
-      )
 
   defp lines_with_offsets(text) do
     {lines, _offset} =
@@ -114,50 +125,55 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   # ── Painting ─────────────────────────────────────────────────────────
 
-  property "line-addressed painting equals the naive painter on every line, with and without semantic spans" do
+  property "line-addressed painting equals the naive painter on every line, with and without a semantic layer" do
     check all({text, spans, semantic} <- case_gen(), max_runs: 300) do
       hl = highlight(text, spans, semantic)
       {all_spans, names} = absolute(hl, spans, semantic)
       lines = lines_with_offsets(text)
-      batch = Highlight.styles_for_visible_lines(hl, 0, lines, nil)
+      batch = Highlight.styles_for_visible_lines(hl, 0, Enum.map(lines, &elem(&1, 0)), nil)
 
       lines
       |> Enum.with_index()
       |> Enum.zip(batch)
       |> Enum.each(fn {{{line, offset}, index}, batched} ->
-        segments = Highlight.styles_for_line(hl, index, line, offset, nil)
+        segments = Highlight.styles_for_line(hl, index, line, nil)
         assert batched == segments
 
         assert Oracle.merge(segments) ==
                  Oracle.styles_for_line(all_spans, names, hl.face_registry, line, offset)
 
         # Syntax ranges come before semantic ones, where the absolute spans interleave them by start.
-        assert Enum.sort(Highlight.comment_ranges_for_line(hl, index, line, offset)) ==
+        assert Enum.sort(Highlight.comment_ranges_for_line(hl, index, line)) ==
                  Enum.sort(Oracle.comment_ranges(all_spans, names, line, offset))
+
+        # Scope reads the parser's records only: a semantic layer never changes it.
+        for col <- 0..byte_size(line)//1 do
+          assert Highlight.scope_at(hl, {index, col}, nil) ==
+                   Highlight.scope_at(Highlight.with_semantic(hl, nil), {index, col}, nil)
+        end
       end)
 
       assert Highlight.has_line_spans?(hl) == (all_spans != [])
     end
   end
 
-  property "the spans starting on each line are the absolute spans in start order" do
+  property "the parser's spans starting on each line are its absolute spans in start order" do
     check all({text, spans, semantic} <- case_gen(), max_runs: 300) do
       hl = highlight(text, spans, semantic)
-      {all_spans, names} = absolute(hl, spans, semantic)
 
       listed =
         text
         |> lines_with_offsets()
         |> Enum.with_index()
-        |> Enum.flat_map(fn {{line, offset}, index} ->
-          for {col, width, name} <-
-                Highlight.captures_starting_on_line(hl, index, offset, byte_size(line)),
+        |> Enum.flat_map(fn {{_line, offset}, index} ->
+          for {col, width, name} <- Highlight.captures_starting_on_line(hl, index),
               do: {offset + col, width, name}
         end)
 
       assert listed ==
-               Enum.map(all_spans, fn span ->
-                 {span.start_byte, span.end_byte - span.start_byte, elem(names, span.capture_id)}
+               Enum.map(spans, fn span ->
+                 {span.start_byte, span.end_byte - span.start_byte,
+                  elem(hl.capture_names, span.capture_id)}
                end)
     end
   end
@@ -166,22 +182,22 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     text = "ab\n\ncd"
     hl = highlight(text, [Span.new(0, 6, 1)], nil)
 
-    assert Highlight.styles_for_line(hl, 1, "", 3, nil) == []
+    assert Highlight.styles_for_line(hl, 1, "", nil) == []
   end
 
   test "an empty line that a span only starts on paints one unstyled segment" do
     text = "ab\n\ncd"
     hl = highlight(text, [Span.new(3, 6, 1)], nil)
 
-    assert [{"", _face}] = Highlight.styles_for_line(hl, 1, "", 3, nil)
+    assert [{"", _face}] = Highlight.styles_for_line(hl, 1, "", nil)
   end
 
   test "without a line store a line has no syntax spans" do
     hl = Highlight.new(@syntax) |> Highlight.put_names(@capture_names)
 
-    assert [{"abc", _face}] = Highlight.styles_for_line(hl, 0, "abc", 0, nil)
+    assert [{"abc", _face}] = Highlight.styles_for_line(hl, 0, "abc", nil)
     refute Highlight.has_line_spans?(hl)
-    assert Highlight.comment_ranges_for_line(hl, 0, "abc", 0) == []
+    assert Highlight.comment_ranges_for_line(hl, 0, "abc") == []
   end
 
   # ── Results and buffer changes ───────────────────────────────────────
@@ -243,7 +259,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
             assert changed == []
 
           {_taken, lines} ->
-            assert Highlight.syntax_matches?(after_result, unquote(result_sequence))
+            assert Highlight.matches?(after_result, unquote(result_sequence))
             assert changed == lines
             refute Highlight.fingerprint(after_result) == Highlight.fingerprint(before)
         end
@@ -280,7 +296,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       first = Highlight.put_line_spans(empty, correlation(2), lines([1, nil]))
 
       assert Highlight.lines_changed_since(first, Highlight.cursor(empty)) == :all
-      assert Highlight.syntax_matches?(first, 2)
+      assert Highlight.matches?(first, 2)
       assert empty |> Highlight.put_line_spans(correlation(1), lines([1])) == empty
     end
   end
@@ -292,8 +308,8 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
       assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == [1, 2]
       assert Highlight.fingerprint(edited) == Highlight.fingerprint(before)
-      refute Highlight.syntax_matches?(edited, 3)
-      assert Highlight.syntax_matches?(edited, 4)
+      refute Highlight.matches?(edited, 3)
+      assert Highlight.matches?(edited, 4)
     end
 
     test "an edit that changes no text keeps every line's records" do
@@ -302,8 +318,8 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       edited = Highlight.apply_buffer_change(before, unchanged, 4)
 
       for line <- 0..2 do
-        assert Highlight.styles_for_line(edited, line, "x", 0, nil) ==
-                 Highlight.styles_for_line(before, line, "x", 0, nil)
+        assert Highlight.styles_for_line(edited, line, "x", nil) ==
+                 Highlight.styles_for_line(before, line, "x", nil)
       end
 
       assert Highlight.has_line_spans?(edited)
@@ -316,7 +332,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
       assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == :all
       refute Highlight.has_line_spans?(edited)
-      assert Highlight.syntax_matches?(edited, 4)
+      assert Highlight.matches?(edited, 4)
     end
 
     test "a change the store already followed is skipped" do
@@ -327,7 +343,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     test "an edit before any result only records the sequence" do
       edited = Highlight.new(@syntax) |> Highlight.apply_buffer_change(delta(0), 4)
 
-      assert Highlight.syntax_matches?(edited, 0)
+      assert Highlight.matches?(edited, 0)
       assert edited |> Highlight.put_line_spans(correlation(3), lines([1])) == edited
     end
   end
@@ -354,12 +370,12 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
         |> Highlight.apply_buffer_change(delta(2), 5)
 
       for line <- 0..3 do
-        assert Highlight.styles_for_line(projected, line, "x", 0, nil) ==
-                 Highlight.styles_for_line(followed, line, "x", 0, nil)
+        assert Highlight.styles_for_line(projected, line, "x", nil) ==
+                 Highlight.styles_for_line(followed, line, "x", nil)
       end
 
       # The projection is for painting: it still reports the stored sequence and fingerprint.
-      refute Highlight.syntax_matches?(projected, 5)
+      refute Highlight.matches?(projected, 5)
       assert Highlight.fingerprint(projected) == Highlight.fingerprint(hl)
       assert Highlight.lines_changed_since(hl, Highlight.cursor(hl)) == []
     end
@@ -372,7 +388,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
             Highlight.following(hl, 2, unavailable())
           ] do
         refute Highlight.has_line_spans?(projected)
-        refute Highlight.syntax_matches?(projected, 5)
+        refute Highlight.matches?(projected, 5)
         assert Highlight.lines_changed_since(projected, Highlight.cursor(hl)) == :all
       end
     end
@@ -380,6 +396,63 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     test "a highlight with no line store has nothing to project" do
       hl = Highlight.new(@syntax)
       assert Highlight.following(hl, 9, unavailable()) == hl
+    end
+
+    test "a semantic layer that cannot be placed on the text is detached, so it never holds back the parser's restyles" do
+      synced = stored([1, 2, 3], 5)
+
+      # Behind with no edits to follow it through (its buffer's log was cleared), and ahead of the text.
+      for layer <- [semantic_stored([0, 1, 2], 3), semantic_stored([0, 1, 2], 6)] do
+        projected = Highlight.following(Highlight.with_semantic(synced, layer), 5, unavailable())
+
+        assert projected.semantic == nil
+        assert Highlight.matches?(projected, 5)
+        assert projected.syntax == synced.syntax
+
+        # The frame painted without the layer remembers no semantic identity, so attaching it compares every line.
+        attached =
+          Highlight.with_semantic(
+            synced,
+            SemanticLayer.install(layer, layer.names, layer.store.lines, 5)
+          )
+
+        assert Highlight.lines_changed_since(attached, Highlight.cursor(projected)) == :all
+      end
+    end
+
+    test "a semantic layer behind the text but projectable stays attached, and its frame waits for the buffer events" do
+      layer = semantic_stored([0, 1, 2], 4)
+
+      projected =
+        Highlight.following(
+          Highlight.with_semantic(stored([1, 2, 3], 5), layer),
+          5,
+          edits_from(%{5 => delta(0)})
+        )
+
+      assert projected.semantic.identity == layer.identity
+      refute Highlight.matches?(projected, 5)
+    end
+
+    test "the semantic layer projects from its own sequence, whatever the parser's store has followed" do
+      layer = semantic_stored([0, 1, 2], 3)
+      hl = stored([nil, nil, nil], 5) |> Highlight.with_semantic(layer)
+      log = %{4 => newline_delta(0), 5 => delta(2)}
+      projected = Highlight.following(hl, 5, edits_from(log))
+
+      followed =
+        layer
+        |> SemanticLayer.apply_buffer_change(newline_delta(0), 4)
+        |> SemanticLayer.apply_buffer_change(delta(2), 5)
+
+      for line <- 0..3 do
+        assert Highlight.styles_for_line(projected, line, "x", nil) ==
+                 Highlight.styles_for_line(Highlight.with_semantic(hl, followed), line, "x", nil)
+      end
+
+      refute Highlight.matches?(projected, 5)
+      assert Highlight.matches?(Highlight.with_semantic(hl, followed), 5)
+      refute Highlight.has_line_spans?(Highlight.following(hl, 5, unavailable()))
     end
   end
 
@@ -401,19 +474,71 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.lines_changed_since(cleared, Highlight.cursor(first)) == :all
     end
 
-    test "a change of semantic spans reports every line" do
+    test "attaching, removing or replacing a semantic layer wholesale reports every line" do
       hl = stored([1, 2], 0) |> Highlight.put_names(@capture_names)
-      semantic = {List.to_tuple(@semantic_names), {Span.new(0, 1, 0, 0, 2)}}
-      composed = Highlight.compose_semantic_layer(hl, semantic)
+      layer = semantic_stored([0, nil], 0)
+      attached = Highlight.with_semantic(hl, layer)
 
-      assert Highlight.lines_changed_since(composed, Highlight.cursor(hl)) == :all
+      assert Highlight.lines_changed_since(attached, Highlight.cursor(hl)) == :all
+      assert Highlight.lines_changed_since(hl, Highlight.cursor(attached)) == :all
 
-      assert Highlight.lines_changed_since(
-               Highlight.compose_semantic_layer(hl, semantic),
-               Highlight.cursor(composed)
-             ) == []
+      other = Highlight.with_semantic(hl, semantic_stored([0, nil], 0))
+      assert Highlight.lines_changed_since(other, Highlight.cursor(attached)) == :all
+      assert Highlight.lines_changed_since(attached, Highlight.cursor(attached)) == []
+    end
+
+    test "a semantic result reports only the lines whose tokens changed" do
+      hl = stored([1, 2, 3, 4], 0) |> Highlight.put_names(@capture_names)
+      layer = semantic_stored([0, 1, nil, 3], 0)
+      before = Highlight.with_semantic(hl, layer)
+      names = List.to_tuple(@semantic_names)
+      replaced = SemanticLayer.install(layer, names, semantic_lines([0, 3, nil, 2]), 0)
+      after_result = Highlight.with_semantic(hl, replaced)
+
+      assert Highlight.lines_changed_since(after_result, Highlight.cursor(before)) == [1, 3]
+      refute Highlight.fingerprint(after_result) == Highlight.fingerprint(before)
+      assert Highlight.palette_fingerprint(after_result) == Highlight.palette_fingerprint(before)
+    end
+
+    test "the candidates are the union of both stores' stamped lines" do
+      hl = stored([1, 2, 3, 4], 0) |> Highlight.put_names(@capture_names)
+      layer = semantic_stored([0, nil, nil, 3], 0)
+      before = Highlight.with_semantic(hl, layer)
+
+      syntax = Highlight.put_line_spans(hl, correlation(0), lines([1, 9, 3, 4]))
+      semantic = SemanticLayer.install(layer, layer.names, semantic_lines([0, 2, nil, 2]), 0)
+      both = Highlight.with_semantic(syntax, semantic)
+
+      assert Highlight.lines_changed_since(both, Highlight.cursor(before)) == [1, 3]
+    end
+
+    test "an edit the semantic layer follows reports the lines it replaced, without a new fingerprint" do
+      layer = semantic_stored([0, 1, 2], 3)
+      before = Highlight.with_semantic(stored([nil, nil, nil], 3), layer)
+
+      edited =
+        Highlight.with_semantic(
+          before,
+          SemanticLayer.apply_buffer_change(layer, newline_delta(1), 4)
+        )
+
+      assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == [1, 2]
+      assert Highlight.fingerprint(edited) == Highlight.fingerprint(before)
     end
   end
+
+  # One single-line semantic record per line, with the given semantic capture id, or none for nil.
+  defp semantic_lines(ids),
+    do:
+      ids
+      |> Enum.map(fn
+        nil -> <<>>
+        id -> Minga.Language.Highlight.LineSpans.line_record(0, 1, id, 0, 2)
+      end)
+      |> List.to_tuple()
+
+  defp semantic_stored(ids, sequence),
+    do: SemanticLayer.install(nil, List.to_tuple(@semantic_names), semantic_lines(ids), sequence)
 
   describe "palette_fingerprint/1" do
     test "changes with the parser's capture names" do
@@ -423,11 +548,11 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
                Highlight.palette_fingerprint(hl)
     end
 
-    test "ignores the names a semantic layer adds, which change with every token refresh" do
+    test "ignores the semantic layer's names, which keep every id's name and only grow" do
       hl = Highlight.new(@syntax) |> Highlight.put_names(@capture_names)
-      semantic = {{"function", "parameter"}, {Span.new(0, 1, 1, 0, 2)}}
+      layer = SemanticLayer.install(nil, {"function", "parameter"}, {<<>>}, 0)
 
-      assert Highlight.palette_fingerprint(Highlight.compose_semantic_layer(hl, semantic)) ==
+      assert Highlight.palette_fingerprint(Highlight.with_semantic(hl, layer)) ==
                Highlight.palette_fingerprint(hl)
     end
   end

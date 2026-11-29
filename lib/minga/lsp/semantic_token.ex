@@ -3,8 +3,8 @@ defmodule Minga.LSP.SemanticToken do
   A decoded semantic token with absolute position.
 
   Produced by decoding the delta-encoded token array from an LSP server's
-  `textDocument/semanticTokens` response. Consumed by `SemanticTokens.to_spans/5`
-  to convert into `Highlight.Span` structs for the highlight sweep.
+  `textDocument/semanticTokens` response. `SemanticTokens.pack/2` and
+  `SemanticTokens.line_spans/4` turn tokens into per-line highlight records.
   """
 
   @typedoc "A decoded semantic token."

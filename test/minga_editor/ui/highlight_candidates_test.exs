@@ -149,7 +149,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
     model = apply_frame_edits(model)
     fingerprint = Highlight.fingerprint(model.hl)
 
-    if fingerprint != model.seen_fp and Highlight.syntax_matches?(model.hl, model.sequence),
+    if fingerprint != model.seen_fp and Highlight.matches?(model.hl, model.sequence),
       do: restyle(model, fingerprint),
       else: model
   end
@@ -183,7 +183,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
     # Merged splices repaint unchanged lines too, which the highlight will not stamp, so a frame drawn before the
     # highlight followed the edits forgets what it painted from, as `ResidentBuild` does.
-    if coverage == :widened and not Highlight.syntax_matches?(model.hl, model.sequence),
+    if coverage == :widened and not Highlight.matches?(model.hl, model.sequence),
       do: %{model | cursor: nil, seen_fp: nil},
       else: model
   end
@@ -212,7 +212,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   # Rows painted from a highlight that does not describe the text are all compared at the next restyle.
   defp hydrate(model) do
-    if Highlight.syntax_matches?(model.hl, model.sequence),
+    if Highlight.matches?(model.hl, model.sequence),
       do: %{
         model
         | rows: paint_all(model.hl, model.text),
@@ -246,15 +246,15 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   # A row's input: its text, its segments, and which of its bytes are comments, the TODO scope the builder adds.
   defp paint_all(hl, text) do
     text
-    |> lines_with_offsets()
+    |> String.split("\n")
     |> Enum.with_index()
-    |> Enum.map(fn {{line, offset}, index} ->
+    |> Enum.map(fn {line, index} ->
       todo_scope =
         if Highlight.has_line_spans?(hl),
-          do: Highlight.comment_ranges_for_line(hl, index, line, offset),
+          do: Highlight.comment_ranges_for_line(hl, index, line),
           else: :every_marker
 
-      {line, Highlight.styles_for_line(hl, index, line, offset, nil), todo_scope}
+      {line, Highlight.styles_for_line(hl, index, line, nil), todo_scope}
     end)
   end
 
@@ -339,7 +339,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
       assert model.rows == paint_all(model.hl, model.text)
 
       for {{line, offset}, index} <- Enum.with_index(lines_with_offsets(model.text)) do
-        assert Oracle.merge(Highlight.styles_for_line(model.hl, index, line, offset, nil)) ==
+        assert Oracle.merge(Highlight.styles_for_line(model.hl, index, line, nil)) ==
                  Oracle.styles_for_line(
                    final,
                    model.hl.capture_names,

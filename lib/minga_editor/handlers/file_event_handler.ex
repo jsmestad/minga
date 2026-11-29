@@ -207,7 +207,6 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   defp handle_buffer_changed(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
     state = GuiSearchWorkflow.buffer_changed(state, event)
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
-    state = %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
     {state, folds_moved?} = move_folds(state, event)
     state = move_line_highlights(state, event)
 
@@ -238,12 +237,17 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     end
   end
 
-  # The buffer's line highlights follow the edit as its folds do.
-  # A frame drawn before the next parse result then paints the lines below the edit from their own records.
-  # The edited lines keep stale records until that result.
+  # The buffer's line highlights and semantic tokens follow the edit as its folds do.
+  # A frame drawn before the next parse result or token response then paints the lines below the edit from their own
+  # records. The edited lines keep stale records until that result.
   @spec move_line_highlights(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           EditorState.t()
   defp move_line_highlights(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
+    state = %{
+      state
+      | lsp: LSPState.follow_buffer_change(state.lsp, buffer, event.delta, event.sequence)
+    }
+
     case HighlightSync.fetch_highlight(state, buffer) do
       {:ok, highlight} ->
         moved = Highlight.apply_buffer_change(highlight, event.delta, event.sequence)

@@ -1681,9 +1681,13 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
                Map.fetch!(new_state.parser.highlighting.highlights, buffer)
              )
 
-      assert {0, names, spans} = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
-      assert names == {"@lsp.type.variable"}
-      assert [%Minga.Language.Highlight.Span{layer: 2}] = Tuple.to_list(spans)
+      layer = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert layer.names == {"@lsp.type.variable"}
+      assert {_version, sequence} = Minga.Buffer.sync_revision(buffer)
+      assert layer.sequence == sequence
+
+      assert [%{start_col: 0, end_col: 5, capture_id: 0, layer: 2}] =
+               Minga.Language.Highlight.LineSpans.records(layer.store, 0)
     end
 
     test "stale semantic token responses are taken without accepting a layer" do
@@ -1739,8 +1743,8 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert effects == [:render_now]
       assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-      version = Minga.Buffer.version(buffer)
-      assert Map.fetch!(new_state.lsp.semantic_tokens, buffer) == {version, {}, {}}
+      layer = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      refute MingaEditor.UI.Highlight.SemanticLayer.any_records?(layer)
       refute Map.fetch!(new_state.lsp.semantic_token_revisions, buffer) == seeded_revision
     end
 
@@ -1775,6 +1779,56 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         assert new_state.lsp.semantic_tokens == state.lsp.semantic_tokens
         assert new_state.lsp.semantic_token_revisions == state.lsp.semantic_token_revisions
       end
+    end
+
+    test "a token request keeps the buffer's tokens while new ones are on their way" do
+      state = file_buffer_state("hello\n")
+      buffer = state.workspace.buffers.active
+      client = start_fake_lsp_client()
+      register_lsp_client(buffer, client)
+      state = seed_semantic_layer(state, buffer)
+
+      requested = MingaEditor.SemanticTokenSync.request_tokens_for_buffer(state, buffer)
+
+      assert_receive {:lsp_request, "textDocument/semanticTokens/full", _params, _caller, _ref}
+      assert requested.lsp.semantic_tokens == state.lsp.semantic_tokens
+    end
+
+    test "a token request that cannot be made drops the buffer's tokens" do
+      state = file_buffer_state("hello\n")
+      buffer = state.workspace.buffers.active
+      state = seed_semantic_layer(state, buffer)
+
+      requested = MingaEditor.SemanticTokenSync.request_tokens_for_buffer(state, buffer)
+
+      refute Map.has_key?(requested.lsp.semantic_tokens, buffer)
+      refute Map.has_key?(requested.lsp.semantic_token_revisions, buffer)
+    end
+
+    test "a response replaces the tokens line by line, stamping only the lines whose tokens changed" do
+      state = file_buffer_state("one\ntwo\nthree\n")
+      buffer = state.workspace.buffers.active
+      client = start_fake_lsp_client()
+      register_lsp_client(buffer, client)
+
+      respond = fn state, data ->
+        ref = make_ref()
+        state = track_pending_request(state, ref, semantic_request(client, buffer))
+        response = {:lsp_response, ref, {:ok, %{"data" => data}}}
+        {state, _effects} = LspEventHandler.handle(state, response)
+        {state, Map.fetch!(state.lsp.semantic_tokens, buffer)}
+      end
+
+      {state, first} = respond.(state, [0, 0, 3, 0, 0, 1, 0, 3, 0, 0, 1, 0, 5, 0, 0])
+      {_state, second} = respond.(state, [0, 0, 3, 0, 0, 1, 1, 2, 0, 0, 1, 0, 5, 0, 0])
+
+      assert second.identity == first.identity
+      assert second.names == first.names
+
+      assert Minga.Language.Highlight.LineSpans.changed_since(
+               second.store,
+               Minga.Language.Highlight.LineSpans.revision(first.store)
+             ) == [1]
     end
 
     test "malformed semantic token response is ignored without crashing" do
@@ -2314,15 +2368,17 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       {:semantic_tokens, client, buffer, Minga.Buffer.version(buffer), :utf16, {["variable"], []}}
 
   defp seed_semantic_layer(state, buffer) do
+    {_version, sequence} = Minga.Buffer.sync_revision(buffer)
+
     %{
       state
       | lsp:
           LSPState.accept_semantic_tokens(
             state.lsp,
             buffer,
-            Minga.Buffer.version(buffer),
-            ["@lsp.type.variable"],
-            [Minga.Language.Highlight.Span.new(0, 5, 0)]
+            {"@lsp.type.variable"},
+            {Minga.Language.Highlight.LineSpans.line_record(0, 5, 0, 0, 2)},
+            sequence
           )
     }
   end

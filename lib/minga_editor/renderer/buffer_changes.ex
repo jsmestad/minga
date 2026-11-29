@@ -25,8 +25,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
     state = State.reconcile_windows(state, intent)
     versions = ObservedBuffers.monitored_versions(state.observed_buffers, intent.buffer_versions)
     state = state |> consume_buffers(versions) |> State.retain_edit_histories(Map.keys(versions))
-    {state, highlights} = State.prepare_highlights(state, intent)
-    {state, materialize(state, intent, highlights)}
+    {state, materialize(state, intent, Intent.displayed_highlights(intent))}
   end
 
   @doc "Installs per-window caches and retires incorporated deltas after frame acceptance."
@@ -166,7 +165,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
     end)
   end
 
-  @spec materialize(State.t(), Intent.t(), MingaEditor.Renderer.HighlightCache.highlights()) ::
+  @spec materialize(State.t(), Intent.t(), Intent.displayed_highlights()) ::
           Input.t()
   defp materialize(%State{} = state, %Intent{} = intent, highlights) do
     map =

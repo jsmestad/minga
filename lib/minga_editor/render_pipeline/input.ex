@@ -11,7 +11,6 @@ defmodule MingaEditor.RenderPipeline.Input do
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.WindowIntent
   alias MingaEditor.RenderPipeline.WorkspaceIntent
-  alias MingaEditor.Renderer.HighlightCache
   alias MingaEditor.Renderer.Caches
   alias MingaEditor.Renderer.RenderWindow
   alias MingaEditor.State.Buffers
@@ -55,7 +54,7 @@ defmodule MingaEditor.RenderPipeline.Input do
           font_registry: FontRegistry.t(),
           message_store: MessageStore.t(),
           frame_seq: non_neg_integer() | nil,
-          composed_highlights: HighlightCache.highlights(),
+          composed_highlights: Intent.displayed_highlights(),
           edit_histories: %{optional(pid()) => MingaEditor.Renderer.EditHistory.t()},
           prompt: MingaEditor.Agent.View.PromptFrame.t() | nil,
           frame_admission: MingaEditor.Frontend.Adapter.frame_admission() | nil
@@ -71,7 +70,7 @@ defmodule MingaEditor.RenderPipeline.Input do
           MessageStore.t()
         ) :: t()
   def from_intent(intent, windows, caches, font_registry, message_store) do
-    {_cache, highlights} = HighlightCache.prepare(HighlightCache.new(), intent)
+    highlights = Intent.displayed_highlights(intent)
     from_intent(intent, windows, caches, font_registry, message_store, highlights)
   end
 
@@ -81,7 +80,7 @@ defmodule MingaEditor.RenderPipeline.Input do
           Caches.t(),
           FontRegistry.t(),
           MessageStore.t(),
-          HighlightCache.highlights()
+          Intent.displayed_highlights()
         ) :: t()
   def from_intent(
         %Intent{} = intent,

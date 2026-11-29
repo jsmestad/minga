@@ -905,6 +905,23 @@ defmodule Minga.Buffer.Process do
           {non_neg_integer(), Minga.Buffer.ChangeLog.sequence()}
   def sync_revision(server), do: GenServer.call(server, :sync_revision)
 
+  @typedoc "Reads the text of a line, without its line break, or returns `nil` past the last line."
+  @type line_reader :: (non_neg_integer() -> String.t() | nil)
+
+  @doc """
+  Runs `fun` in the buffer process on the text at content version `version`, and returns its result with the change sequence of that text.
+
+  `fun` receives the line count and a reader of each line. A caller that needs a few columns of many lines converts them here instead of copying the whole text into its own process; only the result crosses back. Returns `:stale`, without running `fun`, when the buffer is at another version. `fun` runs inside the buffer's process, so it must not raise or block.
+  """
+  @spec read_lines(
+          GenServer.server(),
+          non_neg_integer(),
+          (non_neg_integer(), line_reader() -> result)
+        ) :: {:ok, result, Minga.Buffer.ChangeLog.sequence()} | :stale
+        when result: term()
+  def read_lines(server, version, fun) when is_integer(version) and is_function(fun, 2),
+    do: GenServer.call(server, {:read_lines, version, fun})
+
   @doc "Requests an atomic synchronization snapshot and replies asynchronously to `reply_to`."
   @spec request_sync_snapshot(
           GenServer.server(),
@@ -1751,6 +1768,10 @@ defmodule Minga.Buffer.Process do
           broadcast_buffer_path_changed(state.file_path, new_state)
           defer_filetype_changed(state, new_state)
 
+          # The buffer now holds another file, whose text no subscriber has seen: there is no old text to describe a
+          # change from. The cleared change log's sequence reaches every subscriber that keeps one as an unknown change.
+          defer_buffer_changed(new_state, nil, EditSource.unknown())
+
           {:reply, :ok, new_state}
         else
           {:reply, {:error, :binary_file}, state}
@@ -2195,11 +2216,14 @@ defmodule Minga.Buffer.Process do
             filetype: filetype,
             options: reseed_options(state, filetype),
             undo_history: reload_history(state, new_buf, text),
-            change_log: ChangeLog.clear(state.change_log),
             decorations: Decorations.new()
         }
 
-        new_state = new_state |> checkpoint_saved(text) |> rebuild_conflict_index()
+        new_state =
+          new_state
+          |> checkpoint_saved(text)
+          |> rebuild_conflict_index()
+          |> record_replacement(state)
 
         defer_content_replaced(new_state)
         defer_filetype_changed(state, new_state)
@@ -2346,11 +2370,10 @@ defmodule Minga.Buffer.Process do
       BufState.record_clean_change(state)
       | document: new_buf,
         undo_history: UndoHistory.reset(state.undo_history, new_buf),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: Decorations.new()
     }
 
-    new_state = rebuild_conflict_index(new_state)
+    new_state = new_state |> rebuild_conflict_index() |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -2364,11 +2387,14 @@ defmodule Minga.Buffer.Process do
       BufState.accept_saved_content(state, {mtime, size}, new_content)
       | document: new_buf,
         undo_history: reload_history(state, new_buf, new_content),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: Decorations.new()
     }
 
-    new_state = new_state |> checkpoint_saved(new_content) |> rebuild_conflict_index()
+    new_state =
+      new_state
+      |> checkpoint_saved(new_content)
+      |> rebuild_conflict_index()
+      |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -2868,6 +2894,19 @@ defmodule Minga.Buffer.Process do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
   end
 
+  # One split of the text gives every line as a sub-binary, so reading many lines costs one pass over the text.
+  def handle_call({:read_lines, version, fun}, _from, state) do
+    if BufState.version(state) == version do
+      lines =
+        state.document |> Document.content() |> :binary.split("\n", [:global]) |> List.to_tuple()
+
+      result = fun.(tuple_size(lines), &line_at(lines, &1))
+      {:reply, {:ok, result, ChangeLog.sequence(state.change_log)}, state}
+    else
+      {:reply, :stale, state}
+    end
+  end
+
   def handle_call({:delete_range, _from_pos, _to_pos}, _from, %{read_only: true} = state) do
     {:reply, {:error, :read_only}, state}
   end
@@ -3173,11 +3212,10 @@ defmodule Minga.Buffer.Process do
       BufState.record_clean_change(state)
       | document: new_doc,
         undo_history: UndoHistory.reset(state.undo_history, new_doc),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: new_decs
     }
 
-    new_state = rebuild_conflict_index(new_state)
+    new_state = new_state |> rebuild_conflict_index() |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -4493,6 +4531,7 @@ defmodule Minga.Buffer.Process do
   # Broadcasting inside handle_call would deadlock if any subscriber calls
   # back into this GenServer. The self-send pattern unblocks the caller
   # immediately; the broadcast happens after the reply.
+  # The text change itself reaches change-log consumers through `record_replacement/2`.
   @spec defer_content_replaced(BufState.t()) :: :ok
   @spec display_name_from_state(BufState.t()) :: String.t()
   defp display_name_from_state(%{name: name, read_only: ro}) when is_binary(name) do
@@ -5461,6 +5500,22 @@ defmodule Minga.Buffer.Process do
       :unchanged -> record_unchanged(state, previous, source)
       :too_large -> clear_edits(state, source)
     end
+  end
+
+  # A whole-text replacement (a reload, an agent's write the buffer adopts, generated content) knows the text before
+  # and after it, so it tells change-log consumers what changed like any other edit: the regions
+  # `DocumentChange.describe/3` finds, one change per region, each advancing the sequence by one, with no consumer
+  # starting over; or an unknown change when the change is too large. Identical text is no change when the
+  # version stayed, and one empty edit when the producer moved it. Only the text is described: undo, saved state
+  # and decorations are the producer's own, so its new decorations, made for the new text, are not moved.
+  # The source is unknown: the buffer cannot tell who wrote the text, only that no keystroke did.
+  @spec record_replacement(state(), state()) :: state()
+  defp record_replacement(state, previous) do
+    decorations = state.decorations
+
+    %{state | decorations: Decorations.new()}
+    |> record_installed(previous, EditSource.unknown())
+    |> Map.put(:decorations, decorations)
   end
 
   @spec record_unchanged(state(), state(), EditSource.t()) :: state()
@@ -6960,4 +7015,9 @@ defmodule Minga.Buffer.Process do
   defp do_move_right(_col, _max_col, _doc, state) do
     {:reply, :at_boundary, state}
   end
+
+  # The line at `index` of a text split at its line breaks, or nil past the last line.
+  @spec line_at(tuple(), non_neg_integer()) :: String.t() | nil
+  defp line_at(lines, index) when index < tuple_size(lines), do: elem(lines, index)
+  defp line_at(_lines, _index), do: nil
 end

@@ -4,6 +4,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
   @moduletag :tmp_dir
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.Events.GitStatusEvent
   alias Minga.Git.Repo.StatusSnapshot
   alias Minga.Git.StatusEntry
@@ -22,6 +23,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.Session.State, as: SessionState
 
@@ -328,7 +330,110 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         })
 
       assert effects == [{:render, 16}]
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
+
+      # A change with no delta cannot say where the tokens moved, so the layer keeps none until the next result.
+      refute SemanticLayer.any_records?(Map.fetch!(new_state.lsp.semantic_tokens, buffer))
+    end
+
+    test "an unknown change empties the highlight and the tokens at its sequence, so neither is left behind" do
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+      highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+
+      highlight =
+        Minga.Test.HighlightFixture.with_spans(
+          highlight,
+          [Minga.Language.Highlight.Span.new(0, 3, 0)],
+          "abc\ndef"
+        )
+
+      state = MingaEditor.HighlightSync.put_highlight(state, buffer, highlight)
+      layer = Map.fetch!(state.lsp.semantic_tokens, buffer)
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 4,
+            buffer: buffer,
+            source: :unknown,
+            delta: nil
+          }
+        })
+
+      emptied = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert emptied.sequence == 4
+      refute SemanticLayer.any_records?(emptied)
+      refute emptied.identity == layer.identity
+
+      moved = MingaEditor.HighlightSync.get_highlight(new_state, buffer)
+      assert MingaEditor.UI.Highlight.matches?(moved, 4)
+      refute MingaEditor.UI.Highlight.has_line_spans?(moved)
+    end
+
+    test "handling the change an agent's write caused writes nothing back and asks only for a frame" do
+      Minga.Events.subscribe(:buffer_changed)
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+
+      :ok = BufferProcess.accept_saved_content(buffer, "abc\nDEF")
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer, source: :unknown} = event}
+
+      {version, sequence} = BufferProcess.sync_revision(buffer)
+
+      {new_state, effects} =
+        FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      assert Enum.all?(effects, &match?({:render, _}, &1))
+      assert BufferProcess.sync_revision(buffer) == {version, sequence}
+
+      refute_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer}},
+                     100
+
+      assert Map.fetch!(new_state.lsp.semantic_tokens, buffer).sequence == sequence
+    end
+
+    test "semantic tokens follow an edit instead of being cleared" do
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+      before = Map.fetch!(state.lsp.semantic_tokens, buffer)
+      delta = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 1,
+            buffer: buffer,
+            source: :user,
+            delta: delta
+          }
+        })
+
+      moved = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert LineSpans.records(moved.store, 1) == LineSpans.records(before.store, 0)
+      assert LineSpans.records(moved.store, 2) == LineSpans.records(before.store, 1)
+      assert moved.sequence == 1
+      refute new_state.lsp.semantic_token_revisions == state.lsp.semantic_token_revisions
+
+      {again, _effects} =
+        FileEventHandler.handle(new_state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 1,
+            buffer: buffer,
+            source: :user,
+            delta: delta
+          }
+        })
+
+      assert again.lsp == new_state.lsp
     end
 
     test "buffer changes outside the tree root do not render the tree", %{tmp_dir: tmp_dir} do
@@ -347,7 +452,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         })
 
       assert effects == []
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
+      refute SemanticLayer.any_records?(Map.fetch!(new_state.lsp.semantic_tokens, buffer))
     end
 
     test "a change by another writer to a buffer shown in a window schedules a frame" do
@@ -743,10 +848,13 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
     end
   end
 
+  # Tokens on the first two lines, for the text at change sequence 0.
   defp seed_semantic_tokens(state, buffer) do
+    lines = {LineSpans.line_record(0, 3, 0, 0, 2), LineSpans.line_record(1, 2, 0, 0, 2)}
+
     %{
       state
-      | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, 0, ["@lsp.type.variable"], [])
+      | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, {"@lsp.type.variable"}, lines, 0)
     }
   end
 

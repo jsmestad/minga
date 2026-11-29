@@ -18,7 +18,6 @@ defmodule MingaEditor.Renderer.State do
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Renderer.AckLease
   alias MingaEditor.Renderer.EditHistory
-  alias MingaEditor.Renderer.HighlightCache
   alias MingaEditor.Renderer.Submission
   alias MingaEditor.Renderer.FrameAttempt
   alias MingaEditor.Renderer.Caches
@@ -48,7 +47,6 @@ defmodule MingaEditor.Renderer.State do
           editor_pid: editor_ref(),
           highlights: Submission.highlights(),
           semantic_tokens: Submission.semantic_tokens(),
-          highlight_cache: HighlightCache.t(),
           agent_transcript: AgentChatResident.t() | nil,
           peek_transcript: AgentChatResident.t() | nil,
           frame_credit: frame_credit(),
@@ -71,7 +69,6 @@ defmodule MingaEditor.Renderer.State do
   defstruct editor_pid: nil,
             highlights: %{},
             semantic_tokens: %{},
-            highlight_cache: HighlightCache.new(),
             agent_transcript: nil,
             peek_transcript: nil,
             frame_credit: :idle,
@@ -162,8 +159,6 @@ defmodule MingaEditor.Renderer.State do
     {intent, highlights, semantic_tokens} =
       Submission.materialize(submission, state.highlights, state.semantic_tokens)
 
-    cache = HighlightCache.retain(state.highlight_cache, intent)
-
     {admission, root} =
       admit_transcript(state.agent_transcript, Submission.transcript(submission), intent)
 
@@ -179,7 +174,6 @@ defmodule MingaEditor.Renderer.State do
        state
        | highlights: highlights,
          semantic_tokens: semantic_tokens,
-         highlight_cache: cache,
          agent_transcript: root,
          peek_transcript: peek_root
      }, intent, combine_admissions(admission, peek_admission)}
@@ -248,13 +242,6 @@ defmodule MingaEditor.Renderer.State do
   @spec retain_edit_histories(t(), [pid()]) :: t()
   def retain_edit_histories(%__MODULE__{} = state, buffers) when is_list(buffers),
     do: %{state | edit_histories: Map.take(state.edit_histories, buffers)}
-
-  @doc "Prepares derived highlights from this attempt's immutable sources."
-  @spec prepare_highlights(t(), Intent.t()) :: {t(), HighlightCache.highlights()}
-  def prepare_highlights(%__MODULE__{} = state, %Intent{} = intent) do
-    {cache, highlights} = HighlightCache.prepare(state.highlight_cache, intent)
-    {%{state | highlight_cache: cache}, highlights}
-  end
 
   @spec accept_intent(t(), Intent.t()) :: {:accepted, t()} | {:blocked, t()}
   def accept_intent(%__MODULE__{} = state, %Intent{} = intent) do
@@ -569,7 +556,6 @@ defmodule MingaEditor.Renderer.State do
          | resident_windows: windows,
            observed_buffers: observed_buffers,
            text_presentations: TextPresentations.drop_buffer(state.text_presentations, buffer),
-           highlight_cache: HighlightCache.drop_buffer(state.highlight_cache, buffer),
            edit_histories: Map.delete(state.edit_histories, buffer)
        }, true}
     else

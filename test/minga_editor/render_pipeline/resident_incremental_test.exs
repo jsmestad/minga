@@ -2677,6 +2677,403 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       do: Map.new(model.rows, &{{&1.row_type, &1.buf_line, &1.visual_index}, {&1.text, &1.spans}})
   end
 
+  describe "semantic tokens on a resident buffer (#4475)" do
+    # Delivers a semantic token response for the buffer's current text through the LSP event handler, as the
+    # language client does: tokens of length 4 at `{line, column}`, of type `variable` or `function`.
+    defp deliver_tokens(state, tokens) do
+      {data, _previous} =
+        Enum.flat_map_reduce(tokens, {0, 0}, fn {line, column, type},
+                                                {previous_line, previous_column} ->
+          start = if line == previous_line, do: column - previous_column, else: column
+          {[line - previous_line, start, 4, type, 0], {line, column}}
+        end)
+
+      deliver_token_response(state, {:ok, %{"data" => data}})
+    end
+
+    # Answers a token request for the buffer's current version with `result`, as the language client does.
+    defp deliver_token_response(%{editor: editor} = state, result) do
+      buffer = editor.workspace.buffers.active
+      [client] = Minga.LSP.SyncServer.clients_for_buffer(buffer)
+      ref = make_ref()
+
+      lsp =
+        MingaEditor.State.LSP.track_semantic_tokens_request(
+          editor.lsp,
+          ref,
+          client,
+          buffer,
+          BufferProcess.version(buffer),
+          :utf16,
+          {["variable", "function"], []}
+        )
+
+      response = {:lsp_response, ref, result}
+
+      {editor, _effects} =
+        MingaEditor.Handlers.LspEventHandler.handle(%{editor | lsp: lsp}, response)
+
+      %{state | editor: editor}
+    end
+
+    # Counts the candidate lines the restyles of `fun`'s frames hashed, and the full hydrations.
+    defp count_candidates(fun) do
+      test_pid = self()
+      handler = {__MODULE__, :semantic_candidates, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :stage, :stop],
+        fn _event, _measurements, metadata, _config ->
+          if self() == test_pid and metadata[:stage] == :restyle_candidates,
+            do: send(test_pid, {:candidates, metadata.count})
+        end,
+        nil
+      )
+
+      try do
+        {result, hydrations} = count_hydrations(fun)
+        {result, drain_candidates([]), hydrations}
+      after
+        :telemetry.detach(handler)
+      end
+    end
+
+    defp drain_candidates(counts) do
+      receive do
+        {:candidates, count} -> drain_candidates([count | counts])
+      after
+        0 -> Enum.reverse(counts)
+      end
+    end
+
+    # The highlighted 300-line buffer with a language server's tokens on lines 5, 10, 100 and 150.
+    defp semantic_state do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      # No request is sent: the test answers as the buffer's language client, so the test process stands in for it.
+      Minga.LSP.SyncServer.put_clients(buffer, [self()])
+      on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+
+      state
+      |> deliver_tokens([{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}])
+      |> warm()
+    end
+
+    defp painted(state),
+      do:
+        for(
+          %VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)),
+          do: {row.text, row.spans}
+        )
+
+    test "a token response that changes the tokens of two lines hashes and repaints only those rows" do
+      state = semantic_state()
+
+      # Line 100 loses its token and line 200 gains one; the others are the same.
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {150, 0, 1}, {200, 4, 0}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [2]
+
+      assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) == [
+               {100, 1},
+               {200, 1}
+             ]
+
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "the same tokens arriving again hash no line and send no row" do
+      state = semantic_state()
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}])
+      {{model, _state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [0]
+      assert model.row_delta.splices == []
+    end
+
+    test "an edit keeps the semantic colors of the lines it did not touch, and the next response paints as a fresh frame" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      before = painted(state)
+
+      # The keystroke frame is drawn before the buffer change reaches the highlight and the tokens.
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+
+      {{edit_frame, state}, _candidates, hydrations} =
+        count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [%{start_index: 5, delete_count: 1, insert_rows: [_, _]}] =
+               edit_frame.row_delta.splices
+
+      # Every line below the new one still paints with its tokens, moved with it.
+      after_edit = painted(state)
+      assert Enum.at(after_edit, 101) == Enum.at(before, 100)
+      assert Enum.at(after_edit, 151) == Enum.at(before, 150)
+      assert Enum.at(after_edit, 11) == Enum.at(before, 10)
+
+      # The buffer change reaches the highlight and the tokens; nothing is repainted for it.
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+
+      # The server answers for the new text. Line 5 was split at its start, which the tokens followed exactly, so
+      # only the two lines the split stamped are hashed and no row changes.
+      state = deliver_tokens(state, [{6, 0, 0}, {11, 2, 1}, {101, 4, 0}, {151, 0, 1}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert candidates == [2]
+      assert model.row_delta.splices == []
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+
+      # A character typed before the token on line 101 leaves the token's columns as they were until the answer,
+      # as the parser's records do; the answer moves it and repaints that row alone.
+      BufferProcess.move_to(buffer, {101, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+      {{edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert [%{start_index: 101, delete_count: 1}] = edit_frame.row_delta.splices
+
+      state =
+        follow_edit(state, EditDelta.insertion(100 * @line_bytes + 1, {101, 0}, "x", {101, 1}))
+
+      state = deliver_tokens(state, [{6, 0, 0}, {11, 2, 1}, {101, 5, 0}, {151, 0, 1}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert candidates == [1]
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [101]
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    @semantic_tokens [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}]
+
+    # The buffer's own unknown change for a content replacement, delivered to the editor as the event bus does.
+    # Every change the buffer published up to its current sequence, described or unknown, in order.
+    defp deliver_replacement_change(state, buffer) do
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+      deliver_changes_until(state, buffer, sequence)
+    end
+
+    defp deliver_changes_until(%{editor: editor} = state, buffer, sequence) do
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buffer} = event}
+      {editor, _effects} = FileEventHandler.handle(editor, {:minga_event, :buffer_changed, event})
+      state = %{state | editor: editor}
+
+      if event.sequence < sequence,
+        do: deliver_changes_until(state, buffer, sequence),
+        else: state
+    end
+
+    # The semantic state with its buffer bound to a file of the same text, so a reload can replace it.
+    defp file_semantic_state do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      path =
+        Path.join(System.tmp_dir!(), "semantic-reload-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, BufferProcess.content(buffer))
+      on_exit(fn -> File.rm(path) end)
+      Minga.Events.subscribe(:buffer_changed)
+      :ok = BufferProcess.open(buffer, path)
+
+      state
+      |> deliver_replacement_change(buffer)
+      |> deliver_parse([line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      |> deliver_tokens(@semantic_tokens)
+      |> warm()
+      |> Map.put(:path, path)
+    end
+
+    defp replace_content(state, buffer, :reload, text) do
+      File.write!(state.path, text)
+      :ok = BufferProcess.reload(buffer)
+    end
+
+    defp replace_content(_state, buffer, :replace_generated_content, text),
+      do: :ok = BufferProcess.replace_generated_content(buffer, text)
+
+    defp replace_content(_state, buffer, :replace_content_with_decorations, text),
+      do: :ok = BufferProcess.replace_content_with_decorations(buffer, text, & &1)
+
+    defp replace_content(_state, buffer, :accept_saved_content, text),
+      do: :ok = BufferProcess.accept_saved_content(buffer, text)
+
+    defp answer(state, :result), do: deliver_tokens(state, [{60, 0, 1} | @semantic_tokens])
+    defp answer(state, :nil_result), do: deliver_token_response(state, {:ok, nil})
+    defp answer(state, :error), do: deliver_token_response(state, {:error, :content_modified})
+    defp answer(state, :never), do: state
+
+    for producer <- [
+          :replace_generated_content,
+          :replace_content_with_decorations,
+          :accept_saved_content,
+          :reload
+        ],
+        response <- [:result, :nil_result, :error, :never] do
+      test "after #{producer}, rows paint as a fresh frame once the parse result arrives, with the token answer #{response}" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+
+        # Line 60 changes: the old tokens and highlights describe the old text.
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, unquote(producer), text)
+
+        state = deliver_replacement_change(state, buffer)
+        {_replacement_frame, state} = build_frame(state)
+
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> answer(unquote(response))
+
+        {_model, state} = build_frame(state)
+        {_model, state} = build_frame(state)
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    for producer <- [:accept_saved_content, :reload] do
+      test "#{producer} changing one line repaints that row alone and keeps every other row's syntax and tokens" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+        before = painted(state)
+        plain = before |> Enum.at(20) |> elem(1)
+
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, unquote(producer), text)
+
+        # The frame drawn before the change reaches the highlight and the tokens: only line 60 is rebuilt, and
+        # every other row keeps the syntax and semantic faces it had.
+        {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) == [{60, 1}]
+        after_write = painted(state)
+
+        for line <- Enum.to_list(0..299) -- [60],
+            do: assert(Enum.at(after_write, line) == Enum.at(before, line), "row #{line} changed")
+
+        for line <- [5, 10, 40, 100, 150],
+            do:
+              refute(Enum.at(after_write, line) |> elem(1) == plain, "row #{line} lost its faces")
+
+        # The change reaches the highlight and the tokens: they follow it, nothing is repainted.
+        state = deliver_replacement_change(state, buffer)
+        {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+        assert model.row_delta.splices == []
+
+        # The parse result and the token answer for the new text restyle line 60 alone.
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> deliver_tokens([{60, 0, 1} | @semantic_tokens])
+
+        {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert candidates == [1]
+        assert Enum.map(model.row_delta.splices, & &1.start_index) == [60]
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    test "an unknown change the tokens never hear of still repaints the parser's result: the stale layer is left out" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      text =
+        BufferProcess.content(buffer)
+        |> String.split("\n")
+        |> List.replace_at(60, "changed text!")
+        |> Enum.join("\n")
+
+      # Opening another file is an unknown change: no edit leads from the tokens' text to this one.
+      path =
+        Path.join(System.tmp_dir!(), "semantic-open-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, text)
+      on_exit(fn -> File.rm(path) end)
+      :ok = BufferProcess.open(buffer, path)
+
+      # No buffer change reaches the editor: the parse result moves the parser's store, the layer stays behind.
+      {_replacement_frame, state} = build_frame(state)
+
+      state =
+        deliver_parse(state, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(60, 0, 7, 1)
+        ])
+
+      {_model, state} = build_frame(state)
+      {model, state} = build_frame(state)
+
+      assert model.row_delta.splices == []
+      rows = Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      assert painted(state) == rows
+      plain = Enum.at(rows, 20) |> elem(1)
+      refute Enum.at(rows, 60) |> elem(1) == plain
+    end
+
+    test "a buffer whose syntax the parser withdrew still paints and hydrates its tokens" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      highlight = Map.fetch!(state.editor.parser.highlighting.highlights, buffer)
+      {:ok, cleared} = Highlight.clear_syntax(highlight, highlight.parser_correlation.generation)
+      highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, cleared)
+
+      editor = %{
+        state.editor
+        | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+      }
+
+      state = %{state | editor: editor}
+
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+
+      plain = Enum.at(fresh.rows, 20).spans
+      refute Enum.at(fresh.rows, 100).spans == plain
+      assert Enum.at(fresh.rows, 40).spans == plain
+    end
+  end
+
   describe "new highlight spans on a wrapped resident buffer (#4473)" do
     # 140 bytes wrap onto three rows at the fixture's content width, with room for ten typed bytes before a line
     # gains a row. Word breaks are off, so every line of the same length wraps onto the same rows.

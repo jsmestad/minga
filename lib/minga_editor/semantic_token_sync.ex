@@ -1,7 +1,14 @@
 defmodule MingaEditor.SemanticTokenSync do
-  @moduledoc "Requests LSP semantic tokens, validates response identity, and stores accepted semantic layers."
+  @moduledoc """
+  Requests LSP semantic tokens, validates response identity, and stores accepted semantic layers.
+
+  A buffer keeps its tokens while new ones are on their way: `MingaEditor.State.LSP.follow_buffer_change/4` carries them through each edit, and an accepted response replaces them line by line. They are dropped only when no request can be made, because the buffer has no file, no language server or no legend, so a server that went away leaves no tokens behind.
+
+  An accepted response is converted where the text lives. This process gives each token an id in the layer's names and packs the tokens into one binary (`Minga.LSP.SemanticTokens.pack/2`); the buffer's process converts their columns to bytes of its lines (`Minga.Buffer.read_lines/3`) and returns one packed binary of per-line records, which is sliced here without copying.
+  """
 
   alias Minga.Buffer
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.LSP.Client
   alias Minga.LSP.SemanticTokens
   alias Minga.LSP.SyncServer
@@ -18,8 +25,6 @@ defmodule MingaEditor.SemanticTokenSync do
   @doc "Requests semantic tokens for a buffer and captures request-time identity."
   @spec request_tokens_for_buffer(EditorState.t(), pid()) :: EditorState.t()
   def request_tokens_for_buffer(%EditorState{} = state, buffer) when is_pid(buffer) do
-    state = %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
-
     with {:ok, path, version} <- buffer_request_identity(buffer),
          client when is_pid(client) <- current_client(buffer),
          {_types, _mods} = legend <- safe_legend(client),
@@ -40,7 +45,7 @@ defmodule MingaEditor.SemanticTokenSync do
             )
       }
     else
-      _ -> state
+      _ -> %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
     end
   end
 
@@ -79,46 +84,31 @@ defmodule MingaEditor.SemanticTokenSync do
 
   def handle_response(state, _client, _buffer, _version, _encoding, _legend, _other), do: state
 
-  defp accept_tokens(state, buffer, version, _encoding, []) do
-    case safe_version(buffer) do
-      ^version ->
-        %{state | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, version, [], [])}
-
-      _ ->
-        state
-    end
-  end
-
+  # Accepted only while the buffer is still at the version the request captured. Only the packed tokens cross to the
+  # buffer's process, and only one packed binary of records crosses back.
   defp accept_tokens(state, buffer, version, encoding, tokens) do
-    case safe_content_with_version(buffer) do
-      {:ok, content, ^version} ->
-        {names, name_to_id} = semantic_names(tokens)
-        lines = String.split(content, "\n", trim: false)
-        line_tuple = List.to_tuple(lines)
+    {names, packed} = SemanticTokens.pack(tokens, layer_names(state.lsp, buffer))
 
-        spans =
-          SemanticTokens.to_spans(
-            tokens,
-            build_line_offsets(lines),
-            &Map.fetch!(name_to_id, &1),
-            &line_text(line_tuple, &1),
-            encoding
-          )
+    convert = fn line_count, line_at ->
+      SemanticTokens.line_spans(packed, line_count, line_at, encoding)
+    end
 
-        %{state | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, version, names, spans)}
+    case safe_read_lines(buffer, version, convert) do
+      {:ok, records, sequence} ->
+        lines = LineSpans.unpack(records)
+        %{state | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, names, lines, sequence)}
 
-      _ ->
+      _stale_or_dead ->
         state
     end
   end
 
-  defp semantic_names(tokens) do
-    names =
-      tokens
-      |> Enum.map(&SemanticTokens.composite_capture_name(&1.type, &1.modifiers))
-      |> Enum.uniq()
-
-    {names, names |> Enum.with_index() |> Map.new()}
+  # The names of the buffer's current layer, which a new result extends, so every id keeps its name.
+  defp layer_names(lsp, buffer) do
+    case Map.fetch(lsp.semantic_tokens, buffer) do
+      {:ok, layer} -> layer.names
+      :error -> {}
+    end
   end
 
   defp buffer_request_identity(buffer) do
@@ -151,31 +141,12 @@ defmodule MingaEditor.SemanticTokenSync do
     :exit, _ -> nil
   end
 
-  defp safe_version(buffer) do
-    Buffer.version(buffer)
-  catch
-    :exit, _ -> nil
-  end
-
-  defp safe_content_with_version(buffer) do
-    with {content, version} when is_binary(content) and is_integer(version) <-
-           Buffer.content_with_version(buffer),
-         do: {:ok, content, version}
+  defp safe_read_lines(buffer, version, convert) do
+    Buffer.read_lines(buffer, version, convert)
   catch
     :exit, _ -> :error
   end
 
   defp valid_data?(data),
     do: rem(length(data), 5) == 0 and Enum.all?(data, &(is_integer(&1) and &1 >= 0))
-
-  defp line_text(lines, line) when line < tuple_size(lines), do: elem(lines, line)
-  defp line_text(_lines, _line), do: ""
-
-  defp build_line_offsets(lines) do
-    lines
-    |> Enum.reduce({%{}, 0, 0}, fn line, {map, line_num, byte_offset} ->
-      {Map.put(map, line_num, byte_offset), line_num + 1, byte_offset + byte_size(line) + 1}
-    end)
-    |> elem(0)
-  end
 end

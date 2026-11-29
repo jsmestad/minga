@@ -107,6 +107,28 @@ defmodule Minga.LSP.SyncServerTest do
       assert changes == [{0, 0, 0, 0, "x"}, {0, 1, 0, 1, "y"}]
     end
 
+    test "an agent's write the buffer adopts reaches the client as one incremental change", %{
+      tmp_dir: dir,
+      sync: sync
+    } do
+      path = Path.join(dir, "written.txt")
+      File.write!(path, "one\ntwo\nthree")
+      buf = start_buffer(sync, file_path: path)
+      client = start_client(:incremental)
+      SyncServer.put_clients(buf, [client], sync.table)
+
+      :ok = BufferProcess.accept_saved_content(buf, "one\nTWO\nthree")
+      :sys.get_state(buf)
+      :sys.get_state(sync.name)
+      send(sync.name, {:flush_did_change, buf})
+
+      assert_receive {:client_cast, ^client,
+                      {:did_change_incremental, _uri, changes, ^buf, _rev}},
+                     1_000
+
+      assert changes == [{1, 0, 1, 3, "TWO"}]
+    end
+
     # This covers the sync server's side only: it forwards every change in order. A client that refuses a change
     # at a revision lower than its last one still drops an undo to an earlier version (#4453).
     test "several undos in one debounce window are all forwarded, in order", %{
