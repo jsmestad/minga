@@ -212,7 +212,8 @@ defmodule MingaEditor.Startup do
             :agent_arrival_budget_ms,
             AgentConnection.default_arrival_budget_ms()
           ),
-          Keyword.get(opts, :agent_session_manager, MingaAgent.SessionManager)
+          Keyword.get(opts, :agent_session_manager, MingaAgent.SessionManager),
+          Keyword.get(opts, :agent_task_clock)
         ),
       interaction:
         Interaction.new(

@@ -170,6 +170,7 @@ defmodule Minga.Test.EditorCase do
       events_registry: events_registry,
       sidebar_registry: sidebar_registry,
       suppress_tool_prompts: true,
+      agent_task_clock: Keyword.get(opts, :agent_task_clock),
       # The CLI's remembered file argument is global; a test editor never inherits it.
       startup_file: Keyword.get(opts, :startup_file),
       startup_directory: Keyword.get(opts, :startup_directory)

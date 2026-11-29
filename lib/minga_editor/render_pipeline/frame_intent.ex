@@ -1,6 +1,7 @@
 defmodule MingaEditor.RenderPipeline.FrameIntent do
   @moduledoc "Explicit allowlisted top-level Editor-to-Renderer frame boundary."
 
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.EffectScheduler
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ActMenu
@@ -152,7 +153,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
     MingaEditor.RenderModel.UI.TasksDrawerBuilder.build(
       state.agent_connection.tasks,
       ShellState.drawers(shell),
-      System.os_time(:millisecond)
+      TaskWorkflow.task_time(state)
     )
   end
 
