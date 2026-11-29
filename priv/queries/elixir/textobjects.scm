@@ -3,6 +3,8 @@
    target: (identifier) @_keyword
    (arguments
      [
+       ; zero-arity function: the name has no parameter list
+       (identifier)
        (call
          (arguments (_)? @parameter.inside))
        ; function has a guard

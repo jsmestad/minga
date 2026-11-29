@@ -3,6 +3,7 @@ pub const c = @cImport({
     @cInclude("tree_sitter/api.h");
 });
 const predicates_mod = @import("predicates.zig");
+const TextobjectQueries = @import("textobject_queries.zig").TextobjectQueries;
 const query_loader = @import("query_loader.zig");
 const language_aliases = @import("generated/language_aliases.zig");
 
@@ -62,7 +63,8 @@ pub const Highlighter = struct {
     injection_query: ?*c.TSQuery = null,
     fold_query: ?*c.TSQuery = null,
     indent_query: ?*c.TSQuery = null,
-    textobject_query: ?*c.TSQuery = null,
+    /// Active text-object queries, copied so cache rehashing cannot invalidate them. The cache owns them.
+    textobjects: ?TextobjectQueries = null,
     tags_query: ?*c.TSQuery = null,
     current_language: ?*const c.TSLanguage = null,
     current_language_name: ?[]const u8 = null,
@@ -75,7 +77,7 @@ pub const Highlighter = struct {
     injection_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     fold_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     indent_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
-    textobject_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
+    textobject_query_cache: std.StringHashMapUnmanaged(TextobjectQueries),
     tags_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     /// Active predicate table, copied so cache rehashing cannot invalidate it.
     current_predicates: ?predicates_mod.PredicateTable = null,
@@ -169,7 +171,7 @@ pub const Highlighter = struct {
         // Free all cached textobject queries
         var toit = self.textobject_query_cache.iterator();
         while (toit.next()) |entry| {
-            c.ts_query_delete(entry.value_ptr.*);
+            entry.value_ptr.deinit();
         }
         self.textobject_query_cache.deinit(self.allocator);
 
@@ -302,17 +304,18 @@ pub const Highlighter = struct {
 
             // Textobject query
             if (self.textobject_query_cache.get(name)) |cached| {
-                self.textobject_query = cached;
+                self.textobjects = cached;
             } else {
-                self.textobject_query = null;
+                self.textobjects = null;
                 inline for (builtin_grammars) |entry| {
                     if (std.mem.eql(u8, entry.name, name)) {
                         if (entry.textobject_query) |textobj_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, textobj_source.ptr, @intCast(textobj_source.len), &err_off, &err_type)) |compiled| {
-                                self.textobject_query = compiled;
-                                self.textobject_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                            if (TextobjectQueries.compile(lang, textobj_source, self.allocator)) |compiled| {
+                                self.installTextobjectQueries(entry.name, compiled) catch |err| {
+                                    std.log.warn("Textobject queries for {s} not installed: {s}", .{ entry.name, @errorName(err) });
+                                };
+                            } else |err| {
+                                std.log.warn("Textobject queries for {s} not compiled: {s}", .{ entry.name, @errorName(err) });
                             }
                         }
                     }
@@ -585,33 +588,29 @@ pub const Highlighter = struct {
     }
 
     /// Compile and cache a user-provided textobject query for the current language.
+    ///
+    /// The query goes through the same compilation as a shipped query: its predicates are evaluated and positions run from a derived query without the captures positions do not read.
     pub fn setTextobjectQuery(self: *Highlighter, source: []const u8) !void {
         const lang = self.current_language orelse return error.NoLanguageSet;
         const name = self.current_language_name orelse return error.NoLanguageSet;
 
         if (self.textobject_query_cache.get(name)) |cached| {
-            self.textobject_query = cached;
+            self.textobjects = cached;
             return;
         }
 
-        var error_offset: u32 = 0;
-        var error_type: c.TSQueryError = c.TSQueryErrorNone;
+        try self.installTextobjectQueries(name, try TextobjectQueries.compile(lang, source, self.allocator));
+    }
 
-        const new_query = c.ts_query_new(
-            lang,
-            source.ptr,
-            @intCast(source.len),
-            &error_offset,
-            &error_type,
-        ) orelse {
-            std.log.warn("Textobject query compile error at offset {d}, type {d}", .{
-                error_offset, error_type,
-            });
-            return error.QueryCompileFailed;
+    /// Cache `queries` under `name` and make them active. Frees them and clears the active queries if caching fails.
+    fn installTextobjectQueries(self: *Highlighter, name: []const u8, queries: TextobjectQueries) error{OutOfMemory}!void {
+        var owned = queries;
+        self.textobject_query_cache.put(self.allocator, name, owned) catch |err| {
+            owned.deinit();
+            self.textobjects = null;
+            return err;
         };
-
-        self.textobject_query = new_query;
-        self.textobject_query_cache.put(self.allocator, name, new_query) catch {};
+        self.textobjects = owned;
     }
 
     /// Compile and cache a user-provided tags query for the current language.
@@ -752,8 +751,10 @@ pub const Highlighter = struct {
     ///
     /// Returns null if no matching capture spans the cursor position.
     pub fn findTextobject(self: *Highlighter, row: u32, col: u32, capture_name: []const u8) ?TextobjectResult {
-        const tq = self.textobject_query orelse return null;
+        const queries = self.textobjects orelse return null;
+        const tq = queries.selection;
         const tree = self.tree orelse return null;
+        const source = self.current_source orelse return null;
         const root = c.ts_tree_root_node(tree);
 
         // Find the capture ID matching the requested name.
@@ -783,6 +784,7 @@ pub const Highlighter = struct {
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            if (!queries.predicates.evaluate(match, source)) continue;
             const captures = if (match.captures == null) continue else match.captures[0..@intCast(match.capture_count)];
             for (captures) |cap| {
                 if (cap.index != tid) continue;
@@ -885,15 +887,38 @@ pub const Highlighter = struct {
 
     /// Collect all `.around` textobject positions from the current tree.
     ///
-    /// Returns a flat array of entries sorted by (row, col). Each entry has a
-    /// type_id matching the constants above. Only `.around` captures are
-    /// collected since navigation (`]f`/`[f`) targets the start of the outer
-    /// structure.
+    /// Returns a flat array of entries sorted by (row, col, type_id), without duplicates.
+    /// Each entry has a type_id matching the constants above.
+    /// Only `.around` captures are collected since navigation (`]f`/`[f`) targets the start of the outer structure.
+    /// Matches whose query predicates fail are skipped.
     ///
     /// Caller owns the returned slice and must free it with `allocator`.
     pub fn collectTextobjectPositions(self: *Highlighter, allocator: std.mem.Allocator) []TextobjectEntry {
-        const tq = self.textobject_query orelse return &.{};
+        const queries = self.textobjects orelse return &.{};
+        return self.collectPositionsFrom(queries.positions, &queries.predicates, allocator, null);
+    }
+
+    /// Deterministic count of the query cursor work behind one positions collection, for the work gate test.
+    const PositionsWork = struct {
+        /// Matches the cursor returned, including matches whose predicates fail.
+        matches: u64 = 0,
+        /// Captures in the largest match.
+        max_match_captures: u64 = 0,
+        /// Sum over matches of the squared capture count.
+        /// While a match is in progress, the cursor copies and compares its capture list as it grows, so a match that ends with k captures costs on the order of k² capture operations.
+        /// This is a proxy for that internal cost, which tree-sitter does not report.
+        capture_work: u64 = 0,
+    };
+
+    fn collectPositionsFrom(
+        self: *Highlighter,
+        tq: *c.TSQuery,
+        predicates: *const predicates_mod.PredicateTable,
+        allocator: std.mem.Allocator,
+        work: ?*PositionsWork,
+    ) []TextobjectEntry {
         const tree = self.tree orelse return &.{};
+        const source = self.current_source orelse return &.{};
         const root = c.ts_tree_root_node(tree);
 
         // Map capture index → type_id for .around captures.
@@ -926,6 +951,13 @@ pub const Highlighter = struct {
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            if (work) |w| {
+                const count: u64 = match.capture_count;
+                w.matches += 1;
+                w.max_match_captures = @max(w.max_match_captures, count);
+                w.capture_work += count * count;
+            }
+            if (!predicates.evaluate(match, source)) continue;
             const captures = if (match.captures == null) continue else match.captures[0..@intCast(match.capture_count)];
             for (captures) |cap| {
                 if (cap.index >= 64) continue;
@@ -939,14 +971,23 @@ pub const Highlighter = struct {
             }
         }
 
-        // Sort by (row, col) for binary search on the BEAM side.
-        const items = entries.items;
-        std.mem.sortUnstable(TextobjectEntry, items, {}, struct {
+        // Sort by (row, col) for binary search on the BEAM side; type_id makes the order total.
+        std.mem.sortUnstable(TextobjectEntry, entries.items, {}, struct {
             fn lessThan(_: void, a: TextobjectEntry, b: TextobjectEntry) bool {
                 if (a.row != b.row) return a.row < b.row;
-                return a.col < b.col;
+                if (a.col != b.col) return a.col < b.col;
+                return a.type_id < b.type_id;
             }
         }.lessThan);
+
+        // Several matches can report the same target, so keep one entry per (row, col, type_id).
+        var unique_len: usize = 0;
+        for (entries.items) |entry| {
+            if (unique_len > 0 and std.meta.eql(entries.items[unique_len - 1], entry)) continue;
+            entries.items[unique_len] = entry;
+            unique_len += 1;
+        }
+        entries.shrinkRetainingCapacity(unique_len);
 
         return entries.toOwnedSlice(allocator) catch &.{};
     }
@@ -2601,7 +2642,7 @@ test "highlighter: missing grammar languages parse and highlight" {
         if (sample.require_structural_queries) {
             try std.testing.expect(hl.fold_query != null);
             try std.testing.expect(hl.indent_query != null);
-            try std.testing.expect(hl.textobject_query != null);
+            try std.testing.expect(hl.textobjects != null);
         }
 
         try hl.parse(sample.source);
@@ -3543,6 +3584,314 @@ test "highlighter: collectSymbols honors tags query predicates" {
 
     try std.testing.expectEqual(@as(usize, 1), symbols.len);
     try std.testing.expectEqualStrings("Real", symbols[0].name);
+}
+
+fn textobjectEntry(type_id: u8, row: u32, col: u32) Highlighter.TextobjectEntry {
+    return .{ .type_id = type_id, .row = row, .col = col };
+}
+
+fn expectTextobjectPositions(language: []const u8, source: []const u8, expected: []const Highlighter.TextobjectEntry) !void {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage(language));
+    try hl.parse(source);
+
+    const entries = hl.collectTextobjectPositions(std.testing.allocator);
+    defer if (entries.len > 0) std.testing.allocator.free(entries);
+    try std.testing.expectEqualSlices(Highlighter.TextobjectEntry, expected, entries);
+}
+
+fn expectTextobjectRange(hl: *Highlighter, row: u32, col: u32, capture_name: []const u8, expected: ?Highlighter.TextobjectResult) !void {
+    try std.testing.expectEqual(expected, hl.findTextobject(row, col, capture_name));
+}
+
+const elixir_definitions_and_calls =
+    \\defmodule Outer do
+    \\  def add(a, b) do
+    \\    if a > b do
+    \\      a
+    \\    else
+    \\      b
+    \\    end
+    \\  end
+    \\
+    \\  defp double(x), do: x * 2
+    \\
+    \\  def run(list) do
+    \\    case list do
+    \\      [] -> :empty
+    \\      _ -> Enum.each(list, fn item -> IO.puts(item) end)
+    \\    end
+    \\  end
+    \\
+    \\  schema "users" do
+    \\    field(:name)
+    \\  end
+    \\
+    \\  defmodule Inner do
+    \\    def inner_fun, do: :ok
+    \\  end
+    \\end
+    \\
+;
+
+test "highlighter: Elixir textobject positions land only on definitions, anonymous functions and modules" {
+    const function = Highlighter.TEXTOBJ_FUNCTION;
+    const class = Highlighter.TEXTOBJ_CLASS;
+    // `if`, `case`, `schema ... do`, `field(...)` and the call heads `add(a, b)` are not targets.
+    try expectTextobjectPositions("elixir", elixir_definitions_and_calls, &.{
+        textobjectEntry(class, 0, 0),
+        textobjectEntry(function, 1, 2),
+        textobjectEntry(function, 9, 2),
+        textobjectEntry(function, 11, 2),
+        textobjectEntry(function, 14, 27),
+        textobjectEntry(class, 22, 2),
+        textobjectEntry(function, 23, 4),
+    });
+}
+
+const elixir_shapes_module =
+    \\defmodule Shapes do
+    \\  @moduledoc "Area helpers"
+    \\
+    \\  def area(w, h) do
+    \\    product = w * h
+    \\    product
+    \\  end
+    \\
+    \\  defp half(x), do: x / 2
+    \\
+    \\  def unit, do: :ok
+    \\end
+    \\
+;
+
+test "highlighter: Elixir textobject selections keep their ranges for do block and do: bodies" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(elixir_shapes_module);
+
+    // These ranges match the behavior before predicates were evaluated.
+    try expectTextobjectRange(&hl, 4, 4, "function.inside", .{ .start_row = 4, .start_col = 4, .end_row = 4, .end_col = 19 });
+    try expectTextobjectRange(&hl, 4, 4, "function.around", .{ .start_row = 3, .start_col = 2, .end_row = 6, .end_col = 5 });
+    try expectTextobjectRange(&hl, 8, 22, "function.inside", .{ .start_row = 8, .start_col = 20, .end_row = 8, .end_col = 25 });
+    try expectTextobjectRange(&hl, 8, 22, "function.around", .{ .start_row = 8, .start_col = 2, .end_row = 8, .end_col = 25 });
+    try expectTextobjectRange(&hl, 1, 2, "class.inside", .{ .start_row = 1, .start_col = 2, .end_row = 1, .end_col = 27 });
+    try expectTextobjectRange(&hl, 1, 2, "class.around", .{ .start_row = 0, .start_col = 0, .end_row = 11, .end_col = 3 });
+}
+
+test "highlighter: Elixir textobject selections treat a zero-arity do: value as the function body" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(elixir_shapes_module);
+
+    try expectTextobjectRange(&hl, 10, 16, "function.inside", .{ .start_row = 10, .start_col = 16, .end_row = 10, .end_col = 19 });
+    try expectTextobjectRange(&hl, 10, 16, "function.around", .{ .start_row = 10, .start_col = 2, .end_row = 10, .end_col = 19 });
+}
+
+test "highlighter: Elixir textobject class selections inside a def select the def and its module" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(elixir_shapes_module);
+
+    // A `def` is not a class: inside a function body the class is the enclosing module.
+    try expectTextobjectRange(&hl, 4, 4, "class.inside", .{ .start_row = 3, .start_col = 2, .end_row = 6, .end_col = 5 });
+    try expectTextobjectRange(&hl, 4, 4, "class.around", .{ .start_row = 0, .start_col = 0, .end_row = 11, .end_col = 3 });
+}
+
+test "highlighter: Elixir textobject selections skip calls that are not definitions" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(elixir_definitions_and_calls);
+
+    // Inside the `if` block the function is `def add`, not the `if` call.
+    try expectTextobjectRange(&hl, 3, 6, "function.around", .{ .start_row = 1, .start_col = 2, .end_row = 7, .end_col = 5 });
+    // `field(:name)` inside `schema ... do` belongs to no function, and its class is `Outer`.
+    try expectTextobjectRange(&hl, 19, 4, "function.around", null);
+    try expectTextobjectRange(&hl, 19, 4, "class.around", .{ .start_row = 0, .start_col = 0, .end_row = 25, .end_col = 3 });
+}
+
+fn elixirModuleWithDefinitions(allocator: std.mem.Allocator, definition_count: usize) ![]u8 {
+    var source: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer source.deinit(allocator);
+    try source.appendSlice(allocator, "defmodule Generated do\n");
+    for (0..definition_count) |i| {
+        try source.print(allocator, "  def f{d}(x) do\n    y = x + {d}\n    y\n  end\n\n", .{ i, i });
+    }
+    try source.appendSlice(allocator, "end\n");
+    return source.toOwnedSlice(allocator);
+}
+
+fn textobjectPositionsWork(definition_count: usize, query_kind: enum { positions, selection }) !Highlighter.PositionsWork {
+    const allocator = std.testing.allocator;
+    const source = try elixirModuleWithDefinitions(allocator, definition_count);
+    defer allocator.free(source);
+
+    var hl = try Highlighter.init(allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(source);
+
+    const queries = hl.textobjects orelse return error.NoTextobjectQueries;
+    const query = switch (query_kind) {
+        .positions => queries.positions,
+        .selection => queries.selection,
+    };
+    var work: Highlighter.PositionsWork = .{};
+    const entries = hl.collectPositionsFrom(query, &queries.predicates, allocator, &work);
+    defer if (entries.len > 0) allocator.free(entries);
+    // One target per definition plus the module.
+    try std.testing.expectEqual(definition_count + 1, entries.len);
+    return work;
+}
+
+test "highlighter: Elixir textobject positions work grows linearly with the number of definitions" {
+    const half = try textobjectPositionsWork(500, .positions);
+    const full = try textobjectPositionsWork(1000, .positions);
+    // No match carries a capture list that grows with the module body.
+    try std.testing.expectEqual(half.max_match_captures, full.max_match_captures);
+    try std.testing.expect(full.capture_work * 2 <= half.capture_work * 5);
+
+    // Control: the full selection query carries one `.inside` capture per module child, so the same gate fails on it.
+    const half_selection = try textobjectPositionsWork(500, .selection);
+    const full_selection = try textobjectPositionsWork(1000, .selection);
+    try std.testing.expect(full_selection.max_match_captures > half_selection.max_match_captures);
+    try std.testing.expect(full_selection.capture_work * 2 > half_selection.capture_work * 5);
+}
+
+test "highlighter: Go and TypeScript textobject positions cover functions, types, parameters, tests and comments" {
+    const function = Highlighter.TEXTOBJ_FUNCTION;
+    const class = Highlighter.TEXTOBJ_CLASS;
+    const parameter = Highlighter.TEXTOBJ_PARAMETER;
+    const comment = Highlighter.TEXTOBJ_COMMENT;
+    const test_case = Highlighter.TEXTOBJ_TEST;
+
+    // `func add` is no longer a test target: its name fails `#match? @_name "^Test"`.
+    try expectTextobjectPositions("go", "package main\n\nfunc add(a int, b int) int {\n\treturn a + b\n}\n\ntype S struct {\n\tx int\n}\n\n" ++
+        "func (s S) M() {}\n\nfunc TestAdd(t *testing.T) {\n\t// hi\n}\n", &.{
+        textobjectEntry(function, 2, 0),
+        textobjectEntry(parameter, 2, 9),
+        textobjectEntry(parameter, 2, 14),
+        textobjectEntry(parameter, 2, 16),
+        textobjectEntry(class, 6, 0),
+        textobjectEntry(function, 10, 0),
+        textobjectEntry(parameter, 10, 6),
+        textobjectEntry(function, 12, 0),
+        textobjectEntry(test_case, 12, 0),
+        textobjectEntry(parameter, 12, 13),
+        textobjectEntry(comment, 13, 1),
+    });
+
+    try expectTextobjectPositions("typescript",
+        \\class Foo {
+        \\  bar(a: number, b: string) {
+        \\    return a;
+        \\  }
+        \\}
+        \\
+        \\function baz(x) {
+        \\  return () => x;
+        \\}
+        \\// note
+        \\const q = (y: number) => y;
+        \\
+    , &.{
+        textobjectEntry(class, 0, 0),
+        textobjectEntry(function, 1, 2),
+        textobjectEntry(parameter, 1, 6),
+        textobjectEntry(parameter, 1, 15),
+        textobjectEntry(parameter, 1, 17),
+        textobjectEntry(function, 6, 0),
+        textobjectEntry(parameter, 6, 13),
+        textobjectEntry(function, 7, 9),
+        textobjectEntry(comment, 9, 0),
+        textobjectEntry(function, 10, 10),
+        textobjectEntry(parameter, 10, 11),
+    });
+}
+
+test "highlighter: textobject positions honor predicates in Python, Go, Dart, Ruby and Rust" {
+    const Case = struct {
+        language: []const u8,
+        source: []const u8,
+        kept: Highlighter.TextobjectEntry,
+        dropped: Highlighter.TextobjectEntry,
+    };
+    const test_case = Highlighter.TEXTOBJ_TEST;
+    const cases = [_]Case{
+        .{
+            .language = "python",
+            .source = "def test_one():\n    pass\n\ndef helper():\n    pass\n",
+            .kept = textobjectEntry(test_case, 0, 0),
+            .dropped = textobjectEntry(test_case, 3, 0),
+        },
+        .{
+            .language = "go",
+            .source = "package p\n\nfunc TestA(t *testing.T) {}\n\nfunc Helper() {}\n",
+            .kept = textobjectEntry(test_case, 2, 0),
+            .dropped = textobjectEntry(test_case, 4, 0),
+        },
+        .{
+            .language = "dart",
+            .source = "void main() {\n  test('a', () {});\n  group('b', () {});\n}\n",
+            .kept = textobjectEntry(test_case, 1, 2),
+            .dropped = textobjectEntry(test_case, 2, 2),
+        },
+        .{
+            .language = "ruby",
+            .source = "Foo = Class.new do\n  def a; end\nend\n\nBar.each do\n  x\nend\n",
+            .kept = textobjectEntry(Highlighter.TEXTOBJ_CLASS, 0, 6),
+            .dropped = textobjectEntry(Highlighter.TEXTOBJ_CLASS, 4, 0),
+        },
+        .{
+            .language = "rust",
+            .source = "#[inline]\nfn u() {}\n\n#[test]\nfn t() {}\n",
+            .kept = textobjectEntry(test_case, 4, 0),
+            .dropped = textobjectEntry(test_case, 1, 0),
+        },
+    };
+
+    for (cases) |case| {
+        var hl = try Highlighter.init(std.testing.allocator);
+        defer hl.deinit();
+        try std.testing.expect(hl.setLanguage(case.language));
+        try hl.parse(case.source);
+
+        const entries = hl.collectTextobjectPositions(std.testing.allocator);
+        defer if (entries.len > 0) std.testing.allocator.free(entries);
+        var kept = false;
+        var dropped = false;
+        for (entries) |entry| {
+            if (std.meta.eql(entry, case.kept)) kept = true;
+            if (std.meta.eql(entry, case.dropped)) dropped = true;
+        }
+        if (!kept or dropped) std.debug.print("predicate case failed for {s}\n", .{case.language});
+        try std.testing.expect(kept);
+        try std.testing.expect(!dropped);
+    }
+}
+
+test "highlighter: a user textobject query has its predicates evaluated and keeps its inside captures for selections" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("json"));
+    try std.testing.expect(hl.textobjects == null);
+    try hl.setTextobjectQuery(
+        \\((pair key: (string) @_key value: (_) @function.inside) @function.around
+        \\ (#match? @_key "keep"))
+    );
+    try hl.parse("{\"keep\": 1, \"drop\": 2}");
+
+    const entries = hl.collectTextobjectPositions(std.testing.allocator);
+    defer if (entries.len > 0) std.testing.allocator.free(entries);
+    try std.testing.expectEqualSlices(Highlighter.TextobjectEntry, &.{textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 0, 1)}, entries);
+
+    try expectTextobjectRange(&hl, 0, 9, "function.inside", .{ .start_row = 0, .start_col = 9, .end_row = 0, .end_col = 10 });
+    try expectTextobjectRange(&hl, 0, 20, "function.around", null);
 }
 
 // ── Query/grammar compile guard ────────────────────────────────────────────
