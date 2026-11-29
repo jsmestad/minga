@@ -85,7 +85,9 @@ def swift_fixture_member(source, signature):
 def shared_capture_transport(before_capture, after_capture):
     """Share capture methods without transplanting revision-specific readiness or metadata."""
     receipts = []
+    window_order_member = "private func orderCaptureWindow("
     for signature in [
+        window_order_member,
         "private func captureSettledPNG(",
         "private func captureWindowPNG(",
         "private func encodePNG(",
@@ -95,14 +97,24 @@ def shared_capture_transport(before_capture, after_capture):
     ]:
         start, end = swift_fixture_member(after_capture, signature)
         replacement = after_capture[start:end]
-        old_start, old_end = swift_fixture_member(before_capture, signature)
-        original = before_capture[old_start:old_end]
-        before_capture = before_capture[:old_start] + replacement + before_capture[old_end:]
+        if signature == window_order_member and signature not in before_capture:
+            setup_start, setup_end = swift_fixture_member(before_capture, "private func captureAndExitAsync(")
+            setup = before_capture[setup_start:setup_end]
+            legacy_order = "        window.orderFrontRegardless()\n"
+            if setup.count(legacy_order) != 1:
+                raise ValueError("base has no unique legacy capture window ordering")
+            setup = setup.replace(legacy_order, "        orderCaptureWindow(window, viewName: viewName)\n", 1)
+            before_capture = before_capture[:setup_start] + setup + "\n\n" + replacement + before_capture[setup_end:]
+            original = ""
+        else:
+            old_start, old_end = swift_fixture_member(before_capture, signature)
+            original = before_capture[old_start:old_end]
+            before_capture = before_capture[:old_start] + replacement + before_capture[old_end:]
         receipts.append({
             "path": "macos/Sources/PreviewHostApp.swift", "member": signature,
             "originalSha256": hashlib.sha256(original.encode()).hexdigest(),
             "sha256": hashlib.sha256(replacement.encode()).hexdigest(),
-            "scope": "identical preview-only PNG/compositor capture transport; revision-local readiness and metadata preserved",
+            "scope": "identical preview-only window/PNG/compositor transport; revision-local readiness and metadata preserved",
         })
     return before_capture, receipts
 

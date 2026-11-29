@@ -32,10 +32,15 @@ class ChromePreviewEvidenceTest(unittest.TestCase):
             self.assertEqual(evidence.registry_names(registry), ["RowView", "PanelView"])
 
     @staticmethod
-    def capture_host(readiness, transport):
+    def capture_host(readiness, transport, *, shared_order=True):
+        order = "orderCaptureWindow(window, viewName: viewName)" if shared_order else "window.orderFrontRegardless()"
+        order_helper = "\n    private func orderCaptureWindow() { placeFixtureWindow() }" if shared_order else ""
         return f"""
 final class PreviewHostDelegate {{
-    private func captureAndExitAsync() {{ {readiness} }}
+    private func captureAndExitAsync() {{
+        {order}
+        {readiness}
+    }}{order_helper}
     private func captureSettledPNG() {{ {transport} }}
     private func captureWindowPNG() {{ {transport} }}
     private func encodePNG() {{ {transport} }}
@@ -65,7 +70,7 @@ final class PreviewHostDelegate {{
                 "        }\n"
                 "    }\n"
             )
-            before_capture = self.capture_host("legacyReadiness()", "legacyTransport()")
+            before_capture = self.capture_host("legacyReadiness()", "legacyTransport()", shared_order=False)
             after_capture = self.capture_host(
                 "guard editor.agentPromptPlacement != nil else { fail() }", "sharedTransport()")
             for checkout in [before, after]:
@@ -120,6 +125,8 @@ final class PreviewHostDelegate {{
             self.assertEqual(manifest["originalBaseNames"], ["ExistingView"])
             self.assertEqual(manifest["comparisonNames"], ["ExistingView", "AddedView"])
             prepared_capture = (before_sources / "PreviewHostApp.swift").read_text()
+            self.assertIn("orderCaptureWindow(window, viewName: viewName)", prepared_capture)
+            self.assertNotIn("window.orderFrontRegardless()", prepared_capture)
             self.assertIn("legacyReadiness()", prepared_capture)
             self.assertNotIn("agentPromptPlacement", prepared_capture)
             self.assertNotIn("legacyTransport()", prepared_capture)
@@ -130,7 +137,7 @@ final class PreviewHostDelegate {{
             self.assertEqual(installed["originalSha256"], hashlib.sha256(before_capture.encode()).hexdigest())
             self.assertEqual(installed["sha256"], hashlib.sha256(prepared_capture.encode()).hexdigest())
             members = [change for change in capture_changes if "member" in change]
-            self.assertEqual(len(members), 6)
+            self.assertEqual(len(members), 7)
             for member in members:
                 start, end = evidence.swift_fixture_member(after_capture, member["member"])
                 shared = after_capture[start:end]
@@ -157,6 +164,12 @@ final class PreviewHostDelegate {{
                 with self.subTest(before=before, after=after):
                     with self.assertRaisesRegex(ValueError, "expected one preview fixture member"):
                         evidence.shared_capture_transport(before, after)
+
+    def test_legacy_window_order_requires_a_unique_anchor(self):
+        before = self.capture_host("revisionReadiness()", "legacyTransport()", shared_order=False)
+        after = self.capture_host("proposedReadiness()", "sharedTransport()")
+        with self.assertRaisesRegex(ValueError, "unique legacy capture window ordering"):
+            evidence.shared_capture_transport(before.replace("window.orderFrontRegardless()", "unrelated()"), after)
 
     def test_shared_fixture_preserves_base_startup_and_wire_requirements(self):
         def registry(fixture, reports_ready):
