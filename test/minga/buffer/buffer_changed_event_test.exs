@@ -186,18 +186,60 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     end
   end
 
-  describe "apply_edits broadcasts with nil delta (bulk op)" do
-    test "batch edits send nil delta with source" do
-      buf = start_supervised!({BufferProcess, content: "aaa\nbbb\nccc"})
-      edits = [{{0, 0}, {0, 3}, "AAA"}, {{1, 0}, {1, 3}, "BBB"}]
+  describe "apply_edits broadcasts the edits it makes" do
+    test "a batch in two separate places is two edits, the later place first, with its source" do
+      buf = start_supervised!({BufferProcess, content: "aaa\nbbb\nccc\nddd"})
+      # An edit's end position is the last character it replaces.
+      edits = [{{0, 0}, {0, 2}, "AAA"}, {{3, 0}, {3, 2}, "DDD"}]
       BufferProcess.apply_edits(buf, edits, EditSource.lsp(:elixir_ls))
+      assert BufferProcess.content(buf) == "AAA\nbbb\nccc\nDDD"
 
       assert_receive {:minga_event, :buffer_changed,
                       %BufferChangedEvent{
                         buffer: ^buf,
                         source: {:lsp, :elixir_ls},
-                        delta: nil
+                        delta: %EditDelta{start_position: {3, 0}, inserted_text: "DDD"},
+                        sequence: 1
                       }}
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{
+                        buffer: ^buf,
+                        source: {:lsp, :elixir_ls},
+                        delta: %EditDelta{start_position: {0, 0}, inserted_text: "AAA\n"},
+                        sequence: 2
+                      }}
+    end
+
+    test "a batch that changes line counts, and its undo, leave decorations on the text they were on" do
+      content = Enum.map_join(0..9, "\n", &"foo #{&1}")
+      buf = start_supervised!({BufferProcess, content: content})
+      add_notes(buf, 2..7)
+
+      assert :ok =
+               BufferProcess.apply_edits(
+                 buf,
+                 [{{0, 0}, {0, 0}, "new\n"}, {{9, 0}, {9, 5}, "x\ny"}],
+                 :user
+               )
+
+      # One line was added above the notes, so each moved down by one.
+      assert noted_lines(buf) == [3, 4, 5, 6, 7, 8]
+
+      BufferProcess.undo(buf)
+      assert BufferProcess.content(buf) == content
+      assert noted_lines(buf) == [2, 3, 4, 5, 6, 7]
+    end
+
+    test "a batch in more places than can be described resets its consumers once" do
+      content = Enum.map_join(0..199, "\n", &"foo #{&1}")
+      buf = start_supervised!({BufferProcess, content: content})
+      edits = for line <- 0..199//2, do: {{line, 0}, {line, 3}, "bar"}
+      assert :ok = BufferProcess.apply_edits(buf, edits, :user)
+
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: nil, sequence: 1}}
+      refute_received {:minga_event, :buffer_changed, _event}
+      assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
     end
   end
 
@@ -330,23 +372,7 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     test "undo of an edit in two places leaves decorations between them on their lines" do
       content = Enum.map_join(0..9, "\n", &"foo #{&1}")
       buf = start_supervised!({BufferProcess, content: content})
-
-      BufferProcess.batch_decorations(buf, fn decorations ->
-        Enum.reduce(2..7, decorations, fn line, acc ->
-          {_id, acc} =
-            Decorations.add_virtual_text(acc, {line, 0},
-              segments: [{"note", Minga.Core.Face.new()}],
-              placement: :eol
-            )
-
-          acc
-        end)
-      end)
-
-      noted = fn ->
-        decorations = BufferProcess.decorations(buf)
-        for line <- 0..9, Decorations.virtual_texts_for_line(decorations, line) != [], do: line
-      end
+      add_notes(buf, 2..7)
 
       assert :ok =
                BufferProcess.apply_edits(
@@ -355,29 +381,22 @@ defmodule Minga.Buffer.BufferChangedEventTest do
                  :user
                )
 
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{}}
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{sequence: 1}}
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{sequence: 2}}
 
       BufferProcess.undo(buf)
       assert BufferProcess.content(buf) == content
-      assert noted.() == [2, 3, 4, 5, 6, 7]
+      assert noted_lines(buf) == [2, 3, 4, 5, 6, 7]
 
       # The undo is two edits, the later place first, each under its own sequence.
       assert_receive {:minga_event, :buffer_changed,
-                      %BufferChangedEvent{
-                        delta: %EditDelta{start_position: {9, 0}},
-                        sequence: last
-                      }}
+                      %BufferChangedEvent{delta: %EditDelta{start_position: {9, 0}}, sequence: 3}}
 
       assert_receive {:minga_event, :buffer_changed,
-                      %BufferChangedEvent{
-                        delta: %EditDelta{start_position: {0, 0}},
-                        sequence: first
-                      }}
-
-      assert first == last + 1
+                      %BufferChangedEvent{delta: %EditDelta{start_position: {0, 0}}, sequence: 4}}
 
       BufferProcess.redo(buf)
-      assert noted.() == [2, 3, 4, 5, 6, 7]
+      assert noted_lines(buf) == [2, 3, 4, 5, 6, 7]
     end
 
     test "the conflict index after an undo is the one a fresh read of the text gives" do
@@ -493,7 +512,7 @@ defmodule Minga.Buffer.BufferChangedEventTest do
   end
 
   describe "find_and_replace broadcasts with its author key" do
-    test "sends nil delta (bulk op)" do
+    test "sends the replacement as an edit" do
       buf = start_supervised!({BufferProcess, content: "hello world"})
       {:ok, _msg} = BufferProcess.find_and_replace(buf, "hello", "goodbye", @minga)
 
@@ -501,7 +520,11 @@ defmodule Minga.Buffer.BufferChangedEventTest do
                       %BufferChangedEvent{
                         buffer: ^buf,
                         source: @minga,
-                        delta: nil
+                        delta: %EditDelta{
+                          start_byte: 0,
+                          old_end_byte: 5,
+                          inserted_text: "goodbye"
+                        }
                       }}
 
       assert BufferProcess.content(buf) == "goodbye world"
@@ -517,6 +540,26 @@ defmodule Minga.Buffer.BufferChangedEventTest do
 
       assert is_integer(version)
     end
+  end
+
+  defp add_notes(buf, lines) do
+    BufferProcess.batch_decorations(buf, fn decorations ->
+      Enum.reduce(lines, decorations, fn line, acc ->
+        {_id, acc} =
+          Decorations.add_virtual_text(acc, {line, 0},
+            segments: [{"note", Minga.Core.Face.new()}],
+            placement: :eol
+          )
+
+        acc
+      end)
+    end)
+  end
+
+  defp noted_lines(buf) do
+    decorations = BufferProcess.decorations(buf)
+    last = BufferProcess.line_count(buf) - 1
+    for line <- 0..last, Decorations.virtual_texts_for_line(decorations, line) != [], do: line
   end
 
   defp apply_step(buf, {:insert, at, text}) do

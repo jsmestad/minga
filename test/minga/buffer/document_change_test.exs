@@ -82,6 +82,42 @@ defmodule Minga.Buffer.DocumentChangeTest do
       assert {:ok, [_delta]} = change("a", "a" <> String.duplicate("x", 10), 10)
     end
 
+    test "a pure insertion or removal of many lines is one exact delta, whatever its size" do
+      lines = Enum.map_join(1..5_000, &"line #{&1}\n")
+
+      assert {:ok, [added]} = change("top\nend", "top\n" <> lines <> "end")
+      assert positions(added) == {{1, 0}, {1, 0}, {5_001, 0}}
+
+      assert {:ok, [removed]} = change("top\n" <> lines <> "end", "top\nend")
+      assert positions(removed) == {{1, 0}, {5_001, 0}, {1, 0}}
+    end
+
+    test "a rewrite of more lines than the split allows, or in more regions than are worth describing, is too large" do
+      old = Enum.map_join(1..1_200, &"line #{&1}\n")
+      rewritten = Enum.map_join(1..1_200, &"LINE #{&1}\n")
+      assert change(old, rewritten) == :too_large
+
+      # 65 changed lines, each separated from the next by an unchanged one.
+      few = Enum.map_join(1..130, &"line #{&1}\n")
+
+      scattered =
+        Enum.map_join(1..130, fn n ->
+          if rem(n, 2) == 1, do: "LINE #{n}\n", else: "line #{n}\n"
+        end)
+
+      assert change(few, scattered) == :too_large
+
+      # 64 changed lines are described.
+      within =
+        Enum.map_join(1..130, fn n ->
+          if rem(n, 2) == 1 and n < 128, do: "LINE #{n}\n", else: "line #{n}\n"
+        end)
+
+      assert {:ok, deltas} = change(few, within)
+      assert length(deltas) == 64
+      assert replay(few, deltas) == within
+    end
+
     property "replaying the deltas on the old text gives the new text, with positions that match their byte offsets" do
       text = StreamData.string([?a, ?b, ?\n, 0xE9, 0x65E5, 0x1F600], max_length: 30)
 
@@ -89,6 +125,9 @@ defmodule Minga.Buffer.DocumentChangeTest do
         case change(old, new) do
           :unchanged ->
             assert old == new
+
+          :too_large ->
+            flunk("a text this small is never too large")
 
           {:ok, deltas} ->
             assert replay(old, deltas) == new

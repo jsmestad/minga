@@ -1811,7 +1811,6 @@ defmodule Minga.Buffer.Process do
       {:ok, doc, patches} ->
         undo_source = EditSource.to_undo_source(source)
 
-        # Batch edits shift offsets between replacements, so consumers need a full content sync.
         state =
           apply_operation(state, {:batch, doc, patches}, source, {:batch, undo_source, :clear})
 
@@ -4784,7 +4783,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_batch(new_buf, undo_source, patches)
     |> mark_dirty()
-    |> clear_edits(source)
+    |> record_installed(state.document, source)
   end
 
   defp apply_operation(
@@ -4796,7 +4795,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_force(new_buf, undo_source, delta)
     |> mark_dirty()
-    |> clear_edits(delta, source)
+    |> record_installed(state.document, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:force_full, undo_source, :clear}) do
@@ -5324,14 +5323,14 @@ defmodule Minga.Buffer.Process do
     state
     |> restore_candidate(restore, history)
     |> restore_swap()
-    |> record_restore(state.document, EditSource.from_undo_source(restore.source))
+    |> record_installed(state.document, EditSource.from_undo_source(restore.source))
   end
 
-  # A restore installs a whole document. Its consumers are told the edits that lead there, so the parser, the
-  # renderer, decorations and a window's folds follow it as they follow typing. A restore too large to describe, or
-  # one that changed no byte, resets them as before.
-  @spec record_restore(state(), Document.t(), EditSource.t()) :: state()
-  defp record_restore(state, previous, source) do
+  # An undo, a redo, a batch or a find and replace installs a whole document. Its consumers are told the edits that
+  # lead there, so the parser, the renderer, decorations and a window's folds follow it as they follow typing. A
+  # change too large to describe, or one that changed no byte, resets them as before.
+  @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
+  defp record_installed(state, previous, source) do
     case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
       _unchanged_or_too_large -> clear_edits(state, source)
@@ -6408,22 +6407,8 @@ defmodule Minga.Buffer.Process do
   end
 
   # Clear pending edits to force HighlightSync into full content sync.
-  # Used for operations that publish no description of their change (multi-edit batches, full content
-  # replacement), and for an undo or redo too large to describe.
-  @spec clear_edits(state(), EditDelta.t(), EditSource.t()) :: state()
-  defp clear_edits(state, delta, source) do
-    state = %{
-      state
-      | change_log: ChangeLog.clear(state.change_log),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.apply_edit(state.conflict_index, state.document, delta)
-    }
-
-    defer_buffer_changed(state, nil, source)
-    state
-  end
-
+  # Used for operations that publish no description of their change (full content replacement), and for an undo,
+  # a redo or a batch too large to describe.
   @spec clear_edits(state(), EditSource.t()) :: state()
   defp clear_edits(state, source) do
     state = %{
