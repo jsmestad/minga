@@ -391,22 +391,18 @@ defmodule MingaEditor.UI.Picker.FileSource do
     :exit, _ -> %{}
   end
 
-  # Combine frecency and git-modified scores. Git-modified files get a flat
-  # boost of 5. Both boosts stack: frequently/recently opened AND modified = highest score.
+  # Each distinct Git status path adds five to its existing frecency score.
+  # History-only paths already have the right score.
   @spec build_score_map(%{String.t() => non_neg_integer()}, %{String.t() => atom()}) :: %{
           String.t() => non_neg_integer()
         }
   defp build_score_map(frecency_map, git_status_map) do
-    all_paths = Map.keys(frecency_map) ++ Map.keys(git_status_map)
-
-    Map.new(Enum.uniq(all_paths), fn path ->
-      frecency = Map.get(frecency_map, path, 0)
-      git_boost = if Map.has_key?(git_status_map, path), do: 5, else: 0
-      {path, frecency + git_boost}
+    Enum.reduce(git_status_map, frecency_map, fn {path, _status}, scores ->
+      Map.update(scores, path, 5, &(&1 + 5))
     end)
   end
 
-  # Sort items by combined score (frecency + git-modified), preserving filesystem order for unscored.
+  # Keep inventory order only when neither source provided any score.
   @spec sort_by_score([Item.t()], %{String.t() => non_neg_integer()}) :: [Item.t()]
   defp sort_by_score(items, score_map) when map_size(score_map) == 0, do: items
 

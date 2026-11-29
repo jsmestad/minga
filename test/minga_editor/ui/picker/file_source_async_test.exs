@@ -3,6 +3,9 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
 
   use ExUnit.Case, async: false
 
+  alias Minga.Git.Repo, as: GitRepo
+  alias Minga.Git.StatusEntry
+  alias Minga.Git.Stub, as: GitStub
   alias Minga.Project
   alias Minga.Project.Root
   alias Minga.Project.SlowFileFind
@@ -135,6 +138,64 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
             %{project_activation_id: ^activation_id}} = FileSource.async_fetch(live)
 
     assert [^item] = FileSource.candidates(live)
+  end
+
+  test "frecency and Git scores stack once per path and keep the last Git status",
+       %{tmp_dir: project} do
+    files = ~w(z-git.ex plain.ex z-visited.ex b-git.ex a-visited.ex)
+    Enum.each(["off-list.ex" | files], &File.write!(Path.join(project, &1), "text"))
+
+    events = :"picker_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Registry, keys: :duplicate, name: events})
+    Minga.Events.subscribe(:project_rebuilt, events)
+
+    server =
+      start_supervised!(
+        {Project,
+         name: nil,
+         subscribe: false,
+         command_frecency: %{},
+         file_find_module: SlowFileFind,
+         events_registry: events}
+      )
+
+    {:ok, root} = Root.directory(project)
+    {:ok, _snapshot} = Project.activate(server, root)
+    %{rebuild_pid: worker} = :sys.get_state(server)
+    :ok = SlowFileFind.complete(worker, {:ok, files})
+    assert_receive {:minga_event, :project_rebuilt, %{root: ^project}}, 1_000
+
+    context = TestHelpers.base_state(content: "initial") |> Context.from_editor_state()
+    context = %{context | project_server: server}
+    assert Enum.map(FileSource.candidates(context), & &1.id.path) == files
+
+    :ok = Project.record_file_for_root(server, root, "off-list.ex")
+    assert Enum.map(FileSource.candidates(context), & &1.id.path) == Enum.sort(files)
+
+    :ok = Project.record_file_for_root(server, root, "a-visited.ex")
+    :ok = Project.record_file_for_root(server, root, "z-visited.ex")
+    :ok = GitStub.set_root(project, project)
+
+    :ok =
+      GitStub.set_status(project, [
+        %StatusEntry{path: "off-list-git.ex", status: :deleted, staged: false},
+        %StatusEntry{path: "z-git.ex", status: :added, staged: true},
+        %StatusEntry{path: "b-git.ex", status: :modified, staged: false},
+        %StatusEntry{path: "z-git.ex", status: :unknown, staged: false},
+        %StatusEntry{path: "z-visited.ex", status: :modified, staged: false}
+      ])
+
+    on_exit(fn -> GitStub.clear(project) end)
+    repo = start_supervised!({GitRepo, git_root: project, events_registry: events})
+    :ok = GitRepo.await_refresh(repo)
+
+    assert Enum.map(FileSource.candidates(context), &{&1.id.path, &1.meta.git}) == [
+             {"z-visited.ex", :modified},
+             {"a-visited.ex", nil},
+             {"b-git.ex", :modified},
+             {"z-git.ex", :unknown},
+             {"plain.ex", nil}
+           ]
   end
 
   test "selection uses the candidate root after the file tree changes", %{tmp_dir: tmp_dir} do
