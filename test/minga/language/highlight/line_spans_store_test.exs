@@ -7,6 +7,8 @@ defmodule Minga.Language.Highlight.LineSpansStoreTest do
   use ExUnitProperties
 
   alias Minga.Language.Highlight.LineSpans
+  alias Minga.Language.Highlight.Span
+  alias Minga.Test.LineSpansEncoder
 
   # A line's binary only has to be a whole number of records for `records/2`; the store compares bytes.
   defp rec(capture_id), do: <<0::32, 1::32, 1::32, capture_id::16, 0::16, 0::16, 0::8>>
@@ -147,6 +149,101 @@ defmodule Minga.Language.Highlight.LineSpansStoreTest do
       assert only |> LineSpans.splice([{1, 2, 1}]) |> LineSpans.any_records?()
       refute only |> LineSpans.splice([{1, 1, 0}]) |> LineSpans.any_records?()
     end
+  end
+
+  describe "splice/2 inside multi-line spans" do
+    # Line 0 "a", lines 1 to 3 a block comment (capture 1), and on lines 1 and 2 a nested string (capture 2).
+    @text "a\n/* \"b\n c\" \n d */\ne"
+    @comment Span.new(2, 18, 1)
+    @string Span.new(5, 11, 2)
+
+    defp nested_store,
+      do: LineSpans.reset(LineSpans.new(0), LineSpansEncoder.encode([@comment, @string], @text))
+
+    defp comment_store,
+      do: LineSpans.reset(LineSpans.new(0), LineSpansEncoder.encode([@comment], @text))
+
+    # Each record as {start_col, end_col, width, capture_id, continued_above, continues_below}.
+    defp shape(store) do
+      for index <- 0..(LineSpans.line_count(store) - 1)//1 do
+        for r <- LineSpans.records(store, index),
+            do:
+              {r.start_col, r.end_col, r.width, r.capture_id, r.continued_above,
+               r.continues_below}
+      end
+    end
+
+    @comment_through {0, :line_end, 16, 1, true, true}
+
+    # {name, store, splices, the shape of the lines from the first spliced line on}
+    @inside_cases [
+      {"one line inserted inside a span continues it", :comment, [{1, 1, 2}],
+       [[{0, :line_end, 16, 1, false, true}], [@comment_through], [@comment_through]]},
+      {"three lines inserted inside a span all continue it", :comment, [{2, 1, 4}],
+       [
+         [@comment_through],
+         [@comment_through],
+         [@comment_through],
+         [@comment_through],
+         [{0, 5, 16, 1, true, false}]
+       ]},
+      {"a line inserted after a span's last line has no records", :comment, [{3, 1, 2}],
+       [[{0, 5, 16, 1, true, false}], [], []]},
+      {"a line inserted between nested spans continues both, outer first", :nested, [{1, 1, 2}],
+       [
+         [{0, :line_end, 16, 1, false, true}, {3, :line_end, 6, 2, false, true}],
+         [@comment_through, {0, :line_end, 6, 2, true, true}],
+         [@comment_through, {0, 3, 6, 2, true, false}]
+       ]}
+    ]
+
+    for {name, which, splices, shape} <- @inside_cases do
+      test name do
+        before = if unquote(which) == :nested, do: nested_store(), else: comment_store()
+        first = elem(hd(unquote(Macro.escape(splices))), 0)
+        spliced = LineSpans.splice(before, unquote(Macro.escape(splices)))
+
+        expected = unquote(Macro.escape(shape))
+        assert spliced |> shape() |> Enum.slice(first, length(expected)) == expected
+
+        assert_paired(spliced)
+      end
+    end
+
+    test "Enter in the middle of a line that continues a span below continues it on the new line" do
+      spliced = LineSpans.splice(comment_store(), [{2, 1, 2}])
+
+      assert Enum.at(shape(spliced), 3) == [@comment_through]
+      assert Enum.at(shape(spliced), 4) == [{0, 5, 16, 1, true, false}]
+      assert_paired(spliced)
+    end
+
+    test "deleting lines inside a span and joining a span's last line keep the store usable" do
+      for splices <- [[{1, 2, 1}], [{3, 2, 1}], [{2, 2, 1}]] do
+        spliced = LineSpans.splice(nested_store(), splices)
+        assert LineSpans.line_count(spliced) == 4
+        assert Enum.all?(0..3, &is_list(LineSpans.records(spliced, &1)))
+      end
+
+      # Lines 1 and 2 inside the comment become one; the line after still continues from it.
+      inside = LineSpans.splice(comment_store(), [{1, 2, 1}])
+      assert Enum.at(shape(inside), 1) == [{0, :line_end, 16, 1, false, true}]
+      assert Enum.at(shape(inside), 2) == [{0, 5, 16, 1, true, false}]
+      assert_paired(inside)
+    end
+
+    # The continues_below records of each line, in order, are the continued_above records of the next.
+    defp assert_paired(store) do
+      for index <- 0..(LineSpans.line_count(store) - 2)//1 do
+        below = for r <- LineSpans.records(store, index), r.continues_below, do: key(r)
+        above = for r <- LineSpans.records(store, index + 1), r.continued_above, do: key(r)
+
+        assert below == above,
+               "lines #{index} and #{index + 1} do not pair: #{inspect({below, above})}"
+      end
+    end
+
+    defp key(r), do: {r.capture_id, r.width, r.layer, r.pattern_index}
   end
 
   describe "records/2" do

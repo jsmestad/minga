@@ -130,8 +130,6 @@ defmodule Minga.Protocol.Opcodes do
   def request_document_symbols, do: 0x43
 
   # Parser Responses
-  @spec highlight_spans() :: non_neg_integer()
-  def highlight_spans, do: 0x30
   @spec highlight_names() :: non_neg_integer()
   def highlight_names, do: 0x31
   @spec grammar_loaded() :: non_neg_integer()

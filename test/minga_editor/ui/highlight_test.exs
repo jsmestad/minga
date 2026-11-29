@@ -4,6 +4,7 @@ defmodule Minga.HighlightTest do
   alias Minga.Core.Face
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
+  alias Minga.Test.HighlightFixture
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.Theme
 
@@ -23,25 +24,53 @@ defmodule Minga.HighlightTest do
     end)
   end
 
+  # A highlight without spans, and the absolute spans a test places in a document with `styles/3` or `visible/2`.
   defp highlight_with(attrs) do
     theme = Keyword.get(attrs, :theme, %{})
+    hl = Highlight.new(theme) |> Highlight.put_names(Keyword.get(attrs, :capture_names, []))
+    {hl, Keyword.get(attrs, :spans, [])}
+  end
 
-    Highlight.new(theme)
-    |> Highlight.put_names(Keyword.get(attrs, :capture_names, []))
-    |> Highlight.put_spans(Keyword.get(attrs, :version, 1), Keyword.get(attrs, :spans, []))
+  # A highlight holding the spans as a parse result of a document whose lines are long enough for every span.
+  defp stored({hl, spans}),
+    do: HighlightFixture.with_spans(hl, spans, String.duplicate("x", 300_000))
+
+  # Paints `line`, which starts at byte `offset` of a document that has room for every span before and after it.
+  defp styles({hl, spans}, line, offset), do: hd(visible({hl, spans}, [{line, offset}]))
+
+  # Paints consecutive lines at their byte offsets. Padding lines fill the bytes between them.
+  defp visible({hl, spans}, lines) do
+    {text, indexes} = document(lines)
+    stored = HighlightFixture.with_spans(hl, spans, text)
+
+    for {{line, offset}, index} <- Enum.zip(lines, indexes),
+        do: Highlight.styles_for_line(stored, index, line, offset, nil)
+  end
+
+  defp document(lines) do
+    {parts, indexes, _next_byte, _next_line} =
+      Enum.reduce(lines, {[], [], 0, 0}, fn {line, offset}, {parts, indexes, at, index} ->
+        {parts, index} =
+          if offset > at,
+            do: {[String.duplicate(" ", offset - at - 1) <> "\n" | parts], index + 1},
+            else: {parts, index}
+
+        {[line <> "\n" | parts], [index | indexes], offset + byte_size(line) + 1, index + 1}
+      end)
+
+    {IO.iodata_to_binary(Enum.reverse([String.duplicate(" ", 1_000) | parts])),
+     Enum.reverse(indexes)}
   end
 
   describe "render fingerprint" do
-    test "every highlight input invalidates rendering, including same-version span replacements" do
-      original =
-        highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)], version: 5)
-
+    test "every highlight input invalidates rendering, including a replacement with the same spans" do
+      original = stored(highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)]))
       correlation = EventCorrelation.new(make_ref(), 5)
       correlated = Highlight.correlate(original, correlation)
 
       changes = [
-        Highlight.put_spans(original, 5, [Span.new(4, 7, 0)]),
-        Highlight.put_spans(original, 6, [Span.new(0, 3, 0)]),
+        HighlightFixture.with_spans(original, [Span.new(4, 7, 0)], "xxxxxxxx"),
+        HighlightFixture.with_spans(original, [Span.new(0, 3, 0)], "xxxxxxxx"),
         Highlight.put_names(original, ["string"]),
         Highlight.retheme(original, Theme.get!(:one_light)),
         Highlight.with_face_registry(
@@ -68,27 +97,22 @@ defmodule Minga.HighlightTest do
       refute Highlight.fingerprint(accepted) == Highlight.fingerprint(correlated)
     end
 
-    test "accepted span updates advance identity while repeated semantic composition stays stable" do
+    test "every accepted result advances identity while repeated semantic composition stays stable" do
       spans = [Span.new(0, 3, 0)]
-      original = highlight_with(capture_names: ["keyword"], spans: spans, version: 5)
-      rebuilt = highlight_with(capture_names: ["keyword"], spans: spans, version: 5)
+      original = stored(highlight_with(capture_names: ["keyword"], spans: spans))
+      rebuilt = stored(highlight_with(capture_names: ["keyword"], spans: spans))
       refute Highlight.fingerprint(original) == Highlight.fingerprint(rebuilt)
-
-      refute Highlight.fingerprint(Highlight.put_spans(original, 5, spans)) ==
-               Highlight.fingerprint(original)
 
       assert Highlight.fingerprint(original) ==
                Highlight.fingerprint(
                  Highlight.with_face_registry(original, original.face_registry)
                )
 
-      assert Highlight.put_spans(original, 4, [Span.new(4, 7, 0)]) == original
-
       semantic = {5, {"@lsp.type.variable"}, {Span.new(0, 3, 0, 0, 2)}}
       composed = Highlight.compose_semantic_layer(original, semantic)
 
       assert Highlight.fingerprint(composed) ==
-               Highlight.fingerprint(Highlight.compose_semantic_layer(rebuilt, semantic))
+               Highlight.fingerprint(Highlight.compose_semantic_layer(original, semantic))
 
       assert Highlight.fingerprint(composed) ==
                Highlight.fingerprint(
@@ -108,12 +132,14 @@ defmodule Minga.HighlightTest do
     end
 
     test "fingerprint reductions do not grow with the document's span count" do
-      small = highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)])
+      small = stored(highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)]))
 
       large =
-        highlight_with(
-          capture_names: ["keyword"],
-          spans: for(i <- 0..64_999, do: Span.new(i * 4, i * 4 + 3, 0))
+        stored(
+          highlight_with(
+            capture_names: ["keyword"],
+            spans: for(i <- 0..64_999, do: Span.new(i * 4, i * 4 + 3, 0))
+          )
         )
 
       small_cost = fingerprint_reductions(small)
@@ -167,11 +193,10 @@ defmodule Minga.HighlightTest do
   end
 
   describe "state construction and versioning" do
-    test "new, custom themes, capture names, and span versions keep their public contracts" do
+    test "new, custom themes and capture names keep their public contracts" do
       hl = Highlight.new()
-      assert hl.version == 0
-      assert hl.spans == {}
       assert hl.capture_names == {}
+      refute Highlight.has_line_spans?(hl)
       assert is_map(hl.theme)
       assert map_size(hl.theme) > 0
 
@@ -181,20 +206,6 @@ defmodule Minga.HighlightTest do
       assert Highlight.new()
              |> Highlight.put_names(["keyword", "string"])
              |> Map.fetch!(:capture_names) == {"keyword", "string"}
-
-      spans1 = [Span.new(0, 5, 0)]
-      spans2 = [Span.new(0, 3, 1)]
-
-      stored = Highlight.new() |> Highlight.put_spans(1, spans1)
-      assert stored.version == 1
-      assert stored.spans == List.to_tuple(spans1)
-
-      stale = stored |> Highlight.put_spans(5, spans1) |> Highlight.put_spans(3, spans2)
-      assert stale.version == 5
-      assert stale.spans == List.to_tuple(spans1)
-
-      equal = Highlight.new() |> Highlight.put_spans(5, spans1) |> Highlight.put_spans(5, spans2)
-      assert equal.spans == List.to_tuple(spans2)
     end
 
     test "line byte offsets count newlines and unicode bytes" do
@@ -216,15 +227,29 @@ defmodule Minga.HighlightTest do
         {0, {"@lsp.type.variable", "@lsp.type.function"},
          {Span.new(0, 3, 0, 0, 2), Span.new(4, 7, 1, 0, 2), Span.new(10, 13, 1, 0, 2)}}
 
-      composed = Highlight.compose_semantic_layer(parser, semantic)
+      {parser_hl, parser_spans} = parser
+
+      stored_parser =
+        HighlightFixture.with_spans(
+          parser_hl,
+          parser_spans,
+          "def name\n" <> String.duplicate(" ", 200)
+        )
+
+      composed = Highlight.compose_semantic_layer(stored_parser, semantic)
 
       assert composed.capture_names == {"keyword", "@lsp.type.variable", "@lsp.type.function"}
-      assert Enum.map(Tuple.to_list(composed.spans), & &1.capture_id) == [0, 1, 1, 2, 2, 0]
-      assert parser.capture_names == {"keyword", "@lsp.type.variable"}
-      assert tuple_size(parser.spans) == 3
+      assert stored_parser.capture_names == {"keyword", "@lsp.type.variable"}
+
+      assert Highlight.captures_starting_on_line(composed, 0, 0, 8) == [
+               {0, 3, "keyword"},
+               {0, 3, "@lsp.type.variable"},
+               {4, 5, "@lsp.type.variable"},
+               {4, 3, "@lsp.type.function"}
+             ]
 
       assert_segments(
-        Highlight.styles_for_visible_lines(composed, [{"def name", 0}]) |> List.first(),
+        Highlight.styles_for_line(composed, 0, "def name", 0, nil),
         [
           {"def", fg: 0x00FF00},
           {" ", []},
@@ -242,13 +267,15 @@ defmodule Minga.HighlightTest do
       composed = Highlight.compose_semantic_layer(parser, {names, List.to_tuple(spans)})
 
       assert composed.capture_names == {"keyword", "variable", "variable", "function", "class"}
-      assert Enum.map(Tuple.to_list(composed.spans), & &1.capture_id) == [3, 2, 3, 4, 2]
+
+      assert composed |> Highlight.captures_starting_on_line(0, 0, 5) |> Enum.map(&elem(&1, 2)) ==
+               ["function", "variable", "function", "class", "variable"]
     end
   end
 
-  describe "styles_for_line/3" do
+  describe "styles_for_line/5" do
     test "empty or non-overlapping input returns unstyled or empty segments" do
-      assert_segments(Highlight.styles_for_line(Highlight.new(), "hello world", 0), [
+      assert_segments(styles({Highlight.new(), []}, "hello world", 0), [
         {"hello world", []}
       ])
 
@@ -259,7 +286,7 @@ defmodule Minga.HighlightTest do
           theme: %{"keyword" => [fg: 0xFF0000]}
         )
 
-      assert Highlight.styles_for_line(with_span, "", 5) == []
+      assert styles(with_span, "", 5) == []
 
       excluded =
         highlight_with(
@@ -268,7 +295,7 @@ defmodule Minga.HighlightTest do
           theme: %{"keyword" => [fg: 0xFF0000]}
         )
 
-      assert_segments(Highlight.styles_for_line(excluded, "hello", 0), [{"hello", []}])
+      assert_segments(styles(excluded, "hello", 0), [{"hello", []}])
     end
 
     test "unicode boundaries preserve valid text and style only complete characters" do
@@ -283,7 +310,7 @@ defmodule Minga.HighlightTest do
         )
 
       line = "# ── Server Callbacks ──────"
-      text = Highlight.styles_for_line(mismatched, line, 0) |> joined_text()
+      text = styles(mismatched, line, 0) |> joined_text()
       assert String.valid?(text)
       assert text == line
 
@@ -294,7 +321,7 @@ defmodule Minga.HighlightTest do
           theme: %{"comment" => [fg: 0x888888]}
         )
 
-      assert Highlight.styles_for_line(partial, "──", 0) |> joined_text() |> byte_size() ==
+      assert styles(partial, "──", 0) |> joined_text() |> byte_size() ==
                byte_size("──")
 
       complete =
@@ -304,7 +331,7 @@ defmodule Minga.HighlightTest do
           theme: %{"comment" => [fg: 0x888888]}
         )
 
-      assert_segments(Highlight.styles_for_line(complete, "──", 0), [
+      assert_segments(styles(complete, "──", 0), [
         {"─", fg: 0x888888},
         {"─", []}
       ])
@@ -378,7 +405,7 @@ defmodule Minga.HighlightTest do
       ]
 
       for {hl, line, offset, expected} <- cases do
-        assert_segments(Highlight.styles_for_line(hl, line, offset), expected)
+        assert_segments(styles(hl, line, offset), expected)
       end
     end
 
@@ -393,7 +420,7 @@ defmodule Minga.HighlightTest do
           theme: %{"keyword" => [fg: 0xFF0000], "keyword.function" => [fg: 0x00FF00]}
         )
 
-      assert_segments(Highlight.styles_for_line(same_width, "defmodule Foo do", 0), [
+      assert_segments(styles(same_width, "defmodule Foo do", 0), [
         {"defmodule", fg: 0x00FF00},
         {" Foo do", []}
       ])
@@ -408,7 +435,7 @@ defmodule Minga.HighlightTest do
           theme: %{"keyword" => [fg: 0xFF0000], "string" => [fg: 0x00FF00]}
         )
 
-      assert Highlight.styles_for_line(partial, "hello world", 0) |> joined_text() ==
+      assert styles(partial, "hello world", 0) |> joined_text() ==
                "hello world"
 
       injection =
@@ -421,7 +448,7 @@ defmodule Minga.HighlightTest do
           theme: %{"outer.keyword" => [fg: 0xFF0000], "injection.string" => [fg: 0x00FF00]}
         )
 
-      assert_segments(Highlight.styles_for_line(injection, "hello world", 0), [
+      assert_segments(styles(injection, "hello world", 0), [
         {"hello", fg: 0x00FF00},
         {" worl", fg: 0x00FF00},
         {"d", []}
@@ -440,7 +467,7 @@ defmodule Minga.HighlightTest do
           theme: %{"embedded" => [fg: 0xAAAAAA], "punctuation.special" => [fg: 0xFF0000]}
         )
 
-      assert_segments(Highlight.styles_for_line(interpolation, ~S(#{content}), 0), [
+      assert_segments(styles(interpolation, ~S(#{content}), 0), [
         {~S(#{), fg: 0xFF0000},
         {"content", fg: 0xAAAAAA},
         {"}", fg: 0xFF0000}
@@ -459,7 +486,7 @@ defmodule Minga.HighlightTest do
         )
 
       assert_segments(
-        Highlight.styles_for_line(attributes, "@reference_forms [:alias, :import, :require]", 0),
+        styles(attributes, "@reference_forms [:alias, :import, :require]", 0),
         [
           {"@reference_forms [", fg: 0xDA8548},
           {":alias", fg: 0xAA00FF},
@@ -486,7 +513,7 @@ defmodule Minga.HighlightTest do
           }
         )
 
-      assert_segments(Highlight.styles_for_line(three_levels, "01234567890123456789", 0), [
+      assert_segments(styles(three_levels, "01234567890123456789", 0), [
         {"01234", fg: 0x111111},
         {"567", fg: 0x222222},
         {"8901", fg: 0x333333},
@@ -496,9 +523,9 @@ defmodule Minga.HighlightTest do
     end
   end
 
-  describe "styles_for_visible_lines/2" do
+  describe "styles_for_visible_lines/4" do
     test "batch styling matches per-line styling and handles empty highlights" do
-      empty = Highlight.styles_for_visible_lines(Highlight.new(), [{"hello", 0}, {"world", 6}])
+      empty = visible({Highlight.new(), []}, [{"hello", 0}, {"world", 6}])
       assert_segments(Enum.at(empty, 0), [{"hello", []}])
       assert_segments(Enum.at(empty, 1), [{"world", []}])
 
@@ -515,9 +542,9 @@ defmodule Minga.HighlightTest do
       lines = [{"def foo", 0}, {"world", 8}]
 
       per_line =
-        Enum.map(lines, fn {text, offset} -> Highlight.styles_for_line(hl, text, offset) end)
+        Enum.map(lines, fn {text, offset} -> styles(hl, text, offset) end)
 
-      assert Highlight.styles_for_visible_lines(hl, lines) == per_line
+      assert visible(hl, lines) == per_line
     end
 
     test "batch styling carries multi-line spans and watermark state across visible lines" do
@@ -529,7 +556,7 @@ defmodule Minga.HighlightTest do
         )
 
       result =
-        Highlight.styles_for_visible_lines(multiline, [{"first", 0}, {"second", 6}, {"third", 13}])
+        visible(multiline, [{"first", 0}, {"second", 6}, {"third", 13}])
 
       assert_segments(Enum.at(result, 0), [{"first", fg: 0x888888}])
       assert_segments(Enum.at(result, 1), [{"second", fg: 0x888888}])
@@ -546,7 +573,7 @@ defmodule Minga.HighlightTest do
         )
 
       result =
-        Highlight.styles_for_visible_lines(watermark, [
+        visible(watermark, [
           {"def foo", 0},
           {"hello", 8},
           {"world", 14}
@@ -588,13 +615,10 @@ defmodule Minga.HighlightTest do
       key_span = Span.new(0, 3, 0)
       value_span = Span.new(5, 12, 1)
 
-      hl =
-        Highlight.from_theme(theme)
-        |> Highlight.put_names(["property", "string"])
-        |> Highlight.put_spans(1, [key_span, value_span])
+      hl = Highlight.from_theme(theme) |> Highlight.put_names(["property", "string"])
 
       [{"key", key_face}, {": ", _gap}, {~s("value"), value_face}] =
-        Highlight.styles_for_line(hl, line, 0)
+        styles({hl, [key_span, value_span]}, line, 0)
 
       registry = hl.face_registry
       default_fg = MingaEditor.UI.Face.Registry.style_for(registry, "default").fg
@@ -613,13 +637,13 @@ defmodule Minga.HighlightTest do
   end
 
   describe "retheme/2" do
-    test "swaps colors to the new theme while preserving spans, version, and capture names" do
+    test "swaps colors to the new theme while preserving the line store and capture names" do
       spans = [Span.new(0, 7, 0)]
 
       hl =
         Highlight.from_theme(MingaEditor.UI.Theme.get!(:doom_one))
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(3, spans)
+        |> HighlightFixture.with_spans(spans, "keyword")
 
       before_fg = MingaEditor.UI.Face.Registry.style_for(hl.face_registry, "keyword").fg
 
@@ -627,8 +651,7 @@ defmodule Minga.HighlightTest do
       rethemed = Highlight.retheme(hl, one_light)
 
       # Parse results are theme-independent and survive the swap.
-      assert rethemed.version == 3
-      assert rethemed.spans == List.to_tuple(spans)
+      assert rethemed.syntax == hl.syntax
       assert rethemed.capture_names == {"keyword"}
 
       # Colors come from the new theme.

@@ -7,6 +7,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   # and exercise shell switching through the global shell registry.
   use ExUnit.Case, async: false
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Editing.Completion
   alias MingaEditor.CompletionHandling
@@ -1675,7 +1676,11 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
       assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
       assert effects == [:render_now]
-      assert Map.fetch!(new_state.parser.highlighting.highlights, buffer).spans == {}
+
+      refute Highlight.has_line_spans?(
+               Map.fetch!(new_state.parser.highlighting.highlights, buffer)
+             )
+
       assert {0, names, spans} = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
       assert names == {"@lsp.type.variable"}
       assert [%Minga.Language.Highlight.Span{layer: 2}] = Tuple.to_list(spans)
@@ -2331,7 +2336,9 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
             Highlighting.put_highlight(
               state.parser.highlighting,
               buffer,
-              Highlight.new() |> Highlight.put_names(names) |> Highlight.put_spans(1, spans)
+              Highlight.new()
+              |> Highlight.put_names(names)
+              |> HighlightFixture.with_spans(spans, String.duplicate("x", 4_096))
             )
           )
     }

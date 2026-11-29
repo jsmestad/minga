@@ -24,8 +24,8 @@ defmodule Minga.Parser.EventRouter do
           | {:reply, :unsupported | :unavailable, SnippetState.t(), ParseSync.t()}
   @type highlight_source_event ::
           {:highlight_names, non_neg_integer(), [String.t()]}
-          | {:highlight_spans, non_neg_integer(), non_neg_integer(),
-             [Minga.Language.Highlight.Span.t()]}
+          | {:highlight_line_spans, non_neg_integer(), non_neg_integer(),
+             Minga.Language.Highlight.LineSpans.lines()}
 
   @doc """
   Starts a synchronous snippet highlight request or reports an unsupported grammar.
@@ -80,7 +80,7 @@ defmodule Minga.Parser.EventRouter do
       {:ok, {:highlight_names, _buffer_id, _names} = event} ->
         handle_highlight_or_broadcast(event, port, work, snippets, subscribers)
 
-      {:ok, {:highlight_spans, _buffer_id, _version, _spans} = event} ->
+      {:ok, {:highlight_line_spans, _buffer_id, _version, _lines} = event} ->
         handle_highlight_or_broadcast(event, port, work, snippets, subscribers)
 
       {:ok, {:language_at_response, _barrier_id, _language} = event} ->
@@ -146,7 +146,7 @@ defmodule Minga.Parser.EventRouter do
     case PortLifecycle.write_unit(port, work.in_flight, {:snippet, key}, commands) do
       {:ok, in_flight} ->
         timer_ref = Process.send_after(self(), {:highlight_source_timeout, buffer_id}, timeout)
-        pending = %{from: from, names: nil, spans: nil, timer_ref: timer_ref}
+        pending = %{from: from, names: nil, lines: nil, timer_ref: timer_ref}
         {^buffer_id, snippets} = SnippetState.allocate(snippets, pending)
         {:noreply, snippets, ParseSync.put_in_flight(work, in_flight)}
 
@@ -202,12 +202,12 @@ defmodule Minga.Parser.EventRouter do
     do: update_highlight_pending(buffer_id, :names, names, port, work, snippets)
 
   defp handle_highlight_event(
-         {:highlight_spans, buffer_id, _version, spans},
+         {:highlight_line_spans, buffer_id, _version, lines},
          port,
          work,
          snippets
        ),
-       do: update_highlight_pending(buffer_id, :spans, spans, port, work, snippets)
+       do: update_highlight_pending(buffer_id, :lines, lines, port, work, snippets)
 
   @spec broadcast_or_drop_snippet_event(
           term(),
@@ -246,7 +246,6 @@ defmodule Minga.Parser.EventRouter do
   @spec editor_event_identity(term()) ::
           {non_neg_integer(), pos_integer() | :unversioned}
           | :global
-  defp editor_event_identity({:highlight_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:conceal_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:fold_ranges, id, version, _}), do: {id, version}
@@ -283,9 +282,6 @@ defmodule Minga.Parser.EventRouter do
   @spec strip_editor_identity(term()) :: term()
   defp strip_editor_identity({:highlight_names, _id, value}), do: {:highlight_names, value}
 
-  defp strip_editor_identity({:highlight_spans, _id, _version, value}),
-    do: {:highlight_spans, value}
-
   defp strip_editor_identity({:highlight_line_spans, _id, _version, value}),
     do: {:highlight_line_spans, value}
 
@@ -297,8 +293,8 @@ defmodule Minga.Parser.EventRouter do
 
   @spec update_highlight_pending(
           non_neg_integer(),
-          :names | :spans,
-          [term()],
+          :names | :lines,
+          [String.t()] | Minga.Language.Highlight.LineSpans.lines(),
           port() | nil,
           ParseSync.t(),
           SnippetState.t()
@@ -324,14 +320,14 @@ defmodule Minga.Parser.EventRouter do
           {:handled, ParseSync.t(), SnippetState.t()}
   defp maybe_complete_highlight(
          buffer_id,
-         %{names: names, spans: spans} = pending,
+         %{names: names, lines: lines} = pending,
          port,
          work,
          snippets
        )
-       when is_list(names) and is_list(spans) do
+       when is_list(names) and is_tuple(lines) do
     Process.cancel_timer(pending.timer_ref)
-    GenServer.reply(pending.from, {:ok, names, spans})
+    GenServer.reply(pending.from, {:ok, names, lines})
     {_pending, snippets} = SnippetState.pop(snippets, buffer_id)
     {:handled, close_snippet_buffer(work, port, buffer_id), snippets}
   end
@@ -341,7 +337,7 @@ defmodule Minga.Parser.EventRouter do
 
   # Parse completion is its own message, the last of every parse, so the editor has every result of the parse (fold
   # ranges, conceals, symbols) when it learns the parse is done (#4314). A snippet parse already finished with its
-  # spans; its completion is dropped.
+  # line spans; its completion is dropped.
   @spec complete_parse(
           ParseSync.t(),
           port() | nil,
@@ -378,9 +374,6 @@ defmodule Minga.Parser.EventRouter do
 
   @spec event_buffer_id(term()) :: non_neg_integer() | nil
   defp event_buffer_id({:highlight_names, id, _}), do: id
-  defp event_buffer_id({:highlight_spans, id, _, _}), do: id
-
-  # A snippet's line spans arrive after its names and spans completed it, so they take the late-snippet drop.
   defp event_buffer_id({:highlight_line_spans, id, _, _}), do: id
   defp event_buffer_id({:injection_ranges, id, _}), do: id
   defp event_buffer_id({:fold_ranges, id, _, _}), do: id

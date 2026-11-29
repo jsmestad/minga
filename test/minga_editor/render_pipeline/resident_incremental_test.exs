@@ -3,6 +3,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   use ExUnit.Case, async: true
 
+  alias MingaEditor.UI.Face.Registry, as: FaceRegistry
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.EditDelta
@@ -52,16 +53,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  # Installs `spans` the way a parse result does: absolute spans, and per-line records.
+  # Installs `spans` the way a parse result does, as per-line records.
   # The records are for the buffer's current text and change sequence.
   defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
     {_version, sequence} = BufferProcess.sync_revision(buffer)
     correlation = EventCorrelation.new(make_ref(), version, sequence)
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
 
-    highlight
-    |> Highlight.put_spans(version, spans)
-    |> Highlight.put_line_spans(correlation, lines)
+    Highlight.put_line_spans(highlight, correlation, lines)
   end
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
@@ -95,7 +94,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   end
 
   # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
-  # It sends spans, then line spans, under one correlation.
+  # It sends the result's line spans under the parse's correlation.
   defp deliver_parse(%{editor: editor} = state, spans) do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
@@ -104,17 +103,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
 
-    editor =
-      Enum.reduce([{:highlight_spans, spans}, {:highlight_line_spans, lines}], editor, fn payload,
-                                                                                          editor ->
-        {editor, _effects} =
-          HighlightHandler.handle(
-            editor,
-            {:minga_highlight, {:buffer_event, buffer, correlation, payload}}
-          )
-
-        editor
-      end)
+    {editor, _effects} =
+      HighlightHandler.handle(
+        editor,
+        {:minga_highlight, {:buffer_event, buffer, correlation, {:highlight_line_spans, lines}}}
+      )
 
     %{state | editor: editor}
   end
@@ -1560,6 +1553,142 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     {presentation.anchor_top, presentation.visible_start_line, presentation.visible_end_line,
      presentation.overscan_start_line, presentation.overscan_end_line}
+  end
+
+  test "a line opened inside a multi-line string paints as string before its result, and as a fresh frame after" do
+    lines =
+      for index <- 0..299 do
+        cond do
+          index == 10 -> "x = \"\"\""
+          index in 11..19 -> "  text"
+          index == 20 -> "\"\"\""
+          true -> "ordinary line"
+        end
+      end
+
+    content = Enum.join(lines, "\n")
+    {open, 3} = :binary.match(content, "\"\"\"")
+    close = lines |> Enum.take(20) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+    editor = gui_state(content: content, rows: 30, cols: 60, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+
+    syntax =
+      editor.appearance.theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(["string"])
+      |> with_spans(buffer, 1, [HighlightSpan.new(open, close + 3, 0)])
+
+    highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
+    editor = %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
+    state = warm(editor)
+
+    # o on line 12, then x: the frame is drawn before the buffer change reaches the highlight and before any result.
+    at = lines |> Enum.take(13) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2)) |> Kernel.-(1)
+    assert :ok = BufferProcess.move_to(buffer, {12, 6})
+    assert :ok = BufferProcess.insert_text(buffer, "\nx")
+
+    typed =
+      {EditDelta.insertion(at, {12, 6}, "\nx", {13, 1}), BufferProcess.sync_revision(buffer)}
+
+    {model, state} = build_frame(state)
+
+    string_fg =
+      Highlight.from_theme(editor.appearance.theme).face_registry
+      |> FaceRegistry.style_for("string")
+      |> Map.fetch!(:fg)
+
+    new_row =
+      model.row_delta.splices |> Enum.flat_map(& &1.insert_rows) |> Enum.find(&(&1.text == "x"))
+
+    assert new_row, "the opened line was not sent"
+    assert Enum.any?(new_row.spans, &(&1.fg == string_fg and &1.start_col == 0))
+
+    # The buffer change arrives, then the result for the new text: the row equals a fresh frame's.
+    {delta, revision} = typed
+    state = follow_edit(state, delta, revision)
+
+    result =
+      state.editor.parser.highlighting.highlights
+      |> Map.fetch!(buffer)
+      |> with_spans(buffer, 2, [HighlightSpan.new(open, close + 3 + 2, 0)])
+
+    highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, result)
+
+    state =
+      put_in(state.editor.parser, Parser.accept_highlighting(state.editor.parser, highlighting))
+
+    {model, state} = build_frame(state)
+
+    # The result restyles the row only if its hash changed; either way the row the frontend holds is a fresh frame's.
+    shown =
+      case model.row_delta do
+        nil ->
+          Enum.at(model.rows, 13)
+
+        delta ->
+          delta.splices
+          |> Enum.flat_map(& &1.insert_rows)
+          |> Enum.find(new_row, &(&1.text == "x"))
+      end
+
+    fresh = state.editor |> fresh_resident_frame() |> Map.fetch!(:rows) |> Enum.at(13)
+    assert {shown.text, shown.spans} == {fresh.text, fresh.spans}
+    assert Enum.any?(fresh.spans, &(&1.fg == string_fg))
+  end
+
+  test "Enter at column 0 above @moduledoc paints the blank line plain and the moved line as before" do
+    lines =
+      for index <- 0..299 do
+        cond do
+          index == 10 -> ~s(  @moduledoc """)
+          index == 11 -> "  Docs"
+          index == 12 -> ~s(  """)
+          true -> "ordinary line"
+        end
+      end
+
+    content = Enum.join(lines, "\n")
+
+    line_start = fn line ->
+      lines |> Enum.take(line) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+    end
+
+    open = line_start.(10) + byte_size("  @moduledoc ")
+    doc = HighlightSpan.new(open, line_start.(12) + 5, 0)
+    editor = gui_state(content: content, rows: 30, cols: 60, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+
+    syntax =
+      editor.appearance.theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(["comment.documentation"])
+      |> with_spans(buffer, 1, [doc])
+
+    highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
+    editor = %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
+    state = warm(editor)
+
+    # Enter at column 0 of the @moduledoc line. The frame is drawn before the buffer change reaches the highlight
+    # and before any result.
+    assert :ok = BufferProcess.move_to(buffer, {10, 0})
+    assert :ok = BufferProcess.insert_text(buffer, "\n")
+    {model, _state} = build_frame(state)
+
+    doc_fg =
+      Highlight.from_theme(editor.appearance.theme).face_registry
+      |> FaceRegistry.style_for("comment.documentation")
+      |> Map.fetch!(:fg)
+
+    rows = Enum.flat_map(model.row_delta.splices, & &1.insert_rows)
+    blank = Enum.find(rows, &(&1.text == ""))
+    moved = Enum.find(rows, &(&1.text == ~s(  @moduledoc """)))
+    assert blank && moved, inspect(Enum.map(rows, & &1.text))
+
+    refute Enum.any?(blank.spans, &(&1.fg == doc_fg))
+    refute Enum.any?(moved.spans, &(&1.fg == doc_fg and &1.start_col < 13))
+    assert Enum.any?(moved.spans, &(&1.fg == doc_fg and &1.start_col <= 13 and &1.end_col >= 16))
   end
 
   test "sparse edits preserve comment scope after clean multibyte source" do

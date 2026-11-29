@@ -1,6 +1,6 @@
 defmodule MingaEditor.UI.HighlightLineStoreTest do
   @moduledoc """
-  The line store in `MingaEditor.UI.Highlight` (#4475): line-addressed painting equals the absolute painter for the same spans, results are taken by buffer change sequence, and a cursor reports the lines that may paint differently.
+  The line store in `MingaEditor.UI.Highlight` (#4475): line-addressed painting equals a naive painter over the same absolute spans (`Minga.Test.AbsoluteHighlightOracle`), results are taken by buffer change sequence, and a cursor reports the lines that may paint differently.
   """
 
   use ExUnit.Case, async: true
@@ -9,6 +9,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   alias Minga.Buffer.EditDelta
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
+  alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
 
@@ -26,10 +27,11 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   # ── Generators ───────────────────────────────────────────────────────
 
-  # Lines mix ASCII, a two-byte letter, a carriage return and empty lines.
-  # So spans land mid-codepoint and on empty lines.
+  # Lines mix letters, spaces, a carriage return and empty lines, so spans land on empty lines and on line ends.
+  # The text is ASCII because the naive painter cuts segments byte by byte; `highlight_test.exs` covers the
+  # line painter's handling of spans that end inside a character.
   defp document_gen do
-    line = list_of(member_of(["a", "b", " ", "é", "\r"]), max_length: 30)
+    line = list_of(member_of(["a", "b", " ", "c", "\r"]), max_length: 30)
 
     gen all(lines <- list_of(map(line, &Enum.join/1), min_length: 1, max_length: 25)) do
       Enum.join(lines, "\n")
@@ -66,13 +68,30 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   defp correlation(sequence), do: EventCorrelation.new(make_ref(), 1, sequence)
 
-  # One highlight holding the same spans both ways: absolute for `styles_for_line/4`, per line for `/5`.
+  # The spans as one parse result's line records, with the semantic spans composed over them.
   defp highlight(text, spans, semantic) do
     Highlight.new(@syntax)
     |> Highlight.put_names(@capture_names)
-    |> Highlight.put_spans(1, spans)
     |> Highlight.put_line_spans(correlation(0), LineSpansEncoder.encode(spans, text))
     |> compose(semantic)
+  end
+
+  # The absolute spans the naive painter reads: the semantic spans take their composed ids, and the two sets are
+  # ordered by start, the parser's first on equal starts.
+  defp absolute(hl, spans, nil), do: {spans, hl.capture_names}
+
+  defp absolute(hl, spans, semantic) do
+    names = Tuple.to_list(hl.capture_names)
+
+    remapped =
+      semantic
+      |> Enum.map(fn span ->
+        name = Enum.at(@semantic_names, span.capture_id)
+        %{span | capture_id: Enum.find_index(names, &(&1 == name))}
+      end)
+      |> Enum.sort_by(& &1.start_byte)
+
+    {Enum.sort_by(spans ++ remapped, & &1.start_byte), hl.capture_names}
   end
 
   defp compose(hl, nil), do: hl
@@ -95,26 +114,51 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   # ── Painting ─────────────────────────────────────────────────────────
 
-  property "line-addressed painting equals the absolute painter on every line, with and without semantic spans" do
+  property "line-addressed painting equals the naive painter on every line, with and without semantic spans" do
     check all({text, spans, semantic} <- case_gen(), max_runs: 300) do
       hl = highlight(text, spans, semantic)
+      {all_spans, names} = absolute(hl, spans, semantic)
       lines = lines_with_offsets(text)
-
-      assert Highlight.styles_for_visible_lines(hl, 0, lines, nil) ==
-               Highlight.styles_for_visible_lines(hl, lines)
+      batch = Highlight.styles_for_visible_lines(hl, 0, lines, nil)
 
       lines
       |> Enum.with_index()
-      |> Enum.each(fn {{line, offset}, index} ->
-        assert Highlight.styles_for_line(hl, index, line, offset, nil) ==
-                 Highlight.styles_for_line(hl, line, offset)
+      |> Enum.zip(batch)
+      |> Enum.each(fn {{{line, offset}, index}, batched} ->
+        segments = Highlight.styles_for_line(hl, index, line, offset, nil)
+        assert batched == segments
+
+        assert Oracle.merge(segments) ==
+                 Oracle.styles_for_line(all_spans, names, hl.face_registry, line, offset)
 
         # Syntax ranges come before semantic ones, where the absolute spans interleave them by start.
         assert Enum.sort(Highlight.comment_ranges_for_line(hl, index, line, offset)) ==
-                 Enum.sort(Highlight.comment_ranges_for_line(hl, line, offset))
+                 Enum.sort(Oracle.comment_ranges(all_spans, names, line, offset))
       end)
 
-      assert Highlight.has_line_spans?(hl) == Highlight.has_spans?(hl)
+      assert Highlight.has_line_spans?(hl) == (all_spans != [])
+    end
+  end
+
+  property "the spans starting on each line are the absolute spans in start order" do
+    check all({text, spans, semantic} <- case_gen(), max_runs: 300) do
+      hl = highlight(text, spans, semantic)
+      {all_spans, names} = absolute(hl, spans, semantic)
+
+      listed =
+        text
+        |> lines_with_offsets()
+        |> Enum.with_index()
+        |> Enum.flat_map(fn {{line, offset}, index} ->
+          for {col, width, name} <-
+                Highlight.captures_starting_on_line(hl, index, offset, byte_size(line)),
+              do: {offset + col, width, name}
+        end)
+
+      assert listed ==
+               Enum.map(all_spans, fn span ->
+                 {span.start_byte, span.end_byte - span.start_byte, elem(names, span.capture_id)}
+               end)
     end
   end
 
@@ -123,7 +167,6 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     hl = highlight(text, [Span.new(0, 6, 1)], nil)
 
     assert Highlight.styles_for_line(hl, 1, "", 3, nil) == []
-    assert Highlight.styles_for_line(hl, "", 3) == []
   end
 
   test "an empty line that a span only starts on paints one unstyled segment" do
@@ -131,7 +174,6 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     hl = highlight(text, [Span.new(3, 6, 1)], nil)
 
     assert [{"", _face}] = Highlight.styles_for_line(hl, 1, "", 3, nil)
-    assert Highlight.styles_for_line(hl, 1, "", 3, nil) == Highlight.styles_for_line(hl, "", 3)
   end
 
   test "without a line store a line has no syntax spans" do
@@ -319,7 +361,6 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       # The projection is for painting: it still reports the stored sequence and fingerprint.
       refute Highlight.syntax_matches?(projected, 5)
       assert Highlight.fingerprint(projected) == Highlight.fingerprint(hl)
-      assert Highlight.span_identity(projected) == Highlight.span_identity(hl)
       assert Highlight.lines_changed_since(hl, Highlight.cursor(hl)) == []
     end
 

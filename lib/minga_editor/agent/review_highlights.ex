@@ -4,12 +4,12 @@ defmodule MingaEditor.Agent.ReviewHighlights do
 
   The review shows removed lines from the original text and added lines from the agent's post-image, so each side needs its own parse. This value records which source texts the current review wants, which parses are still pending, and which results arrived. The Editor starts each parse off its own process (see `MingaEditor.Agent.ReviewHighlightWorkflow`) and installs results with `complete/3`; the renderer reads ready results with `sides/1` and renders flat diff colors until they exist.
 
-  Results are keyed by language and a SHA-256 digest of the side's text, so an unchanged side keeps its result across review revisions and a stale result for replaced text is dropped. Spans are packed into one binary so that copying the render snapshot to the Renderer process does not copy one term per span.
+  Results are keyed by language and a SHA-256 digest of the side's text, so an unchanged side keeps its result across review revisions and a stale result for replaced text is dropped. A result's per-line records are packed into one binary (`Minga.Language.Highlight.LineSpans.pack/1`) so that copying the render snapshot to the Renderer process does not copy one term per line.
   """
 
   alias Minga.Language.Filetype
   alias Minga.Language.Grammar
-  alias Minga.Language.Highlight.Span
+  alias Minga.Language.Highlight.LineSpans
   alias MingaEditor.Agent.DiffReview
 
   @typedoc "Which text a result highlights: the original (removed and context lines) or the post-image (added lines)."
@@ -18,7 +18,7 @@ defmodule MingaEditor.Agent.ReviewHighlights do
   @typedoc "Identifies one highlighted source text."
   @type key :: {language :: String.t(), digest :: binary()}
 
-  @typedoc "A parse outcome. Spans are packed by `pack_spans/1`."
+  @typedoc "A parse outcome. The line records are packed by `Minga.Language.Highlight.LineSpans.pack/1`."
   @type result :: {:ready, [String.t()], binary()} | :unavailable
 
   @typedoc "A parse the owning process must start."
@@ -37,8 +37,6 @@ defmodule MingaEditor.Agent.ReviewHighlights do
         }
 
   defstruct source: nil, wanted: %{}, entries: %{}
-
-  @span_bits 32
 
   @doc "Creates an empty result set."
   @spec new() :: t()
@@ -101,29 +99,11 @@ defmodule MingaEditor.Agent.ReviewHighlights do
   def render_snapshot(%__MODULE__{} = store), do: %{store | source: nil}
 
   @doc "Converts a parser highlight outcome into a packed result."
-  @spec pack_result(Minga.Parser.Manager.highlight_source_result() | term()) :: result()
-  def pack_result({:ok, names, spans}) when is_list(names) and is_list(spans),
-    do: {:ready, names, pack_spans(spans)}
+  @spec pack_result(Minga.Parser.SnippetState.result() | term()) :: result()
+  def pack_result({:ok, names, lines}) when is_list(names) and is_tuple(lines),
+    do: {:ready, names, LineSpans.pack(lines)}
 
   def pack_result(_unsupported_or_failed), do: :unavailable
-
-  @doc "Packs highlight spans into one binary."
-  @spec pack_spans([Span.t()]) :: binary()
-  def pack_spans(spans) when is_list(spans) do
-    for %Span{} = span <- spans, into: <<>> do
-      <<span.start_byte::@span_bits, span.end_byte::@span_bits, span.capture_id::@span_bits,
-        span.pattern_index::@span_bits, span.layer::8>>
-    end
-  end
-
-  @doc "Unpacks spans produced by `pack_spans/1`."
-  @spec unpack_spans(binary()) :: [Span.t()]
-  def unpack_spans(packed) when is_binary(packed) do
-    for <<start::@span_bits, stop::@span_bits, capture::@span_bits, pattern::@span_bits,
-          layer::8 <- packed>> do
-      Span.new(start, stop, capture, pattern, layer)
-    end
-  end
 
   @spec plan_source(t(), DiffReview.t(), source()) :: {:planned, t(), [request()]}
   defp plan_source(store, review, source) do
@@ -173,8 +153,8 @@ defmodule MingaEditor.Agent.ReviewHighlights do
   @spec ready(%{side() => key()}, %{key() => entry()}, side()) :: ready() | nil
   defp ready(wanted, entries, side) do
     with {:ok, key} <- Map.fetch(wanted, side),
-         {:ok, {:ready, names, spans}} <- Map.fetch(entries, key) do
-      {key, names, spans}
+         {:ok, {:ready, names, packed}} <- Map.fetch(entries, key) do
+      {key, names, packed}
     else
       _pending_or_unwanted -> nil
     end

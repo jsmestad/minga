@@ -20,9 +20,9 @@ defmodule MingaEditor.UI.PrettifySymbols do
 
   ## Integration
 
-  Scheduled by the highlight handler after accepted highlight spans are stored.
+  Scheduled by the highlight handler after a parse result's line spans are stored.
   Clears previous prettify conceals (group `:prettify_symbols`) and applies
-  new ones based on the current highlight spans.
+  new ones based on the spans that start on each line.
   """
 
   alias Minga.Buffer
@@ -147,12 +147,7 @@ defmodule MingaEditor.UI.PrettifySymbols do
   defp build_update(_buf, %Highlight{}, []), do: :clear
 
   defp build_update(buf, %Highlight{} = hl, rules) do
-    content = Buffer.content(buf)
-    lines = String.split(content, "\n")
-    capture_names = Tuple.to_list(hl.capture_names)
-    spans = Tuple.to_list(hl.spans)
-
-    {:replace, find_conceals(spans, rules, capture_names, content, lines)}
+    {:replace, conceals(hl, rules, Buffer.content(buf))}
   end
 
   @doc "Returns true if prettify-symbols is enabled in config."
@@ -177,31 +172,53 @@ defmodule MingaEditor.UI.PrettifySymbols do
     end)
   end
 
-  # Scans highlight spans and finds matching conceals.
-  @spec find_conceals(
-          [map()],
-          [rule()],
-          [String.t()],
-          String.t(),
-          [String.t()]
-        ) :: [{position(), position(), String.t()}]
-  defp find_conceals(spans, rules, capture_names, content, lines) do
+  # Walks the lines and checks every span that starts on one, in document order; the conceals come out in reverse.
+  # A span whose text runs past its line has a newline in it, which no rule's source has.
+  @spec conceals(Highlight.t(), [rule()], String.t()) :: [conceal()]
+  defp conceals(hl, rules, content) do
     rule_index = build_rule_index(rules)
 
-    spans
-    |> Enum.reduce([], fn span, acc ->
-      capture_name = Enum.at(capture_names, span.capture_id, "")
+    {conceals, _next} =
+      content
+      |> String.split("\n")
+      |> Enum.reduce({[], {0, 0}}, fn line_text, {acc, {line, line_start}} ->
+        acc =
+          hl
+          |> Highlight.captures_starting_on_line(line, line_start, byte_size(line_text))
+          |> Enum.reduce(acc, &conceal_capture(&1, rule_index, line, line_text, &2))
 
-      case Map.get(rule_index, capture_name) do
-        nil ->
-          acc
+        {acc, {line + 1, line_start + byte_size(line_text) + 1}}
+      end)
 
-        matching_rules ->
-          text = binary_part(content, span.start_byte, span.end_byte - span.start_byte)
-          check_rules(matching_rules, text, span, lines, acc)
-      end
-    end)
+    conceals
   end
+
+  @spec conceal_capture(
+          Highlight.line_capture(),
+          %{String.t() => [rule()]},
+          non_neg_integer(),
+          String.t(),
+          [conceal()]
+        ) :: [conceal()]
+  defp conceal_capture({start_col, width, capture_name}, rule_index, line, line_text, acc) do
+    with {:ok, matching_rules} <- Map.fetch(rule_index, capture_name),
+         {:ok, text} <- text_on_line(line_text, start_col, width),
+         %{} = rule <- Enum.find(matching_rules, &(&1.source == text)) do
+      start_pos = {line, Unicode.grapheme_col(line_text, start_col)}
+      end_pos = {line, Unicode.grapheme_col(line_text, start_col + width)}
+      [{start_pos, end_pos, rule.replacement} | acc]
+    else
+      _no_rule -> acc
+    end
+  end
+
+  # The highlight can be one edit behind the content, so a span that no longer fits its line is skipped.
+  @spec text_on_line(String.t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, String.t()} | :past_line
+  defp text_on_line(line_text, start_col, width) when start_col + width <= byte_size(line_text),
+    do: {:ok, binary_part(line_text, start_col, width)}
+
+  defp text_on_line(_line_text, _start_col, _width), do: :past_line
 
   # Build a map from capture_name to list of rules that match it.
   @spec build_rule_index([rule()]) :: %{String.t() => [rule()]}
@@ -211,18 +228,5 @@ defmodule MingaEditor.UI.PrettifySymbols do
         Map.update(inner_acc, capture, [rule], &[rule | &1])
       end)
     end)
-  end
-
-  @spec check_rules([rule()], String.t(), map(), [String.t()], list()) :: list()
-  defp check_rules(rules, text, span, lines, acc) do
-    case Enum.find(rules, fn r -> r.source == text end) do
-      nil ->
-        acc
-
-      rule ->
-        {start_line, start_col} = Unicode.position_at_byte_offset(lines, span.start_byte)
-        {end_line, end_col} = Unicode.position_at_byte_offset(lines, span.end_byte)
-        [{{start_line, start_col}, {end_line, end_col}, rule.replacement} | acc]
-    end
   end
 end

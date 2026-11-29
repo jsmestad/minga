@@ -604,12 +604,7 @@ value = 0x43
 direction = "beam_to_parser"
 
 # Parser responses.
-[[opcodes]]
-category = "parser_responses"
-name = "highlight_spans"
-value = 0x30
-direction = "parser_to_beam"
-
+# 0x30 is unused: it carried a highlight result as absolute byte offsets until #4475 moved results to 0x41.
 [[opcodes]]
 category = "parser_responses"
 name = "highlight_names"
@@ -703,8 +698,8 @@ name = "parse_complete"
 value = 0x3F
 direction = "parser_to_beam"
 
-# The spans of a highlight_spans result grouped by line, each clipped to the line, sent right after it (#4475).
-# 0x30-0x3F are taken, so it follows set_tags_query.
+# A highlight result's spans grouped by line, each clipped to the line (#4475). It was added while 0x30 still
+# carried absolute spans, so it follows set_tags_query.
 [[opcodes]]
 category = "parser_responses"
 name = "highlight_line_spans"

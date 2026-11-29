@@ -9,6 +9,7 @@ defmodule MingaEditor.RenderModel.Window.ReviewLayout do
 
   alias Minga.Core.Face
   alias Minga.Core.WidthOracle
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.RenderModel.Window.Span
   alias MingaEditor.Agent.DiffReview.DisplayLine
   alias MingaEditor.Agent.ReviewHighlights
@@ -71,11 +72,11 @@ defmodule MingaEditor.RenderModel.Window.ReviewLayout do
       nil ->
         nil
 
-      {_key, names, spans} ->
+      {_key, names, packed} ->
         theme
         |> Highlight.from_theme()
         |> Highlight.put_names(names)
-        |> Highlight.put_spans(1, ReviewHighlights.unpack_spans(spans))
+        |> Highlight.put_snippet_lines(LineSpans.unpack(packed))
     end
   end
 

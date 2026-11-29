@@ -36,7 +36,6 @@ defmodule Minga.Parser.Manager do
 
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Events
-  alias Minga.Language.Highlight.Span
   alias Minga.Language.Registry, as: LanguageRegistry
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
@@ -83,12 +82,8 @@ defmodule Minga.Parser.Manager do
   @type failure ::
           {:exit, non_neg_integer()} | {:port_exit, term()} | :stalled
 
-  @typedoc "Synchronous syntax highlight result for a small source snippet."
-  @type highlight_source_result ::
-          {:ok, [String.t()], [Span.t()]}
-          | :unsupported
-          | :timeout
-          | :unavailable
+  @typedoc "Synchronous syntax highlight result for a small source snippet: its capture names and per-line records."
+  @type highlight_source_result :: Minga.Parser.SnippetState.result()
 
   @typedoc "Structural navigation result returned by the parser."
   @type structural_nav_result :: StructuralNavResult.t()
@@ -455,7 +450,7 @@ defmodule Minga.Parser.Manager do
   @doc """
   Syntax-highlights a small source snippet synchronously.
 
-  This is intended for UI snippets such as hover popup code blocks. It uses a fresh internal buffer ID, applies the language's highlight query, parses the source, and waits up to `:timeout` milliseconds for highlight names and spans. Unsupported languages, parser unavailability, and timeouts are explicit non-raising fallback results.
+  This is intended for UI snippets such as hover popup code blocks. It uses a fresh internal buffer ID, applies the language's highlight query, parses the source, and waits up to `:timeout` milliseconds for the highlight names and the per-line records (`highlight_line_spans`). Unsupported languages, parser unavailability, and timeouts are explicit non-raising fallback results.
   """
   @spec highlight_source(String.t(), String.t(), keyword()) :: highlight_source_result()
   def highlight_source(language, source, opts \\ [])

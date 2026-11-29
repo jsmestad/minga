@@ -2,6 +2,9 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
   # Uses the application-wide buffer supervisor and event registry while restoring real file buffers.
   use ExUnit.Case, async: false
 
+  alias Minga.Parser.EventCorrelation
+  alias Minga.Test.LineSpansEncoder
+  alias MingaEditor.UI.Highlight
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.Manager
   alias Minga.Session
@@ -50,19 +53,25 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
         {:minga_highlight, {:highlight_names, second_buffer, ["keyword"]}}
       )
 
-    spans = [Span.new(0, 9, 0)]
+    lines = LineSpansEncoder.encode([Span.new(0, 9, 0)], File.read!(second_path))
+
+    %EventCorrelation{} =
+      registered = HighlightSync.get_highlight(with_names, second_buffer).parser_correlation
+
+    parse = %{registered | version: registered.version + 1}
 
     {with_spans, _effects} =
       HighlightHandler.handle(
         with_names,
-        {:minga_highlight, {:highlight_spans, second_buffer, spans}}
+        {:minga_highlight, {:buffer_event, second_buffer, parse, {:highlight_line_spans, lines}}}
       )
 
     switched = MingaEditor.TabWorkflow.switch(with_spans, second_tab.id)
     highlight = HighlightSync.get_highlight(switched, second_buffer)
 
     assert highlight.capture_names == {"keyword"}
-    assert highlight.spans == List.to_tuple(spans)
+    assert Highlight.has_line_spans?(highlight)
+    assert highlight == HighlightSync.get_highlight(with_spans, second_buffer)
     assert switched.parser.highlighting == with_spans.parser.highlighting
     assert switched.parser.injection_ranges == with_spans.parser.injection_ranges
   end
