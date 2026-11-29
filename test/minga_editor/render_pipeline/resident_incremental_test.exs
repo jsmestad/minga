@@ -1555,6 +1555,247 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
   end
 
+  describe "new highlight spans on a resident buffer (#4464)" do
+    # Every line is 13 bytes plus its newline, so a line's byte offset is `line * 14`.
+    @line "ordinary line"
+    @line_bytes byte_size(@line) + 1
+
+    defp install_spans(%{editor: editor} = state, version, spans) do
+      buffer = editor.workspace.buffers.active
+
+      syntax =
+        case Map.fetch(editor.parser.highlighting.highlights, buffer) do
+          {:ok, current} ->
+            current
+
+          :error ->
+            editor.appearance.theme
+            |> Highlight.from_theme()
+            |> Highlight.put_names(["comment", "string"])
+        end
+        |> Highlight.put_spans(version, spans)
+
+      highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
+
+      %{
+        state
+        | editor: %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
+      }
+    end
+
+    defp line_span(line, first, last, capture),
+      do: HighlightSpan.new(line * @line_bytes + first, line * @line_bytes + last, capture)
+
+    # A warm 300-line resident buffer that already shows spans on lines 10 and 40.
+    defp highlighted_state do
+      editor =
+        gui_state(
+          content: Enum.map_join(1..300, "\n", fn _ -> @line end),
+          rows: 12,
+          cols: 60,
+          filetype: :text
+        )
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      {_model, state} = build_frame(editor)
+      state = install_spans(state, 1, [line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      warm(state)
+    end
+
+    defp count_hydrations(fun) do
+      test_pid = self()
+      handler = {__MODULE__, :restyle_hydration, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :full_hydration],
+        fn _event, _measurements, metadata, _config ->
+          # Telemetry runs in the process that emits it; other tests hydrate concurrently.
+          if self() == test_pid, do: send(test_pid, {:hydrated, metadata})
+        end,
+        nil
+      )
+
+      try do
+        result = fun.()
+        {result, drain_hydrations(0)}
+      after
+        :telemetry.detach(handler)
+      end
+    end
+
+    defp drain_hydrations(count) do
+      receive do
+        {:hydrated, _metadata} -> drain_hydrations(count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    test "only the rows whose highlights changed are sent, and nothing hydrates" do
+      state = highlighted_state()
+
+      # Line 10 keeps its span, line 40 loses it, and line 200 gains one.
+      state = install_spans(state, 2, [line_span(10, 0, 8, 0), line_span(200, 9, 13, 1)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [
+               %{start_index: 40, delete_count: 1, insert_rows: [_]},
+               %{start_index: 200, delete_count: 1, insert_rows: [_]}
+             ] =
+               model.row_delta.splices
+
+      assert model.row_delta.base_row_count == 300
+      assert model.row_delta.result_row_count == 300
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+    end
+
+    test "the same spans arriving again send no rows" do
+      state = highlighted_state()
+      state = install_spans(state, 2, [line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      {{model, _state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+    end
+
+    test "a span that grows across many lines restyles each line it now covers" do
+      state = highlighted_state()
+
+      # A string opened on line 20 that runs to the end of line 29.
+      state =
+        install_spans(state, 2, [
+          line_span(10, 0, 8, 0),
+          HighlightSpan.new(20 * @line_bytes, 29 * @line_bytes + 13, 1),
+          line_span(40, 0, 8, 0)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert [%{start_index: 20, delete_count: 10, insert_rows: rows}] = model.row_delta.splices
+      assert Enum.map(rows, & &1.buf_line) == Enum.to_list(20..29)
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit and its new spans in one frame share one row delta" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      BufferProcess.move_to(buffer, {5, 0})
+      BufferProcess.insert_text(buffer, "x")
+
+      # The edit moved every later byte by one; the new spans are in the new text's offsets.
+      state =
+        install_spans(state, 2, [
+          HighlightSpan.new(10 * @line_bytes + 1, 10 * @line_bytes + 9, 0),
+          HighlightSpan.new(200 * @line_bytes + 10, 200 * @line_bytes + 14, 1)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [
+               %{start_index: 5, delete_count: 1},
+               %{start_index: 40, delete_count: 1},
+               %{start_index: 200, delete_count: 1}
+             ] =
+               model.row_delta.splices
+
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "spans left behind by an edit are repainted when the corrected spans arrive" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      # The keystroke frame: line 5 is spliced. The spans still hold the old offsets, so lines 10 and 40 keep rows
+      # painted one byte to the left of where their captures now are.
+      BufferProcess.move_to(buffer, {5, 0})
+      BufferProcess.insert_text(buffer, "x")
+      {_edit_frame, state} = build_frame(state)
+
+      # The parse result: line 10's capture moves and grows, line 40's is the same capture one byte later.
+      state =
+        install_spans(state, 2, [
+          HighlightSpan.new(10 * @line_bytes + 4, 10 * @line_bytes + 12, 0),
+          HighlightSpan.new(40 * @line_bytes + 1, 40 * @line_bytes + 9, 0)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert [%{start_index: 10, delete_count: 1, insert_rows: [_]}] = model.row_delta.splices
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "ten typed characters, each followed by its parse result, never hydrate" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      {_result, hydrations} =
+        count_hydrations(fn ->
+          Enum.reduce(1..10, state, fn typed, state ->
+            # The keystroke frame.
+            BufferProcess.move_to(buffer, {5, 0})
+            BufferProcess.insert_text(buffer, "x")
+            {_model, state} = build_frame(state)
+
+            # The parse result, delivered the way the parser manager delivers it.
+            # `typed` bytes now precede these lines. The capture also moves along its line each time, so every
+            # result paints both lines differently from the one before.
+            first = typed + rem(typed, 3) + 1
+
+            spans = [
+              HighlightSpan.new(10 * @line_bytes + first, 10 * @line_bytes + first + 6, 0),
+              HighlightSpan.new(40 * @line_bytes + first, 40 * @line_bytes + first + 6, 0)
+            ]
+
+            {editor, _effects} =
+              MingaEditor.Handlers.HighlightHandler.handle(
+                state.editor,
+                {:minga_highlight, {:highlight_spans, buffer, spans}}
+              )
+
+            {model, state} = build_frame(%{state | editor: editor})
+            # The spans were installed and painted: both highlighted lines are replaced in place.
+            assert [%{start_index: 10, delete_count: 1}, %{start_index: 40, delete_count: 1}] =
+                     model.row_delta.splices
+
+            state
+          end)
+        end)
+
+      assert hydrations == 0
+    end
+
+    test "a TODO marker outside the new comment spans loses its face" do
+      lines = List.replace_at(List.duplicate(@line, 300), 3, "# TODO buy mi")
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      {_model, state} = build_frame(editor)
+
+      # With no spans every marker is in scope. Once spans exist, a marker is painted only inside a comment.
+      state = state |> install_spans(1, []) |> warm()
+      state = install_spans(state, 2, [line_span(200, 0, 8, 1)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [3, 200]
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+  end
+
   describe "AC 3: row insertion and deletion" do
     test "inserting a line off-screen grows the resident set and moves the digest without dropping or duplicating a row" do
       state = warm(resident_state(300))

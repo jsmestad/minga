@@ -105,6 +105,11 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     replace_resident_source(state, scroll, 0, scroll.snapshot.line_count)
   end
 
+  # Restyling compares every line with its stored row, so it reads the whole document.
+  def ensure_resident_source(state, %WindowScroll{} = scroll, {:restyle, _edit_splices}) do
+    replace_resident_source(state, scroll, 0, scroll.snapshot.line_count)
+  end
+
   def ensure_resident_source(
         state,
         %WindowScroll{wrap_on: true} = scroll,

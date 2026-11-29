@@ -143,6 +143,131 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
              semantics.annotations
   end
 
+  describe "diagnostics on rows a parse result restyles" do
+    # What a frontend does with a delta: apply the row splices to the diagnostics it holds, dropping every
+    # diagnostic that starts in a deleted row, then apply the replacements.
+    defp frontend_diagnostics(held, row_delta, layer) do
+      {kept, _shift} = Enum.reduce(row_delta.splices, {held, 0}, &apply_row_splice/2)
+
+      kept
+      |> apply_diagnostic_layer(layer)
+      |> Enum.sort_by(& &1.start_row)
+    end
+
+    defp apply_row_splice(splice, {held, shift}) do
+      first = splice.start_index + shift
+      last = first + splice.delete_count
+      net = RowSplice.insert_count(splice) - splice.delete_count
+
+      held =
+        held
+        |> Enum.reject(&(&1.start_row >= first and &1.start_row < last))
+        |> Enum.map(&shift_after(&1, last, net))
+
+      {held, shift + net}
+    end
+
+    defp shift_after(%{start_row: start_row} = range, last, net) when start_row >= last,
+      do: %{range | start_row: start_row + net, end_row: range.end_row + net}
+
+    defp shift_after(range, _last, _net), do: range
+
+    defp apply_diagnostic_layer(kept, :retain), do: kept
+
+    defp apply_diagnostic_layer(kept, {:replace_ranges, replacements}) do
+      Enum.reduce(replacements, kept, fn replace, kept ->
+        Enum.reject(kept, &(&1.start_row >= replace.start_row and &1.start_row < replace.end_row)) ++
+          replace.diagnostics
+      end)
+    end
+
+    defp keyframe_diagnostics(resident, diagnostics) do
+      {_state, semantics} =
+        ResidentSemanticState.build(
+          nil,
+          input(resident, hydration_result(), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics}
+          )
+        )
+
+      {:replace, ranges} = semantics.diagnostics
+      Enum.sort_by(ranges, & &1.start_row)
+    end
+
+    test "a restyled row keeps its diagnostic on the frontend" do
+      lines = ["a", "b", "c", "d", "e"]
+      diagnostics = [diagnostic(1), diagnostic(3)]
+      first = resident(lines, 1)
+
+      {state, keyframe} =
+        ResidentSemanticState.build(
+          nil,
+          input(first, hydration_result(), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics}
+          )
+        )
+
+      {:replace, held} = keyframe.diagnostics
+
+      # New spans repaint rows 1 and 3. The text and the diagnostics are unchanged.
+      second = resident(lines, 2)
+
+      delta =
+        row_delta(5, [
+          RowSplice.new(1, 1, [entry(1, "b").row]),
+          RowSplice.new(3, 1, [entry(3, "d").row])
+        ])
+
+      {_state, semantics} =
+        ResidentSemanticState.build(
+          state,
+          input(second, result(delta, [entry(1, "b"), entry(3, "d")]), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics}
+          )
+        )
+
+      assert frontend_diagnostics(held, delta, semantics.diagnostics) ==
+               keyframe_diagnostics(second, diagnostics)
+    end
+
+    test "a restyled row beside an edit keeps its diagnostic on the frontend" do
+      diagnostics = [diagnostic(1), diagnostic(3)]
+      first = resident(["a", "b", "c", "d", "e"], 1)
+
+      {state, keyframe} =
+        ResidentSemanticState.build(
+          nil,
+          input(first, hydration_result(), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics}
+          )
+        )
+
+      {:replace, held} = keyframe.diagnostics
+
+      # Row 2 becomes two rows, and the untouched row 1 above it is repainted in the same frame. The server has
+      # not republished, so the diagnostic that was on line 3 is still reported there.
+      second = resident(["a", "b", "c1", "c2", "d", "e"], 2)
+      inserted = [entry(1, "b"), entry(2, "c1"), entry(3, "c2")]
+
+      {:ok, delta} =
+        RowDelta.new(5, 6, [
+          RowSplice.new(1, 1, [entry(1, "b").row]),
+          RowSplice.new(2, 1, [entry(2, "c1").row, entry(3, "c2").row])
+        ])
+
+      {_state, semantics} =
+        ResidentSemanticState.build(
+          state,
+          input(second, result(delta, inserted), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics}
+          )
+        )
+
+      after_delta = frontend_diagnostics(held, delta, semantics.diagnostics)
+      assert Enum.map(after_delta, & &1.start_row) == [1, 4]
+    end
+  end
+
   test "structural insertion reconciles a clamped annotation and its shifted old rank" do
     first = resident(["a", "b"], 1)
     {_id, decorations} = Decorations.add_annotation(Decorations.new(), 0, "note")
