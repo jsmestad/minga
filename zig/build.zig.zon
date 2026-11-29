@@ -2,6 +2,7 @@
     .name = .minga_parser,
     .version = "0.1.0",
     .fingerprint = 0x46318031d4433d0a,
+    .minimum_zig_version = "0.17.1",
 
     // The Zig renderer (libvaxis/zigzag) was removed in #2223. This package now
     // builds the tree-sitter parser and hook runner only, so it has no external

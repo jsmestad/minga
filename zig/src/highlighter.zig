@@ -1,7 +1,5 @@
 const std = @import("std");
-pub const c = @cImport({
-    @cInclude("tree_sitter/api.h");
-});
+pub const c = @import("parser_c");
 const predicates_mod = @import("predicates.zig");
 const TextobjectQueries = @import("textobject_queries.zig").TextobjectQueries;
 const query_loader = @import("query_loader.zig");
@@ -34,7 +32,7 @@ pub const Work = struct {
     injected_parse_ns: u64 = 0,
     injected_query_ns: u64 = 0,
     /// The same, per injected language, in the order the languages were parsed. Holds the first eight.
-    injected_languages: [8]InjectedLanguageWork = [_]InjectedLanguageWork{.{}} ** 8,
+    injected_languages: [8]InjectedLanguageWork = @splat(.{}),
     injected_language_count: usize = 0,
 };
 
@@ -781,7 +779,7 @@ pub const Highlighter = struct {
 
         const cap_count = c.ts_query_capture_count(tq);
         var name_capture_id: ?u32 = null;
-        var cap_to_kind: [128]?u8 = .{null} ** 128;
+        var cap_to_kind: [128]?u8 = @splat(null);
         var has_definition = false;
 
         for (0..@min(cap_count, 128)) |i| {
@@ -1082,7 +1080,7 @@ pub const Highlighter = struct {
 
         // Map capture index → type_id for .around captures.
         const cap_count = c.ts_query_capture_count(tq);
-        var cap_to_type: [64]?u8 = .{null} ** 64;
+        var cap_to_type: [64]?u8 = @splat(null);
         var has_any = false;
 
         for (0..@min(cap_count, 64)) |i| {
@@ -1694,7 +1692,7 @@ pub const Highlighter = struct {
     /// The library must export `tree_sitter_{name}() -> *TSLanguage`.
     pub fn loadGrammar(self: *Highlighter, name: []const u8, lib_path: []const u8) !void {
         var symbol_buf: [256]u8 = undefined;
-        const symbol_name = std.fmt.bufPrintZ(&symbol_buf, "tree_sitter_{s}", .{name}) catch
+        const symbol_name = std.mem.printSentinel(&symbol_buf, "tree_sitter_{s}", .{name}, 0) catch
             return error.NameTooLong;
 
         // Null-terminate for dlopen/dlsym
@@ -2504,8 +2502,8 @@ test "highlighter: canonicalLangName resolves aliases to shipped grammars" {
     try std.testing.expectEqualStrings("rust", canonicalLangNameLower("Rust", &lbuf).?);
     try std.testing.expectEqualStrings("go", canonicalLangNameLower("Go", &lbuf).?);
     // Labels longer than the buffer are treated as no-match.
-    const too_long = "a" ** (max_lang_label_len + 1);
-    try std.testing.expect(canonicalLangNameLower(too_long, &lbuf) == null);
+    const too_long: [max_lang_label_len + 1]u8 = @splat('a');
+    try std.testing.expect(canonicalLangNameLower(&too_long, &lbuf) == null);
 
     // Every alias target must be a grammar we actually register.
     var hl = try Highlighter.init(std.testing.allocator);
@@ -2775,18 +2773,18 @@ test "highlighter: structural nav ancestors walk outward from the node at the po
     try hl.parse("f(a, b, c);");
 
     const base = protocol.StructuralNavAction.ancestor_base;
-    const self_node = hl.structuralNav(0, 2, @enumFromInt(base)) orelse return error.NoMatch;
+    const self_node = hl.structuralNav(0, 2, @fromBackingInt(@intCast(base))) orelse return error.NoMatch;
     try std.testing.expectEqualStrings("identifier", self_node.type_name);
     try std.testing.expectEqual(@as(u32, 2), self_node.start_col);
     try std.testing.expectEqual(@as(u32, 3), self_node.end_col);
 
-    const args = hl.structuralNav(0, 2, @enumFromInt(base + 1)) orelse return error.NoMatch;
+    const args = hl.structuralNav(0, 2, @fromBackingInt(@intCast(base + 1))) orelse return error.NoMatch;
     try std.testing.expectEqualStrings("arguments", args.type_name);
 
-    const call = hl.structuralNav(0, 2, @enumFromInt(base + 2)) orelse return error.NoMatch;
+    const call = hl.structuralNav(0, 2, @fromBackingInt(@intCast(base + 2))) orelse return error.NoMatch;
     try std.testing.expectEqualStrings("call_expression", call.type_name);
 
-    try std.testing.expect(hl.structuralNav(0, 2, @enumFromInt(base + 10)) == null);
+    try std.testing.expect(hl.structuralNav(0, 2, @fromBackingInt(@intCast(base + 10))) == null);
 }
 
 test "highlighter: a dynamic language stays registered after the caller's name buffer is reused" {
@@ -2830,9 +2828,9 @@ test "highlighter: loadGrammar rejects a name too long for its symbol without lo
     defer hl.deinit();
 
     // "tree_sitter_" plus 244 bytes fills the symbol buffer and leaves no room for the terminator.
-    const name = "n" ** 244;
-    try std.testing.expectError(error.NameTooLong, hl.loadGrammar(name, "/nonexistent/lib.dylib"));
-    try std.testing.expectError(error.LibraryLoadFailed, hl.loadGrammar("n" ** 243, "/nonexistent/lib.dylib"));
+    const name: [244]u8 = @splat('n');
+    try std.testing.expectError(error.NameTooLong, hl.loadGrammar(&name, "/nonexistent/lib.dylib"));
+    try std.testing.expectError(error.LibraryLoadFailed, hl.loadGrammar(name[0..243], "/nonexistent/lib.dylib"));
 }
 
 test "highlighter: the active language name does not borrow the caller's buffer" {
