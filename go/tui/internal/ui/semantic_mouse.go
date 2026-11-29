@@ -203,6 +203,12 @@ func (m *Model) previewVerticalScroll(window protocol.WindowContent, delta int) 
 	if !scroll.keysMatch(window.Scroll) {
 		scroll = capturePresentationScroll(window, 0)
 	}
+	if bounds, ok := m.unwrappedResidentScroll(window); ok {
+		// Move from the top the pane paints, which a commit may have re-based, and keep the offset relative to the anchor rank.
+		scroll.rowOffset = bounds.top(bounds.top(scroll.rowOffset)-bounds.anchor+delta) - bounds.anchor
+		m.localPresentation.storeUnwrappedScroll(window.ID, scroll)
+		return
+	}
 	visibleRows := presentationVisibleRows(window)
 	if body := m.bodyHeight(); visibleRows > body && body > 0 {
 		visibleRows = body

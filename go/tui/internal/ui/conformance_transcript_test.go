@@ -109,6 +109,7 @@ type conformanceExpect struct {
 	StorePresent         *bool                        `json:"store_present"`
 	Rows                 *[]conformanceRow            `json:"rows"`
 	Anchor               *conformanceAnchor           `json:"anchor"`
+	ScrollBounds         *conformanceScrollBounds     `json:"scroll_bounds"`
 	LineRanks            []conformanceLineRank        `json:"line_ranks"`
 	CursorRow            *int                         `json:"cursor_row"`
 	OffsetDiscarded      *bool                        `json:"offset_discarded"`
@@ -172,6 +173,12 @@ type conformanceLineRank struct {
 	Line           int `json:"line"`
 	GroupFirstRank int `json:"group_first_rank"`
 	CountRowRank   int `json:"count_row_rank"`
+}
+
+// conformanceScrollBounds names, in ranks, the committed anchor and the last top a local scroll may reach.
+type conformanceScrollBounds struct {
+	AnchorRank int `json:"anchor_rank"`
+	MaxTopRank int `json:"max_top_rank"`
 }
 
 type conformanceAnchor struct {
@@ -555,6 +562,14 @@ func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceS
 		}
 	}
 
+	if want := expect.ScrollBounds; want != nil {
+		bounds, ok := model.unwrappedResidentScroll(window)
+		if !ok || bounds.anchor != want.AnchorRank || bounds.maxTop != want.MaxTopRank {
+			t.Fatalf("step %d (%s): scroll_bounds = {anchor_rank:%d max_top_rank:%d ok:%v}, want {anchor_rank:%d max_top_rank:%d}",
+				i, step.Note, bounds.anchor, bounds.maxTop, ok, want.AnchorRank, want.MaxTopRank)
+		}
+	}
+
 	if expect.CursorRow != nil && int(window.CursorRow) != *expect.CursorRow {
 		t.Fatalf("step %d (%s): cursor_row = %d, want %d", i, step.Note, window.CursorRow, *expect.CursorRow)
 	}
@@ -595,9 +610,9 @@ func injectConformanceOffset(model *Model, step conformanceStep) {
 	// mid-transcript with anchor keys matching the currently-stored frame, so the
 	// reconciler compares it against the next committed frame's keys.
 	window := model.windows[step.WindowID]
-	anchor, wrapped := model.residentRows[step.WindowID].anchorRank(window.Scroll)
+	anchor, valid := model.residentRows[step.WindowID].anchorRank(window.Scroll)
 	scroll := capturePresentationScroll(window, anchor)
-	scroll.predictingWrapped = wrapped
+	scroll.predictingWrapped = window.WrappedResidentRows && valid
 	scroll.rowOffset, scroll.colOffset = step.RowOffset, step.ColOffset
 	model.localPresentation.scrolls[step.WindowID] = scroll
 }
@@ -605,11 +620,10 @@ func injectConformanceOffset(model *Model, step conformanceStep) {
 func assertConformancePointer(t *testing.T, model *Model, i int, step conformanceStep) {
 	t.Helper()
 	window := model.windows[step.WindowID]
-	anchorTop := int(window.Scroll.AnchorTop)
 
 	// Drive the real pointer path: mousePacket -> normalizePresentationMouse.
 	// mousePacket subtracts the header height (input.go), so the encoded row is
-	// body-relative: body row 0 is the window's top visible line, i.e. anchorTop.
+	// body-relative: body row 0 is the window's committed top row.
 	headerHeight := model.layout.header.Height
 	packet, ok := model.mousePacket(tea.MouseClickMsg(tea.Mouse{
 		X:      step.PointerCol,
@@ -621,7 +635,15 @@ func assertConformancePointer(t *testing.T, model *Model, i int, step conformanc
 	}
 
 	normalizedBodyRow := int(mouseRow(packet))
-	bufferLine := anchorTop + normalizedBodyRow
+	bufferLine := int(window.Scroll.AnchorTop) + normalizedBodyRow
+	if store := model.residentRows[step.WindowID]; store.complete() {
+		// A resident store can hold fewer or more rows than lines, so the committed row resolves through its rank to the row's source line.
+		row, found := model.windowRow(window, model.presentationPayloadStart(window)+normalizedBodyRow)
+		if !found {
+			t.Fatalf("step %d (%s): normalized row %d is outside the resident store", i, step.Note, normalizedBodyRow)
+		}
+		bufferLine = int(row.BufferLine)
+	}
 
 	if step.Expect != nil && step.Expect.NormalizedBufferLine != nil {
 		if bufferLine != *step.Expect.NormalizedBufferLine {

@@ -130,7 +130,7 @@ func TestWrappedResidentWheelFillsEOFAndRebasesSameLineEcho(t *testing.T) {
 	if len(visible) != 4 || !strings.HasPrefix(visible[0], "     a界") || !strings.Contains(visible[3], "fragment 5") {
 		t.Fatalf("EOF should be a full page beginning on a blank-gutter continuation: %q", visible)
 	}
-	if sb := computeScrollbar(model.windows[7], 4, 2); !sb.active || sb.thumbBot != 4 {
+	if sb := model.computeScrollbar(model.windows[7], 4, 2); !sb.active || sb.thumbBot != 4 {
 		t.Fatalf("scrollbar should reach its visual endpoint at EOF: %+v", sb)
 	}
 	assertTextTarget(t, model, model.layout.body.X+6, model.layout.body.Y, 7, 70, 2, 3, 1)

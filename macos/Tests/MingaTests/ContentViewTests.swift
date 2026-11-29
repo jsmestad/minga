@@ -1898,6 +1898,186 @@ struct ContentViewTests {
         #expect(draw.presentation?.offset.y == draw.cellHeight)
     }
 
+    @Test("an unwrapped resident offset survives folds spliced above its anchor and retires rows, not lines, on an echo")
+    @MainActor func unwrappedResidentOffsetRebasesAcrossFolds() throws {
+        let gui = GUIState()
+        var resets = 0
+        let dispatcher = CommandDispatcher(
+            cols: 80, rows: 10, guiState: gui,
+            applicationEffectSink: { effect in
+                if case .scrollPresentationReset = effect { resets += 1 }
+            }
+        )
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        let plain = FoldedResidentFixture.plain
+        let folded = FoldedResidentFixture(plan: Array(repeating: .line, count: 5) + [.fold(10)] + Array(repeating: .line, count: 35))
+        func begin(_ frameSeq: UInt32) {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+        }
+        func commit(_ frameSeq: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            let snapshot = try #require(dispatcher.committedEditorSnapshot)
+            #expect(snapshot.frameSeq == frameSeq)
+            return snapshot
+        }
+        /// An A2 delta from a store of `base` rows to `target`'s shape, anchored at `anchorTop`.
+        func splice(_ frameSeq: UInt32, base: FoldedResidentFixture, to target: FoldedResidentFixture, anchorTop: UInt32,
+                    _ splices: [GUIWindowRowSplice]) throws -> CommittedEditorSnapshot {
+            let shape = try target.content(anchorTop: anchorTop)
+            begin(frameSeq)
+            dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+                windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+                scrollLeft: 0, baseRowCount: UInt32(base.plan.count), resultRowCount: UInt32(target.plan.count),
+                rowSplices: splices, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+                lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation
+            )))
+            return try commit(frameSeq)
+        }
+        /// The buffer line at the top the pending offset shows.
+        func shownTopLine(_ snapshot: CommittedEditorSnapshot) -> UInt32? {
+            let draw = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: snapshot)
+            guard let content = snapshot.content(for: 1) else { return nil }
+            let rows = Int(((draw.presentation?.offset.y ?? 0) / draw.cellHeight).rounded())
+            return content.row(atPresentationRow: rows)?.row.bufLine
+        }
+
+        begin(1)
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try plain.content(anchorTop: 30)))
+        let start = try commit(1)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 30, settling: false)
+        #expect(shownTopLine(start) == 33)
+
+        // Lines 5 to 14 fold above the anchor: the anchor moves from rank 30 to rank 21 and line 33 stays on top.
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 10), rowId: 1_001, bufLine: 5, contentHash: 1_001, text: "fold 5", spans: [])
+        let closed = try splice(2, base: plain, to: folded, anchorTop: 30, [
+            GUIWindowRowSplice(startIndex: 5, deleteCount: 10, insertEntries: [.full(foldRow)])
+        ])
+        #expect(closed.content(for: 1)?.residentAnchorRank == 21)
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed).unconfirmedLines == 3)
+        #expect(shownTopLine(closed) == 33)
+
+        // A partial echo of two rows lands on line 32.
+        let partial = try splice(3, base: folded, to: folded, anchorTop: 32, [])
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: partial).unconfirmedLines == 1)
+        #expect(shownTopLine(partial) == 33)
+
+        // The fold opens again above the anchor: line 33 stays on top.
+        // Each step is typed on its own line: one nested expression here is too much for the type checker.
+        let reopened: [GUIWindowRowDeltaEntry] = (5..<15).map { (line: Int) -> GUIWindowRowDeltaEntry in
+            let identity = 2_000 + line
+            let row = GUIVisualRow(
+                kind: .normal, rowId: UInt64(identity), bufLine: UInt32(line), contentHash: UInt32(identity),
+                text: "line \(line)", spans: []
+            )
+            return GUIWindowRowDeltaEntry.full(row)
+        }
+        let reopen = GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: reopened)
+        let opened = try splice(4, base: folded, to: plain, anchorTop: 32, [reopen])
+        #expect(opened.content(for: 1)?.residentAnchorRank == 32)
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: opened).unconfirmedLines == 1)
+        #expect(shownTopLine(opened) == 33)
+        #expect(resets == 0)
+    }
+
+    @Test("an unwrapped resident echo across a closed fold retires rows, not lines")
+    @MainActor func unwrappedResidentEchoAcrossFoldRetiresRows() throws {
+        let gui = GUIState()
+        var resets = 0
+        let dispatcher = CommandDispatcher(
+            cols: 80, rows: 10, guiState: gui,
+            applicationEffectSink: { effect in
+                if case .scrollPresentationReset = effect { resets += 1 }
+            }
+        )
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        func commit(_ frameSeq: UInt32, anchorTop: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+            if frameSeq == 1 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
+            dispatcher.dispatch(.guiWindowContent(data: try FoldedResidentFixture.middle.content(anchorTop: anchorTop)))
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            return try #require(dispatcher.committedEditorSnapshot)
+        }
+        let start = try commit(1, anchorTop: 8)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 5, confirmedAnchorTop: 8, settling: false)
+
+        // A partial echo of three rows lands on line 31, rank 11: three rows, twenty-three lines.
+        let partial = try commit(2, anchorTop: 31)
+        #expect(partial.content(for: 1)?.residentAnchorRank == 11)
+        let pending = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: partial)
+        #expect(pending.unconfirmedLines == 2)
+        #expect(pending.presentation?.offset.y == 2 * pending.cellHeight)
+
+        // The rest of the echo lands on line 33, rank 13.
+        let echoed = try commit(3, anchorTop: 33)
+        let reconciled = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: echoed)
+        #expect(reconciled.unconfirmedLines == 0)
+        #expect((reconciled.presentation?.offset.y ?? 0) == 0)
+        #expect(resets == 0)
+    }
+
+    @Test("a pending wheel offset is discarded when its echo lands inside a fold closing in the same commit")
+    @MainActor func unwrappedResidentEchoHiddenByFoldDiscardsPrediction() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        let plain = FoldedResidentFixture.plain
+        let folded = FoldedResidentFixture(plan: Array(repeating: .line, count: 18) + [.fold(13)] + Array(repeating: .line, count: 19))
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try plain.content(anchorTop: 20)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let start = try #require(dispatcher.committedEditorSnapshot)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        // The BEAM applies the three rows (top line 23) and closes a fold over lines 18 to 30 in the same commit.
+        let shape = try folded.content(anchorTop: 23)
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 13), rowId: 1_001, bufLine: 18, contentHash: 1_001, text: "fold 18", spans: [])
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: 50, resultRowCount: 38,
+            rowSplices: [GUIWindowRowSplice(startIndex: 18, deleteCount: 13, insertEntries: [.full(foldRow)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        let closed = try #require(dispatcher.committedEditorSnapshot)
+        #expect(closed.frameSeq == 2)
+        #expect(closed.content(for: 1)?.residentAnchorRank == 18)
+
+        let draw = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed)
+        #expect(draw.unconfirmedLines == 0)
+        #expect((draw.presentation?.offset.y ?? 0) == 0)
+    }
+
+    @Test("a plain resident echo still retires the rows it scrolled")
+    @MainActor func plainResidentEchoRetiresRows() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        func commit(_ frameSeq: UInt32, anchorTop: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+            if frameSeq == 1 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
+            dispatcher.dispatch(.guiWindowContent(data: try FoldedResidentFixture.plain.content(anchorTop: anchorTop)))
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            return try #require(dispatcher.committedEditorSnapshot)
+        }
+        let start = try commit(1, anchorTop: 20)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        let partial = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(2, anchorTop: 22))
+        #expect(partial.unconfirmedLines == 1)
+        #expect(partial.presentation?.offset.y == partial.cellHeight)
+        let echoed = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(3, anchorTop: 23))
+        #expect(echoed.unconfirmedLines == 0)
+        #expect((echoed.presentation?.offset.y ?? 0) == 0)
+    }
+
     @Test("conformance geometry uses spaced rows in the production IME and hit-test path", arguments: [Float(1), Float(1.2), Float(2)])
     func conformanceSpacedInputGeometry(spacing: Float) throws {
         let gui = GUIState()
