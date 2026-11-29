@@ -204,7 +204,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
          {:buffer_event, buffer, %{current_correlation | version: 1}, {:highlight_spans, []}}}
 
       {accepted, effects} = HighlightHandler.handle(state, current_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
+      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}]
       assert HighlightSync.get_highlight(accepted, buffer).parser_correlation.version == 1
     end
 
@@ -438,7 +438,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       span_event = {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_spans, []}}}
       {state, effects} = HighlightHandler.handle(state, span_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
+      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}]
 
       assert %{version: 1, parser_correlation: ^parse} =
                HighlightSync.get_highlight(state, buffer)
@@ -470,11 +470,12 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
     end
 
-    # Slice 1 of #4475 only adds the message; the editor consumes it in slice 2.
-    test "line spans change nothing yet, not even the accepted correlation" do
+    test "a parse's spans and line spans are both taken, and only the line spans draw a frame" do
       state = base_state()
       buffer = active_buffer(state)
       registered = EventCorrelation.new(make_ref(), 0)
+      parse = %{registered | version: 3}
+      record = <<0::32, 2::32, 2::32, 0::16, 0::16, 0::16, 0::8>>
 
       state =
         state
@@ -484,11 +485,49 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
         end)
 
+      span_event =
+        {:minga_highlight,
+         {:buffer_event, buffer, parse, {:highlight_spans, [Span.new(0, 2, 0)]}}}
+
+      line_event =
+        {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, {record, ""}}}}
+
+      {state, span_effects} = HighlightHandler.handle(state, span_event)
+      {state, line_effects} = HighlightHandler.handle(state, line_event)
+      highlight = HighlightSync.get_highlight(state, buffer)
+
+      refute :render in span_effects
+      assert line_effects == [:render]
+      assert highlight.parser_correlation == parse
+      assert Highlight.has_line_spans?(highlight)
+      assert Highlight.syntax_matches?(highlight, parse.sequence)
+
+      # The same line spans again are accepted, compared, and find nothing changed.
+      {again, [:render]} = HighlightHandler.handle(state, line_event)
+      again = HighlightSync.get_highlight(again, buffer)
+      assert Highlight.lines_changed_since(again, Highlight.cursor(highlight)) == []
+    end
+
+    test "line spans for a buffer no window shows draw no frame" do
+      {state, hidden} = state_with_other_buffer(base_state())
+      registered = EventCorrelation.new(make_ref(), 0)
+
+      state =
+        state
+        |> with_highlight(hidden)
+        |> then(fn state ->
+          current = HighlightSync.get_highlight(state, hidden)
+          HighlightSync.put_highlight(state, hidden, Highlight.correlate(current, registered))
+        end)
+
       line_event =
         {:minga_highlight,
-         {:buffer_event, buffer, %{registered | version: 3}, {:highlight_line_spans, {"", ""}}}}
+         {:buffer_event, hidden, %{registered | version: 1}, {:highlight_line_spans, {""}}}}
 
-      assert HighlightHandler.handle(state, line_event) == {state, []}
+      {state, effects} = HighlightHandler.handle(state, line_event)
+
+      assert effects == []
+      assert Highlight.syntax_matches?(HighlightSync.get_highlight(state, hidden), 0)
     end
 
     test "a parse_complete from another registration generation is dropped" do

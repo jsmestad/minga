@@ -9,6 +9,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias Minga.Editing.Search.Index
   alias Minga.Events.BufferChangedEvent
   alias Minga.Language.Highlight.Span, as: HighlightSpan
+  alias Minga.Parser.EventCorrelation
   alias Minga.Search.IndexOwner
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
@@ -37,6 +38,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.State.Parser
   alias MingaEditor.State.Render, as: EditorRender
   alias MingaEditor.GuiSearchWorkflow
+  alias MingaEditor.Handlers.FileEventHandler
+  alias MingaEditor.Handlers.HighlightHandler
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Search
   alias Minga.Mode.CommandState
@@ -48,6 +51,68 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.UI.Theme
 
   import MingaEditor.RenderPipeline.TestHelpers
+
+  # Installs `spans` the way a parse result does: absolute spans, and per-line records.
+  # The records are for the buffer's current text and change sequence.
+  defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+    correlation = EventCorrelation.new(make_ref(), version, sequence)
+    lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
+
+    highlight
+    |> Highlight.put_spans(version, spans)
+    |> Highlight.put_line_spans(correlation, lines)
+  end
+
+  # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
+  defp follow_edit(%{editor: editor} = state, %EditDelta{} = delta) do
+    buffer = editor.workspace.buffers.active
+    {version, sequence} = BufferProcess.sync_revision(buffer)
+
+    event = %BufferChangedEvent{
+      buffer: buffer,
+      source: :user,
+      delta: delta,
+      version: version,
+      sequence: sequence
+    }
+
+    {editor, _effects} = FileEventHandler.handle(editor, {:minga_event, :buffer_changed, event})
+    %{state | editor: editor}
+  end
+
+  # Types `text` at the start of `line`, whose first byte is `byte`, and delivers the edit's buffer change.
+  defp type_at(state, line, byte, text) do
+    buffer = state.editor.workspace.buffers.active
+    BufferProcess.move_to(buffer, {line, 0})
+    :ok = BufferProcess.insert_text(buffer, text)
+    follow_edit(state, EditDelta.insertion(byte, {line, 0}, text, {line, byte_size(text)}))
+  end
+
+  # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
+  # It sends spans, then line spans, under one correlation.
+  defp deliver_parse(%{editor: editor} = state, spans) do
+    buffer = editor.workspace.buffers.active
+    highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+    %EventCorrelation{} = registered = highlight.parser_correlation
+    correlation = %{registered | version: registered.version + 1, sequence: sequence}
+    lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
+
+    editor =
+      Enum.reduce([{:highlight_spans, spans}, {:highlight_line_spans, lines}], editor, fn payload,
+                                                                                          editor ->
+        {editor, _effects} =
+          HighlightHandler.handle(
+            editor,
+            {:minga_highlight, {:buffer_event, buffer, correlation, payload}}
+          )
+
+        editor
+      end)
+
+    %{state | editor: editor}
+  end
 
   defp scroll_input(input, layout) do
     {prefetched, input} = BufferPrefetch.prefetch_scrolls(input, layout)
@@ -1211,7 +1276,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       editor.appearance.theme
       |> Highlight.from_theme()
       |> Highlight.put_names(["comment"])
-      |> Highlight.put_spans(1, [HighlightSpan.new(offset, offset + 11, 0)])
+      |> with_spans(buffer, 1, [HighlightSpan.new(offset, offset + 11, 0)])
 
     highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
     editor = %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
@@ -1572,8 +1637,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
             editor.appearance.theme
             |> Highlight.from_theme()
             |> Highlight.put_names(["comment", "string"])
+            |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         end
-        |> Highlight.put_spans(version, spans)
+        |> with_spans(buffer, version, spans)
 
       highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
 
@@ -1685,11 +1751,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     test "an edit and its new spans in one frame share one row delta" do
-      state = highlighted_state()
-      buffer = state.editor.workspace.buffers.active
-
-      BufferProcess.move_to(buffer, {5, 0})
-      BufferProcess.insert_text(buffer, "x")
+      state = highlighted_state() |> type_at(5, 5 * @line_bytes, "x")
 
       # The edit moved every later byte by one; the new spans are in the new text's offsets.
       state =
@@ -1716,11 +1778,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state = highlighted_state()
       buffer = state.editor.workspace.buffers.active
 
-      # The keystroke frame: line 5 is spliced. The spans still hold the old offsets, so lines 10 and 40 keep rows
-      # painted one byte to the left of where their captures now are.
+      # The keystroke frame: line 5 is spliced.
+      # Lines 10 and 40 keep rows painted from their own records, which the parse result then replaces.
       BufferProcess.move_to(buffer, {5, 0})
       BufferProcess.insert_text(buffer, "x")
       {_edit_frame, state} = build_frame(state)
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "x", {5, 1}))
 
       # The parse result: line 10's capture moves and grows, line 40's is the same capture one byte later.
       state =
@@ -1736,6 +1799,71 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
     end
 
+    test "a new line above highlighted lines paints them from their own records until the parse result arrives" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      # The keystroke frame is drawn before the buffer change reaches the highlight.
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+      {_edit_frame, state} = build_frame(state)
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+
+      # A frame built from scratch before the parse result paints the highlighted lines where they moved.
+      rows = fresh_resident_frame(state.editor).rows
+      plain = Enum.at(rows, 10).spans
+
+      assert Enum.at(rows, 11).spans == Enum.at(rows, 41).spans
+      refute Enum.at(rows, 11).spans == plain
+      assert Enum.at(rows, 40).spans == plain
+
+      # The result for the new text changes no row, and every stored row paints as a fresh frame does.
+      # Row identity after an inserted line differs from a fresh frame's, so rows are compared by text and spans.
+      # The new empty line 5 is one byte, so line `n` below it starts at `(n - 1) * @line_bytes + 1`.
+      moved = fn line ->
+        HighlightSpan.new((line - 1) * @line_bytes + 1, (line - 1) * @line_bytes + 9, 0)
+      end
+
+      state = install_spans(state, 2, [moved.(11), moved.(41)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+
+      painted =
+        for %VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)),
+            do: {row.text, row.spans}
+
+      assert painted == Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    test "new spans wait for a frame whose text the highlight describes" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      # Line 40's capture changes, then a new line is typed above it before the frame.
+      state = install_spans(state, 2, [line_span(10, 0, 8, 0), line_span(40, 0, 8, 1)])
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+
+      # The highlight has not followed the edit, so its lines are not the frame's: only the edit is spliced.
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert [%{start_index: 5, delete_count: 1, insert_rows: [_, _]}] = model.row_delta.splices
+
+      # Once it has, the new capture is painted where line 40 moved, and every row paints as a fresh frame does.
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [41]
+
+      painted =
+        for %VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)),
+            do: {row.text, row.spans}
+
+      assert painted == Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
     test "ten typed characters, each followed by its parse result, never hydrate" do
       state = highlighted_state()
       buffer = state.editor.workspace.buffers.active
@@ -1743,10 +1871,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {_result, hydrations} =
         count_hydrations(fn ->
           Enum.reduce(1..10, state, fn typed, state ->
-            # The keystroke frame.
+            # The keystroke frame, drawn before the buffer change reaches the highlight.
             BufferProcess.move_to(buffer, {5, 0})
             BufferProcess.insert_text(buffer, "x")
             {_model, state} = build_frame(state)
+            state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "x", {5, 1}))
 
             # The parse result, delivered the way the parser manager delivers it.
             # `typed` bytes now precede these lines. The capture also moves along its line each time, so every
@@ -1758,13 +1887,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
               HighlightSpan.new(40 * @line_bytes + first, 40 * @line_bytes + first + 6, 0)
             ]
 
-            {editor, _effects} =
-              MingaEditor.Handlers.HighlightHandler.handle(
-                state.editor,
-                {:minga_highlight, {:highlight_spans, buffer, spans}}
-              )
-
-            {model, state} = build_frame(%{state | editor: editor})
+            {model, state} = state |> deliver_parse(spans) |> build_frame()
             # The spans were installed and painted: both highlighted lines are replaced in place.
             assert [%{start_index: 10, delete_count: 1}, %{start_index: 40, delete_count: 1}] =
                      model.row_delta.splices
@@ -1885,9 +2008,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       # Line 5 grows by 60 bytes and line 7 shrinks by 60, so the bytes after line 7 do not move. The new spans move
       # line 40's capture and leave line 10's alone.
-      BufferProcess.move_to(buffer, {5, 0})
-      BufferProcess.insert_text(buffer, String.duplicate("g", 60))
+      state = type_at(state, 5, 5 * @wrapped_bytes, String.duplicate("g", 60))
       BufferProcess.delete_range(buffer, {7, 0}, {7, 59})
+
+      deleted =
+        EditDelta.deletion(7 * @wrapped_bytes + 60, 7 * @wrapped_bytes + 120, {7, 0}, {7, 60})
+
+      state = follow_edit(state, deleted)
       assert [200, _, 80] = buffer |> BufferProcess.lines(5, 3) |> Enum.map(&byte_size/1)
       state = install_spans(state, 2, [wrapped_span(10, 0, 8, 0), wrapped_span(40, 4, 12, 0)])
       {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
@@ -1920,10 +2047,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     test "an edit and its new spans in one frame share one row delta" do
       {state, k} = wrapped_highlighted_state()
-      buffer = state.editor.workspace.buffers.active
-
-      BufferProcess.move_to(buffer, {5, 0})
-      BufferProcess.insert_text(buffer, "x")
+      state = type_at(state, 5, 5 * @wrapped_bytes, "x")
 
       # The edit moved every later byte by one; the new spans are in the new text's offsets.
       state =
@@ -2014,6 +2138,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     BufferProcess.move_to(buffer, {5, 0})
     BufferProcess.insert_text(buffer, "x")
     {_model, state} = build_frame(state)
+    state = follow_edit(state, EditDelta.insertion(5 * @wrapped_bytes, {5, 0}, "x", {5, 1}))
 
     # `typed` bytes now precede these lines. The capture also moves along its line each time, so every result
     # paints both lines differently from the one before.
@@ -2024,13 +2149,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       HighlightSpan.new(40 * @wrapped_bytes + first, 40 * @wrapped_bytes + first + 6, 0)
     ]
 
-    {editor, _effects} =
-      MingaEditor.Handlers.HighlightHandler.handle(
-        state.editor,
-        {:minga_highlight, {:highlight_spans, buffer, spans}}
-      )
-
-    {model, state} = build_frame(%{state | editor: editor})
+    {model, state} = state |> deliver_parse(spans) |> build_frame()
 
     # The spans were installed and painted: the rows of both highlighted lines are replaced in place.
     assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) ==

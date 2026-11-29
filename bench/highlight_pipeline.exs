@@ -14,12 +14,7 @@ defmodule Minga.Bench.HighlightPipeline do
     * Parser: `zig build highlight-bench` replays the parser's `edit_buffer` work for every edit of every
       fixture. Every edit runs the full highlight query on the incrementally reparsed tree. It reports
       query-cursor matches and captures per result kind, spans, bytes per message, and stage times.
-    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real
-      `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed
-      as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders,
-      parses, render stage times (including `:restyle_hash`) and the time from the key to settled
-      highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the
-      last key to settled highlights, how many parses ran and the deepest Editor mailbox seen.
+    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen.
 
   Settled means: the parser's `parse_complete` for the buffer's latest change sequence has reached the Editor
   and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call to
@@ -65,6 +60,9 @@ defmodule Minga.Bench.HighlightPipeline do
   }
 
   @gated_fixture "elixir_7000"
+  # `open_string` is a one-character edit too, but the parser's order for tied spans moves with it.
+  # So it is printed and not gated; see the `candidate_lines` entry in `gated_counts/2`.
+  @candidate_gated_edits ["start", "middle", "end"]
 
   @typedoc "Parsed command-line options."
   @type options :: %{
@@ -266,6 +264,7 @@ defmodule Minga.Bench.HighlightPipeline do
       never rebuild and resend the document.
     * `editor.elixir_7000.<wrap>.middle.rows_emitted`: resident rows emitted for a one-character edit that
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
+    * `editor.elixir_7000.<wrap>.<edit>.candidate_lines` for the literal edits `start`, `middle` and `end`: lines the restyles after the edit hashed, so a change that hashes lines whose highlights did not change fails (#4475). `open_string` is printed but not gated: the parser sorts tied spans (same start, layer, pattern and end) with an unstable sort, so an edit that changes the number of spans can reorder the records of distant unchanged lines, and those lines are reported too.
     * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
       that makes the full query more expensive fails.
     * `parser.elixir_7000.<edit>.textobject_positions.captures`: captures the text-object positions query
@@ -286,6 +285,14 @@ defmodule Minga.Bench.HighlightPipeline do
          record["counts"]["rows_emitted"]}
       end
 
+    candidates =
+      for %{"fixture" => @gated_fixture, "edit" => edit} = record <- editor_records,
+          edit in @candidate_gated_edits,
+          into: %{} do
+        {"editor.#{@gated_fixture}.#{record["wrap"]}.#{edit}.candidate_lines",
+         record["counts"]["candidate_lines"]}
+      end
+
     parser =
       for %{"fixture" => @gated_fixture, "edit" => edit} = record <- parser_records,
           edit != "cold",
@@ -303,7 +310,7 @@ defmodule Minga.Bench.HighlightPipeline do
     if unstable != [],
       do: IO.puts("WARNING: counts differed between repetitions: #{inspect(unstable)}")
 
-    hydrations |> Map.merge(rows) |> Map.merge(parser)
+    hydrations |> Map.merge(rows) |> Map.merge(candidates) |> Map.merge(parser)
   end
 
   defp write_baseline(result, options) do
@@ -376,9 +383,10 @@ defmodule Minga.Bench.HighlightPipeline do
         "  #{pad(r["fixture"], 14)} #{pad(r["wrap"], 6)} #{pad(r["edit"], 11)} " <>
           "hydrations=#{c["full_hydrations"]} rows=#{c["rows_emitted"]} " <>
           "(splices #{c["rows_emitted_splices"]}, restyle #{c["rows_emitted_restyle"]}) " <>
-          "renders=#{c["renders"]} restyle_hash_runs=#{c["restyle_hash_runs"]} parses=#{c["parses"]} | key->frame #{time(t["key_frame"])} " <>
+          "renders=#{c["renders"]} restyles=#{c["restyle_runs"]} candidates=#{c["candidate_lines"]} " <>
+          "parses=#{c["parses"]} | key->frame #{time(t["key_frame"])} " <>
           "key->spans #{time(t["key_spans"])} key->settled #{time(t["key_settled"])} " <>
-          "restyle_hash #{time(t["restyle_hash"])} content #{time(t["stage_content"])} " <>
+          "candidates #{time(t["restyle_candidates"])} content #{time(t["stage_content"])} " <>
           "emit #{time(t["stage_emit"])} renders #{time(t["render_total"])}"
       )
     end
@@ -408,7 +416,9 @@ defmodule Minga.Bench.HighlightPipeline do
     for r <- result["editor"] do
       prefix = "highlight_editor_#{r["fixture"]}_#{r["wrap"]}_#{r["edit"]}"
       IO.puts("METRIC #{prefix}_key_settled_ms_median=#{r["time_ms"]["key_settled"]["median"]}")
-      IO.puts("METRIC #{prefix}_restyle_hash_ms_median=#{r["time_ms"]["restyle_hash"]["median"]}")
+      IO.puts(
+        "METRIC #{prefix}_restyle_candidates_ms_median=#{r["time_ms"]["restyle_candidates"]["median"]}"
+      )
     end
 
     for r <- result["burst"] do
@@ -569,7 +579,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     send(
       pid,
       {:bench_telemetry, event, System.monotonic_time(), measurements,
-       Map.take(metadata, [:stage, :reason, :operation])}
+       Map.take(metadata, [:stage, :reason, :operation, :count])}
     )
 
     :ok
@@ -890,6 +900,12 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
     rows = fn operation -> work |> Enum.filter(&(elem(&1, 0) == operation)) |> sum_rows() end
 
+    # One entry per restyle: the candidate lines it hashed.
+    candidates =
+      for {[:minga, :render, :stage, :stop], _at, _m, %{stage: :restyle_candidates, count: count}} <-
+            telemetry,
+          do: count
+
     %{
       counts: %{
         "full_hydrations" => length(hydrations),
@@ -899,11 +915,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
         "rows_emitted" => sum_rows(work),
         "rows_emitted_splices" => rows.(:splices),
         "rows_emitted_restyle" => rows.(:restyle),
-        "restyle_hash_runs" =>
-          Enum.count(
-            telemetry,
-            &match?({[:minga, :render, :stage, :stop], _, _, %{stage: :restyle_hash}}, &1)
-          )
+        "restyle_runs" => length(candidates),
+        "candidate_lines" => Enum.sum(candidates)
       },
       times:
         %{
@@ -911,7 +924,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
           "key_spans" => spans_at && ms(spans_at - started),
           "key_settled" => ms(settled_time(events) - started),
           "render_total" => renders |> Enum.map(&elem(&1, 1)) |> Enum.sum() |> ms(),
-          "restyle_hash" => ms(Map.get(stages, :restyle_hash, 0))
+          "restyle_candidates" => ms(Map.get(stages, :restyle_candidates, 0))
         }
         # Every [:minga, :render, :stage] the edit's renders ran, summed per stage.
         |> Map.merge(Map.new(stages, fn {stage, native} -> {"stage_#{stage}", ms(native)} end))

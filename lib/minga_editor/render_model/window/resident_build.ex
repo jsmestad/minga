@@ -8,14 +8,20 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   alias MingaEditor.RenderModel.Window.ResidentStore
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.UI.FontRegistry
+  alias MingaEditor.UI.Highlight
 
   @type payload :: VisualRow.t()
   @type retained_rows :: %{optional(Row.row_id()) => {non_neg_integer(), Row.t()}}
+
+  @typedoc """
+  `highlight_cursor` is the highlight the stored rows were last painted from in full or restyled against, so the next restyle asks only for the lines that changed since. It is nil when no such point is known, which makes the next restyle compare every line.
+  """
   @type t :: %__MODULE__{
           store: ResidentStore.t(),
           compose_fp: integer() | nil,
           highlight_fp: integer() | nil,
           palette_fp: integer() | nil,
+          highlight_cursor: Highlight.cursor() | nil,
           line_count: non_neg_integer(),
           revision: pos_integer()
         }
@@ -23,8 +29,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
             compose_fp: nil,
             highlight_fp: nil,
             palette_fp: nil,
+            highlight_cursor: nil,
             line_count: 0,
             revision: 1
+
+  @typedoc "One candidate line, in current coordinates, with the hash its rows would be painted from now."
+  @type candidate_hash :: {line :: non_neg_integer(), hash :: non_neg_integer()}
 
   @typedoc """
   One replaced run of source lines, addressed in the store before the frame's edits. Splices in a plan are
@@ -36,9 +46,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @typedoc """
   What a frame does to the store.
 
-  `{:restyle, edit_splices}` is the plan for new highlight spans: the frame's own edit splices (possibly none), to
-  which `run/2` adds a one-line splice for every other line whose rows were painted from different styled segments.
-  A wrapped line is compared as one line, so its splice replaces all of its rows.
+  `{:restyle, edit_splices}` is the plan for new highlight spans: the frame's own edit splices (possibly none), to which `run/2` adds a one-line splice for every other candidate line whose rows were painted from a different hash. The candidates are the lines the highlight reports changed since the state's cursor. A wrapped line is compared as one line, so its splice replaces all of its rows.
   """
   @type plan ::
           :reuse
@@ -57,7 +65,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:compose_fp) => integer(),
           required(:highlight_fp) => integer() | nil,
           required(:palette_fp) => (-> integer() | nil),
-          required(:line_hashes) => (-> [non_neg_integer()]),
+          required(:highlight_cursor) => Highlight.cursor() | nil,
+          required(:highlight_synced?) => boolean(),
+          required(:candidate_hashes) => (Highlight.cursor() | nil -> [candidate_hash()]),
           required(:reset?) => boolean(),
           required(:hydration_reason) => atom() | nil,
           required(:keyframe?) => boolean(),
@@ -85,7 +95,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           splice(prev, inputs, source_splices, :splices)
 
         {:restyle, edit_splices} ->
-          source_splices = restyle_splices(prev.store, edit_splices, inputs.line_hashes.())
+          candidates = inputs.candidate_hashes.(prev.highlight_cursor)
+          source_splices = restyle_splices(prev.store, edit_splices, candidates)
           splice(prev, inputs, source_splices, :restyle)
       end
 
@@ -99,7 +110,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp validate_source!(_source, {:hydrate, _reason}), do: :ok
   defp validate_source!(_source, :reuse), do: :ok
 
-  # Restyling compares every line, so it needs the whole document, as hydration does.
+  # Restyling reads its candidate lines from the whole document, as hydration does.
   defp validate_source!({:complete, _lines}, {:restyle, _edit_splices}), do: :ok
 
   defp validate_source!(_source, {:restyle, _edit_splices}),
@@ -131,15 +142,18 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   defp transition(nil, _), do: :hydrate
 
-  # New highlight spans alone do not rebuild the document: lines are compared one by one and only the rows of lines
-  # painted from different segments are replaced. A new theme or face registry repaints every row, so it hydrates. The
-  # palette is part of the highlight fingerprint, so it is only hashed when that fingerprint changed.
+  # New highlight spans alone do not rebuild the document.
+  # Candidate lines are compared one by one, and only the rows of lines painted from a different hash are replaced.
+  # A new theme, face registry or set of capture names repaints every row, so it hydrates.
+  # The palette is part of the highlight fingerprint, so it is only hashed when that fingerprint changed.
+  # A highlight that does not yet describe the frame's text would report candidates at the wrong lines.
+  # So its change waits for a frame where it does: the buffer change that moves it has reached it.
   defp transition(prev, inputs) do
     cond do
       inputs.reset? or prev.compose_fp != inputs.compose_fp ->
         :hydrate
 
-      prev.highlight_fp == inputs.highlight_fp ->
+      prev.highlight_fp == inputs.highlight_fp or not inputs.highlight_synced? ->
         delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
 
       prev.palette_fp != inputs.palette_fp.() ->
@@ -161,10 +175,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @doc """
   Returns the splices that bring the store up to date with new highlight spans.
 
-  `edit_splices` are the frame's own edits, addressed in the store before them. `line_hashes` holds one hash per
-  current line, in order: the row input hash of an unwrapped line, or the wrap hash of a wrapped line. A line
-  outside the edits whose stored rows were painted from a different hash is restyled in place, and neighbouring
-  restyled lines share one splice. The result is ascending and disjoint.
+  `edit_splices` are the frame's own edits, addressed in the store before them. `candidate_hashes` holds, for each candidate line in current coordinates and in any order, the hash its rows would be painted from now: the row input hash of an unwrapped line, or the wrap hash of a wrapped line. A candidate inside an edit is skipped, since the edit rebuilds it. Any other candidate whose stored rows were painted from a different hash is restyled in place, and neighbouring restyled lines share one splice. Lines that are not candidates are not read. The result is ascending and disjoint.
 
   A restyled run is never joined to an edit's splice, even when the two touch. An in-place splice replaces as
   many lines as it removes, so consumers that follow source lines (the diagnostic index, and the frontends that
@@ -175,61 +186,79 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   The comparison is by row, not by span: a stored hash is exactly what that row was painted from, so rows painted
   from spans that an earlier edit left misaligned are repainted without any mapping between old and new offsets.
   """
-  @spec restyle_splices(ResidentStore.t(), [source_splice()], [non_neg_integer()]) ::
+  @spec restyle_splices(ResidentStore.t(), [source_splice()], [candidate_hash()]) ::
           [source_splice()]
-  def restyle_splices(%ResidentStore{} = store, edit_splices, line_hashes)
-      when is_list(edit_splices) and is_list(line_hashes) do
-    store
-    |> stored_line_hashes()
-    |> changed_lines(line_hashes, 0, edit_splices, [])
+  def restyle_splices(%ResidentStore{} = store, edit_splices, candidate_hashes)
+      when is_list(edit_splices) and is_list(candidate_hashes) do
+    candidate_hashes
+    |> Enum.sort()
+    |> Enum.dedup_by(&elem(&1, 0))
+    |> restyled_base_lines(edit_splices, 0, store, [])
+    |> interleave_runs(edit_splices, [])
     |> Enum.reverse()
   end
 
-  # One hash per source line, read from the row that starts the line. Wrap continuations stand for no source line,
-  # so they add none. The first row of a wrapped line carries the hash of the whole line it was wrapped from.
-  defp stored_line_hashes(store) do
-    for %{source_lines: 1, payload: payload} <- ResidentStore.entries(store) do
-      stored_line_hash(payload)
+  # The candidates whose stored rows were painted from a different hash, as lines of the store before the edits.
+  # They come out ascending. `shift` is the net number of lines the edits before the head of `edits` added.
+  defp restyled_base_lines([], _edits, _shift, _store, acc), do: Enum.reverse(acc)
+
+  defp restyled_base_lines(candidates, [], shift, store, acc),
+    do: Enum.reverse(acc, changed_base_lines(candidates, shift, store))
+
+  defp restyled_base_lines(
+         candidates,
+         [{start, delete_count, insert_count} | edits],
+         shift,
+         store,
+         acc
+       ) do
+    first_inserted = start + shift
+    {before, rest} = Enum.split_while(candidates, fn {line, _hash} -> line < first_inserted end)
+    rest = Enum.drop_while(rest, fn {line, _hash} -> line < first_inserted + insert_count end)
+    acc = Enum.reverse(changed_base_lines(before, shift, store), acc)
+    restyled_base_lines(rest, edits, shift + insert_count - delete_count, store, acc)
+  end
+
+  defp changed_base_lines(candidates, shift, store) do
+    for {line, hash} <- candidates,
+        base = line - shift,
+        stored_line_hash(store, base) != hash or hash == nil,
+        do: base
+  end
+
+  # The hash a line's stored rows were painted from, read from the row that starts the line.
+  # The first row of a wrapped line carries the hash of the whole line it was wrapped from.
+  defp stored_line_hash(store, line) do
+    case ResidentStore.source_row(store, line) do
+      {:ok, %VisualRow{wrap_line_hash: wrap_line_hash}} when wrap_line_hash != nil ->
+        wrap_line_hash
+
+      {:ok, %VisualRow{input_hash: input_hash}} ->
+        input_hash
+
+      _no_row ->
+        nil
     end
   end
 
-  defp stored_line_hash(%VisualRow{wrap_line_hash: wrap_line_hash}) when wrap_line_hash != nil,
-    do: wrap_line_hash
+  # Merges runs of consecutive restyled lines with the edit splices, all addressed in the store before the edits.
+  # Returns splices in descending order.
+  # A run never crosses an edit: no restyled line lies inside one.
+  defp interleave_runs(lines, [], acc), do: push_runs(lines, acc)
 
-  defp stored_line_hash(%VisualRow{input_hash: input_hash}), do: input_hash
-  defp stored_line_hash(_payload), do: nil
-
-  # Walks stored and current lines together. Returns splices in descending order.
-  defp changed_lines(stored, current, line, [], acc),
-    do: restyled_runs(stored, current, line, nil, acc)
-
-  defp changed_lines(stored, current, line, [{start, delete_count, insert_count} | edits], acc) do
-    {stored_before, stored_rest} = Enum.split(stored, start - line)
-    {current_before, current_rest} = Enum.split(current, start - line)
-    acc = restyled_runs(stored_before, current_before, line, nil, acc)
-
-    changed_lines(
-      Enum.drop(stored_rest, delete_count),
-      Enum.drop(current_rest, insert_count),
-      start + delete_count,
-      edits,
-      [{start, delete_count, insert_count} | acc]
-    )
+  defp interleave_runs(lines, [{start, _delete_count, _insert_count} = edit | edits], acc) do
+    {before, rest} = Enum.split_while(lines, &(&1 < start))
+    interleave_runs(rest, edits, [edit | push_runs(before, acc)])
   end
 
-  # `run` is the restyled run being extended, as `{first_line, length}`, or nil between runs.
-  defp restyled_runs([hash | stored], [hash | current], line, run, acc) when hash != nil,
-    do: restyled_runs(stored, current, line + 1, nil, close_run(run, acc))
+  defp push_runs([], acc), do: acc
+  defp push_runs([line | lines], acc), do: push_runs(lines, {line, 1}, acc)
 
-  defp restyled_runs([_stored | stored], [_current | current], line, nil, acc),
-    do: restyled_runs(stored, current, line + 1, {line, 1}, acc)
+  # `run` is the restyled run being extended, as `{first_line, length}`.
+  defp push_runs([line | lines], {first, length}, acc) when line == first + length,
+    do: push_runs(lines, {first, length + 1}, acc)
 
-  defp restyled_runs([_stored | stored], [_current | current], line, {first, length}, acc),
-    do: restyled_runs(stored, current, line + 1, {first, length + 1}, acc)
-
-  defp restyled_runs(_stored, _current, _line, run, acc), do: close_run(run, acc)
-
-  defp close_run(nil, acc), do: acc
+  defp push_runs(lines, run, acc), do: push_runs(lines, close_run(run, acc))
 
   # Two splices cannot share a start, so a run that starts where an edit removing no line starts is joined to it.
   # `EditDelta.line_splices/1` never emits such an edit today: every hunk includes the line the edit started on.
@@ -272,11 +301,18 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
     validate_line_count!(store, count)
 
+    # Rows painted from a highlight that does not describe this text get a full compare once it does.
+    {highlight_fp, highlight_cursor} =
+      if inputs.highlight_synced?,
+        do: {inputs.highlight_fp, inputs.highlight_cursor},
+        else: {nil, nil}
+
     state = %__MODULE__{
       store: store,
       compose_fp: inputs.compose_fp,
-      highlight_fp: inputs.highlight_fp,
+      highlight_fp: highlight_fp,
       palette_fp: inputs.palette_fp.(),
+      highlight_cursor: highlight_cursor,
       line_count: inputs.line_count,
       revision: if(prev == nil, do: 1, else: prev.revision + 1)
     }
@@ -385,13 +421,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     inserted_payloads = Enum.reverse(payloads)
     Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: operation})
 
-    state = %{
-      prev
-      | store: store,
-        highlight_fp: inputs.highlight_fp,
-        line_count: inputs.line_count,
-        revision: prev.revision + 1
-    }
+    state = prev |> advance(store, inputs) |> follow_highlight(operation, inputs)
 
     {state,
      %{
@@ -409,6 +439,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        work: work
      }, font_registry}
   end
+
+  defp advance(prev, store, inputs),
+    do: %{prev | store: store, line_count: inputs.line_count, revision: prev.revision + 1}
+
+  # A restyle brings every row up to the highlight it read.
+  # Edit splices do not: a highlight change they did not look at, and the lines the edits stamped, stay pending.
+  defp follow_highlight(state, :restyle, inputs),
+    do: %{state | highlight_fp: inputs.highlight_fp, highlight_cursor: inputs.highlight_cursor}
+
+  defp follow_highlight(state, :splices, _inputs), do: state
 
   defp validate_line_count!(store, expected) do
     count = ResidentStore.line_count(store)
