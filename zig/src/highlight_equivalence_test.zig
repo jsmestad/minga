@@ -12,8 +12,10 @@
 //! is generated from a fixed seed that the failure message prints, so one case replays alone.
 //!
 //! Injected languages are compared too (#4487). The incremental path keeps each buffer's injected trees between
-//! highlights, gives them the buffer's edits and reparses them with their old tree, as the parser process does; the
-//! cold parse builds every injected layer from nothing. Highlights, conceals and injection ranges must agree.
+//! highlights and gives them the buffer's edits, as the parser process does. It keeps a tree unchanged when no edit
+//! touched its region and the tree has no syntax error, and parses every other region from nothing, never from its old
+//! tree (#4509); the cold parse builds every injected layer from nothing. Highlights, conceals and injection ranges
+//! must agree.
 //!
 //! Every result, cold and incremental, is also encoded as highlight_line_spans (#4475) and must expand back to exactly
 //! its spans, with every line's records equal to a brute-force clipping of the spans (`line_spans_test.zig`).

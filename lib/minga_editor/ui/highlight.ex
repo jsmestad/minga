@@ -470,20 +470,6 @@ defmodule MingaEditor.UI.Highlight do
   defp merge_lines(left, [b | right]), do: [b | merge_lines(left, right)]
 
   @doc """
-  Computes the byte offset for a given line index within a list of lines.
-
-  Each line is separated by a newline (1 byte), so the offset is the
-  cumulative `byte_size` of all preceding lines plus their newlines.
-  """
-  @spec byte_offset_for_line([String.t()], non_neg_integer()) :: non_neg_integer()
-  def byte_offset_for_line(lines, line_index)
-      when is_list(lines) and is_integer(line_index) and line_index >= 0 do
-    lines
-    |> Enum.take(line_index)
-    |> Enum.reduce(0, fn line, acc -> acc + byte_size(line) + 1 end)
-  end
-
-  @doc """
   Returns the tree-sitter scope at byte column `col` of buffer line `line`, from the line store.
 
   Among the non-internal records that cover the column, a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
