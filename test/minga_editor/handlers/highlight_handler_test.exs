@@ -741,7 +741,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         )
 
       highlight = HighlightSync.get_highlight(state, buffer)
-      assert Highlight.syntax_matches?(highlight, 4)
+      assert Highlight.matches?(highlight, 4)
       refute Highlight.parse_settled?(highlight)
       assert state.parser.injection_ranges[buffer] == regions
 
