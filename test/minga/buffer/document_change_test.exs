@@ -60,8 +60,7 @@ defmodule Minga.Buffer.DocumentChangeTest do
       new = "a\nx\ny\nb\nc\nd\nf"
       assert {:ok, [removal, addition]} = change(old, new)
 
-      # Line "e" goes with the line break before it, so the region is "d\ne" becoming "d".
-      assert positions(removal) == {{3, 0}, {4, 1}, {3, 1}}
+      assert positions(removal) == {{4, 0}, {5, 0}, {4, 0}}
       assert positions(addition) == {{1, 0}, {1, 0}, {3, 0}}
       assert replay(old, [removal, addition]) == new
     end
@@ -95,7 +94,7 @@ defmodule Minga.Buffer.DocumentChangeTest do
       assert positions(removed) == {{1, 0}, {5_001, 0}, {1, 0}}
     end
 
-    test "a range that needs splitting is described up to the line bound and too large past it" do
+    test "scattered changes are described wherever they are, up to 64 regions" do
       alternate = fn count ->
         old = Enum.map_join(1..count, &"line #{&1}\n")
 
@@ -107,20 +106,57 @@ defmodule Minga.Buffer.DocumentChangeTest do
         {old, new}
       end
 
-      # 63 lines on each side: every other line changed, 32 regions.
-      {old, new} = alternate.(63)
+      # Every other of 127 lines changed: 64 regions.
+      {old, new} = alternate.(127)
       assert {:ok, deltas} = change(old, new)
-      assert Enum.count(deltas) == 32
+      assert Enum.count(deltas) == 64
       assert replay(old, deltas) == new
 
-      {old, new} = alternate.(67)
+      # 66 regions.
+      {old, new} = alternate.(131)
       assert change(old, new) == :too_large
       assert change(new, old) == :too_large
     end
 
+    test "two changes far apart in a large text are two small deltas" do
+      lines = Enum.map(1..20_000, &"line #{&1}\n")
+      old = Enum.join(lines)
+
+      new =
+        lines
+        |> List.replace_at(40, "changed\n")
+        |> List.insert_at(19_000, "added\n")
+        |> Enum.join()
+
+      assert {:ok, [added, changed]} = change(old, new)
+      assert positions(added) == {{19_000, 0}, {19_000, 0}, {19_001, 0}}
+      assert positions(changed) == {{40, 0}, {41, 0}, {41, 0}}
+      assert replay(old, [added, changed]) == new
+    end
+
+    test "two changes with more than the split allows between them are too large, in both directions" do
+      middle = String.duplicate(String.duplicate("x", 99) <> "\n", 21_000)
+      old = "first\n" <> middle <> "last\n"
+      new = "FIRST\n" <> middle <> "LAST\n"
+
+      assert change(old, new, 10_000_000) == :too_large
+      assert change(new, old, 10_000_000) == :too_large
+    end
+
+    test "a rewrite of more lines than the diff may edit is too large" do
+      old = Enum.map_join(1..130, &"line #{&1}\n")
+      rewritten = Enum.map_join(1..130, &"LINE #{&1}\n")
+      assert change("top\n" <> old <> "end", "top\n" <> rewritten <> "end") == :too_large
+
+      # 128 changed lines are 256 edits, in one region.
+      old = Enum.map_join(1..128, &"line #{&1}\n")
+      rewritten = Enum.map_join(1..128, &"LINE #{&1}\n")
+      assert {:ok, [_one]} = change("top\n" <> old <> "end", "top\n" <> rewritten <> "end")
+    end
+
     property "a change and its reverse are exact inverses, and agree on what is too large" do
       # Few distinct lines, so a line diff has many ways to pair them and could pair differently each way.
-      line = StreamData.member_of(["end\n", "}\n", "\n", "a\n", "b\n", "do\n"])
+      line = StreamData.member_of(["end\n", "}\n", "\n", "a\n", "b\n", "do\n", "x", "é"])
       text = StreamData.map(StreamData.list_of(line, max_length: 40), &Enum.join/1)
 
       check all(one <- text, other <- text, max_runs: 500) do
