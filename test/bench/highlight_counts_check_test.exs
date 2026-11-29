@@ -68,7 +68,7 @@ defmodule Minga.Bench.HighlightCountsCheckTest do
     assert ["[fixture] go_200 is in the baseline but not in run"] = check([missing]).failures
 
     empty = put_in(run(), ["fixtures"], %{})
-    assert length(check([empty]).failures) == 2
+    assert [_one, _other] = check([empty]).failures
 
     changed = put_in(run(), ["fixtures", "go_200", "sha256"], "other")
     assert [failure] = check([changed]).failures
