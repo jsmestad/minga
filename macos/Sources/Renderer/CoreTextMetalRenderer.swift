@@ -1935,6 +1935,11 @@ final class CoreTextMetalRenderer {
             return .failed
         }
 
+        if let aperture = promptTransform?.clip {
+            encodeNativeDisplayProbeMark(generation: generation, aperture: aperture, viewport: uniforms.viewportSize,
+                                         scale: scale, encoder: encoder, pipeline: bgPipeline)
+        }
+
         // Submit only the offscreen render. The drawable is neither written nor
         // registered for presentation until this command completes successfully.
         encoder.endEncoding()
@@ -2085,7 +2090,10 @@ final class CoreTextMetalRenderer {
                     onInteractionPresented(presentedSnapshot, presentedTextLayout, candidateGeometry)
                 }
                 let recordsStartup = ProcessInfo.processInfo.environment["MINGA_STARTUP_TIMER"] == "1"
+                recordNativeDisplayProbeDrawable(drawable, generation: generation, frame: presentationFrame.frameSeq,
+                                                 connection: connectionID, epoch: candidateConfigurationEpoch)
                 drawable.addPresentedHandler { shown in
+                    recordNativeDisplayProbe("raw generation=\(generation) presented_time=\(shown.presentedTime)")
                     if recordsStartup {
                         recordStartupPhase("drawable_presented", frameSequence: presentationFrame.frameSeq,
                                            presentedTime: shown.presentedTime)

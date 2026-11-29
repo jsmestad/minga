@@ -137,6 +137,9 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
 
         window.setContentSize(PreviewSnapshotPolicy.size(named: viewName))
         window.center()
+        if viewName == "AgentChromeView", nativeDisplayProbeTag != nil {
+            Task { await captureNativeDisplayProbe(window: window, outputDir: outputDir) }
+        }
         window.orderFrontRegardless()
         contentView.layoutSubtreeIfNeeded()
         contentView.display()
@@ -349,5 +352,76 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
         config.ignoreShadowsSingleWindow = true
 
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+
+    // Observation only. This never supplies geometry or changes the official capture's exit status.
+    private func captureNativeDisplayProbe(window: NSWindow, outputDir: String) async {
+        guard let windowID = CGWindowID(exactly: window.windowNumber), windowID > 0 else {
+            recordNativeDisplayProbe("window-number-unavailable")
+            return
+        }
+        let displayID = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        let scale = window.backingScaleFactor
+        let directory = URL(fileURLWithPath: outputDir).appendingPathComponent("display-probe")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let content = try await SCShareableContent.currentProcess
+            guard let owned = content.windows.first(where: { $0.windowID == windowID }) else {
+                recordNativeDisplayProbe("window-not-shareable window=\(windowID)")
+                return
+            }
+            let layer = PreviewRegistry.captureAppState?.editorNSView?.layer.map(ObjectIdentifier.init)
+            recordNativeDisplayProbe("window=\(windowID) display=\(String(describing: displayID)) scale=\(scale) frame=\(owned.frame) editor_layer=\(String(describing: layer))")
+            let windowFilter = SCContentFilter(desktopIndependentWindow: owned)
+            let windowConfig = SCStreamConfiguration()
+            windowConfig.width = Int(owned.frame.width * scale)
+            windowConfig.height = Int(owned.frame.height * scale)
+            windowConfig.showsCursor = false
+            windowConfig.ignoreShadowsSingleWindow = true
+            var displayCapture: (SCContentFilter, SCStreamConfiguration)?
+            if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", let displayID {
+                do {
+                    let desktop = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    if let display = desktop.displays.first(where: { $0.displayID == displayID }) {
+                        let rect = owned.frame.intersection(display.frame)
+                        if !rect.isNull, !rect.isEmpty {
+                            let config = SCStreamConfiguration()
+                            config.sourceRect = rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+                            config.width = Int(rect.width * scale)
+                            config.height = Int(rect.height * scale)
+                            config.showsCursor = false
+                            displayCapture = (SCContentFilter(display: display, excludingWindows: []), config)
+                            recordNativeDisplayProbe("display-crop rect=\(rect) complete=\(rect == owned.frame)")
+                        }
+                    }
+                    if displayCapture == nil { recordNativeDisplayProbe("display-crop-unavailable") }
+                } catch {
+                    recordNativeDisplayProbe("display-unavailable error=\(error)")
+                }
+            }
+            for sample in 0..<8 where !Task.isCancelled {
+                await saveProbeImage(windowFilter, config: windowConfig, to: directory, name: "window-\(sample)")
+                if let (filter, config) = displayCapture {
+                    await saveProbeImage(filter, config: config, to: directory, name: "display-\(sample)")
+                }
+            }
+        } catch {
+            recordNativeDisplayProbe("probe-unavailable error=\(error)")
+        }
+    }
+
+    private func saveProbeImage(_ filter: SCContentFilter, config: SCStreamConfiguration, to directory: URL, name: String) async {
+        let started = mach_absolute_time()
+        do {
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                recordNativeDisplayProbe("sample-unencodable name=\(name)")
+                return
+            }
+            try png.write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
+            recordNativeDisplayProbe("sample name=\(name) started=\(started) size=\(image.width)x\(image.height)")
+        } catch {
+            recordNativeDisplayProbe("sample-failed name=\(name) error=\(error)")
+        }
     }
 }
