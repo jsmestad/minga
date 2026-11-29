@@ -134,7 +134,7 @@ defmodule Minga.Test.Storyboard.Session do
         parser_manager: parser
       ] ++
         restored_opts(Keyword.get(opts, :restored, false), root, file) ++
-        conversation_opts
+        Keyword.merge(conversation_opts, Keyword.take(opts, [:agent_task_clock]))
 
     {theme_opts, theme_children} = theme_opts(Keyword.get(opts, :theme))
 
@@ -295,7 +295,8 @@ defmodule Minga.Test.Storyboard.Session do
         agent_provider_module: MingaAgent.Providers.Native,
         agent_provider_opts: provider.opts(),
         agent_session_manager: manager,
-        agent_arrival_budget_ms: 4_000
+        agent_arrival_budget_ms: 4_000,
+        agent_task_clock: provider.task_clock()
       ],
       [manager_id, sessions_id]
     }

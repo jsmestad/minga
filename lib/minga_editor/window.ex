@@ -407,104 +407,68 @@ defmodule MingaEditor.Window do
 
   @doc "Toggles the fold at the given buffer line using the window's available fold ranges."
   @spec toggle_fold(t(), non_neg_integer()) :: t()
-  def toggle_fold(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line) do
-    new_fm = FoldMap.toggle(fm, line, ranges)
-
-    %{window | fold_map: new_fm}
-    |> clamp_cursor_to_visible()
-  end
+  def toggle_fold(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
+    do: refold(window, FoldMap.toggle(fm, line, ranges))
 
   @doc "Folds the range containing the given buffer line."
   @spec fold_at(t(), non_neg_integer()) :: t()
   def fold_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line) do
     case FoldMap.innermost_range(ranges, line) do
-      nil ->
-        window
-
-      range ->
-        %{window | fold_map: FoldMap.fold(fm, range)}
-        |> clamp_cursor_to_visible()
+      nil -> window
+      range -> refold(window, FoldMap.fold(fm, range))
     end
   end
 
   @doc "Unfolds the range containing the given buffer line."
   @spec unfold_at(t(), non_neg_integer()) :: t()
-  def unfold_at(%__MODULE__{fold_map: fm} = window, line) do
-    new_fm = FoldMap.unfold_at(fm, line)
-
-    if new_fm == fm do
-      window
-    else
-      %{window | fold_map: new_fm}
-    end
-  end
+  def unfold_at(%__MODULE__{fold_map: fm} = window, line),
+    do: refold(window, FoldMap.unfold_at(fm, line))
 
   @doc "Folds the outermost range containing the given buffer line and every nested range."
   @spec fold_recursive_at(t(), non_neg_integer()) :: t()
-  def fold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line) do
-    new_fm = FoldMap.fold_recursive(fm, line, ranges)
-
-    if new_fm == fm do
-      window
-    else
-      %{window | fold_map: new_fm}
-      |> clamp_cursor_to_visible()
-    end
-  end
+  def fold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
+    do: refold(window, FoldMap.fold_recursive(fm, line, ranges))
 
   @doc "Unfolds every active fold inside the outermost range containing the given buffer line."
   @spec unfold_recursive_at(t(), non_neg_integer()) :: t()
-  def unfold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line) do
-    new_fm = FoldMap.unfold_recursive(fm, line, ranges)
-
-    if new_fm == fm do
-      window
-    else
-      %{window | fold_map: new_fm}
-    end
-  end
+  def unfold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
+    do: refold(window, FoldMap.unfold_recursive(fm, line, ranges))
 
   @doc "Folds all available ranges."
   @spec fold_all(t()) :: t()
-  def fold_all(%__MODULE__{fold_ranges: ranges} = window) do
-    %{window | fold_map: FoldMap.fold_all(FoldMap.new(), ranges)}
-    |> clamp_cursor_to_visible()
-  end
+  def fold_all(%__MODULE__{fold_ranges: ranges} = window),
+    do: refold(window, FoldMap.fold_all(FoldMap.new(), ranges))
 
   @doc "Unfolds all folds."
   @spec unfold_all(t()) :: t()
-  def unfold_all(%__MODULE__{} = window) do
-    %{window | fold_map: FoldMap.unfold_all(window.fold_map)}
-  end
+  def unfold_all(%__MODULE__{fold_map: fm} = window), do: refold(window, FoldMap.unfold_all(fm))
 
-  # If the cursor is inside a folded (hidden) region, move it to the
-  # start of the fold that contains it. Also clamps the viewport top
-  # so the scroll stage doesn't start from a stale position.
-  @spec clamp_cursor_to_visible(t()) :: t()
-  defp clamp_cursor_to_visible(%__MODULE__{fold_map: fm, cursor: {line, col}} = window) do
-    window =
-      if FoldMap.folded?(fm, line) do
-        case FoldMap.fold_at(fm, line) do
-          {:ok, %FoldRange{start_line: start}} -> %{window | cursor: {start, col}}
-          :none -> window
-        end
-      else
-        window
-      end
+  # Installs a changed fold map and keeps the same line on top.
+  #
+  # The viewport's top counts visible lines, so a fold that opens or closes above it changes which line that count
+  # names. The line is found through the old folds and placed through the new ones, and the row inside it (a wrapped
+  # row, or a decoration row above it) is kept. A top line the change hides becomes the first row of its fold.
+  #
+  # The stored cursor leaves a hidden line the same way. An inactive window is drawn from it. The active window's
+  # cursor is the buffer's, and the fold commands move that one.
+  @spec refold(t(), FoldMap.t()) :: t()
+  defp refold(%__MODULE__{fold_map: unchanged} = window, unchanged), do: window
 
-    # Clamp viewport top: after folding, the visible line count may shrink
-    # below the current viewport top, causing negative cursor screen rows.
-    # Map the cursor to visible-line space and ensure the viewport top
-    # doesn't exceed it.
-    {cursor_line, _} = window.cursor
-    visible_cursor = FoldMap.buffer_to_visible(fm, cursor_line)
-    vp = window.viewport
+  defp refold(%__MODULE__{fold_map: old, viewport: viewport, cursor: {line, col}} = window, new) do
+    top_line = FoldMap.visible_to_buffer(old, viewport.top)
+    top = FoldMap.buffer_to_visible(new, top_line)
 
-    if vp.top > visible_cursor do
-      %{window | viewport: Viewport.put_top(vp, max(visible_cursor - 5, 0))}
-    else
+    viewport =
+      if FoldMap.shown_line(new, top_line) == top_line,
+        do: Viewport.renumber_top(viewport, top),
+        else: Viewport.put_top(viewport, top)
+
+    %{
       window
-    end
+      | fold_map: new,
+        viewport: viewport,
+        cursor: {FoldMap.shown_line(new, line), col}
+    }
   end
 
   @doc "Updates the available fold ranges (from a provider). Preserves existing folds that still exist in the new ranges."
@@ -521,9 +485,7 @@ defmodule MingaEditor.Window do
 
     new_fm = FoldMap.from_ranges(surviving_folds)
 
-    window =
-      %{window | fold_ranges: new_ranges, fold_map: new_fm}
-      |> clamp_cursor_to_visible()
+    window = refold(%{window | fold_ranges: new_ranges}, new_fm)
 
     if old_ranges == new_ranges do
       window
@@ -604,12 +566,6 @@ defmodule MingaEditor.Window do
   @doc "Unfolds any folds that contain the given lines (used by search auto-unfold)."
   @spec unfold_containing(t(), [non_neg_integer()]) :: t()
   def unfold_containing(%__MODULE__{fold_map: fm} = window, lines) do
-    new_fm = FoldMap.unfold_containing(fm, lines)
-
-    if new_fm == fm do
-      window
-    else
-      %{window | fold_map: new_fm}
-    end
+    refold(window, FoldMap.unfold_containing(fm, lines))
   end
 end

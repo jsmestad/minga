@@ -4,6 +4,7 @@ defmodule MingaEditor.RenderModel.UI.SubagentPeekBuilder do
   alias Minga.RenderModel.UI.SubagentPeek
   alias MingaEditor.Agent.SubagentPeekComposer, as: Composer
   alias MingaEditor.Agent.SubagentPeekSession, as: ChildSession
+  alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.Agent.Tasks
   alias MingaEditor.Agent.Tasks.{Entry, Subagent}
   alias MingaEditor.Agent.UIState
@@ -27,7 +28,7 @@ defmodule MingaEditor.RenderModel.UI.SubagentPeekBuilder do
          {parent, peek} <- windows_for(windows, task_id),
          {:ok, %Window{content: {:agent_chat, :semantic}}} <- Windows.fetch(windows, parent) do
       {pane, source} =
-        pane_for(peek, windows.active, entry, connection, System.os_time(:millisecond))
+        pane_for(peek, windows.active, entry, connection, TaskWorkflow.task_time(state))
 
       model = %SubagentPeek{parent_window_id: parent, steps: steps(entry), pane: pane}
       {model, source}

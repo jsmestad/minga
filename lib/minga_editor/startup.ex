@@ -212,7 +212,8 @@ defmodule MingaEditor.Startup do
             :agent_arrival_budget_ms,
             AgentConnection.default_arrival_budget_ms()
           ),
-          Keyword.get(opts, :agent_session_manager, MingaAgent.SessionManager)
+          Keyword.get(opts, :agent_session_manager, MingaAgent.SessionManager),
+          Keyword.get(opts, :agent_task_clock)
         ),
       interaction:
         Interaction.new(
@@ -494,7 +495,9 @@ defmodule MingaEditor.Startup do
         state
 
       path ->
-        case MingaEditor.Handlers.BufferRegistry.open_file_by_path_result(state, path) do
+        case MingaEditor.Handlers.BufferRegistry.open_file_by_path_result(state, path,
+               allow_missing: true
+             ) do
           {:ok, state} ->
             state
 
