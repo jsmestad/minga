@@ -316,6 +316,9 @@ defmodule Minga.Keymap.BindingsTest do
         |> Bindings.bind([key(?g), key(?g)], :document_start, "Go to first line")
         |> Bindings.bind([key(?g)], :go, "Go")
 
+      assert Bindings.lookup(trie, key(?g)) == {:command, :go}
+      assert Bindings.lookup_sequence(trie, [key(?g)]) == {:command, :go, "Go"}
+
       assert {:command, :document_start, "Go to first line"} =
                Bindings.lookup_sequence(trie, [key(?g), key(?g)])
     end

@@ -345,19 +345,18 @@ defmodule Minga.Keymap.Bindings do
       :not_found
   """
   @spec lookup_sequence(node_t(), [key()]) ::
-          {:command, atom(), String.t()} | {:prefix, node_t()} | :not_found
+          {:command, atom() | tuple(), String.t()} | {:prefix, node_t()} | :not_found
   def lookup_sequence(_node, []), do: :not_found
 
-  def lookup_sequence(node, [key]) do
-    case lookup(node, key) do
-      {:command, command} ->
-        child = node.children[key]
-        {:command, command, child.description || ""}
+  def lookup_sequence(%Node{children: children}, [key]) do
+    case Map.fetch(children, key) do
+      {:ok, %Node{command: nil} = child} ->
+        {:prefix, child}
 
-      {:prefix, _} = prefix ->
-        prefix
+      {:ok, %Node{command: command, description: description}} ->
+        {:command, command, description || ""}
 
-      :not_found ->
+      :error ->
         :not_found
     end
   end
@@ -611,21 +610,33 @@ defmodule Minga.Keymap.Bindings do
       [{{106, 0}, "Move cursor down", :command}]
   """
   @spec children(node_t()) :: [{key(), String.t() | atom(), :command | :group}]
-  def children(%Node{children: children}) do
-    children
-    |> Enum.filter(fn {_key, node} -> reachable?(node) end)
-    |> Enum.map(fn {key, %Node{command: command, description: description, children: sub}} ->
+  def children(%Node{} = node) do
+    map_children(node, fn
+      key, label, :group -> {key, label, :group}
+      key, label, {:command, _command} -> {key, label, :command}
+    end)
+  end
+
+  @doc "Projects each reachable direct child with its display label and direct action."
+  @spec map_children(
+          node_t(),
+          (key(), String.t() | atom(), :group | {:command, atom() | tuple()} -> result)
+        ) :: [result]
+        when result: var
+  def map_children(%Node{children: children}, project) when is_function(project, 3) do
+    for {key, child} <- children, reachable?(child) do
+      %Node{command: command, description: description} = child
+
       label =
         cond do
           description != nil -> description
           command != nil -> command
-          map_size(sub) > 0 -> :prefix
-          true -> :unknown
+          true -> :prefix
         end
 
-      kind = if command == nil and map_size(sub) > 0, do: :group, else: :command
-      {key, label, kind}
-    end)
+      action = if is_nil(command), do: :group, else: {:command, command}
+      project.(key, label, action)
+    end
   end
 
   @spec reachable?(node_t()) :: boolean()
