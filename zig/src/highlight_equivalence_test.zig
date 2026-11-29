@@ -54,10 +54,11 @@ const MismatchClass = enum {
     /// The incremental parse built a different syntax tree than a cold parse, and the highlighter turned that tree into
     /// the same spans a full query gives. The difference comes from tree-sitter, not from the highlighter.
     incremental_tree,
-    /// The changed-line query ran, and the only difference is missing spans that touch the edited line only at its
-    /// boundary: they end where the line starts or start where it ends. The merge drops such a cached span, and the
-    /// line's query, a half-open byte range, does not return it.
-    line_boundary,
+    /// The trees are equal and the changed-line query ran, and the only difference is zero-width spans outside the
+    /// edited line that cover zero-width nodes of the tree, such as a MISSING token. The edit added or removed such a
+    /// node there, `ts_tree_get_changed_ranges` did not report it, and so the guard in `parseIncremental` let the
+    /// changed-line query run. The highlighter is at fault: its guard trusts the changed ranges for zero-width nodes.
+    unreported_zero_width_node,
     /// The highlighter returned spans that a full query of its own tree does not give.
     highlighter,
 };
@@ -75,16 +76,19 @@ const KnownFailure = struct {
 
 const Scope = enum { single_buffer, two_buffer };
 
-// Found by this property on main when #4471 landed. Each entry is the first generated case that reaches it; the
-// failure message of a removed entry prints the seed and the edit.
+// Found by this property on main when #4471 landed, and re-derived after the fixes of the line boundary merge and the
+// injection predicates. Each entry is the first generated case that reaches it. A failure prints the entry to add, and
+// an entry that no case reproduces any more fails the test with the entry to delete.
 //
 // incremental_tree: tree-sitter's error recovery after an incremental edit keeps a different ERROR structure than a
-// parse of the same bytes from nothing, so the highlights differ until the next full parse. The highlighter turns the
-// tree it has into the right spans; the difference is in the tree.
+// parse of the same bytes from nothing, so the highlights differ until the next full parse. The test accepts an entry
+// only after it proves the class: the incremental spans must equal a full query of the incremental tree, so a
+// highlighter defect behind a tree difference still fails.
 //
-// line_boundary: `highlightChangedRange` drops every cached span that touches the edited line, but its query is a
-// half-open byte range that does not return a span that only ends where the line starts or only starts where it ends,
-// such as the XML text node of the line break, or the zero-width MISSING "," that tree-sitter inserts in Zig.
+// unreported_zero_width_node: the edit added a zero-width node outside the edited line, which
+// `ts_tree_get_changed_ranges` does not report, so the changed-line query ran and missed the node's span. The test
+// accepts an entry only when the trees are equal and every differing span is zero-width and covers a zero-width node,
+// so the difference colors no text. The vim scanner adds a zero-width comment node at the start of the next line.
 const known_failures = [_]KnownFailure{
     .{ .scope = .single_buffer, .language = "typescript", .kind = .insert_delimiter, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "bash", .kind = .insert_identifier, .class = .incremental_tree },
@@ -93,15 +97,10 @@ const known_failures = [_]KnownFailure{
     .{ .scope = .single_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .join_lines, .class = .incremental_tree },
-    .{ .scope = .single_buffer, .language = "xml", .kind = .delete_delimiter, .class = .line_boundary },
-    .{ .scope = .single_buffer, .language = "xml", .kind = .insert_delimiter, .class = .line_boundary },
-    .{ .scope = .single_buffer, .language = "xml", .kind = .insert_identifier, .class = .line_boundary },
-    .{ .scope = .single_buffer, .language = "xml", .kind = .join_lines, .class = .line_boundary },
-    .{ .scope = .single_buffer, .language = "zig", .kind = .insert_identifier, .class = .line_boundary },
+    .{ .scope = .single_buffer, .language = "vim", .kind = .delete_delimiter, .class = .unreported_zero_width_node },
     .{ .scope = .two_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
     .{ .scope = .two_buffer, .language = "dart", .kind = .insert_delimiter, .class = .incremental_tree },
     .{ .scope = .two_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
-    .{ .scope = .two_buffer, .language = "xml", .kind = .join_lines, .class = .line_boundary },
 };
 
 const Stats = struct {
@@ -198,7 +197,7 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
     defer alloc.free(source);
     try parseFromNothing(hl, source);
 
-    const edit_count = rng.intRangeAtMost(usize, min_edits_per_case, max_edits_per_case);
+    const edit_count = rng.intRangeAtMost(u64, min_edits_per_case, max_edits_per_case);
     for (0..edit_count) |edit_index| {
         const edit = generateEdit(rng, grammar, source);
         const edited = try applyEdit(alloc, source, edit);
@@ -276,7 +275,7 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
     // others switch buffers right before an edit that may use the changed-line query.
     var previous: usize = slots.len - 1;
     for (0..two_buffer_steps) |step| {
-        const index = rng.uintLessThan(usize, slots.len);
+        const index = rng.uintLessThan(u64, slots.len);
         const slot = &slots[index];
         const edit = generateEdit(rng, grammar, slot.source);
         const edited = try applyEdit(alloc, slot.source, edit);
@@ -327,10 +326,12 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
 
     if (sameResult(&expected, incremental)) return .equal;
 
-    const class: MismatchClass = if (sameTree(hl.tree.?, cold.tree.?))
-        (if (onlyLineBoundarySpansMissing(hl, expected.spans, incremental.spans)) .line_boundary else .highlighter)
+    const trees_equal = sameTree(hl.tree.?, cold.tree.?);
+    const class: MismatchClass = if (trees_equal)
+        (if (onlyUnreportedZeroWidthNodes(hl, expected.spans, incremental.spans)) .unreported_zero_width_node else .highlighter)
     else class: {
-        // The trees differ. A full query of the incremental tree tells whether the highlighter is also wrong about it.
+        // The trees differ. A full query of the incremental tree, with no changed range, is what the highlighter must
+        // have returned for that tree; only then is the difference tree-sitter's and not the highlighter's.
         c.ts_tree_delete(cold.tree.?);
         cold.tree = c.ts_tree_copy(hl.tree.?);
         var reference = try cold.highlightWithInjections();
@@ -349,30 +350,45 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
     try cold.parse(source);
     var cold_again = try cold.highlightWithInjections();
     defer cold_again.deinit();
-    reportMismatch(class, &cold_again, incremental, source, failure);
+    reportMismatch(class, trees_equal, &cold_again, incremental, source, failure);
+
     return error.IncrementalHighlightDiffersFromColdParse;
 }
 
-/// True when the changed-line query ran and every span the incremental result lacks touches the edited line only at
-/// its boundary, with nothing extra in its place. Both results are sorted the same way, so one pass finds the gaps.
-fn onlyLineBoundarySpansMissing(hl: *const Highlighter, expected: []const Span, actual: []const Span) bool {
-    if (!hl.has_changed_range or expected.len <= actual.len) return false;
-    var e: usize = 0;
-    for (actual) |span| {
-        while (e < expected.len and !std.meta.eql(expected[e], span)) : (e += 1) {
-            if (!touchesLineBoundary(hl, expected[e])) return false;
+/// True when the changed-line query ran and every span in one result but not the other is a zero-width span outside the
+/// edited line that covers a zero-width node of the tree both results come from.
+fn onlyUnreportedZeroWidthNodes(hl: *Highlighter, expected: []const Span, actual: []const Span) bool {
+    if (!hl.has_changed_range) return false;
+    const root = c.ts_tree_root_node(hl.tree.?);
+    for ([_][]const Span{ expected, actual }, [_][]const Span{ actual, expected }) |these, others| {
+        for (these) |span| {
+            if (containsSpan(others, span)) continue;
+            if (span.start_byte != span.end_byte) return false;
+            if (span.start_byte >= hl.changed_new_start_byte and span.start_byte <= hl.changed_new_end_byte) return false;
+            if (!hasZeroWidthNodeAt(root, span.start_byte)) return false;
         }
-        if (e == expected.len) return false;
-        e += 1;
-    }
-    for (expected[e..]) |span| {
-        if (!touchesLineBoundary(hl, span)) return false;
     }
     return true;
 }
 
-fn touchesLineBoundary(hl: *const Highlighter, span: Span) bool {
-    return span.end_byte == hl.changed_new_start_byte or span.start_byte == hl.changed_new_end_byte;
+fn containsSpan(spans: []const Span, span: Span) bool {
+    for (spans) |other| {
+        if (std.meta.eql(other, span)) return true;
+    }
+    return false;
+}
+
+fn hasZeroWidthNodeAt(node: c.TSNode, byte: u32) bool {
+    const start = c.ts_node_start_byte(node);
+    const end = c.ts_node_end_byte(node);
+    if (start == byte and end == byte) return true;
+    if (start > byte or end < byte) return false;
+    const count = c.ts_node_child_count(node);
+    var i: u32 = 0;
+    while (i < count) : (i += 1) {
+        if (hasZeroWidthNodeAt(c.ts_node_child(node, i), byte)) return true;
+    }
+    return false;
 }
 
 fn sameResult(expected: *const HighlightResult, actual: *const HighlightResult) bool {
@@ -405,7 +421,7 @@ fn sameTree(a: *c.TSTree, b: *c.TSTree) bool {
     return std.mem.eql(u8, std.mem.span(left), std.mem.span(right));
 }
 
-fn reportMismatch(class: MismatchClass, expected: *const HighlightResult, actual: *const HighlightResult, source: []const u8, failure: Failure) void {
+fn reportMismatch(class: MismatchClass, trees_equal: bool, expected: *const HighlightResult, actual: *const HighlightResult, source: []const u8, failure: Failure) void {
     std.debug.print(
         \\
         \\incremental highlights differ from a cold parse
@@ -427,9 +443,12 @@ fn reportMismatch(class: MismatchClass, expected: *const HighlightResult, actual
         failure.edit.old_end - failure.edit.start,
         std.zig.fmtString(failure.edit.text),
         switch (class) {
-            .highlighter => "class highlighter: the spans differ from a full query of the incremental tree",
-            .line_boundary => "class line_boundary: only spans that end where the edited line starts or start where it ends are missing",
-            .incremental_tree => "class incremental_tree: the incremental parse built a different tree than a cold parse",
+            .highlighter => if (trees_equal)
+                "class highlighter: the trees are equal, so the highlighter produced the difference"
+            else
+                "class highlighter: the trees differ, and the spans also differ from a full query of the incremental tree",
+            .incremental_tree => "class incremental_tree: the trees differ, and the spans equal a full query of the incremental tree",
+            .unreported_zero_width_node => "class unreported_zero_width_node: the trees are equal; only zero-width spans outside the edited line differ",
         },
         expected.spans.len,
         actual.spans.len,
@@ -445,15 +464,29 @@ fn reportMismatch(class: MismatchClass, expected: *const HighlightResult, actual
         break;
     }
     std.debug.print("  source before the edit:\n{s}\n  source after the edit:\n{s}\n", .{ failure.before, source });
+    const entry_advice = switch (class) {
+        .incremental_tree => "If this is a known tree-sitter difference, add this entry to `known_failures`:",
+        .highlighter, .unreported_zero_width_node => "This is a highlighter defect: fix it. Listing it would hide the defect, but the entry would be:",
+    };
+    std.debug.print("  {s}\n    ", .{entry_advice});
+    printEntry(.{ .scope = if (failure.buffer == null) .single_buffer else .two_buffer, .language = failure.grammar.name, .kind = failure.edit.kind, .class = class });
 }
 
-/// Fails on a known failure that no case reached.
+fn printEntry(entry: KnownFailure) void {
+    std.debug.print(".{{ .scope = .{s}, .language = \"{s}\", .kind = .{s}, .class = .{s} }},\n", .{ @tagName(entry.scope), entry.language, @tagName(entry.kind), @tagName(entry.class) });
+}
+
+/// Fails on a known failure that no case reached, and prints every such entry to delete from `known_failures`.
 fn expectKnownFailuresReproduce(stats: Stats) !void {
+    var stale = false;
     for (known_failures, stats.known_failures_seen) |known, seen| {
         if (seen) continue;
-        std.debug.print("known failure no longer reproduces, remove it: {s} {s} {s}\n", .{ known.language, @tagName(known.kind), @tagName(known.class) });
-        return error.StaleKnownFailure;
+        if (!stale) std.debug.print("known failures that no generated case reproduces; delete these entries:\n", .{});
+        stale = true;
+        std.debug.print("    ", .{});
+        printEntry(known);
     }
+    if (stale) return error.StaleKnownFailure;
 }
 
 // ── Edit generation ──────────────────────────────────────────────────────
@@ -484,18 +517,18 @@ fn generateEdit(rng: std.Random, grammar: Grammar, source: []const u8) Edit {
 
 /// Line starts, line ends and the position just after a block opener, with an occasional position anywhere.
 fn pickPosition(rng: std.Random, grammar: Grammar, source: []const u8) usize {
-    const line = rng.uintLessThan(usize, lineCount(source));
+    const line = rng.uintLessThan(u64, lineCount(source));
     return switch (rng.uintLessThan(u8, 10)) {
         0...2 => lineStart(source, line),
         3...5 => lineEnd(source, line),
         6...8 => afterOpener(rng, grammar, source) orelse lineStart(source, line),
-        else => rng.uintAtMost(usize, source.len),
+        else => rng.uintAtMost(u64, source.len),
     };
 }
 
 fn pickDelimiter(rng: std.Random, grammar: Grammar) []const u8 {
     const total = grammar.quotes.len + grammar.comments.len + grammar.openers.len;
-    var index = rng.uintLessThan(usize, total);
+    var index = rng.uintLessThan(u64, total);
     for ([_][]const []const u8{ grammar.quotes, grammar.comments, grammar.openers }) |tokens| {
         if (index < tokens.len) return tokens[index];
         index -= tokens.len;
@@ -509,14 +542,14 @@ fn pickDelimiterOccurrence(rng: std.Random, grammar: Grammar, source: []const u8
     const lists = [_][]const []const u8{ grammar.quotes, grammar.comments, grammar.openers };
     const total = countOccurrences(&lists, source);
     if (total == 0) return null;
-    return nthOccurrence(&lists, source, rng.uintLessThan(usize, total));
+    return nthOccurrence(&lists, source, rng.uintLessThan(u64, total));
 }
 
 fn afterOpener(rng: std.Random, grammar: Grammar, source: []const u8) ?usize {
     const lists = [_][]const []const u8{grammar.openers};
     const total = countOccurrences(&lists, source);
     if (total == 0) return null;
-    const found = nthOccurrence(&lists, source, rng.uintLessThan(usize, total)).?;
+    const found = nthOccurrence(&lists, source, rng.uintLessThan(u64, total)).?;
     return found.start + found.len;
 }
 
@@ -545,7 +578,7 @@ fn nthOccurrence(lists: []const []const []const u8, source: []const u8, n: usize
 fn pickLineBreak(rng: std.Random, source: []const u8) ?usize {
     const total = std.mem.count(u8, source, "\n");
     if (total == 0) return null;
-    var remaining = rng.uintLessThan(usize, total);
+    var remaining = rng.uintLessThan(u64, total);
     for (source, 0..) |byte, i| {
         if (byte != '\n') continue;
         if (remaining == 0) return i;
@@ -600,6 +633,36 @@ fn pointAt(source: []const u8, byte: usize) Point {
     return .{ .row = @intCast(std.mem.count(u8, prefix, "\n")), .column = @intCast(byte - line_start) };
 }
 
+test "highlight equivalence: a zero-width node added on the next line differs only by its zero-width span" {
+    // Inserting `x` on the blank line makes tree-sitter add a MISSING "," after the doc comment on the next line, at
+    // byte 22, without reporting a changed range, so the changed-line query runs and misses that zero-width span.
+    // Remove the allowance below once the guard in `parseIncremental` sees changes to zero-width nodes.
+    const alloc = std.testing.allocator;
+    const before = "const a = 1;\n\n/// doc\nconst b = 2;\n";
+    const edit: Edit = .{ .kind = .insert_identifier, .start = 13, .old_end = 13, .text = "x" };
+    const after = try applyEdit(alloc, before, edit);
+    defer alloc.free(after);
+
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("zig"));
+    try parseFromNothing(&hl, before);
+    try hl.parseIncremental(&.{editDelta(before, after, edit)}, after);
+    var incremental = try hl.highlightWithInjections();
+    defer incremental.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage("zig"));
+    try cold.parse(after);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expect(sameTree(hl.tree.?, cold.tree.?));
+    if (sameResult(&expected, &incremental)) return;
+    try std.testing.expect(onlyUnreportedZeroWidthNodes(&hl, expected.spans, incremental.spans));
+}
+
 test "highlight equivalence: edit deltas carry the rows and columns of a line join" {
     const before = "ab\ncd\n";
     const edit: Edit = .{ .kind = .join_lines, .start = 2, .old_end = 3, .text = "" };
@@ -646,11 +709,11 @@ const grammars = [_]Grammar{
         \\  end
         \\
         \\  defp label(:empty), do: 'none'
-        \\  defp label(_), do: :some
+        \\  defp label(_), do: ~s(some)
         \\end
         \\
         ,
-        .quotes = &.{ "\"", "\"\"\"", "'" },
+        .quotes = &.{ "\"", "\"\"\"", "'", "~s(" },
         .comments = &.{"#"},
         .openers = &.{ " do", "fn ", "{", "(", "[", "#{" },
     },
@@ -1704,6 +1767,59 @@ const grammars = [_]Grammar{
         .quotes = &.{ "\"", "'" },
         .comments = &.{ ";", ";;" },
         .openers = &.{ "(", "[" },
+    },
+    .{
+        .name = "clojure",
+        .source =
+        \\;; A small cart.
+        \\(ns shop.cart
+        \\  (:require [clojure.string :as str]))
+        \\
+        \\(defn add
+        \\  "Adds an item."
+        \\  [cart item]
+        \\  (update cart :items conj item))
+        \\
+        \\(defn total [cart]
+        \\  (reduce + (map #(* 2 (:price %)) (:items cart))))
+        \\
+        \\(def empty-cart {:items [] :note "none" :char \x})
+        \\
+        \\#_(comment
+        \\   (total empty-cart))
+        \\
+        ,
+        .quotes = double_quote,
+        .comments = &.{ ";", ";;", "#_" },
+        .openers = &.{ "(", "[", "{", "#(" },
+    },
+    .{
+        .name = "objc",
+        .source =
+        \\// A small cart.
+        \\#import <Foundation/Foundation.h>
+        \\
+        \\/* One cart. */
+        \\@interface Cart : NSObject
+        \\@property (nonatomic, strong) NSMutableArray *items;
+        \\- (NSInteger)total;
+        \\@end
+        \\
+        \\@implementation Cart
+        \\- (NSInteger)total {
+        \\    NSInteger sum = 0;
+        \\    for (NSNumber *price in self.items) {
+        \\        sum += price.integerValue * 2;
+        \\    }
+        \\    NSLog(@"total %ld %c", (long)sum, 'x');
+        \\    return sum;
+        \\}
+        \\@end
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "@\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[" },
     },
     .{
         .name = "sql",

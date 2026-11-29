@@ -85,6 +85,10 @@ pub fn main(init: std.process.Init) !void {
 
     // Enable protocol-routed logging (and panic messages) now that stdout is ready.
     g_port_writer = stdout;
+    // The writer lives in this frame. The start code logs an error that main returns after this frame is gone, so
+    // main logs it here while the writer is valid, and clears the global before returning on every path.
+    defer g_port_writer = null;
+    errdefer |err| std.log.err("{t}", .{err});
 
     const stdin_fd = std.posix.STDIN_FILENO;
 

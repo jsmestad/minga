@@ -58,10 +58,7 @@ defmodule Minga.Parser.FaultCorpusTest do
     "500k nested JSON arrays" =>
       "the JSON grammar's error recovery on 500k unclosed arrays does not finish within the budget",
     "200k nested Elixir parens" =>
-      "the Elixir grammar does not finish 200k nested parentheses within the budget",
-    # Fixed by the vendored tree-sitter-markdown v0.5.4 (#4478). Remove this entry once #4478 is on main.
-    "40k nested markdown block quotes" =>
-      "the Markdown scanner asserts on 40k nested block quotes and aborts the process"
+      "the Elixir grammar does not finish 200k nested parentheses within the budget"
   }
 
   # Each step is a list of frames, and each frame a list of commands sent as one packet. After every step the
@@ -353,16 +350,14 @@ defmodule Minga.Parser.FaultCorpusTest do
       steps: [[[{:load_grammar, "hangs", {:lib, "hangs"}}]]]
     },
     # A Port frames every packet itself, so these three write raw bytes to the parser's stdin from a file and end it.
-    # The parser refuses the frame and stops with an error. A Debug build then aborts (134): the start code logs the
-    # error after `main` returns, through a log writer that still points into `main`'s stack frame. Remove 134 once
-    # the parser clears that writer before it returns.
+    # The parser refuses the frame, logs the limit and the error, and stops with status 1.
     %{
       name: "oversized frame header (2 GiB)",
       stdin: <<0x7FFFFFFF::32>>,
-      exits: {[1, 134], "exceeds"}
+      exits: {[1], ["exceeds", "FrameTooLarge"]}
     },
-    %{name: "truncated header then EOF", stdin: <<0, 0>>, exits: {[0], nil}},
-    %{name: "truncated payload then EOF", stdin: <<0, 0, 0, 0x10, "abc">>, exits: {[0], nil}}
+    %{name: "truncated header then EOF", stdin: <<0, 0>>, exits: {[0], []}},
+    %{name: "truncated payload then EOF", stdin: <<0, 0, 0, 0x10, "abc">>, exits: {[0], []}}
   ]
 
   setup_all do
@@ -396,7 +391,7 @@ defmodule Minga.Parser.FaultCorpusTest do
 
   # ── Running a scenario ──
 
-  defp run_scenario(%{stdin: bytes, exits: {statuses, log}} = scenario, nil, %{libdir: dir}) do
+  defp run_scenario(%{stdin: bytes, exits: {statuses, logs}} = scenario, nil, %{libdir: dir}) do
     input = Path.join(dir, "stdin-#{System.unique_integer([:positive])}")
     File.write!(input, bytes)
 
@@ -414,7 +409,7 @@ defmodule Minga.Parser.FaultCorpusTest do
     assert exit_status in statuses,
            "#{scenario.name}: exit status #{exit_status}, events #{inspect(events)}"
 
-    if log, do: assert_log(events, log, scenario.name)
+    Enum.each(logs, &assert_log(events, &1, scenario.name))
     :ok
   end
 

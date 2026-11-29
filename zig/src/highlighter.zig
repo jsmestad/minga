@@ -75,12 +75,16 @@ pub const Highlighter = struct {
     query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     predicate_cache: std.StringHashMapUnmanaged(predicates_mod.PredicateTable),
     injection_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
+    /// Predicates of each cached injection query, such as the `#any-of?` that limits Elixir's heex injection to `~H`.
+    injection_predicate_cache: std.StringHashMapUnmanaged(predicates_mod.PredicateTable) = .empty,
     fold_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     indent_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     textobject_query_cache: std.StringHashMapUnmanaged(TextobjectQueries),
     tags_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     /// Active predicate table, copied so cache rehashing cannot invalidate it.
     current_predicates: ?predicates_mod.PredicateTable = null,
+    /// Predicate table of the active injection query, copied for the same reason.
+    current_injection_predicates: ?predicates_mod.PredicateTable = null,
     /// Capture id for @conceal in the active highlight query, if present.
     current_conceal_capture_id: ?u32 = null,
     /// Last highlight result sizes, used to pre-size hot-path result buffers.
@@ -153,6 +157,12 @@ pub const Highlighter = struct {
             c.ts_query_delete(entry.value_ptr.*);
         }
         self.injection_query_cache.deinit(self.allocator);
+
+        var ipit = self.injection_predicate_cache.iterator();
+        while (ipit.next()) |entry| {
+            entry.value_ptr.deinit();
+        }
+        self.injection_predicate_cache.deinit(self.allocator);
 
         // Free all cached fold queries
         var fqit = self.fold_query_cache.iterator();
@@ -258,11 +268,13 @@ pub const Highlighter = struct {
                             if (c.ts_query_new(lang, inj_source.ptr, @intCast(inj_source.len), &err_off, &err_type)) |compiled| {
                                 self.injection_query = compiled;
                                 self.injection_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                                self.cacheInjectionPredicates(entry.name, compiled);
                             }
                         }
                     }
                 }
             }
+            self.current_injection_predicates = self.injection_predicate_cache.get(name);
 
             // Fold query
             if (self.fold_query_cache.get(name)) |cached| {
@@ -406,6 +418,28 @@ pub const Highlighter = struct {
 
         self.injection_query = new_query;
         self.injection_query_cache.put(self.allocator, name, new_query) catch {};
+        self.cacheInjectionPredicates(name, new_query);
+        self.current_injection_predicates = self.injection_predicate_cache.get(name);
+    }
+
+    /// Builds the predicate table of an injection query so its matches are filtered like highlight matches.
+    /// `#set!` directives such as `injection.language` are not filters; `getInjectionLanguagePredicate` reads them.
+    fn cacheInjectionPredicates(self: *Highlighter, name: []const u8, query: *c.TSQuery) void {
+        var table = predicates_mod.PredicateTable.init(query, self.allocator);
+        const replaced = self.injection_predicate_cache.fetchPut(self.allocator, name, table) catch {
+            table.deinit();
+            return;
+        };
+        if (replaced) |entry| {
+            var old = entry.value;
+            old.deinit();
+        }
+    }
+
+    /// Whether an injection query match passes the query's predicates.
+    fn injectionMatchAccepted(self: *const Highlighter, match: c.TSQueryMatch, source: []const u8) bool {
+        const preds = self.current_injection_predicates orelse return true;
+        return preds.evaluate(match, source);
     }
 
     /// Compile a fold query (.scm source) for the current language.
@@ -1315,6 +1349,7 @@ pub const Highlighter = struct {
 
         var inj_match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(inj_cursor, &inj_match)) {
+            if (!self.injectionMatchAccepted(inj_match, source)) continue;
             var content_node: ?c.TSNode = null;
             var lang_from_capture: ?[]const u8 = null;
 
@@ -1572,6 +1607,7 @@ pub const Highlighter = struct {
 
         var inj_match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(inj_cursor, &inj_match)) {
+            if (!self.injectionMatchAccepted(inj_match, source)) continue;
             var has_content = false;
             var lang_from_capture: ?[]const u8 = null;
             const caps = if (inj_match.captures == null) continue else inj_match.captures[0..inj_match.capture_count];
@@ -1602,7 +1638,11 @@ pub const Highlighter = struct {
 
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
-        _ = c.ts_query_cursor_set_byte_range(cursor, start_byte, end_byte);
+        // tree-sitter returns a match only when its root node overlaps the cursor range, and it descends only into
+        // nodes that overlap it; a node that merely ends at the range start or starts at its end does not. One byte of
+        // margin on each side makes every span that `spanTouchesLine` accepts, and every ancestor of it, overlap the
+        // range, so all of them come back.
+        _ = c.ts_query_cursor_set_byte_range(cursor, start_byte -| 1, end_byte +| 1);
         c.ts_query_cursor_exec(cursor, query, root);
 
         var changed_spans: std.ArrayListUnmanaged(Span) = .empty;
@@ -1623,7 +1663,7 @@ pub const Highlighter = struct {
                 const node = cap.node;
                 const span_start = c.ts_node_start_byte(node);
                 const span_end = c.ts_node_end_byte(node);
-                if (span_end < start_byte or span_start > end_byte) continue;
+                if (!spanTouchesLine(span_start, span_end, start_byte, end_byte)) continue;
                 try changed_spans.append(alloc, .{
                     .start_byte = span_start,
                     .end_byte = span_end,
@@ -1635,18 +1675,20 @@ pub const Highlighter = struct {
         }
 
         // The query above returned every span that touches the edited line, so every cached span that touches the
-        // old line is replaced. That includes a span that starts far before the line and encloses it, such as a
-        // multi-line string: it is not next to the line in start order, so each cached span is tested on its own.
+        // old line is replaced, by the same rule. That includes a span that starts far before the line and encloses
+        // it, such as a multi-line string: it is not next to the line in start order, so each cached span is tested
+        // on its own. A cached span that does not touch the line lies wholly before it, or after it and moves with
+        // the edit.
         const cached = self.cached_highlight_spans;
         var merged: std.ArrayListUnmanaged(Span) = .empty;
         errdefer merged.deinit(alloc);
         try merged.ensureTotalCapacity(alloc, cached.len + changed_spans.items.len);
         for (cached) |span| {
-            if (span.end_byte < old_start_byte) merged.appendAssumeCapacity(span);
+            if (span.start_byte < old_start_byte and !spanTouchesLine(span.start_byte, span.end_byte, old_start_byte, old_end_byte)) merged.appendAssumeCapacity(span);
         }
         merged.appendSliceAssumeCapacity(changed_spans.items);
         for (cached) |span| {
-            if (span.start_byte > old_end_byte) merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
+            if (span.start_byte >= old_start_byte and !spanTouchesLine(span.start_byte, span.end_byte, old_start_byte, old_end_byte)) merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
         }
         if (!spansAreSorted(merged.items)) std.mem.sortUnstable(Span, merged.items, {}, spanLessThan);
         self.last_highlight_span_count = merged.items.len;
@@ -1730,6 +1772,18 @@ pub const Highlighter = struct {
         try self.languages.put(self.allocator, owned, lang);
     }
 };
+
+/// Whether a span touches the edited line `[line_start, line_end]`, where `line_end` is the byte of the line's newline
+/// or the end of the source: the span overlaps the line or only meets it at either end, zero-width spans included.
+/// The changed-line merge drops the cached spans this accepts for the old line and takes the re-queried spans it
+/// accepts for the new line, so the two sides cannot disagree. The ends count as part of the line because an edit can
+/// change a node that only meets the line, and `ts_tree_get_changed_ranges` does not always report that: deleting the
+/// `<` of an XML tag merges the line's text with the line break after it into one text node, and the changed range
+/// stays inside the line. Replacing every span that meets the line covers such a node, and an unchanged one comes
+/// back from the query as it was.
+fn spanTouchesLine(start: u32, end: u32, line_start: u32, line_end: u32) bool {
+    return end >= line_start and start <= line_end;
+}
 
 /// Returns whether every syntactic difference between the two trees lies inside `[start_byte, end_byte]` of the new source.
 ///
@@ -3219,6 +3273,75 @@ test "highlighter: an edit confined to its line highlights like a cold parse" {
 
     try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, " ", .changed_line_query);
     try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "x", .changed_line_query);
+}
+
+test "highlighter: a span that touches the edited line only at its first or last byte survives a line edit" {
+    // The XML text node of the line break after `<a/>` starts where the edited line ends.
+    try expectIncrementalHighlightMatchesColdParse("xml", "<r>\n<a/>\n<b/>\n</r>\n", 1, "x", .changed_line_query);
+    // tree-sitter adds a zero-width MISSING "," at the newline of the edited line.
+    try expectIncrementalHighlightMatchesColdParse("zig", "const a = 1;\n// c\nconst b = 2;\n", 1, "x", .changed_line_query);
+}
+
+test "highlighter: spanTouchesLine counts spans that only meet the edited line" {
+    // Text from byte 10 to the newline at byte 20.
+    try std.testing.expect(spanTouchesLine(12, 15, 10, 20));
+    try std.testing.expect(spanTouchesLine(0, 30, 10, 20)); // encloses the line
+    try std.testing.expect(spanTouchesLine(5, 10, 10, 20)); // ends where the line starts
+    try std.testing.expect(spanTouchesLine(20, 23, 10, 20)); // starts at the newline
+    try std.testing.expect(spanTouchesLine(10, 10, 10, 20)); // zero-width at the line start
+    try std.testing.expect(spanTouchesLine(20, 20, 10, 20)); // zero-width at the newline
+    try std.testing.expect(!spanTouchesLine(5, 9, 10, 20));
+    try std.testing.expect(!spanTouchesLine(21, 21, 10, 20));
+    // An empty line at byte 10.
+    try std.testing.expect(spanTouchesLine(10, 10, 10, 10));
+    try std.testing.expect(spanTouchesLine(9, 10, 10, 10));
+    try std.testing.expect(!spanTouchesLine(11, 12, 10, 10));
+}
+
+/// Expects the injection regions `highlightWithInjections` finds in `source` to have these languages, in order.
+fn expectInjectedLanguages(language: []const u8, source: []const u8, expected: []const []const u8) !void {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage(language));
+    try hl.parse(source);
+    var result = try hl.highlightWithInjections();
+    defer result.deinit();
+
+    try std.testing.expectEqual(expected.len, hl.injection_ranges.len);
+    for (expected, hl.injection_ranges) |name, range| try std.testing.expectEqualStrings(name, range.language);
+}
+
+test "highlighter: injection query predicates choose which regions are injected" {
+    // Elixir injects heex only into the ~H and ~LVN sigils.
+    try expectInjectedLanguages("elixir", "x = ~s(abc)\n", &.{});
+    try expectInjectedLanguages("elixir", "y = ~H\"<div/>\"\n", &.{"heex"});
+    try expectInjectedLanguages("elixir", "x = ~s(abc)\ny = ~H\"<div/>\"\n", &.{"heex"});
+    // Lua injects C only into the string passed to `cdef`.
+    try expectInjectedLanguages("lua", "ffi.cdef(\"int x;\")\nprint(\"int y;\")\n", &.{"c"});
+}
+
+test "highlighter: a markdown fence still injects the language its info string names" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    const source = "# T\n\n```json\n{}\n```\n";
+    try hl.parse(source);
+    var result = try hl.highlightWithInjections();
+    defer result.deinit();
+
+    try std.testing.expectEqualStrings("json", hl.languageAt(@intCast(std.mem.indexOf(u8, source, "{}").?)).?);
+}
+
+test "highlighter: languageAt does not report a sigil that is not injected" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse("x = ~s(abc)\ny = ~H\"<div/>\"\n");
+    var result = try hl.highlightWithInjections();
+    defer result.deinit();
+
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(8).?);
+    try std.testing.expectEqualStrings("heex", hl.languageAt(20).?);
 }
 
 test "highlighter: an edit inside a multi-line string keeps one span for the string" {
