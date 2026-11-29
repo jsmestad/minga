@@ -178,23 +178,29 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   end
 
   describe "restyle_splices/3" do
-    test "turns each line painted from different segments into a splice, joined to its neighbours" do
+    test "restyles each changed line in place, joins neighbours, and keeps edits as their own splices" do
       # Each case: stored hashes, the frame's edit splices, the current hashes, the expected splices.
       cases = [
         {"identical rows need nothing", [1, 2, 3], [], [1, 2, 3], []},
         {"each changed line is its own splice", [1, 2, 3, 4, 5], [], [1, 9, 3, 4, 8],
          [{1, 1, 1}, {4, 1, 1}]},
-        {"changed neighbours join", [1, 2, 3, 4], [], [1, 9, 8, 4], [{1, 2, 2}]},
+        {"changed neighbours share one in-place splice", [1, 2, 3, 4], [], [1, 9, 8, 4],
+         [{1, 2, 2}]},
         {"an edit keeps its splice and later lines map past it", [1, 2, 3, 4, 5], [{2, 1, 3}],
          [1, 2, 0, 0, 0, 4, 9], [{2, 1, 3}, {4, 1, 1}]},
-        {"a changed line before an insertion joins it", [1, 2, 3], [{2, 0, 2}], [1, 9, 0, 0, 3],
-         [{1, 1, 3}]},
-        {"a changed line after an insertion joins it", [1, 2, 3], [{2, 0, 1}], [1, 2, 0, 9],
-         [{2, 1, 2}]},
-        {"a deletion at the end of the store", [1, 2, 3, 4, 5, 6], [{4, 2, 0}], [1, 2, 3, 9],
-         [{3, 3, 1}]},
+        {"a changed line just before an edit stays in place", [1, 2, 3], [{1, 1, 2}],
+         [9, 0, 0, 3], [{0, 1, 1}, {1, 1, 2}]},
+        {"a changed line just after an edit stays in place", [1, 2, 3], [{0, 1, 2}], [0, 0, 9, 3],
+         [{0, 1, 2}, {1, 1, 1}]},
+        {"a run on both sides of an edit is two runs", [1, 2, 3, 4, 5], [{2, 1, 2}],
+         [8, 9, 0, 0, 7, 6], [{0, 2, 2}, {2, 1, 2}, {3, 2, 2}]},
+        {"lines joined at the end of the store", [1, 2, 3, 4, 5, 6], [{4, 2, 1}], [1, 2, 3, 9, 0],
+         [{3, 1, 1}, {4, 2, 1}]},
         {"two edits with changed lines between and after", [1, 2, 3, 4, 5, 6],
-         [{0, 1, 1}, {3, 1, 2}], [0, 2, 9, 0, 0, 5, 8], [{0, 1, 1}, {2, 2, 3}, {5, 1, 1}]},
+         [{0, 1, 1}, {3, 1, 2}], [0, 2, 9, 0, 0, 5, 8],
+         [{0, 1, 1}, {2, 1, 1}, {3, 1, 2}, {5, 1, 1}]},
+        {"an edit that removes no line takes the run that starts where it does", [1, 2, 3],
+         [{1, 0, 2}], [1, 0, 0, 9, 3], [{1, 1, 3}]},
         {"a row with no recorded hash is repainted", [1, nil, 3], [], [1, 2, 3], [{1, 1, 1}]}
       ]
 
@@ -285,16 +291,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         })
 
       assert result.source_splices == [{1, 1, 2}, {4, 1, 1}]
-      assert result.edit_splices == [{1, 1, 2}]
       assert %{base_row_count: 6, result_row_count: 7, splices: [_, _]} = result.row_delta
       assert ResidentStore.line_count(updated.store) == 7
       assert ResidentStore.entry_at(base.store, 5) == ResidentStore.entry_at(updated.store, 6)
     end
 
-    test "a restyled row beside an edit joins its row splice but is not reported as a text edit",
-         %{
-           base: base
-         } do
+    test "a restyled row beside an edit is replaced in place, apart from the edit", %{base: base} do
       # Line 2 becomes two lines. Line 1, which the user did not touch, is painted differently.
       inserted = [painted(1, 999), painted(2, 201), painted(3, 202)]
 
@@ -304,8 +306,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           line_hashes: fn -> [100, 999, 201, 202, 103, 104, 105] end
         })
 
-      assert result.source_splices == [{1, 2, 3}]
-      assert result.edit_splices == [{2, 1, 2}]
+      # An in-place splice tells every consumer the line is still there, so its diagnostics are re-projected.
+      assert result.source_splices == [{1, 1, 1}, {2, 1, 2}]
+      assert %{splices: [restyled, edited]} = result.row_delta
+
+      assert {restyled.start_index, restyled.delete_count, RowSplice.insert_count(restyled)} ==
+               {1, 1, 1}
+
+      assert {edited.start_index, edited.delete_count, RowSplice.insert_count(edited)} ==
+               {2, 1, 2}
     end
 
     test "a palette is hashed only when the highlight fingerprint changed", %{base: base} do

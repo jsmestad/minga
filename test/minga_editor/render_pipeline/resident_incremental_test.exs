@@ -1561,9 +1561,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         nil
       )
 
-      result = fun.()
-      :telemetry.detach(handler)
-      {result, drain_hydrations(0)}
+      try do
+        result = fun.()
+        {result, drain_hydrations(0)}
+      after
+        :telemetry.detach(handler)
+      end
     end
 
     defp drain_hydrations(count) do
@@ -1674,6 +1677,38 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert hydrations == 0
       assert [%{start_index: 10, delete_count: 1, insert_rows: [_]}] = model.row_delta.splices
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "ten typed characters, each followed by its parse result, never hydrate" do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      {_result, hydrations} =
+        count_hydrations(fn ->
+          Enum.reduce(1..10, state, fn typed, state ->
+            # The keystroke frame.
+            BufferProcess.move_to(buffer, {5, 0})
+            BufferProcess.insert_text(buffer, "x")
+            {_model, state} = build_frame(state)
+
+            # The parse result, delivered the way the parser manager delivers it.
+            spans = [
+              HighlightSpan.new(10 * @line_bytes + typed, 10 * @line_bytes + typed + 8, 0),
+              HighlightSpan.new(40 * @line_bytes + typed, 40 * @line_bytes + typed + 8, 0)
+            ]
+
+            {editor, _effects} =
+              MingaEditor.Handlers.HighlightHandler.handle(
+                state.editor,
+                {:minga_highlight, {:highlight_spans, buffer, spans}}
+              )
+
+            {_model, state} = build_frame(%{state | editor: editor})
+            state
+          end)
+        end)
+
+      assert hydrations == 0
     end
 
     test "a TODO marker outside the new comment spans loses its face" do

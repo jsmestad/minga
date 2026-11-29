@@ -82,11 +82,11 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           reuse(prev, inputs.font_registry)
 
         {:splices, source_splices} ->
-          splice(prev, inputs, source_splices, source_splices, :splices)
+          splice(prev, inputs, source_splices, :splices)
 
         {:restyle, edit_splices} ->
           source_splices = restyle_splices(prev.store, edit_splices, inputs.line_hashes.())
-          splice(prev, inputs, source_splices, edit_splices, :restyle)
+          splice(prev, inputs, source_splices, :restyle)
       end
 
     {state, result} =
@@ -165,7 +165,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   `edit_splices` are the frame's own edits, addressed in the store before them. `line_hashes` holds the row input
   hash of every current line, in order. A line outside the edits whose stored row was painted from a different
-  hash gets a one-line splice. Splices that touch are merged, so the result is ascending and disjoint.
+  hash is restyled in place, and neighbouring restyled lines share one splice. The result is ascending and
+  disjoint.
+
+  A restyled run is never joined to an edit's splice, even when the two touch. An in-place splice replaces as
+  many lines as it removes, so consumers that follow source lines (the diagnostic index, and the frontends that
+  apply the row splices to their retained diagnostics) re-project those lines instead of treating them as deleted.
 
   The comparison is by row, not by span: a stored hash is exactly what that row was painted from, so rows painted
   from spans that an earlier edit left misaligned are repainted without any mapping between old and new offsets.
@@ -177,7 +182,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     store
     |> stored_line_hashes()
     |> changed_lines(line_hashes, 0, edit_splices, [])
-    |> merge_touching([])
+    |> Enum.reverse()
   end
 
   # One hash per source line: the hash of the row that starts the line. Rows that continue a line carry none.
@@ -192,49 +197,42 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   # Walks stored and current lines together. Returns splices in descending order.
   defp changed_lines(stored, current, line, [], acc),
-    do: mismatched_lines(stored, current, line, acc)
+    do: restyled_runs(stored, current, line, nil, acc)
 
-  defp changed_lines(
-         stored,
-         current,
-         line,
-         [{start, delete_count, insert_count} = edit | edits],
-         acc
-       ) do
+  defp changed_lines(stored, current, line, [{start, delete_count, insert_count} | edits], acc) do
     {stored_before, stored_rest} = Enum.split(stored, start - line)
     {current_before, current_rest} = Enum.split(current, start - line)
-    acc = mismatched_lines(stored_before, current_before, line, acc)
+    acc = restyled_runs(stored_before, current_before, line, nil, acc)
 
     changed_lines(
       Enum.drop(stored_rest, delete_count),
       Enum.drop(current_rest, insert_count),
       start + delete_count,
       edits,
-      [edit | acc]
+      [{start, delete_count, insert_count} | acc]
     )
   end
 
-  defp mismatched_lines([hash | stored], [hash | current], line, acc) when hash != nil,
-    do: mismatched_lines(stored, current, line + 1, acc)
+  # `run` is the restyled run being extended, as `{first_line, length}`, or nil between runs.
+  defp restyled_runs([hash | stored], [hash | current], line, run, acc) when hash != nil,
+    do: restyled_runs(stored, current, line + 1, nil, close_run(run, acc))
 
-  defp mismatched_lines([_stored | stored], [_current | current], line, acc),
-    do: mismatched_lines(stored, current, line + 1, [{line, 1, 1} | acc])
+  defp restyled_runs([_stored | stored], [_current | current], line, nil, acc),
+    do: restyled_runs(stored, current, line + 1, {line, 1}, acc)
 
-  defp mismatched_lines(_stored, _current, _line, acc), do: acc
+  defp restyled_runs([_stored | stored], [_current | current], line, {first, length}, acc),
+    do: restyled_runs(stored, current, line + 1, {first, length + 1}, acc)
 
-  # Takes splices in descending order and returns them ascending, with touching neighbours joined.
-  defp merge_touching([], merged), do: merged
+  defp restyled_runs(_stored, _current, _line, run, acc), do: close_run(run, acc)
 
-  defp merge_touching([{start, delete_count, insert_count} | earlier], [
-         {next_start, next_delete, next_insert} | later
-       ])
-       when start + delete_count == next_start do
-    merge_touching(earlier, [
-      {start, delete_count + next_delete, insert_count + next_insert} | later
-    ])
-  end
+  defp close_run(nil, acc), do: acc
 
-  defp merge_touching([splice | earlier], merged), do: merge_touching(earlier, [splice | merged])
+  # An edit that removes no line starts where the next line starts, and two splices cannot share a start. That
+  # one case joins the run to the edit.
+  defp close_run({first, length}, [{first, 0, insert_count} | acc]),
+    do: [{first, length, insert_count + length} | acc]
+
+  defp close_run({first, length}, acc), do: [{first, length, length} | acc]
 
   defp delta_transition([], count, count), do: :reuse
   defp delta_transition([], _, _), do: :hydrate
@@ -283,7 +281,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: payloads,
        row_delta: nil,
        source_splices: [],
-       edit_splices: [],
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(payloads),
        rasterized: rasterized_of(payloads),
@@ -302,7 +299,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: [],
        row_delta: empty_delta(ResidentStore.size(prev.store)),
        source_splices: [],
-       edit_splices: [],
        digest: ResidentStore.digest(prev.store),
        retained_rows: %{},
        rasterized: 0,
@@ -331,9 +327,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }}
   end
 
-  # `source_splices` are every run of rows this frame replaces. `edit_splices` are the ones the buffer's text
-  # edits caused: a restyled row keeps its text and its line, so consumers that track text must not see it.
-  defp splice(prev, inputs, source_splices, edit_splices, operation) do
+  defp splice(prev, inputs, source_splices, operation) do
     # Splices address the store before the edits; the lines they insert are read at their current positions.
     inserted_ranges = EditDelta.inserted_line_ranges(source_splices)
 
@@ -399,7 +393,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: inserted_payloads,
        row_delta: row_delta,
        source_splices: source_splices,
-       edit_splices: edit_splices,
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(inserted_payloads),
        rasterized: rasterized_of(inserted_payloads),

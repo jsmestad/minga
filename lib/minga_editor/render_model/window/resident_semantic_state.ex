@@ -257,8 +257,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
     {index, starts, _work} =
       DiagnosticIndex.apply_splices(
         previous.diagnostic_index,
-        # Text edits only: a restyled row keeps its line, so its diagnostics stay where they are.
-        input.resident_result.edit_splices,
+        input.resident_result.source_splices,
         resident
       )
 
