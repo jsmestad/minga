@@ -8,6 +8,7 @@ defmodule Minga.Parser.RequestHandler do
 
   alias Minga.Buffer
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
   alias Minga.Parser.InFlight
@@ -78,13 +79,26 @@ defmodule Minga.Parser.RequestHandler do
     end
   end
 
-  @doc "Emits all deferred requests whose sequence fence has been satisfied, recording each as parser work."
-  @spec flush_buffer(port() | nil, RequestState.t(), InFlight.t(), BufferRegistry.t(), pid()) ::
-          {RequestState.t(), InFlight.t()}
-  def flush_buffer(port, requests, in_flight, buffers, buffer_pid) do
+  @doc """
+  Emits all deferred requests whose sequence fence has been satisfied, recording each as parser work.
+
+  Each request is written with the time budget `budget_ms` (`Minga.Parser.Budgets`).
+  """
+  @spec flush_buffer(
+          port() | nil,
+          RequestState.t(),
+          InFlight.t(),
+          BufferRegistry.t(),
+          pid(),
+          Budgets.milliseconds()
+        ) :: {RequestState.t(), InFlight.t()}
+  def flush_buffer(port, requests, in_flight, buffers, buffer_pid, budget_ms) do
     case BufferRegistry.fetch(buffers, buffer_pid) do
-      {:ok, registration} -> flush_ready(port, requests, in_flight, buffer_pid, registration)
-      :error -> {fail_buffer(requests, buffer_pid), in_flight}
+      {:ok, registration} ->
+        flush_ready(port, requests, in_flight, buffer_pid, registration, budget_ms)
+
+      :error ->
+        {fail_buffer(requests, buffer_pid), in_flight}
     end
   end
 
@@ -153,31 +167,43 @@ defmodule Minga.Parser.RequestHandler do
     {:noreply, RequestState.defer(requests, token, request)}
   end
 
-  @spec flush_ready(port() | nil, RequestState.t(), InFlight.t(), pid(), BufferRegistration.t()) ::
-          {RequestState.t(), InFlight.t()}
-  defp flush_ready(port, requests, in_flight, buffer_pid, registration) do
+  @spec flush_ready(
+          port() | nil,
+          RequestState.t(),
+          InFlight.t(),
+          pid(),
+          BufferRegistration.t(),
+          Budgets.milliseconds()
+        ) :: {RequestState.t(), InFlight.t()}
+  defp flush_ready(port, requests, in_flight, buffer_pid, registration, budget_ms) do
     ready? = fn request ->
       is_integer(request.required_sequence) and
         BufferRegistration.synchronized?(registration, request.required_sequence)
     end
 
     {ready, requests} = RequestState.take_ready(requests, buffer_pid, ready?)
-    Enum.reduce(ready, {requests, in_flight}, &emit_request(port, registration, &1, &2))
+
+    Enum.reduce(
+      ready,
+      {requests, in_flight},
+      &emit_request(port, registration, budget_ms, &1, &2)
+    )
   end
 
   @spec emit_request(
           port() | nil,
           BufferRegistration.t(),
+          Budgets.milliseconds(),
           {reference(), RequestState.deferred_request()},
           {RequestState.t(), InFlight.t()}
         ) :: {RequestState.t(), InFlight.t()}
-  defp emit_request(port, registration, {token, request}, {requests, in_flight}) do
+  defp emit_request(port, registration, budget_ms, {token, request}, {requests, in_flight}) do
     pending = %{from: request.from, buffer: request.buffer, token: token}
     {request_id, sent_requests} = RequestState.emit(requests, pending)
-    command = request.command_builder.(registration.id, request_id)
+    commands = Budgets.limit(budget_ms, request.command_builder.(registration.id, request_id))
     owner = {:request, request.buffer, registration.generation, registration.synced_sequence}
 
-    case PortLifecycle.write_unit(port, in_flight, owner, [command]) do
+    case PortLifecycle.write_unit(port, in_flight, owner, commands) do
       {:ok, in_flight} ->
         {sent_requests, in_flight}
 

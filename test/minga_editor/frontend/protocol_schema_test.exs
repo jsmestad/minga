@@ -115,7 +115,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       request_structural_nav: 0x2F,
       set_tags_query: 0x40,
       request_textobject_target: 0x42,
-      request_document_symbols: 0x43
+      request_document_symbols: 0x43,
+      set_budget: 0x44
     )
   end
 
@@ -137,7 +138,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       node_info: 0x3D,
       document_symbols_result: 0x3E,
       parse_complete: 0x3F,
-      highlight_line_spans: 0x41
+      highlight_line_spans: 0x41,
+      budget_exceeded: 0x45
     )
   end
 

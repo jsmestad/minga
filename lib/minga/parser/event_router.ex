@@ -7,9 +7,12 @@ defmodule Minga.Parser.EventRouter do
   """
 
   alias Minga.Language.Grammar
+  alias Minga.Log
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
   alias Minga.Parser.EventCorrelation
+  alias Minga.Parser.InFlight
   alias Minga.Parser.ParseSync
   alias Minga.Parser.PortLifecycle
   alias Minga.Parser.Protocol
@@ -18,7 +21,12 @@ defmodule Minga.Parser.EventRouter do
 
   @snippet_buffer_id_start 4_000_000_000
 
-  @type route_result :: {ParseSync.t(), SnippetState.t()}
+  @typedoc """
+  The work and snippet state to install, or the same with a registration held without a parser restart, which the manager announces.
+  """
+  @type route_result ::
+          {ParseSync.t(), SnippetState.t()}
+          | {:held, ParseSync.contained(), ParseSync.t(), SnippetState.t()}
   @type highlight_start_result ::
           {:noreply, SnippetState.t(), ParseSync.t()}
           | {:reply, :unsupported | :unavailable, SnippetState.t(), ParseSync.t()}
@@ -50,7 +58,7 @@ defmodule Minga.Parser.EventRouter do
       case Grammar.read_query(language) do
         {:ok, query} ->
           buffer_id = SnippetState.next_buffer_id(snippets)
-          commands = snippet_commands(buffer_id, language, query, source)
+          commands = snippet_commands(buffer_id, language, query, source, work.budgets.snippet_ms)
           write_snippet(buffer_id, commands, key, timeout, from, port, snippets, work)
 
         {:error, _reason} ->
@@ -65,7 +73,7 @@ defmodule Minga.Parser.EventRouter do
   def route(data, port, work, snippets, subscribers) do
     case Protocol.decode_event(data) do
       {:ok, {:indent_result, request_id, _line, indent_level}} ->
-        {reply_request(work, request_id, indent_level), snippets}
+        {answer_request(work, request_id, indent_level), snippets}
 
       {:ok, {kind, request_id, result}}
       when kind in [
@@ -75,7 +83,7 @@ defmodule Minga.Parser.EventRouter do
              :match_item_result,
              :node_info
            ] ->
-        {reply_request(work, request_id, result), snippets}
+        {answer_request(work, request_id, result), snippets}
 
       {:ok, {:highlight_names, _buffer_id, _names} = event} ->
         handle_highlight_or_broadcast(event, port, work, snippets, subscribers)
@@ -92,19 +100,18 @@ defmodule Minga.Parser.EventRouter do
       {:ok, {:parse_complete, buffer_id, version}} ->
         {complete_parse(work, port, buffer_id, version, subscribers), snippets}
 
-      {:ok, {:log_message, _level, _text} = event} ->
-        broadcast(subscribers, {:minga_highlight, event})
-        {work, snippets}
+      {:ok, {:budget_exceeded, subject, buffer_id, id}} ->
+        exceed_budget(subject, buffer_id, id, port, work, snippets)
 
       {:ok, event} ->
         broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers)
 
       :unknown ->
-        Minga.Log.warning(:port, "Parser: received unknown opcode")
+        Log.warning(:port, "Parser: received unknown opcode")
         {work, snippets}
 
       {:error, reason} ->
-        Minga.Log.warning(:port, "Parser: failed to decode event: #{inspect(reason)}")
+        Log.warning(:port, "Parser: failed to decode event: #{inspect(reason)}")
         {work, snippets}
     end
   end
@@ -123,12 +130,18 @@ defmodule Minga.Parser.EventRouter do
     end
   end
 
-  @spec snippet_commands(non_neg_integer(), String.t(), String.t(), String.t()) :: [binary()]
-  defp snippet_commands(buffer_id, language, query, source) do
+  @spec snippet_commands(
+          non_neg_integer(),
+          String.t(),
+          String.t(),
+          String.t(),
+          Budgets.milliseconds()
+        ) :: [binary()]
+  defp snippet_commands(buffer_id, language, query, source, budget_ms) do
     [
       Protocol.encode_set_language(buffer_id, language),
-      Protocol.encode_set_highlight_query(buffer_id, query),
-      Protocol.encode_parse_buffer(buffer_id, 1, source)
+      Protocol.encode_set_highlight_query(buffer_id, query)
+      | Budgets.limit(budget_ms, Protocol.encode_parse_buffer(buffer_id, 1, source))
     ]
   end
 
@@ -165,10 +178,94 @@ defmodule Minga.Parser.EventRouter do
         ) :: route_result()
   defp complete_unit_or_broadcast({_, barrier_id, _} = event, port, work, snippets, subscribers) do
     case ParseSync.complete_unit(work, port, barrier_id) do
-      {:ok, _owner, work} -> {work, snippets}
+      {:ok, work} -> {work, snippets}
+      {:held, contained, work} -> {:held, contained, work, snippets}
       :unknown -> broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers)
     end
   end
+
+  # Work the parser stopped for running past its budget is the unit at the head of the record, as a death is. The
+  # head is used, not the event's IDs alone: a request or snippet whose caller timed out has no pending entry left, but
+  # its unit is still the one the parser was working on.
+  @spec exceed_budget(
+          :parse | :request,
+          non_neg_integer(),
+          non_neg_integer(),
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t()
+        ) :: route_result()
+  defp exceed_budget(subject, buffer_id, id, port, work, snippets) do
+    case {subject, InFlight.head(work.in_flight)} do
+      {:parse, {_barrier, {:parse, _buffer, _generation, ^id, _sequence} = owner}} ->
+        case ParseSync.exceed_parse_budget(work, port, owner) do
+          {:held, contained, work} -> {:held, contained, work, snippets}
+          :not_registered -> {work, snippets}
+        end
+
+      {:parse, {_barrier, {:snippet, {language, _hash} = key}}} ->
+        Log.warning(
+          :port,
+          "Parser took longer than #{Budgets.describe(work.budgets.snippet_ms)} to highlight a #{language} snippet; " <>
+            "it stays unhighlighted"
+        )
+
+        stop_snippet(buffer_id, key, port, work, snippets)
+
+      {:request, {_barrier, {:request, buffer_pid, _generation, _sequence} = owner}} ->
+        work = reply_request(work, id, nil)
+
+        Log.warning(
+          :port,
+          "Parser: a request for #{inspect(buffer_pid)} took longer than #{Budgets.describe(work.budgets.request_ms)}"
+        )
+
+        case ParseSync.exceed_request_budget(work, owner) do
+          {:held, contained, work} -> {:held, contained, work, snippets}
+          {:counted, work} -> {work, snippets}
+          :not_registered -> {work, snippets}
+        end
+
+      {_subject, head} ->
+        Log.warning(
+          :port,
+          "Parser: budget_exceeded for #{subject} #{id} does not match #{inspect(head)}"
+        )
+
+        {work, snippets}
+    end
+  end
+
+  # The snippet is struck so the same block is not highlighted again, and its caller, if still waiting, gets
+  # :unavailable. A caller that timed out already closed the snippet's buffer.
+  @spec stop_snippet(
+          non_neg_integer(),
+          SnippetState.key(),
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t()
+        ) :: route_result()
+  defp stop_snippet(buffer_id, key, port, work, snippets) do
+    snippets = SnippetState.strike(snippets, key)
+
+    case SnippetState.pop(snippets, buffer_id) do
+      {nil, snippets} ->
+        {work, snippets}
+
+      {pending, snippets} ->
+        Process.cancel_timer(pending.timer_ref)
+        GenServer.reply(pending.from, :unavailable)
+        {close_snippet_buffer(work, port, buffer_id), snippets}
+    end
+  end
+
+  # A grammar that a restarted parser loads again was announced when it was first loaded. A failed load is announced
+  # either way.
+  @spec replayed_grammar?(term(), ParseSync.t()) :: boolean()
+  defp replayed_grammar?({:grammar_loaded, true, name}, work),
+    do: match?({_barrier, {:replay, {:grammar, ^name}}}, InFlight.head(work.in_flight))
+
+  defp replayed_grammar?(_event, _work), do: false
 
   @spec close_snippet_buffer(ParseSync.t(), port() | nil, non_neg_integer()) :: ParseSync.t()
   defp close_snippet_buffer(work, port, buffer_id) do
@@ -217,11 +314,17 @@ defmodule Minga.Parser.EventRouter do
           %{pid() => reference()}
         ) :: route_result()
   defp broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers) do
-    if snippet_buffer_event?(event) do
-      Minga.Log.debug(:port, "Parser: dropping late snippet event #{inspect(event_name(event))}")
-      {work, snippets}
-    else
-      {broadcast_editor_event(event, work, port, subscribers), snippets}
+    cond do
+      snippet_buffer_event?(event) ->
+        Log.debug(:port, "Parser: dropping late snippet event #{inspect(event_name(event))}")
+        {work, snippets}
+
+      replayed_grammar?(event, work) ->
+        Log.debug(:port, "Parser: #{inspect(event)} is a grammar loaded again after a restart")
+        {work, snippets}
+
+      true ->
+        {broadcast_editor_event(event, work, port, subscribers), snippets}
     end
   end
 
@@ -398,6 +501,17 @@ defmodule Minga.Parser.EventRouter do
   defp reply_request(work, request_id, result) do
     {:noreply, requests} = RequestHandler.reply(work.requests, request_id, result)
     ParseSync.put_requests(work, requests)
+  end
+
+  # The parser answered the request at the head of the record within its budget.
+  @spec answer_request(ParseSync.t(), non_neg_integer(), term()) :: ParseSync.t()
+  defp answer_request(work, request_id, result) do
+    work = reply_request(work, request_id, result)
+
+    case InFlight.head(work.in_flight) do
+      {_barrier, owner} -> ParseSync.answer_request(work, owner)
+      :idle -> work
+    end
   end
 
   @spec broadcast(%{pid() => reference()}, term()) :: :ok

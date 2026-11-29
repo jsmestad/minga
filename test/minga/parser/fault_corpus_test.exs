@@ -10,6 +10,11 @@ defmodule Minga.Parser.FaultCorpusTest do
   The process may die or stop answering only in a scenario listed in `@known_grammar_defects`, where the fault is in
   grammar code that the parser loads and calls. The Port restart in `Minga.Parser.Manager` covers those.
 
+  Deep nesting that makes tree-sitter's work superlinear is not a defect any more (#4476): the scenarios send the
+  parse with a time budget, as the manager does, and the parser stops it, answers `budget_exceeded`, and stays
+  healthy. Before budgets, 500k unclosed JSON arrays and 200k nested Elixir parentheses gave no answer within the
+  defect budget and were listed as known defects.
+
   The corpus started as the throwaway replay that found the defects fixed in #4451. Before that fix the decoder
   overflowed on a `parse_buffer` length of `0xFFFFFFFF`, requests at row or column `0xFFFFFFFF` overflowed, a dynamic
   grammar loaded in one frame could not be activated in a later frame, and an ABI version 0 grammar was reported as
@@ -23,7 +28,7 @@ defmodule Minga.Parser.FaultCorpusTest do
   alias Minga.Protocol.Opcodes
 
   @moduletag :parser_binary
-  # The never-returning initializer and the deep nesting scenarios wait out @known_defect_budget before they are killed.
+  # The never-returning initializer waits out @known_defect_budget before it is killed.
   @moduletag timeout: 120_000
 
   @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
@@ -54,12 +59,11 @@ defmodule Minga.Parser.FaultCorpusTest do
     "load_grammar: initializer dereferences NULL" =>
       "the grammar's own initializer runs inside the parser process and crashes it",
     "load_grammar: initializer never returns" =>
-      "the grammar's own initializer never returns, so the parser never answers again",
-    "500k nested JSON arrays" =>
-      "the JSON grammar's error recovery on 500k unclosed arrays does not finish within the budget",
-    "200k nested Elixir parens" =>
-      "the Elixir grammar does not finish 200k nested parentheses within the budget"
+      "the grammar's own initializer never returns, so the parser never answers again"
   }
+
+  # The parse budget the deep-nesting scenarios send, as Minga.Parser.Manager sends one with every parse.
+  @parse_budget 1_000
 
   # Each step is a list of frames, and each frame a list of commands sent as one packet. After every step the
   # scenario waits for the barrier. `expect` lists answers that must appear among the events of all steps.
@@ -232,16 +236,38 @@ defmodule Minga.Parser.FaultCorpusTest do
     },
     %{
       name: "500k nested JSON arrays",
-      steps: [[[{:set_language, 1, "json"}], [{:parse, 1, 1, {:repeat, "[", 500_000}}]]]
+      steps: [
+        [
+          [{:set_language, 1, "json"}],
+          [{:set_budget, @parse_budget}, {:parse, 1, 1, {:repeat, "[", 500_000}}]
+        ]
+      ],
+      expect: [{:event, {:budget_exceeded, :parse, 1, 1}}, {:no_spans, 1}]
     },
     %{
       name: "200k nested Elixir parens",
       steps: [
         [
           [{:set_language, 1, "elixir"}],
-          [{:parse, 1, 1, [{:repeat, "(", 200_000}, "1", {:repeat, ")", 200_000}]}]
+          [
+            {:set_budget, @parse_budget},
+            {:parse, 1, 1, [{:repeat, "(", 200_000}, "1", {:repeat, ")", 200_000}]}
+          ]
         ]
-      ]
+      ],
+      expect: [{:event, {:budget_exceeded, :parse, 1, 1}}, {:no_spans, 1}]
+    },
+    # A budget lasts until the end of its frame: the next frame's parse runs without one and finishes.
+    %{
+      name: "a budget does not outlive its frame",
+      steps: [
+        [
+          [{:set_language, 1, "json"}],
+          [{:set_budget, 1}],
+          [{:parse, 1, 1, {:repeat, @health_document, 20_000}}]
+        ]
+      ],
+      expect: [{:event, {:parse_complete, 1, 1}}]
     },
     %{
       name: "40k nested markdown block quotes",
@@ -612,6 +638,8 @@ defmodule Minga.Parser.FaultCorpusTest do
 
   defp encode({:close, buffer}, _context), do: Protocol.encode_close_buffer(buffer)
 
+  defp encode({:set_budget, milliseconds}, _context), do: Protocol.encode_set_budget(milliseconds)
+
   defp encode({:language_at, buffer, request}, _context),
     do: Protocol.encode_query_language_at(buffer, request, 0)
 
@@ -656,6 +684,14 @@ defmodule Minga.Parser.FaultCorpusTest do
   defp assert_expected({:spans, buffer, version}, events, name) do
     assert Enum.any?(events, &match?({:highlight_spans, ^buffer, ^version, _}, &1)),
            "#{name}: no highlight spans for buffer #{buffer} version #{version}"
+  end
+
+  defp assert_expected({:no_spans, buffer}, events, name) do
+    refute Enum.any?(events, &match?({:highlight_line_spans, ^buffer, _, _}, &1)),
+           "#{name}: highlight line spans were sent for buffer #{buffer}"
+
+    refute Enum.any?(events, &match?({:parse_complete, ^buffer, _}, &1)),
+           "#{name}: parse_complete was sent for buffer #{buffer}"
   end
 
   defp assert_expected({:span_events, count}, events, name) do

@@ -128,6 +128,8 @@ defmodule Minga.Protocol.Opcodes do
   def request_textobject_target, do: 0x42
   @spec request_document_symbols() :: non_neg_integer()
   def request_document_symbols, do: 0x43
+  @spec set_budget() :: non_neg_integer()
+  def set_budget, do: 0x44
 
   # Parser Responses
   @spec highlight_spans() :: non_neg_integer()
@@ -164,6 +166,8 @@ defmodule Minga.Protocol.Opcodes do
   def parse_complete, do: 0x3F
   @spec highlight_line_spans() :: non_neg_integer()
   def highlight_line_spans, do: 0x41
+  @spec budget_exceeded() :: non_neg_integer()
+  def budget_exceeded, do: 0x45
 
   # Gui Chrome
   @spec gui_tab_bar() :: non_neg_integer()

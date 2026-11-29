@@ -25,6 +25,7 @@ defmodule Minga.Parser.InFlight do
     * `{:request, buffer, generation, sequence}`: a sequence-fenced request that runs on the tree of the buffer through `sequence`.
     * `{:snippet, key}`: a snippet highlight.
     * `{:setup, key}`: setup every parser process needs, such as a grammar load, which the manager sends again after a restart.
+    * `{:replay, key}`: that setup sent again to a restarted parser. A grammar it loads again is not announced again.
     * `:command`: setup, grammar loads and closed buffers, which belong to no open editor buffer.
   """
   @type owner ::
@@ -32,6 +33,7 @@ defmodule Minga.Parser.InFlight do
           | {:request, pid(), reference(), ChangeLog.sequence()}
           | {:snippet, term()}
           | {:setup, term()}
+          | {:replay, term()}
           | :command
 
   @enforce_keys [:units, :stall_timeout_ms]

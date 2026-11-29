@@ -3,10 +3,13 @@ defmodule Minga.Parser.ParseSync do
   Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the manager process; the port stays explicit and the manager owns recovery after write failure.
 
   Admission holds one buffer from its snapshot request until its parse completes. The parser's progress is watched by `Minga.Parser.InFlight`, not by admission: a parse that the parser finishes without a `parse_complete` is ended when its barrier is answered, and a parser that stops answering is detected by the stall timer of the unit at the head of the record.
+
+  Every parse and request is written with its time budget (`Minga.Parser.Budgets`). Work the parser stops for running past its budget is attributed to the unit at the head of the record, like a death, but the parser lives on: a stopped parse quarantines its buffer and admits the next one, with no restart and no other buffer's tree lost.
   """
 
   alias Minga.Buffer
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
@@ -22,22 +25,40 @@ defmodule Minga.Parser.ParseSync do
   defstruct buffers: BufferRegistry.new(),
             scheduler: ParseScheduler.new(),
             requests: RequestState.new(),
-            in_flight: InFlight.new()
+            in_flight: InFlight.new(),
+            budgets: %Budgets{}
 
   @type t :: %__MODULE__{
           buffers: BufferRegistry.t(),
           scheduler: ParseScheduler.t(),
           requests: RequestState.t(),
-          in_flight: InFlight.t()
+          in_flight: InFlight.t(),
+          budgets: Budgets.t()
         }
   @type snapshot_result :: t() | {:port_write_failed, t()}
   @type completion_result :: {:ok, t(), BufferRegistration.t()} | :stale
   @type timeout_result :: :ok | :drop_buffer
   @type hold_result :: {:held, pid(), BufferRegistration.t(), t()} | :not_registered
 
-  @doc "Creates empty work whose parser counts as stalled after `stall_timeout_ms` on one unit."
-  @spec new(pos_integer()) :: t()
-  def new(stall_timeout_ms), do: %__MODULE__{in_flight: InFlight.new(stall_timeout_ms)}
+  @typedoc """
+  Why a registration was held without a parser restart.
+
+    * `:over_budget`: the parser stopped its parse for running past the parse budget; it is quarantined.
+    * `:incomplete`: the parser ended `BufferRegistration.max_abandons/0` of its parses in a row without `parse_complete`; it is quarantined.
+    * `:slow_requests`: `BufferRegistration.max_slow_requests/0` of its requests in a row ran past the request budget; its requests are refused.
+  """
+  @type contained_cause :: :over_budget | :incomplete | :slow_requests
+
+  @typedoc "A registration held without a parser restart: the buffer, its new registration, and why."
+  @type contained :: {pid(), BufferRegistration.t(), contained_cause()}
+
+  @typedoc "What answering a unit's barrier did."
+  @type unit_result :: {:ok, t()} | {:held, contained(), t()} | :unknown
+
+  @doc "Creates empty work whose parser counts as stalled after `stall_timeout_ms` on one unit, with `budgets` for its work."
+  @spec new(pos_integer(), Budgets.t()) :: t()
+  def new(stall_timeout_ms, %Budgets{} = budgets \\ %Budgets{}),
+    do: %__MODULE__{in_flight: InFlight.new(stall_timeout_ms), budgets: budgets}
 
   @doc "Installs the registry returned by a buffer lifecycle operation."
   @spec put_buffers(t(), BufferRegistry.t()) :: t()
@@ -54,19 +75,74 @@ defmodule Minga.Parser.ParseSync do
   @doc """
   Consumes the answer to a unit's barrier.
 
-  A parse the parser finished without a `parse_complete`, such as an edit it could not decode, is still in flight when its barrier is answered. It is abandoned: the buffer releases admission and is parsed again from a full snapshot, which always completes.
+  A parse the parser finished without a `parse_complete`, such as an edit it could not decode, is still in flight when its barrier is answered. It is abandoned: the buffer releases admission and is parsed again from a full snapshot, which always completes. The `BufferRegistration.max_abandons/0`-th abandon in a row quarantines the buffer instead, without a restart, and is returned as `{:held, ...}` so the manager announces it.
   """
-  @spec complete_unit(t(), port() | nil, InFlight.barrier_id()) ::
-          {:ok, InFlight.owner(), t()} | :unknown
+  @spec complete_unit(t(), port() | nil, InFlight.barrier_id()) :: unit_result()
   def complete_unit(work, port, barrier_id) do
     case PortLifecycle.answer_unit(work.in_flight, barrier_id) do
-      {:ok, owner, in_flight} ->
-        {:ok, owner, end_unit(%{work | in_flight: in_flight}, port, owner)}
-
-      :unknown ->
-        :unknown
+      {:ok, owner, in_flight} -> end_unit(%{work | in_flight: in_flight}, port, owner)
+      :unknown -> :unknown
     end
   end
+
+  @doc """
+  Quarantines the buffer whose parse, the unit `owner`, the parser stopped for running past its budget.
+
+  The parser lives on and has dropped only this buffer's trees, so nothing restarts: the buffer releases admission, its waiting requests are answered `nil`, and the next queued buffer is admitted. Work that belongs to no current registration, or a version no longer in flight, holds nothing.
+  """
+  @spec exceed_parse_budget(t(), port() | nil, InFlight.owner()) ::
+          {:held, contained(), t()} | :not_registered
+  def exceed_parse_budget(work, port, {:parse, buffer_pid, generation, version, _sequence}) do
+    with {:ok, %BufferRegistration{generation: ^generation} = registration} <-
+           BufferRegistry.fetch(work.buffers, buffer_pid),
+         {:ok, held} <- BufferRegistration.exceed_budget(registration, version) do
+      {:held, {buffer_pid, held, :over_budget}, hold_in_place(work, port, buffer_pid, held)}
+    else
+      _gone_or_stale -> :not_registered
+    end
+  end
+
+  def exceed_parse_budget(_work, _port, _owner), do: :not_registered
+
+  @doc """
+  Counts a request, the unit `owner`, that the parser stopped for running past its budget.
+
+  Returns `{:held, ...}` when the count refuses the buffer's requests; its waiting requests are then answered `nil`.
+  """
+  @spec exceed_request_budget(t(), InFlight.owner()) ::
+          {:counted, t()} | {:held, contained(), t()} | :not_registered
+  def exceed_request_budget(work, {:request, buffer_pid, generation, _sequence}) do
+    case BufferRegistry.fetch(work.buffers, buffer_pid) do
+      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
+        case BufferRegistration.exceed_request_budget(registration) do
+          {:counted, counted} ->
+            {:counted, put_registration(work, buffer_pid, counted)}
+
+          {:refused, refused} ->
+            work = work |> put_registration(buffer_pid, refused) |> fail_requests(buffer_pid)
+            {:held, {buffer_pid, refused, :slow_requests}, work}
+        end
+
+      _gone_or_replaced ->
+        :not_registered
+    end
+  end
+
+  def exceed_request_budget(_work, _owner), do: :not_registered
+
+  @doc "Clears the count of slow requests of the buffer whose request, the unit `owner`, the parser answered."
+  @spec answer_request(t(), InFlight.owner()) :: t()
+  def answer_request(work, {:request, buffer_pid, generation, _sequence}) do
+    case BufferRegistry.fetch(work.buffers, buffer_pid) do
+      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
+        put_registration(work, buffer_pid, BufferRegistration.answer_request(registration))
+
+      _gone_or_replaced ->
+        work
+    end
+  end
+
+  def answer_request(work, _owner), do: work
 
   @doc "Forgets every unit and every admission of a parser process that is gone."
   @spec port_lost(t()) :: t()
@@ -311,7 +387,7 @@ defmodule Minga.Parser.ParseSync do
   defp apply_snapshot(work, port, buffer_pid, registration, snapshot) do
     {version, buffers} = BufferRegistry.next_parse_version(work.buffers)
     work = %{work | buffers: buffers}
-    commands = snapshot_commands(registration, version, snapshot.changes)
+    commands = snapshot_commands(registration, version, snapshot.changes, work.budgets.parse_ms)
     full? = match?({:full, _content}, snapshot.changes)
     owner = {:parse, buffer_pid, registration.generation, version, snapshot.sequence}
 
@@ -352,32 +428,81 @@ defmodule Minga.Parser.ParseSync do
   @spec flush_buffer(t(), port() | nil, pid()) :: t()
   defp flush_buffer(work, port, buffer_pid) do
     {requests, in_flight} =
-      RequestHandler.flush_buffer(port, work.requests, work.in_flight, work.buffers, buffer_pid)
+      RequestHandler.flush_buffer(
+        port,
+        work.requests,
+        work.in_flight,
+        work.buffers,
+        buffer_pid,
+        work.budgets.request_ms
+      )
 
     %{work | requests: requests, in_flight: in_flight}
   end
 
-  @spec end_unit(t(), port() | nil, InFlight.owner()) :: t()
+  @spec end_unit(t(), port() | nil, InFlight.owner()) :: {:ok, t()} | {:held, contained(), t()}
   defp end_unit(work, port, {:parse, buffer_pid, generation, version, _sequence}) do
-    with {:ok, %BufferRegistration{generation: ^generation} = registration} <-
-           BufferRegistry.fetch(work.buffers, buffer_pid),
-         {:ok, abandoned} <- BufferRegistration.abandon_parse(registration, version) do
-      Minga.Log.warning(
-        :port,
-        "Parser: parse #{version} of #{inspect(buffer_pid)} ended without completion (#{abandoned.abandons} in a row)"
-      )
+    case BufferRegistry.fetch(work.buffers, buffer_pid) do
+      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
+        registration
+        |> BufferRegistration.abandon_parse(version)
+        |> end_abandoned(work, port, buffer_pid, version)
 
-      work
-      |> put_registration(buffer_pid, abandoned)
-      |> release_admission(buffer_pid)
-      |> pump(port, buffer_pid)
-      |> dispatch_next(port)
-    else
-      _completed_or_gone -> work
+      _gone_or_replaced ->
+        {:ok, work}
     end
   end
 
-  defp end_unit(work, _port, _owner), do: work
+  defp end_unit(work, _port, _owner), do: {:ok, work}
+
+  @spec end_abandoned(
+          BufferRegistration.abandon_outcome(),
+          t(),
+          port() | nil,
+          pid(),
+          pos_integer()
+        ) ::
+          {:ok, t()} | {:held, contained(), t()}
+  defp end_abandoned(:stale, work, _port, _buffer_pid, _version), do: {:ok, work}
+
+  defp end_abandoned({:retry, abandoned}, work, port, buffer_pid, version) do
+    log_abandoned(buffer_pid, version, abandoned)
+
+    {:ok,
+     work
+     |> put_registration(buffer_pid, abandoned)
+     |> release_admission(buffer_pid)
+     |> pump(port, buffer_pid)
+     |> dispatch_next(port)}
+  end
+
+  defp end_abandoned({:quarantined, held}, work, port, buffer_pid, version) do
+    log_abandoned(buffer_pid, version, held)
+    {:held, {buffer_pid, held, :incomplete}, hold_in_place(work, port, buffer_pid, held)}
+  end
+
+  @spec log_abandoned(pid(), pos_integer(), BufferRegistration.t()) :: :ok
+  defp log_abandoned(buffer_pid, version, registration) do
+    Minga.Log.warning(
+      :port,
+      "Parser: parse #{version} of #{inspect(buffer_pid)} ended without completion (#{registration.abandons} in a row)"
+    )
+  end
+
+  # A hold that needs no restart: the parser is alive and every other buffer keeps its tree. The held buffer leaves
+  # admission, its waiting requests are answered nil, and the next queued buffer is admitted.
+  @spec hold_in_place(t(), port() | nil, pid(), BufferRegistration.t()) :: t()
+  defp hold_in_place(work, port, buffer_pid, held) do
+    work
+    |> put_registration(buffer_pid, held)
+    |> release_admission(buffer_pid)
+    |> fail_requests(buffer_pid)
+    |> dispatch_next(port)
+  end
+
+  @spec fail_requests(t(), pid()) :: t()
+  defp fail_requests(work, buffer_pid),
+    do: %{work | requests: RequestHandler.fail_buffer(work.requests, buffer_pid)}
 
   @spec hold_registration(
           t(),
@@ -402,22 +527,27 @@ defmodule Minga.Parser.ParseSync do
     put_buffers(work, BufferRegistry.put(work.buffers, buffer_pid, registration))
   end
 
-  @spec snapshot_commands(BufferRegistration.t(), pos_integer(), SyncSnapshot.changes()) :: [
-          binary()
-        ]
-  defp snapshot_commands(registration, version, {:full, content}) do
-    parse = Protocol.encode_parse_buffer(registration.id, version, content)
+  # The budget is set right before the parse, so the setup commands of a full parse do not count against it.
+  @spec snapshot_commands(
+          BufferRegistration.t(),
+          pos_integer(),
+          SyncSnapshot.changes(),
+          Budgets.milliseconds()
+        ) :: [binary()]
+  defp snapshot_commands(registration, version, {:full, content}, budget_ms) do
+    parse =
+      Budgets.limit(budget_ms, Protocol.encode_parse_buffer(registration.id, version, content))
 
     if registration.force_full? do
-      List.insert_at(setup_commands(registration.id, registration.config), -1, parse)
+      setup_commands(registration.id, registration.config) ++ parse
     else
-      [parse]
+      parse
     end
   end
 
-  defp snapshot_commands(registration, version, {:edits, edits}) do
+  defp snapshot_commands(registration, version, {:edits, edits}, budget_ms) do
     encoded_edits = Enum.map(edits, &Map.from_struct/1)
-    [Protocol.encode_edit_buffer(registration.id, version, encoded_edits)]
+    Budgets.limit(budget_ms, Protocol.encode_edit_buffer(registration.id, version, encoded_edits))
   end
 
   @spec append_query([binary()], String.t() | nil, (String.t() -> binary())) :: [binary()]
