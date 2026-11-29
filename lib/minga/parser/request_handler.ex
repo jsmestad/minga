@@ -203,7 +203,7 @@ defmodule Minga.Parser.RequestHandler do
     commands = Budgets.limit(budget_ms, request.command_builder.(registration.id, request_id))
     owner = {:request, request.buffer, registration.generation, registration.synced_sequence}
 
-    case PortLifecycle.write_unit(port, in_flight, owner, commands) do
+    case PortLifecycle.write_unit(port, in_flight, owner, commands, budget_ms) do
       {:ok, in_flight} ->
         {sent_requests, in_flight}
 

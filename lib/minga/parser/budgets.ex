@@ -10,6 +10,8 @@ defmodule Minga.Parser.Budgets do
 
   A budget of 0 sends no budget, so that work runs without a limit.
 
+  A budget is never clamped. Raising one raises the stall deadline of the work it covers with it: each unit's stall timer fires at the manager's stall timeout (10 seconds) or at its budget plus `Minga.Parser.InFlight.stall_margin_ms/0` (5 seconds), whichever is later, so the stall timer, the backstop for work no budget can stop, never kills a parser that is still inside a budget.
+
   ## The defaults
 
   Measured cold (a full parse with every query, `ReleaseSafe`, on an Apple M-series laptop), the slowest human-written files take 42 ms (`go_7000` from `bench/highlight_pipeline.exs`), 64 ms (`elixir_7000`), 114 ms (`lib/minga_agent/session.ex`, 12,190 lines) and 129 ms (`markdown_7000`, with its injected languages). Requests on those files take 5 to 22 ms. The parse budget of 2 seconds is 15 times the slowest of them, so a machine several times slower stays well inside it. It is kept near the editor's 2 second request wait: a parse that holds the parser much longer would time out another buffer's waiting requests behind it.

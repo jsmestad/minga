@@ -611,7 +611,10 @@ defmodule Minga.Parser.ManagerQuarantineTest do
         if sequence == strikes do
           assert text =~ "could not finish lib/a.ex #{strikes} times in a row"
           assert text =~ "longer than 2 seconds"
-          assert text =~ ":parser-restart"
+
+          # Reopening or restarting the parser does not help a file larger than the budget; raising it does.
+          assert text =~ "config :minga, parser_budgets: [parse_budget_ms: 6000]"
+          refute text =~ ":parser-restart"
         end
       end
 
@@ -630,6 +633,55 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "longer than 1.5 seconds"
+    end
+
+    test "a parse inside a budget longer than the stall timeout is not killed as a stall", ctx do
+      server = start_manager(ctx, stall_timeout_ms: 100, parse_budget_ms: 1_000)
+      a = register(server, "lib/a.ex")
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+
+      # Past the plain stall timeout, still inside the parse's budget.
+      refute_receive {:parser_os_process_killed, _}, 400
+      complete_parse(server, a)
+      refute quarantined?(server, a)
+      assert restart_history(server) == []
+    end
+
+    test "a budget_exceeded followed by its barrier costs one strike, and nothing is killed",
+         ctx do
+      server = start_manager(ctx, stall_timeout_ms: 300, parse_budget_ms: 20_000)
+      a = register(server, "lib/a.ex")
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+
+      exceed_parse_budget(server, a)
+      assert strikes(server, a) == 1
+      answer_barrier(server)
+
+      refute_receive {:parser_os_process_killed, _}, 600
+      assert strikes(server, a) == 1
+      assert restart_history(server) == []
+    end
+
+    test "a parser that stops answering after a budget_exceeded is restarted without a second strike",
+         ctx do
+      server = start_manager(ctx, stall_timeout_ms: 300, parse_budget_ms: 20_000)
+      a = register(server, "lib/a.ex")
+      %{port: %{os_pid: os_pid}} = :sys.get_state(server)
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+
+      exceed_parse_budget(server, a)
+      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{}}
+
+      # The barrier never comes: the stall timer, back to its plain timeout, kills the parser.
+      assert_receive {:parser_os_process_killed, ^os_pid}, 2_000
+      restart(server)
+      assert strikes(server, a) == 1
+      assert quarantined?(server, a)
+      assert restart_history(server) == []
+      refute_received {:minga_event, :log_message, _}
     end
 
     test "a budget_exceeded for work the parser is not doing changes nothing", ctx do
@@ -671,6 +723,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "on #{max} requests in a row for lib/a.ex"
       assert text =~ "Its highlighting is kept"
+      assert text =~ "config :minga, parser_budgets: [request_budget_ms: 2000]"
       refute_received {:minga_highlight, {:syntax_unavailable, ^a, _}}
 
       # Refused requests do not reach the parser, and the buffer is still parsed.
@@ -985,6 +1038,14 @@ defmodule Minga.Parser.ManagerQuarantineTest do
   end
 
   defp in_flight(server), do: :sys.get_state(server).work.in_flight
+
+  defp strikes(server, buffer) do
+    {:ok, registration} =
+      Minga.Parser.BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
+
+    registration.strikes
+  end
+
   defp restart_history(server), do: :sys.get_state(server).port.restart_timestamps
 
   defp quarantined?(server, buffer) do

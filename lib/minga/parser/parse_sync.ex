@@ -130,6 +130,19 @@ defmodule Minga.Parser.ParseSync do
 
   def exceed_request_budget(_work, _owner), do: :not_registered
 
+  @doc """
+  Records that the parser reported the head unit's work stopped by its time budget.
+
+  The parser has just proved it is alive, so the unit's stall timer goes back to the plain stall timeout, and the unit becomes `{:reported, owner}`: a failure before its barrier answer is not charged to its buffer again.
+  """
+  @spec report_stop(t()) :: t()
+  def report_stop(work) do
+    case PortLifecycle.report_unit(work.in_flight) do
+      {:ok, _owner, in_flight} -> %{work | in_flight: in_flight}
+      :unknown -> work
+    end
+  end
+
   @doc "Clears the count of slow requests of the buffer whose request, the unit `owner`, the parser answered."
   @spec answer_request(t(), InFlight.owner()) :: t()
   def answer_request(work, {:request, buffer_pid, generation, _sequence}) do
@@ -391,7 +404,7 @@ defmodule Minga.Parser.ParseSync do
     full? = match?({:full, _content}, snapshot.changes)
     owner = {:parse, buffer_pid, registration.generation, version, snapshot.sequence}
 
-    case PortLifecycle.write_unit(port, work.in_flight, owner, commands) do
+    case PortLifecycle.write_unit(port, work.in_flight, owner, commands, work.budgets.parse_ms) do
       {:ok, in_flight} ->
         cancel_admission_timer(work.scheduler)
         scheduler = ParseScheduler.disarm_timeout(work.scheduler)

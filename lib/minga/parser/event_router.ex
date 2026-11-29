@@ -156,7 +156,13 @@ defmodule Minga.Parser.EventRouter do
           ParseSync.t()
         ) :: highlight_start_result()
   defp write_snippet(buffer_id, commands, key, timeout, from, port, snippets, work) do
-    case PortLifecycle.write_unit(port, work.in_flight, {:snippet, key}, commands) do
+    case PortLifecycle.write_unit(
+           port,
+           work.in_flight,
+           {:snippet, key},
+           commands,
+           work.budgets.snippet_ms
+         ) do
       {:ok, in_flight} ->
         timer_ref = Process.send_after(self(), {:highlight_source_timeout, buffer_id}, timeout)
         pending = %{from: from, names: nil, lines: nil, timer_ref: timer_ref}
@@ -186,7 +192,8 @@ defmodule Minga.Parser.EventRouter do
 
   # Work the parser stopped for running past its budget is the unit at the head of the record, as a death is. The
   # head is used, not the event's IDs alone: a request or snippet whose caller timed out has no pending entry left, but
-  # its unit is still the one the parser was working on.
+  # its unit is still the one the parser was working on. The unit is marked reported first, so a failure before its
+  # barrier answer restarts the parser without holding the buffer a second time for the same work.
   @spec exceed_budget(
           :parse | :request,
           non_neg_integer(),
@@ -198,12 +205,16 @@ defmodule Minga.Parser.EventRouter do
   defp exceed_budget(subject, buffer_id, id, port, work, snippets) do
     case {subject, InFlight.head(work.in_flight)} do
       {:parse, {_barrier, {:parse, _buffer, _generation, ^id, _sequence} = owner}} ->
+        work = ParseSync.report_stop(work)
+
         case ParseSync.exceed_parse_budget(work, port, owner) do
           {:held, contained, work} -> {:held, contained, work, snippets}
           :not_registered -> {work, snippets}
         end
 
       {:parse, {_barrier, {:snippet, {language, _hash} = key}}} ->
+        work = ParseSync.report_stop(work)
+
         Log.warning(
           :port,
           "Parser took longer than #{Budgets.describe(work.budgets.snippet_ms)} to highlight a #{language} snippet; " <>
@@ -213,7 +224,7 @@ defmodule Minga.Parser.EventRouter do
         stop_snippet(buffer_id, key, port, work, snippets)
 
       {:request, {_barrier, {:request, buffer_pid, _generation, _sequence} = owner}} ->
-        work = reply_request(work, id, nil)
+        work = work |> ParseSync.report_stop() |> reply_request(id, nil)
 
         Log.warning(
           :port,

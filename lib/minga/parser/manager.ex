@@ -903,6 +903,17 @@ defmodule Minga.Parser.Manager do
     schedule_restart(%{state | setup: List.keydelete(state.setup, key, 0)})
   end
 
+  # The parser reported this unit's work stopped by its budget, and its buffer or snippet was held for it then. Only
+  # the barrier answer was outstanding, so the failure is not charged to that work again: one stop, one strike.
+  defp contain(state, {_barrier_id, {:reported, owner}}, failure) do
+    Minga.Log.warning(
+      :port,
+      "Parser #{failure_verb(failure)} after stopping #{inspect(owner)} for its time budget; restarting"
+    )
+
+    schedule_contained_restart(state)
+  end
+
   defp contain(state, {_barrier_id, {:snippet, {language, _hash} = key}}, failure) do
     Minga.Log.warning(
       :port,
@@ -1005,8 +1016,9 @@ defmodule Minga.Parser.Manager do
          budgets
        ) do
     "Parser could not finish #{name} #{BufferRegistration.max_strikes()} times in a row; " <>
-      "the last parse took longer than #{Budgets.describe(budgets.parse_ms)}. " <>
-      "Highlighting stays off for this file until you reopen it or run :parser-restart."
+      "the last parse took longer than #{Budgets.describe(budgets.parse_ms)}, " <>
+      "so highlighting stays off for this file. To highlight files this large, raise the parse budget: " <>
+      "config :minga, parser_budgets: [parse_budget_ms: #{budgets.parse_ms * 3}]"
   end
 
   defp contained_message(:over_budget, _registration, name, budgets) do
@@ -1023,8 +1035,19 @@ defmodule Minga.Parser.Manager do
     "Parser took longer than #{Budgets.describe(budgets.request_ms)} on " <>
       "#{BufferRegistration.max_slow_requests()} requests in a row for #{name}. " <>
       "Its highlighting is kept, but indent, text objects and structural motions for this file are off " <>
-      "until you reopen it or run :parser-restart."
+      "until you reopen it." <> request_budget_advice(budgets.request_ms)
   end
+
+  # A request budget helps only up to the editor's wait for the answer, the request timeout.
+  @spec request_budget_advice(Budgets.milliseconds()) :: String.t()
+  defp request_budget_advice(request_ms)
+       when request_ms < @default_textobject_request_timeout_ms do
+    " To allow slower requests, raise the request budget, at most to the editor's " <>
+      "#{Budgets.describe(@default_textobject_request_timeout_ms)} wait: " <>
+      "config :minga, parser_budgets: [request_budget_ms: #{@default_textobject_request_timeout_ms}]"
+  end
+
+  defp request_budget_advice(_request_ms), do: ""
 
   @spec setup_activity(setup_key()) :: String.t()
   defp setup_activity({:grammar, name}), do: "loading the grammar #{name}"
