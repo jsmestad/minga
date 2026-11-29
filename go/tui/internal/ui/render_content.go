@@ -240,10 +240,10 @@ func (m Model) renderWindowRows(window protocol.WindowContent) []string {
 
 func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int, gutterHits *[]gutterActHit) []string {
 	gutter, hasGutter := m.windowGutter(window.ID)
-	if store, ok := m.residentRows[window.ID]; ok && hasGutter {
+	cursor := wireGutterCursor(gutter)
+	if store, ok := m.residentRows[window.ID]; ok {
 		// The cursor line shows on its group's count-bearing row, so a line hidden in a closed fold shows on the fold header.
-		// Every cursor-line match below compares against this local copy.
-		gutter.CursorLine = uint32(store.groupLine(int(gutter.CursorLine)))
+		cursor.row = uint32(store.groupLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	sourceStart := m.presentationSourceStart(window, height)
@@ -327,7 +327,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			cacheable = false
 		}
 		diagnostic := ""
-		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == gutter.CursorLine &&
+		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == cursor.row &&
 			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
 			next, ok := rowAt(painted, sourceStart, sourceRowIndex+1)
 			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
@@ -350,7 +350,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			if !trackFolds {
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
-			gutterText = m.renderGutterEntry(gutter, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
+			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
 		}
 
 		var content string
@@ -1337,7 +1337,20 @@ func gutterRenderWidth(gutter protocol.Gutter) int {
 	return width
 }
 
-func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEntry, hasEntry bool, twist uint8, cursorline bool, cursorlineBG uint32) string {
+// gutterCursor is the cursor as the gutter draws it.
+type gutterCursor struct {
+	// line is the cursor line from the wire. Relative numbers count from it.
+	line uint32
+	// row is the first line of the cursor line's group: the line whose row is styled as the current line.
+	// It differs from line only when the cursor line is hidden in a closed fold.
+	row uint32
+}
+
+func wireGutterCursor(gutter protocol.Gutter) gutterCursor {
+	return gutterCursor{line: gutter.CursorLine, row: gutter.CursorLine}
+}
+
+func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry, hasEntry bool, twist uint8, cursorline bool, cursorlineBG uint32) string {
 	width := gutterRenderWidth(gutter)
 	if width == 0 {
 		return ""
@@ -1377,11 +1390,11 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEn
 	if !hasEntry {
 		return style.Render(strings.Repeat(" ", width)) + mark
 	}
-	if entry.BufferLine == gutter.CursorLine && gutter.LineNumberStyle != 2 {
+	if entry.BufferLine == cursor.row && gutter.LineNumberStyle != 2 {
 		style = style.Foreground(m.palette().GutterCurrentText()).Bold(true)
 	}
 	cellStyle := style.Width(0)
-	content := cellStyle.Render(m.gutterLineNumber(gutter, entry))
+	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
 	signWidth := int(gutter.SignColWidth)
 	if signWidth > gutterSignCells {
 		fold := gutterFoldGlyph(entry)
@@ -1431,14 +1444,16 @@ func gutterNumberCells(gutter protocol.Gutter) int {
 	return max(int(gutter.LineNumberWidth)-1, 0)
 }
 
-func (m Model) gutterLineNumber(gutter protocol.Gutter, entry protocol.GutterEntry) string {
+// gutterLineNumber shows a hybrid gutter's current row absolute and every relative distance from the real cursor line.
+// A fold header that stands for the cursor's hidden line is the current row.
+func (m Model) gutterLineNumber(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry) string {
 	width := gutterNumberCells(gutter)
 	if width == 0 || gutter.LineNumberStyle == 3 || entry.DisplayType == 3 || entry.DisplayType == 5 {
 		return strings.Repeat(" ", width)
 	}
 	value := int(entry.BufferLine) + 1
-	if gutter.LineNumberStyle == 2 || (gutter.LineNumberStyle == 0 && entry.BufferLine != gutter.CursorLine) {
-		value = abs(int(entry.BufferLine) - int(gutter.CursorLine))
+	if gutter.LineNumberStyle == 2 || (gutter.LineNumberStyle == 0 && entry.BufferLine != cursor.row) {
+		value = abs(int(entry.BufferLine) - int(cursor.line))
 	}
 	text := fmt.Sprintf("%d", value)
 	if len(text) > width {

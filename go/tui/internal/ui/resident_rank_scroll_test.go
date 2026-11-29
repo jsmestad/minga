@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
@@ -56,6 +57,19 @@ func rankDelta(t *testing.T, model Model, seq uint32, base []protocol.WindowRow,
 	model = applyTo(t, model, beginFrame(seq, seq-1), delta, commitFrame(seq))
 	if model.lastFrameOutcome != frameOutcomeApplied {
 		t.Fatalf("splice frame was not applied: %v", model.lastFrameOutcome)
+	}
+	return model
+}
+
+// rankEcho commits the BEAM's echo of a wheel scroll: the same rows with the anchor moved to a new line.
+func rankEcho(t *testing.T, model Model, seq uint32, rows []protocol.WindowRow, anchorTop uint32) Model {
+	t.Helper()
+	echo := rankWindow(rows, anchorTop, 0)
+	model = applyTo(t, model, beginFrame(seq, seq-1), protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
+		ID: rankWindowID, ContentEpoch: rankEpoch, GeometrySet: true, Geometry: echo.Geometry, ScrollSet: true, Scroll: echo.Scroll,
+	}}, commitFrame(seq))
+	if model.lastFrameOutcome != frameOutcomeApplied {
+		t.Fatalf("echo frame was not applied: %v", model.lastFrameOutcome)
 	}
 	return model
 }
@@ -317,6 +331,39 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 		}
 	})
 
+	t.Run("a plain echo retires the pending rows", func(t *testing.T) {
+		base := plain(1, 40)
+		model := rankModel(t, rankWindow(base, 20, 0))
+		rankScroll(&model, 3)
+		model = rankEcho(t, model, 2, base, 23)
+		if _, pending := model.localPresentation.scrolls[rankWindowID]; pending || rankTop(model) != 23 {
+			t.Fatalf("top = %d pending = %v, want 23 with no pending rows", rankTop(model), pending)
+		}
+	})
+
+	t.Run("an echo whose old and new anchors share a fold retires the pending rows", func(t *testing.T) {
+		// Lines 20 and 23 both hide in a fold over lines 18 to 30 that closes in the echo's commit.
+		base := plain(1, 40)
+		fold := base[18]
+		fold.Kind, fold.SourceLines, fold.ContentHash = protocol.WindowRowFoldStart, 13, 1_800
+		result := concat(base[:18], []protocol.WindowRow{fold}, base[31:])
+		model := rankModel(t, rankWindow(base, 20, 0))
+		rankScroll(&model, 3)
+		next := rankWindow(result, 23, 0)
+		delta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
+			ID: rankWindowID, ContentEpoch: rankEpoch, GeometrySet: true, Geometry: next.Geometry, ScrollSet: true, Scroll: next.Scroll,
+			RowSplicesSet: true, BaseRowCount: uint32(len(base)), ResultRowCount: uint32(len(result)),
+			RowSplices: []protocol.WindowRowSplice{{StartIndex: 18, DeleteCount: 13, InsertRows: []protocol.WindowRow{fold}}},
+		}}
+		model = applyTo(t, model, beginFrame(2, 1), delta, commitFrame(2))
+		if model.lastFrameOutcome != frameOutcomeApplied {
+			t.Fatalf("frame was not applied: %v", model.lastFrameOutcome)
+		}
+		if _, pending := model.localPresentation.scrolls[rankWindowID]; pending || rankTop(model) != 18 {
+			t.Fatalf("top = %d pending = %v, want the fold header 18 with no pending rows", rankTop(model), pending)
+		}
+	})
+
 	t.Run("an anchor that moves within its group retires the offset", func(t *testing.T) {
 		base := shapeRows(1, n(), n(), v(), v(), n(), n(), n(), n(), n(), n())
 		model := rankModel(t, rankWindow(base, 1, 0))
@@ -333,7 +380,7 @@ func TestUnwrappedResidentLocalOffsetRebasesAcrossCommits(t *testing.T) {
 }
 
 // A count-bearing row owns its line's gutter entry, authorship mark and cursor-line match; a virtual row owns none.
-// A cursor line hidden in a closed fold matches the fold header.
+// A cursor line hidden in a closed fold matches the fold header, and relative numbers still count from the real cursor line.
 func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 	head := generated.TwistHead.Token().Glyph
 	for _, tc := range rankShapes() {
@@ -359,7 +406,7 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/cursor on line %d", tc.name, cursorLine), func(t *testing.T) {
 				gutter := residentGutterCommand(rankWindowID, rankEpoch, uint32(len(countRow)), false, nil)
 				gutter.Chrome.WindowGutter.ContentHeight = uint16(len(rows))
-				// Relative numbers, so the cursor's row shows 0.
+				// Relative numbers, counted from the real cursor line.
 				gutter.Chrome.WindowGutter.LineNumberStyle = 2
 				gutter.Chrome.WindowGutter.Active = true
 				gutter.Chrome.WindowGutter.CursorLine = uint32(cursorLine)
@@ -375,7 +422,7 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 					counted := row.SourceLines > 0
 					wantNumber := ""
 					if counted {
-						wantNumber = fmt.Sprint(max(lineOf[rank]-lineOf[cursorRank], lineOf[cursorRank]-lineOf[rank]))
+						wantNumber = fmt.Sprint(max(lineOf[rank]-cursorLine, cursorLine-lineOf[rank]))
 					}
 					fields := strings.Fields(strings.ReplaceAll(lines[rank], head, " "))
 					got := ""
@@ -394,6 +441,61 @@ func TestUnwrappedResidentCountRowsOwnGutterAndCursorLine(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A closed fold over lines 10 to 20 with the cursor on hidden line 12: distances count from line 12, and the header is the current row.
+// A hybrid gutter shows the header's own absolute number there; a relative gutter shows the header's distance from the cursor.
+func TestResidentGutterNumbersCountFromTheHiddenCursorLine(t *testing.T) {
+	plainShape := make([]shapeRow, 30)
+	for i := range plainShape {
+		plainShape[i] = n()
+	}
+	foldedShape := append(append(append([]shapeRow(nil), plainShape[:10]...), f(11)), plainShape[21:]...)
+	render := func(shape []shapeRow, style byte) []string {
+		rows := shapeRows(1, shape...)
+		window := rankWindow(rows, 0, 0)
+		window.Geometry.ContentRect.Height, window.Geometry.ViewportRows = uint16(len(rows)), uint16(len(rows))
+		gutter := residentGutterCommand(rankWindowID, rankEpoch, 30, false, nil)
+		gutter.Chrome.WindowGutter.ContentHeight = uint16(len(rows))
+		gutter.Chrome.WindowGutter.LineNumberStyle = style
+		gutter.Chrome.WindowGutter.CursorLine = 12
+		model := applyTo(t, New(40, 40, nil), beginFrame(1, 0), testThemeCommand(), protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, gutter, commitFrame(1))
+		if model.lastFrameOutcome != frameOutcomeApplied {
+			t.Fatalf("frame was not applied: %v", model.lastFrameOutcome)
+		}
+		return model.renderWindowRows(model.windows[rankWindowID])
+	}
+	number := func(line string) string { return strings.Fields(stripRenderedLines([]string{line})[0])[0] }
+	numberStyle := func(line string) styleRun {
+		return effectiveStyle(lipgloss.NewCanvas(40, 1).Compose(lipgloss.NewLayer(line)).CellAt(1, 0).Style, "", "")
+	}
+	for _, tc := range []struct {
+		name        string
+		style       byte
+		header      string
+		plainCursor string
+	}{
+		{"hybrid", 0, "11", "13"},
+		{"relative", 2, "2", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plain, folded := render(plainShape, tc.style), render(foldedShape, tc.style)
+			// Line 5 is rank 5 in both stores, the header is rank 10, and line 22 is rank 22 in the plain file and rank 12 in the folded one.
+			if got := strings.Join([]string{number(plain[5]), number(plain[12]), number(plain[22])}, " "); got != "7 "+tc.plainCursor+" 10" {
+				t.Fatalf("plain numbers for lines 5, 12 and 22 = %s, want 7 %s 10", got, tc.plainCursor)
+			}
+			if got := strings.Join([]string{number(folded[5]), number(folded[10]), number(folded[12])}, " "); got != "7 "+tc.header+" 10" {
+				t.Fatalf("folded numbers for line 5, the header and line 22 = %s, want 7 %s 10", got, tc.header)
+			}
+			// The header is styled like a plain file's cursor row, and a row away from the cursor is not.
+			if numberStyle(folded[10]) != numberStyle(plain[12]) || numberStyle(folded[5]) != numberStyle(plain[5]) {
+				t.Fatalf("header style %+v, want the current-row style %+v", numberStyle(folded[10]), numberStyle(plain[12]))
+			}
+			if tc.style == 0 && (!strings.Contains(numberStyle(folded[10]).attrs, "bold") || strings.Contains(numberStyle(folded[12]).attrs, "bold")) {
+				t.Fatal("a hybrid gutter must embolden the header and only the header")
+			}
+		})
 	}
 }
 
