@@ -24,6 +24,15 @@
       }
     }
   },
+  "highlight_counts": {
+    "description": "Deterministic highlighting counts from bench/highlight_pipeline.exs (#4472), gated by bench/check_latency_budgets.exs --highlight-counts. A count above its budget fails, a count that differs between runs fails, and a budget that matches no count fails. Keys are dotted count names; * matches one segment. The measured values live in bench/baselines/highlight_counts.json; change a budget only in the pull request that changes the measured path, with the reason.",
+    "budgets": {
+      "editor.*.*.*.full_hydrations": 0,
+      "editor.elixir_7000.*.middle.rows_emitted": 2,
+      "parser.elixir_7000.*.shortcut.textobject_positions.captures": 10680
+    },
+    "_note": "full_hydrations: a parse result restyles changed rows and never rebuilds and resends the document, for every edit, fixture and wrap setting. rows_emitted: the middle edit changes highlights on one line, so its frame splices one row and its parse result restyles one row. textobject_positions.captures: captures the positions query visits per edit on the 7,000-line Elixir fixture; the query that #4479 replaced grew with the square of the definitions, so any growth here is a regression to explain."
+  },
   "baseline_date": "2026-06-10",
   "baseline_source": "bench/baselines/keystroke_latency.json",
   "ratchet": "Ratchet protocol: after each fast-path optimization PR merges (#2287, #2288, #2289), tighten the p50 relative tolerance toward 0 as the alternating-round spread shrinks. Promote p99 from advisory to a merge gate only after increasing per-run observations enough to make its estimate stable at practical CI runtime. Lower absolute_sanity bounds only toward (new typical runner read + generous margin); never below ~2x a healthy runner read."
