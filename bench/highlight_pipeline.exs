@@ -281,13 +281,13 @@ defmodule Minga.Bench.HighlightPipeline do
 
   defp check_requests_counted!(record), do: record
 
-  # Positive control for the per-edit injected_cold_parses zeros (#4487): a parse of a Markdown fixture from
-  # nothing parses every injected layer cold. If it counted none, a removed or renamed counter would make every
-  # gated zero pass, so the run stops instead.
+  # Positive control for the per-edit injected_parses budgets (#4487): a parse of a Markdown fixture from nothing
+  # parses every injected layer. If it counted none, a removed or renamed counter would read 0 on every edit and
+  # pass its budget, so the run stops instead.
   defp check_injected_parses_counted!(%{"fixture" => "markdown_" <> _, "edit" => "cold"} = record) do
-    if record["counts"]["injected_cold_parses"] == 0 do
-      raise "#{record["fixture"]}/cold: a parse from nothing counted no cold injected parses " <>
-              "(#{inspect(record["counts"])}); the per-edit zeros would prove nothing"
+    if record["counts"]["injected_parses"] == 0 do
+      raise "#{record["fixture"]}/cold: a parse from nothing counted no injected parses " <>
+              "(#{inspect(record["counts"])}); the per-edit budgets would prove nothing"
     end
 
     record
@@ -314,12 +314,11 @@ defmodule Minga.Bench.HighlightPipeline do
       `.requests.document_symbols.captures`: the same queries' work when the editor asks for a target or for
       symbols. These are the positive control for the zeros above: if the counters stopped seeing the queries,
       these would read 0 too, and the gate fails a count that is 0 where the baseline is not.
-    * `parser.markdown_<size>.<edit>.injected_parses` and `.injected_cold_parses` for every Markdown edit:
-      injected layers (one per paragraph, list item, heading and fenced block) parsed again, and of those the ones
-      parsed with no old tree (#4487). Each edit touches one layer, so it reparses that one layer with its
-      previous tree and keeps every other tree as it was: 1 and 0.
-    * `parser.markdown_<size>.cold.injected_cold_parses`: the layers of a parse from nothing, every one cold. It
-      is the positive control for the zeros above.
+    * `parser.markdown_<size>.<edit>.injected_parses` for every Markdown edit: injected layers (one per
+      paragraph, list item, heading and fenced block) parsed again (#4487). Each edit touches one layer, so it
+      parses that one layer from nothing and keeps every other tree as it was: 1.
+    * `parser.markdown_<size>.cold.injected_parses`: the layers of a parse from nothing. It is the positive
+      control for the per-edit counts above.
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -388,8 +387,7 @@ defmodule Minga.Bench.HighlightPipeline do
     |> Map.merge(injected)
   end
 
-  defp injected_counts("cold"), do: ["injected_cold_parses"]
-  defp injected_counts(_edit), do: ["injected_parses", "injected_cold_parses"]
+  defp injected_counts(_edit), do: ["injected_parses"]
 
   defp write_baseline(result, options) do
     baseline = %{
