@@ -445,6 +445,31 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert ResidentBuild.plan(base, plan_inputs([], 6, %{highlight_fp: 1})) == {:restyle, []}
     end
 
+    test "a restyle that repaints no row keeps the resident revision a frontend holds", %{
+      base: base
+    } do
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, 6, [], %{
+          highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{2, 102}] end
+        })
+
+      assert result.row_delta.splices == []
+      assert updated.revision == base.revision
+      assert updated.highlight_fp == 2
+
+      # A restyle that does repaint a row moves it on by one.
+      repainted = painted(2, 999, "line 2 restyled")
+
+      {next, _result, _} =
+        run_groups(updated, {:restyle, []}, 6, [repainted], %{
+          highlight_fp: 3,
+          candidate_hashes: fn _cursor -> [{2, 999}] end
+        })
+
+      assert next.revision == base.revision + 1
+    end
+
     test "a palette is hashed only when the highlight fingerprint changed", %{base: base} do
       unchanged = %{
         highlight_fp: 1,

@@ -421,7 +421,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     inserted_payloads = Enum.reverse(payloads)
     Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: operation})
 
-    state = prev |> advance(store, inputs) |> follow_highlight(operation, inputs)
+    state = prev |> advance(store, inputs, row_delta) |> follow_highlight(operation, inputs)
 
     {state,
      %{
@@ -440,7 +440,13 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }, font_registry}
   end
 
-  defp advance(prev, store, inputs),
+  # The revision names the resident text a frontend holds, and a frontend moves to the next one only by applying row
+  # splices (`gui_resident_semantics` in docs/GUI_PROTOCOL.md). A frame that splices no row, such as a restyle whose
+  # candidates all paint as they did, keeps it.
+  defp advance(prev, store, inputs, %RowDelta{splices: []}),
+    do: %{prev | store: store, line_count: inputs.line_count}
+
+  defp advance(prev, store, inputs, %RowDelta{}),
     do: %{prev | store: store, line_count: inputs.line_count, revision: prev.revision + 1}
 
   # Invariant: every stored row was painted from a highlight that described the frame's text, or its line is one the
