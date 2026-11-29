@@ -741,10 +741,9 @@ func TestDecodeActMenuIsBoundedByItsLength(t *testing.T) {
 func TestDecodePickerChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 	header := []byte{1, 0, 0, 0, 2, 0, 4, 1}
 	header = append(header, string16("Files")...)
-	header = append(header, 0, 1)
 	header = append(header, 0, 0, 0, 7)
 	query := string16("main")
-	item := []byte{0xAA, 0xBB, 0xCC, 0x0A}
+	item := []byte{0xAA, 0xBB, 0xCC, 0x08}
 	item = append(item, string16("main.ex")...)
 	item = append(item, string16("lib/main.ex")...)
 	item = append(item, string16("modified")...)
@@ -777,10 +776,10 @@ func TestDecodePickerChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 		t.Fatalf("picker size = %d, want %d", first.Size, len(packet)-9)
 	}
 	picker := first.Chrome.Picker
-	if !picker.Visible || picker.Title != "Files" || picker.Query != "main" || picker.Marked != 1 || len(picker.Items) != 1 {
+	if !picker.Visible || picker.Title != "Files" || picker.Query != "main" || picker.Generation != 7 || len(picker.Items) != 1 {
 		t.Fatalf("picker decoded incorrectly: %+v", picker)
 	}
-	if got := picker.Items[0]; !got.Marked || !got.Active || got.Status != "Ready" || got.StatusTone != generated.PickerStatusToneReady || got.Group != "ChatGPT" || got.Label != "main.ex" || got.Description != "lib/main.ex" || got.Annotation != "modified" {
+	if got := picker.Items[0]; !got.Active || got.Status != "Ready" || got.StatusTone != generated.PickerStatusToneReady || got.Group != "ChatGPT" || got.Label != "main.ex" || got.Description != "lib/main.ex" || got.Annotation != "modified" {
 		t.Fatalf("picker item decoded incorrectly: %+v", got)
 	}
 	if picker.ModePrefix != "find" || !picker.EnterSelects {
@@ -797,14 +796,14 @@ func TestDecodePickerChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 }
 
 // A peer that emits a header section ending right after has_preview (no
-// title/marked_count tail) must decode through DecodeCommand to a UI-visible
-// Picker whose optional tail degrades to its zero value, without reading the
+// title, generation or revision) must decode through DecodeCommand to a
+// visible picker whose optional fields take their zero values, without reading the
 // bytes of the following command into the header. This proves the section
 // window bounds the generated decoder on the production path, not just in the
 // generated-package unit tests.
 func TestDecodePickerShortHeaderSectionStopsAtWindow(t *testing.T) {
 	// visible(1) selected(2) filtered(2) total(2) has_preview(1) = 8 bytes,
-	// the window ends before the optional title/marked_count tail.
+	// the window ends before the optional tail.
 	header := []byte{1, 0, 5, 0, 9, 0, 12, 1}
 	body := section32(0x01, header)
 	packet := []byte{generated.OPGuiPicker, 1}
@@ -823,8 +822,8 @@ func TestDecodePickerShortHeaderSectionStopsAtWindow(t *testing.T) {
 	if !picker.Visible || picker.Selected != 5 || picker.Filtered != 9 || picker.Total != 12 || !picker.HasPreview {
 		t.Fatalf("picker header decoded incorrectly: %+v", picker)
 	}
-	if picker.Title != "" || picker.Marked != 0 {
-		t.Fatalf("omitted tail must be zero-valued, got title=%q marked=%d", picker.Title, picker.Marked)
+	if picker.Title != "" || picker.Generation != 0 || picker.ListRevision != 0 {
+		t.Fatalf("omitted tail must be zero-valued: %+v", picker)
 	}
 
 	second, err := DecodeCommand(packet[first.Size:])

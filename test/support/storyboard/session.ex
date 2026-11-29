@@ -29,7 +29,10 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.StatusBar.Data, as: StatusBarData
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.UI.Prompt.NewTask
+
+  @mod_ctrl MingaEditor.Input.mod_ctrl()
 
   @default_content """
   defmodule Storyboard do
@@ -97,6 +100,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:diagnostics` publishes diagnostic records for the fixture file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
 
+  `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
+
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
   """
   @spec start(keyword()) :: t()
@@ -106,6 +111,7 @@ defmodule Minga.Test.Storyboard.Session do
     root = make_project(Keyword.get(opts, :root), file_name, content)
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
+    inventory = Keyword.get(opts, :file_picker_inventory)
 
     child_id = make_ref()
     parser = Keyword.get_lazy(opts, :parser_manager, &shared_parser!/0)
@@ -133,7 +139,7 @@ defmodule Minga.Test.Storyboard.Session do
     {theme_opts, theme_children} = theme_opts(Keyword.get(opts, :theme))
 
     {project_opts, project_children} =
-      project_opts(Keyword.get(opts, :directory_workspace, false), root)
+      project_opts(Keyword.get(opts, :directory_workspace, false) or is_list(inventory), root)
 
     ctx =
       EditorCase.start_editor(
@@ -172,6 +178,7 @@ defmodule Minga.Test.Storyboard.Session do
     session
     |> seed_diagnostics(Keyword.get(opts, :diagnostics, []))
     |> seed_hover_source(Keyword.get(opts, :hover_source))
+    |> seed_file_picker(project_opts[:project_server], inventory)
   end
 
   @spec seed_diagnostics(t(), [Minga.Diagnostics.Diagnostic.t()]) :: t()
@@ -430,6 +437,28 @@ defmodule Minga.Test.Storyboard.Session do
       )
 
     {[project_server: project], [id]}
+  end
+
+  @spec seed_file_picker(t(), pid() | nil, [String.t()] | nil) :: t()
+  defp seed_file_picker(session, _project, nil), do: session
+
+  defp seed_file_picker(%__MODULE__{ctx: ctx, root: root} = session, project, paths) do
+    Enum.each(paths, fn path -> atomic_write!(Path.join(root, path), path <> "\n") end)
+    %{rebuild_pid: worker} = :sys.get_state(project)
+    :ok = Minga.Project.SlowFileFind.complete(worker, {:ok, paths})
+
+    EditorCase.wait_until(
+      ctx,
+      fn _state ->
+        match?(
+          %Minga.Project.WorkspaceSnapshot{rebuilding?: false},
+          Minga.Project.snapshot(project)
+        )
+      end,
+      message: "expected the file-list fixture inventory to be installed"
+    )
+
+    session
   end
 
   @doc """
@@ -826,7 +855,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   Between keys, wait for a focused file-tree scan to settle before navigating its rows.
   The final key may still leave a scan in flight.
-  Review effects settle after each press, before another key or frame observation.
+  Review and picker match effects settle after each press, before another key or frame observation.
   """
   @spec press(t(), String.t() | [Keys.step()]) :: t()
   def press(%__MODULE__{} = session, notation) when is_binary(notation) do
@@ -841,8 +870,8 @@ defmodule Minga.Test.Storyboard.Session do
         await_file_tree_scan!(ctx, state)
         state = step(ctx, key_step)
 
-        if review_pending?(state) do
-          await_review_operation!(ctx)
+        if action_pending?(state) do
+          await_action!(ctx)
         else
           state
         end
@@ -855,20 +884,21 @@ defmodule Minga.Test.Storyboard.Session do
     session
   end
 
-  @spec await_review_operation!(EditorCase.editor_ctx()) :: map()
-  defp await_review_operation!(ctx) do
+  @spec await_action!(EditorCase.editor_ctx()) :: map()
+  defp await_action!(ctx) do
     EditorCase.wait_until(
       ctx,
-      &(not review_pending?(&1)),
+      &(not action_pending?(&1)),
       max_attempts: 500,
-      message: "expected the review operation to settle"
+      message: "expected the storyboard action to settle"
     )
   end
 
-  @spec review_pending?(MingaEditor.State.t()) :: boolean()
-  defp review_pending?(%{effect_scheduler: scheduler}) do
+  @spec action_pending?(MingaEditor.State.t()) :: boolean()
+  defp action_pending?(%{effect_scheduler: scheduler}) do
     EffectScheduler.active?(scheduler, TaskReviewWorkflow) or
-      EffectScheduler.active?(scheduler, ActMenuReviewDiff)
+      EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
+      EffectScheduler.active?(scheduler, MatchEffect)
   end
 
   @spec await_drawer_task_turn!(EditorCase.editor_ctx(), String.t()) :: map()
@@ -1021,6 +1051,18 @@ defmodule Minga.Test.Storyboard.Session do
     )
   end
 
+  @doc "Returns whether the focused buffer has a supported Tree-sitter grammar."
+  @spec highlight_expected?(t()) :: boolean()
+  def highlight_expected?(%__MODULE__{ctx: ctx}) do
+    case EditorCase.active_buffer(ctx) do
+      buffer when is_pid(buffer) ->
+        match?({:ok, _}, Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer)))
+
+      _no_buffer ->
+        false
+    end
+  end
+
   @doc "Waits for the headless frontend to show the frame the capture will measure."
   @spec await_frame(t()) :: t()
   def await_frame(%__MODULE__{ctx: ctx} = session) do
@@ -1080,7 +1122,7 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   @doc """
-  The terminal header height for a conversation, its workspace, or task review. Other scenes use measured grid fixtures.
+  The terminal header height for a conversation, task review, or result list. Other scenes use measured grid fixtures.
 
   This mirrors `headerChrome` in `go/tui/internal/ui/render_chrome.go`: the workspace bar when there is more than one workspace, tabs, and the breadcrumb from `breadcrumb_min_cols` columns up when it has segments.
   """
@@ -1091,8 +1133,9 @@ defmodule Minga.Test.Storyboard.Session do
 
     workspaces = ui.workspaces.workspaces
 
-    if TaskReviewWorkflow.focused(state) != nil or match?(%{visible?: true}, ui.agent_chat) or
-         Enum.any?(workspaces, &(&1.kind == :agent)) do
+    if TaskReviewWorkflow.focused(state) != nil or
+         MingaEditor.ResultListWorkflow.focused(state) != nil or
+         match?(%{visible?: true}, ui.agent_chat) or Enum.any?(workspaces, &(&1.kind == :agent)) do
       rows =
         Enum.count(
           [
@@ -1265,6 +1308,11 @@ defmodule Minga.Test.Storyboard.Session do
     if goal == "", do: state, else: await_drawer_task_turn!(ctx, goal)
   end
 
+  defp step(ctx, {:key, ?., @mod_ctrl}) do
+    await_picker_fetch!(ctx)
+    EditorCase.send_key_sync(ctx, ?., @mod_ctrl)
+  end
+
   defp step(ctx, {:key, codepoint, mods}), do: EditorCase.send_key_sync(ctx, codepoint, mods)
 
   defp step(%{editor: editor} = ctx, :pause) do
@@ -1318,7 +1366,7 @@ defmodule Minga.Test.Storyboard.Session do
     end
   end
 
-  # Awaits highlights only when a file is open; the home has none to wait for.
+  # File and special buffers wait for the final render. Only a supported grammar waits for the parser.
   @spec settle_highlights(EditorCase.editor_ctx(), GenServer.server()) :: :ok
   defp settle_highlights(ctx, parser) do
     if EditorCase.editor_state(ctx).workspace.buffers.active,
@@ -1433,10 +1481,16 @@ defmodule Minga.Test.Storyboard.Session do
           state.workspace.buffers.active
       end
 
-    highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+    case Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer)) do
+      :unsupported ->
+        true
 
-    MingaEditor.UI.Highlight.has_line_spans?(highlight) and
-      MingaEditor.UI.Highlight.parse_settled?(highlight)
+      {:ok, _language} ->
+        highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+
+        MingaEditor.UI.Highlight.has_line_spans?(highlight) and
+          MingaEditor.UI.Highlight.parse_settled?(highlight)
+    end
   end
 
   # The relay is a supervised child of the test, stopped with the session.

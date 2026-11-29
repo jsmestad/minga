@@ -292,7 +292,15 @@ defmodule Minga.Test.Storyboard.Render do
   # On macOS the activity strip replaces the breadcrumb. The row count can change
   # when the strip is combined with other chrome, including a drawer without chat.
   @native_below %{
-    macos: [:file_tree, :git_status, :tasks_drawer, :minibuffer, :agent_chat, :task_review],
+    macos: [
+      :file_tree,
+      :git_status,
+      :tasks_drawer,
+      :minibuffer,
+      :agent_chat,
+      :task_review,
+      :result_list
+    ],
     tui: []
   }
 
@@ -321,6 +329,16 @@ defmodule Minga.Test.Storyboard.Render do
   @spec fitted_target(target(), Model.t()) :: target()
   def fitted_target(%{frontend: frontend, chrome_grid: chrome_grid} = target, %Model{} = model) do
     open = Enum.filter(@grid_chrome, &Model.open?(model, &1))
+
+    open =
+      if frontend == :macos and
+           Enum.any?(Model.modeline_segments(model), fn
+             %{id: :filename, text: name} -> name in ["*file-list* [RO]", "*quickfix* [RO]"]
+             _other -> false
+           end),
+         do: [:result_list | open],
+         else: open
+
     key = Enum.map_join(open, "+", &Atom.to_string/1)
 
     case Map.fetch(chrome_grid, key) do

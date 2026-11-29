@@ -227,6 +227,19 @@ defmodule MingaEditor.Session.State do
     %{workspace | windows: Windows.replace_buffer_windows(windows, buffer, replacements)}
   end
 
+  @doc "Retires an exact buffer from the live inventory and every pane that showed it."
+  @spec retire_buffer(t(), pid()) :: t()
+  def retire_buffer(%__MODULE__{buffers: buffers, windows: windows} = workspace, buffer)
+      when is_pid(buffer) do
+    remaining = Buffers.remove(buffers, buffer)
+
+    %{
+      workspace
+      | buffers: remaining,
+        windows: Windows.retire_buffer(windows, buffer, remaining.active)
+    }
+  end
+
   @doc "Updates the active window viewport, when a window is active."
   @spec update_current_viewport(t(), Viewport.t()) :: t()
   def update_current_viewport(%__MODULE__{} = workspace, %Viewport{} = viewport) do

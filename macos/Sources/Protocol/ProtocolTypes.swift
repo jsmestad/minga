@@ -1036,7 +1036,6 @@ public enum Wire {
         /// The item's section, such as a model's route. Empty when the item has no section. Frontends draw a non-selectable header where the group changes.
         public let group: String
 
-        public var isMarked: Bool { flags & 0x02 != 0 }
         public var isActive: Bool { flags & 0x08 != 0 }
 
         public init(iconColor: UInt32, flags: UInt8, label: String, description: String, annotation: String, matchPositions: [UInt16], activationID: UInt32 = 0, status: String = "", statusTone: PickerStatusTone = .absent, group: String = "") {
@@ -1101,12 +1100,14 @@ public enum Wire {
         public let modifiers: UInt8
         /// Rows to preview before the BEAM answers: 1 down, -1 up or 0 for no movement.
         public let delta: Int
+        /// The BEAM may replace the native field query when it processes this key.
+        public let completesQuery: Bool
 
-        /// Creates the key identity and its allowed local row movement.
-        public init(codepoint: UInt32, modifiers: UInt8, delta: Int = 0) {
+        public init(codepoint: UInt32, modifiers: UInt8, delta: Int = 0, completesQuery: Bool = false) {
             self.codepoint = codepoint
             self.modifiers = modifiers
             self.delta = delta
+            self.completesQuery = completesQuery
         }
     }
 

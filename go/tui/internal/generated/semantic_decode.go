@@ -1945,7 +1945,6 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 	hasPreview := data[pos]
 	pos++
 	var title string
-	var markedCount uint16
 	var activationGeneration uint32
 	var listRevision uint32
 	if pos+2 <= windowEnd {
@@ -1953,16 +1952,12 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 		if pos+2+titleLen <= windowEnd {
 			title = string(data[pos+2 : pos+2+titleLen])
 			pos += 2 + titleLen
-			if pos+2 <= windowEnd {
-				markedCount = decodeU16(data, pos)
-				pos += 2
+			if pos+4 <= windowEnd {
+				activationGeneration = decodeU32(data, pos)
+				pos += 4
 				if pos+4 <= windowEnd {
-					activationGeneration = decodeU32(data, pos)
+					listRevision = decodeU32(data, pos)
 					pos += 4
-					if pos+4 <= windowEnd {
-						listRevision = decodeU32(data, pos)
-						pos += 4
-					}
 				}
 			}
 		}
@@ -1974,7 +1969,6 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 		TotalCount:           totalCount,
 		HasPreview:           hasPreview,
 		Title:                title,
-		MarkedCount:          markedCount,
 		ActivationGeneration: activationGeneration,
 		ListRevision:         listRevision,
 	}, pos, nil

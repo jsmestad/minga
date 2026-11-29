@@ -346,6 +346,61 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
              semantics.annotations
   end
 
+  describe "an unwrapped store with a closed fold" do
+    # Lines 0 and 1, a closed fold over lines 2 to 5 (one header row), then lines 6 and 7: eight lines, five rows.
+    defp folded_resident do
+      header = entry(2, "fold head")
+
+      header = %{
+        header
+        | row: %{
+            header.row
+            | row_id: Row.stable_id(:fold_start, 3),
+              row_type: :fold_start,
+              source_lines: 4,
+              content_hash: Row.compute_fold_hash("fold head", [], 4)
+          }
+      }
+
+      resident_rows(
+        [entry(0, "zero"), entry(1, "one"), header, entry(6, "six"), entry(7, "seven")],
+        8,
+        1
+      )
+    end
+
+    defp folded_selection(selection, cursor_row) do
+      {_state, semantics} =
+        ResidentSemanticState.build(
+          nil,
+          input(folded_resident(), hydration_result(), Decorations.new(),
+            guides_enabled?: false,
+            cursor_row: cursor_row,
+            cursor_col: 0,
+            selection: selection
+          )
+        )
+
+      {semantics.selection.start_row, semantics.selection.start_col, semantics.selection.end_row,
+       semantics.selection.end_col}
+    end
+
+    test "a selection is drawn on the rows that show its lines, not on rows numbered like them" do
+      # Lines 1 to 6 are rows 1 to 3: the fold's four lines are one row.
+      assert folded_selection({:line, 1, 6}, 3) == {1, 0, 3, 0}
+      assert folded_selection({:char, {0, 2}, {7, 3}}, 4) == {0, 2, 4, 3}
+    end
+
+    test "a selection end on a line inside the fold lands on the fold's header" do
+      assert folded_selection({:line, 0, 4}, 2) == {0, 0, 2, 0}
+      assert folded_selection({:char, {3, 1}, {6, 2}}, 3) == {2, 1, 3, 2}
+    end
+
+    test "a selection wholly inside the fold is the header row" do
+      assert folded_selection({:line, 3, 5}, 2) == {2, 0, 2, 0}
+    end
+  end
+
   test "wrapped semantics count continuation rows and resolve guides and selection by visual rank" do
     full = entry(0, "  start")
     source_map = full.source_offset_map

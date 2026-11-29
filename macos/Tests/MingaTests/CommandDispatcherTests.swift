@@ -1232,7 +1232,7 @@ struct CommandDispatcherRoutingTests {
     @MainActor func guiPickerVisible() throws {
         let (dispatcher, gui) = makeDispatcher()
         dispatcher.applyForTesting(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 5,
-                                        totalCount: 100, markedCount: 2, title: "Find File", query: "edi",
+                                        totalCount: 100, title: "Find File", query: "edi",
                                         hasPreview: false, items: [], modePrefix: ">", loadStatus: .ready,
                                         queryGeneration: 7, acknowledgedQueryEditSeq: 11, activationGeneration: 13))
 
@@ -1242,7 +1242,6 @@ struct CommandDispatcherRoutingTests {
         #expect(gui.pickerState.queryGeneration == 7)
         #expect(gui.pickerState.acknowledgedQueryEditSeq == 11)
         #expect(gui.pickerState.modePrefix == ">")
-        #expect(gui.pickerState.markedCount == 2)
     }
 
     @Test("picker local preview moves only for the keys the BEAM lists as movement")
@@ -1259,7 +1258,7 @@ struct CommandDispatcherRoutingTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 2, filteredCount: 5,
-                                       totalCount: 5, markedCount: 0, title: "Find File", query: "",
+                                       totalCount: 5, title: "Find File", query: "",
                                        hasPreview: false, items: items, modePrefix: "", loadStatus: .ready,
                                        queryGeneration: 7, acknowledgedQueryEditSeq: 0, activationGeneration: 7, keys: keys))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
@@ -1288,18 +1287,17 @@ struct CommandDispatcherRoutingTests {
     @MainActor func guiPickerHidden() throws {
         let (dispatcher, gui) = makeDispatcher()
         dispatcher.applyForTesting(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 5,
-                                        totalCount: 100, markedCount: 2, title: "Find File", query: "edi",
+                                        totalCount: 100, title: "Find File", query: "edi",
                                         hasPreview: false, items: [], modePrefix: ">", loadStatus: .ready,
                                         queryGeneration: 7, acknowledgedQueryEditSeq: 11, activationGeneration: 13))
         dispatcher.applyForTesting(.guiPicker(visible: false, selectedIndex: 0, filteredCount: 0,
-                                        totalCount: 0, markedCount: 0, title: "", query: "",
+                                        totalCount: 0, title: "", query: "",
                                         hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
                                         queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0))
 
         #expect(gui.pickerState.visible == false)
         #expect(gui.pickerState.items.isEmpty)
         #expect(gui.pickerState.modePrefix.isEmpty)
-        #expect(gui.pickerState.markedCount == 0)
     }
 
     @Test("guiAgentChat updates chrome and leaves resident messages unchanged")
@@ -2325,7 +2323,7 @@ struct CommandDispatcherStagingTests {
                                 ])
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2, markedCount: 0,
+        dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2,
                                        title: "Picker", query: "", hasPreview: false, items: rows, modePrefix: "",
                                        loadStatus: .ready, queryGeneration: 1, acknowledgedQueryEditSeq: 0, activationGeneration: 1,
                                        keys: [.init(codepoint: 57_353, modifiers: 0, delta: 1)]))

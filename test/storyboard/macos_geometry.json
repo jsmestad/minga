@@ -40,6 +40,9 @@
           "cols": 179,
           "rows": 45
         },
+        "result_list": {
+          "rows": 45
+        },
         "minibuffer": {
           "rows": 39
         },
@@ -107,6 +110,9 @@
         },
         "empty_state": {
           "cols": 159,
+          "rows": 39
+        },
+        "result_list": {
           "rows": 39
         },
         "minibuffer": {

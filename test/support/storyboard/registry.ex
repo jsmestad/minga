@@ -23,12 +23,12 @@ defmodule Minga.Test.Storyboard.Registry do
   @journeys [
     Scenarios.Start,
     Scenarios.Code,
+    Scenarios.Files,
     Scenarios.Edit,
     Scenarios.Search,
     Scenarios.Git,
     Scenarios.Minga,
     Scenarios.Terminal,
-    Scenarios.Files,
     Scenarios.Windows,
     Scenarios.Settings,
     Scenarios.Errors

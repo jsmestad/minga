@@ -284,6 +284,63 @@ struct EditorFocusPolicyTests {
         #expect(fixture.hasFocus(fixture.inline))
     }
 
+    @Test("a native paste waits for completion even if the window loses and regains focus")
+    func pendingPasteWaitsAcrossFocus() async throws {
+        let application = try await FocusTestApplicationScope("picker paste after Tab")
+        defer { application.close() }
+        let fixture = Fixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        let other = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        let recorder = LocalActionRecorder<PickerQueryField.Action>()
+        let style = InlineEditFieldStyle(textColor: .primary, selectionBackgroundColor: .accentColor, selectionForegroundColor: .primary, insertionPointColor: .accentColor)
+        let coordinator = PickerQueryField.Coordinator(sendAction: recorder.handler, style: style)
+        let field = PickerNSTextField(frame: NSRect(x: 20, y: 180, width: 280, height: 24))
+        let board = NSPasteboard.withUniqueName()
+        defer {
+            coordinator.discardDeferredKeys()
+            other.close()
+            board.releaseGlobally()
+        }
+
+        field.delegate = coordinator
+        field.isEditable = true
+        fixture.container.addSubview(field)
+        window.makeKeyAndOrderFront(nil)
+        try await application.waitUntilPresented(window)
+        try #require(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        try #require(window.firstResponder === editor)
+
+        coordinator.reconcile(field: field, generation: 7, acknowledgedSequence: 0, authoritativeText: "~/pro")
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+        coordinator.completionUpdated(pending: true, in: field)
+        try #require(board.setString("notes.txt", forType: .string))
+        _ = editor.readSelection(from: board, type: .string)
+        #expect(editor.string == "~/pro")
+
+        other.makeKeyAndOrderFront(nil)
+        try await application.waitUntilPresented(other)
+        try #require(!window.isKeyWindow)
+        coordinator.reconcile(field: field, generation: 8, acknowledgedSequence: 0, authoritativeText: "~/projects/")
+        coordinator.completionUpdated(pending: false, in: field)
+        await Task.yield()
+        #expect(recorder.actions.isEmpty)
+
+        window.makeKeyAndOrderFront(nil)
+        try await application.waitUntilPresented(window)
+        try #require(window.makeFirstResponder(field))
+        let restored = try #require(field.currentEditor() as? NSTextView)
+        try #require(window.firstResponder === restored)
+        for _ in 0..<20 {
+            if !recorder.actions.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(restored.string == "~/projects/notes.txt")
+        #expect(recorder.actions == [.queryChanged(generation: 8, editSequence: 1, text: "~/projects/notes.txt")])
+    }
+
     @Test("production inline rename selects the filename stem before the first keystroke")
     func inlineStemSelectionPrecedesTyping() async throws {
         let fixture = Fixture()

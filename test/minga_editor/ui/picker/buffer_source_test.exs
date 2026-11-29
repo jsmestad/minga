@@ -261,12 +261,12 @@ defmodule MingaEditor.UI.Picker.BufferSourceTest do
       assert Buffer.content(gamma) == "gamma"
     end
 
-    test "bulk select enters the launchpad when all open buffers are killed" do
+    test "closing matches enters the launchpad when every open buffer is closed" do
       state = state_with_buffers(["alpha", "beta", "gamma"])
 
       items = Enum.map(state.workspace.buffers.list, &%Item{id: {:buffer, &1}, label: "buffer"})
 
-      selected = BufferSource.on_bulk_select(items, state)
+      {selected, :ok} = BufferSource.close_matches(items, state)
 
       assert selected.workspace.buffers.list == []
       assert selected.workspace.buffers.active == nil

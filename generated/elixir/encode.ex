@@ -114,6 +114,7 @@ defmodule Minga.Protocol.Encode do
   def encode_picker_key_preview(:none), do: 0
   def encode_picker_key_preview(:next), do: 1
   def encode_picker_key_preview(:previous), do: 2
+  def encode_picker_key_preview(:completion), do: 3
   def encode_picker_key_preview(_), do: 0
 
   @spec encode_picker_status_tone(atom()) :: non_neg_integer()
@@ -1342,7 +1343,6 @@ defmodule Minga.Protocol.Encode do
       (fn value -> validate_uint!(command, [:total_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :total_count)),
       (fn value -> validate_uint!(command, [:has_preview | path], value, 255); <<value::8>> end).(Map.fetch!(model, :has_preview)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
-      (fn value -> validate_uint!(command, [:marked_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :marked_count)),
       (fn value -> validate_uint!(command, [:activation_generation | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :activation_generation)),
       (fn value -> validate_uint!(command, [:list_revision | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :list_revision)),
     ]

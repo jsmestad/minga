@@ -38,17 +38,36 @@ defmodule MingaEditor.Commands.InlineAsk do
     do: MingaEditor.Shell.Traditional.NoticeWorkflow.publish(state, "Open a file before asking")
 
   def open(%{workspace: %{buffers: %{active: buffer_pid}}} = state) when is_pid(buffer_pid) do
-    {:ok, file_ref, label} = file_ref_for_active_buffer(state, buffer_pid)
     {line, _col} = Buffer.cursor(buffer_pid)
+
+    open_with_context(
+      state,
+      buffer_pid,
+      anchor_line(state, line),
+      selection_range(state, line),
+      context_text(state, buffer_pid, line)
+    )
+  end
+
+  @doc "Opens a question on a known buffer with context captured by the caller."
+  @spec open_with_context(
+          state(),
+          pid(),
+          non_neg_integer(),
+          {non_neg_integer(), non_neg_integer()} | nil,
+          String.t()
+        ) :: state()
+  def open_with_context(state, buffer_pid, line, range, context) do
+    {:ok, file_ref, label} = file_ref_for_active_buffer(state, buffer_pid)
 
     ask =
       InlineAsk.new(
         buffer_pid,
         file_ref,
         label,
-        anchor_line(state, line),
-        selection_range(state, line),
-        context_text(state, buffer_pid, line)
+        line,
+        range,
+        context
       )
 
     state

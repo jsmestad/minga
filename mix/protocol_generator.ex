@@ -2343,10 +2343,9 @@ defmodule Minga.Mix.ProtocolGenerator do
   # Optional trailing fields decode in order as a nested if-cascade: each field is
   # read only when the window has room, and a missing field stops the tail so it
   # and every field after it keep their pre-declared zero value. A string body
-  # that would exceed the window also stops the tail (the field stays empty),
-  # mirroring the hand-written `if psLen >= 10 { read title; if psLen >= 12+tLen {
-  # read marked_count } }` ladder. Subsequent fields are emitted inside the
-  # deepest success branch so they run only when this field fully decoded.
+  # that would exceed the window also stops the tail (the field stays empty).
+  # Subsequent fields are emitted inside the deepest success branch so they run
+  # only when this field fully decoded.
   @spec go_optional_cascade([map()], %{String.t() => structure()}, String.t()) :: iodata()
   defp go_optional_cascade([], _smap, _indent), do: []
 

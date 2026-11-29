@@ -5,6 +5,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   alias Minga.RenderModel.Window.Row
   alias Minga.RenderModel.Window.RowDelta
   alias Minga.RenderModel.Window.RowSplice
+  alias MingaEditor.RenderModel.Window.FoldSplices
   alias MingaEditor.RenderModel.Window.ResidentStore
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.UI.FontRegistry
@@ -23,6 +24,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           palette_fp: integer() | nil,
           highlight_cursor: Highlight.cursor() | nil,
           line_count: non_neg_integer(),
+          folds: [FoldSplices.fold()],
           revision: pos_integer()
         }
   defstruct store: %ResidentStore{},
@@ -31,6 +33,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
             palette_fp: nil,
             highlight_cursor: nil,
             line_count: 0,
+            folds: [],
             revision: 1
 
   @typedoc "One candidate line, in current coordinates, with the hash its rows would be painted from now."
@@ -73,6 +76,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:keyframe?) => boolean(),
           required(:retained_rows) => retained_rows(),
           required(:edit_deltas) => [EditDelta.t()],
+          optional(:folds) => [FoldSplices.fold()],
           required(:font_registry) => FontRegistry.t(),
           required(:build_all) => (FontRegistry.t() -> {[payload()], FontRegistry.t()}),
           required(:build_dirty) => (MapSet.t(non_neg_integer()), FontRegistry.t() ->
@@ -92,12 +96,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           reuse(prev, inputs.font_registry)
 
         {:splices, source_splices} ->
-          splice(prev, inputs, source_splices, :splices)
+          edits = EditDelta.line_splices(inputs.edit_deltas)
+          lines = line_splices(source_splices, edits, prev, inputs)
+          splice(prev, inputs, source_splices, lines, :splices)
 
         {:restyle, edit_splices} ->
           candidates = inputs.candidate_hashes.(prev.highlight_cursor)
-          source_splices = restyle_splices(prev.store, edit_splices, candidates)
-          splice(prev, inputs, source_splices, :restyle)
+          restyled = restyle_splices(prev.store, edit_splices, candidates)
+          source_splices = with_fold_changes(restyled, prev.folds, folds(inputs))
+          lines = line_splices(source_splices, restyled, prev, inputs)
+          splice(prev, inputs, source_splices, lines, :restyle)
       end
 
     {state, result} =
@@ -154,7 +162,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         :hydrate
 
       prev.highlight_fp == inputs.highlight_fp or not inputs.highlight_synced? ->
-        delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
+        inputs.edit_deltas
+        |> delta_transition(prev.line_count, inputs.line_count)
+        |> fold_transition(prev.folds, folds(inputs))
 
       prev.palette_fp != inputs.palette_fp.() ->
         :hydrate
@@ -163,6 +173,27 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         restyle_transition(prev, inputs)
     end
   end
+
+  # A fold that opened, closed or changed size is a splice over the lines it covers, joined with the frame's edits.
+  @spec fold_transition(:reuse | :hydrate | {:splices, [source_splice()]}, [FoldSplices.fold()], [
+          FoldSplices.fold()
+        ]) :: :reuse | :hydrate | {:splices, [source_splice()]}
+  defp fold_transition(:hydrate, _old, _new), do: :hydrate
+  defp fold_transition(:reuse, folds, folds), do: :reuse
+  defp fold_transition(:reuse, old, new), do: {:splices, FoldSplices.merge([], old, new)}
+
+  defp fold_transition({:splices, edits}, old, new),
+    do: {:splices, with_fold_changes(edits, old, new)}
+
+  # With no fold before or after, the edit splices are already whole groups and stay as they are.
+  @spec with_fold_changes([source_splice()], [FoldSplices.fold()], [FoldSplices.fold()]) :: [
+          source_splice()
+        ]
+  defp with_fold_changes(splices, [], []), do: splices
+  defp with_fold_changes(splices, old, new), do: FoldSplices.merge(splices, old, new)
+
+  @spec folds(map()) :: [FoldSplices.fold()]
+  defp folds(inputs), do: Map.get(inputs, :folds, [])
 
   defp restyle_transition(prev, inputs) do
     case delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count) do
@@ -222,12 +253,18 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp changed_base_lines(candidates, shift, store) do
     for {line, hash} <- candidates,
         base = line - shift,
-        stored_line_hash(store, base) != hash or hash == nil,
+        restyled?(stored_line_hash(store, base), hash),
         do: base
   end
 
+  # A hidden line has no row to repaint. Any other line is repainted when its rows were painted from another hash.
+  defp restyled?(:hidden, _hash), do: false
+  defp restyled?(stored, hash), do: stored != hash or hash == nil
+
   # The hash a line's stored rows were painted from, read from the row that starts the line.
-  # The first row of a wrapped line carries the hash of the whole line it was wrapped from.
+  # The first row of a wrapped line carries the hash of the whole line it was wrapped from, and a fold header
+  # carries the hash of the line it sits on. A line a closed fold hides has no row, so it gives `:hidden` and is
+  # never restyled.
   defp stored_line_hash(store, line) do
     case ResidentStore.source_row(store, line) do
       {:ok, %VisualRow{wrap_line_hash: wrap_line_hash}} when wrap_line_hash != nil ->
@@ -237,9 +274,13 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         input_hash
 
       _no_row ->
-        nil
+        if hidden_line?(store, line), do: :hidden
     end
   end
+
+  # A line inside the document that starts no group of rows: a closed fold's header stands for it.
+  defp hidden_line?(store, line),
+    do: line < ResidentStore.line_count(store) and ResidentStore.line_extent(store, line) == nil
 
   # Merges runs of consecutive restyled lines with the edit splices, all addressed in the store before the edits.
   # Returns splices in descending order.
@@ -314,6 +355,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
       palette_fp: inputs.palette_fp.(),
       highlight_cursor: highlight_cursor,
       line_count: inputs.line_count,
+      folds: folds(inputs),
       revision: if(prev == nil, do: 1, else: prev.revision + 1)
     }
 
@@ -369,7 +411,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }}
   end
 
-  defp splice(prev, inputs, source_splices, operation) do
+  # What the frame did to each source line, for consumers that follow lines. With no fold before or after, that is
+  # the row splices themselves.
+  defp line_splices(source_splices, edits, prev, inputs) do
+    case {prev.folds, folds(inputs)} do
+      {[], []} -> source_splices
+      _folds -> FoldSplices.line_splices(source_splices, edits)
+    end
+  end
+
+  defp splice(prev, inputs, source_splices, line_splices, operation) do
     # Splices address the store before the edits; the lines they insert are read at their current positions.
     inserted_ranges = EditDelta.inserted_line_ranges(source_splices)
 
@@ -421,14 +472,17 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     inserted_payloads = Enum.reverse(payloads)
     Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: operation})
 
-    state = prev |> advance(store, inputs, row_delta) |> follow_highlight(operation, inputs)
+    state =
+      prev
+      |> advance(store, inputs, row_delta)
+      |> follow_highlight(operation, inputs, fold_lines_replaced?(source_splices, prev, inputs))
 
     {state,
      %{
        payloads: inserted_payloads,
        inserted_payloads: inserted_payloads,
        row_delta: row_delta,
-       source_splices: source_splices,
+       source_splices: line_splices,
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(inserted_payloads),
        rasterized: rasterized_of(inserted_payloads),
@@ -444,10 +498,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # splices (`gui_resident_semantics` in docs/GUI_PROTOCOL.md). A frame that splices no row, such as a restyle whose
   # candidates all paint as they did, keeps it.
   defp advance(prev, store, inputs, %RowDelta{splices: []}),
-    do: %{prev | store: store, line_count: inputs.line_count}
+    do: %{prev | store: store, line_count: inputs.line_count, folds: folds(inputs)}
 
   defp advance(prev, store, inputs, %RowDelta{}),
-    do: %{prev | store: store, line_count: inputs.line_count, revision: prev.revision + 1}
+    do: %{
+      prev
+      | store: store,
+        line_count: inputs.line_count,
+        folds: folds(inputs),
+        revision: prev.revision + 1
+    }
 
   # Invariant: every stored row was painted from a highlight that described the frame's text, or its line is one the
   # highlight stamps once it does, or the state has forgotten its cursor and fingerprint so the next restyle compares
@@ -455,16 +515,28 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # A restyle brings every row up to the highlight it read.
   # Edit splices do not: a highlight change they did not look at, and the lines the edits stamped, stay pending.
   # The highlight stamps exactly the lines each edit touched, so an edit frame drawn before it followed the edits
-  # keeps the invariant only when its splices replaced no other line.
-  defp follow_highlight(state, :restyle, inputs),
+  # keeps the invariant only when its splices replaced no other line. A fold that opens, or an edit that touches a
+  # fold, replaces lines no edit stamped, so such a frame forgets too.
+  defp follow_highlight(state, :restyle, inputs, _fold_lines_replaced?),
     do: %{state | highlight_fp: inputs.highlight_fp, highlight_cursor: inputs.highlight_cursor}
 
-  defp follow_highlight(state, :splices, %{highlight_synced?: true}), do: state
+  defp follow_highlight(state, :splices, %{highlight_synced?: true}, _fold_lines_replaced?),
+    do: state
 
-  defp follow_highlight(state, :splices, inputs) do
+  defp follow_highlight(state, :splices, _inputs, true), do: forget_highlight(state)
+
+  defp follow_highlight(state, :splices, inputs, false) do
     case EditDelta.line_splices_with_coverage(inputs.edit_deltas) do
       {_splices, :exact} -> state
       {_splices, :widened} -> forget_highlight(state)
+    end
+  end
+
+  # True when a fold change made the frame replace lines that its edits did not.
+  defp fold_lines_replaced?(source_splices, prev, inputs) do
+    case {prev.folds, folds(inputs)} do
+      {[], []} -> false
+      _folds -> source_splices != EditDelta.line_splices(inputs.edit_deltas)
     end
   end
 

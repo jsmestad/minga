@@ -10,7 +10,6 @@ defmodule MingaEditor.UI.Picker.Source do
 
   - `candidates/1` — returns the list of picker items given some context
   - `on_select/2` — called when the user selects an item; returns new editor state
-  - `on_bulk_select/2` — optionally called when the user confirms explicitly marked items
   - `on_cancel/1` — optionally called when the user cancels; defaults to returning the editor state unchanged
   - `preview?/0` — legacy live-navigation preview flag (default: false)
   - `live_preview?/0` — whether navigating the picker should temporarily run `on_select/2` for the highlighted item (default: `preview?/0` for backwards compatibility)
@@ -78,17 +77,9 @@ defmodule MingaEditor.UI.Picker.Source do
   @doc """
   Completes the highlighted item into the picker query, keeping the picker open.
 
-  Tab calls this callback when the source implements it. `{:ok, next_context}` installs the next source context exactly like a `{:stay_open, next_context}` selection disposition; `{:error, message}` shows the message and leaves the picker unchanged. Sources without this callback keep Tab as the multi-select mark when they implement `on_bulk_select/2`.
+  Tab calls this callback when the source implements it. `{:ok, next_context}` installs the next source context exactly like a `{:stay_open, next_context}` selection disposition; `{:error, message}` shows the message and leaves the picker unchanged. Otherwise, Tab puts the highlighted item's text into the query.
   """
   @callback complete(Picker.item(), term()) :: completion()
-
-  @doc """
-  Called when the user confirms explicitly marked items. Returns the new editor state.
-
-  Sources that do not implement this callback ignore picker marks and keep the
-  single-selection behavior from `on_select/2`.
-  """
-  @callback on_bulk_select([Picker.item()], MingaEditor.State.t()) :: MingaEditor.State.t()
 
   @doc "Called when the user cancels the picker. Returns the new editor state."
   @callback on_cancel(MingaEditor.State.t()) :: MingaEditor.State.t()
@@ -129,13 +120,6 @@ defmodule MingaEditor.UI.Picker.Source do
   `state.shell_runtime.state.modal` here.
   """
   @callback on_action(term(), Picker.item(), MingaEditor.State.t()) :: MingaEditor.State.t()
-
-  @doc "Returns the list of alternative actions available for a marked item batch."
-  @callback bulk_actions([Picker.item()]) :: [action_entry()]
-
-  @doc "Executes an alternative action on a marked item batch."
-  @callback on_bulk_action(term(), [Picker.item()], MingaEditor.State.t()) ::
-              MingaEditor.State.t()
 
   @typedoc "Picker layout: bottom-anchored (default) or centered floating window."
   @type layout :: :bottom | :centered
@@ -224,9 +208,6 @@ defmodule MingaEditor.UI.Picker.Source do
     preview: 2,
     actions: 1,
     on_action: 3,
-    on_bulk_select: 2,
-    bulk_actions: 1,
-    on_bulk_action: 3,
     layout: 0,
     keep_open_on_select?: 0,
     opens_in_window?: 0,
@@ -454,61 +435,6 @@ defmodule MingaEditor.UI.Picker.Source do
         ) :: MingaEditor.State.t()
   def on_action(module, action, item, state, source \\ nil) do
     invoke_state(module, :on_action, [action, item, state], source, state)
-  end
-
-  @doc "Returns whether a source module supports bulk select."
-  @spec has_bulk_select?(module()) :: boolean()
-  def has_bulk_select?(module), do: exported?(module, :on_bulk_select, 2)
-
-  @doc "Runs bulk select, returning state unchanged when unsupported."
-  @spec bulk_select(
-          module(),
-          [Picker.item()],
-          MingaEditor.State.t(),
-          ContributionCleanup.contribution_source() | nil
-        ) :: MingaEditor.State.t()
-  def bulk_select(module, items, state, source \\ nil) do
-    if has_bulk_select?(module) do
-      invoke_state(module, :on_bulk_select, [items, state], source, state)
-    else
-      state
-    end
-  end
-
-  @doc "Returns whether a source module supports bulk alternative actions."
-  @spec has_bulk_actions?(module()) :: boolean()
-  def has_bulk_actions?(module) do
-    exported?(module, :bulk_actions, 1) and exported?(module, :on_bulk_action, 3)
-  end
-
-  @doc "Returns validated bulk actions, or an empty list when unsupported."
-  @spec bulk_actions(
-          module(),
-          [Picker.item()],
-          ContributionCleanup.contribution_source() | nil
-        ) :: [action_entry()]
-  def bulk_actions(module, items, source \\ nil) do
-    if has_bulk_actions?(module) do
-      invoke_value(module, :bulk_actions, [items], source, &is_list/1, [])
-    else
-      []
-    end
-  end
-
-  @doc "Runs a validated bulk action, returning state unchanged when unsupported."
-  @spec on_bulk_action(
-          module(),
-          term(),
-          [Picker.item()],
-          MingaEditor.State.t(),
-          ContributionCleanup.contribution_source() | nil
-        ) :: MingaEditor.State.t()
-  def on_bulk_action(module, action, items, state, source \\ nil) do
-    if has_bulk_actions?(module) do
-      invoke_state(module, :on_bulk_action, [action, items, state], source, state)
-    else
-      state
-    end
   end
 
   @doc "Returns the validated preferred picker layout."

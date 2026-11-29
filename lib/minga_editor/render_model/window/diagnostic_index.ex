@@ -210,18 +210,36 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
 
   defp project_diagnostic(diagnostic, store, wrapped?) do
     %{range: range, encoding: encoding, severity: severity} = diagnostic
-    start_line = range.start_line
-    end_line = range.end_line
-    {:ok, start_entry} = ResidentStore.source_row(store, start_line)
-    {:ok, end_entry} = ResidentStore.source_row(store, end_line)
-    {_, start_byte} = Diagnostic.start_position(diagnostic, start_entry.source_text)
-    {_, end_byte} = Diagnostic.end_position(diagnostic, end_entry.source_text)
-    start_pos = project_endpoint(store, start_line, start_byte, :start, wrapped?)
-    end_pos = project_endpoint(store, end_line, end_byte, :end, wrapped?)
-    end_pos = if start_line == end_line, do: max(start_pos, end_pos), else: end_pos
 
-    {end_line - start_line, range.start_col, range.end_col, encoding, severity, start_pos,
-     end_pos}
+    {start_pos, end_pos} =
+      case ResidentStore.source_row(store, range.start_line) do
+        {:ok, start_entry} -> project_positions(diagnostic, start_entry, store, wrapped?)
+        # The line is inside a closed fold and has no row. The diagnostic keeps its place in the index and is
+        # drawn when a splice gives the line a row again.
+        :error -> {:hidden, :hidden}
+      end
+
+    {range.end_line - range.start_line, range.start_col, range.end_col, encoding, severity,
+     start_pos, end_pos}
+  end
+
+  defp project_positions(diagnostic, start_entry, store, wrapped?) do
+    %{start_line: start_line, end_line: end_line} = diagnostic.range
+    {_, start_byte} = Diagnostic.start_position(diagnostic, start_entry.source_text)
+    start_pos = project_endpoint(store, start_line, start_byte, :start, wrapped?)
+
+    end_pos =
+      case ResidentStore.source_row(store, end_line) do
+        {:ok, end_entry} ->
+          {_, end_byte} = Diagnostic.end_position(diagnostic, end_entry.source_text)
+          project_endpoint(store, end_line, end_byte, :end, wrapped?)
+
+        # The range ends inside a closed fold, so it is drawn up to the start of the fold's header.
+        :error ->
+          {0, 0}
+      end
+
+    {start_pos, if(start_line == end_line, do: max(start_pos, end_pos), else: end_pos)}
   end
 
   defp project_endpoint(_store, _line, byte, _affinity, false), do: {0, byte}
@@ -329,18 +347,25 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
 
   defp put_start_ranks(entries, base_rank, ranks) do
     Enum.reduce(0..(tuple_size(entries) - 1)//1, ranks, fn index, ranks ->
-      MapSet.put(ranks, base_rank + start_offset(elem(entries, index)))
+      case start_offset(elem(entries, index)) do
+        nil -> ranks
+        offset -> MapSet.put(ranks, base_rank + offset)
+      end
     end)
   end
 
+  # A diagnostic on a line inside a closed fold has no row to start on.
+  defp start_offset({_, _, _, _, _, :hidden, _}), do: nil
   defp start_offset({_, _, _, _, _, {offset, _}, _}), do: offset
 
   defp compact_ranges(entries, start_line, store) do
     base_rank = ResidentStore.visual_rank(store, start_line)
 
     ranges =
-      for index <- 0..(tuple_size(entries) - 1)//1 do
-        compact_range(elem(entries, index), start_line, base_rank, store)
+      for index <- 0..(tuple_size(entries) - 1)//1,
+          entry = elem(entries, index),
+          start_offset(entry) != nil do
+        compact_range(entry, start_line, base_rank, store)
       end
 
     Enum.sort_by(ranges, & &1.start_row)

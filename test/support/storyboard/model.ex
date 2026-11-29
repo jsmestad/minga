@@ -220,9 +220,10 @@ defmodule Minga.Test.Storyboard.Model do
     parts |> Enum.filter(&is_binary/1) |> Enum.join(" ")
   end
 
-  @spec status_data(UI.t()) :: Minga.RenderModel.UI.StatusBar.Data.t() | nil
+  @spec status_data(UI.t() | nil) :: Minga.RenderModel.UI.StatusBar.Data.t() | nil
   defp status_data(%UI{status_bar: %{data: data}}), do: data
   defp status_data(%UI{}), do: nil
+  defp status_data(nil), do: nil
 
   @doc "The modeline segments, left to right, as the BEAM sends them."
   @spec modeline_segments(t()) :: [Segment.t()]

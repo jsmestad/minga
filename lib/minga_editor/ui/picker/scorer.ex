@@ -25,24 +25,24 @@ defmodule MingaEditor.UI.Picker.Scorer do
   @max_length_bonus 50
 
   @doc """
-  Returns the best `k` candidates for the given lowercase query `segments`,
-  ordered best-first. Candidates that do not match every segment are dropped.
+  Returns the best `k` candidates, ordered best-first, and the total number of matches.
+  Candidates that do not match every lowercase query segment are dropped.
 
   Selection is bounded: a running window of at most `k` entries is maintained
   while scanning, so the full match list is never sorted.
   """
-  @spec top_k([Candidate.t()], [String.t()], pos_integer()) :: [Candidate.t()]
+  @spec top_k([Candidate.t()], [String.t()], pos_integer()) ::
+          {[Candidate.t()], non_neg_integer()}
   def top_k(candidates, segments, k) when is_list(candidates) and is_list(segments) and k > 0 do
-    candidates
-    |> Enum.reduce({0, []}, fn candidate, {count, kept} ->
-      case score_candidate(candidate, segments) do
-        score when score > 0 -> bounded_insert(kept, count, {score, candidate}, k)
-        _zero -> {count, kept}
-      end
-    end)
-    |> elem(1)
-    |> Enum.reverse()
-    |> Enum.map(fn {_score, candidate} -> candidate end)
+    {count, kept} =
+      Enum.reduce(candidates, {0, []}, fn candidate, {count, kept} ->
+        case score_candidate(candidate, segments) do
+          score when score > 0 -> bounded_insert(kept, count + 1, {score, candidate}, k)
+          _zero -> {count, kept}
+        end
+      end)
+
+    {Enum.reduce(kept, [], fn {_score, candidate}, ordered -> [candidate | ordered] end), count}
   end
 
   @doc "Returns all matching candidates in the same stable order as `top_k/3`."
@@ -97,11 +97,11 @@ defmodule MingaEditor.UI.Picker.Scorer do
   defp bounded_insert(kept, count, entry, k) do
     kept = insert_sorted(kept, entry)
 
-    if count + 1 > k do
+    if count > k do
       [_evicted | rest] = kept
-      {k, rest}
+      {count, rest}
     else
-      {count + 1, kept}
+      {count, kept}
     end
   end
 
