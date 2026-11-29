@@ -93,9 +93,10 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || inputs.base_ref }}
 
       - name: Fit the unchanged preview window in the hosted display
-        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/diag/spine-drawable-display-plane-4508' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/diag/spine-metal-presented-control-4508' }}
         run: |
           set -o pipefail
+          test "$GITHUB_REF" = refs/heads/diag/spine-metal-presented-control-4508 || exit 0
           test "$RUNNER_ENVIRONMENT" = github-hosted
           mkdir -p "$RUNNER_TEMP/chrome-previews"
           swift - <<'SWIFT' | tee "$RUNNER_TEMP/chrome-previews/display-fit.log"
@@ -149,6 +150,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Measure a presented callback with a standalone Metal window
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/diag/spine-metal-presented-control-4508' }}
+        timeout-minutes: 2
+        run: |
+          set -o pipefail
+          test "$GITHUB_REF" = refs/heads/diag/spine-metal-presented-control-4508 || exit 0
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          log_dir="$RUNNER_TEMP/chrome-previews"
+          app="$RUNNER_TEMP/MetalPresentationControl.app"
+          mkdir -p "$log_dir" "$app/Contents/MacOS"
+          plist="$app/Contents/Info.plist"
+          plutil -create xml1 "$plist"
+          plutil -insert CFBundleIdentifier -string dev.mingacode.diagnostics.metal-control "$plist"
+          plutil -insert CFBundlePackageType -string APPL "$plist"
+          plutil -insert CFBundleExecutable -string MetalPresentationControl "$plist"
+          executable="$app/Contents/MacOS/MetalPresentationControl"
+          MACOSX_DEPLOYMENT_TARGET=15.0 swiftc -swift-version 6 -warnings-as-errors \
+            after/scripts/metal_presentation_control.swift -o "$executable"
+          # Own the app as a child so a stall in AppKit or Metal cannot leave it running during capture.
+          python3 - "$executable" <<'PY' 2>&1 | tee "$log_dir/metal-control.log"
+          import subprocess
+          import sys
+
+          try:
+              child = subprocess.run([sys.argv[1]], timeout=10, check=False)
+              print(f"CONTROL process_exit={child.returncode}")
+          except subprocess.TimeoutExpired:
+              # subprocess.run has killed and reaped the exact child.
+              print("CONTROL result=watchdog-timeout")
+          PY
+          grep '^CONTROL result=' "$log_dir/metal-control.log"
 
       - name: Install pinned XcodeGen and image tooling
         run: |
