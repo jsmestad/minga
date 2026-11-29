@@ -611,7 +611,7 @@ Total size: 13 + source_len bytes.
 
 A parse that produces no highlight (no language, no highlight query, or a failed parse or highlight query) sends `highlight_line_spans` with every line empty and no `highlight_names`. The other messages follow as above, except that fold ranges need a tree: a buffer with no language, or a parse that failed, sends none. A parse that its time budget stopped ends with `budget_exceeded` instead; see that section.
 
-**Staleness.** `Minga.Parser.Manager` drops a `highlight_line_spans`, `conceal_spans` or `fold_ranges` for a version that is neither in flight nor the last one completed. `highlight_names` and `injection_ranges` carry no version, so the Manager gives them the version of the parse in flight, or of the last one completed. The editor accepts an event only for the buffer's current registration generation and a version no older than the last one it accepted. It then accepts a highlight result only when its line store has not already moved past the buffer change sequence that the parse read. See [Following edits before the result arrives](ARCHITECTURE.md#following-edits-before-the-result-arrives).
+**Staleness.** `Minga.Parser.Manager` drops a `highlight_line_spans`, `conceal_spans` or `fold_ranges` for a version that is neither in flight nor the last one completed. `highlight_names` and `injection_ranges` carry no version, so the Manager gives them the version of the parse in flight, or of the last one completed. The editor accepts an event only for the buffer's current registration generation and a version no older than the last one it accepted. It then accepts a highlight result only when its line store has not already moved past the buffer change sequence that the parse read. See [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 ### `0x22` set_highlight_query
 
@@ -1068,7 +1068,7 @@ Total size: 4 + msg_len bytes.
 
 **Malformed payloads:** If a payload is too short for its opcode's expected format, the receiver should log a warning and discard the message.
 
-**Stale highlight results:** The BEAM checks a parser event's registration generation and parse version first, then compares a highlight result's buffer change sequence with the editor's line store, so a result for text the buffer has left never replaces current highlights. See `parse_buffer` and [Following edits before the result arrives](ARCHITECTURE.md#following-edits-before-the-result-arrives).
+**Stale highlight results:** The BEAM checks a parser event's registration generation and parse version first, then compares a highlight result's buffer change sequence with the editor's line store, so a result for text the buffer has left never replaces current highlights. See `parse_buffer` and [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 **Protocol version mismatches:** If a frontend's handshake `protocol_version` does not match the BEAM's compiled-in version, the BEAM does not mark the frontend ready and sends a single `protocol_error` (0x18) instead of streaming render frames. See "Protocol Version Negotiation".
 
