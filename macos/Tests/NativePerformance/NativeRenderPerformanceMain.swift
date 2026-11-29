@@ -40,14 +40,46 @@ private final class BenchmarkDrawable: NSObject, CAMetalDrawable {
     let texture: MTLTexture
     let layer = CAMetalLayer()
     let drawableID: Int = 1
-    let presentedTime: CFTimeInterval = 0
+    private(set) var presentedTime: CFTimeInterval = 0
+    private var presentedHandler: MTLDrawablePresentedHandler?
+    #if !MINGA_LEGACY_DRAWABLE_SCHEDULER
+    @MainActor private var displayReceipt: NativeDisplayReceipt?
+
+    @MainActor func observeDisplay(_ receive: @escaping NativeDisplayReceipt) { displayReceipt = receive }
+
+    @MainActor func show() {
+        presentedTime = CACurrentMediaTime()
+        let receive = displayReceipt
+        displayReceipt = nil
+        receive?(presentedTime)
+    }
+    #endif
 
     init(texture: MTLTexture) { self.texture = texture }
-    func present() {}
-    func present(at presentationTime: CFTimeInterval) { _ = presentationTime }
-    func present(afterMinimumDuration duration: CFTimeInterval) { _ = duration }
-    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) { _ = block }
+    func present() {
+        presentedTime = CACurrentMediaTime()
+        let handler = presentedHandler
+        presentedHandler = nil
+        handler?(self)
+    }
+    func present(at presentationTime: CFTimeInterval) { present() }
+    func present(afterMinimumDuration duration: CFTimeInterval) { present() }
+    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) { presentedHandler = block }
 }
+
+#if !MINGA_LEGACY_DRAWABLE_SCHEDULER
+private func benchmarkDrawable(_ drawable: CAMetalDrawable) -> BenchmarkDrawable {
+    guard let drawable = drawable as? BenchmarkDrawable else {
+        preconditionFailure("expected a benchmark drawable")
+    }
+    return drawable
+}
+
+@MainActor
+private func observeBenchmarkDisplay(_ drawable: CAMetalDrawable, _ receive: @escaping NativeDisplayReceipt) {
+    benchmarkDrawable(drawable).observeDisplay(receive)
+}
+#endif
 
 private struct CompletedFrame {
     let drawCPUMs: Double
@@ -62,8 +94,7 @@ private struct CompletedFrame {
 private final class NativeBenchmarkProbe {
     private enum Phase {
         case idle
-        case submitting(CheckedContinuation<CompletedFrame, Never>)
-        case awaiting(CheckedContinuation<CompletedFrame, Never>)
+        case measuring(CheckedContinuation<CompletedFrame, Never>)
         case terminal(CheckedContinuation<CompletedFrame, Never>, presented: Bool)
     }
 
@@ -71,6 +102,8 @@ private final class NativeBenchmarkProbe {
     private var startedAt: ContinuousClock.Instant = .now
     private var drawCPUMs = 0.0
     private var gpuMs = 0.0
+    private var completedGPUCommands = 0
+    private var copyWallMs: Double?
     private var allocatedBytes = 0
     private var allocationCount = 0
     private(set) var inFlight = 0
@@ -84,27 +117,33 @@ private final class NativeBenchmarkProbe {
             startedAt = .now
             drawCPUMs = 0
             gpuMs = 0
+            completedGPUCommands = 0
+            copyWallMs = nil
             allocatedBytes = 0
             allocationCount = 0
             inFlight += 1
             maximumInFlight = max(maximumInFlight, inFlight)
-            phase = .submitting(continuation)
-            drawCPUMs = submit()
-
-            switch phase {
-            case .submitting(let pending):
-                phase = .awaiting(pending)
-            case .terminal(let pending, let presented):
-                complete(pending, presented: presented)
-            case .idle, .awaiting:
-                preconditionFailure("invalid benchmark submission transition")
-            }
+            phase = .measuring(continuation)
+            let submissionCPU = submit()
+            drawCPUMs += submissionCPU
+            finishSampleIfTerminal()
         }
     }
 
-    func recordGPU(_ milliseconds: Double) { gpuMs += milliseconds }
+    func observeCopyPathGPU(_ milliseconds: Double) {
+        gpuMs += milliseconds
+        completedGPUCommands += 1
+        // The serial fixture observes exactly the offscreen render, then the drawable copy.
+        precondition(completedGPUCommands <= 2, "unexpected GPU command in the native copy path")
+        if completedGPUCommands == 2 { copyWallMs = elapsedWallMs() }
+    }
 
-    func recordCompletionCPU(_ milliseconds: Double) { drawCPUMs += milliseconds }
+    func measureCompletion(_ callback: () -> Void) {
+        let start = threadCPUTimeNanoseconds()
+        callback()
+        drawCPUMs += Double(threadCPUTimeNanoseconds() - start) / 1_000_000
+        finishSampleIfTerminal()
+    }
 
     func recordBufferAllocation(bytes: Int) {
         allocationCount += 1
@@ -120,26 +159,29 @@ private final class NativeBenchmarkProbe {
 
     func finishFailed() { finish(presented: false) }
 
-    private func finish(presented: Bool) {
-        switch phase {
-        case .submitting(let continuation):
-            phase = .terminal(continuation, presented: presented)
-        case .awaiting(let continuation):
-            complete(continuation, presented: presented)
-        case .idle, .terminal:
-            return
+    func requireSettledDisplayReceipt() {
+        guard case .terminal = phase else {
+            preconditionFailure("renderer did not settle the synthetic benchmark display receipt")
         }
     }
 
-    private func complete(
-        _ continuation: CheckedContinuation<CompletedFrame, Never>,
-        presented: Bool
-    ) {
+    private func finish(presented: Bool) {
+        guard case .measuring(let continuation) = phase else { return }
+        phase = .terminal(continuation, presented: presented)
+    }
+
+    private func elapsedWallMs() -> Double {
+        let duration = startedAt.duration(to: .now)
+        return Double(duration.components.seconds) * 1_000
+            + Double(duration.components.attoseconds) / 1_000_000_000_000_000
+    }
+
+    private func finishSampleIfTerminal() {
+        guard case .terminal(let continuation, let presented) = phase else { return }
+        precondition(!presented || copyWallMs != nil, "native interaction was accepted without a measured copy")
         phase = .idle
         inFlight -= 1
-        let duration = startedAt.duration(to: .now)
-        let completionWallMs = Double(duration.components.seconds) * 1_000
-            + Double(duration.components.attoseconds) / 1_000_000_000_000_000
+        let completionWallMs = copyWallMs ?? elapsedWallMs()
         continuation.resume(returning: CompletedFrame(
             drawCPUMs: drawCPUMs,
             gpuMs: gpuMs,
@@ -538,23 +580,66 @@ private func makeFactories(probe: NativeBenchmarkProbe) -> NativeRenderFactories
             let status = Int(completed.status.rawValue)
             let gpuMs = max(completed.gpuEndTime - completed.gpuStartTime, 0) * 1_000
             Task { @MainActor in
-                probe.recordGPU(gpuMs)
-                let cpuStart = threadCPUTimeNanoseconds()
-                completion(succeeded, status)
-                probe.recordCompletionCPU(
-                    Double(threadCPUTimeNanoseconds() - cpuStart) / 1_000_000
-                )
+                probe.observeCopyPathGPU(gpuMs)
+                probe.measureCompletion { completion(succeeded, status) }
             }
         }
     }
+    #if MINGA_LEGACY_DRAWABLE_SCHEDULER
     factories.present = { drawable in
         drawable.present()
+        #if !MINGA_SNAPSHOT_RENDERER
         probe.finishPresented()
+        #endif
+        probe.requireSettledDisplayReceipt()
     }
+    #else
+    factories.observeDisplay = observeBenchmarkDisplay
+    factories.schedulePresentation = { command, drawable, completion in
+        let drawable = benchmarkDrawable(drawable)
+        let observe: @MainActor @Sendable (Bool, Int) -> Void = { success, status in
+            probe.measureCompletion {
+                completion(success, status)
+                if success { drawable.show() }
+                probe.requireSettledDisplayReceipt()
+            }
+        }
+        command.addCompletedHandler { @Sendable finished in
+            let success = finished.status == .completed
+            let status = Int(finished.status.rawValue)
+            Task { @MainActor in observe(success, status) }
+        }
+        command.commit()
+    }
+    #endif
     factories.reportFailure = { _ in
         probe.finishFailed()
     }
     return factories
+}
+
+@MainActor
+@discardableResult
+private func renderBenchmarkFixture(
+    _ renderer: CoreTextMetalRenderer, snapshot: CommittedEditorSnapshot,
+    fontManager: FontManager, drawable: BenchmarkDrawable, inputSeq: UInt32,
+    cursorBlinkVisible: Bool = true, scrollOffset: SIMD2<Float> = .zero,
+    probe: NativeBenchmarkProbe? = nil
+) -> NativeRenderSubmissionOutcome {
+    let size = CGSize(width: 1_920, height: 1_200)
+    #if MINGA_LEGACY_DRAWABLE_SCHEDULER
+    return renderer.render(snapshot: snapshot, fontManager: fontManager, cursorBlinkVisible: cursorBlinkVisible,
+                           drawableProvider: { drawable }, viewportSize: size, contentScale: 1,
+                           scrollOffset: scrollOffset, presentationWindowId: 1, presentationInputSeq: inputSeq,
+                           onAttemptFinished: { probe?.finishFailed() },
+                           onInteractionPresented: { _, _, _ in probe?.finishPresented() })
+    #else
+    return renderer.render(snapshot: snapshot, fontManager: fontManager, cursorBlinkVisible: cursorBlinkVisible,
+                           acquireDrawable: { $0(drawable) }, viewportSize: size, contentScale: 1,
+                           scrollOffset: scrollOffset, presentationWindowId: 1, presentationInputSeq: inputSeq,
+                           onAttemptFinished: { _ in probe?.finishFailed() },
+                           onInteractionPresented: { _, _, _ in probe?.finishPresented() })
+    #endif
 }
 
 @MainActor
@@ -567,7 +652,17 @@ private func measureCapacityRecovery(
     let completionQueue = ControlledCompletionQueue()
     var factories = NativeRenderFactories.production
     factories.observeCompletion = { _, completion in completionQueue.append(completion) }
+    #if MINGA_LEGACY_DRAWABLE_SCHEDULER
     factories.present = { _ in }
+    #else
+    factories.observeDisplay = observeBenchmarkDisplay
+    var scheduledDrawable: BenchmarkDrawable?
+    factories.schedulePresentation = { _, drawable, completion in
+        precondition(scheduledDrawable == nil, "controlled capacity drawable already scheduled")
+        scheduledDrawable = benchmarkDrawable(drawable)
+        completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+    }
+    #endif
     factories.reportFailure = { failure in
         preconditionFailure("controlled capacity recovery failed: \(failure)")
     }
@@ -594,51 +689,51 @@ private func measureCapacityRecovery(
         capacityAvailable = true
     }
 
+    func retireOldest() {
+        #if !MINGA_LEGACY_DRAWABLE_SCHEDULER
+        let attempts = renderer.inFlightPresentationCount
+        let retries = retryScheduleCount
+        #endif
+        completionQueue.releaseOldestGeneration()
+        #if !MINGA_LEGACY_DRAWABLE_SCHEDULER
+        precondition(renderer.inFlightPresentationCount == attempts && retryScheduleCount == retries,
+                     "scheduling freed a slot or retried before a display receipt")
+        guard let drawable = scheduledDrawable else {
+            preconditionFailure("successful copy did not schedule its drawable")
+        }
+        scheduledDrawable = nil
+        drawable.show()
+        precondition(renderer.inFlightPresentationCount == attempts - 1,
+                     "display receipt did not release exactly one attempt")
+        #endif
+    }
+
     for sequence in 1...CoreTextMetalRenderer.nativeFrameSlotCount {
-        let outcome = renderer.render(
-            snapshot: snapshot,
-            fontManager: fontManager,
-            drawableProvider: { drawable },
-            viewportSize: CGSize(width: 1_920, height: 1_200),
-            contentScale: 1,
-            presentationWindowId: 1,
-            presentationInputSeq: UInt32(sequence)
-        )
+        let outcome = renderBenchmarkFixture(renderer, snapshot: snapshot, fontManager: fontManager,
+                                             drawable: drawable, inputSeq: UInt32(sequence))
         precondition(outcome == .submitted, "controlled capacity setup did not fill a slot")
     }
 
     let completionDelay = Duration.nanoseconds(1_000_000_000 / Int64(refreshRateHz))
     for index in 0..<capacityRecoveryCycleCount {
         let cpuStart = threadCPUTimeNanoseconds()
-        let outcome = renderer.render(
-            snapshot: snapshot,
-            fontManager: fontManager,
-            drawableProvider: { drawable },
-            viewportSize: CGSize(width: 1_920, height: 1_200),
-            contentScale: 1,
-            presentationWindowId: 1,
-            presentationInputSeq: UInt32(10_000 + index)
-        )
+        let outcome = renderBenchmarkFixture(renderer, snapshot: snapshot, fontManager: fontManager,
+                                             drawable: drawable, inputSeq: UInt32(10_000 + index))
         deferredCPUSamples.append(Double(threadCPUTimeNanoseconds() - cpuStart) / 1_000_000)
         precondition(outcome == .deferredCapacity, "controlled capacity attempt did not defer")
         pendingStartedAt = .now
         maximumPendingRedrawCount = max(maximumPendingRedrawCount, 1)
 
         try? await Task.sleep(for: completionDelay)
-        completionQueue.releaseOldestGeneration()
-        precondition(capacityAvailable, "capacity release did not schedule a retry")
+        let retries = retryScheduleCount
+        retireOldest()
+        precondition(capacityAvailable && retryScheduleCount == retries + 1,
+                     "capacity release did not schedule exactly one retry")
         await Task.yield()
         capacityAvailable = false
 
-        let retryOutcome = renderer.render(
-            snapshot: snapshot,
-            fontManager: fontManager,
-            drawableProvider: { drawable },
-            viewportSize: CGSize(width: 1_920, height: 1_200),
-            contentScale: 1,
-            presentationWindowId: 1,
-            presentationInputSeq: UInt32(20_000 + index)
-        )
+        let retryOutcome = renderBenchmarkFixture(renderer, snapshot: snapshot, fontManager: fontManager,
+                                                  drawable: drawable, inputSeq: UInt32(20_000 + index))
         precondition(retryOutcome == .submitted, "scheduled capacity retry did not submit")
         submittedRetryCount += 1
         pendingStartedAt = nil
@@ -646,7 +741,7 @@ private func measureCapacityRecovery(
 
     renderer.onPresentationCapacityAvailable = nil
     while renderer.inFlightPresentationCount > 0 {
-        completionQueue.releaseOldestGeneration()
+        retireOldest()
     }
     precondition(completionQueue.count == 0, "controlled capacity completions did not drain")
 
@@ -684,17 +779,11 @@ private func renderFrame(
             probe.finishFailed()
             return Double(threadCPUTimeNanoseconds() - cpuStart) / 1_000_000
         }
-        renderer.render(
-            snapshot: snapshot,
-            fontManager: fontManager,
-            cursorBlinkVisible: index.isMultiple(of: 2),
-            drawableProvider: { drawable },
-            viewportSize: CGSize(width: 1_920, height: 1_200),
-            contentScale: 1,
-            scrollOffset: SIMD2<Float>(0, Float(index % 4) * -0.25),
-            presentationWindowId: 1,
-            presentationInputSeq: UInt32(index + 1)
-        )
+        renderBenchmarkFixture(renderer, snapshot: snapshot, fontManager: fontManager,
+                               drawable: drawable, inputSeq: UInt32(index + 1),
+                               cursorBlinkVisible: index.isMultiple(of: 2),
+                               scrollOffset: SIMD2<Float>(0, Float(index % 4) * -0.25),
+                               probe: probe)
         #else
         renderer.render(
             frameState: dispatcher.frameState,

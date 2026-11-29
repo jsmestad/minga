@@ -16,13 +16,33 @@ private final class InvestigationDrawable: NSObject, CAMetalDrawable {
     let texture: MTLTexture
     let layer = CAMetalLayer()
     let drawableID: Int = 1
-    let presentedTime: CFTimeInterval = 0
+    private(set) var presentedTime: CFTimeInterval = 0
+    @MainActor private var displayReceipt: NativeDisplayReceipt?
 
     init(texture: MTLTexture) { self.texture = texture }
-    func present() {}
-    func present(at presentationTime: CFTimeInterval) { _ = presentationTime }
-    func present(afterMinimumDuration duration: CFTimeInterval) { _ = duration }
-    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) { _ = block }
+
+    @MainActor func observeDisplay(_ receive: @escaping NativeDisplayReceipt) { displayReceipt = receive }
+
+    @MainActor func show() {
+        presentedTime = CACurrentMediaTime()
+        let receive = displayReceipt
+        displayReceipt = nil
+        receive?(presentedTime)
+    }
+
+    func present() { preconditionFailure("the investigation drawable uses controlled display receipts") }
+    func present(at presentationTime: CFTimeInterval) { present() }
+    func present(afterMinimumDuration duration: CFTimeInterval) { present() }
+    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) {
+        preconditionFailure("the investigation drawable uses controlled display receipts")
+    }
+}
+
+private func investigationDrawable(_ drawable: CAMetalDrawable) -> InvestigationDrawable {
+    guard let drawable = drawable as? InvestigationDrawable else {
+        preconditionFailure("expected an investigation drawable")
+    }
+    return drawable
 }
 
 private final class WeakNativeResource {
@@ -253,6 +273,14 @@ private final class InvestigationProbe {
 
     func finishFailed() { finish(presented: false) }
 
+    func requireSettledDisplayReceipt() {
+        switch phase {
+        case .idle, .terminal: return
+        case .submitting, .awaiting:
+            preconditionFailure("renderer did not settle the synthetic investigation display receipt")
+        }
+    }
+
     private func finish(presented: Bool) {
         switch phase {
         case .submitting(let continuation): phase = .terminal(continuation, presented)
@@ -342,9 +370,15 @@ private func investigationFactories(_ probe: InvestigationProbe) -> NativeRender
             }
         }
     }
-    factories.present = { drawable in
-        drawable.present()
-        probe.finishPresented()
+    factories.observeDisplay = { drawable, receive in investigationDrawable(drawable).observeDisplay(receive) }
+    let observe = factories.observeCompletion
+    factories.schedulePresentation = { command, drawable, completion in
+        observe(command) { success, status in
+            completion(success, status)
+            if success { investigationDrawable(drawable).show() }
+            probe.requireSettledDisplayReceipt()
+        }
+        command.commit()
     }
     factories.reportFailure = { _ in probe.finishFailed() }
     return factories
@@ -553,12 +587,14 @@ private func measureInvestigationFrame(
             snapshot: snapshot,
             fontManager: fontManager,
             cursorBlinkVisible: cursorBlinkVisible,
-            drawableProvider: { drawable },
+            acquireDrawable: { $0(drawable) },
             viewportSize: CGSize(width: 1_920, height: 1_200),
             contentScale: 1,
             scrollOffset: scrollOffset,
             presentationWindowId: 1,
-            presentationInputSeq: inputSequence
+            presentationInputSeq: inputSequence,
+            onAttemptFinished: { _ in probe.finishFailed() },
+            onInteractionPresented: { _, _, _ in probe.finishPresented() }
         )
         return Double(investigationThreadCPUTimeNanoseconds() - start) / 1_000_000
     }

@@ -86,9 +86,13 @@ The baseline uses calling-thread CPU time for the synchronous resident decode/ap
 1. input received (`stamp`);
 2. frontend semantic state applied (`markApplied`);
 3. Metal command buffer submitted (`markSubmitted`);
-4. successful command-buffer completion after a drawable was scheduled (`markPresented`).
+4. successful GPU completion of the presentation-only command buffer, after the drawable copy completed (`markPresented`).
 
 GPU completion is the closest reliable native callback currently used; it is later and more honest than semantic apply, but is not a claim about photon timing. Screen-sleep, hidden, occluded, nil-drawable, superseded, scheduling-impossible, renderer-dropped, and GPU-failed samples are discarded with typed reasons. Hidden and occluded surfaces are rejected before drawable acquisition or presentation-sequence selection, so a retained occluded drawable cannot resolve as presented. The HUD labels `apply` and `present` separately. A frame acknowledgement updates apply only and cannot resolve presentation.
+
+The renderer acquires one drawable per candidate from the layer pool after offscreen rendering completes. The pool can block, so acquisition runs outside the main actor. After a successful copy, a presentation-only command buffer schedules the drawable. The candidate keeps its bounded slot and text lease until the display outcome; an interaction snapshot becomes visible only when the scheduling command succeeds and Metal reports a positive display timestamp for that drawable. A dropped drawable can complete the GPU milestone without changing what mouse input or accessibility reads. A current, still-needed frame gets at most one new redraw after eligible attempts settle. If a capacity redraw is already pending, it gets the chance to present that frame before failure is reported.
+
+The paired native render gate measures wall time and GPU work through the drawable copy on both revisions. CPU accounts for the entire renderer handoff, including completion callbacks. A measured attempt counts as successful only if the renderer accepts its synthetic display receipt. The Chrome preview gate separately requires a genuine visible presentation.
 
 ## macOS pane accessibility projection
 
