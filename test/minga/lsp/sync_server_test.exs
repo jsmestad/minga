@@ -341,13 +341,12 @@ defmodule Minga.LSP.SyncServerTest do
       :ok = BufferProcess.replace_content(buf, "fin ✓")
       replace_revision = BufferProcess.version(buf)
 
-      for client <- [incremental, utf16] do
-        assert_receive {:client_cast, ^client,
-                        {:did_change, _uri, "fin ✓", ^buf, ^replace_revision}},
-                       1_000
-      end
+      # The replacement is one edit: the incremental client applies it, and the other takes the whole text.
+      assert_receive {:client_cast, ^incremental,
+                      {:did_change_incremental, _uri, [{0, 0, 0, 13, "fin ✓"}], ^buf,
+                       ^replace_revision}}
 
-      refute_receive {:client_cast, _client, {:did_change_incremental, _, _, _, _}}, 50
+      assert_receive {:client_cast, ^utf16, {:did_change, _uri, "fin ✓", ^buf, ^replace_revision}}
     end
 
     test "a buffer closed before its flush notifies no client", %{tmp_dir: dir, sync: sync} do

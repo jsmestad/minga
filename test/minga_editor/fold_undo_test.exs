@@ -49,4 +49,24 @@ defmodule MingaEditor.FoldUndoTest do
     assert buffer_content(ctx) == content
     assert closed_folds(ctx) == []
   end
+
+  test "a closed fold below replaced text stays closed and moves with it, as after a formatter's save" do
+    content = Enum.map_join(0..19, "\n", &"line #{&1}")
+    ctx = start_editor(content)
+    buffer = editor_state(ctx).workspace.buffers.active
+
+    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
+    send_keys_sync(ctx, "zM")
+    assert closed_folds(ctx) == [{10, 15}]
+
+    # The replacement rewrites line 2 and adds a line after it, as a formatter that splits a long line does.
+    replaced =
+      content
+      |> String.split("\n")
+      |> List.replace_at(2, "line 2,\n  continued")
+      |> Enum.join("\n")
+
+    assert :ok = Minga.Buffer.replace_content(buffer, replaced)
+    assert closed_folds(ctx) == [{11, 16}]
+  end
 end
