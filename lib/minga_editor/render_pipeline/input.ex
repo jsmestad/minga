@@ -39,6 +39,7 @@ defmodule MingaEditor.RenderPipeline.Input do
     :font_registry,
     :message_store,
     :frame_seq,
+    :base_frame_seq,
     :composed_highlights,
     edit_histories: %{},
     prompt: nil,
@@ -55,6 +56,7 @@ defmodule MingaEditor.RenderPipeline.Input do
           font_registry: FontRegistry.t(),
           message_store: MessageStore.t(),
           frame_seq: non_neg_integer() | nil,
+          base_frame_seq: non_neg_integer() | nil,
           composed_highlights: HighlightCache.highlights(),
           edit_histories: %{optional(pid()) => MingaEditor.Renderer.EditHistory.t()},
           prompt: MingaEditor.Agent.View.PromptFrame.t() | nil,
@@ -181,6 +183,11 @@ defmodule MingaEditor.RenderPipeline.Input do
   def with_frame_seq(%__MODULE__{} = input, frame_seq)
       when is_integer(frame_seq) and frame_seq >= 0,
       do: %{input | frame_seq: frame_seq}
+
+  @spec with_base_frame_seq(t(), non_neg_integer()) :: t()
+  def with_base_frame_seq(%__MODULE__{} = input, base_frame_seq)
+      when is_integer(base_frame_seq) and base_frame_seq >= 0,
+      do: %{input | base_frame_seq: base_frame_seq}
 
   @spec with_layout(t(), Layout.t()) :: t()
   def with_layout(%__MODULE__{} = input, %Layout{} = layout), do: %{input | layout: layout}

@@ -170,8 +170,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     #
     # Full residence composes only the dirty logical line groups. The treap
     # retains untouched visual rows and indexes both coordinate systems.
+    materialize? = scroll.full_residence and full_window_snapshot?(state, win_id)
+
     {all_visual_entries, resident_result, mixed_builds, font_registry} =
-      build_window_entries(state, scroll, ctx, retain_ctx, opts, font_registry)
+      build_window_entries(materialize?, scroll, ctx, retain_ctx, opts, font_registry)
 
     {scroll, viewport, visible_row_start_index} = presentation_anchor(scroll, resident_result)
     payload_overscan_before = max(scroll.visible_row_start_index - viewport.visual_row_offset, 0)
@@ -421,8 +423,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         %{
           window_id: win_id,
           content_epoch: scroll.content_epoch,
-          keyframe?:
-            state.intent.frame.force_keyframe? or adapter_full_snapshot_pending?(state, win_id),
+          keyframe?: materialize?,
           cursor_eligible: cursor_eligible,
           cursor_row: absolute_cursor_row,
           cursor_col: absolute_cursor_col,
@@ -494,17 +495,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp build_window_entries(
-         state,
+         materialize?,
          %{full_residence: true} = scroll,
          ctx,
          retain_ctx,
          opts,
          registry
        ) do
-    materialize? =
-      state.intent.frame.force_keyframe? or
-        adapter_full_snapshot_pending?(state, scroll.window.id)
-
     {entries, result, registry} =
       build_resident_entries(
         scroll,
@@ -521,7 +518,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp build_window_entries(
-         _state,
+         _materialize?,
          %WindowScroll{wrap_on: true, visible_line_map: %DisplayMap{} = page} = scroll,
          ctx,
          retain_ctx,
@@ -551,7 +548,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {entries, nil, builds, registry}
   end
 
-  defp build_window_entries(_state, scroll, ctx, retain_ctx, _opts, registry) do
+  defp build_window_entries(_materialize?, scroll, ctx, retain_ctx, _opts, registry) do
     {entries, registry} =
       build_visual_entries(
         scroll.lines,
@@ -622,10 +619,14 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp append_read_only_label(label, true), do: label <> " [RO]"
   defp append_read_only_label(label, false), do: label
 
-  @spec adapter_full_snapshot_pending?(map(), non_neg_integer()) :: boolean()
-  defp adapter_full_snapshot_pending?(state, window_id) do
-    state.caches.adapter_gui_caches.pending_window_delta_ids
-    |> MapSet.member?(window_id)
+  @spec full_window_snapshot?(map(), non_neg_integer()) :: boolean()
+  defp full_window_snapshot?(state, window_id) do
+    base = Map.get(state, :base_frame_seq)
+    adapter = state.caches.adapter_gui_caches
+
+    base == 0 or state.intent.frame.force_keyframe? or
+      MapSet.member?(adapter.pending_window_delta_ids, window_id) or
+      (is_integer(base) and not Map.has_key?(adapter.last_window_content_epochs, window_id))
   end
 
   defp resident_wrapped_cursor(%ResidentBuild{store: store}, true, line, byte),

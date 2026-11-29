@@ -127,6 +127,7 @@ struct ConformanceTranscriptTests {
                 }
                 frameReset = false
                 transactionResult = nil
+                let actionsBefore = outboundActions.count
                 let payload = try Self.payload(step, index: i, name: entry.name)
                 let decoded = try decodeFrame(from: payload)
                 if let wheel = pendingWheel {
@@ -158,6 +159,9 @@ struct ConformanceTranscriptTests {
                 if entry.category == "recovery" && expect["transaction_result"] == nil {
                     Issue.record("\(entry.name) step \(i): recovery frame requires transaction_result")
                     continue
+                }
+                if entry.category == "recovery" {
+                    #expect(outboundActions.count == actionsBefore + 1, "\(entry.name) step \(i): exactly one transaction result")
                 }
                 guard Self.assertTransaction(expect, result: transactionResult, dispatcher: dispatcher,
                                              gui: gui, index: i, name: entry.name) else {
@@ -393,6 +397,7 @@ struct ConformanceTranscriptTests {
             #expect((gui.windowContents[1]?.rowStore.count ?? 0) == count)
         }
         if let windows = expect["window_rows"] as? [String: [[String: Any]]] {
+            #expect(gui.windowContents.count == windows.count, "\(name) step \(index): committed pane count")
             for (key, rows) in windows {
                 guard let id = UInt16(key), let window = gui.windowContents[id] else {
                     Issue.record("\(name) step \(index): missing pane \(key)")

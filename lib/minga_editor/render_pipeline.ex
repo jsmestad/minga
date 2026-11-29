@@ -7,9 +7,8 @@ defmodule MingaEditor.RenderPipeline do
   1. **Layout** — computes screen rectangles via `Layout.put/1`.
   2. **Scroll** — applies pre-fetched per-window viewport and buffer data without process calls.
      See `RenderPipeline.Scroll`.
-  3. **Content** — builds display list draws for each window's lines,
-     gutter, and tildes. See `RenderPipeline.Content`.
-  4. **Agent content** — builds agent chat window content and prompt chrome.
+  3. **Agent content** builds the prompt and review panes first, because they can disappear after layout.
+  4. **Content** selects the frame base from the emitted pane set, then builds each buffer's window model.
   5. **Chrome** — builds modeline, minibuffer, overlays, separators,
      file tree, agent panel, and region definitions.
      See `RenderPipeline.Chrome`.
@@ -38,6 +37,7 @@ defmodule MingaEditor.RenderPipeline do
   alias MingaEditor.RenderPipeline.Scroll
   alias MingaEditor.WindowTree
   alias MingaEditor.Frontend.Emit
+  alias MingaEditor.Frontend.Emit.Context, as: EmitContext
   alias Minga.Telemetry
 
   # ── Orchestrator ───────────────────────────────────────────────────────────
@@ -85,8 +85,7 @@ defmodule MingaEditor.RenderPipeline do
   end
 
   @doc """
-  Runs the windows render pipeline stages: scroll, content, agent content,
-  chrome, compose, and emit.
+  Runs scroll, agent content, buffer content, chrome, compose, and emit in that order.
 
   Core rendering logic for buffer editing. Called directly by the
   pipeline dispatcher.
@@ -115,16 +114,32 @@ defmodule MingaEditor.RenderPipeline do
     # Scroll updates per-window viewports; rebuild the tree so overlay hit regions match what chrome renders.
     input = Input.refresh_focus_tree(input)
 
-    # Stage 3: Content (skips clean lines, updates window caches)
-    {buffer_frames, cursor_info, input} =
-      Telemetry.span([:minga, :render, :stage], %{stage: :content}, fn ->
-        Content.build_content(input, scrolls)
-      end)
-
-    # Stage 4: Agent chat window content (buffer pipeline + prompt chrome)
+    # Resolve actual companion panes before resident buffer builders decide whether to send a complete store.
     {agent_chat_frames, agent_cursor, input} =
       Telemetry.span([:minga, :render, :stage], %{stage: :agent_content}, fn ->
         Content.build_agent_chat_content(input, layout)
+      end)
+
+    intent = input.intent.frame
+
+    base_frame_seq =
+      Emit.frame_base(
+        input.caches,
+        intent.force_keyframe?,
+        EmitContext.acknowledgement_required?(intent),
+        fn id ->
+          Map.has_key?(scrolls, id) or
+            Enum.any?(agent_chat_frames, fn frame ->
+              Enum.any?(frame.models, &(&1.window_id == id))
+            end)
+        end
+      )
+
+    input = Input.with_base_frame_seq(input, base_frame_seq)
+
+    {buffer_frames, cursor_info, input} =
+      Telemetry.span([:minga, :render, :stage], %{stage: :content}, fn ->
+        Content.build_content(input, scrolls)
       end)
 
     # If the agent chat window set a cursor, use it (overrides buffer cursor).
@@ -157,10 +172,10 @@ defmodule MingaEditor.RenderPipeline do
 
     # Stage 7: Emit
     Telemetry.span([:minga, :render, :stage], %{stage: :emit}, fn ->
-      ctx = MingaEditor.Frontend.Emit.Context.from_input(input)
+      ctx = EmitContext.from_input(input)
 
       {updated_caches, updated_font_registry, updated_message_store, admission} =
-        Emit.emit(frame, ctx, chrome, input.caches)
+        Emit.emit(frame, ctx, chrome, input.caches, base_frame_seq)
 
       Input.accept_emit_results(
         input,

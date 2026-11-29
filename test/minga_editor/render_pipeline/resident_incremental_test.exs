@@ -8,6 +8,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias Minga.Buffer.EditDelta
   alias Minga.Editing.Search.Index
   alias Minga.Events.BufferChangedEvent
+  alias Minga.Frontend.Adapter.GUI.Caches, as: AdapterCaches
   alias Minga.Language.Highlight.Span, as: HighlightSpan
   alias Minga.Parser.EventCorrelation
   alias Minga.Search.IndexOwner
@@ -145,6 +146,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     input = RenderPipeline.compute_layout(input)
     layout = Layout.get(input)
 
+    input =
+      case state do
+        %{base_frame_seq: base} -> Input.with_base_frame_seq(input, base)
+        _ -> input
+      end
+
     {scrolls, input} = scroll_input(input, layout)
     {contents, _cursor, output} = Content.build_content(input, scrolls)
     renderer = BufferChanges.commit(renderer, output, intent)
@@ -168,6 +175,20 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     state = gui_state(content: long_content(line_count), rows: 12, cols: 60, filetype: :text)
     BufferProcess.set_option(state.workspace.buffers.active, :wrap, false)
     state
+  end
+
+  test "an unchanged resident pane sends full rows when it is absent from a nonzero frontend base" do
+    {initial, state} = build_frame(resident_state(64))
+    {_model, state} = build_frame(state)
+    state = Map.put(state, :base_frame_seq, 22)
+
+    {returning, _} = build_frame(state)
+    assert Enum.map(returning.rows, & &1.text) == String.split(long_content(64), "\n")
+
+    adapter = AdapterCaches.record_window_rows(AdapterCaches.new(), initial)
+    state = put_in(state.renderer.caches.adapter_gui_caches, adapter)
+    {present, _} = build_frame(state)
+    assert present.rows == []
   end
 
   defp warm_review_pair do
