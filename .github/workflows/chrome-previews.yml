@@ -129,6 +129,7 @@ jobs:
         env:
           PREVIEW_PROJECT_ROOT: ${{ github.workspace }}/before
           PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/before
+          MINGA_STARTUP_TIMER: "1"
         run: |
           set -o pipefail
           bash after/scripts/preview.sh --all 2>&1 | tee "$RUNNER_TEMP/chrome-previews/before.log"
@@ -136,14 +137,15 @@ jobs:
       - name: Capture after from the proposed checkout
         env:
           PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/after
+          MINGA_STARTUP_TIMER: "1"
         run: |
           set -o pipefail
           status=0
           MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive bash after/scripts/preview.sh --all 2>&1 \
             | tee "$RUNNER_TEMP/chrome-previews/after.log" || status=$?
-          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=activate PREVIEW_OUTPUT_DIR="$RUNNER_TEMP/chrome-previews/activation-control" \
+          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=direct-present PREVIEW_OUTPUT_DIR="$RUNNER_TEMP/chrome-previews/submit-api-control" \
             bash after/scripts/preview.sh AgentChromeView 2>&1 \
-            | tee "$RUNNER_TEMP/chrome-previews/activation-control.log" || true
+            | tee "$RUNNER_TEMP/chrome-previews/submit-api-control.log" || true
           exit "$status"
 
       - name: Build contact sheets and exact pixel manifest

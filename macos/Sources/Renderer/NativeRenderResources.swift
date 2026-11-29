@@ -400,7 +400,13 @@ struct NativeRenderFactories {
             }
         },
         schedulePresentation: { command, drawable, completion in
-            command.present(drawable)
+            if nativeActivationDiagnosticMode == "direct-present" {
+                traceNativeActivation("submit_api=drawable_present drawable=\(drawable.drawableID)")
+                drawable.present()
+            } else {
+                traceNativeActivation("submit_api=command_buffer_present drawable=\(drawable.drawableID)")
+                command.present(drawable)
+            }
             command.addCompletedHandler { @Sendable completed in
                 let succeeded = completed.status == .completed
                 let status = Int(completed.status.rawValue)
