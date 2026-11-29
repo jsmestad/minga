@@ -19,6 +19,7 @@ defmodule Minga.Parser.FaultCorpusTest do
   # async: false: every scenario spawns the real minga-parser OS process through Port.open/2.
   use ExUnit.Case, async: false
 
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.Parser.Protocol
   alias Minga.Protocol.Opcodes
 
@@ -554,7 +555,7 @@ defmodule Minga.Parser.FaultCorpusTest do
   defp deadline(timeout), do: System.monotonic_time(:millisecond) + timeout
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  # A fresh buffer and a known document: the span count must match a fresh process.
+  # A fresh buffer and a known document: the record count must match a fresh process.
   defp health(port) do
     send_frame(port, [{:set_language, 77, "json"}], %{})
     send_frame(port, [{:parse, 77, 1, @health_document}], %{})
@@ -562,7 +563,7 @@ defmodule Minga.Parser.FaultCorpusTest do
     case barrier(port, @answer_timeout) do
       {:ok, events} ->
         Enum.find_value(events, :no_spans, fn
-          {:highlight_spans, 77, 1, spans} -> {:ok, length(spans)}
+          {:highlight_line_spans, 77, 1, lines} -> {:ok, record_count(lines)}
           _ -> nil
         end)
 
@@ -654,14 +655,17 @@ defmodule Minga.Parser.FaultCorpusTest do
   end
 
   defp assert_expected({:spans, buffer, version}, events, name) do
-    assert Enum.any?(events, &match?({:highlight_spans, ^buffer, ^version, _}, &1)),
-           "#{name}: no highlight spans for buffer #{buffer} version #{version}"
+    assert Enum.any?(events, &match?({:highlight_line_spans, ^buffer, ^version, _}, &1)),
+           "#{name}: no highlight line spans for buffer #{buffer} version #{version}"
   end
 
   defp assert_expected({:span_events, count}, events, name) do
-    assert Enum.count(events, &match?({:highlight_spans, _, _, _}, &1)) == count,
-           "#{name}: expected highlight spans for #{count} buffers"
+    assert Enum.count(events, &match?({:highlight_line_spans, _, _, _}, &1)) == count,
+           "#{name}: expected highlight line spans for #{count} buffers"
   end
+
+  defp record_count(lines),
+    do: lines |> Tuple.to_list() |> Enum.sum_by(&div(byte_size(&1), LineSpans.record_size()))
 
   defp assert_log(events, text, name), do: assert_expected({:log, text}, events, name)
 

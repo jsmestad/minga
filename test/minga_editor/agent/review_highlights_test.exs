@@ -1,6 +1,8 @@
 defmodule MingaEditor.Agent.ReviewHighlightsTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Language.Highlight.LineSpans
+  alias Minga.Test.LineSpansEncoder
   alias Minga.Language.Highlight.Span
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.ReviewHighlights
@@ -85,7 +87,7 @@ defmodule MingaEditor.Agent.ReviewHighlightsTest do
     assert Enum.any?(requests, &match?({^old_key, "elixir", @before}, &1))
 
     # Both answers may arrive; the first installs and the duplicate is stale.
-    result = {:ready, [], ReviewHighlights.pack_spans([])}
+    result = {:ready, [], LineSpans.pack({<<>>})}
     assert {:accepted, store} = ReviewHighlights.complete(store, old_key, result)
     assert ReviewHighlights.complete(store, old_key, result) == :stale
   end
@@ -97,16 +99,20 @@ defmodule MingaEditor.Agent.ReviewHighlightsTest do
       {:planned, store, [{key, _language, _source} | _rest]} =
         ReviewHighlights.plan(ReviewHighlights.new(), review)
 
-      result = {:ready, ["keyword"], ReviewHighlights.pack_spans([Span.new(0, 9, 0)])}
+      result = ReviewHighlights.pack_result({:ok, ["keyword"], keyword_lines()})
       assert {:accepted, store} = ReviewHighlights.complete(store, key, result)
       assert ReviewHighlights.complete(store, key, result) == :stale
       assert ReviewHighlights.complete(store, {"elixir", "other"}, result) == :stale
     end
   end
 
-  test "packed spans round-trip every field" do
-    spans = [Span.new(0, 9, 3, 7, 1), Span.new(10, 4_000_000, 65_000, 0, 0)]
-    assert spans |> ReviewHighlights.pack_spans() |> ReviewHighlights.unpack_spans() == spans
+  test "a parse result is packed into one binary that unpacks to the same line records" do
+    lines =
+      LineSpansEncoder.encode([Span.new(0, 9, 3, 7, 1), Span.new(10, 14, 2)], "defmodule\nA do\n")
+
+    assert {:ready, ["a", "b"], packed} = ReviewHighlights.pack_result({:ok, ["a", "b"], lines})
+    assert is_binary(packed)
+    assert LineSpans.unpack(packed) == lines
   end
 
   test "parser failures become an unavailable result" do
@@ -132,9 +138,11 @@ defmodule MingaEditor.Agent.ReviewHighlightsTest do
 
   defp complete_all(store, requests) do
     Enum.reduce(requests, store, fn {key, _language, _source}, store ->
-      result = {:ready, ["keyword"], ReviewHighlights.pack_spans([Span.new(0, 9, 0)])}
+      result = ReviewHighlights.pack_result({:ok, ["keyword"], keyword_lines()})
       {:accepted, store} = ReviewHighlights.complete(store, key, result)
       store
     end)
   end
+
+  defp keyword_lines, do: LineSpansEncoder.encode([Span.new(0, 9, 0)], "defmodule")
 end

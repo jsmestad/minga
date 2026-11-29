@@ -13,7 +13,6 @@ defmodule Minga.Parser.Protocol do
 
   alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
-  alias Minga.Language.Highlight.Span
   alias Minga.Language.Symbol
   alias Minga.Parser.StructuralNavResult
 
@@ -38,9 +37,7 @@ defmodule Minga.Parser.Protocol do
   @op_set_tags_query Opcodes.set_tags_query()
   @op_request_textobject_target Opcodes.request_textobject_target()
   @op_request_document_symbols Opcodes.request_document_symbols()
-  @op_highlight_spans Opcodes.highlight_spans()
   @op_highlight_line_spans Opcodes.highlight_line_spans()
-  @line_span_record_size LineSpans.record_size()
   @op_highlight_names Opcodes.highlight_names()
   @op_grammar_loaded Opcodes.grammar_loaded()
   @op_language_at_response Opcodes.language_at_response()
@@ -306,19 +303,12 @@ defmodule Minga.Parser.Protocol do
   """
   @spec decode_event(binary()) :: {:ok, term()} | :unknown | {:error, :malformed}
 
-  def decode_event(<<@op_highlight_spans, buffer_id::32, version::32, count::32, rest::binary>>) do
-    case decode_spans(rest, count, []) do
-      {:ok, spans} -> {:ok, {:highlight_spans, buffer_id, version, spans}}
-      :error -> {:error, :malformed}
-    end
-  end
-
-  # The spans of the highlight_spans before it, grouped by line (#4475). Only the framing is checked here: each line
-  # becomes a sub-binary of the payload, and `Minga.Language.Highlight.LineSpans` owns its records.
+  # A highlight result's spans, grouped by line (#4475). Only the framing is checked here: each line becomes a
+  # sub-binary of the payload, and `Minga.Language.Highlight.LineSpans` owns its records.
   def decode_event(
         <<@op_highlight_line_spans, buffer_id::32, version::32, line_count::32, rest::binary>>
       ) do
-    case slice_lines(rest, line_count, []) do
+    case LineSpans.slice(rest, line_count) do
       {:ok, lines} -> {:ok, {:highlight_line_spans, buffer_id, version, lines}}
       :error -> {:error, :malformed}
     end
@@ -428,43 +418,6 @@ defmodule Minga.Parser.Protocol do
   end
 
   # ── Private decode helpers ──
-
-  @spec decode_spans(binary(), non_neg_integer(), [Span.t()]) :: {:ok, [Span.t()]} | :error
-  defp decode_spans(_rest, 0, acc), do: {:ok, Enum.reverse(acc)}
-
-  defp decode_spans(
-         <<start_byte::32, end_byte::32, capture_id::16, pattern_index::16, layer::16,
-           rest::binary>>,
-         remaining,
-         acc
-       ) do
-    span = %Span{
-      start_byte: start_byte,
-      end_byte: end_byte,
-      capture_id: capture_id,
-      pattern_index: pattern_index,
-      layer: layer
-    }
-
-    decode_spans(rest, remaining - 1, [span | acc])
-  end
-
-  defp decode_spans(_rest, _remaining, _acc), do: :error
-
-  # O(lines). A line of more than 64 bytes shares the payload; the BEAM copies a shorter one, which costs no more.
-  @spec slice_lines(binary(), non_neg_integer(), [LineSpans.line()]) ::
-          {:ok, LineSpans.lines()} | :error
-  defp slice_lines(<<>>, 0, acc), do: {:ok, acc |> Enum.reverse() |> List.to_tuple()}
-
-  defp slice_lines(
-         <<count::32, line::binary-size(count * @line_span_record_size), rest::binary>>,
-         remaining,
-         acc
-       )
-       when remaining > 0,
-       do: slice_lines(rest, remaining - 1, [line | acc])
-
-  defp slice_lines(_rest, _remaining, _acc), do: :error
 
   @spec decode_fold_ranges(binary(), non_neg_integer(), [
           {non_neg_integer(), non_neg_integer()}

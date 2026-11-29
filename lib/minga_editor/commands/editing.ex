@@ -730,43 +730,45 @@ defmodule MingaEditor.Commands.Editing do
     end
   end
 
+  # A comment capture reads the lines its span covers, from one snapshot of the buffer.
   @spec scope_at_highlight(Highlight.t(), pid(), Document.position()) :: Highlight.scope()
   defp scope_at_highlight(highlight, buf, {line, col} = position) do
-    content = Buffer.content(buf)
-    scope = Highlight.scope_at(highlight, byte_offset_for_position(buf, position), content)
-    scope_at_highlight(scope, highlight, buf, content, line, col)
+    snapshot = Buffer.snapshot(buf)
+    line_text = &Minga.Buffer.Lines.fetch(snapshot, &1)
+    scope = Highlight.scope_at(highlight, position, line_text)
+    scope_at_highlight(scope, highlight, buf, line_text, line, col)
   end
 
   @spec scope_at_highlight(
           Highlight.scope(),
           Highlight.t(),
           pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           non_neg_integer()
         ) :: Highlight.scope()
-  defp scope_at_highlight(:code, highlight, buf, content, line, col) do
-    if line_comment_scope_at_eol?(highlight, buf, content, line, col),
+  defp scope_at_highlight(:code, highlight, buf, line_text, line, col) do
+    if line_comment_scope_at_eol?(highlight, buf, line_text, line, col),
       do: :comment,
       else: :code
   end
 
-  defp scope_at_highlight(scope, _highlight, _buf, _content, _line, _col), do: scope
+  defp scope_at_highlight(scope, _highlight, _buf, _line_text, _line, _col), do: scope
 
   @line_comment_block_prefixes ["/*", "<!--", "<%!--", "{-", "(*"]
 
   @spec line_comment_scope_at_eol?(
           Highlight.t(),
           pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           non_neg_integer()
         ) :: boolean()
-  defp line_comment_scope_at_eol?(highlight, buf, content, line, col) do
-    with [line_text] when col == byte_size(line_text) <- Buffer.lines(buf, line, 1),
+  defp line_comment_scope_at_eol?(highlight, buf, line_text, line, col) do
+    with text when is_binary(text) and col == byte_size(text) <- line_text.(line),
          token when is_binary(token) <- language_comment_token(Buffer.filetype(buf)) do
       line_comment_token?(token) and
-        line_comment_scope_before_cursor?(highlight, buf, content, line, line_text)
+        line_comment_scope_before_cursor?(highlight, line_text, line, text)
     else
       _ -> false
     end
@@ -779,33 +781,20 @@ defmodule MingaEditor.Commands.Editing do
 
   @spec line_comment_scope_before_cursor?(
           Highlight.t(),
-          pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           String.t()
         ) :: boolean()
-  defp line_comment_scope_before_cursor?(_highlight, _buf, _content, _line, ""), do: false
+  defp line_comment_scope_before_cursor?(_highlight, _line_text, _line, ""), do: false
 
-  defp line_comment_scope_before_cursor?(highlight, buf, content, line, line_text) do
-    trimmed_line = String.trim_trailing(line_text)
-    trimmed_col = byte_size(trimmed_line)
+  defp line_comment_scope_before_cursor?(highlight, line_text, line, text) do
+    trimmed_col = text |> String.trim_trailing() |> byte_size()
 
     if trimmed_col == 0 do
       false
     else
-      comment_scope_at_byte?(highlight, buf, content, line, trimmed_col - 1)
+      Highlight.scope_at(highlight, {line, trimmed_col - 1}, line_text) == :comment
     end
-  end
-
-  @spec comment_scope_at_byte?(
-          Highlight.t(),
-          pid(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer()
-        ) :: boolean()
-  defp comment_scope_at_byte?(highlight, buf, content, line, col) do
-    Highlight.scope_at(highlight, byte_offset_for_position(buf, {line, col}), content) == :comment
   end
 
   @spec highlight_for_buffer(state(), pid()) :: Highlight.t() | nil
@@ -815,11 +804,6 @@ defmodule MingaEditor.Commands.Editing do
   end
 
   defp highlight_for_buffer(_state, _buf), do: nil
-
-  @spec byte_offset_for_position(pid(), Document.position()) :: non_neg_integer()
-  defp byte_offset_for_position(buf, {line, col}) do
-    Buffer.byte_offset_for_line(buf, line) + col
-  end
 
   # ── Private autopair helpers ──────────────────────────────────────────────
 

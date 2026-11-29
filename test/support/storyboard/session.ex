@@ -1060,8 +1060,23 @@ defmodule Minga.Test.Storyboard.Session do
 
     state.parser.highlighting.highlights
     |> Map.values()
-    |> Enum.map(&tuple_size(&1.spans))
+    |> Enum.map(&syntax_span_count/1)
     |> Enum.max(fn -> 0 end)
+  end
+
+  # Every span has exactly one record that is not continued from the line above.
+  @spec syntax_span_count(MingaEditor.UI.Highlight.t()) :: non_neg_integer()
+  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: nil}), do: 0
+
+  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: store}) do
+    store
+    |> Minga.Language.Highlight.LineSpans.lines()
+    |> Tuple.to_list()
+    |> Enum.sum_by(fn line ->
+      line
+      |> Minga.Language.Highlight.LineSpans.records()
+      |> Enum.count(&(not &1.continued_above))
+    end)
   end
 
   @doc """
@@ -1419,7 +1434,9 @@ defmodule Minga.Test.Storyboard.Session do
       end
 
     highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
-    tuple_size(highlight.spans) > 0 and MingaEditor.UI.Highlight.parse_settled?(highlight)
+
+    MingaEditor.UI.Highlight.has_line_spans?(highlight) and
+      MingaEditor.UI.Highlight.parse_settled?(highlight)
   end
 
   # The relay is a supervised child of the test, stopped with the session.

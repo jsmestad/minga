@@ -52,16 +52,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  # Installs `spans` the way a parse result does: absolute spans, and per-line records.
+  # Installs `spans` the way a parse result does, as per-line records.
   # The records are for the buffer's current text and change sequence.
   defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
     {_version, sequence} = BufferProcess.sync_revision(buffer)
     correlation = EventCorrelation.new(make_ref(), version, sequence)
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
 
-    highlight
-    |> Highlight.put_spans(version, spans)
-    |> Highlight.put_line_spans(correlation, lines)
+    Highlight.put_line_spans(highlight, correlation, lines)
   end
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
@@ -95,7 +93,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   end
 
   # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
-  # It sends spans, then line spans, under one correlation.
+  # It sends the result's line spans under the parse's correlation.
   defp deliver_parse(%{editor: editor} = state, spans) do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
@@ -104,17 +102,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
 
-    editor =
-      Enum.reduce([{:highlight_spans, spans}, {:highlight_line_spans, lines}], editor, fn payload,
-                                                                                          editor ->
-        {editor, _effects} =
-          HighlightHandler.handle(
-            editor,
-            {:minga_highlight, {:buffer_event, buffer, correlation, payload}}
-          )
-
-        editor
-      end)
+    {editor, _effects} =
+      HighlightHandler.handle(
+        editor,
+        {:minga_highlight, {:buffer_event, buffer, correlation, {:highlight_line_spans, lines}}}
+      )
 
     %{state | editor: editor}
   end

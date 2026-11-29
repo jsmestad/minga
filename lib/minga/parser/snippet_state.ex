@@ -3,16 +3,21 @@ defmodule Minga.Parser.SnippetState do
   Owned state for isolated synchronous snippet-highlight requests.
   """
 
-  alias Minga.Language.Highlight.Span
+  alias Minga.Language.Highlight.LineSpans
 
   @snippet_buffer_id_start 4_000_000_000
 
   @type pending_highlight :: %{
           from: GenServer.from(),
           names: [String.t()] | nil,
-          spans: [Span.t()] | nil,
+          lines: LineSpans.lines() | nil,
           timer_ref: reference()
         }
+
+  @typedoc """
+  What a snippet highlight request replies: the capture names and the per-line records of the snippet, or why there are none.
+  """
+  @type result :: {:ok, [String.t()], LineSpans.lines()} | :unsupported | :timeout | :unavailable
 
   defstruct next_buffer_id: @snippet_buffer_id_start, pending: %{}
 

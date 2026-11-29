@@ -1,6 +1,7 @@
 defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Core.Decorations
   alias Minga.Language.Highlight.Span
   alias MingaEditor.UI.Theme
@@ -68,7 +69,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       highlight =
         Highlight.new()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(0, 3, 0)])
+        |> HighlightFixture.with_spans([Span.new(0, 3, 0)], "x = 12345")
 
       after_fp = ContentHelpers.context_fingerprint(%{ctx | highlight: highlight}, true)
 
@@ -79,10 +80,10 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       highlight_v1 =
         Highlight.new()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(0, 3, 0)])
+        |> HighlightFixture.with_spans([Span.new(0, 3, 0)], "x = 12345")
 
       highlight_v2 =
-        Highlight.put_spans(highlight_v1, 2, [Span.new(4, 7, 0)])
+        HighlightFixture.with_spans(highlight_v1, [Span.new(4, 7, 0)], "x = 12345")
 
       ctx = %Context{
         viewport: Viewport.new(20, 80),
@@ -99,7 +100,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       highlight =
         Highlight.new()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(0, 3, 0)])
+        |> HighlightFixture.with_spans([Span.new(0, 3, 0)], "x = 12345")
 
       themed_highlight = Highlight.retheme(highlight, Theme.get!(:one_light))
 
@@ -229,7 +230,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       parser =
         Highlight.new(%{"keyword" => [fg: 0xFF0000], "@lsp.type.variable" => [fg: 0x00FF00]})
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(0, 5, 0)])
+        |> HighlightFixture.with_spans([Span.new(0, 5, 0)], "x = 12345")
 
       semantic = {0, {"@lsp.type.variable"}, {Span.new(0, 5, 0, 0, 2)}}
 
@@ -253,7 +254,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       ctx = ContentHelpers.window_highlight(state, window)
 
       assert [{"hello", face}] =
-               Highlight.styles_for_visible_lines(ctx, [{"hello", 0}]) |> List.first()
+               Highlight.styles_for_visible_lines(ctx, 0, [{"hello", 0}], nil) |> List.first()
 
       assert face.fg == 0x123456
       assert state.intent.frame.highlighting.highlights[buffer] == parser

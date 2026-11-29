@@ -132,7 +132,6 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 
 | Opcode | Name | Size | Description |
 |--------|------|------|-------------|
-| `0x30` | highlight_spans | 13 + count × 14 | Syntax highlight byte ranges |
 | `0x31` | highlight_names | 3 + variable | Capture name list for spans |
 | `0x32` | grammar_loaded | 4 + name_len | Grammar load success/failure |
 | `0x33` | language_at_response | 7 + name_len | Language at a byte offset |
@@ -148,7 +147,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x3D` | node_info | 6 or 24 + type_len | Structural navigation target range and node type |
 | `0x3E` | document_symbols_result | 9 + variable | Document symbols of a buffer |
 | `0x3F` | parse_complete | 9 | The last message of a parse |
-| `0x41` | highlight_line_spans | 13 + line_count × 4 + records × 19 | The same highlight spans grouped by line, each clipped to its line |
+| `0x41` | highlight_line_spans | 13 + line_count × 4 + records × 19 | A highlight result's spans grouped by line, each clipped to its line |
 
 ### Frontend → BEAM (Diagnostics)
 
@@ -596,9 +595,9 @@ source:     [source_len]u8  UTF-8 encoded buffer content
 
 Total size: 9 + source_len bytes.
 
-**Behavior:** Parse the source text with the currently active grammar. Run the highlight query (and injection query, if set) against the parse tree. Send back `highlight_names` (if capture names changed) followed by `highlight_spans` with the version counter, and right after it `highlight_line_spans` for the same spans. If injection regions are found, also send `injection_ranges`. If the buffer's last `injection_ranges` was non-empty and this parse finds none, send an empty `injection_ranges` once so the BEAM drops the old regions.
+**Behavior:** Parse the source text with the currently active grammar. Run the highlight query (and injection query, if set) against the parse tree. Send back `highlight_names` (if capture names changed) followed by `highlight_line_spans` with the version counter. If injection regions are found, also send `injection_ranges`. If the buffer's last `injection_ranges` was non-empty and this parse finds none, send an empty `injection_ranges` once so the BEAM drops the old regions.
 
-The version counter prevents stale results: the BEAM discards spans with a version lower than the most recently requested parse. The frontend should include the version from the request in the `highlight_spans` response.
+The version counter prevents stale results: the BEAM discards a result with a version lower than the most recently requested parse. The parser includes the version from the request in the `highlight_line_spans` response.
 
 ### `0x22` set_highlight_query
 
@@ -662,39 +661,14 @@ Total size: 9 bytes.
 
 ## Highlight Responses (Frontend → BEAM)
 
-### `0x30` highlight_spans
-
-Syntax highlight byte ranges with capture IDs.
-
-```
-opcode:    u8  = 0x30
-buffer_id: u32           the buffer that was parsed
-version:   u32           version from the parse request
-count:     u32           number of spans
-spans:     [count × 14]  array of spans
-```
-
-Each span:
-```
-start_byte:    u32           start byte offset in source
-end_byte:      u32           end byte offset in source (exclusive)
-capture_id:    u16           index into the capture names list
-pattern_index: u16           index of the query pattern that matched (higher is more specific)
-layer:         u16           0 for the outer language, 1 or more for an injected language
-```
-
-Total size: 13 + count × 14 bytes.
-
-**Behavior:** Spans are sorted by `(start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC)`. Spans equal in all four keep the order in which the query cursor yields them within their match: parent node before child, and a node's names in the order the pattern lists them. So one node captured as `(comment) @comment @spell` lists `comment` first in every result. The BEAM uses a first-wins walk: the first span covering a byte position determines its style. Higher-layer spans (from injection languages) take priority over lower-layer spans (from the outer language) at the same position.
-
 ### `0x41` highlight_line_spans
 
-The spans of the `highlight_spans` message just before it, grouped by the line they touch and clipped to that line ([#4475](https://github.com/jsmestad/minga/issues/4475)). An absolute byte offset changes for every span below an edit, so two results of a large file differ almost everywhere. Columns relative to a line do not: a line whose highlights did not change has the same bytes in both results, wherever it moved, so the editor can find the changed lines by comparing each line's bytes. The editor does not read this message yet.
+A highlight result: the spans of one parse, grouped by the line they touch and clipped to that line ([#4475](https://github.com/jsmestad/minga/issues/4475)). It is the only highlight message of a parse. An absolute byte offset changes for every span below an edit, so two results of a large file would differ almost everywhere. Columns relative to a line do not: a line whose highlights did not change has the same bytes in both results, wherever it moved, so the editor finds the changed lines by comparing each line's bytes, and paints a line from its own records without reading the lines before it.
 
 ```
 opcode:     u8  = 0x41
 buffer_id:  u32          the buffer that was parsed
-version:    u32          version from the parse request, the same as the highlight_spans before it
+version:    u32          version from the parse request
 line_count: u32          number of lines of the parsed text
 lines:      [line_count] each line in order: count:u32, then count records
 ```
@@ -704,9 +678,9 @@ Each record:
 start_col:     u32   byte column where the span starts on this line, 0 if it started on an earlier line
 end_col:       u32   byte column where the span ends on this line, 0xFFFFFFFF if it continues past the line
 width:         u32   the whole span's byte width (end_byte - start_byte), the same on every line
-capture_id:    u16   as in highlight_spans
-pattern_index: u16   as in highlight_spans
-layer:         u16   as in highlight_spans
+capture_id:    u16   index into the capture names list (highlight_names)
+pattern_index: u16   index of the query pattern that matched (higher is more specific)
+layer:         u16   0 for the outer language, 1 or more for an injected language
 flags:         u8    bit 0: continued_above, the span started on an earlier line
                      bit 1: continues_below, the span continues on the next line
 ```
@@ -722,11 +696,13 @@ Total size: 13 + line_count × 4 + records × 19 bytes, where records is the sum
 - A span that ends exactly at the start of a line has no record on that line. Its record on the line before ends at that line's full length, `\n` included, so `line start + end_col` is the span's end byte.
 - A zero-width span has one record, on its start line, with `start_col == end_col`.
 
-**Order.** Within a line, records keep the order of the spans in `highlight_spans`. Because those are sorted by start byte, the records of spans that started on earlier lines come first, then the spans that start on this line.
+**Order.** The parser sorts a result's spans by `(start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC)`. Spans equal in all four keep the order in which the query cursor yields them within their match: parent node before child, and a node's names in the order the pattern lists them, so one node captured as `(comment) @comment @spell` lists `comment` first in every result. Within a line, records keep that order. So the records of spans that started on earlier lines come first, then the spans that start on this line, and the k-th record continued from above on a line belongs to the same span as the k-th record that continues below on the line before.
 
-**Expanding back to spans.** Each span has exactly one record with `continued_above` clear. Reading those line by line, each gives `start_byte = line start + start_col` and `end_byte = start_byte + width`, and the list they make equals the spans of `highlight_spans`, in order. `Minga.Language.Highlight.LineSpans.expand/2` does this, and the parser's tests check it for every vendored grammar after a cold parse and after generated edits.
+**Precedence.** Where spans overlap, the editor paints the one with the higher layer (an injected language over the outer one), then the narrower span (`width`), then the higher `pattern_index`, and among equals the span that comes first.
 
-**Decoding.** `Minga.Parser.Protocol` checks the framing (`line_count`, every `count`, and an exact total length; a truncated frame or trailing bytes is malformed) and returns `{:highlight_line_spans, buffer_id, version, lines}`, where `lines` is a tuple with one binary per line holding that line's records. It does not decode records. `Minga.Language.Highlight.LineSpans` owns the record format. Snippet highlights (`highlight_source`) also send this message, because the parser cannot tell their temporary buffers from real ones. The BEAM drops it by buffer id, like any other late snippet event.
+**Expanding back to spans.** Each span has exactly one record with `continued_above` clear. Reading those line by line, each gives `start_byte = line start + start_col` and `end_byte = start_byte + width`, and the list they make is the parser's spans, in order. `Minga.Language.Highlight.LineSpans.expand/2` does this for tests. The parser's tests compare every frame with the highlighter's spans in memory for every vendored grammar, after a cold parse and after generated edits.
+
+**Decoding.** `Minga.Parser.Protocol` checks the framing (`line_count`, every `count`, and an exact total length; a truncated frame or trailing bytes is malformed) and returns `{:highlight_line_spans, buffer_id, version, lines}`, where `lines` is a tuple with one binary per line holding that line's records. It does not decode records. `Minga.Language.Highlight.LineSpans` owns the record format. Snippet highlights (`highlight_source`) end with this message too: the BEAM replies to the caller with the snippet's capture names and its lines, then closes the temporary buffer, and drops anything that arrives for it later by buffer id. A result with every line empty clears a buffer's highlights.
 
 ### `0x31` highlight_names
 
@@ -744,7 +720,7 @@ name_len: u16           byte length of name
 name:     [name_len]u8  capture name (e.g., "keyword", "string", "comment")
 ```
 
-**Behavior:** Sent before or alongside `highlight_spans` whenever the set of capture names changes (typically on first parse or language switch). The BEAM maps capture names to theme colors. The `capture_id` in each span is an index into this list.
+**Behavior:** Sent before `highlight_line_spans` whenever the set of capture names changes (typically on first parse or language switch). The BEAM maps capture names to theme colors. The `capture_id` in each record is an index into this list.
 
 ### `0x32` grammar_loaded
 
@@ -790,7 +766,7 @@ name_len:   u16           byte length of language name
 name:       [name_len]u8  language name for this region
 ```
 
-**Behavior:** Sent after `highlight_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
+**Behavior:** Sent after `highlight_line_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
 
 ### `0x42` request_textobject_target
 
@@ -945,7 +921,7 @@ Total size: 5 bytes.
 
 ### `0x3F` parse_complete
 
-The last message of every parse that sent `highlight_spans`, from `parse_buffer` and from `edit_buffer`, including a parse that failed and sent empty spans.
+The last message of every parse that sent `highlight_line_spans`, from `parse_buffer` and from `edit_buffer`, including a parse that failed and sent every line empty.
 
 ```
 opcode:     u8  = 0x3F
@@ -955,7 +931,7 @@ version:    u32          version from the parse request
 
 Total size: 9 bytes.
 
-**Behavior:** A parse sends `highlight_names`, `highlight_spans` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans, injection ranges and fold ranges follow, and `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the spans ended a parse and the fold ranges that followed could miss the frame the spans scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)).
+**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans, injection ranges and fold ranges follow, and `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)).
 
 ---
 
@@ -993,7 +969,7 @@ Total size: 4 + msg_len bytes.
 
 **Malformed payloads:** If a payload is too short for its opcode's expected format, the receiver should log a warning and discard the message.
 
-**Highlight version mismatches:** The BEAM discards `highlight_spans` responses where the version is lower than the most recently requested version. This prevents stale async results from overwriting current highlights.
+**Highlight version mismatches:** The BEAM discards `highlight_line_spans` responses where the version is lower than the most recently requested version. This prevents stale async results from overwriting current highlights.
 
 **Protocol version mismatches:** If a frontend's handshake `protocol_version` does not match the BEAM's compiled-in version, the BEAM does not mark the frontend ready and sends a single `protocol_error` (0x18) instead of streaming render frames. See "Protocol Version Negotiation".
 
@@ -1027,7 +1003,7 @@ A frontend that receives `protocol_error` should display the message as a blocki
 
 ### Current design
 
-Tree-sitter parsing runs in a dedicated `minga-parser` Zig process, separate from the rendering frontend. The rendering frontend handles the surviving render-transport and lifecycle commands (`begin_frame`, `commit_frame`, `set_cursor_shape`, `set_title`, `set_window_bg`, `protocol_error`, `renderer_shutdown`, `application_quit_response`, `gui_request`) plus GUI chrome (`0x70+`). The parser process handles highlight commands (`0x20`-`0x2F`) and sends highlight responses (`0x30`-`0x3F` and `0x41`). Both use the same `{:packet, 4}` framing on their respective stdin/stdout pipes. The BEAM manages both Port processes, routing commands to the appropriate one. Zig is parser infrastructure only; the legacy Zig terminal renderer was removed in #2223.
+Tree-sitter parsing runs in a dedicated `minga-parser` Zig process, separate from the rendering frontend. The rendering frontend handles the surviving render-transport and lifecycle commands (`begin_frame`, `commit_frame`, `set_cursor_shape`, `set_title`, `set_window_bg`, `protocol_error`, `renderer_shutdown`, `application_quit_response`, `gui_request`) plus GUI chrome (`0x70+`). The parser process handles highlight commands (`0x20`-`0x2F`) and sends highlight responses (`0x31`-`0x3F` and `0x41`). Both use the same `{:packet, 4}` framing on their respective stdin/stdout pipes. The BEAM manages both Port processes, routing commands to the appropriate one. Zig is parser infrastructure only; the legacy Zig terminal renderer was removed in #2223.
 
 This separation means rendering frontends (Swift/Metal, GTK4, Go/Bubble Tea) only need to implement render commands. Tree-sitter parsing is handled by the shared parser process regardless of which frontend is active.
 

@@ -388,51 +388,6 @@ defmodule Minga.Test.EditorCase do
   end
 
   # ── Highlight injection helpers ─────────────────────────────────────────────
-  @doc """
-  Injects highlight state into the editor and waits for it to be fully processed.
-  Flushes any pending messages (like `:setup_highlight` from the `:ready` handler)
-  before injecting, then syncs again to ensure the highlight state is applied
-  before the test continues.
-  """
-  @spec inject_highlights(editor_ctx(), [String.t()], non_neg_integer(), [map()]) :: editor_ctx()
-  def inject_highlights(ctx, capture_names, version \\ 1, spans) do
-    # Flush pending messages (e.g. :setup_highlight from :ready)
-    _ = sync_editor(ctx.editor)
-
-    # Ensure the active buffer has a registered parser buffer_id so the
-    # highlight event handlers can route the message correctly. Previously
-    # this used a hardcoded buffer_id=0 with a fallback to active buffer,
-    # but that fallback was removed (it could misroute spans to the wrong
-    # buffer after a buffer switch).
-    #
-    # For test buffers that don't have a recognized filetype (no tree-sitter
-    # grammar), setup_highlight won't assign a buffer_id. We use
-    # :sys.replace_state to directly assign one, which is safe in tests.
-    buffer_id = ensure_test_buffer_id(ctx.editor)
-
-    send(ctx.editor, {:minga_input, {:highlight_names, buffer_id, capture_names}})
-    send(ctx.editor, {:minga_input, {:highlight_spans, buffer_id, version, spans}})
-    # Sync: ensure both messages have been processed before returning
-    _ = sync_editor(ctx.editor)
-    ctx
-  end
-
-  # Ensures the active buffer has a registered parser buffer ID.
-  @spec ensure_test_buffer_id(pid()) :: non_neg_integer()
-  defp ensure_test_buffer_id(editor) do
-    case get_editor_state(editor).workspace.buffers.active do
-      nil ->
-        0
-
-      buffer_pid ->
-        Minga.Parser.Manager.buffer_id(buffer_pid) ||
-          Minga.Parser.Manager.register_buffer(
-            buffer_pid,
-            %Minga.Parser.BufferConfig{language: "elixir"}
-          )
-    end
-  end
-
   # ── Key sending helpers ──────────────────────────────────────────────────────
   @doc false
   @spec assert_rendering_enabled!(editor_ctx(), String.t()) :: :ok

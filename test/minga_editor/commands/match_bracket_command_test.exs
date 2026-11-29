@@ -90,7 +90,7 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
     state = HighlightSync.setup_for_buffer(state)
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_spans, _spans}}},
+                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _lines}}},
                    @sync_timeout
 
     {state, buffer}

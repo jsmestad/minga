@@ -1,6 +1,7 @@
 defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Buffer
   alias Minga.Frontend.Adapter.GUI.PickerEncoder
   alias Minga.Language.Highlight.Span
@@ -284,7 +285,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       highlight =
         Highlight.new(%{"keyword" => [fg: 0x123456, bold: true]})
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(4, 5, 0)])
+        |> HighlightFixture.with_spans([Span.new(4, 5, 0)], Enum.join(lines, "\n"))
 
       state = TestHelpers.base_state(port_manager: nil)
       buffers = Buffers.add_background(state.workspace.buffers, buffer)

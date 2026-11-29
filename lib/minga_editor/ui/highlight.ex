@@ -2,27 +2,17 @@ defmodule MingaEditor.UI.Highlight do
   @moduledoc """
   Stores and queries tree-sitter highlight state for a buffer.
 
-  Holds the current highlight spans as a tuple of `Minga.Language.Highlight.Span`
-  structs, plus capture names, version counter, and theme. Provides `styles_for_line/3`
-  to split a line into styled segments for rendering.
-
-  ## Finding the spans at a position
-
-  The span tuple is sorted by start byte, but the end bytes are not ordered: a block comment or heredoc that starts
-  far above a position still covers it. Every span set therefore carries a small index of its long spans, those
-  wider than 128 bytes, with a running maximum of their end bytes. A lookup of the byte range `[a, b)` reads two
-  places. Short spans that reach `a` start after `a - 128`, so a binary search by start finds them. Long spans that
-  reach `a` start at or after the first long span whose running maximum end passes `a`. The lookup walks forward
-  from both points and merges the two in tuple order, so its work follows the spans near the range, not the spans
-  before it.
+  Holds the parser's capture names, its per-line highlight records in a `Minga.Language.Highlight.LineSpans` store, the theme and the face registry. Every query is addressed by line: `styles_for_line/5` and `styles_for_visible_lines/4` split lines into styled segments for rendering, `comment_ranges_for_line/4` finds the comment captures on a line, `scope_at/4` classifies a position as code, string or comment, and `captures_starting_on_line/4` lists the spans that start on a line. Each reads a line's own records, so its cost follows the line, not the lines before it.
 
   ## The line store
 
-  Buffer windows paint from a second copy of the same parse: `put_line_spans/3` keeps the parser's per-line records in a `Minga.Language.Highlight.LineSpans` store, and the line-addressed painters (`styles_for_line/5`, `styles_for_visible_lines/4`, `comment_ranges_for_line/4`) read a line's own records, so they never look at the lines before it. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and a result is compared line by line only when it was parsed from that sequence. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked.
+  `put_line_spans/3` keeps the records of one parse result. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and a result is compared line by line only when it was parsed from that sequence. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`.
 
-  Until semantic tokens move into a store of their own (#4475, slice 4), `compose_semantic_layer/2` also keeps the semantic spans apart, by absolute byte offset, and the line painters add the ones that overlap the line. Any change to them makes every line a candidate.
+  Until semantic tokens move into a store of their own (#4475, slice 4), `compose_semantic_layer/2` keeps the semantic spans by absolute byte offset with a small index of their long spans, and the line painters add the ones that overlap the line. Any change to them makes every line a candidate.
 
-  The absolute spans, `put_spans/3` and the absolute painters stay for the callers that do not paint buffer windows: scopes, prettify, review windows and snippets.
+  ## Finding the semantic spans on a line
+
+  The semantic spans are sorted by start byte, but their end bytes are not ordered. The index records the semantic spans wider than 128 bytes with a running maximum of their end bytes. A lookup of the byte range `[a, b)` reads two places. Short spans that reach `a` start after `a - 128`, so a binary search by start finds them. Long spans that reach `a` start at or after the first long span whose running maximum end passes `a`. The lookup walks forward from both points and merges the two in tuple order, so its work follows the spans near the range, not the spans before it.
   """
 
   alias Minga.Core.Face
@@ -36,20 +26,8 @@ defmodule MingaEditor.UI.Highlight do
 
   @long_span_bytes 128
 
-  @enforce_keys [
-    :version,
-    :spans,
-    :span_index,
-    :span_identity,
-    :capture_names,
-    :theme,
-    :face_registry
-  ]
+  @enforce_keys [:capture_names, :theme, :face_registry]
   defstruct [
-    :version,
-    :spans,
-    :span_index,
-    :span_identity,
     :capture_names,
     :theme,
     :face_registry,
@@ -63,7 +41,6 @@ defmodule MingaEditor.UI.Highlight do
   ]
 
   @typep span_tuple :: tuple()
-  @typep span_identity :: {:stored, reference()} | {:composed, non_neg_integer()}
   # The tuple positions of the spans wider than @long_span_bytes, in tuple order, and the running maximum of their
   # end bytes.
   @typep span_index :: {long_positions :: tuple(), long_max_ends :: tuple()}
@@ -73,10 +50,6 @@ defmodule MingaEditor.UI.Highlight do
             span_index()}
   @typedoc "Highlight state for a buffer."
   @type t :: %__MODULE__{
-          version: non_neg_integer(),
-          spans: span_tuple(),
-          span_index: span_index(),
-          span_identity: span_identity(),
           capture_names: tuple(),
           theme: Theme.syntax(),
           face_registry: FaceRegistry.t(),
@@ -102,8 +75,14 @@ defmodule MingaEditor.UI.Highlight do
   @typedoc "A styled text segment for rendering."
   @type styled_segment :: {text :: String.t(), style :: Face.t()}
 
-  @typedoc "Source scope at a byte offset, derived from highlight captures."
+  @typedoc "Source scope at a position, derived from highlight captures."
   @type scope :: :code | :string | :comment
+
+  @typedoc "Reads the text of a buffer line without its newline, or returns `nil` past the last line."
+  @type line_text :: (non_neg_integer() -> String.t() | nil)
+
+  @typedoc "A span that starts on a line: its start column and byte width, and its capture name."
+  @type line_capture :: {start_col :: non_neg_integer(), width :: non_neg_integer(), String.t()}
 
   @doc "Creates an empty highlight state with the default theme."
   @spec new() :: t()
@@ -123,10 +102,6 @@ defmodule MingaEditor.UI.Highlight do
     registry = FaceRegistry.from_syntax(syntax)
 
     %__MODULE__{
-      version: 0,
-      spans: {},
-      span_index: {{}, {}},
-      span_identity: {:stored, make_ref()},
       capture_names: {},
       theme: syntax,
       face_registry: registry,
@@ -141,10 +116,6 @@ defmodule MingaEditor.UI.Highlight do
     registry = FaceRegistry.from_theme(theme)
 
     %__MODULE__{
-      version: 0,
-      spans: {},
-      span_index: {{}, {}},
-      span_identity: {:stored, make_ref()},
       capture_names: {},
       theme: theme.syntax,
       face_registry: registry,
@@ -216,7 +187,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Rebuilds the theme and face registry from a new `MingaEditor.UI.Theme.t()`.
 
-  Preserves the parsed `spans`, `version`, and `capture_names` (which are
+  Preserves the line store and `capture_names` (which are
   theme-independent) while swapping the color mapping. Used when the editor
   theme changes so existing tree-sitter highlights re-render with the new
   palette instead of the stale one baked into the old `face_registry`.
@@ -233,15 +204,15 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   @doc """
-  Returns a render cache fingerprint without traversing document spans.
+  Returns a render cache fingerprint without reading any line.
 
-  Stored spans receive a cheap identity on each accepted update, including identical replacements. Composed spans use a content digest so repeated semantic composition during rendering remains stable. Names, palette, face overrides, and parser correlation keep their existing invalidation behavior.
+  Every accepted result changes it, including an identical one, and so does a change of the semantic spans. Names, palette, face overrides, and parser correlation keep their existing invalidation behavior. A buffer change that only moves the store's lines leaves it alone: `lines_changed_since/2` reports those lines.
   """
   @spec fingerprint(t()) :: non_neg_integer()
   def fingerprint(%__MODULE__{} = hl) do
     :erlang.phash2(
-      {hl.version, hl.span_identity, hl.capture_names, hl.theme, hl.face_registry,
-       hl.parser_correlation, hl.syntax_identity, hl.syntax_result}
+      {hl.capture_names, hl.theme, hl.face_registry, hl.parser_correlation, hl.syntax_identity,
+       hl.syntax_result, semantic_identity(hl)}
     )
   end
 
@@ -258,30 +229,6 @@ defmodule MingaEditor.UI.Highlight do
   defp parser_names(%__MODULE__{semantic: {_identity, names, _spans, _index}}), do: names
   defp parser_names(%__MODULE__{capture_names: names}), do: names
 
-  @doc "Returns the identity of the absolute span tuple, which changes whenever the tuple does."
-  @spec span_identity(t()) :: term()
-  def span_identity(%__MODULE__{span_identity: identity}), do: identity
-
-  @doc """
-  Returns the highlight without its absolute spans and their index, for a receiver that already holds the spans of the same `span_identity/1`. `attach_spans/2` puts them back.
-  """
-  @spec detach_spans(t()) :: t()
-  def detach_spans(%__MODULE__{} = hl), do: %{hl | spans: {}, span_index: {{}, {}}}
-
-  @doc """
-  Puts back the absolute spans of a highlight `detach_spans/1` stripped, taken from `holder`.
-
-  The spans are taken only from a holder with the same `span_identity/1`, so a line store is never paired with spans of another parse. From any other holder the highlight keeps no absolute spans.
-  """
-  @spec attach_spans(t(), t() | nil) :: t()
-  def attach_spans(
-        %__MODULE__{span_identity: identity} = hl,
-        %__MODULE__{span_identity: identity} = holder
-      ),
-      do: %{hl | spans: holder.spans, span_index: holder.span_index}
-
-  def attach_spans(%__MODULE__{} = hl, _holder), do: hl
-
   @doc "Stores capture names from a `highlight_names` event."
   @spec put_names(t(), [String.t()]) :: t()
   def put_names(%__MODULE__{} = hl, names) when is_list(names) do
@@ -289,30 +236,24 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   @doc """
-  Stores highlight spans from a `highlight_spans` event.
+  Stores the per-line records of the one highlight result of a text no buffer holds: a snippet in a hover or a chat message, or one side of a diff review.
 
-  Only updates if the incoming version is >= the current version,
-  preventing stale async results from overwriting newer ones.
-
-  The spans must be `Minga.Language.Highlight.Span` structs sorted by start byte, as the parser decoder produces
-  them. They are stored without another pass to check their type.
+  Every line is stamped. The store takes no buffer change sequence, so the text must not change under it; a new text takes a new highlight.
   """
-  @spec put_spans(t(), non_neg_integer(), [Span.t()]) :: t()
-  def put_spans(%__MODULE__{version: current} = hl, version, _spans)
-      when version < current do
-    hl
-  end
-
-  def put_spans(%__MODULE__{} = hl, version, spans) when is_list(spans) do
-    %{
+  @spec put_snippet_lines(t(), LineSpans.lines()) :: t()
+  def put_snippet_lines(%__MODULE__{} = hl, lines) when is_tuple(lines),
+    do: %{
       hl
-      | version: version,
-        spans: List.to_tuple(spans),
-        span_index: index_spans(spans),
-        span_identity: {:stored, make_ref()}
+      | syntax: LineSpans.reset(LineSpans.new(0), lines),
+        syntax_identity: make_ref(),
+        syntax_result: hl.syntax_result + 1
     }
-  end
 
+  @doc """
+  Adds a buffer's semantic token spans to the highlight a renderer paints from, beside the parser's line store.
+
+  The semantic names join the parser's (a name both use keeps the parser's id), and the spans are kept by absolute byte offset with their own index, which the line painters read. Takes `{version, names, spans}` or `{names, spans}`.
+  """
   @spec compose_semantic_layer(t(), {non_neg_integer(), tuple(), tuple()} | {tuple(), tuple()}) ::
           t()
   def compose_semantic_layer(%__MODULE__{} = hl, {_version, names, spans}),
@@ -333,21 +274,11 @@ defmodule MingaEditor.UI.Highlight do
       end)
       |> Enum.sort_by(& &1.start_byte)
 
-    sorted = Enum.sort_by(Tuple.to_list(hl.spans) ++ semantic_spans, & &1.start_byte)
-    composed = List.to_tuple(sorted)
-
     semantic =
       {:erlang.phash2({names, spans}), parser_names, List.to_tuple(semantic_spans),
        index_spans(semantic_spans)}
 
-    %{
-      hl
-      | capture_names: capture_names,
-        spans: composed,
-        span_index: index_spans(sorted),
-        span_identity: {:composed, :erlang.phash2(composed, 4_294_967_296)},
-        semantic: semantic
-    }
+    %{hl | capture_names: capture_names, semantic: semantic}
   end
 
   @doc """
@@ -374,7 +305,7 @@ defmodule MingaEditor.UI.Highlight do
 
   The buffer events that move the line store can reach the Editor after a frame of the edited text is built. Painting that frame from the store as it is would give the lines below an inserted or deleted line another line's records. `edits` returns the edits between two sequences, `(from, to]` in edit order, or `:unavailable`. When the store is behind `sequence`, the result's store is the one `apply_buffer_change/3` will produce from those edits. When they are unavailable, or the store is ahead, the result has no records at all and paints lines without syntax.
 
-  The result keeps this highlight's `syntax_sequence`, so `syntax_matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep. Its absolute spans and their identity are unchanged.
+  The result keeps this highlight's `syntax_sequence`, so `syntax_matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep.
   """
   @spec following(
           t(),
@@ -552,232 +483,176 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   @doc """
-  Returns the tree-sitter scope at a document byte offset.
+  Returns the tree-sitter scope at byte column `col` of buffer line `line`, from the line store.
 
-  Empty or unavailable highlight data degrades to `:code` so editing features keep their existing behavior when no parser data is available.
+  Among the non-internal records that cover the column, a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
+
+  Only the parser's records are read, never semantic spans: the Editor's highlights, which every caller holds, have none.
+
+  The store can be one edit behind the text. The walk then stops at a line whose records do not continue the span, and the capture's own name decides: `:comment`. Text slices are clamped to the lines `line_text` returns.
   """
-  @spec scope_at(t(), non_neg_integer()) :: scope()
-  def scope_at(hl, byte_offset), do: scope_at(hl, byte_offset, nil)
-
-  @doc """
-  Returns the tree-sitter scope at a document byte offset, using source text to disambiguate style captures that are not semantic scopes.
-  """
-  @spec scope_at(t(), non_neg_integer(), String.t() | nil) :: scope()
-  def scope_at(hl, byte_offset, source_text)
-
-  def scope_at(%__MODULE__{spans: spans}, _byte_offset, _source_text)
-      when tuple_size(spans) == 0 do
-    :code
+  @spec scope_at(t(), {non_neg_integer(), non_neg_integer()}, line_text() | nil) :: scope()
+  def scope_at(%__MODULE__{syntax: %LineSpans{} = store} = hl, {line, col}, line_text)
+      when is_integer(line) and line >= 0 and is_integer(col) and col >= 0 do
+    store
+    |> LineSpans.records(line)
+    |> Enum.reduce(nil, &scope_winner(&1, hl, col, &2))
+    |> classify_scope(hl, store, line, line_text)
   end
 
-  def scope_at(%__MODULE__{} = hl, byte_offset, source_text)
-      when is_integer(byte_offset) and byte_offset >= 0 do
-    {containing, _read} = overlapping_spans(hl, byte_offset, byte_offset + 1)
+  def scope_at(%__MODULE__{}, {_line, _col}, _line_text), do: :code
 
-    containing
-    |> Enum.reduce(nil, &scope_winner(&1, hl, &2))
-    |> classify_scope(hl, source_text, byte_offset)
+  # Only a record that covers the column can win, and a tie keeps the earlier record.
+  @spec scope_winner(Record.t(), t(), non_neg_integer(), Record.t() | nil) :: Record.t() | nil
+  defp scope_winner(record, hl, col, winner) do
+    if covers?(record, col) and not internal_capture?(hl, record.capture_id) and
+         precedes?(record, winner),
+       do: record,
+       else: winner
   end
 
-  def scope_at(_hl, _byte_offset, _source_text), do: :code
+  @spec covers?(Record.t(), non_neg_integer()) :: boolean()
+  defp covers?(%Record{} = record, col),
+    do:
+      (record.continued_above or record.start_col <= col) and
+        (record.end_col == :line_end or col < record.end_col)
 
-  @typep scope_candidate ::
-           {layer :: non_neg_integer(), width :: non_neg_integer(),
-            pattern_index :: non_neg_integer(), capture_id :: non_neg_integer(),
-            start_byte :: non_neg_integer(), end_byte :: non_neg_integer()}
+  @spec precedes?(Record.t(), Record.t() | nil) :: boolean()
+  defp precedes?(_record, nil), do: true
+  defp precedes?(record, winner), do: scope_rank(record) > scope_rank(winner)
 
-  @spec scope_winner(Span.t(), t(), scope_candidate() | nil) :: scope_candidate() | nil
-  defp scope_winner(span, hl, winner) do
-    if internal_capture?(hl, span.capture_id) do
-      winner
-    else
-      scope_entry = scope_entry(span)
-      better_scope_candidate(scope_entry, winner)
+  @spec scope_rank(Record.t()) :: {non_neg_integer(), integer(), non_neg_integer()}
+  defp scope_rank(%Record{layer: layer, width: width, pattern_index: pattern_index}),
+    do: {layer, -width, pattern_index}
+
+  @spec classify_scope(Record.t() | nil, t(), LineSpans.t(), non_neg_integer(), line_text() | nil) ::
+          scope()
+  defp classify_scope(nil, _hl, _store, _line, _line_text), do: :code
+
+  defp classify_scope(%Record{} = record, hl, store, line, line_text) do
+    case capture_name_at(hl, record.capture_id) do
+      name when name in ["string", "string.escape", "string.regexp"] -> :string
+      "comment.documentation" <> _suffix -> :comment
+      "comment" when is_nil(line_text) -> :comment
+      "comment" -> comment_scope(span_start(store, line, record), record.width, line_text)
+      _other -> :code
     end
   end
 
-  @spec scope_entry(Span.t()) :: scope_candidate()
-  defp scope_entry(span) do
-    {span.layer, span.end_byte - span.start_byte, span.pattern_index, span.capture_id,
-     span.start_byte, span.end_byte}
+  # The line and column where the span of `record` starts. The k-th record continued from above on a line belongs to
+  # the k-th record that continues below on the line above, because both lines keep their spans in start order.
+  @spec span_start(LineSpans.t(), non_neg_integer(), Record.t()) ::
+          {non_neg_integer(), non_neg_integer()} | :unknown
+  defp span_start(_store, line, %Record{continued_above: false} = record),
+    do: {line, record.start_col}
+
+  defp span_start(store, line, %Record{} = record) when line > 0 do
+    ordinal =
+      store
+      |> LineSpans.records(line)
+      |> Enum.filter(& &1.continued_above)
+      |> Enum.find_index(&(&1 == record))
+
+    above = store |> LineSpans.records(line - 1) |> Enum.filter(& &1.continues_below)
+
+    case Enum.at(above, ordinal) do
+      %Record{} = start_or_middle ->
+        if same_span?(start_or_middle, record),
+          do: span_start(store, line - 1, start_or_middle),
+          else: :unknown
+
+      nil ->
+        :unknown
+    end
   end
 
-  @spec better_scope_candidate(scope_candidate(), scope_candidate() | nil) :: scope_candidate()
-  defp better_scope_candidate(candidate, nil), do: candidate
+  defp span_start(_store, _line, _record), do: :unknown
 
-  defp better_scope_candidate(
-         {layer, _width, _pattern_index, _capture_id, _start_byte, _end_byte} = candidate,
-         {winner_layer, _winner_width, _winner_pattern_index, _winner_capture_id,
-          _winner_start_byte, _winner_end_byte}
-       )
-       when layer > winner_layer,
-       do: candidate
-
-  defp better_scope_candidate(
-         {layer, _width, _pattern_index, _capture_id, _start_byte, _end_byte},
-         {winner_layer, _winner_width, _winner_pattern_index, _winner_capture_id,
-          _winner_start_byte, _winner_end_byte} = winner
-       )
-       when layer < winner_layer,
-       do: winner
-
-  defp better_scope_candidate(
-         {_layer, width, _pattern_index, _capture_id, _start_byte, _end_byte} = candidate,
-         {_winner_layer, winner_width, _winner_pattern_index, _winner_capture_id,
-          _winner_start_byte, _winner_end_byte}
-       )
-       when width < winner_width,
-       do: candidate
-
-  defp better_scope_candidate(
-         {_layer, width, _pattern_index, _capture_id, _start_byte, _end_byte},
-         {_winner_layer, winner_width, _winner_pattern_index, _winner_capture_id,
-          _winner_start_byte, _winner_end_byte} = winner
-       )
-       when width > winner_width,
-       do: winner
-
-  defp better_scope_candidate(
-         {_layer, _width, pattern_index, _capture_id, _start_byte, _end_byte} = candidate,
-         {_winner_layer, _winner_width, winner_pattern_index, _winner_capture_id,
-          _winner_start_byte, _winner_end_byte}
-       )
-       when pattern_index > winner_pattern_index,
-       do: candidate
-
-  defp better_scope_candidate(_candidate, winner), do: winner
-
-  @spec classify_scope(scope_candidate() | nil, t(), String.t() | nil, non_neg_integer()) ::
-          scope()
-  defp classify_scope(nil, _hl, _source_text, _byte_offset), do: :code
-
-  defp classify_scope(
-         {_layer, _width, _pattern_index, capture_id, start_byte, end_byte},
-         hl,
-         source_text,
-         _byte_offset
-       ) do
-    hl
-    |> capture_name_at(capture_id)
-    |> classify_capture_name(source_text, start_byte, end_byte)
-  end
-
-  @spec classify_capture_name(
-          String.t() | nil,
-          String.t() | nil,
-          non_neg_integer(),
-          non_neg_integer()
-        ) :: scope()
-  defp classify_capture_name("string", _source_text, _start_byte, _end_byte), do: :string
-  defp classify_capture_name("string.escape", _source_text, _start_byte, _end_byte), do: :string
-  defp classify_capture_name("string.regexp", _source_text, _start_byte, _end_byte), do: :string
-
-  defp classify_capture_name(
-         "comment.documentation" <> _suffix,
-         _source_text,
-         _start_byte,
-         _end_byte
-       ),
-       do: :comment
-
-  defp classify_capture_name("comment", nil, _start_byte, _end_byte), do: :comment
-
-  defp classify_capture_name("comment", source_text, start_byte, end_byte),
-    do: comment_scope_from_source(source_text, start_byte, end_byte)
-
-  defp classify_capture_name(_name, _source_text, _start_byte, _end_byte), do: :code
+  @spec same_span?(Record.t(), Record.t()) :: boolean()
+  defp same_span?(above, below),
+    do:
+      {above.capture_id, above.width, above.layer, above.pattern_index} ==
+        {below.capture_id, below.width, below.layer, below.pattern_index}
 
   @comment_delimiters ["#", "//", "/*", "--", "%", "\"", "<!--", "<%!--", ";", "{-", "(*"]
 
-  @spec comment_scope_from_source(String.t(), non_neg_integer(), non_neg_integer()) :: scope()
-  defp comment_scope_from_source(source_text, start_byte, end_byte) do
-    source_text
-    |> text_slice(start_byte, end_byte)
-    |> comment_scope_from_span_text()
-  end
+  # The span's text with leading whitespace trimmed begins with a delimiter. Leading whitespace can run over several
+  # lines, so the check moves down line by line until the span shows a byte that is not whitespace, or ends.
+  # A delimiter has no newline, so the first such line decides.
+  @spec comment_scope(
+          {non_neg_integer(), non_neg_integer()} | :unknown,
+          integer(),
+          line_text()
+        ) :: scope()
+  defp comment_scope(:unknown, _remaining, _line_text), do: :comment
+  defp comment_scope(_start, remaining, _line_text) when remaining <= 0, do: :code
 
-  @spec text_slice(String.t(), non_neg_integer(), non_neg_integer()) :: String.t()
-  defp text_slice(source_text, start_byte, end_byte) do
-    clamped_start = min(start_byte, byte_size(source_text))
-    clamped_end = min(max(end_byte, clamped_start), byte_size(source_text))
-    binary_part(source_text, clamped_start, clamped_end - clamped_start)
-  end
+  defp comment_scope({line, col}, remaining, line_text) do
+    case line_text.(line) do
+      text when is_binary(text) ->
+        from = min(col, byte_size(text))
+        available = byte_size(text) - from
+        trimmed = text |> binary_part(from, min(remaining, available)) |> String.trim_leading()
 
-  @spec comment_scope_from_span_text(String.t()) :: scope()
-  defp comment_scope_from_span_text(span_text) do
-    trimmed = String.trim_leading(span_text)
+        cond do
+          trimmed != "" -> delimiter_scope(trimmed)
+          remaining <= available -> :code
+          true -> comment_scope({line + 1, 0}, remaining - available - 1, line_text)
+        end
 
-    if Enum.any?(@comment_delimiters, &String.starts_with?(trimmed, &1)) do
-      :comment
-    else
-      :code
+      nil ->
+        :code
     end
   end
 
-  @doc """
-  Splits a line into styled segments based on highlight spans.
-
-  Given a line's text and its starting byte offset within the buffer,
-  finds all overlapping spans and produces `[{text_segment, Face.t()}]`.
-  Unstyled regions get `Face.new()` as their style (anonymous face with
-  all fields nil).
-  """
-  @spec styles_for_line(t(), String.t(), non_neg_integer(), style_resolver() | nil) ::
-          [styled_segment()]
-  def styles_for_line(hl, line_text, line_start_byte, resolver \\ nil)
-
-  def styles_for_line(%__MODULE__{spans: spans}, line_text, _line_start_byte, _resolver)
-      when tuple_size(spans) == 0 do
-    [{line_text, Face.new()}]
-  end
-
-  def styles_for_line(%__MODULE__{} = hl, line_text, line_start_byte, resolver)
-      when is_binary(line_text) and is_integer(line_start_byte) and line_start_byte >= 0 do
-    line_end_byte = line_start_byte + byte_size(line_text)
-    {overlapping, _read} = overlapping_spans(hl, line_start_byte, line_end_byte)
-
-    case overlapping do
-      [] -> [{line_text, Face.new()}]
-      _ -> build_segments(line_text, line_start_byte, overlapping, hl, resolver)
-    end
+  @spec delimiter_scope(String.t()) :: scope()
+  defp delimiter_scope(text) do
+    if Enum.any?(@comment_delimiters, &String.starts_with?(text, &1)),
+      do: :comment,
+      else: :code
   end
 
   @doc """
-  Batch-compute styled segments for multiple consecutive lines in a single
-  pass over the span tuple. Returns a list of `[styled_segment()]` in the
-  same order as the input lines.
+  Returns the spans that start on buffer line `line_index`, in start order: each one's start column, byte width and capture name.
 
-  This is O(total_spans + total_overlapping_pairs) regardless of file size,
-  compared to O(spans × visible_lines) for repeated `styles_for_line/3` calls.
-  Use this for rendering visible lines.
-
-  Each element in `lines` is `{line_text, line_start_byte}`.
+  The parser's records come from the line store, and the semantic spans from their own index, placed by `line_start_byte`; the line's own newline counts as part of the line, `line_byte_size` long without it. A span that starts on the line and goes on past it keeps its whole width. Equal starts keep the parser's span first.
   """
-  @spec styles_for_visible_lines(t(), [{String.t(), non_neg_integer()}], style_resolver() | nil) ::
-          [[styled_segment()]]
-  def styles_for_visible_lines(hl, lines, resolver \\ nil)
+  @spec captures_starting_on_line(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          [line_capture()]
+  def captures_starting_on_line(%__MODULE__{} = hl, line_index, line_start_byte, line_byte_size)
+      when is_integer(line_index) and line_index >= 0 and is_integer(line_start_byte) and
+             line_start_byte >= 0 and is_integer(line_byte_size) and line_byte_size >= 0 do
+    syntax =
+      for %Record{continued_above: false} = record <- syntax_records(hl.syntax, line_index),
+          do: {record.start_col, record.width, record.capture_id}
 
-  def styles_for_visible_lines(%__MODULE__{spans: spans}, lines, _resolver)
-      when tuple_size(spans) == 0 do
-    Enum.map(lines, fn {text, _} -> [{text, Face.new()}] end)
+    semantic = semantic_starts(hl.semantic, line_start_byte, line_byte_size)
+
+    for {start_col, width, capture_id} <- Enum.sort_by(syntax ++ semantic, &elem(&1, 0)),
+        do: {start_col, width, capture_name_at(hl, capture_id) || ""}
   end
 
-  def styles_for_visible_lines(%__MODULE__{spans: spans} = hl, lines, resolver)
-      when is_list(lines) do
-    span_count = tuple_size(spans)
-    watermark = first_visible_watermark(hl, lines)
-    {results_rev, _watermark} = batch_lines(lines, spans, span_count, hl, resolver, watermark, [])
-    Enum.reverse(results_rev)
-  end
+  @spec syntax_records(LineSpans.t() | nil, non_neg_integer()) :: [Record.t()]
+  defp syntax_records(nil, _line_index), do: []
+  defp syntax_records(%LineSpans{} = store, line_index), do: LineSpans.records(store, line_index)
 
-  @doc "Returns true when this highlight state has at least one tree-sitter span."
-  @spec has_spans?(t()) :: boolean()
-  def has_spans?(%__MODULE__{spans: spans}), do: tuple_size(spans) > 0
+  @spec semantic_starts(semantic_layer() | nil, non_neg_integer(), non_neg_integer()) ::
+          [{non_neg_integer(), non_neg_integer(), non_neg_integer()}]
+  defp semantic_starts(nil, _line_start, _line_size), do: []
+
+  defp semantic_starts({_identity, _names, spans, span_index}, line_start, line_size) do
+    # From one byte before the line, so a zero-width span at the line's start is found too.
+    {found, _read} = overlapping_in(spans, span_index, line_start - 1, line_start + line_size + 1)
+
+    for %Span{start_byte: start} = span <- found,
+        start >= line_start,
+        do: {start - line_start, span.end_byte - start, span.capture_id}
+  end
 
   @doc """
   Splits buffer line `line_index` into styled segments from the line store.
 
-  The line's own records give its syntax spans, so no earlier line is read. `line_start_byte` places the semantic spans that `compose_semantic_layer/2` kept by absolute offset; it is not used for syntax. The segments equal those `styles_for_line/4` builds from the same spans in absolute offsets. A line the store does not hold, or a highlight with no store, has no syntax spans.
+  The line's own records give its syntax spans, so no earlier line is read. `line_start_byte` places the semantic spans that `compose_semantic_layer/2` kept by absolute offset; it is not used for syntax. A line the store does not hold, or a highlight with no store, has no syntax spans.
   """
   @spec styles_for_line(
           t(),
@@ -821,7 +696,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns the byte ranges of buffer line `line_index` covered by comment captures, from the line store.
 
-  The ranges are those `comment_ranges_for_line/3` finds in the same spans by absolute offset. Syntax ranges come first, then semantic ones, where the absolute spans interleave the two by start.
+  Syntax ranges come first, in the order of the line's records, then semantic ones.
   """
   @spec comment_ranges_for_line(t(), non_neg_integer(), String.t(), non_neg_integer()) :: [
           {non_neg_integer(), non_neg_integer()}
@@ -843,7 +718,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns true when the line painters have any span to paint: a record in the line store or a semantic span.
 
-  It is the line store's counterpart of `has_spans?/1` and costs the same, without reading any line.
+  It reads no line.
   """
   @spec has_line_spans?(t()) :: boolean()
   def has_line_spans?(%__MODULE__{syntax: syntax, semantic: semantic}),
@@ -857,7 +732,7 @@ defmodule MingaEditor.UI.Highlight do
   defp semantic_spans?(nil), do: false
   defp semantic_spans?({_identity, _names, spans, _index}), do: tuple_size(spans) > 0
 
-  # The spans on one buffer line, as the absolute painter selects them: starting before its end, ending after its start.
+  # The spans on one buffer line: starting before its end, ending after its start.
   # Syntax spans come from the line's records, then the semantic spans that overlap the line.
   # The two groups have different layers, so the order between them changes no segment.
   @spec line_entries(t(), non_neg_integer(), String.t(), non_neg_integer()) :: [line_entry()]
@@ -898,21 +773,7 @@ defmodule MingaEditor.UI.Highlight do
     Enum.map(found, &span_entry(&1, first_byte))
   end
 
-  @doc """
-  Returns the spans that overlap the byte range `[first_byte, end_byte)`, in tuple order, with the number of spans
-  the lookup read to find them.
-
-  A span overlaps when it starts before `end_byte` and ends after `first_byte`, so an empty range returns the spans
-  that start before its position and end after it. The read count includes the binary-search probes. It is
-  returned so a caller or test can see that a lookup reads the spans near the range, not every span before it.
-  """
-  @spec overlapping_spans(t(), non_neg_integer(), non_neg_integer()) ::
-          {[Span.t()], read :: non_neg_integer()}
-  def overlapping_spans(%__MODULE__{spans: spans, span_index: span_index}, first_byte, end_byte)
-      when is_integer(first_byte) and first_byte >= 0 and is_integer(end_byte),
-      do: overlapping_in(spans, span_index, first_byte, end_byte)
-
-  @spec overlapping_in(span_tuple(), span_index(), non_neg_integer(), integer()) ::
+  @spec overlapping_in(span_tuple(), span_index(), integer(), integer()) ::
           {[Span.t()], read :: non_neg_integer()}
   defp overlapping_in(spans, {long_positions, long_max_ends}, first_byte, end_byte) do
     count = tuple_size(spans)
@@ -931,24 +792,6 @@ defmodule MingaEditor.UI.Highlight do
     {merge_by_position(short, long, []), short_probes + short_read + long_probes + long_read}
   end
 
-  @doc "Returns byte ranges within a line that are covered by comment captures."
-  @spec comment_ranges_for_line(t(), String.t(), non_neg_integer()) :: [
-          {non_neg_integer(), non_neg_integer()}
-        ]
-  def comment_ranges_for_line(%__MODULE__{} = hl, line_text, line_start_byte)
-      when is_binary(line_text) and is_integer(line_start_byte) and line_start_byte >= 0 do
-    line_end_byte = line_start_byte + byte_size(line_text)
-    {overlapping, _read} = overlapping_spans(hl, line_start_byte, line_end_byte)
-
-    overlapping
-    |> Enum.filter(&comment_span?(hl, &1))
-    |> Enum.map(&span_line_range(&1, line_start_byte, line_end_byte))
-    |> Enum.reject(fn {start_byte, end_byte} -> end_byte <= start_byte end)
-  end
-
-  @spec comment_span?(t(), Span.t()) :: boolean()
-  defp comment_span?(hl, %Span{} = span), do: comment_capture?(hl, span.capture_id)
-
   @spec comment_capture?(t(), non_neg_integer()) :: boolean()
   defp comment_capture?(hl, capture_id) do
     case capture_name_at(hl, capture_id) do
@@ -957,84 +800,9 @@ defmodule MingaEditor.UI.Highlight do
     end
   end
 
-  @spec span_line_range(Span.t(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp span_line_range(span, line_start_byte, line_end_byte) do
-    {max(span.start_byte, line_start_byte) - line_start_byte,
-     min(span.end_byte, line_end_byte) - line_start_byte}
-  end
-
-  # ── Private: batch rendering ─────────────────────────────────────────
-
-  @spec batch_lines(
-          [{String.t(), non_neg_integer()}],
-          span_tuple(),
-          non_neg_integer(),
-          t(),
-          style_resolver() | nil,
-          non_neg_integer(),
-          [[styled_segment()]]
-        ) :: {[[styled_segment()]], non_neg_integer()}
-  defp batch_lines([], _spans, _count, _hl, _resolver, watermark, acc), do: {acc, watermark}
-
-  defp batch_lines([{line_text, line_start} | rest], spans, count, hl, resolver, watermark, acc) do
-    line_end = line_start + byte_size(line_text)
-
-    watermark = advance_watermark(spans, count, watermark, line_start)
-
-    overlapping = collect_overlapping(spans, count, watermark, line_start, line_end, [])
-
-    segments =
-      case overlapping do
-        [] -> [{line_text, Face.new()}]
-        _ -> build_segments(line_text, line_start, overlapping, hl, resolver)
-      end
-
-    batch_lines(rest, spans, count, hl, resolver, watermark, [segments | acc])
-  end
-
-  @spec advance_watermark(span_tuple(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
-          non_neg_integer()
-  defp advance_watermark(_spans, count, idx, _line_start) when idx >= count, do: idx
-
-  defp advance_watermark(spans, count, idx, line_start) do
-    span = elem(spans, idx)
-
-    if span.end_byte <= line_start do
-      advance_watermark(spans, count, idx + 1, line_start)
-    else
-      idx
-    end
-  end
-
-  # A batch starts its watermark where the index says the first line's spans can begin. Every span before that
-  # position ends at or before the first line, so the watermark the batch reaches is the one a walk from 0 reaches.
-  @spec first_visible_watermark(t(), [{String.t(), non_neg_integer()}]) :: non_neg_integer()
-  defp first_visible_watermark(_hl, []), do: 0
-
-  defp first_visible_watermark(hl, [{_text, first_byte} | _rest]),
-    do: first_candidate_position(hl, first_byte)
-
-  @spec first_candidate_position(t(), non_neg_integer()) :: non_neg_integer()
-  defp first_candidate_position(
-         %__MODULE__{spans: spans, span_index: {long_positions, long_max_ends}},
-         first_byte
-       ) do
-    count = tuple_size(spans)
-    {short_from, _probes} = first_start_after(spans, first_byte - @long_span_bytes, 0, count, 0)
-
-    case first_max_end_after(long_max_ends, first_byte, 0, tuple_size(long_max_ends), 0) do
-      {long_from, _probes} when long_from < tuple_size(long_positions) ->
-        min(short_from, elem(long_positions, long_from))
-
-      _no_long_span_reaches ->
-        short_from
-    end
-  end
-
   # ── Private: indexed lookup ──────────────────────────────────────────
 
-  @typep byte_range :: {first_byte :: non_neg_integer(), end_byte :: integer()}
+  @typep byte_range :: {first_byte :: integer(), end_byte :: integer()}
   @typep positioned_spans :: [{non_neg_integer(), Span.t()}]
 
   # The first tuple position whose span starts after `threshold`, with the number of probes. A short span that
@@ -1062,7 +830,7 @@ defmodule MingaEditor.UI.Highlight do
   # span before it ends at or before `first_byte`.
   @spec first_max_end_after(
           tuple(),
-          non_neg_integer(),
+          integer(),
           non_neg_integer(),
           non_neg_integer(),
           non_neg_integer()
@@ -1158,57 +926,6 @@ defmodule MingaEditor.UI.Highlight do
   defp merge_by_position(short, [{_q, span} | rest], acc),
     do: merge_by_position(short, rest, [span | acc])
 
-  # ── Private: overlap collection ──────────────────────────────────────
-
-  # Collect spans that overlap [line_start, line_end) starting from start_idx.
-  # Stops once spans start past the line.
-  @spec collect_overlapping(
-          span_tuple(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          [Span.t()]
-        ) :: [Span.t()]
-  defp collect_overlapping(_spans, count, idx, _line_start, _line_end, acc) when idx >= count do
-    Enum.reverse(acc)
-  end
-
-  defp collect_overlapping(spans, count, idx, line_start, line_end, acc) do
-    span = elem(spans, idx)
-    collect_overlapping_by_span(spans, count, idx, line_start, line_end, acc, span)
-  end
-
-  defp collect_overlapping_by_span(
-         _spans,
-         _count,
-         _idx,
-         _line_start,
-         line_end,
-         acc,
-         %Span{start_byte: start_byte}
-       )
-       when start_byte >= line_end do
-    Enum.reverse(acc)
-  end
-
-  defp collect_overlapping_by_span(
-         spans,
-         count,
-         idx,
-         line_start,
-         line_end,
-         acc,
-         %Span{end_byte: end_byte} = span
-       )
-       when end_byte > line_start do
-    collect_overlapping(spans, count, idx + 1, line_start, line_end, [span | acc])
-  end
-
-  defp collect_overlapping_by_span(spans, count, idx, line_start, line_end, acc, _span) do
-    collect_overlapping(spans, count, idx + 1, line_start, line_end, acc)
-  end
-
   # ── Private: innermost-wins span resolution ──────────────────────────
   #
   # Tree-sitter queries emit captures on both parent and child nodes. The
@@ -1223,11 +940,6 @@ defmodule MingaEditor.UI.Highlight do
   #   3. Walk events maintaining a sorted active set
   #   4. Priority: layer DESC, width ASC, pattern_index DESC
   #   5. Emit segments at each style-change boundary
-
-  @spec build_segments(String.t(), non_neg_integer(), [Span.t()], t(), style_resolver() | nil) ::
-          [styled_segment()]
-  defp build_segments(line_text, line_start, spans, hl, resolver),
-    do: paint_entries(line_text, Enum.map(spans, &span_entry(&1, line_start)), hl, resolver)
 
   # One span on one line: its start and end relative to the line's start, and its precedence entry.
   # The start may lie before the line and the end past it.
@@ -1387,7 +1099,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns a style resolver function for the given face registry.
 
-  Use this to pass to `styles_for_line/4` when you want to override
+  Use this to pass to `styles_for_line/5` when you want to override
   the Highlight struct's built-in face registry (e.g., with buffer-local
   face overrides applied).
   """

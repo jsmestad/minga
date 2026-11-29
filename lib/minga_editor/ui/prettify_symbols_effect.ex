@@ -53,7 +53,7 @@ defmodule MingaEditor.UI.PrettifySymbolsEffect do
     if PrettifySymbols.enabled?() do
       highlight = HighlightSync.get_highlight(state, buffer)
 
-      if highlight.capture_names != {} and tuple_size(highlight.spans) > 0 do
+      if highlight.capture_names != {} and Highlight.has_line_spans?(highlight) do
         filetype = buffer |> Buffer.file_path() |> Language.detect_filetype()
         schedule_request(state, request(buffer, highlight, filetype))
       else

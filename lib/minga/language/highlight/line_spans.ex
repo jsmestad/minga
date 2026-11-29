@@ -2,7 +2,7 @@ defmodule Minga.Language.Highlight.LineSpans do
   @moduledoc """
   The record format of the parser's `highlight_line_spans` message: one highlight result's spans grouped by line, each clipped to its line (#4475).
 
-  The parser sends this message right after `highlight_spans`, for the same spans. `Minga.Parser.Protocol` checks its framing and slices it into a tuple with one binary per line, in line order, without decoding a record. A line's binary is its records back to back, `record_size/0` bytes each, and is empty when no span touches the line. Because a line's binary describes every span on it and only by columns, an unchanged line has the same bytes in two results, wherever it moved in the document.
+  The parser sends this message once per highlight result, before the parse's `parse_complete`. `Minga.Parser.Protocol` checks its framing and slices it into a tuple with one binary per line, in line order, without decoding a record. A line's binary is its records back to back, `record_size/0` bytes each, and is empty when no span touches the line. Because a line's binary describes every span on it and only by columns, an unchanged line has the same bytes in two results, wherever it moved in the document.
 
   ## Lines
 
@@ -21,7 +21,7 @@ defmodule Minga.Language.Highlight.LineSpans do
     * A zero-width span has one record, on its start line, with `start_col == end_col`.
     * `width` is the whole span's byte width on every record. `capture_id`, `pattern_index` and `layer` are those of the span.
 
-  Within a line, records keep the order of the spans in `highlight_spans`, which are sorted by start byte: the records of spans that started on earlier lines come first, then those of spans starting on the line.
+  Within a line, records keep the order of the parser's spans, which are sorted by start byte: the records of spans that started on earlier lines come first, then those of spans starting on the line. So the k-th record continued from above on a line belongs to the same span as the k-th record that continues below on the line before.
 
   `Minga.Language.Highlight.LineSpans.Record` is the decoded form of one record.
 
@@ -263,6 +263,56 @@ defmodule Minga.Language.Highlight.LineSpans do
   defp stamped_after(stamps, revision, index, acc),
     do: stamped_after(stamps, revision, index - 1, acc)
 
+  @doc """
+  Packs lines into one binary: the line count, then each line's record count and records, the layout of the message body.
+
+  A value that crosses processes, such as a review side's result in a render snapshot, then copies one binary instead of one term per line. `unpack/1` slices it back.
+  """
+  @spec pack(lines()) :: binary()
+  def pack(lines) when is_tuple(lines) do
+    body =
+      for line <- Tuple.to_list(lines),
+          into: <<>>,
+          do: <<div(byte_size(line), @record_size)::32, line::binary>>
+
+    <<tuple_size(lines)::32, body::binary>>
+  end
+
+  @doc """
+  Slices a binary `pack/1` made back into lines. Raises `ArgumentError` for a binary `pack/1` did not make.
+  """
+  @spec unpack(binary()) :: lines()
+  def unpack(packed) when is_binary(packed) do
+    with <<line_count::32, body::binary>> <- packed,
+         {:ok, lines} <- slice(body, line_count) do
+      lines
+    else
+      _malformed -> raise ArgumentError, "packed line spans do not match their line count"
+    end
+  end
+
+  @doc """
+  Slices `line_count` lines, each a record count and that many records, into one binary per line, without decoding a record. The body must end after the last line.
+
+  Each line is a sub-binary of `body`: a line longer than 64 bytes shares it, and the BEAM copies a shorter one, which costs no more. O(lines).
+  """
+  @spec slice(binary(), non_neg_integer()) :: {:ok, lines()} | :error
+  def slice(body, line_count) when is_binary(body) and is_integer(line_count) and line_count >= 0,
+    do: slice_lines(body, line_count, [])
+
+  @spec slice_lines(binary(), non_neg_integer(), [line()]) :: {:ok, lines()} | :error
+  defp slice_lines(<<>>, 0, acc), do: {:ok, acc |> :lists.reverse() |> List.to_tuple()}
+
+  defp slice_lines(
+         <<count::32, line::binary-size(count * @record_size), rest::binary>>,
+         left,
+         acc
+       )
+       when left > 0,
+       do: slice_lines(rest, left - 1, [line | acc])
+
+  defp slice_lines(_rest, _left, _acc), do: :error
+
   @doc "Bytes of one record on the wire."
   @spec record_size() :: pos_integer()
   def record_size, do: @record_size
@@ -278,7 +328,7 @@ defmodule Minga.Language.Highlight.LineSpans do
   @doc """
   Rebuilds the absolute spans of a result from its lines and the text it was parsed from.
 
-  The result equals the spans of the `highlight_spans` message sent with these lines, in the same order. Only records that start a span are read: each gives a span from the line's start plus `start_col`, `width` bytes long. This exists to check the equivalence of the two messages, here and in later slices' tests; the editor does not expand lines.
+  The result is the parser's spans in start order. Only records that start a span are read: each gives a span from the line's start plus `start_col`, `width` bytes long. Tests use it to compare a result with an independent expectation; the editor does not expand lines.
 
   Returns `{:error, :line_count_mismatch}` when `text` has a different number of lines than `lines`.
   """

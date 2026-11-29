@@ -98,20 +98,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     handle_injection_ranges(state, buffer_pid, ranges)
   end
 
-  # ── highlight_spans ──────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:highlight_spans, buffer_pid, spans}})
-      when is_pid(buffer_pid) do
-    case HighlightSync.fetch_highlight(state, buffer_pid) do
-      {:ok, highlight} ->
-        updated = Highlight.put_spans(highlight, highlight.version + 1, spans)
-        install_spans(state, buffer_pid, updated)
-
-      :error ->
-        {state, []}
-    end
-  end
-
   # ── conceal_spans ────────────────────────────────────────────────────────
 
   def handle(state, {:minga_highlight, {:conceal_spans, buffer_pid, spans}})
@@ -297,18 +283,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     {HighlightSync.put_highlight(state, pid, completed), []}
   end
 
-  # The parser sends a result's line spans right after its spans, and windows paint from the line spans.
-  # So the frame for this result is scheduled when the line spans arrive: one frame per result.
-  defp apply_correlated(state, pid, highlight, correlation, {:highlight_spans, spans}) do
-    updated =
-      highlight
-      |> Highlight.put_spans(highlight.version + 1, spans)
-      |> Highlight.accept_correlation(correlation)
-
-    state = HighlightSync.put_highlight(state, pid, updated)
-    {state, highlight_span_effects(state, pid)}
-  end
-
+  # A parse result is one line spans event, which draws one frame and asks for what new spans need.
   defp apply_correlated(state, pid, highlight, correlation, {:highlight_line_spans, lines}) do
     updated =
       highlight
@@ -316,7 +291,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
       |> Highlight.accept_correlation(correlation)
 
     state = HighlightSync.put_highlight(state, pid, updated)
-    {state, frame_effects(state, pid)}
+    {state, highlight_span_effects(state, pid) ++ frame_effects(state, pid)}
   end
 
   defp apply_correlated(state, pid, _highlight, correlation, payload) do
@@ -339,16 +314,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp apply_payload(state, pid, _correlation, payload),
     do: handle(state, {:minga_highlight, attach_buffer(payload, pid)})
 
-  @spec install_spans(EditorState.t(), pid(), Highlight.t()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp install_spans(state, pid, updated) do
-    state = HighlightSync.put_highlight(state, pid, updated)
-    {state, highlight_span_effects(state, pid) ++ frame_effects(state, pid)}
-  end
-
   # New spans ask for semantic tokens, and prettification of the active buffer.
-  # The frame is separate: spans without line spans (an uncorrelated event) draw one.
-  # A parse's spans leave the frame to its line spans.
   @spec highlight_span_effects(EditorState.t(), pid()) :: [highlight_effect()]
   defp highlight_span_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid),
     do: [{:request_semantic_tokens, pid}, {:prettify_symbols, pid}]
@@ -464,12 +430,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp handle_parser_restarted(state) do
     reset_highlights =
       Map.new(state.parser.highlighting.highlights, fn {pid, buffer_highlight} ->
-        reset =
-          buffer_highlight
-          |> Map.put(:version, 0)
-          |> Highlight.reset_parser_version()
-
-        {pid, reset}
+        {pid, Highlight.reset_parser_version(buffer_highlight)}
       end)
 
     highlighting = Highlighting.set_highlights(state.parser.highlighting, reset_highlights)

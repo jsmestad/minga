@@ -741,16 +741,15 @@ sequenceDiagram
     Zig->>Zig: run highlight query
 
     Zig->>Parser: 0x31 highlight_names
-    Zig->>Parser: 0x30 highlight_spans
-    Zig->>Parser: 0x41 highlight_line_spans (the same spans by line, not read by the editor yet)
-    Parser->>Ed: spans + capture names
+    Zig->>Parser: 0x41 highlight_line_spans (the result's spans, by line)
+    Parser->>Ed: line records + capture names
     Zig->>Parser: 0x36 fold_ranges
     Zig->>Parser: 0x3F parse_complete
     Parser->>Ed: fold ranges, then parse complete
 
     Note over Ed,Render: Next render frame
-    Ed->>Render: render snapshot with highlight spans
-    Render->>Render: slice visible lines into styled spans, build window model
+    Ed->>Render: render snapshot with the highlight's line store
+    Render->>Render: paint changed lines from their own records, build window model
     Render->>FM: gui_window_content (spans carry per-segment colors)
     FM->>FE: render commands
     FE->>FE: decode model, render colored text

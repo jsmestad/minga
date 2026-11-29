@@ -2,6 +2,7 @@ defmodule MingaEditor.HoverPopupTest do
   use ExUnit.Case, async: true
 
   alias Minga.Language.Highlight.Span
+  alias Minga.Test.LineSpansEncoder
   alias MingaEditor.HoverPopup
   alias MingaEditor.HoverPopup.Builder
   alias MingaEditor.HoverPopup.Presenter
@@ -42,7 +43,7 @@ defmodule MingaEditor.HoverPopupTest do
 
     test "adds syntax segments to highlighted fenced code blocks" do
       highlighter = fn "elixir", "def hello, do: :world", _opts ->
-        {:ok, ["keyword"], [Span.new(0, 3, 0)]}
+        {:ok, ["keyword"], LineSpansEncoder.encode([Span.new(0, 3, 0)], "def hello, do: :world")}
       end
 
       popup =
@@ -58,7 +59,7 @@ defmodule MingaEditor.HoverPopupTest do
 
     test "uses the first fence info token as the tree-sitter language" do
       highlighter = fn "elixir", "def hello, do: :world", _opts ->
-        {:ok, ["keyword"], [Span.new(0, 3, 0)]}
+        {:ok, ["keyword"], LineSpansEncoder.encode([Span.new(0, 3, 0)], "def hello, do: :world")}
       end
 
       popup =
@@ -74,7 +75,7 @@ defmodule MingaEditor.HoverPopupTest do
 
     test "keeps code content styling when captures resolve to the default face" do
       highlighter = fn "elixir", "value", _opts ->
-        {:ok, ["unknown.capture"], [Span.new(0, 5, 0)]}
+        {:ok, ["unknown.capture"], LineSpansEncoder.encode([Span.new(0, 5, 0)], "value")}
       end
 
       popup =
@@ -88,7 +89,8 @@ defmodule MingaEditor.HoverPopupTest do
 
     test "preserves code block line order after syntax enhancement" do
       highlighter = fn "elixir", "first\nsecond", _opts ->
-        {:ok, ["keyword"], [Span.new(0, 5, 0), Span.new(6, 12, 0)]}
+        {:ok, ["keyword"],
+         LineSpansEncoder.encode([Span.new(0, 5, 0), Span.new(6, 12, 0)], "first\nsecond")}
       end
 
       popup =

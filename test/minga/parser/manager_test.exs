@@ -87,21 +87,20 @@ defmodule Minga.Parser.ManagerTest do
   # Highlights go first so they reach the screen early; parse_complete is the last message of every parse, so the
   # editor has the parse's fold ranges and conceals when it learns the parse is done (#4314).
   describe "parse completion" do
-    test "a full parse sends spans first, then its fold ranges, and parse_complete last" do
+    test "a full parse sends its line spans first, then its fold ranges, and parse_complete last" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, "defmodule Foo do\n  def bar do\n    :ok\n  end\nend\n")
 
       kinds = parse_results(buffer)
-      assert hd(kinds) in [:highlight_names, :highlight_spans]
+      assert hd(kinds) in [:highlight_names, :highlight_line_spans]
       assert :fold_ranges in kinds
 
-      assert Enum.find_index(kinds, &(&1 == :highlight_spans)) <
-               Enum.find_index(kinds, &(&1 == :fold_ranges))
+      # One highlight message per parse (#4475).
+      assert Enum.count(kinds, &(&1 == :highlight_line_spans)) == 1
 
-      # The same spans grouped by line come right after them (#4475).
-      assert Enum.find_index(kinds, &(&1 == :highlight_line_spans)) ==
-               Enum.find_index(kinds, &(&1 == :highlight_spans)) + 1
+      assert Enum.find_index(kinds, &(&1 == :highlight_line_spans)) <
+               Enum.find_index(kinds, &(&1 == :fold_ranges))
     end
 
     test "an edit's parse ends with parse_complete after its fold ranges" do
@@ -116,22 +115,20 @@ defmodule Minga.Parser.ManagerTest do
       assert :fold_ranges in kinds
     end
 
-    test "a parse's line spans reach subscribers with its spans' correlation and expand to them" do
+    test "a parse's line spans reach subscribers with the parse's correlation, one per line of its text" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
       content = "defmodule Foo do\n  @doc \"\"\"\n  Docs\n  \"\"\"\n  def bar, do: :ok\nend\n"
       buffer = setup_buffer(server, content)
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, correlation, {:highlight_spans, spans}}},
+                      {:buffer_event, ^buffer, %EventCorrelation{version: 1},
+                       {:highlight_line_spans, lines}}},
                      2_000
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, ^correlation, {:highlight_line_spans, lines}}},
-                     2_000
-
-      assert spans != []
-      assert Minga.Language.Highlight.LineSpans.expand(lines, content) == {:ok, spans}
+      assert tuple_size(lines) == 7
+      assert {:ok, spans} = Minga.Language.Highlight.LineSpans.expand(lines, content)
+      assert Enum.any?(spans, &(&1.start_byte == 0 and &1.end_byte == byte_size("defmodule")))
     end
   end
 
@@ -226,13 +223,13 @@ defmodule Minga.Parser.ManagerTest do
       assert {:parse, _ref} = scheduler.timeout_token
       refute_received {:request_sync_snapshot, _, ^manager, _}
 
-      send_parse_spans(manager, port, first_id, 1)
+      send_parse_line_spans(manager, port, first_id, 1)
 
-      # The spans reach the editor while the parse is still in flight; only parse_complete admits the next buffer.
+      # The line spans reach the editor while the parse is still in flight; only parse_complete admits the next buffer.
       assert_receive {:minga_highlight,
                       {:buffer_event, ^first,
                        %EventCorrelation{generation: ^generation, version: 1},
-                       {:highlight_spans, []}}},
+                       {:highlight_line_spans, {}}}},
                      2_000
 
       :sys.get_state(server)
@@ -256,7 +253,7 @@ defmodule Minga.Parser.ManagerTest do
 
       assert_receive {:minga_highlight,
                       {:buffer_event, ^second, %EventCorrelation{version: 2},
-                       {:highlight_spans, []}}},
+                       {:highlight_line_spans, {}}}},
                      2_000
     end
 
@@ -271,7 +268,7 @@ defmodule Minga.Parser.ManagerTest do
         )
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, []}}},
+                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {""}}}},
                      2_000
 
       assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
@@ -280,7 +277,7 @@ defmodule Minga.Parser.ManagerTest do
       assert :ok = Manager.request_parse(buffer, server)
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, []}}},
+                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {""}}}},
                      2_000
 
       assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
@@ -295,7 +292,8 @@ defmodule Minga.Parser.ManagerTest do
       buffer_id = Manager.buffer_id(buffer, server)
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, _initial_spans}}},
+                      {:buffer_event, ^buffer, _correlation,
+                       {:highlight_line_spans, _initial_spans}}},
                      2_000
 
       invalid_edit = %{
@@ -313,7 +311,8 @@ defmodule Minga.Parser.ManagerTest do
       ])
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, _recovered_spans}}},
+                      {:buffer_event, ^buffer, _correlation,
+                       {:highlight_line_spans, _recovered_spans}}},
                      2_000
 
       refute_receive {:minga_highlight, {:request_reparse, ^buffer}}, 100
@@ -351,11 +350,11 @@ defmodule Minga.Parser.ManagerTest do
       assert_receive {:minga_highlight,
                       {:buffer_event, ^buffer,
                        %EventCorrelation{generation: ^generation, version: 1},
-                       {:highlight_spans, _spans}}},
+                       {:highlight_line_spans, _spans}}},
                      2_000
     end
 
-    test "a parser killed after a parse's spans sends no parse_complete, and its restart admits the buffer again" do
+    test "a parser killed after a parse's line spans sends no parse_complete, and its restart admits the buffer again" do
       # cat accepts the parse without ever completing it, so the parse is still in flight when the process dies.
       server = start_parser_manager(parser_path: System.find_executable("cat"))
       :ok = Manager.subscribe(server)
@@ -369,11 +368,11 @@ defmodule Minga.Parser.ManagerTest do
       assert scheduler.active == buffer
       assert {:parse, _ref} = scheduler.timeout_token
 
-      # The parse's spans arrive, and the parser dies before its parse_complete.
-      send_parse_spans(manager, port, id, 1)
+      # The parse's line spans arrive, and the parser dies before its parse_complete.
+      send_parse_line_spans(manager, port, id, 1)
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, []}}},
+                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {}}}},
                      2_000
 
       {:os_pid, os_pid} = Port.info(port, :os_pid)
@@ -407,7 +406,7 @@ defmodule Minga.Parser.ManagerTest do
                      2_000
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_spans, _spans}}},
+                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _spans}}},
                      2_000
     end
   end
@@ -427,11 +426,11 @@ defmodule Minga.Parser.ManagerTest do
       assert byte_size(large_source) > 65_536
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^large, _correlation, {:highlight_spans, _spans}}},
+                      {:buffer_event, ^large, _correlation, {:highlight_line_spans, _spans}}},
                      4_000
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^healthy, _correlation, {:highlight_spans, _spans}}},
+                      {:buffer_event, ^healthy, _correlation, {:highlight_line_spans, _spans}}},
                      2_000
 
       assert is_integer(Manager.request_indent(healthy, 1, server))
@@ -456,7 +455,7 @@ defmodule Minga.Parser.ManagerTest do
       send(server, {:parse_admission_timeout, stalled, token})
 
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^healthy, _correlation, {:highlight_spans, _spans}}},
+                      {:buffer_event, ^healthy, _correlation, {:highlight_line_spans, _spans}}},
                      2_000
 
       assert Manager.buffer_id(stalled, server) == nil
@@ -476,43 +475,43 @@ defmodule Minga.Parser.ManagerTest do
       source = "const answer = 42;\n"
 
       # "js" is not a registered grammar name; it must resolve to "javascript".
-      assert {:ok, names, spans} =
+      assert {:ok, names, lines} =
                Manager.highlight_source("js", source, server: server, timeout: @highlight_timeout)
 
       assert is_list(names)
-      assert spans != []
+      assert records?(lines)
     end
 
     test ~S("sh" and "c++" aliases highlight via the real parser) do
       server = start_parser_manager()
 
-      assert {:ok, _names, sh_spans} =
+      assert {:ok, _names, sh_lines} =
                Manager.highlight_source("sh", "echo hello\n",
                  server: server,
                  timeout: @highlight_timeout
                )
 
-      assert sh_spans != []
+      assert records?(sh_lines)
 
-      assert {:ok, _names, cpp_spans} =
+      assert {:ok, _names, cpp_lines} =
                Manager.highlight_source("c++", "int x = 42;\n",
                  server: server,
                  timeout: @highlight_timeout
                )
 
-      assert cpp_spans != []
+      assert records?(cpp_lines)
     end
 
     test "canonical labels still highlight" do
       server = start_parser_manager()
 
-      assert {:ok, _names, spans} =
+      assert {:ok, _names, lines} =
                Manager.highlight_source("javascript", "const x = 1;\n",
                  server: server,
                  timeout: @highlight_timeout
                )
 
-      assert spans != []
+      assert records?(lines)
     end
   end
 
@@ -561,9 +560,10 @@ defmodule Minga.Parser.ManagerTest do
                    2_000
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_spans, spans}}},
+                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, lines}}},
                    2_000
 
+    {:ok, spans} = Minga.Language.Highlight.LineSpans.expand(lines, content)
     names = List.to_tuple(names)
 
     Enum.map(spans, fn span ->
@@ -575,6 +575,9 @@ defmodule Minga.Parser.ManagerTest do
 
   defp kinds_and_names(symbols), do: Enum.map(symbols, &{&1.kind, &1.name})
 
+  # A snippet result's line records hold at least one span.
+  defp records?(lines), do: lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
+
   defp setup_buffer(server, content) do
     setup_buffer(server, "elixir", content)
   end
@@ -584,7 +587,7 @@ defmodule Minga.Parser.ManagerTest do
     buffer = setup_buffer(server, language, content)
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_spans, _spans}}},
+                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _spans}}},
                    2_000
 
     buffer
@@ -634,14 +637,15 @@ defmodule Minga.Parser.ManagerTest do
   end
 
   defp send_parse_completion(manager, port, buffer_id, version) do
-    send_parse_spans(manager, port, buffer_id, version)
+    send_parse_line_spans(manager, port, buffer_id, version)
     send_parse_complete(manager, port, buffer_id, version)
   end
 
-  defp send_parse_spans(manager, port, buffer_id, version) do
+  # A highlight result with no lines, which the Manager forwards like any other.
+  defp send_parse_line_spans(manager, port, buffer_id, version) do
     send(
       manager,
-      {port, {:data, <<Opcodes.highlight_spans(), buffer_id::32, version::32, 0::32>>}}
+      {port, {:data, <<Opcodes.highlight_line_spans(), buffer_id::32, version::32, 0::32>>}}
     )
   end
 
