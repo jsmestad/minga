@@ -2859,15 +2859,20 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     @semantic_tokens [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}]
 
     # The buffer's own unknown change for a content replacement, delivered to the editor as the event bus does.
-    defp deliver_replacement_change(%{editor: editor} = state, buffer) do
+    # Every change the buffer published up to its current sequence, described or unknown, in order.
+    defp deliver_replacement_change(state, buffer) do
       {_version, sequence} = BufferProcess.sync_revision(buffer)
+      deliver_changes_until(state, buffer, sequence)
+    end
 
-      assert_receive {:minga_event, :buffer_changed,
-                      %BufferChangedEvent{buffer: ^buffer, delta: nil, sequence: ^sequence} =
-                        event}
-
+    defp deliver_changes_until(%{editor: editor} = state, buffer, sequence) do
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buffer} = event}
       {editor, _effects} = FileEventHandler.handle(editor, {:minga_event, :buffer_changed, event})
-      %{state | editor: editor}
+      state = %{state | editor: editor}
+
+      if event.sequence < sequence,
+        do: deliver_changes_until(state, buffer, sequence),
+        else: state
     end
 
     # The semantic state with its buffer bound to a file of the same text, so a reload can replace it.
@@ -2951,7 +2956,62 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       end
     end
 
-    test "a replacement the tokens never hear of still repaints the parser's result: the stale layer is left out" do
+    for producer <- [:accept_saved_content, :reload] do
+      test "#{producer} changing one line repaints that row alone and keeps every other row's syntax and tokens" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+        before = painted(state)
+        plain = before |> Enum.at(20) |> elem(1)
+
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, unquote(producer), text)
+
+        # The frame drawn before the change reaches the highlight and the tokens: only line 60 is rebuilt, and
+        # every other row keeps the syntax and semantic faces it had.
+        {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) == [{60, 1}]
+        after_write = painted(state)
+
+        for line <- Enum.to_list(0..299) -- [60],
+            do: assert(Enum.at(after_write, line) == Enum.at(before, line), "row #{line} changed")
+
+        for line <- [5, 10, 40, 100, 150],
+            do:
+              refute(Enum.at(after_write, line) |> elem(1) == plain, "row #{line} lost its faces")
+
+        # The change reaches the highlight and the tokens: they follow it, nothing is repainted.
+        state = deliver_replacement_change(state, buffer)
+        {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+        assert model.row_delta.splices == []
+
+        # The parse result and the token answer for the new text restyle line 60 alone.
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> deliver_tokens([{60, 0, 1} | @semantic_tokens])
+
+        {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert candidates == [1]
+        assert Enum.map(model.row_delta.splices, & &1.start_index) == [60]
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    test "an unknown change the tokens never hear of still repaints the parser's result: the stale layer is left out" do
       state = semantic_state()
       buffer = state.editor.workspace.buffers.active
 
@@ -2961,7 +3021,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         |> List.replace_at(60, "changed text!")
         |> Enum.join("\n")
 
-      :ok = BufferProcess.replace_generated_content(buffer, text)
+      # Opening another file is an unknown change: no edit leads from the tokens' text to this one.
+      path =
+        Path.join(System.tmp_dir!(), "semantic-open-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, text)
+      on_exit(fn -> File.rm(path) end)
+      :ok = BufferProcess.open(buffer, path)
 
       # No buffer change reaches the editor: the parse result moves the parser's store, the layer stays behind.
       {_replacement_frame, state} = build_frame(state)

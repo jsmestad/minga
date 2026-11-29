@@ -17,55 +17,150 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     :ok
   end
 
-  describe "a content replacement is an unknown change at the cleared log's sequence" do
-    # Every replacement clears the change log. Subscribers that keep a change sequence learn of it only from this event.
+  describe "a content replacement tells subscribers what changed (#4475)" do
+    # Each replacement knows the text before and after it, so it publishes the changed region as an edit, with the
+    # next sequence, and no subscriber starts over. Opening another file has no old text to describe from.
+    defp replacements(path, other) do
+      [
+        replace_generated_content: &BufferProcess.replace_generated_content(&1, &2),
+        replace_content_with_decorations:
+          &BufferProcess.replace_content_with_decorations(&1, &2, fn decorations ->
+            decorations
+          end),
+        accept_saved_content: &BufferProcess.accept_saved_content(&1, &2),
+        reload: fn buf, text ->
+          File.write!(path, text)
+          BufferProcess.reload(buf)
+        end,
+        open: fn buf, text ->
+          File.write!(other, text)
+          BufferProcess.open(buf, other)
+        end
+      ]
+    end
+
+    defp start_edited(path, name) do
+      File.write!(path, "one\ntwo\nthree")
+
+      buf =
+        start_supervised!({BufferProcess, file_path: path, content: File.read!(path)}, id: name)
+
+      BufferProcess.move_to(buf, {2, 5})
+      BufferProcess.insert_char(buf, "!")
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, sequence: 1}}
+
+      buf
+    end
+
     @tag :tmp_dir
-    test "every replacement broadcasts a change with no delta, numbered with the new sequence", %{
+    test "a changed line is one edit at the next sequence; opening another file is an unknown change",
+         %{
+           tmp_dir: dir
+         } do
+      path = Path.join(dir, "a.txt")
+
+      for {name, replace} <- replacements(path, Path.join(dir, "b.txt")) do
+        buf = start_edited(path, name)
+        :ok = replace.(buf, "one\nTWO\nthree!")
+        {version, sequence} = BufferProcess.sync_revision(buf)
+        assert sequence == 2, "#{name} did not advance the change sequence by one"
+
+        expected_delta =
+          if name == :open,
+            do: nil,
+            else: %EditDelta{
+              start_byte: 4,
+              old_end_byte: 7,
+              new_end_byte: 7,
+              start_position: {1, 0},
+              old_end_position: {1, 3},
+              new_end_position: {1, 3},
+              inserted_text: "TWO"
+            }
+
+        assert_receive {:minga_event, :buffer_changed,
+                        %BufferChangedEvent{
+                          buffer: ^buf,
+                          delta: ^expected_delta,
+                          source: :unknown,
+                          version: ^version,
+                          sequence: ^sequence
+                        }},
+                       1_000,
+                       "#{name} did not publish its change"
+
+        refute_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buf}}, 50
+      end
+    end
+
+    @tag :tmp_dir
+    test "the parser's next snapshot after a replacement is the edit, not the whole text", %{
       tmp_dir: dir
     } do
       path = Path.join(dir, "a.txt")
-      other = Path.join(dir, "b.txt")
-      File.write!(path, "one\ntwo")
-      File.write!(other, "three")
 
-      replacements = [
-        replace_generated_content: &BufferProcess.replace_generated_content(&1, "new"),
-        replace_content_with_decorations:
-          &BufferProcess.replace_content_with_decorations(&1, "new", fn decorations ->
-            decorations
-          end),
-        accept_saved_content: &BufferProcess.accept_saved_content(&1, "saved"),
-        reload: fn buf ->
-          File.write!(path, "on disk")
-          BufferProcess.reload(buf)
-        end,
-        open: &BufferProcess.open(&1, other)
-      ]
+      for {name, replace} <- replacements(path, Path.join(dir, "b.txt")), name != :open do
+        buf = start_edited(path, name)
+        :ok = replace.(buf, "one\nTWO\nthree!")
+        token = make_ref()
+        :ok = BufferProcess.request_sync_snapshot(buf, 1, self(), token)
 
-      for {name, replace} <- replacements do
-        buf =
-          start_supervised!({BufferProcess, file_path: path, content: File.read!(path)}, id: name)
+        assert_receive {:buffer_sync_snapshot,
+                        %Minga.Buffer.SyncSnapshot{
+                          token: ^token,
+                          sequence: 2,
+                          changes: {:edits, [%EditDelta{inserted_text: "TWO"}]}
+                        }},
+                       1_000,
+                       "#{name} made the parser read the whole text"
+      end
+    end
 
-        BufferProcess.move_to(buf, {0, 0})
-        BufferProcess.insert_char(buf, "x")
+    @tag :tmp_dir
+    test "identical text is one empty edit, because the replacement moves the version", %{
+      tmp_dir: dir
+    } do
+      path = Path.join(dir, "a.txt")
+
+      for {name, replace} <- replacements(path, Path.join(dir, "b.txt")), name != :open do
+        buf = start_edited(path, name)
+        :ok = replace.(buf, "one\ntwo\nthree!")
 
         assert_receive {:minga_event, :buffer_changed,
-                        %BufferChangedEvent{buffer: ^buf, sequence: 1}}
+                        %BufferChangedEvent{
+                          buffer: ^buf,
+                          delta: %EditDelta{
+                            start_position: {0, 0},
+                            inserted_text: "",
+                            old_end_byte: 0
+                          },
+                          sequence: 2
+                        }},
+                       1_000,
+                       "#{name} did not publish an empty edit"
+      end
+    end
 
-        :ok = replace.(buf)
-        {version, sequence} = BufferProcess.sync_revision(buf)
-        assert sequence == 2, "#{name} did not advance the change sequence"
+    @tag :tmp_dir
+    test "a change too large to describe is an unknown change", %{tmp_dir: dir} do
+      path = Path.join(dir, "a.txt")
+      large = String.duplicate("x", 300_000)
+
+      for {name, replace} <- replacements(path, Path.join(dir, "b.txt")), name != :open do
+        buf = start_edited(path, name)
+        :ok = replace.(buf, large)
 
         assert_receive {:minga_event, :buffer_changed,
                         %BufferChangedEvent{
                           buffer: ^buf,
                           delta: nil,
                           source: :unknown,
-                          version: ^version,
-                          sequence: ^sequence
+                          sequence: 2
                         }},
                        1_000,
-                       "#{name} published no change for its new sequence"
+                       "#{name} did not publish an unknown change"
       end
     end
   end

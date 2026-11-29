@@ -372,6 +372,31 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       refute MingaEditor.UI.Highlight.has_line_spans?(moved)
     end
 
+    test "handling the change an agent's write caused writes nothing back and asks only for a frame" do
+      Minga.Events.subscribe(:buffer_changed)
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+
+      :ok = BufferProcess.accept_saved_content(buffer, "abc\nDEF")
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer, source: :unknown} = event}
+
+      {version, sequence} = BufferProcess.sync_revision(buffer)
+
+      {new_state, effects} =
+        FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      assert Enum.all?(effects, &match?({:render, _}, &1))
+      assert BufferProcess.sync_revision(buffer) == {version, sequence}
+
+      refute_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer}},
+                     100
+
+      assert Map.fetch!(new_state.lsp.semantic_tokens, buffer).sequence == sequence
+    end
+
     test "semantic tokens follow an edit instead of being cleared" do
       {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
       state = base_state() |> seed_semantic_tokens(buffer)

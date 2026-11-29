@@ -16,7 +16,7 @@ defmodule Minga.Bench.HighlightPipeline do
       query-cursor matches and captures per result kind, spans, bytes per message, and stage times. After each
       edit it also makes one text-object target request and one document symbols request on the edited tree
       (#4477) and reports their work under `requests`; an edit itself computes neither.
-    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen. On `elixir_7000`, a fake language server attached to the buffer answers semantic token requests with about four tokens per line: `semantic_response` is a response that changes the tokens of two lines, `semantic_edit` the middle edit with tokens attached; both also report the words of the buffer's semantic layer, which is what a changed layer sends to the renderer.
+    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen. On `elixir_7000`, a fake language server attached to the buffer answers semantic token requests with about four tokens per line: `semantic_response` is a response that changes the tokens of two lines, `semantic_edit` the middle edit with tokens attached, `agent_write` an agent's write the buffer adopts that changes the middle edit's line; the first two also report the words of the buffer's semantic layer, which is what a changed layer sends to the renderer.
 
   Settled means: the parser's `parse_complete` for the buffer's latest change sequence has reached the Editor
   and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call to
@@ -70,7 +70,8 @@ defmodule Minga.Bench.HighlightPipeline do
     "end",
     "open_string",
     "semantic_response",
-    "semantic_edit"
+    "semantic_edit",
+    "agent_write"
   ]
 
   @typedoc "Parsed command-line options."
@@ -313,6 +314,7 @@ defmodule Minga.Bench.HighlightPipeline do
     * `editor.elixir_7000.<wrap>.middle.rows_emitted`: resident rows emitted for a one-character edit that
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
     * `editor.elixir_7000.<wrap>.<edit>.candidate_lines` for the one-character edits `start`, `middle`, `end` and `open_string`: lines the restyles after the edit hashed, so a change that hashes lines whose highlights did not change fails (#4475).
+    * `editor.elixir_7000.nowrap.agent_write.candidate_lines`: lines hashed after an agent's write that changes one line, with tokens attached; the buffer describes the write, so nothing hydrates and only that line is hashed (#4475).
     * `editor.elixir_7000.nowrap.semantic_response.candidate_lines` and `.semantic_edit.candidate_lines`: with a fake language server's semantic tokens on every line (about four per line), the lines hashed when a token response changes the tokens of two lines, and when the middle edit is typed with tokens attached (#4475, slice 4).
     * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
       that makes the full query more expensive fails.
@@ -805,12 +807,45 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
         with_semantic_words(sample, env)
       end
 
+    writes =
+      for _rep <- 1..scenario.reps do
+        answer_tokens(env, server, base)
+        send(server, {:data, nil})
+        semantic_records!(env, "before the agent write")
+        sample = measure_agent_write(env, middle)
+        semantic_records!(env, "after the agent write and its revert")
+        sample
+      end
+
     Minga.LSP.SyncServer.remove_buffer(env.ctx.buffer)
 
     [
       summarize_edit(env.fixture, false, %{name: "semantic_response"}, responses),
-      summarize_edit(env.fixture, false, %{name: "semantic_edit"}, edits)
+      summarize_edit(env.fixture, false, %{name: "semantic_edit"}, edits),
+      summarize_edit(env.fixture, false, %{name: "agent_write"}, writes)
     ]
+  end
+
+  # An agent's write the buffer adopts (`accept_saved_content`, as the agent file-event workflow does) that changes
+  # the middle edit's line, then its parse result. The buffer describes the change, so the highlight and the tokens
+  # follow it like a keystroke.
+  defp measure_agent_write(env, %{line: line}) do
+    original = env.fixture.content
+    written = original |> String.split("\n") |> List.update_at(line, &("x" <> &1)) |> Enum.join("\n")
+    drain()
+    sequence = current_sequence(env)
+    started = System.monotonic_time()
+    :ok = BufferProcess.accept_saved_content(env.ctx.buffer, written)
+    events = settle(env, sequence + 1)
+
+    unless Enum.any?(events, &match?({:tel, [:minga, :render, :resident_work], _, _, _}, &1)) do
+      raise "#{env.fixture.name}: an agent write saw no [:minga, :render, :resident_work] event"
+    end
+
+    :ok = BufferProcess.accept_saved_content(env.ctx.buffer, original)
+    settle(env, current_sequence(env))
+    drain()
+    sample(events, started)
   end
 
   # Positions the cursor and enters the state the edit's key needs, unmeasured. Returns the measured key.
