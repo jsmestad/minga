@@ -382,10 +382,15 @@ fn sameRange(a: c.TSRange, b: c.TSRange) bool {
 /// string's Markdown, then a fenced Elixir block, then its doc strings nest up to this limit.
 pub const max_injection_depth: u16 = 8;
 
-/// How many injection regions one highlight collects, at every depth together. A region is at most one layer, so this
-/// bounds the layers too. It is the limit of the `injection_ranges` message, whose count is 16 bits; regions past it
-/// are left out in the order the highlight finds them, which depends only on the source.
-pub const max_injection_regions: usize = std.math.maxInt(u16);
+/// How many layers nested inside other injected layers (depth 2 and deeper) a highlight builds. Once that many are
+/// found, no further layer runs its injection query, so later regions inside injected layers are neither highlighted
+/// nor reported; the layers already found, possibly a few past the limit from the last query, are kept. Layers are
+/// found one depth at a time, so every depth-1 layer, which a highlight without nesting had, is still built; the limit
+/// takes deeper layers, and those near the end of the file, first. Which layers are built depends on the source alone.
+/// The depth limit bounds how often a byte is parsed; this bounds how many trees a highlight queries on every
+/// keystroke. A Markdown file of 22,000 paragraphs, each with an inline HTML link anchor, has 22,000 nested layers; a
+/// 7,000-line file with inline HTML in every paragraph has about 2,200.
+pub const max_nested_layers: usize = 10_000;
 
 /// One injection region a highlight found: `len` ranges from `first` of the highlight's region ranges, its registered
 /// language, the pattern that matched it and its depth below the document.
@@ -876,6 +881,8 @@ pub const Highlighter = struct {
     /// passes and fail with `error.BudgetExceeded`; the request queries return a short result instead (see
     /// `Budget.exceeded`).
     budget: Budget = .{},
+    /// The nested-layer limit of every highlight: `max_nested_layers`, smaller in tests.
+    nested_layer_limit: usize = max_nested_layers,
     /// The options of the query cursor last started with a budget. A cursor keeps a pointer to its options while it
     /// runs, so they live here, beside the budget they point to, rather than on a stack frame.
     query_options: c.TSQueryCursorOptions = .{ .payload = null, .progress_callback = null },
@@ -2185,6 +2192,8 @@ pub const Highlighter = struct {
         var layer_work: LayerWork = .{};
         var layers_started: usize = 0;
 
+        // Layers at depth 2 or deeper found so far, for `nested_layer_limit`.
+        var nested_found: usize = 0;
         try hosts.append(alloc, .{ .root = root, .query = inj_query, .predicates = self.current_injection_predicates, .language = self.current_language_name orelse return error.NoLanguageSet });
         var depth: u16 = 1;
         while (hosts.items.len > 0) : (depth += 1) {
@@ -2196,12 +2205,15 @@ pub const Highlighter = struct {
                     self.budget.stage = .injections;
                     if (self.budget.check()) return error.BudgetExceeded;
                 }
+                // Past the nested-layer limit, no injected layer looks for layers inside it (see `max_nested_layers`).
+                if (depth >= 2 and nested_found >= self.nested_layer_limit) break;
                 const host_ranges: ?[]const c.TSRange = if (host.len == 0) null else layer_ranges.items[host.first..][0..host.len];
                 const first_region = regions.items.len;
                 try self.collectInjectionRegions(alloc, inj_cursor, host, host_ranges, source, depth, &regions, &region_ranges);
                 const first_spec = specs.items.len;
                 try buildLayerSpecs(alloc, regions.items[first_region..], region_ranges.items, &layer_ranges, &specs);
                 for (specs.items[first_spec..]) |*spec| spec.self_injected = std.mem.eql(u8, spec.language, host.language);
+                if (depth >= 2) nested_found += specs.items.len - first_spec;
             }
             hosts.clearRetainingCapacity();
             try self.resolveInjectedLanguages(alloc, specs.items, &name_list, &languages);
@@ -2397,7 +2409,6 @@ pub const Highlighter = struct {
             if (host.skip_language) |skipped| {
                 if (std.mem.eql(u8, lang_name, skipped)) continue;
             }
-            if (regions.items.len == max_injection_regions) break;
 
             // A quantified capture yields its nodes in document order; sort anyway, the ranges must be ordered.
             std.mem.sort(c.TSNode, nodes.items, {}, struct {
@@ -4397,6 +4408,49 @@ test "highlighter: a language injects itself once in a row, and every other lang
     }
 }
 
+test "highlighter: at the nested-layer limit depth 1 stays whole and later nested regions are neither built nor reported" {
+    const alloc = std.testing.allocator;
+    const source = "One <b>a</b>.\n\nTwo <b>b</b>.\n\nThree <b>c</b>.\n\nFour <b>d</b>.\n";
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    hl.nested_layer_limit = 2;
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try hl.parse(source);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    var result = try hl.highlightWithInjections(&layers);
+    defer result.deinit();
+
+    // Every paragraph's inline layer, and the HTML of the first two paragraphs only: two tags, two ranges each.
+    try std.testing.expectEqual(@as(usize, 4), countRanges(&result, "markdown_inline"));
+    try std.testing.expectEqual(@as(usize, 4), countRanges(&result, "html"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "b", std.mem.indexOf(u8, source, "Two").?, "tag"));
+    try std.testing.expectEqual(@as(?u16, null), layerOfSpan(&result, source, "b", std.mem.indexOf(u8, source, "Three").?, "tag"));
+    try std.testing.expectEqualStrings("markdown_inline", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "<b>c").? + 1)).?);
+
+    // An edit at the limit highlights like a cold parse with the same limit: which layers are built depends on the
+    // source alone.
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    cold.nested_layer_limit = 2;
+    try std.testing.expect(cold.setLanguage("markdown"));
+    const at = std.mem.indexOf(u8, source, "One").?;
+    const edited = try std.mem.concat(alloc, u8, &.{ source[0..at], "\n\n", source[at..] });
+    defer alloc.free(edited);
+    const delta: protocol.EditDelta = .{ .start_byte = @intCast(at), .old_end_byte = @intCast(at), .new_end_byte = @intCast(at + 2), .start_row = 0, .start_col = 0, .old_end_row = 0, .old_end_col = 0, .new_end_row = 2, .new_end_col = 0, .inserted_text = "\n\n" };
+    try hl.parseIncremental(&.{delta}, edited, &layers);
+    var incremental = try hl.highlightWithInjections(&layers);
+    defer incremental.deinit();
+    try cold.parse(edited);
+    var expected = try cold.highlightWithInjections(null);
+    defer expected.deinit();
+    try std.testing.expectEqual(expected.spans.len, incremental.spans.len);
+    for (expected.spans, incremental.spans) |e, a| try std.testing.expect(std.meta.eql(e, a));
+    try std.testing.expectEqual(expected.injection_ranges.len, incremental.injection_ranges.len);
+    // Lines typed at the start touch the first paragraph's inline layer; every other tree, both HTML layers
+    // included, is moved and kept.
+    try std.testing.expectEqual(LayerWork{ .kept = 5, .parsed = 1 }, layers.last);
+}
 test "highlighter: an edit inside a multi-line string keeps one span for the string" {
     // The string span starts before the edited line and an escape span lies between them in start order.
     const elixir = "x = \"\"\"\na\\tb\nc\n\"\"\"\n";
