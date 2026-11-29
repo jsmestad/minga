@@ -20,6 +20,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.Agent.Tasks.Entry, as: TaskEntry
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
   alias MingaEditor.EffectScheduler
+  alias MingaEditor.Effects.ActMenuReviewDiff
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.MinibufferData
   alias MingaEditor.State.FileTree, as: FileTreeState
@@ -825,6 +826,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   Between keys, wait for a focused file-tree scan to settle before navigating its rows.
   The final key may still leave a scan in flight.
+  Review effects settle after each press, before another key or frame observation.
   """
   @spec press(t(), String.t() | [Keys.step()]) :: t()
   def press(%__MODULE__{} = session, notation) when is_binary(notation) do
@@ -839,8 +841,8 @@ defmodule Minga.Test.Storyboard.Session do
         await_file_tree_scan!(ctx, state)
         state = step(ctx, key_step)
 
-        if EffectScheduler.active?(state.effect_scheduler, TaskReviewWorkflow) do
-          await_task_review!(ctx)
+        if review_pending?(state) do
+          await_review_operation!(ctx)
         else
           state
         end
@@ -853,14 +855,20 @@ defmodule Minga.Test.Storyboard.Session do
     session
   end
 
-  @spec await_task_review!(EditorCase.editor_ctx()) :: map()
-  defp await_task_review!(ctx) do
+  @spec await_review_operation!(EditorCase.editor_ctx()) :: map()
+  defp await_review_operation!(ctx) do
     EditorCase.wait_until(
       ctx,
-      &(not EffectScheduler.active?(&1.effect_scheduler, TaskReviewWorkflow)),
+      &(not review_pending?(&1)),
       max_attempts: 500,
-      message: "expected the task review operation to settle"
+      message: "expected the review operation to settle"
     )
+  end
+
+  @spec review_pending?(MingaEditor.State.t()) :: boolean()
+  defp review_pending?(%{effect_scheduler: scheduler}) do
+    EffectScheduler.active?(scheduler, TaskReviewWorkflow) or
+      EffectScheduler.active?(scheduler, ActMenuReviewDiff)
   end
 
   @spec await_drawer_task_turn!(EditorCase.editor_ctx(), String.t()) :: map()
