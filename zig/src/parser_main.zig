@@ -1344,8 +1344,8 @@ test "parser: two Markdown buffers edited alternately each keep their own inject
 
         try expectSentSpansLikeColdParse(&p, step.buffer, edited);
         const bs = p.buffers.getPtr(step.buffer).?;
-        // One layer took the edit and was reparsed with its own old tree; the others were kept.
-        try testing.expectEqual(highlighter_mod.LayerWork{ .kept = @intCast(bs.injections.count() - 1), .reparsed = 1, .parsed_cold = 0 }, bs.injections.last);
+        // One layer took the edit and was parsed again from nothing; the others were kept.
+        try testing.expectEqual(highlighter_mod.LayerWork{ .kept = @intCast(bs.injections.count() - 1), .parsed = 1 }, bs.injections.last);
         try testing.expectEqual(other_count, other.injections.count());
         for (other.injections.layers.items, 0..) |layer, i| try testing.expectEqual(other_trees[i], layer.tree);
         try expectInjectedTreesOwnedByBuffers(&p);
@@ -1362,7 +1362,7 @@ test "parser: injected trees are freed on close, language change, full parse, lo
 
         // A full parse builds every layer again from nothing and frees the trees it replaces.
         try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 3, .source = two_markdown_buffers_source } });
-        try testing.expectEqual(highlighter_mod.LayerWork{ .parsed_cold = 4 }, p.buffers.getPtr(1).?.injections.last);
+        try testing.expectEqual(highlighter_mod.LayerWork{ .parsed = 4 }, p.buffers.getPtr(1).?.injections.last);
         try expectInjectedTreesOwnedByBuffers(&p);
 
         // An edit that turns the code block into a paragraph drops its layer.

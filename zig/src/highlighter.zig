@@ -27,11 +27,9 @@ pub const Work = struct {
     queries: std.EnumArray(WorkQuery, QueryWork) = .initFill(.{}),
     /// Injection regions the full highlight pass found, before grouping by language.
     injection_regions: u64 = 0,
-    /// Injected layers parsed, with or without an old tree. A layer is one region, or every region of a pattern that
-    /// sets `injection.combined`.
+    /// Injected layers parsed, always with no old tree. A layer is one region, or every region of a pattern that sets
+    /// `injection.combined`.
     injected_parses: u64 = 0,
-    /// Of those, the layers parsed with no old tree.
-    injected_cold_parses: u64 = 0,
     /// Layers whose tree was kept from the previous highlight without parsing, because no edit touched them.
     injected_layers_kept: u64 = 0,
     /// Nanoseconds spent parsing injected languages, and running their highlight queries.
@@ -50,9 +48,8 @@ pub const InjectedLanguageWork = struct {
     regions: u64 = 0,
     /// Layers of this language, kept or parsed.
     layers: u64 = 0,
-    /// Layers parsed, and of those the ones parsed with no old tree.
+    /// Layers parsed, always with no old tree.
     parses: u64 = 0,
-    cold_parses: u64 = 0,
     parse_ns: u64 = 0,
     query_ns: u64 = 0,
 };
@@ -156,27 +153,23 @@ const InjectionLayer = struct {
     bounds: c.TSRange,
     range_count: u32,
     /// Whether an edit since the tree was built touched `bounds`. A tree no edit touched, whose ranges the next
-    /// highlight finds again, was parsed from the same bytes, so that highlight keeps it without parsing.
+    /// highlight finds again, was parsed from the same bytes, so that highlight may keep it without parsing.
     edited: bool = false,
-    /// How the latest highlight got this tree.
-    origin: LayerOutcome,
 };
 
 /// What one highlight did with the injected layers it found. Deterministic for a tree and its edits.
 pub const LayerWork = struct {
-    /// Layers whose tree was kept as it was, because no edit touched its ranges.
+    /// Layers whose tree was kept as it was: no edit touched its ranges and it has no syntax error.
     kept: u32 = 0,
-    /// Layers parsed again with their previous tree as the old tree.
-    reparsed: u32 = 0,
-    /// Layers parsed with no old tree.
-    parsed_cold: u32 = 0,
+    /// Layers parsed with no old tree: new, touched by an edit, or kept trees with a syntax error.
+    parsed: u32 = 0,
 };
 
 /// The injected-language trees of one buffer, from its latest highlight (#4487). The buffer owns them, like its outer
 /// tree and its injection ranges; the highlighter holds none between commands. `Highlighter.parseIncremental` gives
 /// them the edits it gives the outer tree, `Highlighter.parseFull` discards them, and
-/// `Highlighter.highlightWithInjections` takes them, reuses what still describes the text and leaves the trees of
-/// its own result here.
+/// `Highlighter.highlightWithInjections` takes them, keeps the trees that still describe the text exactly and leaves
+/// the trees of its own result here.
 pub const InjectionLayers = struct {
     layers: std.ArrayListUnmanaged(InjectionLayer) = .empty,
     /// The highlighter's allocator, which allocated `layers`; set by the first highlight that leaves trees here.
@@ -203,19 +196,6 @@ pub const InjectionLayers = struct {
     /// The number of injected trees held.
     pub fn count(self: *const InjectionLayers) usize {
         return self.layers.items.len;
-    }
-
-    /// Copies every tree into `into`, which must be empty (copies are cheap: tree-sitter shares the nodes).
-    /// Lets a test query exactly the trees a highlight left behind.
-    pub fn copyInto(self: *const InjectionLayers, into: *InjectionLayers, allocator: std.mem.Allocator) !void {
-        std.debug.assert(into.count() == 0);
-        into.allocator = allocator;
-        try into.layers.ensureTotalCapacity(allocator, self.layers.items.len);
-        for (self.layers.items) |layer| {
-            var copy = layer;
-            copy.tree = adoptInjectedTree(c.ts_tree_copy(layer.tree) orelse return error.TreeCopyFailed);
-            into.layers.appendAssumeCapacity(copy);
-        }
     }
 
     /// Deletes every tree and frees the list.
@@ -303,7 +283,7 @@ const LayerSpec = struct {
 };
 
 /// How a highlight got a layer's tree.
-pub const LayerOutcome = enum { kept, reparsed, parsed_cold };
+const LayerOutcome = enum { kept, parsed };
 
 /// Groups regions into the parses of one highlight. A region of a pattern without `injection.combined` is its own
 /// layer, so a construct left open in one fenced block or paragraph cannot change how the next one parses. All
@@ -430,29 +410,30 @@ fn injectionCombined(query: *c.TSQuery, pattern_index: u32) bool {
 
 /// The injected layers of the previous highlight while a highlight decides which trees to carry forward. Every tree
 /// it does not carry is deleted by `deinit`, on every return path.
+///
+/// A tree is carried forward unchanged or not at all. No tree is ever the old tree of a new parse: tree-sitter's
+/// incremental reparse is not always equal to a cold parse, even on input without errors (the vendored
+/// `markdown_inline` builds `(inline)` for `A *[\nmodat* editor` after an edit, where a cold parse finds emphasis),
+/// so a layer an edit touched is parsed from nothing (#4509).
 const PreviousLayers = struct {
     layers: std.ArrayListUnmanaged(InjectionLayer),
     allocator: ?std.mem.Allocator,
-    /// One entry per layer.
-    state: []State,
-
-    const State = enum { unused, used_as_old_tree, carried };
-
-    const Match = struct { index: usize, exact: bool };
+    /// One entry per layer: whether this highlight carries its tree forward.
+    carried: []bool,
 
     fn take(injections: ?*InjectionLayers, scratch: std.mem.Allocator) PreviousLayers {
-        const inj = injections orelse return .{ .layers = .empty, .allocator = null, .state = &.{} };
-        var previous: PreviousLayers = .{ .layers = inj.layers, .allocator = inj.allocator, .state = &.{} };
+        const inj = injections orelse return .{ .layers = .empty, .allocator = null, .carried = &.{} };
+        var previous: PreviousLayers = .{ .layers = inj.layers, .allocator = inj.allocator, .carried = &.{} };
         inj.layers = .empty;
         inj.allocator = null;
         inj.last = .{};
         if (previous.layers.items.len > 0) {
-            previous.state = scratch.alloc(State, previous.layers.items.len) catch {
-                // Without the bookkeeping no tree can be matched; they are deleted, and every layer parses cold.
+            previous.carried = scratch.alloc(bool, previous.layers.items.len) catch {
+                // Without the bookkeeping no tree can be kept; they are deleted, and every layer parses cold.
                 previous.deinitTrees();
                 return previous;
             };
-            @memset(previous.state, .unused);
+            @memset(previous.carried, false);
         }
         return previous;
     }
@@ -464,16 +445,19 @@ const PreviousLayers = struct {
 
     fn deinit(self: *PreviousLayers, scratch: std.mem.Allocator) void {
         for (self.layers.items, 0..) |layer, i| {
-            if (self.state[i] != .carried) deleteInjectedTree(layer.tree);
+            if (!self.carried[i]) deleteInjectedTree(layer.tree);
         }
         if (self.allocator) |allocator| self.layers.deinit(allocator);
-        if (self.state.len > 0) scratch.free(self.state);
+        if (self.carried.len > 0) scratch.free(self.carried);
     }
 
-    /// The unused tree of `language` whose shifted ranges equal `ranges`, or else the first one whose bounds overlap
-    /// them. Any tree that received every edit is a valid old tree for the new ranges: tree-sitter does not reuse
-    /// nodes across a change of included ranges. Matching only decides how much of it can be reused.
-    fn match(self: *const PreviousLayers, language: *const c.TSLanguage, name: []const u8, ranges: []const c.TSRange) ?Match {
+    /// The tree that describes `ranges` of `language` exactly as a cold parse would, if the previous highlight left
+    /// one: the same language, ranges equal to `ranges` after the edits moved them, no edit touched them, and no
+    /// syntax error. The bytes inside the ranges are then the bytes it was parsed from, and the lexer reads nothing
+    /// else, so its nodes are the cold parse's nodes, moved by `ts_tree_edit`. A tree with an error is never kept:
+    /// error recovery counts the padding before the region's first token, so the recovery a cold parse picks depends
+    /// on where the region starts in the file (a Lua chunk with an error under 21 or 22 lines of Vim script).
+    fn keepable(self: *const PreviousLayers, language: *const c.TSLanguage, name: []const u8, ranges: []const c.TSRange) ?usize {
         const items = self.layers.items;
         const first = ranges[0];
         const last = ranges[ranges.len - 1];
@@ -487,25 +471,16 @@ const PreviousLayers = struct {
         }
         var i = low;
         while (i < items.len and items[i].bounds.start_byte == first.start_byte) : (i += 1) {
-            if (!self.usable(i, language, name)) continue;
             const layer = items[i];
-            if (layer.range_count != ranges.len) continue;
-            if (layer.bounds.end_byte != last.end_byte) continue;
-            if (sameRanges(layer, ranges)) return .{ .index = i, .exact = true };
-        }
-
-        for (items, 0..) |layer, j| {
-            if (!self.usable(j, language, name)) continue;
-            if (layer.bounds.start_byte < last.end_byte and first.start_byte < layer.bounds.end_byte) return .{ .index = j, .exact = false };
+            if (self.carried[i] or layer.edited) continue;
+            // A grammar loaded again under the same name is a different language; its old trees cannot be kept.
+            if (c.ts_tree_language(layer.tree) != language or !std.mem.eql(u8, layer.language, name)) continue;
+            if (layer.range_count != ranges.len or layer.bounds.end_byte != last.end_byte) continue;
+            if (!sameRanges(layer, ranges)) continue;
+            if (c.ts_node_has_error(c.ts_tree_root_node(layer.tree))) continue;
+            return i;
         }
         return null;
-    }
-
-    fn usable(self: *const PreviousLayers, i: usize, language: *const c.TSLanguage, name: []const u8) bool {
-        if (self.state[i] != .unused) return false;
-        const layer = self.layers.items[i];
-        // A grammar loaded again under the same name is a different language; its old trees cannot be reused.
-        return c.ts_tree_language(layer.tree) == language and std.mem.eql(u8, layer.language, name);
     }
 
     fn sameRanges(layer: InjectionLayer, ranges: []const c.TSRange) bool {
@@ -1583,8 +1558,9 @@ pub const Highlighter = struct {
 
     /// Apply edit deltas to the existing tree and incrementally reparse.
     /// `injections` are the buffer's injected trees: each delta is applied to them right after the outer tree, in the
-    /// same order, so the next highlight can reparse them incrementally too. A parse from nothing (no old tree, or
-    /// a failed incremental parse) discards them, because nothing maps them to the new text.
+    /// same order, which moves the trees no delta touched to where the new text has them and marks the others, so the
+    /// next highlight can keep the first and parse the second again. A parse from nothing (no old tree, or a failed
+    /// incremental parse) discards them, because nothing maps them to the new text.
     pub fn parseIncremental(self: *Highlighter, edits: []const protocol.EditDelta, new_source: []const u8, injections: ?*InjectionLayers) !void {
         const old_tree = self.tree orelse {
             // No existing tree; fall back to full parse.
@@ -1715,10 +1691,10 @@ pub const Highlighter = struct {
     ///
     /// Each injected layer is one parse: one region, or every region of one pattern that sets `injection.combined`,
     /// which is what that property means in nvim-treesitter and Helix. `injections` are the buffer's injected trees
-    /// from its previous highlight, edited since by `parseIncremental`: this keeps the trees no edit touched,
-    /// reparses the others with their old tree, parses new layers from nothing and leaves the trees of this result
-    /// in `injections`. With `null`, every layer is parsed from nothing and no tree is kept. On error, `injections`
-    /// is left empty.
+    /// from its previous highlight, edited since by `parseIncremental`: this keeps the error-free trees no edit
+    /// touched, parses every other layer from nothing (see `PreviousLayers`) and leaves the trees of this result in
+    /// `injections`. With `null`, every layer is parsed from nothing and no tree is kept. On error, `injections` is
+    /// left empty.
     pub fn highlightWithInjections(self: *Highlighter, injections: ?*InjectionLayers) !HighlightResult {
         const alloc = self.allocator;
         // Every tree of the previous highlight that this one does not carry forward is deleted on return.
@@ -1931,27 +1907,23 @@ pub const Highlighter = struct {
             const ranges = layer_ranges.items[spec.first..][0..spec.len];
             try next.ensureUnusedCapacity(alloc, 1);
 
-            const found: ?PreviousLayers.Match = if (previous.state.len > 0) previous.match(language.ts_language, spec.language, ranges) else null;
+            const kept: ?usize = if (previous.carried.len > 0) previous.keepable(language.ts_language, spec.language, ranges) else null;
             const parse_started = if (comptime work_counters_enabled) workNanos() else {};
             const outcome: LayerOutcome, const layer_tree: *c.TSTree = layer: {
-                if (found) |m| {
-                    if (m.exact and !previous.layers.items[m.index].edited) {
-                        previous.state[m.index] = .carried;
-                        break :layer .{ .kept, previous.layers.items[m.index].tree };
-                    }
+                if (kept) |index| {
+                    previous.carried[index] = true;
+                    break :layer .{ .kept, previous.layers.items[index].tree };
                 }
                 // buildLayerSpecs orders a layer's ranges without overlap, so tree-sitter accepts them. If it did not,
                 // the parser would keep the whole document as its range; skip the layer instead.
                 if (!c.ts_parser_set_included_ranges(language.parser, ranges.ptr, @intCast(ranges.len))) continue;
-                const old_tree: ?*c.TSTree = if (found) |m| previous.layers.items[m.index].tree else null;
-                const parsed = c.ts_parser_parse_string(language.parser, old_tree, source.ptr, @intCast(source.len)) orelse {
+                // Never an old tree: see `PreviousLayers`.
+                const parsed = c.ts_parser_parse_string(language.parser, null, source.ptr, @intCast(source.len)) orelse {
                     // Nothing cancels an injected parse, so this does not happen; never resume a parse it left behind.
                     c.ts_parser_reset(language.parser);
                     continue;
                 };
-                // The old tree has served; the new tree replaces it, and `previous` deletes it.
-                if (found) |m| previous.state[m.index] = .used_as_old_tree;
-                break :layer .{ if (old_tree == null) .parsed_cold else .reparsed, adoptInjectedTree(parsed) };
+                break :layer .{ .parsed, adoptInjectedTree(parsed) };
             };
             next.appendAssumeCapacity(.{
                 .language = spec.language,
@@ -1963,12 +1935,10 @@ pub const Highlighter = struct {
                     .end_point = ranges[ranges.len - 1].end_point,
                 },
                 .range_count = @intCast(ranges.len),
-                .origin = outcome,
             });
             switch (outcome) {
                 .kept => layer_work.kept += 1,
-                .reparsed => layer_work.reparsed += 1,
-                .parsed_cold => layer_work.parsed_cold += 1,
+                .parsed => layer_work.parsed += 1,
             }
 
             const query_started = if (comptime work_counters_enabled) workNanos() else {};
@@ -2139,11 +2109,7 @@ pub const Highlighter = struct {
     fn recordInjectedLayer(self: *Highlighter, language: []const u8, regions: usize, outcome: LayerOutcome, parse_ns: u64) ?*InjectedLanguageWork {
         switch (outcome) {
             .kept => self.work.injected_layers_kept += 1,
-            .reparsed => self.work.injected_parses += 1,
-            .parsed_cold => {
-                self.work.injected_parses += 1;
-                self.work.injected_cold_parses += 1;
-            },
+            .parsed => self.work.injected_parses += 1,
         }
         const parsed = outcome != .kept;
         if (parsed) self.work.injected_parse_ns += parse_ns;
@@ -2163,7 +2129,6 @@ pub const Highlighter = struct {
             entry.parses += 1;
             entry.parse_ns += parse_ns;
         }
-        if (outcome == .parsed_cold) entry.cold_parses += 1;
         return entry;
     }
 
