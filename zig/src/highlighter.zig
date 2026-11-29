@@ -268,12 +268,16 @@ pub const Highlighter = struct {
         self.dynamic_language_names.deinit(self.allocator);
     }
 
-    /// Set the active language by name. Returns false if not found.
+    /// Set the active language by name. Returns false if unavailable or rejected.
     /// Restores cached highlight and injection queries for this language.
     pub fn setLanguage(self: *Highlighter, name: []const u8) bool {
         const registered = self.languages.getEntry(name) orelse return false;
         const lang = registered.value_ptr.*;
-        _ = c.ts_parser_set_language(self.parser, lang);
+        if (!c.ts_parser_set_language(self.parser, lang)) {
+            // Tree-sitter clears its previous language before validating the candidate.
+            _ = c.ts_parser_set_language(self.parser, self.current_language);
+            return false;
+        }
         self.current_language = lang;
         // Keep the registry's own key: the caller's slice may be a frame or buffer string that is freed later,
         // and this name becomes the key of the per-language query caches.
