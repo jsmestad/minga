@@ -11,6 +11,10 @@
 //! breaks deleted, and identifiers renamed in place, which changes no syntax but can flip a query predicate. Every case
 //! is generated from a fixed seed that the failure message prints, so one case replays alone.
 //!
+//! Injected languages are compared too (#4487). The incremental path keeps each buffer's injected trees between
+//! highlights, gives them the buffer's edits and reparses them with their old tree, as the parser process does; the
+//! cold parse builds every injected layer from nothing. Highlights, conceals and injection ranges must agree.
+//!
 //! Every result, cold and incremental, is also encoded as highlight_line_spans (#4475) and must expand back to exactly
 //! its spans, with every line's records equal to a brute-force clipping of the spans (`line_spans_test.zig`).
 //!
@@ -27,6 +31,7 @@ const line_spans_test = @import("line_spans_test.zig");
 
 const Highlighter = highlighter_mod.Highlighter;
 const HighlightResult = highlighter_mod.HighlightResult;
+const InjectionLayers = highlighter_mod.InjectionLayers;
 const Span = protocol.Span;
 const c = highlighter_mod.c;
 
@@ -65,7 +70,11 @@ const MismatchClass = enum {
     /// The incremental reparse built a different syntax tree than a cold parse, and the spans equal a full query of
     /// the incremental tree. The difference is tree-sitter's, not the highlighter's.
     incremental_tree,
-    /// The spans differ from a full query of the tree they came from. Every edit runs the full query, so this is a
+    /// The outer trees are equal, but an injected tree that was reparsed with its old tree differs from the one a
+    /// cold parse builds, and the spans equal a full query of the incremental trees. The difference is
+    /// tree-sitter's, in an injected layer.
+    incremental_injected_tree,
+    /// The spans differ from a full query of the trees they came from. Every edit runs the full query, so this is a
     /// highlighter defect.
     highlighter,
 };
@@ -115,6 +124,8 @@ const Stats = struct {
     unchanged_lines: usize = 0,
     /// Those of `unchanged_lines` with two records that differ only in their capture, the order the sort must fix.
     unchanged_tied_lines: usize = 0,
+    /// Injected layers of incremental highlights: kept without a parse, reparsed with their old tree, parsed cold.
+    layers: highlighter_mod.LayerWork = .{},
 };
 
 test "highlight equivalence: every grammar with a highlight query has a fixture" {
@@ -152,10 +163,12 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
             return error.FixtureWithoutQuery;
         }
 
+        const layers_before = stats.layers;
         for (0..cases_per_grammar) |case_index| {
             try runSingleBufferCase(alloc, &hl, grammar_index, case_index, &cold, &stats);
         }
         try runTwoBufferCase(alloc, &hl, grammar_index, &cold, &stats);
+        try expectRetainedLayersExercised(grammar.name, layers_before, stats.layers);
     }
 
     try expectKnownFailuresReproduce(stats);
@@ -167,6 +180,9 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     // Unchanged lines were compared with the previous result, including lines whose order only the tie-break decides.
     try std.testing.expect(stats.unchanged_lines > 0);
     try std.testing.expect(stats.unchanged_tied_lines > 0);
+    // Injected trees were kept, reparsed with their old tree and parsed from nothing on the incremental path.
+    try std.testing.expect(stats.layers.kept > 0 and stats.layers.reparsed > 0 and stats.layers.parsed_cold > 0);
+    try std.testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
     for (stats.edits_by_kind, 0..) |count, kind| {
         if (count > 0) continue;
         std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @fromBackingInt(@intCast(kind))))});
@@ -174,13 +190,38 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     }
 }
 
-/// Applies `edit` through `parseIncremental` and counts it, after checking that the highlighter holds the buffer's old
-/// tree, so the reparse is incremental.
-fn reparse(hl: *Highlighter, before: []const u8, edited: []const u8, edit: Edit, stats: *Stats) !void {
+/// Applies `edit` through `parseIncremental` to the buffer's outer tree and its injected trees `layers`, and counts
+/// it, after checking that the highlighter holds the buffer's old tree, so the reparse is incremental.
+fn reparse(hl: *Highlighter, layers: *InjectionLayers, before: []const u8, edited: []const u8, edit: Edit, stats: *Stats) !void {
     stats.edits += 1;
     stats.edits_by_kind[@backingInt(edit.kind)] += 1;
     if (hl.tree != null) stats.incremental_parses += 1;
-    try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited);
+    try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited, layers);
+}
+
+/// Highlights the buffer the highlighter holds with its injected trees `layers`, as `edit_buffer` does, and counts
+/// what happened to those trees.
+fn highlightIncremental(hl: *Highlighter, layers: *InjectionLayers, stats: *Stats) !HighlightResult {
+    const result = try hl.highlightWithInjections(layers);
+    stats.layers.kept += layers.last.kept;
+    stats.layers.reparsed += layers.last.reparsed;
+    stats.layers.parsed_cold += layers.last.parsed_cold;
+    return result;
+}
+
+/// Grammars whose injection queries name only languages that cannot have an injected tree here: a language that is
+/// not registered (`comment`, `regex`, `jq`, `nu`, `pod`, `latex`) is no region, and `heex` is registered without a
+/// highlight query, so its regions are reported but never parsed.
+const grammars_without_injected_layers = [_][]const u8{ "elixir", "zig", "xml", "swift", "protobuf", "fish" };
+
+/// A grammar whose fixture has injected layers must have kept and reparsed some of them, or the property says
+/// nothing about retained trees for it.
+fn expectRetainedLayersExercised(name: []const u8, before: highlighter_mod.LayerWork, after: highlighter_mod.LayerWork) !void {
+    const layers = after.kept + after.reparsed + after.parsed_cold - (before.kept + before.reparsed + before.parsed_cold);
+    if (layers == 0) return;
+    if (after.kept > before.kept and after.reparsed > before.reparsed) return;
+    std.debug.print("grammar {s}: no generated edit kept ({d}) and reparsed ({d}) an injected tree\n", .{ name, after.kept - before.kept, after.reparsed - before.reparsed });
+    return error.VacuousProperty;
 }
 
 /// Case `cases_per_grammar` of each grammar is its two-buffer case.
@@ -207,8 +248,10 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
 
     var source = try alloc.dupe(u8, grammar.source);
     defer alloc.free(source);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
     // The highlight_line_spans frame of the buffer's latest result, which the editor compares the next result with.
-    var previous = try parseFromNothing(hl, source, stats);
+    var previous = try parseFromNothing(hl, &layers, source, stats);
     defer alloc.free(previous);
 
     const edit_count = rng.intRangeAtMost(u64, min_edits_per_case, max_edits_per_case);
@@ -216,8 +259,8 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         const edit = generateEdit(rng, grammar, source);
         const edited = try applyEdit(alloc, source, edit);
 
-        try reparse(hl, source, edited, edit, stats);
-        var incremental = try hl.highlightWithInjections();
+        try reparse(hl, &layers, source, edited, edit, stats);
+        var incremental = try highlightIncremental(hl, &layers, stats);
         defer incremental.deinit();
         const frame = try expectLineSpans(edited, incremental.spans, stats);
 
@@ -234,21 +277,22 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         alloc.free(previous);
         previous = frame;
 
-        switch (try compareWithColdParse(hl, &incremental, cold, source, failure, stats)) {
+        switch (try compareWithColdParse(hl, &layers, &incremental, cold, source, failure, stats)) {
             .equal => {},
             .known_failure => {
                 alloc.free(previous);
-                previous = try parseFromNothing(hl, source, stats);
+                previous = try parseFromNothing(hl, &layers, source, stats);
             },
         }
     }
 }
 
-/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight. Returns the
-/// result's highlight_line_spans frame, which the caller owns.
-fn parseFromNothing(hl: *Highlighter, source: []const u8, stats: *Stats) ![]u8 {
-    try hl.parse(source);
-    var result = try hl.highlightWithInjections();
+/// What the parser process does for `parse_buffer`: a parse without an old tree, which discards the buffer's injected
+/// trees `layers`, then a full highlight that leaves new ones there. Returns the result's highlight_line_spans frame,
+/// which the caller owns.
+fn parseFromNothing(hl: *Highlighter, layers: *InjectionLayers, source: []const u8, stats: *Stats) ![]u8 {
+    try hl.parseFull(source, layers);
+    var result = try hl.highlightWithInjections(layers);
     defer result.deinit();
     return expectLineSpans(source, result.spans, stats);
 }
@@ -375,6 +419,8 @@ const BufferSlot = struct {
     id: u32,
     source: []u8,
     tree: ?*c.TSTree = null,
+    /// The buffer's own injected trees, passed to the highlighter with every parse and highlight of this buffer.
+    injections: InjectionLayers = .{},
     /// The highlight_line_spans frame of the buffer's latest result.
     frame: []const u8 = &.{},
 
@@ -407,13 +453,14 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
     };
     defer for (&slots) |*slot| {
         if (slot.tree) |tree| c.ts_tree_delete(tree);
+        slot.injections.deinit();
         alloc.free(slot.source);
         alloc.free(slot.frame);
     };
 
     for (&slots) |*slot| {
         slot.install(hl);
-        slot.frame = try parseFromNothing(hl, slot.source, stats);
+        slot.frame = try parseFromNothing(hl, &slot.injections, slot.source, stats);
         slot.save(hl);
     }
 
@@ -427,11 +474,11 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
 
         slot.install(hl);
         defer slot.save(hl);
-        try reparse(hl, before, edited, edit, stats);
+        try reparse(hl, &slot.injections, before, edited, edit, stats);
         slot.source = edited;
         defer alloc.free(before);
 
-        var incremental = try hl.highlightWithInjections();
+        var incremental = try highlightIncremental(hl, &slot.injections, stats);
         defer incremental.deinit();
         const frame = try expectLineSpans(slot.source, incremental.spans, stats);
 
@@ -444,11 +491,11 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
         alloc.free(slot.frame);
         slot.frame = frame;
 
-        switch (try compareWithColdParse(hl, &incremental, cold, slot.source, failure, stats)) {
+        switch (try compareWithColdParse(hl, &slot.injections, &incremental, cold, slot.source, failure, stats)) {
             .equal => {},
             .known_failure => {
                 alloc.free(slot.frame);
-                slot.frame = try parseFromNothing(hl, slot.source, stats);
+                slot.frame = try parseFromNothing(hl, &slot.injections, slot.source, stats);
             },
         }
     }
@@ -468,24 +515,39 @@ const Failure = struct {
 
 const Comparison = enum { equal, known_failure };
 
-fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, cold: *Highlighter, source: []const u8, failure: Failure, stats: *Stats) !Comparison {
+fn compareWithColdParse(hl: *Highlighter, layers: *const InjectionLayers, incremental: *const HighlightResult, cold: *Highlighter, source: []const u8, failure: Failure, stats: *Stats) !Comparison {
     // `parse` discards the previous tree and has no changed range, so the cold highlighter runs the full query on a
-    // tree built from nothing. Only the compiled queries survive between parses, and they do not depend on the source.
+    // tree built from nothing, and every injected layer of `cold_layers` starts empty, so each is parsed from
+    // nothing too. Only the compiled queries survive between parses, and they do not depend on the source.
     try cold.parse(source);
-    var expected = try cold.highlightWithInjections();
+    var cold_layers: InjectionLayers = .{};
+    defer cold_layers.deinit();
+    var expected = try cold.highlightWithInjections(&cold_layers);
     defer expected.deinit();
+    try std.testing.expectEqual(@as(u32, 0), cold_layers.last.kept + cold_layers.last.reparsed);
 
     if (sameResult(&expected, incremental)) return .equal;
 
-    const trees_equal = sameTree(hl.tree.?, cold.tree.?);
+    const outer_equal = sameTree(hl.tree.?, cold.tree.?);
+    const trees_equal = outer_equal and sameLayerTrees(layers, &cold_layers);
     const class: MismatchClass = if (trees_equal) .highlighter else class: {
-        // The trees differ. A full query of a copy of the incremental tree in a second highlighter is what the
-        // highlighter must have returned for that tree; only then is the difference tree-sitter's.
+        // The trees differ. A full query of copies of the incremental trees in a second highlighter is what the
+        // highlighter must have returned for them; only then is the difference tree-sitter's. The copies of the
+        // injected trees are untouched by edits and match the copied outer tree's regions exactly, so that highlight
+        // keeps every one of them and parses none.
         c.ts_tree_delete(cold.tree.?);
         cold.tree = c.ts_tree_copy(hl.tree.?);
-        var reference = try cold.highlightWithInjections();
+        var reference_layers: InjectionLayers = .{};
+        defer reference_layers.deinit();
+        try layers.copyInto(&reference_layers, std.testing.allocator);
+        var reference = try cold.highlightWithInjections(&reference_layers);
         defer reference.deinit();
-        break :class if (sameResult(&reference, incremental)) .incremental_tree else .highlighter;
+        try std.testing.expectEqual(@as(u32, 0), reference_layers.last.reparsed + reference_layers.last.parsed_cold);
+        if (!sameResult(&reference, incremental)) break :class .highlighter;
+        if (!outer_equal) break :class .incremental_tree;
+        // Only tree-sitter's incremental reparse can build a different tree. A kept tree is the tree of the same bytes
+        // as before, so a kept tree that differs from the cold one is the highlighter's doing.
+        break :class if (differingLayersWereReparsed(layers, &cold_layers)) .incremental_injected_tree else .highlighter;
     };
 
     for (known_failures, 0..) |known, i| {
@@ -497,7 +559,7 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
     }
 
     try cold.parse(source);
-    var cold_again = try cold.highlightWithInjections();
+    var cold_again = try cold.highlightWithInjections(null);
     defer cold_again.deinit();
     reportMismatch(class, trees_equal, &cold_again, incremental, source, failure);
 
@@ -505,7 +567,38 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
 }
 
 fn sameResult(expected: *const HighlightResult, actual: *const HighlightResult) bool {
-    return sameSpans(expected.spans, actual.spans) and sameConceals(expected.conceal_spans, actual.conceal_spans);
+    return sameSpans(expected.spans, actual.spans) and sameConceals(expected.conceal_spans, actual.conceal_spans) and
+        sameInjectionRanges(expected.injection_ranges, actual.injection_ranges);
+}
+
+fn sameInjectionRanges(expected: []const highlighter_mod.InjectionRange, actual: []const highlighter_mod.InjectionRange) bool {
+    if (expected.len != actual.len) return false;
+    for (expected, actual) |e, a| {
+        if (e.start_byte != a.start_byte or e.end_byte != a.end_byte) return false;
+        if (!std.mem.eql(u8, e.language, a.language)) return false;
+    }
+    return true;
+}
+
+/// Whether every injected tree that differs from the cold parse's was reparsed by the highlight that produced it.
+/// The outer trees are equal, so both highlights found the same layers in the same order.
+fn differingLayersWereReparsed(incremental: *const InjectionLayers, cold: *const InjectionLayers) bool {
+    if (incremental.count() != cold.count()) return false;
+    for (incremental.layers.items, cold.layers.items) |layer, cold_layer| {
+        if (sameTree(layer.tree, cold_layer.tree)) continue;
+        if (layer.origin != .reparsed) return false;
+    }
+    return true;
+}
+
+/// Whether two sets of injected layers have the same languages and trees, in the same order.
+fn sameLayerTrees(a: *const InjectionLayers, b: *const InjectionLayers) bool {
+    if (a.count() != b.count()) return false;
+    for (a.layers.items, b.layers.items) |left, right| {
+        if (!std.mem.eql(u8, left.language, right.language)) return false;
+        if (!sameTree(left.tree, right.tree)) return false;
+    }
+    return true;
 }
 
 /// Compares field by field: `Span` has padding bytes, so a byte comparison of two slices is not meaningful.
@@ -559,8 +652,9 @@ fn reportMismatch(class: MismatchClass, trees_equal: bool, expected: *const High
             .highlighter => if (trees_equal)
                 "class highlighter: the trees are equal, so the highlighter produced the difference"
             else
-                "class highlighter: the trees differ, and the spans also differ from a full query of the incremental tree",
+                "class highlighter: the trees differ, and the spans differ from a full query of the incremental trees, or a tree kept without a reparse differs",
             .incremental_tree => "class incremental_tree: the trees differ, and the spans equal a full query of the incremental tree",
+            .incremental_injected_tree => "class incremental_injected_tree: the outer trees are equal, an injected tree differs, and the spans equal a full query of the incremental trees",
         },
         expected.spans.len,
         actual.spans.len,
@@ -577,7 +671,7 @@ fn reportMismatch(class: MismatchClass, trees_equal: bool, expected: *const High
     }
     std.debug.print("  source before the edit:\n{s}\n  source after the edit:\n{s}\n", .{ failure.before, source });
     const entry_advice = switch (class) {
-        .incremental_tree => "If this is a known tree-sitter difference, add this entry to `known_failures`:",
+        .incremental_tree, .incremental_injected_tree => "If this is a known tree-sitter difference, add this entry to `known_failures`:",
         .highlighter => "This is a highlighter defect: fix it. Listing it would hide the defect, but the entry would be:",
     };
     std.debug.print("  {s}\n    ", .{entry_advice});
@@ -799,14 +893,16 @@ test "highlight equivalence: captures tied on one node keep their order when an 
     defer hl.deinit();
     try std.testing.expect(hl.setLanguage("elixir"));
     var stats: Stats = .{};
-    const cold_frame = try parseFromNothing(&hl, original, &stats);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    const cold_frame = try parseFromNothing(&hl, &layers, original, &stats);
     defer alloc.free(cold_frame);
 
     const open: Edit = .{ .kind = .insert_delimiter, .start = quote_at, .old_end = quote_at, .text = "\"" };
     const opened = try applyEdit(alloc, original, open);
     defer alloc.free(opened);
-    try reparse(&hl, original, opened, open, &stats);
-    var open_result = try hl.highlightWithInjections();
+    try reparse(&hl, &layers, original, opened, open, &stats);
+    var open_result = try highlightIncremental(&hl, &layers, &stats);
     defer open_result.deinit();
     const open_frame = try expectLineSpans(opened, open_result.spans, &stats);
     defer alloc.free(open_frame);
@@ -815,8 +911,8 @@ test "highlight equivalence: captures tied on one node keep their order when an 
     const close: Edit = .{ .kind = .delete_delimiter, .start = quote_at, .old_end = quote_at + 1, .text = "" };
     const closed = try applyEdit(alloc, opened, close);
     defer alloc.free(closed);
-    try reparse(&hl, opened, closed, close, &stats);
-    var closed_result = try hl.highlightWithInjections();
+    try reparse(&hl, &layers, opened, closed, close, &stats);
+    var closed_result = try highlightIncremental(&hl, &layers, &stats);
     defer closed_result.deinit();
     const closed_frame = try expectLineSpans(closed, closed_result.spans, &stats);
     defer alloc.free(closed_frame);
@@ -876,6 +972,7 @@ const grammars = [_]Grammar{
         \\
         \\  defp label(:empty), do: 'none'
         \\  defp label(_), do: ~s(some)
+        \\  def render(assigns), do: ~H"<p>{@name}</p>"
         \\end
         \\
         ,
@@ -974,7 +1071,8 @@ const grammars = [_]Grammar{
         .source =
         \\# Minga
         \\
-        \\A *modal* editor on the **BEAM** with `native` frontends.
+        \\A *modal* editor on the **BEAM**
+        \\with `native` frontends.
         \\
         \\## Install
         \\
@@ -985,6 +1083,10 @@ const grammars = [_]Grammar{
         \\defmodule A do
         \\  def f(x), do: x + 1
         \\end
+        \\```
+        \\
+        \\```json
+        \\{"key": [1, 2]}
         \\```
         \\
         \\> A quoted line
@@ -1010,7 +1112,7 @@ const grammars = [_]Grammar{
         \\Strike ~~through~~ text.
         \\Trailing text without markup.
         \\Another *line* with `code`.
-        \\Last line with [ref][id].
+        \\Last line with [ref][id] and <b>html</b>.
         \\
         ,
         .quotes = &.{ "`", "``", "\"" },
@@ -1069,6 +1171,7 @@ const grammars = [_]Grammar{
         \\}
         \\
         \\const pattern = /cart\d+/g;
+        \\const view = html`<p>${pattern}</p>`;
         \\
         ,
         .quotes = &.{ "\"", "'", "`", "/" },
@@ -1323,6 +1426,7 @@ const grammars = [_]Grammar{
         \\    for (const auto& item : items) { sum += item.price * 2; }
         \\    auto label = std::string("total") + 'x';
         \\    auto raw = R"(raw "text")";
+        \\    auto query = R"sql(SELECT 1)sql";
         \\    return sum;
         \\}
         \\}  // namespace shop
@@ -1405,6 +1509,10 @@ const grammars = [_]Grammar{
         \\    sum = sum + item.price * 2
         \\  end
         \\  print("total", sum, 'x', [[long string]])
+        \\  ffi.cdef([[
+        \\    int total(void);
+        \\    int count(int items);
+        \\  ]])
         \\  return sum
         \\end
         \\
@@ -2105,6 +2213,9 @@ const grammars = [_]Grammar{
         \\if has('nvim')
         \\  nnoremap <leader>t :call Total([])<CR>
         \\endif
+        \\lua << EOF
+        \\print("total")
+        \\EOF
         \\
         ,
         .quotes = both_quotes,
@@ -2185,6 +2296,7 @@ const grammars = [_]Grammar{
         \\        $sum += $item->{price} * 2;
         \\    }
         \\    print "total $sum\n" if $sum =~ /\d+/;
+        \\    $sum =~ s/(\d+)/sum($1, 2)/e;
         \\    return $sum;
         \\}
         \\
@@ -2196,3 +2308,247 @@ const grammars = [_]Grammar{
         .openers = &.{ "{", "(", "[", "sub " },
     },
 };
+
+test "highlight equivalence: every grammar with injections injects regions, and layers wherever a layer can exist" {
+    const alloc = std.testing.allocator;
+    for (grammars) |grammar| {
+        var hl = try Highlighter.init(alloc);
+        defer hl.deinit();
+        try std.testing.expect(hl.setLanguage(grammar.name));
+        if (hl.injection_query == null) continue;
+
+        var layers: InjectionLayers = .{};
+        defer layers.deinit();
+        try hl.parseFull(grammar.source, &layers);
+        var result = try hl.highlightWithInjections(&layers);
+        defer result.deinit();
+
+        const without_layers = for (grammars_without_injected_layers) |name| {
+            if (std.mem.eql(u8, name, grammar.name)) break true;
+        } else false;
+        if (without_layers) {
+            // A layer here would mean the list above is stale: the grammar can be tested like the others.
+            try std.testing.expectEqual(@as(usize, 0), layers.count());
+            continue;
+        }
+        if (result.injection_ranges.len > 0 and layers.count() > 0) continue;
+        std.debug.print("fixture {s} has {d} injection regions and {d} injected layers; give it injected content\n", .{ grammar.name, result.injection_ranges.len, layers.count() });
+        return error.FixtureWithoutInjections;
+    }
+
+    // Elixir's `~H` is a region whose language has no highlight query, so it is reported and never parsed.
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(grammarNamed("elixir").?.source);
+    var result = try hl.highlightWithInjections(null);
+    defer result.deinit();
+    try std.testing.expectEqual(@as(usize, 1), result.injection_ranges.len);
+    try std.testing.expectEqualStrings("heex", result.injection_ranges[0].language);
+}
+
+/// Applies `edit` to the buffer `hl` holds and its injected trees `layers`, highlights it, and fails unless the
+/// result equals a cold parse of the same bytes, injection ranges included. Returns the edited source, which the
+/// caller owns, and leaves the result's injection region count in `regions`.
+fn expectMarkdownEditLikeCold(alloc: std.mem.Allocator, hl: *Highlighter, layers: *InjectionLayers, cold: *Highlighter, before: []const u8, edit: Edit, regions: *usize) ![]u8 {
+    const edited = try applyEdit(alloc, before, edit);
+    errdefer alloc.free(edited);
+    try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited, layers);
+    var incremental = try hl.highlightWithInjections(layers);
+    defer incremental.deinit();
+
+    try cold.parse(edited);
+    var expected = try cold.highlightWithInjections(null);
+    defer expected.deinit();
+    if (!sameResult(&expected, &incremental)) {
+        std.debug.print("markdown edit {s} at byte {d} (\"{f}\") highlights unlike a cold parse of:\n{s}\n", .{ @tagName(edit.kind), edit.start, std.zig.fmtString(edit.text), edited });
+        return error.IncrementalHighlightDiffersFromColdParse;
+    }
+    regions.* = incremental.injection_ranges.len;
+    return edited;
+}
+
+test "highlight equivalence: Markdown edits that create, delete, split and merge injected regions highlight like a cold parse" {
+    const alloc = std.testing.allocator;
+    const original =
+        \\# Title
+        \\
+        \\First paragraph line one
+        \\and line two with `code`.
+        \\
+        \\Second paragraph.
+        \\
+        \\```elixir
+        \\x = "one"
+        \\```
+        \\
+        \\```json
+        \\{"key": [1, 2]}
+        \\```
+        \\
+    ;
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try std.testing.expect(cold.setLanguage("markdown"));
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+
+    var source = try alloc.dupe(u8, original);
+    defer alloc.free(source);
+    try hl.parseFull(source, &layers);
+    {
+        var first = try hl.highlightWithInjections(&layers);
+        defer first.deinit();
+        // The heading, the two paragraphs and the two code blocks.
+        try std.testing.expectEqual(@as(usize, 5), first.injection_ranges.len);
+    }
+
+    const Step = struct { kind: EditKind, at: []const u8, old: []const u8, text: []const u8, regions: usize, layers: highlighter_mod.LayerWork };
+    const steps = [_]Step{
+        // Typing a fence line opens a block without a language that runs to the next bare fence: the second
+        // paragraph and the Elixir block stop being regions. The heading, the first paragraph and the JSON block
+        // keep their trees.
+        .{ .kind = .insert_delimiter, .at = "Second paragraph.", .old = "", .text = "```\n", .regions = 3, .layers = .{ .kept = 3 } },
+        // Deleting it again brings them back, parsed from nothing.
+        .{ .kind = .delete_delimiter, .at = "```\nSecond", .old = "```\n", .text = "", .regions = 5, .layers = .{ .kept = 3, .parsed_cold = 2 } },
+        // A blank line inside the first paragraph splits it in two: the first half reuses the paragraph's tree.
+        .{ .kind = .insert_newline, .at = "\nand line two", .old = "", .text = "\n", .regions = 6, .layers = .{ .kept = 4, .reparsed = 1, .parsed_cold = 1 } },
+        // Deleting it joins them again.
+        .{ .kind = .join_lines, .at = "\n\nand line two", .old = "\n", .text = "", .regions = 5, .layers = .{ .kept = 4, .reparsed = 1 } },
+        // Joining the two paragraphs makes one region of them.
+        .{ .kind = .join_lines, .at = "\n\nSecond paragraph", .old = "\n", .text = "", .regions = 4, .layers = .{ .kept = 3, .reparsed = 1 } },
+        // Typing inside the Elixir block reparses that block alone.
+        .{ .kind = .insert_identifier, .at = "one\"", .old = "", .text = "x", .regions = 4, .layers = .{ .kept = 3, .reparsed = 1 } },
+    };
+    for (steps) |step| {
+        const at = std.mem.indexOf(u8, source, step.at).?;
+        const edit: Edit = .{ .kind = step.kind, .start = at, .old_end = at + step.old.len, .text = step.text };
+        try std.testing.expectEqualStrings(step.old, source[at..edit.old_end]);
+        var regions: usize = 0;
+        const edited = try expectMarkdownEditLikeCold(alloc, &hl, &layers, &cold, source, edit, &regions);
+        alloc.free(source);
+        source = edited;
+        try std.testing.expectEqual(step.regions, regions);
+        // Trees no edit touched are kept; one the edit touched is reparsed with its old tree; new regions are cold.
+        try std.testing.expectEqual(step.layers, layers.last);
+    }
+}
+
+test "highlight equivalence: several deltas in one edit reach the injected trees in order" {
+    // The editor batches the edits made while a parse runs into one edit_buffer, so one reparse can carry deltas
+    // whose offsets each assume the deltas before them: here a heading edit that shifts every region, then the
+    // removal of a fence line further down, then typing in the paragraph between them.
+    const alloc = std.testing.allocator;
+    const original =
+        \\# Title
+        \\
+        \\A paragraph with *emphasis*.
+        \\
+        \\```elixir
+        \\x = "one"
+        \\```
+        \\
+        \\```json
+        \\{"key": [1, 2]}
+        \\```
+        \\
+        \\Last paragraph.
+        \\
+    ;
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try std.testing.expect(cold.setLanguage("markdown"));
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    try hl.parseFull(original, &layers);
+    {
+        var first = try hl.highlightWithInjections(&layers);
+        defer first.deinit();
+        try std.testing.expectEqual(@as(usize, 5), layers.count());
+    }
+
+    const Step = struct { at: []const u8, old: []const u8, text: []const u8 };
+    const steps = [_]Step{
+        .{ .at = "Title", .old = "", .text = "New " },
+        .{ .at = "```json\n", .old = "```json\n", .text = "" },
+        .{ .at = "paragraph with", .old = "", .text = "x" },
+    };
+    var texts: [steps.len + 1][]u8 = undefined;
+    texts[0] = try alloc.dupe(u8, original);
+    var deltas: [steps.len]protocol.EditDelta = undefined;
+    defer for (texts) |text| alloc.free(text);
+    for (steps, 0..) |step, i| {
+        const at = std.mem.indexOf(u8, texts[i], step.at).?;
+        const edit: Edit = .{ .kind = .insert_identifier, .start = at, .old_end = at + step.old.len, .text = step.text };
+        texts[i + 1] = try applyEdit(alloc, texts[i], edit);
+        deltas[i] = editDelta(texts[i], texts[i + 1], edit);
+    }
+    const final = texts[steps.len];
+
+    try hl.parseIncremental(&deltas, final, &layers);
+    var incremental = try hl.highlightWithInjections(&layers);
+    defer incremental.deinit();
+    try cold.parse(final);
+    var expected = try cold.highlightWithInjections(null);
+    defer expected.deinit();
+    try std.testing.expect(sameResult(&expected, &incremental));
+
+    // The heading and the paragraph took edits and were reparsed with their old trees, and the Elixir block was
+    // shifted and kept. Without its opening fence the JSON line is a new paragraph, parsed from nothing, and its
+    // closing fence opens a block that holds the last paragraph, so the JSON and last-paragraph layers are gone.
+    try std.testing.expectEqual(@as(usize, 4), layers.count());
+    try std.testing.expectEqual(highlighter_mod.LayerWork{ .kept = 1, .reparsed = 2, .parsed_cold = 1 }, layers.last);
+}
+
+test "highlight equivalence: a highlight that runs out of memory partway frees every injected tree it held or built" {
+    // A highlight carries trees forward, reparses others and builds new ones before it can fail on a later
+    // allocation; every one of them must be deleted exactly once, and the buffer must be left with no trees.
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var hl = try Highlighter.init(failing.allocator());
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+
+    const source = grammarNamed("markdown").?.source;
+    const at = std.mem.indexOf(u8, source, "editor on").?;
+    const edit: Edit = .{ .kind = .insert_identifier, .start = at, .old_end = at, .text = "x" };
+    const edited = try applyEdit(std.testing.allocator, source, edit);
+    defer std.testing.allocator.free(edited);
+    const delta = editDelta(source, edited, edit);
+
+    var failures: usize = 0;
+    var fail_after: usize = 0;
+    while (true) : (fail_after += 1) {
+        // Retained layers first, compiled queries included, then the edit, then a highlight whose allocations fail
+        // from its `fail_after`th on (the failing allocator keeps failing once it starts).
+        try hl.parseFull(source, &layers);
+        var warm = try hl.highlightWithInjections(&layers);
+        warm.deinit();
+        try std.testing.expect(layers.count() > 2);
+        try hl.parseIncremental(&.{delta}, edited, &layers);
+
+        failing.fail_index = failing.alloc_index + fail_after;
+        const outcome = hl.highlightWithInjections(&layers);
+        failing.fail_index = std.math.maxInt(usize);
+        if (outcome) |result| {
+            var done = result;
+            done.deinit();
+            try std.testing.expectEqual(highlighter_mod.LayerWork{ .kept = @intCast(layers.count() - 1), .reparsed = 1 }, layers.last);
+            break;
+        } else |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            try std.testing.expectEqual(@as(usize, 0), layers.count());
+            try std.testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
+            failures += 1;
+        }
+    }
+    // The sweep reached allocations before, among and after the injected parses.
+    try std.testing.expect(failures > 10);
+}
