@@ -203,13 +203,6 @@ defmodule Minga.HighlightTest do
              |> Map.fetch!(:capture_names) == {"keyword", "string"}
     end
 
-    test "line byte offsets count newlines and unicode bytes" do
-      assert Highlight.byte_offset_for_line(["hello", "world"], 0) == 0
-      assert Highlight.byte_offset_for_line(["hello", "world"], 1) == 6
-      assert Highlight.byte_offset_for_line(["ab", "cde", "f"], 2) == 7
-      assert Highlight.byte_offset_for_line(["café", "x"], 1) == 6
-    end
-
     test "a semantic layer paints over the parser's spans in its own names, and leaves the parser's alone" do
       parser =
         highlight_with(

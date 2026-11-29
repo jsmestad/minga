@@ -2,7 +2,7 @@
 
 Minga's editor core and the window or terminal you look at are separate programs that exchange messages. For a user that means the macOS app and the terminal client behave the same, because both are told the same things. This page specifies those messages. It is for people building or debugging a frontend; you do not need it to use or configure Minga.
 
-The BEAM editor core and rendering frontends communicate over a binary protocol on stdin/stdout of each frontend process. All frontends speak the same base transport, input, parser, and diagnostic protocol. Shared visible UI is carried as Semantic UI opcodes documented in [GUI_PROTOCOL.md](GUI_PROTOCOL.md); the `GUI` name is historical wire terminology, not a product split between GUI and terminal clients. This document is the authoritative reference for implementing a Minga frontend. You should be able to build a working frontend by reading this file plus GUI_PROTOCOL.md for Semantic UI surfaces.
+The BEAM editor core and rendering frontends communicate over a binary protocol on stdin/stdout of each frontend process. All frontends speak the same base transport, input, and diagnostic protocol. The tree-sitter parser process (`minga-parser`) uses the same framing on its own stdin/stdout for the highlight commands and responses. Shared visible UI is carried as Semantic UI opcodes documented in [GUI_PROTOCOL.md](GUI_PROTOCOL.md); the `GUI` name is historical wire terminology, not a product split between GUI and terminal clients. This document is the authoritative reference for implementing a Minga frontend. You should be able to build a working frontend by reading this file plus GUI_PROTOCOL.md for Semantic UI surfaces.
 
 **Shared chrome is delivered as Semantic UI, not cells.** The structured opcodes in GUI_PROTOCOL.md are the canonical contract for shared visible chrome (tab bar, status bar, file tree, picker, popups, agent surfaces, and so on). Each frontend decodes these semantic models and renders them with its own surface strategy: SwiftUI views, terminal widgets, GTK widgets, web components, or another future client. The cell-grid `draw_text`/`clear`/region commands were retired from the protocol in protocol_version 2; the surviving render-category opcodes carry transport framing, lifecycle control, and other out-of-band frontend state. New shared chrome must be modeled as a `Minga.RenderModel.UI.*` semantic model and encoded by `Minga.Frontend.Adapter.GUI`, never added as ad-hoc cell draws.
 
@@ -84,25 +84,26 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 |--------|------|------|-------------|
 | `0x50` | set_font | 7 + name_len | Set font family, size, weight, and ligatures |
 
-### BEAM → Frontend (Highlight Commands)
+### BEAM → Parser (Highlight Commands)
 
 | Opcode | Name | Size | Description |
 |--------|------|------|-------------|
-| `0x20` | set_language | 3 + name_len | Set the active tree-sitter language |
-| `0x21` | parse_buffer | 9 + source_len | Parse buffer content for highlighting |
-| `0x22` | set_highlight_query | 5 + query_len | Set a custom highlight query |
+| `0x20` | set_language | 7 + name_len | Set a buffer's tree-sitter language |
+| `0x21` | parse_buffer | 13 + source_len | Parse a buffer's whole text for highlighting |
+| `0x22` | set_highlight_query | 9 + query_len | Set a custom highlight query |
 | `0x23` | load_grammar | 5 + name_len + path_len | Load a grammar from a shared library |
-| `0x24` | set_injection_query | 5 + query_len | Set a custom injection query |
-| `0x25` | query_language_at | 9 | Query the language at a byte offset |
-| `0x26` | edit_buffer | 7 + variable | Incremental edit deltas |
-| `0x28` | set_fold_query | 5 + query_len | Set a custom fold query |
-| `0x29` | set_indent_query | 5 + query_len | Set a custom indent query |
+| `0x24` | set_injection_query | 9 + query_len | Set a custom injection query |
+| `0x25` | query_language_at | 13 | Query the language at a byte offset; the Manager's barrier |
+| `0x26` | edit_buffer | 11 + Σ(40 + text_len) | Incremental edit deltas, then a highlight of the whole buffer |
+| `0x28` | set_fold_query | 9 + query_len | Set a custom fold query |
+| `0x29` | set_indent_query | 9 + query_len | Set a custom indent query |
 | `0x2A` | request_indent | 13 | Request indent level for a line |
-| `0x2B` | set_textobject_query | 5 + query_len | Set a custom text object query |
+| `0x2B` | set_textobject_query | 9 + query_len | Set a custom text object query |
 | `0x2C` | request_textobject | variable | Request a text object range |
 | `0x2D` | close_buffer | 5 | Free parser state for a buffer |
 | `0x2E` | request_match_item | 17 | Request structural delimiter, keyword, quote, or tag match |
 | `0x2F` | request_structural_nav | 18 | Request parent, child, or sibling AST navigation |
+| `0x40` | set_tags_query | 9 + query_len | Set a custom tags query for document symbols |
 | `0x42` | request_textobject_target | 21 | Request the next or previous text object start of one kind |
 | `0x43` | request_document_symbols | 9 | Request the buffer's document symbols |
 | `0x44` | set_budget | 5 | Time budget of the commands after it in the frame |
@@ -129,20 +130,20 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x0E` | application_quit_decision | 6 | Send Save, Discard, or Cancel for the matching application-quit attempt |
 | `0x12` | horizontal_pan | 9 | Pane-targeted horizontal displacement with an intent sequence |
 
-### Frontend → BEAM (Highlight Responses)
+### Parser → BEAM (Highlight Responses)
 
 | Opcode | Name | Size | Description |
 |--------|------|------|-------------|
-| `0x31` | highlight_names | 3 + variable | Capture name list for spans |
+| `0x31` | highlight_names | 7 + variable | Capture name list for spans |
 | `0x32` | grammar_loaded | 4 + name_len | Grammar load success/failure |
 | `0x33` | language_at_response | 7 + name_len | Language at a byte offset |
-| `0x34` | injection_ranges | 3 + variable | Injection language regions |
+| `0x34` | injection_ranges | 7 + variable | Injection language regions |
 | `0x35` | text_width | 7 | Display width of measured text |
-| `0x36` | fold_ranges | variable | Fold range results from tree-sitter |
+| `0x36` | fold_ranges | 13 + count × 8 | Fold range results from tree-sitter |
 | `0x37` | indent_result | 13 | Indent level result for a line |
 | `0x38` | textobject_result | variable | Text object range result (or nil) |
 | `0x39` | textobject_target_result | 6 or 14 | Text object target position result (or nil) |
-| `0x3A` | conceal_spans | variable | Conceal byte ranges and replacement text |
+| `0x3A` | conceal_spans | 13 + variable | Conceal byte ranges and replacement text |
 | `0x3B` | request_reparse | 5 | Parser requests full reparse after stale edit deltas |
 | `0x3C` | match_item_result | 6 or 14 | Structural match position result (or nil) |
 | `0x3D` | node_info | 6 or 24 + type_len | Structural navigation target range and node type |
@@ -566,40 +567,51 @@ Total size: 7 + name_len bytes.
 
 ---
 
-## Highlight Commands (BEAM → Frontend)
+## Highlight Commands (BEAM → Parser)
 
-These commands control tree-sitter syntax highlighting. In the current architecture, the frontend process that handles these may be the same as or separate from the renderer (see Architecture Notes below).
+These commands control tree-sitter syntax highlighting. The BEAM sends them to the `minga-parser` process, not to a rendering frontend, and only `Minga.Parser.Manager` writes them (see Architecture Notes below). Every command about a buffer carries its `buffer_id`, and the parser keeps each buffer's text, trees and injection ranges apart from every other buffer's.
 
 ### `0x20` set_language
 
-Set the active tree-sitter grammar.
+Set a buffer's tree-sitter grammar.
 
 ```
-opcode:   u8  = 0x20
-name_len: u16           byte length of language name
-name:     [name_len]u8  language name (e.g., "elixir", "json", "markdown")
+opcode:    u8  = 0x20
+buffer_id: u32           the buffer
+name_len:  u16           byte length of language name
+name:      [name_len]u8  language name (e.g., "elixir", "json", "markdown")
 ```
 
-Total size: 3 + name_len bytes.
+Total size: 7 + name_len bytes.
 
-**Behavior:** Select the grammar for subsequent parse operations. The frontend should look up the language in its grammar registry. If the language is not found, log a warning and continue (highlighting will be unavailable for this buffer).
+**Behavior:** Set the grammar that later parses of this buffer use, and create the buffer's parser state if it has none. A different language drops the buffer's injected trees and injection ranges, and drops its tree when another grammar built it. A language the grammar registry does not know leaves the buffer as it was, without a log message. A buffer that never had a language answers its parses with an empty highlight.
 
 ### `0x21` parse_buffer
 
-Parse buffer content and return its highlights, grouped by line (`highlight_line_spans`).
+Parse a buffer's whole text and return its highlights, grouped by line (`highlight_line_spans`).
 
 ```
 opcode:     u8  = 0x21
-version:    u32           monotonically increasing version counter
+buffer_id:  u32           the buffer
+version:    u32           the Manager's parse version for this buffer
 source_len: u32           byte length of source text
 source:     [source_len]u8  UTF-8 encoded buffer content
 ```
 
-Total size: 9 + source_len bytes.
+Total size: 13 + source_len bytes.
 
-**Behavior:** Parse the source text with the currently active grammar. Run the highlight query (and injection query, if set) against the parse tree. Send back `highlight_names` (if capture names changed) followed by `highlight_line_spans` with the version counter. If injection regions are found, also send `injection_ranges`. If the buffer's last `injection_ranges` was non-empty and this parse finds none, send an empty `injection_ranges` once so the BEAM drops the old regions.
+**Behavior:** Replace the buffer's stored text, drop its injected trees, and parse the text from nothing with the buffer's grammar. Run the full highlight query, and the injection query when the language has one, on the new tree. Then send, in this order:
 
-The version counter prevents stale results: the BEAM discards a result with a version lower than the most recently requested parse. The parser includes the version from the request in the `highlight_line_spans` response.
+1. `highlight_names`, the capture names that the result's records index.
+2. `highlight_line_spans`, the result, with the request's version.
+3. `conceal_spans`, when the result has at least one conceal span.
+4. `injection_ranges`, when the result has embedded regions. When the buffer's last ranges were not empty and this result has none, the parser sends it once with no ranges.
+5. `fold_ranges`, when the language has a fold query.
+6. `parse_complete`, the last message of the parse.
+
+A parse that produces no highlight (no language, no highlight query, or a failed parse or highlight query) sends `highlight_line_spans` with every line empty and no `highlight_names`. The other messages follow as above, except that fold ranges need a tree: a buffer with no language, or a parse that failed, sends none. A parse that its time budget stopped ends with `budget_exceeded` instead; see that section.
+
+**Staleness.** `Minga.Parser.Manager` drops a `highlight_line_spans`, `conceal_spans` or `fold_ranges` for a version that is neither in flight nor the last one completed. `highlight_names` and `injection_ranges` carry no version, so the Manager gives them the version of the parse in flight, or of the last one completed. The editor accepts an event only for the buffer's current registration generation and a version no older than the last one it accepted. It then accepts a highlight result only when its line store has not already moved past the buffer change sequence that the parse read. See [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 ### `0x22` set_highlight_query
 
@@ -607,13 +619,14 @@ Override the built-in highlight query with custom `.scm` source.
 
 ```
 opcode:    u8  = 0x22
+buffer_id: u32           the buffer whose language the query is for
 query_len: u32           byte length of query source
 query:     [query_len]u8 tree-sitter query source (.scm format)
 ```
 
-Total size: 5 + query_len bytes.
+Total size: 9 + query_len bytes.
 
-**Behavior:** Compile the query for the currently active language and use it for subsequent highlighting. If compilation fails, log a warning and continue with the previous query (or no query). This is used for user-overridden queries from `~/.config/minga/queries/{lang}/highlights.scm`.
+**Behavior:** Compile the query for the language of buffer `buffer_id` and use it for that language's highlighting. When the parser has no state for that buffer, the query is for the language it used last. If compilation fails, the parser logs a warning and keeps the previous query, or none. The parser keeps one compiled highlight query per language for its lifetime: when it already holds one for the language, it keeps that query and does not compile the new source. `set_language` compiles a built-in grammar's embedded query the first time it selects that language. The Manager sends this command for user queries from `~/.config/minga/queries/{lang}/highlights.scm`.
 
 ### `0x23` load_grammar
 
@@ -637,27 +650,33 @@ Override the built-in injection query for language embedding (e.g., Markdown fen
 
 ```
 opcode:    u8  = 0x24
+buffer_id: u32           the buffer whose language the query is for
 query_len: u32           byte length of query source
 query:     [query_len]u8 tree-sitter query source (.scm format)
 ```
 
-Total size: 5 + query_len bytes.
+Total size: 9 + query_len bytes.
 
-**Behavior:** Same as `set_highlight_query` but for the injection query. The injection query identifies embedded language regions (e.g., code blocks in Markdown) and their language names.
+**Behavior:** Same as `set_highlight_query` but for the injection query, with the same per-language cache. The injection query identifies embedded language regions (e.g., code blocks in Markdown) and their language names.
+
+`set_fold_query` (`0x28`), `set_indent_query` (`0x29`), `set_textobject_query` (`0x2B`) and `set_tags_query` (`0x40`) have the same layout. The fold, indent and text object queries use the same per-language cache as the highlight query. `set_tags_query` always compiles its source and replaces the language's tags query.
 
 ### `0x25` query_language_at
 
-Ask which language is active at a byte offset (for injection-aware features like comment toggling).
+Ask which language is active at a byte offset of a buffer.
 
 ```
 opcode:      u8  = 0x25
+buffer_id:   u32           the buffer
 request_id:  u32           caller-provided correlation ID
-byte_offset: u32           byte offset into the last parsed source
+byte_offset: u32           byte offset into the buffer's text
 ```
 
-Total size: 9 bytes.
+Total size: 13 bytes.
 
-**Behavior:** Check the injection ranges from the most recent parse of this buffer. Another buffer's regions never apply. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the outer (root) language name. Respond with `language_at_response` (opcode `0x33`).
+**Behavior:** Check the injection ranges from the most recent highlight of this buffer. Another buffer's regions never apply. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the buffer's own language name. Respond with `language_at_response` (opcode `0x33`). A buffer the parser has no state for, or one with no language, gets an empty name.
+
+**The Manager's barrier.** Today the only sender is `Minga.Parser.Manager`, and it uses the command as a barrier, not as a question. It writes every unit of work (a parse, a request, a snippet highlight, setup, a close) as its own frame, then a frame with one `query_language_at` for buffer `0xFFFFFFFF`, a buffer it never registers. The parser handles commands in the order it reads them and always answers this one, with an empty name, so the answer proves that every command written before it is finished (`Minga.Parser.InFlight`). Editor features that need the language at a position, such as comment toggling, read the `injection_ranges` the BEAM already holds instead of asking.
 
 ### `0x44` set_budget
 
@@ -674,7 +693,9 @@ Total size: 5 bytes.
 
 ---
 
-## Highlight Responses (Frontend → BEAM)
+## Highlight Responses (Parser → BEAM)
+
+The parser sends these on its stdout. `Minga.Parser.Manager` decodes them, attributes each to the buffer registration and parse version it belongs to, and forwards the ones the editor needs.
 
 ### `0x41` highlight_line_spans
 
@@ -724,9 +745,10 @@ Total size: 13 + line_count × 4 + records × 19 bytes, where records is the sum
 Capture name list for interpreting span capture IDs.
 
 ```
-opcode: u8  = 0x31
-count:  u16           number of names
-names:  [variable]    array of length-prefixed strings
+opcode:    u8  = 0x31
+buffer_id: u32           the buffer that was parsed
+count:     u16           number of names
+names:     [variable]    array of length-prefixed strings
 ```
 
 Each name:
@@ -735,7 +757,9 @@ name_len: u16           byte length of name
 name:     [name_len]u8  capture name (e.g., "keyword", "string", "comment")
 ```
 
-**Behavior:** Sent before `highlight_line_spans` whenever the set of capture names changes (typically on first parse or language switch). The BEAM maps capture names to theme colors. The `capture_id` in each record is an index into this list.
+Total size: 7 bytes plus the names.
+
+**Behavior:** Sent right before every `highlight_line_spans` that carries a highlight result, whether or not the names changed. The list holds the outer language's capture names, then the new names of each injected language in the order the result met them, so a result that brings a new injected language has a longer list. An empty highlight (see `parse_buffer`) sends no names. The BEAM maps capture names to theme colors. The `capture_id` in each record is an index into this list.
 
 ### `0x32` grammar_loaded
 
@@ -768,9 +792,10 @@ Total size: 7 + name_len bytes.
 Language injection regions found during parsing.
 
 ```
-opcode: u8  = 0x34
-count:  u16           number of ranges
-ranges: [variable]    array of injection ranges
+opcode:    u8  = 0x34
+buffer_id: u32           the buffer that was parsed
+count:     u16           number of ranges
+ranges:    [variable]    array of injection ranges
 ```
 
 Each range:
@@ -781,7 +806,49 @@ name_len:   u16           byte length of language name
 name:       [name_len]u8  language name for this region
 ```
 
-**Behavior:** Sent after `highlight_line_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
+Total size: 7 bytes plus the ranges.
+
+**Behavior:** Sent after `highlight_line_spans` and any `conceal_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
+
+### `0x36` fold_ranges
+
+The ranges of lines a buffer can fold, from the language's fold query (`folds.scm`).
+
+```
+opcode:    u8  = 0x36
+buffer_id: u32           the buffer that was parsed
+version:   u32           version from the parse request
+count:     u32           number of ranges
+ranges:    [count]       start_line:u32, end_line:u32 for each range
+```
+
+Total size: 13 + count × 8 bytes.
+
+**Behavior:** The parser runs the fold query after it has written the highlight result, so folds never delay highlights, and sends this message before `parse_complete`. Each range covers a captured node that spans at least two lines: `start_line` and `end_line` are the node's first and last line, 0-indexed and inclusive. A language without a fold query sends no fold ranges. Because the ranges are line numbers in the text the parse read, the editor gives them to every window that shows the buffer together with that text's buffer change sequence, and a window that has already followed a newer change keeps what it has. A parse its budget stopped in the fold query sends no fold ranges.
+
+### `0x3A` conceal_spans
+
+The parts of a buffer that the highlight query hides or replaces, such as the markup around a Markdown link.
+
+```
+opcode:    u8  = 0x3A
+buffer_id: u32           the buffer that was parsed
+version:   u32           version from the parse request
+count:     u32           number of spans
+spans:     [count]       one conceal span each
+```
+
+Each span:
+```
+start_byte:      u32              start byte offset in the parsed text
+end_byte:        u32              end byte offset (exclusive)
+replacement_len: u16              byte length of the replacement text
+replacement:     [replacement_len]u8  text shown in place of the range; empty hides it
+```
+
+Total size: 13 bytes plus 10 + replacement_len for each span.
+
+**Behavior:** A conceal span comes from a `@conceal` capture of the outer language's highlight query whose pattern sets `#set! conceal "X"`; that capture makes no highlight span. The parser sends this message after `highlight_line_spans`, and only when the result has at least one conceal span. The editor replaces the buffer's tree-sitter conceals with the new ones, placed on the buffer's lines by its own process (`Minga.Buffer.batch_decorations_by_byte/2`). A result with no conceal spans sends nothing, so the conceals of an earlier result stay until a result that has some, or until the buffer loses its syntax (see [When the parser fails](ARCHITECTURE.md#when-the-parser-fails)).
 
 ### `0x42` request_textobject_target
 
@@ -963,7 +1030,7 @@ Total size: 10 bytes.
 
 **What may precede it.** A parse stopped before its highlight result was complete (in the parse itself, an injected layer, or a highlight or injection query) sends `budget_exceeded` and nothing else. A parse stopped after its highlights were written, in the fold query, has already sent `highlight_names`, `highlight_line_spans`, its conceal spans and its injection ranges; it sends no fold ranges and no `parse_complete`, only `budget_exceeded`. Highlights are never held back for the fold query, because time to highlights is what the editor waits on. A stopped request sends no answer, only `budget_exceeded`.
 
-**Behavior:** After a stopped parse the parser holds no tree, injected trees or injection ranges for the buffer. Its source keeps the text of the stopped command, which for `edit_buffer` is the patched text, so the BEAM must send `parse_buffer` before any `edit_buffer` for that buffer. Every other buffer's state is untouched, and the parser answers the next command as usual. A stopped request leaves the buffer's tree as it was. `Minga.Parser.Manager` quarantines a buffer whose parse was stopped until its next edit and sends the editor `{:syntax_unavailable, buffer, generation}`, which reaches it after any highlight events of the stopped parse and clears them; it answers a stopped request `nil`, and refuses a buffer's requests after three stopped in a row; see "When the parser fails" in [ARCHITECTURE.md](ARCHITECTURE.md#when-the-parser-fails).
+**Behavior:** After a stopped parse the parser holds no tree, injected trees or injection ranges for the buffer. Its source keeps the text of the stopped command, which for `edit_buffer` is the patched text, so the BEAM must send `parse_buffer` before any `edit_buffer` for that buffer. Every other buffer's state is untouched, and the parser answers the next command as usual. A stopped request leaves the buffer's tree as it was. `Minga.Parser.Manager` quarantines a buffer whose parse was stopped until its next edit, or holds it until it is reopened after three failed parses in a row, and sends the editor `{:syntax_unavailable, buffer, generation}`, which reaches it after any highlight events of the stopped parse and clears them; it answers a stopped request `nil`, and refuses a buffer's requests after three stopped in a row; see "When the parser fails" in [ARCHITECTURE.md](ARCHITECTURE.md#when-the-parser-fails).
 
 ---
 
@@ -1001,7 +1068,7 @@ Total size: 4 + msg_len bytes.
 
 **Malformed payloads:** If a payload is too short for its opcode's expected format, the receiver should log a warning and discard the message.
 
-**Highlight version mismatches:** The BEAM discards `highlight_line_spans` responses where the version is lower than the most recently requested version. This prevents stale async results from overwriting current highlights.
+**Stale highlight results:** The BEAM checks a parser event's registration generation and parse version first, then compares a highlight result's buffer change sequence with the editor's line store, so a result for text the buffer has left never replaces current highlights. See `parse_buffer` and [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 **Protocol version mismatches:** If a frontend's handshake `protocol_version` does not match the BEAM's compiled-in version, the BEAM does not mark the frontend ready and sends a single `protocol_error` (0x18) instead of streaming render frames. See "Protocol Version Negotiation".
 
@@ -1187,11 +1254,12 @@ The BEAM uses a two-tier approach based on the frontend's `text_rendering` capab
 
 ### `0x26` edit_buffer
 
-Send compact edit deltas instead of full file content. Enables tree-sitter incremental parsing (sub-millisecond reparse for single-character edits).
+Send compact edit deltas instead of full file content. The parser reparses its tree incrementally, reusing the subtrees no edit touched, and then highlights the whole buffer again.
 
 ```
 opcode:     u8  = 0x26
-version:    u32           buffer version counter
+buffer_id:  u32           the buffer
+version:    u32           the Manager's parse version for this buffer
 edit_count: u16           number of edits
 
 per edit:
@@ -1208,11 +1276,13 @@ per edit:
   text:           [text_len]u8  the inserted text (empty for deletions)
 ```
 
-Total size: 7 + (40 + text_len) per edit.
+Total size: 11 + (40 + text_len) per edit.
 
-**Behavior:** The parser applies each edit to its stored copy of the source, calls `ts_tree_edit()` on the existing parse tree, then performs an incremental reparse. Unchanged subtrees are reused, making the reparse cost proportional to the edit size rather than the file size.
+**Behavior:** The parser applies each edit to its stored copy of the buffer's text, calls `ts_tree_edit()` on the buffer's tree and on each of its injected-language trees, then reparses the outer tree incrementally. Then it runs the full highlight query, and the injection query, on the new tree, exactly as `parse_buffer` does, and sends the same messages in the same order, ending with `parse_complete`. No highlight result of an earlier parse is reused: an edit costs an incremental reparse of the outer tree plus a full query, never a query of the changed lines alone. An injected region that no edit touched keeps its tree when the tree has no syntax error. Every other injected region is parsed from nothing, never from its old tree. See [Highlighting and edits](ARCHITECTURE.md#highlighting-and-edits).
 
-**Fallback:** `parse_buffer` (opcode `0x21`) remains available for initial file load, language switches, and error recovery. If incremental parsing fails, the parser falls back to full reparse automatically.
+**When an edit cannot be applied.** The parser checks each delta against its stored text. A delta whose byte range does not fit that text is stale: the BEAM's view of the buffer and the parser's differ. For a stale delta, or an edit that fails partway, the parser drops the buffer's text, tree, injected trees and injection ranges, and sends `request_reparse` (`0x3B`) and nothing else: no highlight and no `parse_complete`. The Manager answers with the buffer's setup commands and a `parse_buffer` of a full snapshot. An `edit_buffer` that the parser cannot decode changes nothing and sends nothing. The Manager sees the unit's barrier answered with the parse still open, abandons that parse and sends a `parse_buffer` of a full snapshot; two abandoned parses in a row hold the buffer until its next edit (see [When the parser fails](ARCHITECTURE.md#when-the-parser-fails)). An incremental reparse that fails for another reason falls back to a parse from nothing of the patched text, which drops the injected trees. A reparse that its time budget stopped is not tried again from nothing; the parser sends `budget_exceeded`.
+
+**Fallback:** `parse_buffer` (opcode `0x21`) remains available for the first parse of a buffer, a language change, and recovery.
 
 **Edit semantics:** Each edit replaces the byte range `[start_byte, old_end_byte)` with the inserted text. For insertions, `old_end_byte == start_byte`. For deletions, `text_len == 0`. The row/col positions are needed by tree-sitter's `TSInputEdit` for invalidating the correct tree nodes.
 

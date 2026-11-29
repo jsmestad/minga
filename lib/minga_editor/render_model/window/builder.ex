@@ -1130,8 +1130,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     content_width = if wrapped?, do: wrap_content_width(ctx, snapshot.options)
     candidates = candidate_lines(ctx.highlight, cursor)
 
-    for {line, line_text, _line_byte_offset} <-
-          candidate_sources(lines, snapshot.first_line_byte_offset, candidates) do
+    for {line, line_text} <- candidate_sources(lines, candidates) do
       hl_segments = line_segments(ctx.highlight, line, line_text)
       key = resident_line_key(content_width, line, line_text, hl_segments, ctx)
       {line, row_input_hash(retain_ctx, key)}
@@ -1143,35 +1142,22 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp candidate_lines(nil, _cursor), do: :all
   defp candidate_lines(%Highlight{} = hl, cursor), do: Highlight.lines_changed_since(hl, cursor)
 
-  # The candidate lines of a source that starts at line zero, with their text and byte offsets, ascending.
-  # Only the byte sizes of the lines before a candidate are read.
-  @spec candidate_sources([String.t()], non_neg_integer(), [non_neg_integer()] | :all) ::
-          [{non_neg_integer(), String.t(), non_neg_integer()}]
-  defp candidate_sources(lines, first_byte_off, :all) do
-    {sources, _next} =
-      lines
-      |> Enum.with_index()
-      |> Enum.map_reduce(first_byte_off, fn {line_text, line}, offset ->
-        {{line, line_text, offset}, offset + byte_size(line_text) + 1}
-      end)
+  # The candidate lines of a source that starts at line zero, with their text, ascending.
+  @spec candidate_sources([String.t()], [non_neg_integer()] | :all) ::
+          [{non_neg_integer(), String.t()}]
+  defp candidate_sources(lines, :all),
+    do: lines |> Enum.with_index() |> Enum.map(fn {line_text, line} -> {line, line_text} end)
 
-    sources
-  end
+  defp candidate_sources(lines, candidates), do: pick_sources(lines, 0, candidates, [])
 
-  defp candidate_sources(lines, first_byte_off, candidates),
-    do: pick_sources(lines, 0, first_byte_off, candidates, [])
+  defp pick_sources(_lines, _line, [], acc), do: Enum.reverse(acc)
+  defp pick_sources([], _line, _candidates, acc), do: Enum.reverse(acc)
 
-  defp pick_sources(_lines, _line, _offset, [], acc), do: Enum.reverse(acc)
-  defp pick_sources([], _line, _offset, _candidates, acc), do: Enum.reverse(acc)
+  defp pick_sources([text | lines], line, [line | candidates], acc),
+    do: pick_sources(lines, line + 1, candidates, [{line, text} | acc])
 
-  defp pick_sources([text | lines], line, offset, [line | candidates], acc),
-    do:
-      pick_sources(lines, line + 1, offset + byte_size(text) + 1, candidates, [
-        {line, text, offset} | acc
-      ])
-
-  defp pick_sources([text | lines], line, offset, candidates, acc),
-    do: pick_sources(lines, line + 1, offset + byte_size(text) + 1, candidates, acc)
+  defp pick_sources([_text | lines], line, candidates, acc),
+    do: pick_sources(lines, line + 1, candidates, acc)
 
   @spec line_segments(Highlight.t() | nil, non_neg_integer(), String.t()) ::
           [Highlight.styled_segment()] | nil
