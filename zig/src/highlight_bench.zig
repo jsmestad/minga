@@ -229,6 +229,8 @@ const Counts = struct {
 const Bytes = struct {
     names: u64 = 0,
     spans: u64 = 0,
+    /// highlight_line_spans (#4475): the same spans grouped by line, sent right after `spans`.
+    line_spans: u64 = 0,
     conceal: u64 = 0,
     injections: u64 = 0,
     folds: u64 = 0,
@@ -237,11 +239,11 @@ const Bytes = struct {
     parse_complete: u64 = 0,
 
     fn total(self: Bytes) u64 {
-        return self.names + self.spans + self.conceal + self.injections + self.folds + self.textobjects + self.symbols + self.parse_complete;
+        return self.names + self.spans + self.line_spans + self.conceal + self.injections + self.folds + self.textobjects + self.symbols + self.parse_complete;
     }
 };
 
-const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, folds, textobjects, symbols, total };
+const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, encode_line_spans, folds, textobjects, symbols, total };
 const stage_count = std.meta.fields(Stage).len;
 
 const Sample = struct {
@@ -285,6 +287,11 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
         counts.bytes.injections = injections.len + frame_prefix;
     }
     const encoded = nanos();
+
+    const line_spans = try protocol.encodeHighlightLineSpans(alloc, 1, 1, source, result.spans);
+    alloc.free(line_spans);
+    counts.bytes.line_spans = line_spans.len + frame_prefix;
+    const line_encoded = nanos();
 
     if (hl.fold_query != null) {
         if (try hl.runFoldQuery(alloc)) |ranges| {
@@ -330,7 +337,8 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     ns[@intFromEnum(Stage.injected_parse)] = work.injected_parse_ns;
     ns[@intFromEnum(Stage.injected_query)] = work.injected_query_ns;
     ns[@intFromEnum(Stage.encode_highlights)] = encoded - highlighted;
-    ns[@intFromEnum(Stage.folds)] = folded - encoded;
+    ns[@intFromEnum(Stage.encode_line_spans)] = line_encoded - encoded;
+    ns[@intFromEnum(Stage.folds)] = folded - line_encoded;
     ns[@intFromEnum(Stage.textobjects)] = positioned - folded;
     ns[@intFromEnum(Stage.symbols)] = finished - positioned;
     ns[@intFromEnum(Stage.total)] = finished - started;
@@ -431,8 +439,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds, counts.textobject_entries, counts.symbols,
     });
     const b = counts.bytes;
-    try out.print("\"bytes\":{{\"names\":{d},\"spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"textobjects\":{d},\"symbols\":{d},\"parse_complete\":{d},\"total\":{d}}}}},\"time_us\":{{", .{
-        b.names, b.spans, b.conceal, b.injections, b.folds, b.textobjects, b.symbols, b.parse_complete, b.total(),
+    try out.print("\"bytes\":{{\"names\":{d},\"spans\":{d},\"line_spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"textobjects\":{d},\"symbols\":{d},\"parse_complete\":{d},\"total\":{d}}}}},\"time_us\":{{", .{
+        b.names, b.spans, b.line_spans, b.conceal, b.injections, b.folds, b.textobjects, b.symbols, b.parse_complete, b.total(),
     });
 
     const values = try std.heap.smp_allocator.alloc(u64, samples.len);

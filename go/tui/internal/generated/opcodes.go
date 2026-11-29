@@ -86,6 +86,7 @@ const (
 	OPNodeInfo            byte = 0x3D
 	OPDocumentSymbols     byte = 0x3E
 	OPParseComplete       byte = 0x3F
+	OPHighlightLineSpans  byte = 0x41
 
 	// Gui Chrome
 	OPGuiTabBar            byte = 0x71

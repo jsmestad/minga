@@ -218,6 +218,8 @@ defmodule MingaEditor.Frontend.Protocol do
              presentation_id :: non_neg_integer(), text_presentation_state()}
           | {:highlight_spans, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
              [highlight_span()]}
+          | {:highlight_line_spans, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
+             Minga.Language.Highlight.LineSpans.lines()}
           | {:highlight_names, buffer_id :: non_neg_integer(), [String.t()]}
           | {:conceal_spans, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
              [conceal_span()]}

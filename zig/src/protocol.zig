@@ -104,6 +104,7 @@ pub const OP_MATCH_ITEM_RESULT = opcodes.OP_MATCH_ITEM_RESULT;
 pub const OP_NODE_INFO = opcodes.OP_NODE_INFO;
 pub const OP_DOCUMENT_SYMBOLS = opcodes.OP_DOCUMENT_SYMBOLS;
 pub const OP_PARSE_COMPLETE = opcodes.OP_PARSE_COMPLETE;
+pub const OP_HIGHLIGHT_LINE_SPANS = opcodes.OP_HIGHLIGHT_LINE_SPANS;
 
 // Gui Chrome
 pub const OP_GUI_TAB_BAR = opcodes.OP_GUI_TAB_BAR;
@@ -750,6 +751,181 @@ pub fn encodeHighlightSpans(allocator: std.mem.Allocator, buffer_id: u32, versio
     }
 
     return buf;
+}
+
+/// Bytes of one highlight_line_spans record: start_col:u32, end_col:u32, width:u32, capture_id:u16,
+/// pattern_index:u16, layer:u16, flags:u8.
+pub const line_span_record_size = 19;
+/// The `end_col` of a record whose span continues past the end of its line.
+pub const line_span_open_end: u32 = 0xFFFF_FFFF;
+/// Record flag: the span started on an earlier line.
+pub const line_span_continued_above: u8 = 0x01;
+/// Record flag: the span continues on the next line.
+pub const line_span_continues_below: u8 = 0x02;
+/// opcode(1) + buffer_id(4) + version(4) + line_count(4).
+pub const line_spans_header_size = 1 + 4 + 4 + 4;
+
+/// Why spans cannot be grouped by line.
+pub const LineSpansError = error{
+    /// The frame would not fit the 4-byte length prefix, or the source has more lines than a u32 counts.
+    FrameTooLarge,
+    /// A span starts before the span ahead of it. Line grouping walks the spans in start order.
+    UnsortedSpans,
+    /// A span ends before it starts, or its end column on its last line equals `line_span_open_end`.
+    InvalidSpan,
+};
+
+/// Bytes of a highlight_line_spans frame with `line_count` lines and `record_count` records in total, without the
+/// 4-byte length prefix.
+pub fn lineSpansFrameSize(line_count: usize, record_count: usize) LineSpansError!usize {
+    if (line_count > std.math.maxInt(u32)) return error.FrameTooLarge;
+    const count_bytes = std.math.mul(usize, line_count, 4) catch return error.FrameTooLarge;
+    const record_bytes = std.math.mul(usize, record_count, line_span_record_size) catch return error.FrameTooLarge;
+    const body = std.math.add(usize, count_bytes, record_bytes) catch return error.FrameTooLarge;
+    const total = std.math.add(usize, line_spans_header_size, body) catch return error.FrameTooLarge;
+    if (total > std.math.maxInt(u32)) return error.FrameTooLarge;
+    return total;
+}
+
+/// Encodes highlight_line_spans: the spans of one highlight result grouped by the line they touch.
+///
+/// Layout: opcode(1) + buffer_id(4) + version(4) + line_count(4), then for each line count(4) and `count` records of
+/// `line_span_record_size` bytes, all big-endian.
+///
+/// Lines are those of `source` split at `\n`: `line_count` is the number of `\n` bytes plus one, so an empty source
+/// has one line and a source ending in `\n` has an empty last line. A line spans from its start up to and including
+/// its `\n`; a `\r` is an ordinary byte of the line. Columns are byte offsets from the start of the line.
+///
+/// A span emits a record on the line where it starts, and on every later line whose start is before the span's end.
+/// So a span ending exactly at the start of a line emits nothing on that line, and a zero-width span emits one record,
+/// on its start line, with `start_col == end_col`. On its first line a record's `start_col` is the span's start
+/// column; on later lines it is 0 and `continued_above` is set. On its last line a record's `end_col` is the span's
+/// end column, which counts the `\n` when the span ends at the start of the next line; on every other line it is
+/// `line_span_open_end` and `continues_below` is set. `width` is the span's whole byte width on every record.
+///
+/// Within a line, records keep the order of `spans`, which must be sorted by start byte: the records of spans that
+/// continue from earlier lines come first, then those of spans that start on the line. Expanding the records with
+/// `continued_above` clear, line by line, gives back `spans` in order, each as `line start + start_col` to that plus
+/// `width`.
+///
+/// O(source bytes + spans + lines + records), in one allocation for the frame. Caller owns the returned memory.
+pub fn encodeHighlightLineSpans(
+    allocator: std.mem.Allocator,
+    buffer_id: u32,
+    version: u32,
+    source: []const u8,
+    spans: []const Span,
+) (LineSpansError || std.mem.Allocator.Error)![]u8 {
+    var previous_start: u32 = 0;
+    for (spans) |span| {
+        if (span.start_byte < previous_start) return error.UnsortedSpans;
+        if (span.end_byte < span.start_byte) return error.InvalidSpan;
+        previous_start = span.start_byte;
+    }
+
+    const line_count = std.math.add(usize, std.mem.count(u8, source, "\n"), 1) catch return error.FrameTooLarge;
+    if (line_count > std.math.maxInt(u32)) return error.FrameTooLarge;
+    const line_starts = try allocator.alloc(usize, line_count);
+    defer allocator.free(line_starts);
+    line_starts[0] = 0;
+    var line: usize = 1;
+    var at: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, source, at, '\n')) |newline| : (line += 1) {
+        line_starts[line] = newline + 1;
+        at = newline + 1;
+    }
+
+    const active = try allocator.alloc(usize, spans.len);
+    defer allocator.free(active);
+
+    var sweep: LineSpanSweep = .{ .spans = spans, .line_starts = line_starts, .active = active };
+    const record_count = try sweep.run(null);
+    const total = try lineSpansFrameSize(line_count, record_count);
+
+    const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
+    buf[0] = OP_HIGHLIGHT_LINE_SPANS;
+    std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
+    std.mem.writeInt(u32, buf[5..9], version, .big);
+    std.mem.writeInt(u32, buf[9..13], @intCast(line_count), .big);
+    const written = try sweep.run(buf);
+    std.debug.assert(written == record_count);
+    return buf;
+}
+
+/// One pass over the lines of a source and its start-sorted spans. The pass that counts the records and the pass that
+/// writes them are the same code, so the frame size and its content cannot disagree.
+const LineSpanSweep = struct {
+    spans: []const Span,
+    line_starts: []const usize,
+    /// Indices of spans that continue onto the next line, in span order. Capacity: one per span.
+    active: []usize,
+
+    /// Returns the number of records. With `frame`, also writes every line's count and records after the header.
+    fn run(self: *LineSpanSweep, frame: ?[]u8) LineSpansError!usize {
+        var active_len: usize = 0;
+        var next: usize = 0;
+        var records: usize = 0;
+        var off: usize = line_spans_header_size;
+
+        for (self.line_starts, 0..) |line_start, line| {
+            const next_start: ?usize = if (line + 1 < self.line_starts.len) self.line_starts[line + 1] else null;
+            const count_at = off;
+            off += 4;
+            var line_records: usize = 0;
+
+            // Spans from earlier lines first. Removal keeps the order, so the records of a line are always in span order.
+            var kept: usize = 0;
+            for (self.active[0..active_len]) |index| {
+                const below = try emitLineSpan(frame, &off, self.spans[index], line_start, next_start, true);
+                line_records += 1;
+                if (below) {
+                    self.active[kept] = index;
+                    kept += 1;
+                }
+            }
+            active_len = kept;
+
+            while (next < self.spans.len) : (next += 1) {
+                const span = self.spans[next];
+                if (next_start) |start| if (span.start_byte >= start) break;
+                if (try emitLineSpan(frame, &off, span, line_start, next_start, false)) {
+                    self.active[active_len] = next;
+                    active_len += 1;
+                }
+                line_records += 1;
+            }
+
+            records += line_records;
+            if (frame) |buf| std.mem.writeInt(u32, buf[count_at..][0..4], @intCast(line_records), .big);
+        }
+        return records;
+    }
+};
+
+/// Writes one record of `span` on the line starting at `line_start` when there is a frame, and returns whether the
+/// span continues on the next line.
+fn emitLineSpan(frame: ?[]u8, off: *usize, span: Span, line_start: usize, next_start: ?usize, continued: bool) LineSpansError!bool {
+    const below = if (next_start) |start| span.end_byte > start else false;
+    const start_col: u32 = if (continued) 0 else @intCast(span.start_byte - line_start);
+    const end_col: u32 = if (below) line_span_open_end else @intCast(span.end_byte - line_start);
+    if (!below and end_col == line_span_open_end) return error.InvalidSpan;
+
+    if (frame) |buf| {
+        const record = buf[off.*..][0..line_span_record_size];
+        std.mem.writeInt(u32, record[0..4], start_col, .big);
+        std.mem.writeInt(u32, record[4..8], end_col, .big);
+        std.mem.writeInt(u32, record[8..12], span.end_byte - span.start_byte, .big);
+        std.mem.writeInt(u16, record[12..14], span.capture_id, .big);
+        std.mem.writeInt(u16, record[14..16], span.pattern_index, .big);
+        std.mem.writeInt(u16, record[16..18], span.layer, .big);
+        var flags: u8 = 0;
+        if (continued) flags |= line_span_continued_above;
+        if (below) flags |= line_span_continues_below;
+        record[18] = flags;
+    }
+    off.* += line_span_record_size;
+    return below;
 }
 
 /// Encodes conceal_spans: opcode(1) + buffer_id(4) + version(4) + count(4) +
@@ -3518,6 +3694,60 @@ test "encodeHighlightSpans round-trip" {
     try std.testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, buf[35..37], .big)); // capture_id
     try std.testing.expectEqual(@as(u16, 3), std.mem.readInt(u16, buf[37..39], .big)); // pattern_index
     try std.testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, buf[39..41], .big)); // layer
+}
+
+test "encodeHighlightLineSpans byte layout: header, per-line counts and one 19-byte record" {
+    const spans = [_]Span{.{ .start_byte = 1, .end_byte = 4, .capture_id = 0x0102, .pattern_index = 0x0304, .layer = 0x0506 }};
+    const buf = try encodeHighlightLineSpans(std.testing.allocator, 5, 42, "ab\ncd", &spans);
+    defer std.testing.allocator.free(buf);
+
+    const expected = [_]u8{OP_HIGHLIGHT_LINE_SPANS} ++ [_]u8{ 0, 0, 0, 5 } ++ [_]u8{ 0, 0, 0, 42 } ++ [_]u8{ 0, 0, 0, 2 } ++
+        // Line 0: one record from column 1, open at the line end, width 3, continuing below.
+        [_]u8{ 0, 0, 0, 1 } ++ [_]u8{ 0, 0, 0, 1 } ++ [_]u8{ 0xFF, 0xFF, 0xFF, 0xFF } ++ [_]u8{ 0, 0, 0, 3 } ++
+        [_]u8{ 1, 2, 3, 4, 5, 6 } ++ [_]u8{line_span_continues_below} ++
+        // Line 1: the same span from column 0 to column 1, continued from above.
+        [_]u8{ 0, 0, 0, 1 } ++ [_]u8{ 0, 0, 0, 0 } ++ [_]u8{ 0, 0, 0, 1 } ++ [_]u8{ 0, 0, 0, 3 } ++
+        [_]u8{ 1, 2, 3, 4, 5, 6 } ++ [_]u8{line_span_continued_above};
+    try std.testing.expectEqualSlices(u8, &expected, buf);
+}
+
+test "encode boundaries: highlight_line_spans frame sizes at zero, at the u32 frame limit and past it" {
+    // Zero lines is the header alone; the encoder never sends it, because a source always has at least one line.
+    try std.testing.expectEqual(@as(usize, line_spans_header_size), try lineSpansFrameSize(0, 0));
+    try std.testing.expectEqual(@as(usize, line_spans_header_size + 4), try lineSpansFrameSize(1, 0));
+    try std.testing.expectEqual(@as(usize, line_spans_header_size + 4 + 2 * line_span_record_size), try lineSpansFrameSize(1, 2));
+
+    const max = std.math.maxInt(u32);
+    const most_records = (max - line_spans_header_size - 4) / line_span_record_size;
+    try std.testing.expect(try lineSpansFrameSize(1, most_records) <= max);
+    try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(1, most_records + 1));
+    const most_lines = (max - line_spans_header_size) / 4;
+    try std.testing.expect(try lineSpansFrameSize(most_lines, 0) <= max);
+    try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(most_lines + 1, 0));
+    try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(@as(usize, max) + 1, 0));
+    try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(1, std.math.maxInt(usize)));
+    try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(std.math.maxInt(usize), std.math.maxInt(usize)));
+}
+
+test "encode boundaries: highlight_line_spans rejects spans it cannot group by line" {
+    const alloc = std.testing.allocator;
+    const unsorted = [_]Span{ .{ .start_byte = 2, .end_byte = 3, .capture_id = 0, .pattern_index = 0 }, .{ .start_byte = 1, .end_byte = 3, .capture_id = 0, .pattern_index = 0 } };
+    try std.testing.expectError(error.UnsortedSpans, encodeHighlightLineSpans(alloc, 1, 1, "abcd", &unsorted));
+    const backwards = [_]Span{.{ .start_byte = 3, .end_byte = 2, .capture_id = 0, .pattern_index = 0 }};
+    try std.testing.expectError(error.InvalidSpan, encodeHighlightLineSpans(alloc, 1, 1, "abcd", &backwards));
+    // An end column equal to the open-end marker would read as "continues past the line".
+    const ambiguous = [_]Span{.{ .start_byte = 0, .end_byte = std.math.maxInt(u32), .capture_id = 0, .pattern_index = 0 }};
+    try std.testing.expectError(error.InvalidSpan, encodeHighlightLineSpans(alloc, 1, 1, "a", &ambiguous));
+    // The same span ends on the second line, at a column below the marker.
+    const buf = try encodeHighlightLineSpans(alloc, 1, 1, "a\nb", &ambiguous);
+    alloc.free(buf);
+
+    // Every line of an empty result is present, with no records.
+    const empty = try encodeHighlightLineSpans(alloc, 1, 1, "a\n\nb\n", &.{});
+    defer alloc.free(empty);
+    try std.testing.expectEqual(@as(usize, line_spans_header_size + 4 * 4), empty.len);
+    try std.testing.expectEqual(@as(u32, 4), std.mem.readInt(u32, empty[9..13], .big));
+    for (0..4) |line| try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, empty[13 + 4 * line ..][0..4], .big));
 }
 
 test "encodeHighlightNames round-trip" {
