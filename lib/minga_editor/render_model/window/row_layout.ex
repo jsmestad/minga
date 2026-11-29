@@ -121,7 +121,12 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
 
   def new(%FoldMap{} = fold_map, %Decorations{} = decorations, total_lines)
       when is_integer(total_lines) and total_lines >= 0 do
-    folds = fold_entries(DisplayMap.closed_fold_headers(fold_map, decorations))
+    folds =
+      fold_map
+      |> DisplayMap.closed_fold_headers(decorations)
+      |> within_document(total_lines)
+      |> fold_entries()
+
     {decorated, extra} = decorated_entries(folds, decorations, total_lines)
 
     %__MODULE__{
@@ -132,8 +137,18 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
     }
   end
 
-  # A fold may run past the last line, or start past it, when its range is older than an edit. Only lines the
-  # document has are hidden, so the count is the last line's visible index plus one.
+  # A fold may run past the last line, or start past it, when its range is older than an edit. It hides only the
+  # lines the document has, so its last line is clamped to the document's, and a fold left with no hidden line is
+  # dropped. Every query reads the folds from here, so none of them names a line the document does not have.
+  @spec within_document([{non_neg_integer(), non_neg_integer(), fold_kind()}], non_neg_integer()) ::
+          [{non_neg_integer(), non_neg_integer(), fold_kind()}]
+  defp within_document(folds, total_lines) do
+    for {first, last, kind} <- folds,
+        last = min(last, total_lines - 1),
+        first < last,
+        do: {first, last, kind}
+  end
+
   @spec visible_lines(tuple(), non_neg_integer()) :: non_neg_integer()
   defp visible_lines(_folds, 0), do: 0
   defp visible_lines(folds, total_lines), do: visible_index(folds, total_lines - 1) + 1
@@ -157,14 +172,24 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
          %Decorations{virtual_texts: virtual_texts} = decorations,
          total_lines
        ) do
-    cached = Decorations.build_vt_line_cache(decorations)
-
     lines =
       for %VirtualText{anchor: {line, _col}, placement: placement} <- virtual_texts,
           placement in [:above, :below],
           line < total_lines,
           uniq: true,
           do: line
+
+    line_entries(folds, decorations, lines)
+  end
+
+  # Inline and end-of-line virtual text (inlay hints) adds no row, so a buffer with only those pays the one scan
+  # above and never groups its virtual texts by line.
+  @spec line_entries(tuple(), Decorations.t(), [non_neg_integer()]) ::
+          {tuple(), non_neg_integer()}
+  defp line_entries(_folds, _decorations, []), do: {{}, 0}
+
+  defp line_entries(folds, decorations, lines) do
+    cached = Decorations.build_vt_line_cache(decorations)
 
     {entries, extra} =
       lines

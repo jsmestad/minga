@@ -10,24 +10,38 @@ defmodule MingaEditor.VirtualRowResidenceTest do
   use Minga.Test.EditorCase, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Core.Decorations
   alias Minga.Core.Face
   alias Minga.Test.HeadlessPort
+  alias MingaEditor.Layout
+  alias MingaEditor.Mouse.HitTest
+  alias MingaEditor.Renderer.Gutter
   alias MingaEditor.State.Windows
 
   @lines 60
 
-  # An unwrapped buffer of `lines` lines with virtual lines `{placement, line, text}`. The keys after them give the
-  # pane the frames that make it resident.
+  # An unwrapped buffer of `lines` lines with virtual lines `{placement, line, text}` and closed decoration folds
+  # `{:fold, first, last}`. The keys after them give the pane the frames that make it resident.
   defp start_decorated(specs, lines \\ @lines) do
     ctx = start_editor(Enum.map_join(0..(lines - 1), "\n", &"line #{&1}"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
     BufferProcess.set_option(buffer, :wrap, false)
 
-    for {placement, line, text} <- specs do
-      BufferProcess.add_virtual_text(buffer, {line, 0},
-        segments: [{text, Face.new()}],
-        placement: placement
-      )
+    for spec <- specs do
+      case spec do
+        {:fold, first, last} ->
+          :ok =
+            BufferProcess.batch_decorations(buffer, fn decs ->
+              {_id, decs} = Decorations.add_fold_region(decs, first, last, closed: true)
+              decs
+            end)
+
+        {placement, line, text} ->
+          BufferProcess.add_virtual_text(buffer, {line, 0},
+            segments: [{text, Face.new()}],
+            placement: placement
+          )
+      end
     end
 
     send_keys_sync(ctx, "lhlh")
@@ -254,5 +268,194 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert frontend_window(ctx).sequential_rows
     assert length(frontend_window(ctx).rows) == @lines + length(@lenses)
     refute Enum.any?(screen_rows(ctx), &(&1 =~ "block row"))
+  end
+
+  describe "a closed decoration fold that runs past the last line" do
+    defp held_lines(ctx), do: Enum.sum_by(frontend_window(ctx).rows, & &1.source_lines)
+
+    test "an edit that leaves the fold past the end keeps every later frame drawing" do
+      ctx = start_decorated([{:fold, 8, 9}], 10)
+      buffer = active_buffer(ctx)
+      assert length(frontend_window(ctx).rows) == 9
+
+      # Deleting line 7 leaves the fold on lines 8 and 9 of a 9-line document: `Decorations.adjust_fold_lines/5`
+      # treats an edit that ends at the fold's first line as one inside it, so it moves neither end.
+      :ok = BufferProcess.apply_edits(buffer, [{{7, 0}, {8, 0}, ""}])
+      redraw(ctx)
+
+      assert [%{start_line: 8, end_line: 9}] =
+               Decorations.closed_fold_regions(BufferProcess.decorations(buffer))
+
+      # The fold hides no line the document has, so every line has its own row.
+      assert frontend_window(ctx).sequential_rows
+      assert held_lines(ctx) == 9
+      assert length(frontend_window(ctx).rows) == 9
+      assert ctx |> screen_row(9) |> strip_number() == "line 9"
+
+      send_keys_sync(ctx, "ggiX<Esc>")
+      assert ctx |> screen_row(1) |> strip_number() == "Xline 0"
+      assert held_lines(ctx) == 9
+    end
+
+    test "a fold added past the end hides only the lines the document has" do
+      ctx = start_decorated([{:fold, 8, 12}], 10)
+
+      assert frontend_window(ctx).sequential_rows
+      assert held_lines(ctx) == 10
+      assert length(frontend_window(ctx).rows) == 9
+      assert [_header] = Enum.filter(frontend_window(ctx).rows, &(&1.source_lines == 2))
+
+      send_keys_sync(ctx, "ggiX<Esc>")
+      assert ctx |> screen_row(1) |> strip_number() == "Xline 0"
+      assert held_lines(ctx) == 10
+    end
+  end
+
+  describe "a click on a pane whose top is inside a display group" do
+    # The pane's text area, as screen coordinates: the row of local row 0, the column of the text's first cell and the
+    # fold indicator's column.
+    defp text_origin(ctx) do
+      state = editor_state(ctx)
+      id = Windows.active_struct(state.workspace.windows).id
+      %{content: {row, col, _width, _height}} = Layout.get(state).window_layouts[id]
+      buffer = state.workspace.buffers.active
+      gutter = HitTest.buffer_gutter_width(buffer, BufferProcess.line_count(buffer))
+
+      {row + HeadlessPort.editor_row_offset(ctx.port), col + gutter,
+       col + Gutter.fold_column_offset(gutter)}
+    end
+
+    defp click(ctx, local_row, col) do
+      {row, _text_col, _fold_col} = text_origin(ctx)
+      send_mouse(ctx, row + local_row, col, :left, 0, :press)
+      send_mouse(ctx, row + local_row, col, :left, 0, :release)
+    end
+
+    defp click_text(ctx, local_row) do
+      {_row, text_col, _fold_col} = text_origin(ctx)
+      click(ctx, local_row, text_col + 2)
+    end
+
+    defp cursor_line(ctx), do: elem(buffer_cursor(ctx), 0)
+
+    # Rows: lens two, lens one, line 0, under the first, line 1, line 2, line 3, lens four, line 4, ...
+    @group_specs [
+      {:above, 0, "lens one"},
+      {:above, 0, "lens two"},
+      {:below, 0, "under the first"},
+      {:above, 4, "lens four"}
+    ]
+
+    test "a source row resolves to its own line, and a virtual row moves nothing" do
+      ctx = start_decorated(@group_specs)
+      wheel(ctx, 3)
+
+      # The top is the row below line 0, inside line 0's group.
+      assert ctx |> screen_row(1) |> strip_number() == "under the first"
+      assert ctx |> screen_row(5) |> strip_number() == "lens four"
+      assert cursor_line(ctx) == 0
+
+      before = screen_rows(ctx)
+      click_text(ctx, 4)
+      assert cursor_line(ctx) == 0
+      assert screen_rows(ctx) == before
+
+      click_text(ctx, 1)
+      assert cursor_line(ctx) == 1
+    end
+
+    test "a fold header below virtual rows resolves to the fold, by its indicator and by its text" do
+      ctx = start_decorated([{:above, 0, "lens one"}, {:above, 0, "lens two"}, {:fold, 5, 9}])
+      buffer = active_buffer(ctx)
+      wheel(ctx, 1)
+
+      # Rows from the top: lens one, line 0, ..., line 4, then the header of lines 5 to 9.
+      assert ctx |> screen_row(1) |> strip_number() == "lens one"
+      assert ctx |> screen_row(6) |> strip_number() == "line 4"
+
+      {_row, _text_col, fold_col} = text_origin(ctx)
+      click(ctx, 6, fold_col)
+      assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
+      assert cursor_line(ctx) == 0
+
+      click_text(ctx, 6)
+      assert cursor_line(ctx) == 5
+    end
+
+    test "on the last page, a row resolves to the line it shows" do
+      ctx = start_decorated(@lenses)
+      wheel(ctx, 5_000)
+
+      {local_row, line} =
+        Enum.find_value(0..5, fn local_row ->
+          case Regex.run(~r/^line (\d+)$/, ctx |> screen_row(local_row + 1) |> strip_number()) do
+            [_text, line] -> {local_row, String.to_integer(line)}
+            nil -> nil
+          end
+        end)
+
+      assert line > 30
+      click_text(ctx, local_row)
+      assert cursor_line(ctx) == line
+    end
+
+    test "with the top at the start of a group, rows resolve as they are drawn" do
+      ctx = start_decorated(@group_specs)
+      assert ctx |> screen_row(1) |> strip_number() == "lens two"
+
+      click_text(ctx, 1)
+      assert cursor_line(ctx) == 0
+
+      click_text(ctx, 4)
+      assert cursor_line(ctx) == 1
+
+      click_text(ctx, 3)
+      assert cursor_line(ctx) == 1
+
+      click_text(ctx, 2)
+      assert cursor_line(ctx) == 0
+    end
+  end
+
+  test "a wheel scroll through a closed decoration fold's header and virtual rows moves one row per unit, and back" do
+    specs = [
+      {:above, 0, "lens one"},
+      {:above, 0, "lens two"},
+      {:fold, 3, 6},
+      {:below, 8, "under eight"}
+    ]
+
+    ctx = start_decorated(specs)
+    top = fn -> ctx |> screen_row(1) |> strip_number() end
+    start = screen_rows(ctx)
+
+    tops =
+      for _unit <- 1..9 do
+        wheel(ctx, 1)
+        top.()
+      end
+
+    assert [
+             "lens one",
+             "line 0",
+             "line 1",
+             "line 2",
+             header,
+             "line 7",
+             "line 8",
+             "under eight",
+             "line 9"
+           ] = tops
+
+    refute header =~ ~r/line [3-6]\b/
+
+    back =
+      for _unit <- 1..9 do
+        wheel(ctx, -1)
+        top.()
+      end
+
+    assert back == tl(Enum.reverse(tops)) ++ ["lens two"]
+    assert screen_rows(ctx) == start
   end
 end

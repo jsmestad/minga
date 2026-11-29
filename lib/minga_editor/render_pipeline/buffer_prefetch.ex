@@ -191,8 +191,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         lines: lines,
         extra_sources: [],
         preview_matches: preview_matches,
-        first_line: first,
-        visible_row_start_index: scroll.viewport.top
+        first_line: first
     }
   end
 
@@ -526,8 +525,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     # An unwrapped window lays its rows out from one row layout per frame: its closed folds, the closed decoration
     # folds and the virtual lines. Residence is admitted, the top anchored and the cursor followed in its rows, and
     # the builder lays the store out from the same value. A block decoration has no place in that layout, so a
-    # window that shows one reads a display map, windowed. The line cache is built once for every reader.
-    decorations = Decorations.build_vt_line_cache(decorations)
+    # window that shows one reads a display map, windowed. The layout groups virtual texts by line only when one of
+    # them is a virtual line; a windowed frame that reads a display map builds that cache for it.
     layout = frame_row_layout(wrap_on, fold_map, decorations, line_count)
 
     {total_visual_rows, window, full_residence?} =
@@ -1169,15 +1168,31 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
           {FoldMap.t(), Decorations.t(), pos_integer(), non_neg_integer()},
           boolean()
         ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil, non_neg_integer()}
-  defp windowed_layout(page, {fold_map, decorations, _, _} = display, wrap_on) do
+  defp windowed_layout(page, {fold_map, decorations, content_w, cursor_line}, wrap_on) do
     decorated? = not wrap_on and DisplayMap.required?(FoldMap.new(), decorations)
     folded? = not wrap_on and not FoldMap.empty?(fold_map)
 
+    # The display map reads each shown line's virtual lines; group them by line once, and only when there are some.
+    # A window that is not `decorated?` has none, so only a decorated one pays the check.
+    decorations =
+      if decorated? and virtual_lines?(decorations),
+        do: Decorations.build_vt_line_cache(decorations),
+        else: decorations
+
     {viewport, first_line, visible_line_map} =
-      unwrapped_layout({decorated?, folded?}, page, display, wrap_on)
+      unwrapped_layout(
+        {decorated?, folded?},
+        page,
+        {fold_map, decorations, content_w, cursor_line},
+        wrap_on
+      )
 
     {viewport, first_line, visible_line_map, viewport.top}
   end
+
+  @spec virtual_lines?(Decorations.t()) :: boolean()
+  defp virtual_lines?(%Decorations{virtual_texts: virtual_texts}),
+    do: Enum.any?(virtual_texts, &(&1.placement in [:above, :below]))
 
   # Chooses how a windowed frame lays out its rows and where its top is.
   #

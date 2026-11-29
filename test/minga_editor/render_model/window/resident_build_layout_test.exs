@@ -201,9 +201,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     |> Enum.map(fn
       {:virtual, line, segments} -> {:virtual_line, elem(doc.ids, line), {:virtual, segments}}
       {:normal, line} -> {:normal, elem(doc.ids, line), {:text, elem(doc.tokens, line)}}
-      {:fold, line, hidden} -> {:fold_start, elem(doc.ids, line), hidden}
+      {:fold, line, hidden} -> oracle_fold(doc, line, min(hidden, count - 1 - line))
     end)
   end
+
+  # DisplayMap counts a header's hidden lines from the fold's own range, which can run past the last line; a store
+  # counts only the lines the document has, and a fold that hides none of them shows the line's own row.
+  defp oracle_fold(doc, line, 0),
+    do: {:normal, elem(doc.ids, line), {:text, elem(doc.tokens, line)}}
+
+  defp oracle_fold(doc, line, hidden), do: {:fold_start, elem(doc.ids, line), hidden}
 
   defp oracle_row({line, {:virtual_line, %VirtualText{segments: segments}}}),
     do: {:virtual, line, segments}
@@ -316,8 +323,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     end
   end
 
-  defp folds_gen(count, max_cuts) do
-    gen all(cuts <- list_of(integer(0..max(count - 1, 0)), max_length: max_cuts)) do
+  # `overhang` lets a fold start or end that many lines past the last line, as a fold range older than the edit
+  # that shortened the document does.
+  defp folds_gen(count, max_cuts, overhang) do
+    gen all(cuts <- list_of(integer(0..max(count - 1 + overhang, 0)), max_length: max_cuts)) do
       cuts
       |> Enum.uniq()
       |> Enum.sort()
@@ -416,56 +425,114 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     {plan, spliced}
   end
 
+  # One frame's changes to a document of `count` lines: edits, which lines they keep, virtual-line changes and what
+  # happens to the folds.
+  defp frame_gen(count) do
+    gen all(
+          splices <- edits_gen(count),
+          keep <- member_of([:none, :first, :last]),
+          reanchor? <- boolean(),
+          new_count = Enum.reduce(splices, count, fn {_, d, i}, acc -> acc + i - d end),
+          changes <- changes_gen(new_count),
+          refold <- member_of([:moved, :kept, :fresh, :none]),
+          fresh_folds <- folds_gen(new_count, 6, 2),
+          fresh_decoration_folds <- folds_gen(new_count, 4, 2)
+        ) do
+      %{
+        splices: splices,
+        keep: keep,
+        reanchor?: reanchor?,
+        changes: changes,
+        refold: refold,
+        fresh: {fresh_folds, fresh_decoration_folds},
+        new_count: new_count
+      }
+    end
+  end
+
+  # `frames` frames in a row, each generated for the line count the frame before it leaves.
+  defp frames_gen(_count, 0), do: constant([])
+
+  defp frames_gen(count, frames) do
+    bind(frame_gen(count), fn frame ->
+      map(frames_gen(frame.new_count, frames - 1), &[frame | &1])
+    end)
+  end
+
+  defp next_document(old, %{splices: splices} = frame) do
+    new =
+      old
+      |> apply_edits(splices, frame.keep)
+      |> reanchor(old, splices, frame.reanchor?)
+      |> change_virtual_lines(frame.changes)
+
+    case frame.refold do
+      :moved ->
+        %{
+          new
+          | folds: moved_folds(old.folds, splices),
+            decoration_folds: moved_folds(old.decoration_folds, splices)
+        }
+
+      # The folds keep their old lines through the edits, as a decoration fold does when an edit removes the lines
+      # before it (`Decorations.adjust_fold_lines/5`), so they can run past the shortened document.
+      :kept ->
+        %{new | folds: old.folds, decoration_folds: old.decoration_folds}
+
+      :fresh ->
+        {folds, decoration_folds} = frame.fresh
+        %{new | folds: folds, decoration_folds: decoration_folds}
+
+      :none ->
+        new
+    end
+  end
+
+  defp first_document(count, folds, decoration_folds, virtual_lines) do
+    ids = Enum.to_list(0..(count - 1))
+    document(ids, Enum.map(ids, &{:token, &1}), folds, decoration_folds, virtual_lines)
+  end
+
   property "one frame of edits, fold changes and virtual-line changes splices into the store a fresh build gives" do
     check all(
             count <- integer(1..16),
-            folds <- folds_gen(count, 6),
-            decoration_folds <- folds_gen(count, 4),
+            folds <- folds_gen(count, 6, 2),
+            decoration_folds <- folds_gen(count, 4, 2),
             virtual_lines <- virtual_lines_gen(count),
-            splices <- edits_gen(count),
-            keep <- member_of([:none, :first, :last]),
-            reanchor? <- boolean(),
-            new_count = Enum.reduce(splices, count, fn {_, d, i}, acc -> acc + i - d end),
-            changes <- changes_gen(new_count),
-            refold <- member_of([:moved, :fresh, :none]),
-            fresh_folds <- folds_gen(new_count, 6),
-            fresh_decoration_folds <- folds_gen(new_count, 4),
+            frame <- frame_gen(count),
             max_runs: 1_000
           ) do
-      ids = Enum.to_list(0..(count - 1))
-      old = document(ids, Enum.map(ids, &{:token, &1}), folds, decoration_folds, virtual_lines)
+      old = first_document(count, folds, decoration_folds, virtual_lines)
+      assert_spliced_equals_fresh(old, next_document(old, frame), frame.splices)
+    end
+  end
 
-      new =
-        old
-        |> apply_edits(splices, keep)
-        |> reanchor(old, splices, reanchor?)
-        |> change_virtual_lines(changes)
+  property "after every frame of a chain, the spliced store is the store a fresh build gives" do
+    check all(
+            count <- integer(1..12),
+            folds <- folds_gen(count, 4, 2),
+            decoration_folds <- folds_gen(count, 3, 2),
+            virtual_lines <- virtual_lines_gen(count),
+            length <- integer(3..5),
+            frames <- frames_gen(count, length),
+            max_runs: 200
+          ) do
+      first = first_document(count, folds, decoration_folds, virtual_lines)
 
-      new =
-        case refold do
-          :moved ->
-            %{
-              new
-              | folds: moved_folds(old.folds, splices),
-                decoration_folds: moved_folds(old.decoration_folds, splices)
-            }
-
-          :fresh ->
-            %{new | folds: fresh_folds, decoration_folds: fresh_decoration_folds}
-
-          :none ->
-            new
-        end
-
-      assert_spliced_equals_fresh(old, new, splices)
+      Enum.reduce(frames, {first, hydrate(first)}, fn frame, {old, previous} ->
+        new = next_document(old, frame)
+        {_plan, spliced, _result} = next_frame(previous, new, deltas(frame.splices))
+        assert shape(spliced) == shape(hydrate(new))
+        {new, spliced}
+      end)
     end
   end
 
   property "the same virtual lines and folds added again with new ids splice nothing and keep every row" do
     check all(
             count <- integer(1..24),
-            folds <- folds_gen(count, 6),
-            decoration_folds <- folds_gen(count, 4),
+            folds <- folds_gen(count, 6, 2),
+            decoration_folds <- folds_gen(count, 4, 2),
             virtual_lines <- virtual_lines_gen(count),
             max_runs: 200
           ) do

@@ -149,18 +149,25 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
         # The builder's layout: the window's folds and no decoration, with folds that may run past the last line.
         layout = RowLayout.new(map, Decorations.new(), total)
 
+        # The layout hides only lines the document has: a fold's last line is clamped to the document's, and a fold
+        # left with no hidden line is dropped. On every line the document has, it agrees with the fold map.
         expected_folds =
-          map |> FoldMap.visible_folds() |> Enum.map(&{&1.start_line, &1.end_line}) |> Enum.sort()
+          for %FoldRange{start_line: first, end_line: last} <- FoldMap.visible_folds(map),
+              last = min(last, total - 1),
+              first < last,
+              do: {first, last}
 
-        assert RowLayout.folds(layout) == expected_folds
-        assert RowLayout.uniform?(layout) == FoldMap.empty?(map)
+        assert RowLayout.folds(layout) == Enum.sort(expected_folds)
+        assert RowLayout.uniform?(layout) == (expected_folds == [])
 
-        # The fold map's own count subtracts lines past the end, so the two agree only for folds inside the document.
-        if Enum.all?(expected_folds, fn {_first, last} -> last < total end) do
+        hidden = Enum.sum(for {first, last} <- expected_folds, do: last - first)
+        assert RowLayout.total_rows(layout) == total - hidden
+
+        if Enum.all?(FoldMap.visible_folds(map), &(&1.end_line < total)) do
           assert RowLayout.total_rows(layout) == FoldMap.visible_line_count(map, total)
         end
 
-        for line <- 0..(total + 15) do
+        for line <- 0..(total - 1) do
           role = RowLayout.role(layout, line)
           assert role == :hidden == FoldMap.folded?(map, line), "line #{line}"
           assert match?({:header, _}, role) == line in Enum.map(expected_folds, &elem(&1, 0))
@@ -171,6 +178,15 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
   end
 
   describe "virtual lines" do
+    test "inline and end-of-line virtual text adds no row, so the layout is uniform" do
+      layout = layout(4, [], [{:inline, 0, "hint"}, {:eol, 1, "type"}, {:inline, 3, "hint"}])
+
+      assert RowLayout.uniform?(layout)
+      assert RowLayout.total_rows(layout) == 4
+      assert RowLayout.group(layout, 0) == {[], :line, []}
+      assert_rows(layout, for(line <- 0..3, do: {line, :source_head}))
+    end
+
     test "rows above line 0 come before line 0's row" do
       layout = layout(3, [], [{:above, 0, "a"}, {:above, 0, "b"}])
 
@@ -415,12 +431,12 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
       by_line = Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
 
       Enum.reduce(0..(total - 1), nil, fn line, header ->
-        assert_group(layout, line, Map.fetch(by_line, line), header)
+        assert_group(layout, line, Map.fetch(by_line, line), {header, total})
       end)
     end
 
     # Returns the line whose row shows `line`: the line itself, or the header that hides it.
-    defp assert_group(layout, line, :error, header) do
+    defp assert_group(layout, line, :error, {header, _total}) do
       assert RowLayout.role(layout, line) == :hidden
       assert RowLayout.group(layout, line) == :hidden
       assert RowLayout.line_rank(layout, line) == RowLayout.line_rank(layout, header)
@@ -428,16 +444,28 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
       header
     end
 
-    defp assert_group(layout, line, {:ok, kinds}, _header) do
+    defp assert_group(layout, line, {:ok, kinds}, {_header, total}) do
       {source, virtual} = Enum.split_with(kinds, &(not match?({:virtual_line, _}, &1)))
       above = for {:virtual_line, %VirtualText{placement: :above} = vt} <- virtual, do: vt
       below = for {:virtual_line, %VirtualText{placement: :below} = vt} <- virtual, do: vt
-      assert RowLayout.group(layout, line) == {above, role(line, source), below}
+      assert RowLayout.group(layout, line) == {above, role(line, source, total), below}
       line
     end
 
-    defp role(_line, [:normal]), do: :line
-    defp role(_line, [{:fold_start, hidden}]), do: {:header, hidden}
-    defp role(line, [{:decoration_fold, fold}]), do: {:header, fold.end_line - line}
+    # DisplayMap counts a header's hidden lines from the fold's own range, which can run past the last line. The
+    # layout counts only the lines the document has, and a fold that hides none of them shows the line's own row. Both
+    # draw one row there, so the ranks above agree either way.
+    defp role(_line, [:normal], _total), do: :line
+    defp role(line, [{:fold_start, hidden}], total), do: header_role(line, line + hidden, total)
+
+    defp role(line, [{:decoration_fold, fold}], total),
+      do: header_role(line, fold.end_line, total)
+
+    defp header_role(line, last, total) do
+      case min(last, total - 1) - line do
+        0 -> :line
+        hidden -> {:header, hidden}
+      end
+    end
   end
 end

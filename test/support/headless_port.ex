@@ -789,10 +789,16 @@ defmodule Minga.Test.HeadlessPort do
 
   defp validate_resident_store!(_window), do: :ok
 
-  # Both frontends reject a frame whose anchor names no line, or a row past the end of its line's group. The group
-  # starts at the row that carries the line's count (a closed fold's header for a line it hides), except line 0's,
-  # which starts at rank 0; it ends where the next group starts.
-  defp validate_resident_anchor!(rows, %{top: top, visual_row_offset: offset} = viewport, id) do
+  @doc """
+  Raises unless a resident store's anchor names a row of its line's group, as both frontends require.
+
+  `rows` are the store's rows with their `source_lines`, and `viewport` carries the anchor (`top` and
+  `visual_row_offset`) and `total_lines`. The group starts at the row that carries the line's count (a closed
+  fold's header for a line it hides), except line 0's, which starts at rank 0; it ends where the next group starts.
+  Every resident frame this frontend applies is checked with it.
+  """
+  @spec validate_resident_anchor!([map()], map(), term()) :: :ok
+  def validate_resident_anchor!(rows, %{top: top, visual_row_offset: offset} = viewport, id) do
     if top >= viewport.total_lines do
       raise "resident window #{id}: the anchor line #{top} is past the last of #{viewport.total_lines} lines"
     end
