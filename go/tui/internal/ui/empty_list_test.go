@@ -146,29 +146,50 @@ func cleanTree() generated.EmptyList {
 		Why:   "2 commits to push.",
 		Actions: []generated.EmptyListAction{
 			{ID: "git_status_push", Key: "P", Label: "Push to remote"},
-			{ID: "git_status_pull", Key: "l", Label: "Pull from remote"},
+			{ID: "git_status_pull", Key: "l", Label: "Pull updates"},
+			{ID: "git_status_fetch", Key: "f", Label: "Fetch updates"},
 		},
 	}
 }
 
-func TestCleanTreeDrawsItsAnatomyBelowThePanelTitleAndRecordsEachStepForClicks(t *testing.T) {
+func TestCleanTreeKeepsCompleteActionsInNarrowAndWidePanels(t *testing.T) {
 	model := New(80, 24, nil)
-	empty := cleanTree()
-	git := protocol.GitStatus{PanelID: 9, RepoState: 0, Branch: "main", Ahead: 2, Empty: &empty}
-	hits := &gitStatusHits{box: uiRect{Width: 40, Height: 12}}
-
-	text := stripLines(model.renderGitStatusPanel(git, lipgloss.NewStyle(), lipgloss.NewStyle(), 40, 12, hits))
-	joined := strings.Join(text, "\n")
-	if strings.Contains(text[0], "Clean") {
-		t.Fatalf("a clean tree with an empty list does not also print the short Clean title:\n%s", joined)
-	}
-	for _, want := range []string{"● Nothing to commit on main.", "2 commits to push.", "Push to remote", "Pull from remote"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("clean tree is missing %q:\n%s", want, joined)
+	for _, test := range []struct {
+		ahead uint16
+		why   string
+	}{
+		{0, "Up to date with its upstream."},
+		{2, "2 commits to push."},
+	} {
+		empty := cleanTree()
+		empty.Why = test.why
+		wantRows := []string{"l Pull updates", "f Fetch updates"}
+		wantIDs := []string{"git_status_pull", "git_status_fetch"}
+		if test.ahead == 0 {
+			empty.Actions = empty.Actions[1:]
+		} else {
+			wantRows = append([]string{"P Push to remote"}, wantRows...)
+			wantIDs = append([]string{"git_status_push"}, wantIDs...)
 		}
-	}
-	if !slices.Equal(hits.actions, []string{"git_status_push", "git_status_pull"}) {
-		t.Fatalf("each next step must be clickable by its command, got %v", hits.actions)
+		git := protocol.GitStatus{PanelID: 9, Branch: "main", Ahead: test.ahead, Empty: &empty}
+		for _, width := range []int{20, 40} {
+			hits := &gitStatusHits{box: uiRect{Width: width, Height: 12}}
+			text := stripLines(model.renderGitStatusPanel(git, lipgloss.NewStyle(), lipgloss.NewStyle(), width, 12, hits))
+			words := strings.Join(strings.Fields(strings.Join(text, "\n")), " ")
+			if strings.Contains(text[0], "Clean") || !strings.Contains(words, "● Nothing to commit on main.") || !strings.Contains(words, test.why) {
+				t.Fatalf("width %d, ahead %d: clean explanation not readable:\n%s", width, test.ahead, strings.Join(text, "\n"))
+			}
+			var actionRows []string
+			for _, line := range text {
+				row := strings.TrimSpace(line)
+				if strings.HasPrefix(row, "P ") || strings.HasPrefix(row, "l ") || strings.HasPrefix(row, "f ") {
+					actionRows = append(actionRows, row)
+				}
+			}
+			if !slices.Equal(actionRows, wantRows) || !slices.Equal(hits.actions, wantIDs) {
+				t.Fatalf("width %d, ahead %d: got rows %v and action IDs %v, want %v and %v", width, test.ahead, actionRows, hits.actions, wantRows, wantIDs)
+			}
+		}
 	}
 }
 
@@ -308,8 +329,10 @@ func TestANarrowSidebarCutsActionLabelsAtAWordBoundary(t *testing.T) {
 		}
 	}
 
-	empty := cleanTree()
-	empty.Actions = append(empty.Actions, generated.EmptyListAction{ID: "git_status_fetch", Key: "f", Label: "Fetch from remote"})
+	empty := generated.EmptyList{Actions: []generated.EmptyListAction{
+		{Key: "l", Label: "Pull from remote"},
+		{Key: "f", Label: "Fetch from remote"},
+	}}
 	lines := stripLines(emptyListActions(empty, 20, emptyListColors{}))
 	for _, line := range lines {
 		if strings.Contains(line, "remo…") || strings.Contains(line, "rem…") {

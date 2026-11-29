@@ -25,8 +25,8 @@ defmodule Minga.Test.Storyboard.Scenarios.Git do
                 description: "2 commits to push.",
                 actions: [
                   {"P", "Push to remote"},
-                  {"l", "Pull from remote"},
-                  {"f", "Fetch from remote"}
+                  {"l", "Pull updates"},
+                  {"f", "Fetch updates"}
                 ]
               )
             end

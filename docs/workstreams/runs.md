@@ -40,14 +40,14 @@ Agreed with the session running the Spine epic (#4027) on 2026-11-28.
 
 **R: one range per edit in the resident delta path.** `resident_delta_fetch_range/2` in `lib/minga_editor/render_pipeline/buffer_prefetch.ex` computes one bounding range over every pending edit. Two distant edits in one frame re-send everything between them. This is not specific to runs: an agent editing two places in a file, a multi-site rename and a format that touches the top and the bottom all hit it.
 
-- **Order:** R, then S0, then S1. A folded window keeps up today only because it takes the windowed path. S0 makes it resident, so S0 before R would move `*run*` onto the path that freezes.
+- **Order:** R, then S0, then S1. Before S0 a folded window kept up only because it took the windowed path. S0 made it resident, so S0 before R would have moved `*run*` onto the path that froze.
 - **Done when:** `bench/run_buffer_stream.exs` (branch `spike/run-buffer-throughput-4387`) without `RUN_BENCH_SERIAL` shows every flush carried by a row delta, no frame over 16 ms p95 and the Editor mailbox bounded, for scenarios B and C at 50,000 rows; and frame time is measured on both real frontends, which Spike B did not do.
 - **If it cannot be done inside the row-delta path:** one buffer per run, and the design returns to review.
 - Ticket: [#4397](https://github.com/jsmestad/minga/issues/4397). It changes rendering code the Spine shares, so it needs the same coordination as S0 ([#4388](https://github.com/jsmestad/minga/issues/4388)).
 
 ## Decisions needed before S1
 
-1. **Accept S0 as a prerequisite.** `*run*` folds its blocks and marks dropped output with a virtual row. A window with folds, decoration fold regions, virtual lines or block decorations is not in the resident store today; it uses the windowed path. The resident-scroll workstream lists folded residence as a deferred remnant. Without it, `*run*` would be the one buffer that scrolls the old way.
+1. **Accept S0 as a prerequisite.** `*run*` folds its blocks and marks dropped output with a virtual row. S0's code is merged under #4388 (#4513, #4529): an unwrapped window with folds, decoration fold regions or virtual lines is in the resident store. The ticket stays open for its live measurements. A wrapped one is not yet (#4518), and neither is a window that shows a block decoration; `*run*` uses neither.
 2. **Accept or change ADR-0010 and ADR-0011. Done: both accepted on 2026-11-28, ADR-0010 with two conditions (#4397 and the row ceiling).** They fix the run record's owner, the shared runner, the PTY helper and how a buffer drawer is laid out.
 3. **Head and tail at the cap.** The design keeps the first 2,000 and last 8,000 lines of a run. Confirm, or pick another split.
 

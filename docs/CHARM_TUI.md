@@ -43,6 +43,7 @@ The Charm renderer targets the Semantic UI path, not the legacy cell-grid path. 
 - tab bar and workspace chrome
 - status bar and minibuffer
 - file tree, including BEAM-gated zero-latency local selection preview for unmodified j/k and Up/Down
+- Git status, including complete Pull updates and Fetch updates labels and their `l` and `f` shortcuts in the 80-column clean-tree panel.
 - picker, picker preview, completion, and which-key overlays. The picker moves its local highlight only for keys whose BEAM offer permits a preview. A changed list revision drops the preview before it can activate a stale row. The TUI reports how many rows it draws (`picker_fit`), and the BEAM pages by that count.
 
 When an empty picker offers next steps, their shortcuts line up at the trailing edge. A long label shortens before its shortcut does. File paths in ordinary picker rows still follow their labels inline.
