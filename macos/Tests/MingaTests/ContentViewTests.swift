@@ -2013,6 +2013,66 @@ struct ContentViewTests {
         #expect(resets == 0)
     }
 
+    @Test("a pending wheel offset is discarded when its echo lands inside a fold closing in the same commit")
+    @MainActor func unwrappedResidentEchoHiddenByFoldDiscardsPrediction() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        let plain = FoldedResidentFixture.plain
+        let folded = FoldedResidentFixture(plan: Array(repeating: .line, count: 18) + [.fold(13)] + Array(repeating: .line, count: 19))
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try plain.content(anchorTop: 20)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let start = try #require(dispatcher.committedEditorSnapshot)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        // The BEAM applies the three rows (top line 23) and closes a fold over lines 18 to 30 in the same commit.
+        let shape = try folded.content(anchorTop: 23)
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 13), rowId: 1_001, bufLine: 18, contentHash: 1_001, text: "fold 18", spans: [])
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: 50, resultRowCount: 38,
+            rowSplices: [GUIWindowRowSplice(startIndex: 18, deleteCount: 13, insertEntries: [.full(foldRow)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        let closed = try #require(dispatcher.committedEditorSnapshot)
+        #expect(closed.frameSeq == 2)
+        #expect(closed.content(for: 1)?.residentAnchorRank == 18)
+
+        let draw = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed)
+        #expect(draw.unconfirmedLines == 0)
+        #expect((draw.presentation?.offset.y ?? 0) == 0)
+    }
+
+    @Test("a plain resident echo still retires the rows it scrolled")
+    @MainActor func plainResidentEchoRetiresRows() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        func commit(_ frameSeq: UInt32, anchorTop: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+            if frameSeq == 1 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
+            dispatcher.dispatch(.guiWindowContent(data: try FoldedResidentFixture.plain.content(anchorTop: anchorTop)))
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            return try #require(dispatcher.committedEditorSnapshot)
+        }
+        let start = try commit(1, anchorTop: 20)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        let partial = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(2, anchorTop: 22))
+        #expect(partial.unconfirmedLines == 1)
+        #expect(partial.presentation?.offset.y == partial.cellHeight)
+        let echoed = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(3, anchorTop: 23))
+        #expect(echoed.unconfirmedLines == 0)
+        #expect((echoed.presentation?.offset.y ?? 0) == 0)
+    }
+
     @Test("conformance geometry uses spaced rows in the production IME and hit-test path", arguments: [Float(1), Float(1.2), Float(2)])
     func conformanceSpacedInputGeometry(spacing: Float) throws {
         let gui = GUIState()

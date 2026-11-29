@@ -1636,8 +1636,10 @@ final class EditorNSView: MTKView {
             guard let presentationID = snapshot.metadata.textPresentations[target.windowID] else { return }
             encoder.send(.scrollToVisualRank(windowID: target.windowID, presentationID: presentationID, rank: position))
         } else {
-            // An unwrapped resident position is a rank. The BEAM scrolls this buffer by the line of the row there.
-            let line = surface.content.residentLineScrollTarget(nearRank: Int(position))?.line ?? position
+            // A resident-row position is a rank. The BEAM scrolls this buffer by the line of the row there.
+            let line = scrollTrackMetrics(for: surface)?.coordinate == .residentRow
+                ? surface.content.residentLineScrollTarget(nearRank: Int(position))?.line ?? position
+                : position
             encoder.send(.scrollToLine(windowID: target.windowID, generation: target.generation, line: line))
         }
     }
@@ -2718,22 +2720,26 @@ final class EditorNSView: MTKView {
         return .source(line: scroll.anchorTop, visualRowOffset: scroll.anchorVisualRowOffset)
     }
 
-    /// Rows the committed anchor moved from `previous` to `next`, measured in `content`'s store.
+    /// Rows the committed anchor moved from `previous` to `next`, measured in `content`'s store, or nil when the store cannot measure it.
     ///
-    /// An unwrapped resident store resolves both anchors in the new store, so rows a commit adds or removes above the anchor do not count as scrolling and the pending offset keeps its place. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
+    /// An unwrapped resident store resolves both anchors in the new store, so rows a commit adds or removes above the anchor do not count as scrolling and the pending offset keeps its place. When a fold in the new store hides the old anchor's line, or both anchors land on one row, the movement is lost inside the fold and the result is nil. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
     nonisolated static func wheelAnchorDelta(
         from previous: ConfirmedWheelAnchor, to next: ConfirmedWheelAnchor, in content: GUIWindowContent
-    ) -> Int {
+    ) -> Int? {
         switch (previous, next) {
         case (.rank(let old), .rank(let new)):
             return Int(new) - Int(old)
         case (.source(let oldLine, let oldOffset), .source(let newLine, let newOffset)):
-            if content.rowStore.mode == .resident,
-               let new = content.residentRank(anchorLine: newLine, visualRowOffset: Int(newOffset)),
-               let old = content.residentRank(anchorLine: oldLine, visualRowOffset: Int(oldOffset)) {
-                return new - old
+            guard content.rowStore.mode == .resident else { return Int(newLine) - Int(oldLine) }
+            if let group = content.rowStore.group(containingSourceLine: Int(oldLine)), group.firstLine != Int(oldLine) {
+                return nil
             }
-            return Int(newLine) - Int(oldLine)
+            guard let new = content.residentRank(anchorLine: newLine, visualRowOffset: Int(newOffset)),
+                  let old = content.residentRank(anchorLine: oldLine, visualRowOffset: Int(oldOffset)) else {
+                return Int(newLine) - Int(oldLine)
+            }
+            if new == old, previous != next { return nil }
+            return new - old
         case (.rank, .source), (.source, .rank):
             return 0
         }
@@ -2743,7 +2749,15 @@ final class EditorNSView: MTKView {
     private func reconcileUnconfirmedLines(against content: GUIWindowContent) {
         guard let anchor = Self.wheelAnchor(content) else { return }
         if let previous = scrollLastConfirmedAnchor, previous != anchor {
-            let delta = Self.wheelAnchorDelta(from: previous, to: anchor, in: content)
+            guard let delta = Self.wheelAnchorDelta(from: previous, to: anchor, in: content) else {
+                // A fold hid the movement, so nothing tells how much of the prediction landed.
+                // Discard it, as a newer scroll sequence would, and present the committed anchor.
+                scrollUnconfirmedLines = 0
+                scrollAccumulator.snapVertical()
+                scrollWrappedTurningRank = nil
+                scrollLastConfirmedAnchor = anchor
+                return
+            }
             if content.rowStore.mode == .residentWrapped {
                 // A same-authority echo can land beyond the predicted target when
                 // it acknowledges only the outward part of a mid-flight reversal.

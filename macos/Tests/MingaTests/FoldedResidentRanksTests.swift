@@ -212,10 +212,10 @@ struct FoldedResidentFixture {
     private func rebasedTop(pending: Int, from previous: GUIWindowContent, to next: GUIWindowContent) throws -> Int {
         let old = try #require(previous.scrollPresentation)
         let new = try #require(next.scrollPresentation)
-        let delta = EditorNSView.wheelAnchorDelta(
+        let delta = try #require(EditorNSView.wheelAnchorDelta(
             from: .source(line: old.anchorTop, visualRowOffset: old.anchorVisualRowOffset),
             to: .source(line: new.anchorTop, visualRowOffset: new.anchorVisualRowOffset), in: next
-        )
+        ))
         let remaining = EditorNSView.reconciledUnconfirmedLines(current: pending, anchorDelta: delta)
         // The view bounds the offset by the new store's local scroll bounds.
         let local = try bounds(next)
@@ -274,6 +274,44 @@ struct FoldedResidentFixture {
             from: .source(line: 1, visualRowOffset: 0), to: .source(line: 1, visualRowOffset: 1), in: after
         )
         #expect(delta == 1)
+    }
+
+    @Test("an echo whose movement a fold hides cannot be measured", arguments: [
+        // (old anchor line, new anchor line): the fold over lines 10 to 30 hides the old line, or both land on its header.
+        (UInt32(20), UInt32(23)),
+        (UInt32(15), UInt32(15)),
+        (UInt32(10), UInt32(23)),
+    ])
+    func echoHiddenByFoldIsUnmeasured(old: UInt32, new: UInt32) throws {
+        let after = try FoldedResidentFixture.middle.content(anchorTop: new)
+        #expect(EditorNSView.wheelAnchorDelta(
+            from: .source(line: old, visualRowOffset: 0), to: .source(line: new, visualRowOffset: 0), in: after
+        ) == nil)
+    }
+
+    @Test("an echo from the line a fold starts on to a later row is measured")
+    func echoFromFoldHeaderIsMeasured() throws {
+        let after = try FoldedResidentFixture.middle.content(anchorTop: 32)
+        #expect(EditorNSView.wheelAnchorDelta(
+            from: .source(line: 10, visualRowOffset: 0), to: .source(line: 32, visualRowOffset: 0), in: after
+        ) == 2)
+    }
+
+    @Test("the cursor diagnostic follows the last row of the cursor line or of the fold header that hides it")
+    func cursorDiagnosticRow() {
+        func row(_ kind: GUIVisualRow.Kind, _ line: UInt32, _ id: UInt64) -> GUIVisualRow {
+            GUIVisualRow(kind: kind, rowId: id, bufLine: line, contentHash: UInt32(id), text: "row \(id)", spans: [])
+        }
+        // A wrapped fold header over lines 4 to 9, then line 10 wrapped once.
+        let rows = [
+            row(.normal, 3, 1), row(.foldStart(sourceLines: 6), 4, 2), row(.wrapContinuation, 4, 3),
+            row(.wrapContinuation, 4, 4), row(.virtualLine, 4, 5), row(.normal, 10, 6), row(.wrapContinuation, 10, 7),
+        ]
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: rows, cursorLine: 7) == 3)
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: rows, cursorLine: 4) == 3)
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: rows, cursorLine: 10) == 6)
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: rows, cursorLine: 3) == 0)
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: rows, cursorLine: 11) == nil)
     }
 
     @Test("a re-based top clamps to the new store's local bounds")

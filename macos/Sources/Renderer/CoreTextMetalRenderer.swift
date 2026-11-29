@@ -1082,8 +1082,7 @@ final class CoreTextMetalRenderer {
                 var diagnosticEnd: (row: Int, x: Float)?
                 if gutter.isActive, let message = gutter.cursorDiagnostic, let atlas {
                     let slice = preparedSurface.slice
-                    // A cursor line hidden in a closed fold resolves to the fold header.
-                    if let offset = slice.rows.lastIndex(where: { $0.showsSource(line: gutter.cursorLine) }) {
+                    if let offset = Self.cursorDiagnosticRowOffset(in: slice.rows, cursorLine: gutter.cursorLine) {
                         let next = offset + 1 < slice.rows.count
                             ? slice.rows[offset + 1]
                             : content.rowStore.row(at: slice.range.lowerBound + offset + 1)
@@ -2563,6 +2562,14 @@ final class CoreTextMetalRenderer {
         guard width > 0 else { return }
 
         appendClippedGutterQuad(x: contentX, y: yPos, width: width, height: Float(rowsInRange) * cellH * scale, color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)), alpha: 0.10, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
+    }
+
+    /// Offset of the row the cursor diagnostic follows: the last row of the cursor line, or of the fold header that hides it.
+    ///
+    /// A hidden cursor line first resolves to its header's line, so the header's wrap continuations count as that line.
+    nonisolated static func cursorDiagnosticRowOffset(in rows: [GUIVisualRow], cursorLine: UInt32) -> Int? {
+        guard let line = rows.first(where: { $0.showsSource(line: cursorLine) })?.bufLine else { return nil }
+        return rows.lastIndex { $0.showsSourceText && $0.bufLine == line }
     }
 
     /// Rows an open fold's range highlight covers, from its header at `headerRank` through the last row of `foldEndLine`.
