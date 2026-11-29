@@ -14,40 +14,46 @@ struct PickerStateTests {
     }
 
     private func populateState(_ state: PickerState, selected: UInt16 = 0, count: Int = 5) {
-        state.update(visible: true, selectedIndex: selected, filteredCount: UInt16(count), totalCount: UInt16(count), markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(count), activationGeneration: 7)
+        state.update(visible: true, selectedIndex: selected, filteredCount: UInt16(count), totalCount: UInt16(count), markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(count), activationGeneration: 7, keys: defaultKeys)
     }
 
-    private let defaultMovementKeys = [
-        Wire.PickerMovementKey(codepoint: 106, modifiers: 0x02, delta: 1),
-        Wire.PickerMovementKey(codepoint: 57_353, modifiers: 0, delta: 1),
-        Wire.PickerMovementKey(codepoint: 107, modifiers: 0x02, delta: -1),
-        Wire.PickerMovementKey(codepoint: 57_352, modifiers: 0, delta: -1)
+    private let defaultKeys = [
+        Wire.PickerKey(codepoint: 106, modifiers: 0x02, delta: 1),
+        Wire.PickerKey(codepoint: 57_353, modifiers: 0, delta: 1),
+        Wire.PickerKey(codepoint: 107, modifiers: 0x02, delta: -1),
+        Wire.PickerKey(codepoint: 57_352, modifiers: 0, delta: -1)
     ]
 
-    @Test("a key moves the preview only when the BEAM listed that exact key as picker movement")
-    func movementDeltaFollowsTheListedKeys() {
-        let state = PickerState()
-        state.update(visible: true, selectedIndex: 0, filteredCount: 5, totalCount: 5, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(5), activationGeneration: 7, movementKeys: defaultMovementKeys)
+    @discardableResult
+    private func move(_ state: PickerState, _ direction: Int, sequence: UInt32 = 1) -> Bool {
+        state.previewNavigation(codepoint: direction > 0 ? 57_353 : 57_352, modifiers: 0, sequence: sequence)
+    }
 
-        #expect(state.movementDelta(codepoint: 106, modifiers: 0x02) == 1)
-        #expect(state.movementDelta(codepoint: 107, modifiers: 0x02) == -1)
-        #expect(state.movementDelta(codepoint: 57_353, modifiers: 0) == 1)
-        // Plain j and k type into the query on the BEAM.
-        #expect(state.movementDelta(codepoint: 106, modifiers: 0) == nil)
-        #expect(state.movementDelta(codepoint: 107, modifiers: 0) == nil)
-        // The same codepoint with another modifier is another key.
-        #expect(state.movementDelta(codepoint: 57_353, modifiers: 0x01) == nil)
+    @Test("a key moves the preview only when the BEAM listed that exact key as picker movement")
+    func previewFollowsTheListedKeys() {
+        let state = PickerState()
+        populateState(state, selected: 2)
+
+        #expect(state.previewNavigation(codepoint: 106, modifiers: 0x02, sequence: 1))
+        #expect(state.effectiveSelectedIndex == 3)
+        #expect(!state.previewNavigation(codepoint: 106, modifiers: 0, sequence: 2))
+        #expect(state.effectiveSelectedIndex == 2)
+        state.acknowledgeNavigation(inputSequence: 2)
+        #expect(state.previewNavigation(codepoint: 107, modifiers: 0x02, sequence: 3))
+        #expect(state.effectiveSelectedIndex == 1)
+        #expect(!state.previewNavigation(codepoint: 57_353, modifiers: 0x01, sequence: 4))
+        #expect(state.effectiveSelectedIndex == 2)
     }
 
     @Test("without listed keys nothing moves the preview, and hiding forgets the keys")
-    func movementKeysDefaultToNone() {
+    func noProjectedKeysMeansNoPreview() {
         let state = PickerState()
-        populateState(state)
-        #expect(state.movementDelta(codepoint: 57_353, modifiers: 0) == nil)
+        state.update(visible: true, selectedIndex: 0, filteredCount: 5, totalCount: 5, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(5), activationGeneration: 7)
+        #expect(!move(state, 1))
 
-        state.update(visible: true, selectedIndex: 0, filteredCount: 5, totalCount: 5, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(5), activationGeneration: 7, movementKeys: defaultMovementKeys)
+        populateState(state)
         state.hide()
-        #expect(state.movementKeys.isEmpty)
+        #expect(state.keys.isEmpty)
     }
 
     @Test("previewNavigation increments without mutating selectedIndex")
@@ -55,7 +61,7 @@ struct PickerStateTests {
         let state = PickerState()
         populateState(state, selected: 0)
 
-        let handled = state.previewNavigation(delta: 1)
+        let handled = move(state, 1)
 
         #expect(handled == true)
         #expect(state.effectiveSelectedIndex == 1)
@@ -67,7 +73,7 @@ struct PickerStateTests {
         let state = PickerState()
         populateState(state, selected: 3)
 
-        let handled = state.previewNavigation(delta: -1)
+        let handled = move(state, -1)
 
         #expect(handled == true)
         #expect(state.effectiveSelectedIndex == 2)
@@ -92,9 +98,9 @@ struct PickerStateTests {
     func previewNavigationWrapsLikeTheBEAM(rows: Int, selected: Int, filtered: Int, nextSteps: Bool, deltas: [Int], expected: Int) {
         let state = PickerState()
         let empty = nextSteps ? Wire.EmptyList(glyph: "", title: "No projects yet.", why: "", selected: 0, actions: []) : nil
-        state.update(visible: true, selectedIndex: UInt16(selected), filteredCount: UInt16(filtered), totalCount: UInt16(filtered), markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(rows), activationGeneration: 7, empty: empty)
+        state.update(visible: true, selectedIndex: UInt16(selected), filteredCount: UInt16(filtered), totalCount: UInt16(filtered), markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(rows), activationGeneration: 7, empty: empty, keys: defaultKeys)
 
-        for delta in deltas { _ = state.previewNavigation(delta: delta) }
+        for delta in deltas { move(state, delta) }
 
         #expect(state.effectiveSelectedIndex == expected)
         #expect(state.selectedIndex == selected)
@@ -107,7 +113,7 @@ struct PickerStateTests {
         let state = PickerState()
         populateState(state, selected: 0)
 
-        _ = state.previewNavigation(delta: 1)
+        move(state, 1)
         #expect(state.previewSelectedIndex != nil)
 
         state.updateSelection(generation: 7, selectedItemID: 2)
@@ -118,7 +124,7 @@ struct PickerStateTests {
     func hideClearsPreview() {
         let state = PickerState()
         populateState(state, selected: 0)
-        _ = state.previewNavigation(delta: 1)
+        move(state, 1)
 
         state.hide()
         #expect(state.previewSelectedIndex == nil)
@@ -138,7 +144,7 @@ struct PickerStateTests {
         populateState(state, selected: 0)
         state.hide()
 
-        let handled = state.previewNavigation(delta: 1)
+        let handled = move(state, 1)
         #expect(handled == false)
     }
 
@@ -147,38 +153,98 @@ struct PickerStateTests {
         let state = PickerState()
         populateState(state, selected: 0)
 
-        _ = state.previewNavigation(delta: 1)
-        _ = state.previewNavigation(delta: 1)
-        _ = state.previewNavigation(delta: 1)
+        move(state, 1)
+        move(state, 1)
+        move(state, 1)
 
         #expect(state.effectiveSelectedIndex == 3)
         #expect(state.selectedIndex == 0)
     }
 
-    @Test("same-generation refilter retains preview by activation ID")
-    func itemsChangeRetainsPreview() {
+    @Test("a preview is retained only for the same offered rows", arguments: [
+        ([0, 1, 2], UInt32(7), UInt32(4), 1),
+        ([0, 1, 2, 3], UInt32(7), UInt32(5), 0),
+        ([0, 1], UInt32(7), UInt32(5), 0),
+        ([0, 2, 1], UInt32(7), UInt32(5), 0),
+        ([0, 1, 2], UInt32(8), UInt32(4), 0)
+    ])
+    func previewMatchesOffer(rows: [Int], generation: UInt32, revision: UInt32, expected: Int) {
         let state = PickerState()
-        populateState(state, selected: 0)
-        _ = state.previewNavigation(delta: 2)
-        #expect(state.previewSelectedIndex != nil)
+        let items = makeItems(4)
+        state.update(visible: true, selectedIndex: 0, filteredCount: 3, totalCount: 3, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: Array(items.prefix(3)), activationGeneration: 7, listRevision: 4, keys: defaultKeys)
+        #expect(move(state, 1))
 
-        populateState(state, selected: 0, count: 3)
-        #expect(state.previewSelectedIndex == 2)
+        state.update(visible: true, selectedIndex: 0, filteredCount: UInt16(rows.count), totalCount: UInt16(rows.count), markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: rows.map { items[$0] }, activationGeneration: generation, listRevision: revision, keys: defaultKeys)
+        #expect(state.effectiveSelectedIndex == expected)
     }
 
-    @Test("generation change and retained-item miss discard preview")
-    func stalePreviewDiscard() {
+    @Test("Enter activates the preview only with BEAM permission and no source prefix", arguments: [
+        (true, "", UInt32?.some(2)),
+        (false, "", nil),
+        (true, "find", nil)
+    ])
+    func entersOnlyAnAuthorizedPreview(enterSelects: Bool, prefix: String, expected: UInt32?) {
         let state = PickerState()
-        populateState(state, selected: 0)
-        _ = state.previewNavigation(delta: 2)
+        state.update(visible: true, selectedIndex: 0, filteredCount: 3, totalCount: 3, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: makeItems(3), modePrefix: prefix, activationGeneration: 7, keys: defaultKeys, enterSelects: enterSelects)
+        #expect(move(state, 1))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0)?.activationID == expected)
+        #expect(state.previewActivation(codepoint: 13, modifiers: 2) == nil)
+    }
 
-        let items = makeItems(5)
-        state.update(visible: true, selectedIndex: 0, filteredCount: 5, totalCount: 5, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: items, activationGeneration: 8)
-        #expect(state.previewSelectedIndex == nil)
+    @Test("Return waits for all forwarded movement after crossing the offered window")
+    func enterAfterMovingOutsideResults() {
+        let state = PickerState()
+        let items = makeItems(101)
+        state.update(visible: true, selectedIndex: 98, filteredCount: 101, totalCount: 101, markedCount: 0, title: "Find", query: "", hasPreview: false, rawItems: Array(items.prefix(100)), activationGeneration: 7, listRevision: 1, keys: defaultKeys, enterSelects: true)
 
-        _ = state.previewNavigation(delta: 2)
-        state.update(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 5, markedCount: 0, title: "Test", query: "", hasPreview: false, rawItems: [items[0], items[1]], activationGeneration: 8)
-        #expect(state.previewSelectedIndex == nil)
+        #expect(move(state, 1, sequence: 10))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0)?.activationID == 100)
+        #expect(!move(state, 1, sequence: 11))
+        #expect(state.effectiveSelectedIndex == 99)
+        state.updateSelection(generation: 7, selectedItemID: 100)
+        state.acknowledgeNavigation(inputSequence: 10)
+        #expect(!move(state, -1, sequence: 12))
+        state.acknowledgeNavigation(inputSequence: 11)
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0) == nil)
+
+        state.acknowledgeNavigation(inputSequence: 12)
+        #expect(move(state, -1, sequence: 13))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0)?.activationID == 99)
+    }
+
+    @Test("Return does not select a pre-page row while paging and movement are still queued")
+    func returnAfterPaging() {
+        let state = PickerState()
+        state.update(visible: true, selectedIndex: 0, filteredCount: 12, totalCount: 12, markedCount: 0, title: "Find", query: "", hasPreview: false, rawItems: makeItems(12), activationGeneration: 7, listRevision: 1, keys: defaultKeys + [Wire.PickerKey(codepoint: 57_363, modifiers: 0, delta: 0)], enterSelects: true)
+
+        #expect(!state.previewNavigation(codepoint: 57_363, modifiers: 0, sequence: 10))
+        #expect(!move(state, 1, sequence: 11))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0) == nil)
+
+        state.updateSelection(generation: 7, selectedItemID: 6)
+        state.acknowledgeNavigation(inputSequence: 10)
+        #expect(!move(state, 1, sequence: 12))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0) == nil)
+        state.updateSelection(generation: 7, selectedItemID: 8)
+        state.acknowledgeNavigation(inputSequence: 12)
+        #expect(move(state, 1, sequence: 13))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0)?.activationID == 9)
+    }
+
+    @Test("a local query edit prevents Return from using the list before that edit")
+    func returnDuringNativeQueryEdit() {
+        let state = PickerState()
+        let items = makeItems(4)
+        state.update(visible: true, selectedIndex: 0, filteredCount: 4, totalCount: 4, markedCount: 0, title: "Find", query: "", hasPreview: false, rawItems: items, queryGeneration: 2, activationGeneration: 7, listRevision: 1, keys: defaultKeys, enterSelects: true)
+        #expect(move(state, 1, sequence: 10))
+        state.noteQueryEdit(generation: 2, sequence: 1)
+        #expect(!move(state, 1, sequence: 11))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0) == nil)
+
+        state.update(visible: true, selectedIndex: 1, filteredCount: 2, totalCount: 4, markedCount: 0, title: "Find", query: "1", hasPreview: false, rawItems: [items[3], items[1]], queryGeneration: 2, acknowledgedQueryEditSeq: 1, activationGeneration: 7, listRevision: 2, keys: defaultKeys, enterSelects: true)
+        state.acknowledgeNavigation(inputSequence: 11)
+        #expect(move(state, -1, sequence: 12))
+        #expect(state.previewActivation(codepoint: 13, modifiers: 0)?.activationID == 4)
     }
 }
 
@@ -267,11 +333,11 @@ struct PickerSectionHeaderTests {
         for (index, group) in groups.enumerated() {
             raw.append(Wire.PickerItem(iconColor: 0, flags: 0, label: "item\(index)", description: "", annotation: "", matchPositions: [], activationID: UInt32(index + 1), group: group))
         }
-        state.update(visible: true, selectedIndex: 1, filteredCount: 3, totalCount: 3, markedCount: 0, title: "Grouped", query: "", hasPreview: false, rawItems: raw, activationGeneration: 7)
+        state.update(visible: true, selectedIndex: 1, filteredCount: 3, totalCount: 3, markedCount: 0, title: "Grouped", query: "", hasPreview: false, rawItems: raw, activationGeneration: 7, keys: [.init(codepoint: 57_353, modifiers: 0, delta: 1)])
 
         #expect(state.items.count == 3)
         #expect(state.items[2].group == "B")
-        #expect(state.previewNavigation(delta: 1))
+        #expect(state.previewNavigation(codepoint: 57_353, modifiers: 0, sequence: 1))
         #expect(state.effectiveSelectedIndex == 2)
         #expect(state.items[state.effectiveSelectedIndex].activation.activationID == 3)
     }

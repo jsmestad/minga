@@ -115,9 +115,9 @@ func TestReconcileScrollSeqOrderVsAnchorKey(t *testing.T) {
 
 func TestReconcileIdentityRetainsSameGenerationItemAcrossReorder(t *testing.T) {
 	lp := newLocalPresentation()
-	lp.setIdentityPreview(presentationFileTree, 7, "b")
+	lp.setIdentityPreview(presentationFileTree, presentationIdentity{generation: 7, itemID: "b"})
 
-	effective := lp.reconcileIdentity(presentationFileTree, 7, "a", map[string]struct{}{"b": {}, "a": {}}, true)
+	effective := lp.reconcileIdentity(presentationFileTree, presentationIdentity{generation: 7, itemID: "a"}, map[string]struct{}{"b": {}, "a": {}}, true)
 
 	if effective != "b" {
 		t.Fatalf("same-generation retained preview = %q, want b", effective)
@@ -139,8 +139,8 @@ func TestReconcileIdentityDiscardsGenerationChangeAndRetainedMiss(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			lp := newLocalPresentation()
-			lp.setIdentityPreview(presentationCompletion, 7, "b")
-			if effective := lp.reconcileIdentity(presentationCompletion, tt.generation, "a", tt.retained, true); effective != "a" {
+			lp.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "b"})
+			if effective := lp.reconcileIdentity(presentationCompletion, presentationIdentity{generation: tt.generation, itemID: "a"}, tt.retained, true); effective != "a" {
 				t.Fatalf("effective identity = %q, want committed a", effective)
 			}
 			if _, ok := lp.identityPreview(presentationCompletion); ok {
@@ -167,8 +167,8 @@ func TestDiscardOffset(t *testing.T) {
 
 func TestDiscardIdentity(t *testing.T) {
 	lp := newLocalPresentation()
-	lp.setIdentityPreview(presentationFileTree, 1, "tree")
-	lp.setIdentityPreview(presentationCompletion, 2, "completion")
+	lp.setIdentityPreview(presentationFileTree, presentationIdentity{generation: 1, itemID: "tree"})
+	lp.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 2, itemID: "completion"})
 
 	lp.discard(transformIdentity, 0)
 

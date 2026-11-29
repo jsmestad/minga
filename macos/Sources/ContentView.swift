@@ -502,6 +502,7 @@ public struct ContentView<EditorSurface: View>: View {
     /// Called when the agent chat visibility changes so the app can hide/show the
     /// Metal editor NSView layer underneath the SwiftUI chat overlay.
     let onAgentChatVisibleChange: (Bool) -> Void
+    private let sendPickerKey: (@MainActor (UInt32, UInt8) -> Void)?
     @ViewBuilder let makeEditorSurface: () -> EditorSurface
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -519,6 +520,7 @@ public struct ContentView<EditorSurface: View>: View {
         editorGeometry: @escaping () -> EditorGeometry,
         chrome: WindowChrome,
         onAgentChatVisibleChange: @escaping (Bool) -> Void,
+        sendPickerKey: (@MainActor (UInt32, UInt8) -> Void)? = nil,
         @ViewBuilder makeEditorSurface: @escaping () -> EditorSurface
     ) {
         self.gui = gui
@@ -526,6 +528,7 @@ public struct ContentView<EditorSurface: View>: View {
         self.editorGeometry = editorGeometry
         self.chrome = chrome
         self.onAgentChatVisibleChange = onAgentChatVisibleChange
+        self.sendPickerKey = sendPickerKey
         self.makeEditorSurface = makeEditorSurface
         frameProbe = nil
     }
@@ -544,6 +547,7 @@ public struct ContentView<EditorSurface: View>: View {
         self.editorGeometry = editorGeometry
         self.chrome = chrome
         self.onAgentChatVisibleChange = onAgentChatVisibleChange
+        self.sendPickerKey = nil
         self.makeEditorSurface = makeEditorSurface
         self.frameProbe = frameProbe
     }
@@ -1251,7 +1255,8 @@ public struct ContentView<EditorSurface: View>: View {
 
         PickerOverlay(
             state: input.pickerState,
-            sendAction: translatedAction(FrontendActionComposition.outbound)
+            sendAction: translatedAction(FrontendActionComposition.outbound),
+            sendKey: sendPickerKey
         )
         .padding(.top, unifiedToolbarHeight)
         .background {

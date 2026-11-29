@@ -211,7 +211,7 @@ func TestPickerLocalNavigationMovesFromOneSectionToTheNextItem(t *testing.T) {
 	out := make(chan []byte, 4)
 	model := New(60, 16, out)
 	items := groupedItems("A", "A", "B")
-	model.chrome[generated.OPGuiPicker] = protocol.ChromePayload{Opcode: generated.OPGuiPicker, Picker: protocol.Picker{Visible: true, Generation: 7, Selected: 1, SelectedID: 2, Items: items, MovementKeys: defaultPickerMovementKeys()}}
+	model.chrome[generated.OPGuiPicker] = protocol.ChromePayload{Opcode: generated.OPGuiPicker, Picker: protocol.Picker{Visible: true, Generation: 7, Selected: 1, SelectedID: 2, Items: items, Keys: defaultPickerMovementKeys()}}
 	model.applyMutation(focusOwnerCommand(1, 8))
 
 	updated, _ := model.Update(ctrlKey('j'))

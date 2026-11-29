@@ -12,20 +12,22 @@ public enum LocalPresentationSurface: Hashable, Sendable {
 public struct LocalPresentationIdentity: Equatable, Sendable {
     /// The source generation that owns the item.
     public let generation: UInt32
+    /// Revision of the offered list, or zero when the source has only a generation.
+    public let listRevision: UInt32
     /// The source-owned item identifier within `generation`.
     public let itemID: String
 
-    /// Creates an identity from the generation and item ID supplied by the BEAM.
-    public init(generation: UInt32, itemID: String) {
+    /// Creates an identity from the generation, optional list revision and item ID supplied by the BEAM.
+    public init(generation: UInt32, listRevision: UInt32 = 0, itemID: String) {
         self.generation = generation
+        self.listRevision = listRevision
         self.itemID = itemID
     }
 }
 
 /// Frontend-local selection previews shared by semantic list surfaces.
 ///
-/// The source owns identity. A preview survives only while its generation and
-/// item ID remain present in the next authoritative model.
+/// A preview survives only while its generation, list revision and item ID remain current.
 @Observable
 public final class LocalPresentationStore {
     /// Creates an empty local presentation store.
@@ -49,16 +51,17 @@ public final class LocalPresentationStore {
 
     /// Reconciles a preview with the latest authoritative source model.
     ///
-    /// A same-generation preview survives document-only and reordered frames when its item remains present.
-    /// Generation changes, retained-item misses, committed selection catches, and hidden surfaces discard it.
+    /// A preview may survive document-only frames when the list is unchanged and its item remains present.
+    /// A generation or revision change, missing item, acknowledged selection or hidden surface discards it.
     @discardableResult
-    public func reconcile(surface: LocalPresentationSurface, generation: UInt32, committedItemID: String, retainedItemIDs: Set<String>, visible: Bool = true) -> String {
+    public func reconcile(surface: LocalPresentationSurface, generation: UInt32, listRevision: UInt32 = 0, committedItemID: String, retainedItemIDs: Set<String>, visible: Bool = true) -> String {
         guard visible, generation != 0 else {
             previews[surface] = nil
             return committedItemID
         }
         guard let preview = previews[surface],
               preview.generation == generation,
+              preview.listRevision == listRevision,
               preview.itemID != committedItemID,
               retainedItemIDs.contains(preview.itemID) else {
             previews[surface] = nil

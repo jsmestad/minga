@@ -757,13 +757,13 @@ func TestDecodePickerChromeDoesNotSwallowFollowingCommands(t *testing.T) {
 	actions := []byte{1, 0, 1}
 	actions = append(actions, string16("open")...)
 	actions = append(actions, 1, 0, 0, 0, 13)
-	body := section(0x01, header)
-	body = append(body, section(0x02, query)...)
-	body = append(body, section(0x03, items)...)
-	body = append(body, section(0x04, actions)...)
-	body = append(body, section(0x05, string16("find"))...)
-	body = append(body, section(0x06, []byte{0})...)
-	body = append(body, section(0x09, []byte{1})...)
+	body := section32(0x01, header)
+	body = append(body, section32(0x02, query)...)
+	body = append(body, section32(0x03, items)...)
+	body = append(body, section32(0x04, actions)...)
+	body = append(body, section32(0x05, string16("find"))...)
+	body = append(body, section32(0x06, []byte{0})...)
+	body = append(body, section32(0x09, []byte{1})...)
 	packet := []byte{generated.OPGuiPicker, 7}
 	packet = append(packet, body...)
 	packet = append(packet, generated.OPCommitFrame, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -805,7 +805,7 @@ func TestDecodePickerShortHeaderSectionStopsAtWindow(t *testing.T) {
 	// visible(1) selected(2) filtered(2) total(2) has_preview(1) = 8 bytes,
 	// the window ends before the optional title/marked_count tail.
 	header := []byte{1, 0, 5, 0, 9, 0, 12, 1}
-	body := section(0x01, header)
+	body := section32(0x01, header)
 	packet := []byte{generated.OPGuiPicker, 1}
 	packet = append(packet, body...)
 	packet = append(packet, generated.OPCommitFrame, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -832,6 +832,28 @@ func TestDecodePickerShortHeaderSectionStopsAtWindow(t *testing.T) {
 	}
 	if second.Kind != CommandCommitFrame {
 		t.Fatalf("second kind = %v, want commit frame", second.Kind)
+	}
+}
+
+func TestDecodePickerWideKeyOfferAndRejectsMalformedBody(t *testing.T) {
+	const count = 11_000
+	keys := binary.BigEndian.AppendUint32(make([]byte, 0, 4+6*count), count)
+	for id := uint32(1); id <= count; id++ {
+		keys = binary.BigEndian.AppendUint32(keys, 65_536+id)
+		keys = append(keys, 0, byte(generated.PickerKeyPreviewNext))
+	}
+	command, err := DecodeCommand(append([]byte{generated.OPGuiPicker, 1}, section32(0x08, keys)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := command.Chrome.Picker.Keys
+	if len(offered) != count || offered[0].Codepoint != 65_537 || offered[count-1].Codepoint != 65_536+count {
+		t.Fatalf("decoded %d keys, missing the keyed boundaries", len(offered))
+	}
+	for _, body := range [][]byte{{0, 0, 0, 1}, {0, 0, 0, 0, 0xFF}} {
+		if _, err := DecodeCommand(append([]byte{generated.OPGuiPicker, 1}, section32(0x08, body)...)); err == nil {
+			t.Fatalf("accepted malformed key offer %x", body)
+		}
 	}
 }
 

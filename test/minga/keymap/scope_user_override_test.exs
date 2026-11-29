@@ -104,13 +104,16 @@ defmodule Minga.Keymap.Scope.UserOverrideTest do
     end
   end
 
-  describe "keys_for_command/4" do
+  describe "single_key_bindings/3" do
     @ctrl 0x02
     @arrow_down 57_353
     @arrow_down_mac 0xF701
 
-    defp picker_keys(command),
-      do: Scope.keys_for_command(:picker, :insert, command, keymap_server: test_keymap_server())
+    defp picker_keys(command) do
+      for {key, ^command} <-
+            Scope.single_key_bindings(:picker, :insert, keymap_server: test_keymap_server()),
+          do: key
+    end
 
     test "lists the default single keys of a command" do
       assert picker_keys(:picker_next) ==
@@ -138,7 +141,9 @@ defmodule Minga.Keymap.Scope.UserOverrideTest do
     test "every listed key resolves to the command" do
       KeymapActive.bind(test_keymap_server(), {:picker, :insert}, "C-j", :picker_prev, "Previous")
 
-      for command <- [:picker_next, :picker_prev], key <- picker_keys(command) do
+      bindings = Scope.single_key_bindings(:picker, :insert, keymap_server: test_keymap_server())
+
+      for {key, command} <- bindings do
         assert {:command, ^command} =
                  Scope.resolve_key(:picker, :insert, key, keymap_server: test_keymap_server())
       end
@@ -147,18 +152,24 @@ defmodule Minga.Keymap.Scope.UserOverrideTest do
     test "an unknown scope or an unbound command has no keys" do
       context = [keymap_server: test_keymap_server()]
 
-      assert Scope.keys_for_command(:no_such_scope, :insert, :picker_next, context) == []
+      assert Scope.single_key_bindings(:no_such_scope, :insert, context) == []
       assert picker_keys(:no_such_command) == []
-      assert Scope.keys_for_command(:picker, :visual, :picker_next, context) == []
+
+      refute Enum.any?(Scope.single_key_bindings(:picker, :visual, context), fn {_key, command} ->
+               command in [:picker_next, :picker_prev]
+             end)
     end
 
     test "a picker with nothing to filter moves with plain j and k, which a picker that takes text types" do
       context = [keymap_server: test_keymap_server()]
 
-      assert {?j, 0} in Scope.keys_for_command(:picker, :normal, :picker_next, context)
-      assert {?k, 0} in Scope.keys_for_command(:picker, :normal, :picker_prev, context)
-      refute {?j, 0} in Scope.keys_for_command(:picker, :insert, :picker_next, context)
-      refute {?k, 0} in Scope.keys_for_command(:picker, :insert, :picker_prev, context)
+      list_keys = Map.new(Scope.single_key_bindings(:picker, :normal, context))
+      text_keys = Map.new(Scope.single_key_bindings(:picker, :insert, context))
+
+      assert list_keys[{?j, 0}] == :picker_next
+      assert list_keys[{?k, 0}] == :picker_prev
+      refute Map.has_key?(text_keys, {?j, 0})
+      refute Map.has_key?(text_keys, {?k, 0})
     end
   end
 

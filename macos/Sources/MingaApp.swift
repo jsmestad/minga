@@ -52,6 +52,9 @@ struct MingaApp: App {
                 onAgentChatVisibleChange: { [appState = appDelegate.appState] visible in
                     appState.editorNSView?.setAgentChatVisible(visible)
                 },
+                sendPickerKey: { [appState = appDelegate.appState] codepoint, modifiers in
+                    appState.editorNSView?.sendPickerKey(codepoint: codepoint, modifiers: modifiers)
+                },
                 makeEditorSurface: { [appState = appDelegate.appState] in
                     if let nsView = appState.editorNSView {
                         EditorView(editorNSView: nsView)

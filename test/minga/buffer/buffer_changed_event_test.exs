@@ -237,9 +237,12 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       edits = for line <- 0..199//2, do: {{line, 0}, {line, 3}, "bar"}
       assert :ok = BufferProcess.apply_edits(buf, edits, :user)
 
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: nil, sequence: 1}}
-      refute_received {:minga_event, :buffer_changed, _event}
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: nil, sequence: 1}}
+
+      # Other tests' buffers publish on the same registry, so only this buffer's events count.
       assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
+      refute_received {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buf}}
     end
   end
 
@@ -299,7 +302,10 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       buf = start_supervised!({BufferProcess, content: "one\ntwo\nthree"})
       BufferProcess.move_to(buf, {1, 3})
       BufferProcess.insert_text(buf, "\nnew")
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: %EditDelta{}}}
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: %EditDelta{}}}
+
       BufferProcess.break_undo_coalescing(buf)
 
       BufferProcess.undo(buf)
@@ -381,8 +387,11 @@ defmodule Minga.Buffer.BufferChangedEventTest do
                  :user
                )
 
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{sequence: 1}}
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{sequence: 2}}
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, sequence: 1}}
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, sequence: 2}}
 
       BufferProcess.undo(buf)
       assert BufferProcess.content(buf) == content
@@ -463,7 +472,10 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       buf = start_supervised!({BufferProcess, content: "start"})
       BufferProcess.move_to(buf, {0, 5})
       BufferProcess.insert_text(buf, big)
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{delta: %EditDelta{}}}
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: %EditDelta{}}}
+
       BufferProcess.break_undo_coalescing(buf)
 
       BufferProcess.undo(buf)
@@ -475,21 +487,46 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     end
   end
 
-  describe "replace_content broadcasts nil delta with source" do
-    test "replace_content sends nil delta" do
-      buf = start_supervised!({BufferProcess, content: "old"})
-      BufferProcess.replace_content(buf, "new", :lsp)
+  describe "replace_content broadcasts the edits it makes, with its source" do
+    test "a replacement is published as the edit between the two texts" do
+      buf = start_supervised!({BufferProcess, content: "one\ntwo\nthree"})
+      BufferProcess.replace_content(buf, "one\nTWO\nthree", :lsp)
 
       assert_receive {:minga_event, :buffer_changed,
                       %BufferChangedEvent{
                         buffer: ^buf,
                         source: {:lsp, :unknown},
-                        delta: nil,
+                        delta: %EditDelta{start_position: {1, 0}, inserted_text: "TWO"},
                         sequence: 1
                       }}
     end
 
-    test "version-checked recovery retains its distinct undo source and resets sync" do
+    test "a consumer follows a replacement without a reset, and decorations are still cleared" do
+      buf = start_supervised!({BufferProcess, content: "one\ntwo\nthree"})
+      add_notes(buf, 0..2)
+      BufferProcess.move_to(buf, {0, 3})
+      BufferProcess.insert_char(buf, "!")
+      assert {:ok, [_insert]} = BufferProcess.consume_edit_deltas(buf, :lsp)
+
+      BufferProcess.replace_content(buf, "one!\nnew\ntwo\nthree")
+
+      assert {:ok, [%EditDelta{start_position: {1, 0}, inserted_text: "new\n"}]} =
+               BufferProcess.consume_edit_deltas(buf, :lsp)
+
+      assert noted_lines(buf) == []
+    end
+
+    test "a replacement too large to describe resets its consumers" do
+      buf = start_supervised!({BufferProcess, content: "old"})
+      BufferProcess.replace_content(buf, String.duplicate("x", 300_000), :lsp)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, delta: nil}}
+
+      assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
+    end
+
+    test "version-checked recovery retains its distinct undo source and publishes its edit" do
       buf = start_supervised!({BufferProcess, content: "old"})
       version = BufferProcess.version(buf)
       recovered_version = version + 1
@@ -503,11 +540,15 @@ defmodule Minga.Buffer.BufferChangedEventTest do
                       %BufferChangedEvent{
                         buffer: ^buf,
                         source: :unknown,
-                        delta: nil,
+                        delta: %EditDelta{
+                          start_byte: 0,
+                          old_end_byte: 2,
+                          inserted_text: "recovere"
+                        },
                         version: ^recovered_version
                       }}
 
-      assert :reset_required = BufferProcess.consume_edit_deltas(buf, :lsp)
+      assert {:ok, [%EditDelta{}]} = BufferProcess.consume_edit_deltas(buf, :lsp)
     end
   end
 
@@ -536,7 +577,8 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       buf = start_supervised!({BufferProcess, content: ""})
       BufferProcess.insert_char(buf, "a")
 
-      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{version: version}}
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buf, version: version}}
 
       assert is_integer(version)
     end

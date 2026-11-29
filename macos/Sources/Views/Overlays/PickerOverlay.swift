@@ -10,7 +10,6 @@ import MingaProtocol
 public struct PickerOverlay: View {
     public enum Action: Equatable, Sendable {
         case queryChanged(generation: UInt32, editSequence: UInt32, text: String)
-        case keyPress(codepoint: UInt32, modifiers: UInt8, sequence: UInt32)
         case activateItem(generation: UInt32, activationID: UInt32)
         case openActMenu(generation: UInt32, activationID: UInt32)
         /// The result rows the list shows for one picker generation. The BEAM pages the picker by `rows`.
@@ -23,14 +22,16 @@ public struct PickerOverlay: View {
         let rows: UInt16
     }
 
-    public init(state: PickerState, sendAction: ViewActionHandler<Action>?) {
+    public init(state: PickerState, sendAction: ViewActionHandler<Action>?, sendKey: (@MainActor (UInt32, UInt8) -> Void)? = nil) {
         self.state = state
         self.sendAction = sendAction
+        self.sendKey = sendKey
     }
     public let state: PickerState
     @Environment(\.themeColors) private var theme
 
     public let sendAction: ViewActionHandler<Action>?
+    private let sendKey: (@MainActor (UInt32, UInt8) -> Void)?
 
     private let panelWidth: CGFloat = 600
     /// Where a row's label starts: the row inset, the 14pt leading slot and its gap. An empty state's title shares this leading edge.
@@ -176,6 +177,7 @@ public struct PickerOverlay: View {
                     selectionForegroundColor: theme.popupFg,
                     insertionPointColor: theme.accent
                 ),
+                binds: state.binds,
                 sendAction: queryFieldAction
             )
             .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
@@ -460,8 +462,11 @@ public struct PickerOverlay: View {
         guard let sendAction else { return nil }
         return { action in
             switch action {
-            case .queryChanged(let generation, let editSequence, let text): sendAction(.queryChanged(generation: generation, editSequence: editSequence, text: text))
-            case .keyPress(let codepoint, let modifiers, let sequence): sendAction(.keyPress(codepoint: codepoint, modifiers: modifiers, sequence: sequence))
+            case .queryChanged(let generation, let editSequence, let text):
+                state.noteQueryEdit(generation: generation, sequence: editSequence)
+                sendAction(.queryChanged(generation: generation, editSequence: editSequence, text: text))
+            case .keyPress(let codepoint, let modifiers):
+                sendKey?(codepoint, modifiers)
             }
         }
     }

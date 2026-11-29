@@ -129,37 +129,31 @@ type WhichKey struct {
 }
 
 type Picker struct {
-	Visible    bool
-	Generation uint32
-	Selected   uint16
-	SelectedID uint32
-	Filtered   uint16
-	Total      uint16
-	Marked     uint16
-	HasPreview bool
-	Title      string
-	Query      string
-	ModePrefix string
-	LoadStatus byte
-	LoadError  string
-	Items      []PickerItem
+	Visible      bool
+	Generation   uint32
+	ListRevision uint32
+	Selected     uint16
+	SelectedID   uint32
+	Filtered     uint16
+	Total        uint16
+	Marked       uint16
+	HasPreview   bool
+	Title        string
+	Query        string
+	ModePrefix   string
+	LoadStatus   byte
+	LoadError    string
+	Items        []PickerItem
 	// Empty is set while the picker offers its source's next steps instead of results: the header says what happened and why, and Items are the next-step rows.
 	Empty *generated.EmptyList
 	// ListKeys is true while the picker has nothing to filter: it takes no text, and j and k move, q closes.
 	ListKeys bool
 	// Hints are the footer's key hints of an empty picker, resolved by the BEAM from the live keymap.
 	Hints []generated.KeyHint
-	// MovementKeys are the keys the BEAM's picker keymap scope resolves to one-row movement. The local selection preview moves only for these keys.
-	MovementKeys []PickerMovementKey
+	// Keys are the picker bindings and the local preview each key is allowed to show.
+	Keys []generated.PickerKey
 	// EnterSelects is the BEAM keymap's permission to activate the locally previewed picker row on plain Enter.
 	EnterSelects bool
-}
-
-// PickerMovementKey is one key_press identity and the rows it moves the highlighted row: 1 down, -1 up.
-type PickerMovementKey struct {
-	Codepoint uint32
-	Modifiers byte
-	Delta     int
 }
 
 type PickerItem struct {

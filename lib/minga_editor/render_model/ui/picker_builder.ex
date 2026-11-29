@@ -20,9 +20,6 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
 
   @preview_max_lines 50
 
-  # The wire counts movement keys in one byte. Keys past the limit lose only their local preview.
-  @max_movement_keys 255
-
   @spec build(Context.t()) :: PickerModel.t()
   def build(ctx) do
     case get_in_modal(ctx) do
@@ -41,7 +38,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
 
   @spec build_open(Context.t(), PickerState.t()) :: PickerModel.t()
   defp build_open(
-         ctx,
+         %Context{intent: %{frame: %{keymap_server: keymap_server}}} = ctx,
          %PickerState{
            picker: %Picker{} = picker,
            source: source,
@@ -61,6 +58,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
 
     offered_items = ActivationOffer.offered_items(activation_offer)
     {selected_index, selected_item_id} = offered_selection(offered_items, picker.selected)
+    bindings = PickerState.single_key_bindings(picker_state, keymap_server)
 
     enriched_items =
       offered_items
@@ -87,17 +85,18 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
       total_count: length(picker.items),
       marked_count: Picker.marked_count(picker),
       activation_generation: activation_offer.generation,
+      list_revision: activation_offer.list_revision,
       selected_item_id: selected_item_id,
       has_preview?: has_preview,
       items: items,
       mode_prefix: PickerState.mode_prefix(picker_state),
       load_status: load_status,
-      movement_keys: movement_keys(ctx, picker_state),
-      enter_selects?: enter_selects?(ctx, picker_state),
+      keys: picker_keys(bindings),
+      enter_selects?: List.keyfind(bindings, {13, 0}, 0) == {{13, 0}, :picker_select},
       preview_lines: preview_lines,
       empty: empty_model(picker.empty),
       list_keys?: Picker.list_keys?(picker),
-      hints: empty_hints(ctx, picker_state)
+      hints: empty_hints(picker, bindings)
     }
   end
 
@@ -108,38 +107,30 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   defp empty_model(%Empty{} = empty),
     do: EmptyStateBuilder.empty_list(empty.title, empty.why, [], glyph: empty.glyph)
 
-  # The keys the `:picker` scope resolves to one-row movement, user overrides included.
-  # A frontend previews a move only for these keys, so its preview cannot disagree with `PickerUI.handle_key/3`.
-  @spec movement_keys(Context.t(), PickerState.t()) :: [PickerModel.movement_key()]
-  defp movement_keys(%Context{intent: %{frame: %{keymap_server: keymap_server}}}, picker_state) do
-    keys =
-      for {command, movement} <- [picker_next: :next, picker_prev: :previous],
-          {codepoint, modifiers} <-
-            PickerState.keys_for_command(picker_state, command, keymap_server) do
-        %{codepoint: codepoint, modifiers: modifiers, movement: movement}
-      end
-
-    Enum.take(keys, @max_movement_keys)
+  @spec picker_keys([{Minga.Keymap.Bindings.key(), atom()}]) :: [PickerModel.key()]
+  defp picker_keys(bindings) do
+    for {{codepoint, modifiers}, command} <- bindings do
+      %{codepoint: codepoint, modifiers: modifiers, preview: key_preview(command)}
+    end
   end
 
-  @spec enter_selects?(Context.t(), PickerState.t()) :: boolean()
-  defp enter_selects?(%Context{intent: %{frame: %{keymap_server: keymap_server}}}, picker_state) do
-    PickerState.resolve_key(picker_state, {13, 0}, keymap_server) == {:command, :picker_select}
-  end
+  @spec key_preview(atom()) :: :none | :next | :previous
+  defp key_preview(:picker_next), do: :next
+  defp key_preview(:picker_prev), do: :previous
+  defp key_preview(_command), do: :none
 
   # An empty picker's footer names what its list can do (move, run and close with next-step rows; close alone without),
   # in the keys of the picker keymap the key handler resolves against. A picker with results draws its own footer.
-  @spec empty_hints(Context.t(), PickerState.t()) :: [{String.t(), String.t()}]
-  defp empty_hints(_ctx, %PickerState{picker: %Picker{empty: nil}}), do: []
+  @spec empty_hints(Picker.t(), [{Minga.Keymap.Bindings.key(), atom()}]) :: [
+          {String.t(), String.t()}
+        ]
+  defp empty_hints(%Picker{empty: nil}, _bindings), do: []
 
-  defp empty_hints(
-         %Context{intent: %{frame: %{keymap_server: keymap_server}}},
-         %PickerState{picker: picker} = picker_state
-       ) do
+  defp empty_hints(%Picker{} = picker, bindings) do
     Minga.Keymap.PromptKeys.picker_hints(
       picker.filtered != [],
       Picker.list_keys?(picker),
-      &PickerState.keys_for_command(picker_state, &1, keymap_server)
+      fn command -> for {key, ^command} <- bindings, do: key end
     )
   end
 

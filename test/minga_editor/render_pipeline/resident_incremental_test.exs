@@ -2039,6 +2039,52 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     state
   end
 
+  describe "content replacement (#4433)" do
+    test "a replacement that changes one line and adds another updates the store with row deltas, as a formatter's save does" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      base_rows = fresh_resident_frame(state.editor).rows
+      {_before, state} = build_frame(state)
+
+      formatted =
+        buffer
+        |> BufferProcess.content()
+        |> String.split("\n")
+        |> List.update_at(40, &(&1 <> "  # tidied"))
+        |> List.insert_at(250, "added by the formatter")
+        |> Enum.join("\n")
+
+      test_pid = self()
+      handler = {__MODULE__, :replace_hydration, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :full_hydration],
+        fn _event, _measurements, metadata, _config ->
+          # Telemetry runs in the process that emits it; other tests hydrate concurrently.
+          if self() == test_pid, do: send(test_pid, {:hydrated, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert :ok = BufferProcess.replace_content(buffer, formatted)
+      {model, state} = build_frame(state)
+
+      assert [%{start_index: 40}, %{start_index: 250}] =
+               model.row_delta.splices
+
+      rows = apply_row_update(base_rows, model)
+
+      # Checked before the fresh build below, which hydrates in this process by design.
+      refute_received {:hydrated, _metadata}
+
+      assert Enum.map(rows, &{&1.text, &1.spans}) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+  end
+
   describe "AC 3: row insertion and deletion" do
     test "inserting a line off-screen grows the resident set and moves the digest without dropping or duplicating a row" do
       state = warm(resident_state(300))

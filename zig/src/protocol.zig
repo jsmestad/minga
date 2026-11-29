@@ -1208,7 +1208,6 @@ fn customCommandSize(payload: []const u8) usize {
         OP_GUI_WINDOW_OVERLAY_DELTA => guiWindowOverlayDeltaSize(payload),
         OP_GUI_WINDOW_VIEWPORT_DELTA => sectionedGuiSize(payload),
         OP_GUI_WINDOW_ROWS_DELTA => sectionedGuiSize(payload),
-        OP_GUI_PICKER => sectionedGuiSize(payload),
         OP_GUI_PICKER_PREVIEW => guiPickerPreviewSize(payload),
         OP_GUI_HOVER_POPUP => guiHoverPopupSize(payload),
         OP_GUI_SIGNATURE_HELP => guiSignatureHelpSize(payload),
@@ -2572,47 +2571,10 @@ test "commandSize: gui_workspaces len16 packet" {
     try std.testing.expectEqual(data.len - 1, commandSize(&data));
 }
 
-test "commandSize: gui_picker sectioned packet" {
-    const data = [_]u8{
-        OP_GUI_PICKER,   5,
-        0x01,            0,
-        17,              1,
-        0,               0,
-        0,               1,
-        0,               2,
-        0,               0,
-        5,               'F',
-        'i',             'l',
-        'e',             's',
-        0,               1,
-        0x02,            0,
-        5,               0,
-        3,               's',
-        'r',             'c',
-        0x03,            0,
-        31,              0,
-        1,               0x11,
-        0x22,            0x33,
-        0x02,            0,
-        7,               'm',
-        'a',             'i',
-        'n',             '.',
-        'e',             'x',
-        0,               3,
-        'l',             'i',
-        'b',             0,
-        8,               'm',
-        'o',             'd',
-        'i',             'f',
-        'i',             'e',
-        'd',             0,
-        0x05,            0,
-        3,               0,
-        1,               '>',
-        0x06,            0,
-        1,               0,
-        OP_COMMIT_FRAME,
-    };
+test "commandSize: gui_picker uses u32 section lengths" {
+    const keys = [_]u8{ 0, 0, 0, 1, 0, 0, 0, 'n', 2, 1 };
+    const data = [_]u8{ OP_GUI_PICKER, 2, 0x08, 0, 0, 0, keys.len } ++ keys ++
+        [_]u8{ 0x09, 0, 0, 0, 1, 1, OP_COMMIT_FRAME };
     try std.testing.expectEqual(data.len - 1, commandSize(&data));
 }
 

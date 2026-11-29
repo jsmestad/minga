@@ -144,7 +144,9 @@ defmodule Minga.Buffer.ProcessTest do
                         changes: :unchanged
                       }}
 
-      :ok = Buffer.replace_content(buffer, "replacement")
+      # A replacement too large to describe clears the log, so a consumer behind it must take the whole text.
+      replacement = String.duplicate("r", 300_000)
+      :ok = Buffer.replace_content(buffer, replacement)
       reset_token = make_ref()
       assert :ok = Buffer.request_sync_snapshot(buffer, 1, self(), reset_token)
 
@@ -153,7 +155,7 @@ defmodule Minga.Buffer.ProcessTest do
                         token: ^reset_token,
                         version: 2,
                         sequence: 2,
-                        changes: {:full, "replacement"}
+                        changes: {:full, ^replacement}
                       }}
 
       assert Buffer.sync_revision(buffer) == {2, 2}
@@ -1706,12 +1708,14 @@ defmodule Minga.Buffer.ProcessTest do
                consume_edit_deltas(pid, :test)
     end
 
-    test "replace_content clears pending edits" do
+    test "replace_content adds the edit it makes to the pending edits" do
       {:ok, pid} = BufferProcess.start_link(content: "hello")
       BufferProcess.move_to(pid, {0, 5})
       BufferProcess.insert_char(pid, "!")
       BufferProcess.replace_content(pid, "goodbye")
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :test)
+
+      assert [%{inserted_text: "!"}, %{inserted_text: "goodbye", start_byte: 0, old_end_byte: 6}] =
+               consume_edit_deltas(pid, :test)
     end
 
     test "replace_content clears stale decorations" do
@@ -1846,14 +1850,16 @@ defmodule Minga.Buffer.ProcessTest do
                consume_edit_deltas(pid, :highlight)
     end
 
-    test "replace_content clears the edit log for all consumers" do
+    test "replace_content reaches every consumer as one more edit" do
       {:ok, pid} = BufferProcess.start_link(content: "hello")
       BufferProcess.move_to(pid, {0, 5})
       BufferProcess.insert_char(pid, "!")
       BufferProcess.replace_content(pid, "goodbye")
 
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :lsp)
-      assert :reset_required = BufferProcess.consume_edit_deltas(pid, :highlight)
+      for consumer <- [:lsp, :highlight] do
+        assert [%{inserted_text: "!"}, %{inserted_text: "goodbye"}] =
+                 consume_edit_deltas(pid, consumer)
+      end
     end
 
     test "flush with no edits returns empty list" do

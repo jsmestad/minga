@@ -280,30 +280,34 @@ defmodule Minga.Keymap.Scope do
   end
 
   @doc """
-  Returns the single keys that run `command` in a scope and vim state.
+  Returns the single-key commands in a scope and vim state, after user overrides.
 
-  The keys come from the same layers `resolve_key/4` walks, so a user override that rebinds or shadows a default key changes the result. A key in a lower layer counts only when it still resolves to `command`. Multi-key sequences are left out.
+  A key that starts a longer sequence is not a single-key command. The lookup uses the same priority as `resolve_key/4`.
   """
-  @spec keys_for_command(scope_name(), vim_state(), atom(), context()) :: [Bindings.key()]
-  def keys_for_command(scope_name, vim_state, command, context \\ []) when is_atom(command) do
+  @spec single_key_bindings(scope_name(), vim_state(), context()) :: [{Bindings.key(), atom()}]
+  def single_key_bindings(scope_name, vim_state, context \\ []) do
     case module_for(scope_name) do
-      nil ->
-        []
-
-      mod ->
-        layers = layers(mod, scope_name, vim_state, context)
-
-        layers
-        |> Enum.flat_map(&Bindings.sequences_for_command(&1, command))
-        |> Enum.flat_map(fn
-          [key] -> [key]
-          _sequence -> []
-        end)
-        |> Enum.uniq()
-        |> Enum.filter(&(lookup_in_layers(layers, &1) == {:command, command}))
-        |> Enum.sort()
+      nil -> []
+      mod -> mod |> layers(scope_name, vim_state, context) |> single_key_commands()
     end
   end
+
+  @spec single_key_commands([Bindings.node_t()]) :: [{Bindings.key(), atom()}]
+  defp single_key_commands(layers) do
+    layers
+    |> Enum.flat_map(&first_keys/1)
+    |> Enum.uniq()
+    |> Enum.flat_map(fn key ->
+      case lookup_in_layers(layers, key) do
+        {:command, command} -> [{key, command}]
+        _ -> []
+      end
+    end)
+    |> Enum.sort()
+  end
+
+  @spec first_keys(Bindings.node_t()) :: [Bindings.key()]
+  defp first_keys(trie), do: for({key, _label, _kind} <- Bindings.children(trie), do: key)
 
   # The keybinding layers of a scope in priority order.
   @spec layers(module(), scope_name(), vim_state(), context()) :: [Bindings.node_t()]

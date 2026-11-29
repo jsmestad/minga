@@ -1725,7 +1725,7 @@ final class EditorNSView: MTKView {
 
     override func keyDown(with event: NSEvent) {
         resetCursorBlink()
-        let mods = modifierBits(from: event.modifierFlags)
+        let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
 
         if imeComposition.hasMarkedText && !imeCommitTargetIsCurrent {
             cancelIMEComposition()
@@ -1795,7 +1795,7 @@ final class EditorNSView: MTKView {
         if !ownsActMenu { dispatcher.previewAgentHelpNavigation(event, in: window) }
 
         // Special keys outside composition bypass IME.
-        if let codepoint = mapKeyCode(event) {
+        if let codepoint = KeyPressIdentity.namedCodepoint(event.keyCode) {
             if !ownsActMenu, handleSubagentPeekActivation(codepoint: codepoint, modifiers: mods) { return }
             sendKeyPress(codepoint: codepoint, modifiers: mods)
             return
@@ -1805,9 +1805,10 @@ final class EditorNSView: MTKView {
         // to the BEAM. Without this, Ctrl+A, Ctrl+W, etc. lose their
         // modifier bits when routed through insertText.
         if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) {
-            let textMods = mods & ~0x01  // strip shift (codepoint encodes it)
-            let chars = event.modifierFlags.contains(.control)
-                ? event.charactersIgnoringModifiers : event.characters
+            let isControl = event.modifierFlags.contains(.control)
+            let textMods = isControl ? mods : mods & ~0x01
+            let chars = isControl
+                ? KeyPressIdentity.controlCharacters(from: event) : event.characters
             if let characters = chars, !characters.isEmpty {
                 for scalar in characters.unicodeScalars {
                     sendKeyPress(codepoint: scalar.value, modifiers: textMods)
@@ -1816,12 +1817,8 @@ final class EditorNSView: MTKView {
             return
         }
 
-        // Note: Option+Delete and Option+Arrows are handled above in the
-        // "Special keys bypass IME" section via mapKeyCode, which returns
-        // non-nil for all special key codes. The Option modifier bit is
-        // included in `mods`, so the BEAM receives the correct modifiers
-        // for word-delete and word-movement. Option+printable chars still
-        // go through IME below for dead key / accent character support.
+        // The named-key branch sends Option+Delete and Option+Arrows with the Option modifier bit.
+        // Option+printable characters still go through IME for dead-key and accent support.
 
         // Route through the input method system. This calls our
         // NSTextInputClient methods (insertText, setMarkedText, etc.)
@@ -1856,7 +1853,7 @@ final class EditorNSView: MTKView {
         let rawPoint = convert(event.locationInWindow, from: nil)
         guard bounds.contains(rawPoint) else { return }
         let (row, col) = cellPosition(from: event)
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     /// Shows or hides the pointing-hand cursor for a navigable Cmd+hover symbol
@@ -1907,14 +1904,14 @@ final class EditorNSView: MTKView {
     }
 
     /// Extract a codepoint from an event for the chord gui_action.
-    /// Tries mapKeyCode first (special keys), then characters.
+    /// Tries named keys first, then characters.
     private func codepoint(from event: NSEvent, mods: UInt8) -> UInt32 {
-        if let cp = mapKeyCode(event) {
+        if let cp = KeyPressIdentity.namedCodepoint(event.keyCode) {
             return cp
         }
         // For printable characters, use the character value
         let chars = event.modifierFlags.contains(.control)
-            ? event.charactersIgnoringModifiers : event.characters
+            ? KeyPressIdentity.controlCharacters(from: event) : event.characters
         if let characters = chars, let scalar = characters.unicodeScalars.first {
             return scalar.value
         }
@@ -1923,7 +1920,7 @@ final class EditorNSView: MTKView {
 
     /// Buffer input uses only the immutable native layout that reached the display.
     private func sendPresentedText(event: NSEvent, button: UInt8, eventType: UInt8, clickCount: UInt8) -> Bool {
-        sendPresentedText(at: convert(event.locationInWindow, from: nil), button: button, modifiers: modifierBits(from: event.modifierFlags), eventType: eventType, clickCount: clickCount)
+        sendPresentedText(at: convert(event.locationInWindow, from: nil), button: button, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: eventType, clickCount: clickCount)
     }
 
     private func sendPresentedText(at point: CGPoint, button: UInt8, modifiers: UInt8, eventType: UInt8, clickCount: UInt8) -> Bool {
@@ -1963,7 +1960,7 @@ final class EditorNSView: MTKView {
         guard !inLiveResize else { return }
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control {
             controlClickIsSecondary = true
-            secondaryMouseDown(with: event, modifiers: modifierBits(from: event.modifierFlags.subtracting(.control)))
+            secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags.subtracting(.control)))
             return
         }
         controlClickIsSecondary = false
@@ -1995,14 +1992,14 @@ final class EditorNSView: MTKView {
         let (row, col) = dividerDragState == .none ? cellPosition(from: event) : dividerPressCellPosition(at: point, state: dividerDragState)
         let cc = UInt8(clamping: event.clickCount)
         if !(dividerDragState == .none && sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_PRESS, clickCount: cc)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: cc))
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: cc))
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         if controlClickIsSecondary {
             controlClickIsSecondary = false
-            secondaryMouseUp(with: event, modifiers: modifierBits(from: event.modifierFlags.subtracting(.control)))
+            secondaryMouseUp(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags.subtracting(.control)))
             return
         }
         if consumeLeftGestureTail {
@@ -2023,7 +2020,7 @@ final class EditorNSView: MTKView {
         let point = convert(event.locationInWindow, from: nil)
         let (row, col) = dividerDragState == .none ? cellPosition(from: event) : rawCellPosition(at: point)
         if !(dividerDragState == .none && sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_RELEASE, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_RELEASE, clickCount: 1))
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_RELEASE, clickCount: 1))
         }
         leftMouseDownPoint = nil
         leftMouseDragStarted = false
@@ -2035,11 +2032,11 @@ final class EditorNSView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        secondaryMouseDown(with: event, modifiers: modifierBits(from: event.modifierFlags))
+        secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags))
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        secondaryMouseUp(with: event, modifiers: modifierBits(from: event.modifierFlags))
+        secondaryMouseUp(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags))
     }
 
     private func secondaryMouseDown(with event: NSEvent, modifiers: UInt8) {
@@ -2092,7 +2089,7 @@ final class EditorNSView: MTKView {
         focusPolicy.pointerReturnedToEditor()
         let (row, col) = cellPosition(from: event)
         if !(sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: 1))
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: 1))
         }
     }
 
@@ -2105,7 +2102,7 @@ final class EditorNSView: MTKView {
         middleMousePressActive = false
         let (row, col) = cellPosition(from: event)
         if !(sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_RELEASE, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_RELEASE, clickCount: 1))
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_RELEASE, clickCount: 1))
         }
     }
 
@@ -2126,7 +2123,7 @@ final class EditorNSView: MTKView {
         }
         let (row, col) = dividerDragState == .none ? cellPosition(from: event) : rawCellPosition(at: point)
         if !(dividerDragState == .none && sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_DRAG, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_DRAG, clickCount: 1))
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_DRAG, clickCount: 1))
         }
     }
 
@@ -2148,7 +2145,7 @@ final class EditorNSView: MTKView {
         guard row != lastMoveRow || col != lastMoveCol else { return }
         lastMoveRow = row
         lastMoveCol = col
-        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
+        encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -2276,7 +2273,7 @@ final class EditorNSView: MTKView {
         }
 
         let (row, col) = cellPosition(from: event)
-        let mods = modifierBits(from: event.modifierFlags)
+        let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
 
         // Flash the scroll indicator on any scroll activity.
         flashScrollIndicator()
@@ -3372,6 +3369,12 @@ final class EditorNSView: MTKView {
         return encoder.send(.subagentPeek(.startedKey, windowID: peek.metadata.parentWindowID, displayed: offer == 0 ? "" : String(offer), target: token, row: 0, column: 0)).wasAccepted
     }
 
+    /// Sends a key owned by the committed picker through the same sequenced path as editor keys.
+    func sendPickerKey(codepoint: UInt32, modifiers: UInt8) {
+        guard focusPolicy.focusOwnerState.decodedOwner?.ownsPicker == true else { return }
+        sendKeyPress(codepoint: codepoint, modifiers: modifiers)
+    }
+
     /// Sends a key press and updates recovery tracking in one place.
     ///
     /// Stamps a latency correlation sequence (ticket #2215) so the resulting
@@ -3380,10 +3383,17 @@ final class EditorNSView: MTKView {
     private func sendKeyPress(codepoint: UInt32, modifiers: UInt8) {
         let focusOwner = focusPolicy.focusOwnerState.decodedOwner
         let localEditorKeys = focusOwner?.ownsAgentQueue != true && focusOwner?.ownsActMenu != true
+        if focusOwner?.ownsPicker == true,
+           let preview = dispatcher.guiState.pickerState.previewActivation(codepoint: codepoint, modifiers: modifiers) {
+            recoveryManager?.onKeySent()
+            encoder.send(FrontendActionComposition.outbound(PickerOverlay.Action.activateItem(
+                generation: preview.generation, activationID: preview.activationID
+            )))
+            return
+        }
         if localEditorKeys {
             updateOptimisticTextInputMode(codepoint: codepoint, modifiers: modifiers)
             dispatcher.previewCompletionNavigation(codepoint: codepoint, modifiers: modifiers)
-            dispatcher.previewPickerNavigation(codepoint: codepoint, modifiers: modifiers)
             dispatcher.previewFileTreeNavigation(codepoint: codepoint, modifiers: modifiers)
         }
         recoveryManager?.onKeySent()
@@ -3391,7 +3401,10 @@ final class EditorNSView: MTKView {
         let peekOwnsKeyboard = dispatcher.guiState.subagentPeekState.metadata.pane?.focused == true
         let composerOffer = localEditorKeys && !peekOwnsKeyboard && (codepoint == 13 || codepoint == 102)
             ? dispatcher.guiState.agentChatState.draftAttachmentOffer : 0
-        encoder.send(.keyPress(codepoint: codepoint, modifiers: modifiers, sequence: seq, composerOffer: composerOffer))
+        let receipt = encoder.send(.keyPress(codepoint: codepoint, modifiers: modifiers, sequence: seq, composerOffer: composerOffer))
+        if receipt.wasAccepted, focusOwner?.ownsPicker == true {
+            dispatcher.previewPickerNavigation(codepoint: codepoint, modifiers: modifiers, sequence: seq)
+        }
     }
 
     /// Clears stale local text-input prediction when the authoritative BEAM mode changes.
@@ -3912,17 +3925,6 @@ final class EditorNSView: MTKView {
     }
 }
 
-// MARK: - Key mapping
-
-private func modifierBits(from flags: NSEvent.ModifierFlags) -> UInt8 {
-    var mods: UInt8 = 0
-    if flags.contains(.shift)   { mods |= 0x01 }
-    if flags.contains(.control) { mods |= 0x02 }
-    if flags.contains(.option)  { mods |= 0x04 }
-    if flags.contains(.command) { mods |= 0x08 }
-    return mods
-}
-
 // MARK: - NSTextInputClient (IME support)
 
 @MainActor
@@ -4321,38 +4323,6 @@ extension EditorNSView {
                 NSAccessibility.post(element: focusedPane, notification: .focusedUIElementChanged)
             }
         }
-    }
-}
-
-/// Map special keys to Kitty keyboard protocol codepoints.
-private func mapKeyCode(_ event: NSEvent) -> UInt32? {
-    switch event.keyCode {
-    case 36:  return 13     // Return
-    case 48:  return 9      // Tab
-    case 51:  return 127    // Backspace / Delete
-    case 53:  return 27     // Escape
-    case 123: return 57350  // Left arrow
-    case 124: return 57351  // Right arrow
-    case 125: return 57353  // Down arrow
-    case 126: return 57352  // Up arrow
-    case 115: return 57360  // Home
-    case 119: return 57361  // End
-    case 116: return 57362  // Page Up
-    case 121: return 57363  // Page Down
-    case 117: return 57376  // Forward Delete
-    case 122: return 57364  // F1
-    case 120: return 57365  // F2
-    case 99:  return 57366  // F3
-    case 118: return 57367  // F4
-    case 96:  return 57368  // F5
-    case 97:  return 57369  // F6
-    case 98:  return 57370  // F7
-    case 100: return 57371  // F8
-    case 101: return 57372  // F9
-    case 109: return 57373  // F10
-    case 103: return 57374  // F11
-    case 111: return 57375  // F12
-    default:  return nil
     }
 }
 

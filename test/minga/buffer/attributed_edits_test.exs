@@ -402,24 +402,14 @@ defmodule Minga.Buffer.AttributedEditsTest do
     assert length(regions) == change_count
     assert observable(buffer) == observable(twin)
 
-    # Both edits announce a full resync at the same version; only the source differs.
+    # Both edits announce their change at the same version; only the source differs.
     version = BufferProcess.version(buffer)
 
     assert_receive {:minga_event, :buffer_changed,
-                    %BufferChangedEvent{
-                      buffer: ^buffer,
-                      source: @minga,
-                      delta: nil,
-                      version: ^version
-                    }}
+                    %BufferChangedEvent{buffer: ^buffer, source: @minga, version: ^version}}
 
     assert_receive {:minga_event, :buffer_changed,
-                    %BufferChangedEvent{
-                      buffer: ^twin,
-                      source: :user,
-                      delta: nil,
-                      version: ^version
-                    }}
+                    %BufferChangedEvent{buffer: ^twin, source: :user, version: ^version}}
 
     # Your undo never takes Minga's step back; reverting the task does, and keeps the cursor line.
     after_step = BufferProcess.content(buffer)
