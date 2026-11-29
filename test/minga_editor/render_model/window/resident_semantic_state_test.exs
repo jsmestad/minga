@@ -271,7 +271,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
         {splice.start_index, splice.delete_count, RowSplice.insert_count(splice)}
       end)
 
-    %{row_delta: delta, inserted_payloads: inserted_payloads, source_splices: source_splices}
+    %{
+      row_delta: delta,
+      inserted_payloads: inserted_payloads,
+      source_splices: source_splices,
+      edit_splices: source_splices
+    }
   end
 
   defp empty_delta(count), do: row_delta(count, [])

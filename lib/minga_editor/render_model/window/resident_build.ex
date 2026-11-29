@@ -55,7 +55,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:line_count) => non_neg_integer(),
           required(:compose_fp) => integer(),
           required(:highlight_fp) => integer() | nil,
-          required(:palette_fp) => integer() | nil,
+          required(:palette_fp) => (-> integer() | nil),
           required(:restyle?) => boolean(),
           required(:line_hashes) => (-> [non_neg_integer()]),
           required(:reset?) => boolean(),
@@ -82,11 +82,11 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           reuse(prev, inputs.font_registry)
 
         {:splices, source_splices} ->
-          splice(prev, inputs, source_splices, :splices)
+          splice(prev, inputs, source_splices, source_splices, :splices)
 
         {:restyle, edit_splices} ->
           source_splices = restyle_splices(prev.store, edit_splices, inputs.line_hashes.())
-          splice(prev, inputs, source_splices, :restyle)
+          splice(prev, inputs, source_splices, edit_splices, :restyle)
       end
 
     {state, result} =
@@ -132,18 +132,21 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp transition(nil, _), do: :hydrate
 
   # New highlight spans alone do not rebuild the document: rows are compared one by one and only the rows painted
-  # from different segments are replaced. A new theme or face registry repaints every row, so it hydrates.
+  # from different segments are replaced. A new theme or face registry repaints every row, so it hydrates. The
+  # palette is part of the highlight fingerprint, so it is only hashed when that fingerprint changed.
   defp transition(prev, inputs) do
     cond do
-      inputs.reset? or prev.compose_fp != inputs.compose_fp or
-          prev.palette_fp != inputs.palette_fp ->
+      inputs.reset? or prev.compose_fp != inputs.compose_fp ->
         :hydrate
 
-      prev.highlight_fp != inputs.highlight_fp ->
-        restyle_transition(prev, inputs)
+      prev.highlight_fp == inputs.highlight_fp ->
+        delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
+
+      prev.palette_fp != inputs.palette_fp.() ->
+        :hydrate
 
       true ->
-        delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
+        restyle_transition(prev, inputs)
     end
   end
 
@@ -269,7 +272,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
       store: store,
       compose_fp: inputs.compose_fp,
       highlight_fp: inputs.highlight_fp,
-      palette_fp: inputs.palette_fp,
+      palette_fp: inputs.palette_fp.(),
       line_count: inputs.line_count,
       revision: if(prev == nil, do: 1, else: prev.revision + 1)
     }
@@ -280,6 +283,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: payloads,
        row_delta: nil,
        source_splices: [],
+       edit_splices: [],
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(payloads),
        rasterized: rasterized_of(payloads),
@@ -298,6 +302,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: [],
        row_delta: empty_delta(ResidentStore.size(prev.store)),
        source_splices: [],
+       edit_splices: [],
        digest: ResidentStore.digest(prev.store),
        retained_rows: %{},
        rasterized: 0,
@@ -326,7 +331,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }}
   end
 
-  defp splice(prev, inputs, source_splices, operation) do
+  # `source_splices` are every run of rows this frame replaces. `edit_splices` are the ones the buffer's text
+  # edits caused: a restyled row keeps its text and its line, so consumers that track text must not see it.
+  defp splice(prev, inputs, source_splices, edit_splices, operation) do
     # Splices address the store before the edits; the lines they insert are read at their current positions.
     inserted_ranges = EditDelta.inserted_line_ranges(source_splices)
 
@@ -392,6 +399,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        inserted_payloads: inserted_payloads,
        row_delta: row_delta,
        source_splices: source_splices,
+       edit_splices: edit_splices,
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(inserted_payloads),
        rasterized: rasterized_of(inserted_payloads),

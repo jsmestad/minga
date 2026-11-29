@@ -1656,21 +1656,42 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state = highlighted_state()
       buffer = state.editor.workspace.buffers.active
 
-      # The keystroke frame: line 5 is spliced, and the stored rows for lines 10 and 40 keep their paint.
+      # The keystroke frame: line 5 is spliced. The spans still hold the old offsets, so lines 10 and 40 keep rows
+      # painted one byte to the left of where their captures now are.
       BufferProcess.move_to(buffer, {5, 0})
       BufferProcess.insert_text(buffer, "x")
       {_edit_frame, state} = build_frame(state)
 
-      # The parse result: the same captures, shifted by the inserted byte.
+      # The parse result: line 10's capture moves and grows, line 40's is the same capture one byte later.
       state =
         install_spans(state, 2, [
-          HighlightSpan.new(10 * @line_bytes + 1, 10 * @line_bytes + 9, 0),
+          HighlightSpan.new(10 * @line_bytes + 4, 10 * @line_bytes + 12, 0),
           HighlightSpan.new(40 * @line_bytes + 1, 40 * @line_bytes + 9, 0)
         ])
 
       {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
 
       assert hydrations == 0
+      assert [%{start_index: 10, delete_count: 1, insert_rows: [_]}] = model.row_delta.splices
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "a TODO marker outside the new comment spans loses its face" do
+      lines = List.replace_at(List.duplicate(@line, 300), 3, "# TODO buy mi")
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      {_model, state} = build_frame(editor)
+
+      # With no spans every marker is in scope. Once spans exist, a marker is painted only inside a comment.
+      state = state |> install_spans(1, []) |> warm()
+      state = install_spans(state, 2, [line_span(200, 0, 8, 1)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [3, 200]
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
     end
   end

@@ -22,7 +22,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         line_count: 300,
         compose_fp: 1,
         highlight_fp: nil,
-        palette_fp: nil,
+        palette_fp: fn -> nil end,
         restyle?: true,
         line_hashes: fn -> flunk("hydration must not compare rows") end,
         reset?: false,
@@ -226,7 +226,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     test "hydrate when rows cannot be compared one by one", %{base: base} do
       for overrides <- [
             %{highlight_fp: 2, restyle?: false},
-            %{highlight_fp: 2, palette_fp: 7},
+            %{highlight_fp: 2, palette_fp: fn -> 7 end},
             %{highlight_fp: 2, compose_fp: 2},
             %{highlight_fp: 2, reset?: true}
           ] do
@@ -285,9 +285,36 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         })
 
       assert result.source_splices == [{1, 1, 2}, {4, 1, 1}]
+      assert result.edit_splices == [{1, 1, 2}]
       assert %{base_row_count: 6, result_row_count: 7, splices: [_, _]} = result.row_delta
       assert ResidentStore.line_count(updated.store) == 7
       assert ResidentStore.entry_at(base.store, 5) == ResidentStore.entry_at(updated.store, 6)
+    end
+
+    test "a restyled row beside an edit joins its row splice but is not reported as a text edit",
+         %{
+           base: base
+         } do
+      # Line 2 becomes two lines. Line 1, which the user did not touch, is painted differently.
+      inserted = [painted(1, 999), painted(2, 201), painted(3, 202)]
+
+      {_updated, result, _} =
+        run_groups(base, {:restyle, [{2, 1, 2}]}, 7, inserted, %{
+          highlight_fp: 2,
+          line_hashes: fn -> [100, 999, 201, 202, 103, 104, 105] end
+        })
+
+      assert result.source_splices == [{1, 2, 3}]
+      assert result.edit_splices == [{2, 1, 2}]
+    end
+
+    test "a palette is hashed only when the highlight fingerprint changed", %{base: base} do
+      unchanged = %{
+        highlight_fp: 1,
+        palette_fp: fn -> flunk("palette hashed on an ordinary frame") end
+      }
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, unchanged)) == :reuse
     end
 
     test "reject a source that is not the whole document", %{base: base} do
@@ -312,7 +339,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       %{
         compose_fp: 1,
         highlight_fp: nil,
-        palette_fp: nil,
+        palette_fp: fn -> nil end,
         restyle?: true,
         reset?: false,
         hydration_reason: nil,
@@ -336,7 +363,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           line_count: count,
           compose_fp: 1,
           highlight_fp: nil,
-          palette_fp: nil,
+          palette_fp: fn -> nil end,
           restyle?: true,
           line_hashes: fn -> flunk("only a restyle plan compares rows") end,
           reset?: false,
