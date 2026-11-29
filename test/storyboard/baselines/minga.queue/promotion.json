@@ -20,11 +20,11 @@
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
+    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
   },
   "scenario": "minga.queue",
   "tui": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
     "files": {
       "tui-astrodark-120x40.txt": "0befc6579b7d5fd1a52111a37b657593a3827122ab2ba584f0dcf64d08472b0c",
       "tui-astrodark-150x38.txt": "94dcde30db1cf645650de1dd9e6e84a80ead2defb9cdba86ebca3d61693e5834",
@@ -32,9 +32,9 @@
       "tui-catppuccin_frappe-120x40.txt": "c07bed6e57ff052910ef9e1cc5b5d5ca7accacb76e9a2ddb4904cd0aa4f49fc7",
       "tui-catppuccin_frappe-150x38.txt": "4b8fd13ec644f6c2c3c14b2c5c4d972c4ce19eefd02a329dcdebfe1c83cd57e2",
       "tui-catppuccin_frappe-80x24.txt": "3999ffc913529fb79b4c4450c6b3b6f8ebe33071e116efeb3192bae72a646b00",
-      "tui-catppuccin_latte-120x40.txt": "379be3a6e389092244229976fdfa20317d720c8b067b04ece19f6cbf1edb4b3e",
-      "tui-catppuccin_latte-150x38.txt": "c9b884c2da4f201b8e7a7e6cfc27eab67d50029294b65422bd2bdf9344e0a06d",
-      "tui-catppuccin_latte-80x24.txt": "714be67985311386ea6bbc7d816eba5d6234b121c90518524297c730cbeb1682"
+      "tui-catppuccin_latte-120x40.txt": "8c5ea2eb4949fde8df5a5e5057ba1d9fbea1185cd6fbe4c52d7178abaca9de28",
+      "tui-catppuccin_latte-150x38.txt": "85f70d15894d8ae07e28f64089cbee5599dc3a33dfaa2c913574070e91518aa3",
+      "tui-catppuccin_latte-80x24.txt": "50fcd4064966247639bbc52b29295d91f9e0abbfd033fb5bcbe0d90db3673658"
     }
   }
 }

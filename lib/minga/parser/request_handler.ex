@@ -10,6 +10,8 @@ defmodule Minga.Parser.RequestHandler do
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
+  alias Minga.Parser.InFlight
+  alias Minga.Parser.PortLifecycle
   alias Minga.Parser.RequestState
 
   @type command_builder :: RequestState.command_builder()
@@ -17,7 +19,11 @@ defmodule Minga.Parser.RequestHandler do
   @type snapshot_result ::
           {:handled, RequestState.t(), BufferRegistry.t(), pid()} | :unhandled
 
-  @doc "Begins an atomic sequence fence for a synchronous parser-backed request."
+  @doc """
+  Begins an atomic sequence fence for a synchronous parser-backed request.
+
+  A quarantined buffer has no tree in the parser, and a buffer whose request killed the parser refuses requests, so both are answered `nil` at once instead of waiting out their timeout or reaching the parser.
+  """
   @spec enqueue(
           port() | nil,
           BufferRegistry.t(),
@@ -33,21 +39,9 @@ defmodule Minga.Parser.RequestHandler do
   def enqueue(_port, buffers, requests, buffer_pid, from, timeout_ms, command_builder) do
     case BufferRegistry.fetch(buffers, buffer_pid) do
       {:ok, registration} ->
-        token = make_ref()
-
-        :ok =
-          Buffer.request_sync_snapshot(buffer_pid, registration.synced_sequence, self(), token)
-
-        Process.send_after(self(), {:buffer_request_timeout, token}, timeout_ms)
-
-        request = %{
-          from: from,
-          buffer: buffer_pid,
-          command_builder: command_builder,
-          required_sequence: nil
-        }
-
-        {:noreply, RequestState.defer(requests, token, request)}
+        if BufferRegistration.accepts_requests?(registration),
+          do: defer(requests, registration, buffer_pid, from, timeout_ms, command_builder),
+          else: {:reply, nil, requests}
 
       :error ->
         {:reply, nil, requests}
@@ -84,13 +78,13 @@ defmodule Minga.Parser.RequestHandler do
     end
   end
 
-  @doc "Emits all deferred requests whose sequence fence has been satisfied."
-  @spec flush_buffer(port() | nil, RequestState.t(), BufferRegistry.t(), pid()) ::
-          RequestState.t()
-  def flush_buffer(port, requests, buffers, buffer_pid) do
+  @doc "Emits all deferred requests whose sequence fence has been satisfied, recording each as parser work."
+  @spec flush_buffer(port() | nil, RequestState.t(), InFlight.t(), BufferRegistry.t(), pid()) ::
+          {RequestState.t(), InFlight.t()}
+  def flush_buffer(port, requests, in_flight, buffers, buffer_pid) do
     case BufferRegistry.fetch(buffers, buffer_pid) do
-      {:ok, registration} -> flush_ready(port, requests, buffer_pid, registration)
-      :error -> fail_buffer(requests, buffer_pid)
+      {:ok, registration} -> flush_ready(port, requests, in_flight, buffer_pid, registration)
+      :error -> {fail_buffer(requests, buffer_pid), in_flight}
     end
   end
 
@@ -136,34 +130,60 @@ defmodule Minga.Parser.RequestHandler do
     requests
   end
 
-  @spec flush_ready(port() | nil, RequestState.t(), pid(), BufferRegistration.t()) ::
-          RequestState.t()
-  defp flush_ready(port, requests, buffer_pid, registration) do
+  @spec defer(
+          RequestState.t(),
+          BufferRegistration.t(),
+          pid(),
+          GenServer.from(),
+          pos_integer(),
+          command_builder()
+        ) :: {:noreply, RequestState.t()}
+  defp defer(requests, registration, buffer_pid, from, timeout_ms, command_builder) do
+    token = make_ref()
+    :ok = Buffer.request_sync_snapshot(buffer_pid, registration.synced_sequence, self(), token)
+    Process.send_after(self(), {:buffer_request_timeout, token}, timeout_ms)
+
+    request = %{
+      from: from,
+      buffer: buffer_pid,
+      command_builder: command_builder,
+      required_sequence: nil
+    }
+
+    {:noreply, RequestState.defer(requests, token, request)}
+  end
+
+  @spec flush_ready(port() | nil, RequestState.t(), InFlight.t(), pid(), BufferRegistration.t()) ::
+          {RequestState.t(), InFlight.t()}
+  defp flush_ready(port, requests, in_flight, buffer_pid, registration) do
     ready? = fn request ->
       is_integer(request.required_sequence) and
         BufferRegistration.synchronized?(registration, request.required_sequence)
     end
 
     {ready, requests} = RequestState.take_ready(requests, buffer_pid, ready?)
-    Enum.reduce(ready, requests, &emit_request(port, registration, &1, &2))
+    Enum.reduce(ready, {requests, in_flight}, &emit_request(port, registration, &1, &2))
   end
 
   @spec emit_request(
           port() | nil,
           BufferRegistration.t(),
           {reference(), RequestState.deferred_request()},
-          RequestState.t()
-        ) :: RequestState.t()
-  defp emit_request(port, registration, {token, request}, requests) do
+          {RequestState.t(), InFlight.t()}
+        ) :: {RequestState.t(), InFlight.t()}
+  defp emit_request(port, registration, {token, request}, {requests, in_flight}) do
     pending = %{from: request.from, buffer: request.buffer, token: token}
     {request_id, sent_requests} = RequestState.emit(requests, pending)
     command = request.command_builder.(registration.id, request_id)
+    owner = {:request, request.buffer, registration.generation, registration.synced_sequence}
 
-    if send_command(port, command) do
-      sent_requests
-    else
-      GenServer.reply(request.from, nil)
-      requests
+    case PortLifecycle.write_unit(port, in_flight, owner, [command]) do
+      {:ok, in_flight} ->
+        {sent_requests, in_flight}
+
+      :closed ->
+        GenServer.reply(request.from, nil)
+        {requests, in_flight}
     end
   end
 
@@ -177,16 +197,5 @@ defmodule Minga.Parser.RequestHandler do
         GenServer.reply(request.from, nil)
         requests
     end
-  end
-
-  @spec send_command(port() | nil, binary()) :: boolean()
-  defp send_command(nil, _command), do: false
-
-  defp send_command(port, command) do
-    Port.command(port, command)
-  rescue
-    ArgumentError -> false
-  catch
-    :exit, _reason -> false
   end
 end

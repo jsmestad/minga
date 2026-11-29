@@ -18,9 +18,13 @@
       "macos-catppuccin_latte-1440.json": "6e992980542629967f0b483f2a26bb7aeb53b8966d8044ff1dee8e8b2f3b18f0"
     }
   },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
+  },
   "scenario": "minga.tasks.child_selected",
   "tui": {
-    "commit": "a8a9e2079838fc07bb66e362297f3afc218d1308-dirty",
+    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
     "files": {
       "tui-astrodark-120x40.txt": "3f475165bbbd5fcd953c12a18f426a4c57ccd552e61e086c59f8697646823d33",
       "tui-astrodark-150x38.txt": "cf6237d99b61c864a91dc928d14d4252df85e6fcc2d88a26f9e6e42417414872",
@@ -28,9 +32,9 @@
       "tui-catppuccin_frappe-120x40.txt": "7cacf83d8ce973e14b54b290203fb98968929f4cbee9754a82efd9879ba5d941",
       "tui-catppuccin_frappe-150x38.txt": "e14240dde1265acf160811c279928fe0bc6973af1e45f076db9903b355741932",
       "tui-catppuccin_frappe-80x24.txt": "f2b48a2098c207256b22d714fda2346ed9a79efa953c65a1d67d3e06846fffe2",
-      "tui-catppuccin_latte-120x40.txt": "3297cc00d728c38e2bf63d2ef63a8b9de4231783bca65d86dc6f74ba14cb8036",
-      "tui-catppuccin_latte-150x38.txt": "670952d6792c29e5db769a08c1cc678d23fc46826f6c6d66151ebb5a29b9e68c",
-      "tui-catppuccin_latte-80x24.txt": "3426fd8ed4206810743d329221e08cb3b2e1b5ad12d56a375121496224f56ed6"
+      "tui-catppuccin_latte-120x40.txt": "016102eaac0c7395b077841858b6e4850433651f2cde41b0a3c23d2a4ad80d1a",
+      "tui-catppuccin_latte-150x38.txt": "307fef0bf943fbeb45ac661dae6f13b68ec751a94a9cc3a7720db3b1212f610a",
+      "tui-catppuccin_latte-80x24.txt": "7595c2bdf76a561c15545adb1cf5550b7d75830af4757d5480046700e779f31f"
     }
   }
 }

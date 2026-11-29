@@ -649,7 +649,7 @@ func (m Model) lineCacheKeyFor(window protocol.WindowContent, row protocol.Windo
 }
 
 func (m Model) renderTildeRow(width int, cursorline bool, cursorlineBG uint32) string {
-	style := m.editorStyle().Width(width).Foreground(m.palette().Muted())
+	style := m.editorStyle().Width(width).Foreground(m.palette().GutterText())
 	if cursorline && cursorlineBG != 0 {
 		style = style.Background(lipgloss.Color(fmt.Sprintf("#%06X", cursorlineBG)))
 	}

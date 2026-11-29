@@ -133,6 +133,8 @@ A scenario's first renders become its baseline once they pass the layout audit a
 
 The native audit checks an empty picker's action labels and annotations separately. The picker has no exterior shadow, so the audit can exclude its panel from the editor and breadcrumb samples without excluding visible text around it.
 
+The native audit samples the mode pill at the label's bounds. It measures one text ink there, not the decorative pill edges or a nearby panel's shadow.
+
 **Running it.** From the repository root, with the pinned Elixir and Go toolchains:
 
 ```bash

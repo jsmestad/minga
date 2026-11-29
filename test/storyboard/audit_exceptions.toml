@@ -211,7 +211,6 @@ pairs = [
   "#1e66f5 on #e6e9ef",
   "#1e66f5 on #eff1f5",
   "#8c8fa1 on #eff1f5",
-  "#eff1f5 on #1e66f5",
 ]
 reason = "Syntax colours, muted comment and gutter text, separators and chips miss 4.5:1 in this theme."
 issue = 4137
@@ -403,7 +402,6 @@ pairs = [
   "#8c8fa1 on #ccd0da",
   "#8c8fa1 on #eff1f5",
   "#ccd0da on #8839ef",
-  "#eff1f5 on #1e66f5",
 ]
 reason = "The existing workspace header, Agent status and transcript, and modeline keep their colours. No new Started or child header label uses these exceptions."
 issue = 4137
@@ -441,7 +439,7 @@ reason = "Syntax colours, comments and line numbers in the editor miss 4.5:1 in 
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.visual", "start.open_dir.restored"]
 frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
@@ -760,7 +758,7 @@ reason = "The breadcrumb.segment text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.visual", "minga.act_menu.selection"]
 frontend = "macos"
 part = "modeline.modePill"
 rule = "contrast"
@@ -772,7 +770,7 @@ reason = "The modeline.modePill text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.visual", "minga.act_menu.selection"]
 frontend = "macos"
 part = "modeline.modeText"
 rule = "contrast"
@@ -784,7 +782,7 @@ reason = "The modeline.modeText text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["start.project_switcher.empty", "minga.queue", "minga.queue.empty", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["minga.act_menu.selection"]
 frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
@@ -862,8 +860,8 @@ frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#8839ef on #e6e9ef", "#eff1f5 on #1e66f5"]
-reason = "The existing shared modeline draws its Working Minga segment and Normal mode pill in the same theme colours."
+pairs = ["#8839ef on #e6e9ef"]
+reason = "The Working Minga label uses the existing Latte purple on the modeline surface."
 issue = 4137
 
 [[exception]]
@@ -1039,18 +1037,6 @@ pairs = [
   "#1e66f5 on #e6e9ef",
 ]
 reason = "The echo line's next-step key uses this theme's accent on the status bar, which misses the contrast floor."
-issue = 4137
-
-[[exception]]
-scenario = ["start.open_dir.restored"]
-frontend = "macos"
-part = "notice.message"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#7a7d91 on #e6e9ef",
-]
-reason = "This theme's secondary echo text misses the contrast floor on the status bar."
 issue = 4137
 
 # ---- Tasks drawer (#4045) -------------------------------------------------------------------------------------
@@ -1317,38 +1303,13 @@ reason = "The drawer's listRow.title colour comes from the theme's tokens and mi
 issue = 4137
 
 [[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working"]
-frontend = "macos"
-part = "modeline.modePill"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#eff1f5 on #1e66f5",
-]
-reason = "The same modeline.modePill pairs the entries above record for other scenarios, shown with the tasks drawer open."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working"]
-frontend = "macos"
-part = "modeline.modeText"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#eff1f5 on #1e66f5",
-]
-reason = "The same modeline.modeText pairs the entries above record for other scenarios, shown with the tasks drawer open."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working"]
+scenario = ["minga.approval.diff", "minga.tasks.needs_you"]
 frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
 theme = "catppuccin_latte"
 pairs = [
   "#d35400 on #e6e9ef",
-  "#eff1f5 on #1e66f5",
 ]
 reason = "The modeline.segment colour comes from the theme's tokens and misses its contrast target in this theme, with the tasks drawer open."
 issue = 4137
@@ -1458,7 +1419,6 @@ pairs = [
   "#d35400 on #ccd0da",
   "#d35400 on #e6e9ef",
   "#df8e1d on #eff1f5",
-  "#eff1f5 on #1e66f5",
 ]
 reason = "The drawer's muted text, counts, ages, state words and tree glyphs come from the theme's tokens and miss their contrast target on the drawer surface or the list selection in this theme."
 issue = 4137
@@ -1616,36 +1576,6 @@ issue = 4137
 
 [[exception]]
 scenario = "minga.reject_all.confirm"
-frontend = "macos"
-part = "modeline.modePill"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Normal pill has a 4.34:1 base-on-blue contrast."
-issue = 4137
-
-[[exception]]
-scenario = "minga.reject_all.confirm"
-frontend = "macos"
-part = "modeline.modeText"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Normal pill has a 4.34:1 base-on-blue contrast."
-issue = 4137
-
-[[exception]]
-scenario = "minga.reject_all.confirm"
-frontend = "macos"
-part = "modeline.segment"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Normal pill has a 4.34:1 base-on-blue contrast."
-issue = 4137
-
-[[exception]]
-scenario = "minga.reject_all.confirm"
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
@@ -1705,9 +1635,8 @@ pairs = [
   "#40a02b on #eff1f5",
   "#8c8fa1 on #eff1f5",
   "#df8e1d on #eff1f5",
-  "#eff1f5 on #1e66f5",
 ]
-reason = "The existing Normal pill and the syntax palette for Elixir functions, strings, punctuation and module names remain visible behind the prompt."
+reason = "The existing Latte syntax colours for Elixir functions, strings, punctuation and module names remain visible behind the prompt."
 issue = 4137
 
 # First baselines for the in-file review fixtures: exact existing contrast debt only.
@@ -1742,26 +1671,6 @@ reason = "The existing neutral code-area ink misses text contrast in Latte."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.working", "minga.review.in_file", "chrome.tooltip"]
-frontend = "macos"
-part = "modeline.modePill"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Latte Normal pill misses text contrast."
-issue = 4137
-
-[[exception]]
-scenario = ["edit.working", "minga.review.in_file", "chrome.tooltip"]
-frontend = "macos"
-part = "modeline.modeText"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Latte Normal label misses text contrast."
-issue = 4137
-
-[[exception]]
 scenario = ["edit.working", "chrome.tooltip"]
 frontend = "macos"
 part = "modeline.segment"
@@ -1777,8 +1686,8 @@ frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#8839ef on #e6e9ef", "#eff1f5 on #1e66f5"]
-reason = "The existing Minga status and Normal label miss text contrast in Latte."
+pairs = ["#8839ef on #e6e9ef"]
+reason = "The existing Minga status label misses text contrast in Latte."
 issue = 4137
 
 [[exception]]
@@ -1867,8 +1776,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#1e66f5 on #ccd0da", "#1e66f5 on #eff1f5", "#4c4f69 on #acb0be", "#8839ef on #acb0be", "#8839ef on #e6e9ef", "#8c8fa1 on #eff1f5", "#a86d10 on #eff1f5", "#df8e1d on #eff1f5", "#eff1f5 on #1e66f5", "#fe640b on #eff1f5"]
-reason = "The existing Latte syntax, active-row and selection ink, Normal label and Minga status miss text contrast."
+pairs = ["#1e66f5 on #ccd0da", "#1e66f5 on #eff1f5", "#4c4f69 on #acb0be", "#8839ef on #acb0be", "#8839ef on #e6e9ef", "#8c8fa1 on #eff1f5", "#a86d10 on #eff1f5", "#df8e1d on #eff1f5", "#fe640b on #eff1f5"]
+reason = "The existing Latte syntax, active-row and selection ink, and Minga status miss text contrast."
 issue = 4137
 
 [[exception]]
@@ -1928,38 +1837,8 @@ frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#1e66f5 on #eff1f5", "#40a02b on #eff1f5", "#8c8fa1 on #eff1f5", "#df8e1d on #eff1f5", "#eff1f5 on #1e66f5", "#fe640b on #eff1f5"]
-reason = "The existing syntax and Normal pill colours miss text contrast beside Task Review."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
-frontend = "macos"
-part = "modeline.segment"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Latte Normal pill appears in Task Review and still measures 4.34:1."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
-frontend = "macos"
-part = "modeline.modePill"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Latte Normal pill appears in Task Review and still measures 4.34:1."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
-frontend = "macos"
-part = "modeline.modeText"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1e66f5"]
-reason = "The existing Latte Normal pill appears in Task Review and still measures 4.34:1."
+pairs = ["#1e66f5 on #eff1f5", "#40a02b on #eff1f5", "#8c8fa1 on #eff1f5", "#df8e1d on #eff1f5", "#fe640b on #eff1f5"]
+reason = "The existing syntax colours miss text contrast beside Task Review."
 issue = 4137
 
 # Only the completed-task fixture shows the legacy workspace row and inactive Agent tab.
@@ -2042,36 +1921,6 @@ rule = "contrast"
 theme = "catppuccin_frappe"
 pairs = ["#60414b on #303446"]
 reason = "The same syntax edges occur in the matching review fixture without a hover."
-issue = 4137
-
-[[exception]]
-scenario = ["code.diagnostics.hover", "code.hover", "code.hover.focused", "minga.hover.attribution"]
-frontend = "macos"
-part = "modeline.modePill"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1f66f5"]
-reason = "The existing Latte Normal pill appears below the card."
-issue = 4137
-
-[[exception]]
-scenario = ["code.diagnostics.hover", "code.hover", "code.hover.focused", "minga.hover.attribution"]
-frontend = "macos"
-part = "modeline.modeText"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1f66f5"]
-reason = "The existing Latte Normal pill appears below the card."
-issue = 4137
-
-[[exception]]
-scenario = ["code.diagnostics.hover", "code.hover", "code.hover.focused", "minga.hover.attribution"]
-frontend = "macos"
-part = "modeline.segment"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eff1f5 on #1f66f5"]
-reason = "The existing Latte Normal pill appears below the card."
 issue = 4137
 
 [[exception]]

@@ -1,0 +1,209 @@
+defmodule Minga.Parser.QuarantineBinaryTest do
+  @moduledoc """
+  Quarantine end to end against the real `minga-parser` binary (#4476).
+
+  The buffer at fault uses a TOML grammar built with a hostile external scanner (`hostile_scanner.c`), loaded the way a user-installed grammar is. Its scanner aborts the parser, or never returns, on text that contains `!`, so one buffer's content kills the process while another buffer is waiting to be parsed.
+  """
+
+  # async: false: every test spawns the real minga-parser, compiles grammars with cc, and kills processes by pid.
+  use ExUnit.Case, async: false
+
+  alias Minga.Events
+  alias Minga.Parser.BufferConfig
+  alias Minga.Parser.BufferRegistration
+  alias Minga.Parser.BufferRegistry
+  alias Minga.Parser.EventCorrelation
+  alias Minga.Parser.Manager
+
+  @moduletag :parser_binary
+  @moduletag :c_compiler
+  @moduletag timeout: 120_000
+
+  @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
+  @fatal_toml "a = 1\n!\n"
+  @healthy_json ~s({"a": [1, 2, {"b": null}], "c": "text"}\n)
+  @healthy_toml "b = 2\n"
+
+  setup_all do
+    unless File.exists?(@parser_path) do
+      flunk("Parser binary not found at #{@parser_path}. Run: mix native.build.support")
+    end
+
+    dir = Path.join(System.tmp_dir!(), "minga-quarantine-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    %{
+      aborts: build_hostile_toml(dir, "tomlabort", []),
+      hangs: build_hostile_toml(dir, "tomlhang", ["-DHOSTILE_HANG"])
+    }
+  end
+
+  setup do
+    events = :"quarantine_binary_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Events, name: events})
+    :ok = Events.subscribe(:log_message, events)
+    %{events: events}
+  end
+
+  test "a buffer whose text kills the parser is quarantined and the other buffers keep highlighting",
+       %{aborts: library, events: events} do
+    server = start_manager(events)
+    load_grammar(server, "tomlabort", library)
+    {:ok, toml_query} = Minga.Language.Grammar.read_query("toml")
+
+    bad = start_buffer(events, @fatal_toml)
+    good_json = start_buffer(events, @healthy_json)
+    good_toml = start_buffer(events, @healthy_toml)
+    hostile = %BufferConfig{language: "tomlabort", highlight_query: toml_query}
+
+    # The bad buffer is admitted first; both healthy buffers wait behind its fatal parse.
+    _ = Manager.register_buffer(bad, hostile, server: server, label: "bad.toml")
+    _ = Manager.register_buffer(good_json, %BufferConfig{language: "json"}, server: server)
+    _ = Manager.register_buffer(good_toml, hostile, server: server, label: "good.toml")
+
+    assert_receive {:minga_highlight, :parser_crashed}
+    assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
+    assert text =~ "Parser crashed while parsing bad.toml"
+    assert_receive {:minga_highlight, :parser_restarted}
+
+    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+
+    # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
+    for good <- [good_json, good_toml] do
+      assert_receive {:minga_highlight,
+                      {:buffer_event, ^good, _correlation, {:highlight_line_spans, lines}}}
+
+      assert records?(lines)
+    end
+
+    assert quarantined?(server, bad)
+    assert :sys.get_state(server).port.restart_timestamps == []
+
+    # Removing the '!' is the next edit: the buffer is parsed again, with no command, and highlights again.
+    :ok = Minga.Buffer.apply_edit(bad, 1, 0, 1, 1, "")
+
+    assert_receive {:minga_highlight,
+                    {:buffer_event, ^bad, %EventCorrelation{version: version},
+                     {:highlight_line_spans, lines}}}
+                   when version > 0
+
+    assert records?(lines)
+
+    refute quarantined?(server, bad)
+  end
+
+  test "a scanner that never returns has its OS process killed, and the bad buffer is quarantined",
+       %{hangs: library, events: events} do
+    server = start_manager(events, stall_timeout_ms: 5_000)
+    load_grammar(server, "tomlhang", library)
+    %{port: %{handle: port, os_pid: os_pid}} = :sys.get_state(server)
+    port_ref = :erlang.monitor(:port, port)
+
+    bad = start_buffer(events, @fatal_toml)
+
+    _ =
+      Manager.register_buffer(bad, %BufferConfig{language: "tomlhang"},
+        server: server,
+        label: "hang.toml"
+      )
+
+    assert_receive {:DOWN, ^port_ref, :port, ^port, _reason}
+    assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
+    assert text =~ "Parser stopped answering while parsing hang.toml"
+    assert_gone(os_pid)
+
+    assert_receive {:minga_highlight, :parser_restarted}
+    assert quarantined?(server, bad)
+    assert %{port: %{os_pid: new_os_pid}} = :sys.get_state(server)
+    refute new_os_pid == os_pid
+    assert Manager.available?(server)
+  end
+
+  defp start_manager(events, opts \\ []) do
+    name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
+
+    start_supervised!(
+      {Manager,
+       [
+         name: name,
+         parser_path: @parser_path,
+         events_registry: events,
+         os_process: {Minga.Parser.OsProcess.System, nil}
+       ] ++ opts},
+      id: name
+    )
+
+    :ok = Manager.subscribe(name)
+    name
+  end
+
+  defp load_grammar(server, name, library) do
+    :ok = Manager.load_grammar(name, library, server)
+    assert_receive {:minga_highlight, {:grammar_loaded, true, ^name}}
+  end
+
+  defp start_buffer(events, content) do
+    start_supervised!(
+      {Minga.Buffer, content: content, filetype: :text, events_registry: events},
+      id: {:buffer, make_ref()}
+    )
+  end
+
+  defp records?(lines), do: lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
+
+  defp quarantined?(server, buffer) do
+    {:ok, registration} = BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
+    BufferRegistration.quarantined?(registration)
+  end
+
+  # A killed process is a zombie until its parent reaps it, and `kill -0` still finds a zombie.
+  # No event reports the reaping, so this waits a bounded time for the pid to disappear.
+  defp assert_gone(os_pid, attempts \\ 100) do
+    case System.cmd("kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true) do
+      {_output, 0} when attempts > 0 ->
+        receive do
+        after
+          50 -> assert_gone(os_pid, attempts - 1)
+        end
+
+      {_output, 0} ->
+        flunk("parser process #{os_pid} is still running")
+
+      {_output, _status} ->
+        :ok
+    end
+  end
+
+  defp build_hostile_toml(dir, name, flags) do
+    toml = Path.expand("../../../zig/vendor/grammars/toml/src", __DIR__)
+
+    scanner =
+      Path.expand("../../support/fixtures/parser_fault_grammars/hostile_scanner.c", __DIR__)
+
+    extension = if match?({:unix, :darwin}, :os.type()), do: "dylib", else: "so"
+    output = Path.join(dir, "lib#{name}.#{extension}")
+
+    renames =
+      for function <- ~w(create destroy serialize deserialize scan),
+          do: "-Dtree_sitter_toml_external_scanner_#{function}=#{name}_scanner_#{function}"
+
+    args =
+      [
+        "-shared",
+        "-fPIC",
+        "-O1",
+        "-o",
+        output,
+        "-I",
+        toml,
+        "-Dtree_sitter_toml=tree_sitter_#{name}"
+      ] ++
+        renames ++ flags ++ [Path.join(toml, "parser.c"), scanner]
+
+    case System.cmd("cc", args, stderr_to_stdout: true) do
+      {_, 0} -> output
+      {log, status} -> flunk("cc failed to build #{name} (exit #{status}):\n#{log}")
+    end
+  end
+end

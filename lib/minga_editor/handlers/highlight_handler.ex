@@ -84,6 +84,26 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end
   end
 
+  # ── syntax_unavailable ───────────────────────────────────────────────────
+
+  # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
+  # Everything else the old parses produced goes with the syntax records: fold ranges, tree-sitter conceals and
+  # injected regions, so a plain-text buffer neither folds nor hides characters by a parse it no longer has.
+  def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
+      when is_pid(buffer_pid) do
+    with {:ok, highlight} <- HighlightSync.fetch_highlight(state, buffer_pid),
+         {:ok, cleared} <- Highlight.clear_syntax(highlight, generation) do
+      state =
+        state
+        |> HighlightSync.put_highlight(buffer_pid, cleared)
+        |> without_parse_results(buffer_pid)
+
+      {state, [{:conceal_spans, buffer_pid, []} | frame_effects(state, buffer_pid)]}
+    else
+      _unknown_or_foreign -> {state, []}
+    end
+  end
+
   # ── highlight_names ──────────────────────────────────────────────────────
 
   def handle(state, {:minga_highlight, {:highlight_names, buffer_pid, names}})
@@ -359,20 +379,13 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   # waiting for the next key (#4314). A buffer no window shows keeps nothing. Ranges a window ignores, because it
   # has already followed a newer change to the buffer, change nothing and need no frame.
   defp handle_fold_ranges(state, pid, ranges, sequence) do
-    windows = state.workspace.windows
-    ids = for {id, %Window{content: {:buffer, ^pid}}} <- windows.map, do: id
     fold_ranges = Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end)
 
-    case Enum.reduce(ids, windows, &put_fold_ranges(&2, &1, fold_ranges, sequence)) do
-      ^windows ->
+    case install_fold_ranges(state, pid, fold_ranges, sequence) do
+      :unchanged ->
         {state, []}
 
-      updated ->
-        state = %{
-          state
-          | workspace: MingaEditor.Session.State.set_windows(state.workspace, updated)
-        }
-
+      {:changed, state} ->
         effects = [
           :render,
           {:log, :editor, :debug,
@@ -381,6 +394,39 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
         {state, effects}
     end
+  end
+
+  # Gives every window that shows the buffer the fold ranges. A buffer no window shows keeps nothing.
+  @spec install_fold_ranges(
+          EditorState.t(),
+          pid(),
+          [FoldRange.t()],
+          Minga.Buffer.ChangeLog.sequence() | :unversioned
+        ) :: {:changed, EditorState.t()} | :unchanged
+  defp install_fold_ranges(state, pid, fold_ranges, sequence) do
+    windows = state.workspace.windows
+    ids = for {id, %Window{content: {:buffer, ^pid}}} <- windows.map, do: id
+
+    case Enum.reduce(ids, windows, &put_fold_ranges(&2, &1, fold_ranges, sequence)) do
+      ^windows ->
+        :unchanged
+
+      updated ->
+        {:changed,
+         %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, updated)}}
+    end
+  end
+
+  @spec without_parse_results(EditorState.t(), pid()) :: EditorState.t()
+  defp without_parse_results(state, pid) do
+    state =
+      case install_fold_ranges(state, pid, [], :unversioned) do
+        {:changed, state} -> state
+        :unchanged -> state
+      end
+
+    injection_ranges = Map.delete(state.parser.injection_ranges, pid)
+    %{state | parser: ParserState.accept_injection_ranges(state.parser, injection_ranges)}
   end
 
   @spec put_fold_ranges(
