@@ -17,10 +17,26 @@ defmodule Minga.Core.HlTodo do
   @doc "Returns byte ranges for TODO-style keywords immediately following a comment delimiter."
   @spec scan_line(String.t()) :: [match()]
   def scan_line(text) when is_binary(text) do
-    @marker_regex
-    |> Regex.scan(text, return: :index, capture: :all)
-    |> Enum.map(&keyword_match(text, &1))
+    if keyword?(text) do
+      @marker_regex
+      |> Regex.scan(text, return: :index, capture: :all)
+      |> Enum.map(&keyword_match(text, &1))
+    else
+      []
+    end
   end
+
+  # The pattern can only match a line that holds one of its keywords, and most lines hold none. This byte scan
+  # keeps the regular expression off those lines.
+  @spec keyword?(binary()) :: boolean()
+  defp keyword?(<<"TODO", _rest::binary>>), do: true
+  defp keyword?(<<"FIXME", _rest::binary>>), do: true
+  defp keyword?(<<"NOTE", _rest::binary>>), do: true
+  defp keyword?(<<"HACK", _rest::binary>>), do: true
+  defp keyword?(<<"REVIEW", _rest::binary>>), do: true
+  defp keyword?(<<"DEPRECATED", _rest::binary>>), do: true
+  defp keyword?(<<_byte, rest::binary>>), do: keyword?(rest)
+  defp keyword?(<<>>), do: false
 
   @spec keyword_match(String.t(), [{non_neg_integer(), non_neg_integer()}]) :: match()
   defp keyword_match(text, [_whole, _prefix, _delimiter, {start, length}]) do

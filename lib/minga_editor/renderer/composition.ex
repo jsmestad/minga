@@ -103,6 +103,39 @@ defmodule MingaEditor.Renderer.Composition do
           Face.t() | nil
         ) :: [styled_segment()]
   def present_whitespace(segments, tab_width, show_invisible, whitespace_face) do
+    if whitespace_untouched?(segments, show_invisible) do
+      Enum.reject(segments, fn {text, _face} -> text == "" end)
+    else
+      present_whitespace_by_grapheme(segments, tab_width, show_invisible, whitespace_face)
+    end
+  end
+
+  # Printable ASCII has no tab to expand, and one grapheme per byte, so each segment already is the single run
+  # the per-grapheme pass would rebuild. A trailing space matters only when invisibles are shown.
+  @spec whitespace_untouched?([styled_segment()], boolean()) :: boolean()
+  defp whitespace_untouched?(segments, show_invisible) do
+    Enum.all?(segments, fn {text, _face} -> Unicode.printable_ascii?(text) end) and
+      not (show_invisible and ends_with_space?(segments))
+  end
+
+  @spec ends_with_space?([styled_segment()]) :: boolean()
+  defp ends_with_space?(segments) do
+    segments
+    |> Enum.reverse()
+    |> Enum.find_value(false, fn
+      {"", _face} -> nil
+      {text, _face} -> :binary.last(text) == ?\s
+    end)
+  end
+
+  @spec present_whitespace_by_grapheme(
+          [styled_segment()],
+          pos_integer(),
+          boolean(),
+          Face.t() | nil
+        ) ::
+          [styled_segment()]
+  defp present_whitespace_by_grapheme(segments, tab_width, show_invisible, whitespace_face) do
     face = marker_face(whitespace_face)
     full_text = Enum.map_join(segments, fn {text, _} -> text end)
     trailing_idx = trailing_ws_start_index(full_text)
