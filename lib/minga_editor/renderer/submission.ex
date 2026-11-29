@@ -15,6 +15,8 @@ defmodule MingaEditor.Renderer.Submission do
   alias MingaEditor.UI.Highlight
 
   @type revisions :: %{pid() => reference()}
+  @typedoc "The absolute span identity of every highlight a submission carried, by buffer."
+  @type span_identities :: %{pid() => term()}
   @type highlights :: %{pid() => Highlight.t()}
   @type semantic_tokens :: %{pid() => LSP.semantic_layer()}
 
@@ -27,7 +29,7 @@ defmodule MingaEditor.Renderer.Submission do
     :removed_semantic_tokens,
     :transcript
   ]
-  defstruct @enforce_keys ++ [peek_transcript: nil]
+  defstruct @enforce_keys ++ [peek_transcript: nil, detached_spans: []]
 
   @opaque t :: %__MODULE__{
             intent: Intent.t(),
@@ -37,7 +39,8 @@ defmodule MingaEditor.Renderer.Submission do
             removed_highlights: [pid()],
             removed_semantic_tokens: [pid()],
             transcript: TranscriptUpdate.t() | nil,
-            peek_transcript: TranscriptUpdate.t() | nil
+            peek_transcript: TranscriptUpdate.t() | nil,
+            detached_spans: [pid()]
           }
 
   @doc "Builds a self-contained submission, including a transcript seed, for a new renderer or an independent caller."
@@ -65,34 +68,64 @@ defmodule MingaEditor.Renderer.Submission do
     }
   end
 
-  @doc "Builds a delta against the same renderer process's last submitted source revisions."
-  @spec delta(Intent.t(), revisions(), revisions(), revisions(), TranscriptUpdate.t() | nil) ::
-          t()
+  @doc """
+  Builds a delta against the same renderer process's last submitted source revisions.
+
+  A changed highlight whose absolute spans are the ones last submitted for its buffer (`previous_spans`) travels without them, and `materialize/3` takes them from the highlight the renderer retains. A buffer edit then sends the line store and the small fields, not the span tuple.
+  """
+  @spec delta(
+          Intent.t(),
+          revisions(),
+          span_identities(),
+          revisions(),
+          revisions(),
+          TranscriptUpdate.t() | nil
+        ) :: t()
   def delta(
         %Intent{} = intent,
         previous_highlights,
+        previous_spans,
         previous_semantics,
         semantic_revisions,
         transcript
       ) do
     highlight_revisions = intent.frame.highlighting.revisions
 
+    changed =
+      changed_values(
+        intent.frame.highlighting.highlights,
+        highlight_revisions,
+        previous_highlights
+      )
+
+    detached =
+      for {buffer, highlight} <- changed,
+          Map.fetch(previous_spans, buffer) == {:ok, Highlight.span_identity(highlight)},
+          do: buffer
+
     %__MODULE__{
       intent: pack(intent),
       transcript: transcript,
       mode: :delta,
       highlights:
-        changed_values(
-          intent.frame.highlighting.highlights,
-          highlight_revisions,
-          previous_highlights
-        ),
+        Enum.reduce(detached, changed, fn buffer, changed ->
+          Map.update!(changed, buffer, &Highlight.detach_spans/1)
+        end),
+      detached_spans: detached,
       semantic_tokens:
         changed_values(intent.frame.semantic_tokens, semantic_revisions, previous_semantics),
       removed_highlights: removed_buffers(previous_highlights, highlight_revisions),
       removed_semantic_tokens: removed_buffers(previous_semantics, semantic_revisions)
     }
   end
+
+  @doc "Returns the absolute span identity of every highlight in the intent, for the next `delta/6`."
+  @spec span_identities(Intent.t()) :: span_identities()
+  def span_identities(%Intent{} = intent),
+    do:
+      Map.new(intent.frame.highlighting.highlights, fn {buffer, hl} ->
+        {buffer, Highlight.span_identity(hl)}
+      end)
 
   @doc "Returns the transcript update the renderer must admit before scheduling this frame."
   @spec transcript(t()) :: TranscriptUpdate.t() | nil
@@ -135,8 +168,12 @@ defmodule MingaEditor.Renderer.Submission do
   end
 
   def materialize(%__MODULE__{mode: :delta} = submission, highlights, semantic_tokens) do
-    highlights =
-      highlights |> Map.drop(submission.removed_highlights) |> Map.merge(submission.highlights)
+    changed =
+      Enum.reduce(submission.detached_spans, submission.highlights, fn buffer, changed ->
+        Map.update!(changed, buffer, &Highlight.attach_spans(&1, Map.get(highlights, buffer)))
+      end)
+
+    highlights = highlights |> Map.drop(submission.removed_highlights) |> Map.merge(changed)
 
     semantic_tokens =
       semantic_tokens

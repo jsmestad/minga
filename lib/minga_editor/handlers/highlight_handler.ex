@@ -84,6 +84,20 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end
   end
 
+  # ── syntax_unavailable ───────────────────────────────────────────────────
+
+  # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
+  def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
+      when is_pid(buffer_pid) do
+    with {:ok, highlight} <- HighlightSync.fetch_highlight(state, buffer_pid),
+         {:ok, cleared} <- Highlight.clear_syntax(highlight, generation) do
+      state = HighlightSync.put_highlight(state, buffer_pid, cleared)
+      {state, frame_effects(state, buffer_pid)}
+    else
+      _unknown_or_foreign -> {state, []}
+    end
+  end
+
   # ── highlight_names ──────────────────────────────────────────────────────
 
   def handle(state, {:minga_highlight, {:highlight_names, buffer_pid, names}})
@@ -297,18 +311,27 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     {HighlightSync.put_highlight(state, pid, completed), []}
   end
 
+  # The parser sends a result's line spans right after its spans, and windows paint from the line spans.
+  # So the frame for this result is scheduled when the line spans arrive: one frame per result.
   defp apply_correlated(state, pid, highlight, correlation, {:highlight_spans, spans}) do
     updated =
       highlight
       |> Highlight.put_spans(highlight.version + 1, spans)
       |> Highlight.accept_correlation(correlation)
 
-    install_spans(state, pid, updated)
+    state = HighlightSync.put_highlight(state, pid, updated)
+    {state, highlight_span_effects(state, pid)}
   end
 
-  # Slice 2 of #4475 stores the line spans; until then they change nothing, not even the accepted correlation.
-  defp apply_correlated(state, _pid, _highlight, _correlation, {:highlight_line_spans, _lines}),
-    do: {state, []}
+  defp apply_correlated(state, pid, highlight, correlation, {:highlight_line_spans, lines}) do
+    updated =
+      highlight
+      |> Highlight.put_line_spans(correlation, lines)
+      |> Highlight.accept_correlation(correlation)
+
+    state = HighlightSync.put_highlight(state, pid, updated)
+    {state, frame_effects(state, pid)}
+  end
 
   defp apply_correlated(state, pid, _highlight, correlation, payload) do
     {state, effects} = apply_payload(state, pid, correlation, payload)
@@ -334,20 +357,26 @@ defmodule MingaEditor.Handlers.HighlightHandler do
           {EditorState.t(), [highlight_effect()]}
   defp install_spans(state, pid, updated) do
     state = HighlightSync.put_highlight(state, pid, updated)
-    {state, highlight_span_effects(state, pid)}
+    {state, highlight_span_effects(state, pid) ++ frame_effects(state, pid)}
   end
 
+  # New spans ask for semantic tokens, and prettification of the active buffer.
+  # The frame is separate: spans without line spans (an uncorrelated event) draw one.
+  # A parse's spans leave the frame to its line spans.
   @spec highlight_span_effects(EditorState.t(), pid()) :: [highlight_effect()]
-  defp highlight_span_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid) do
-    [{:request_semantic_tokens, pid}, {:prettify_symbols, pid}, :render]
-  end
+  defp highlight_span_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid),
+    do: [{:request_semantic_tokens, pid}, {:prettify_symbols, pid}]
 
   defp highlight_span_effects(%EditorState{} = state, pid) do
-    if buffer_visible_in_window?(state, pid) do
-      [{:request_semantic_tokens, pid}, :render]
-    else
-      []
-    end
+    if buffer_visible_in_window?(state, pid), do: [{:request_semantic_tokens, pid}], else: []
+  end
+
+  # The frame a highlight change draws: for the active buffer, or one a window shows.
+  @spec frame_effects(EditorState.t(), pid()) :: [highlight_effect()]
+  defp frame_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid), do: [:render]
+
+  defp frame_effects(%EditorState{} = state, pid) do
+    if buffer_visible_in_window?(state, pid), do: [:render], else: []
   end
 
   @spec handle_conceal_spans(EditorState.t(), pid(), [map()]) ::

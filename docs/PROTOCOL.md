@@ -685,7 +685,7 @@ layer:         u16           0 for the outer language, 1 or more for an injected
 
 Total size: 13 + count × 14 bytes.
 
-**Behavior:** Spans are sorted by `(start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC)`. The BEAM uses a first-wins walk: the first span covering a byte position determines its style. Higher-layer spans (from injection languages) take priority over lower-layer spans (from the outer language) at the same position.
+**Behavior:** Spans are sorted by `(start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC)`. Spans equal in all four keep the order in which the query cursor yields them within their match: parent node before child, and a node's names in the order the pattern lists them. So one node captured as `(comment) @comment @spell` lists `comment` first in every result. The BEAM uses a first-wins walk: the first span covering a byte position determines its style. Higher-layer spans (from injection languages) take priority over lower-layer spans (from the outer language) at the same position.
 
 ### `0x41` highlight_line_spans
 

@@ -98,6 +98,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
              [
                :caches,
                :composed_highlights,
+               :edit_histories,
                :focus_tree,
                :font_registry,
                :frame_admission,
@@ -147,6 +148,23 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
     assert {dropped, true} = State.drop_buffer_down(state, second_ref, second)
     assert dropped.resident_windows == %{}
     assert dropped.observed_buffers.monitors == %{}
+  end
+
+  test "a buffer's edit history lasts as long as the renderer observes the buffer" do
+    first = start_supervised!({Minga.Buffer.Process, content: "first"}, id: :first_buffer)
+    second = start_supervised!({Minga.Buffer.Process, content: "second"}, id: :second_buffer)
+    {state, _} = BufferChanges.prepare(State.new([]), intent(first, 0))
+    assert Map.has_key?(state.edit_histories, first)
+
+    # A buffer the windows no longer show keeps no history.
+    {state, _} = BufferChanges.prepare(state, intent(second, 0))
+    assert Map.keys(state.edit_histories) == [second]
+
+    # Nor does a buffer that went down.
+    assert {dropped, true} =
+             State.drop_buffer_down(state, state.observed_buffers.monitors[second], second)
+
+    assert dropped.edit_histories == %{}
   end
 
   test "focused receipt excludes resident/cache stores and stays within a fixed small bound" do

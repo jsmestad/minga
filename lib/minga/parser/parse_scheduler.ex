@@ -2,7 +2,7 @@ defmodule Minga.Parser.ParseScheduler do
   @moduledoc """
   Pure global admission state for editor-buffer parser synchronization.
 
-  The parser Port is single-threaded, so the manager admits one buffer snapshot or parse at a time. Repeated readiness signals coalesce by buffer PID.
+  The parser Port is single-threaded, so the manager admits one buffer snapshot or parse at a time. Repeated readiness signals coalesce by buffer PID. Only the snapshot request carries a timeout; a parse that never answers is caught by the stall timer of `Minga.Parser.InFlight`.
   """
 
   @type t :: %__MODULE__{
@@ -71,6 +71,11 @@ defmodule Minga.Parser.ParseScheduler do
       when is_pid(active) and is_reference(timer_ref) do
     %{scheduler | timeout_token: token, timeout_ref: timer_ref}
   end
+
+  @doc "Forgets the timeout of the active admission, whose timer the caller cancelled."
+  @spec disarm_timeout(t()) :: t()
+  def disarm_timeout(%__MODULE__{} = scheduler),
+    do: %{scheduler | timeout_token: nil, timeout_ref: nil}
 
   @doc "Returns whether a timeout belongs to the current active admission."
   @spec timeout?(t(), pid(), term()) :: boolean()

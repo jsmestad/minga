@@ -102,16 +102,43 @@ defmodule Minga.Buffer.EditDelta do
   """
   @spec line_splices([t()]) :: [line_splice()]
   def line_splices(deltas) when is_list(deltas) do
+    {splices, _coverage} = line_splices_with_coverage(deltas)
+    splices
+  end
+
+  @doc """
+  Returns `line_splices/1` and whether its splices replace only lines the deltas changed.
+
+  `:exact` means every line the splices insert is a line some delta touched. `:widened` means more than #{@max_line_hunks} separate runs of changed lines were merged into fewer splices, so the splices also replace the unchanged lines between merged runs.
+  """
+  @spec line_splices_with_coverage([t()]) :: {[line_splice()], :exact | :widened}
+  def line_splices_with_coverage(deltas) when is_list(deltas) do
+    {hunks, coverage} = splice_hunks(deltas)
+
     {splices, _shift} =
-      []
-      |> apply_to_hunks(deltas)
-      |> limit_hunks()
-      |> Enum.map_reduce(0, fn {first, last, net}, shift ->
+      Enum.map_reduce(hunks, 0, fn {first, last, net}, shift ->
         insert_count = last - first + 1
         {{first - shift, insert_count - net, insert_count}, shift + net}
       end)
 
-    splices
+    {splices, coverage}
+  end
+
+  # The hunks of `apply_to_hunks/2` from no prior range, limited, and whether a limit merged any of them.
+  @spec splice_hunks([t()]) :: {[hunk()], :exact | :widened}
+  defp splice_hunks(deltas) do
+    {hunks, coverage} =
+      Enum.reduce(deltas, {[], :exact}, fn delta, {hunks, coverage} ->
+        hunks = apply_to_hunks_once(delta, hunks)
+
+        if Enum.count_until(hunks, 2 * @max_line_hunks + 1) > 2 * @max_line_hunks,
+          do: {limit_hunks(hunks), :widened},
+          else: {hunks, coverage}
+      end)
+
+    if Enum.count_until(hunks, @max_line_hunks + 1) > @max_line_hunks,
+      do: {limit_hunks(hunks), :widened},
+      else: {hunks, coverage}
   end
 
   @doc "Returns the current-coordinate line ranges that ascending line splices insert."

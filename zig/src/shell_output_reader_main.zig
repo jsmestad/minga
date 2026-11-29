@@ -4,9 +4,7 @@ const std = @import("std");
 const posix = std.posix;
 const c = std.c;
 const is_darwin = @import("builtin").os.tag == .macos;
-const darwin = if (is_darwin) @cImport({
-    @cInclude("sys/select.h");
-}) else struct {};
+const darwin = if (is_darwin) @import("darwin_select") else struct {};
 
 extern "c" fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
 extern "c" fn mkfifo(path: [*:0]const u8, mode: c.mode_t) c_int;
@@ -58,13 +56,13 @@ fn serve(channel: *Channel) !void {
     if (!std.unicode.utf8ValidateSlice(root)) return error.InvalidTemporaryDirectoryEncoding;
 
     var directory_buffer: [std.fs.max_path_bytes]u8 = undefined;
-    const directory = try std.fmt.bufPrintZ(&directory_buffer, "{s}/minga-shell-output-XXXXXX", .{root});
+    const directory = try std.mem.printSentinel(&directory_buffer, "{s}/minga-shell-output-XXXXXX", .{root}, 0);
     if (mkdtemp(directory) == null) return error.CreatePrivateDirectoryFailed;
     defer _ = c.rmdir(directory);
     if (c.chmod(directory, 0o700) != 0) return error.SetDirectoryPermissionsFailed;
 
     var fifo_buffer: [std.fs.max_path_bytes]u8 = undefined;
-    const fifo = try std.fmt.bufPrintZ(&fifo_buffer, "{s}/output", .{directory});
+    const fifo = try std.mem.printSentinel(&fifo_buffer, "{s}/output", .{directory}, 0);
     if (mkfifo(fifo, 0o600) != 0) return error.CreateFifoFailed;
     defer _ = c.unlink(fifo);
     if (c.chmod(fifo, 0o600) != 0) return error.SetFifoPermissionsFailed;
@@ -100,7 +98,7 @@ fn serve(channel: *Channel) !void {
             request_len += n;
             if (request_len >= 4 and std.mem.readInt(u32, request[0..4], .big) != 1) return error.InvalidRequestLength;
             if (request_len == request.len) {
-                if (request[4] != @intFromEnum(Tag.demand)) return error.InvalidRequestTag;
+                if (request[4] != @backingInt(Tag.demand)) return error.InvalidRequestTag;
                 if (pending) return error.DemandAlreadyPending;
                 request_len = 0;
                 pending = true;
@@ -269,7 +267,7 @@ const Channel = struct {
     fn writeFrame(self: *Channel, tag: Tag, bytes: []const u8) !void {
         var header: [5]u8 = undefined;
         std.mem.writeInt(u32, header[0..4], @intCast(bytes.len + 1), .big);
-        header[4] = @intFromEnum(tag);
+        header[4] = @backingInt(tag);
         self.frame_in_progress = true;
         try self.writeAll(&header);
         try self.writeAll(bytes);

@@ -95,7 +95,8 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
         warning_fg: 0x694104
       },
       popup: %{border_fg: p.overlay2},
-      editor: %{split_border_fg: p.overlay2}
+      editor: %{split_border_fg: p.overlay2},
+      modeline: %{mode_colors: %{normal: {p.base, @latte_accent_ink}}}
     }
   end
 

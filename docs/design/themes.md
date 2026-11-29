@@ -111,12 +111,14 @@ Ratios against the surface each role sits on (the editor background, or surface_
 
 Every built-in theme now meets its targets. The fixes that got there:
 
-- **Latte** darkens needs-you (`#D35400`), warning (`#A86D10`), done (`#388E25`) and group (`#1650C0`), and moves waiting and the popup and pane borders up one step on the neutral ramp to overlay2. Ordinary line numbers use subtext1. The current number uses the deeper blue from the group role, which reaches 4.5:1 on both the editor background and the cursor band.
+- **Latte** darkens needs-you (`#D35400`), warning (`#A86D10`), done (`#388E25`) and group (`#1650C0`), and moves waiting and the popup and pane borders up one step on the neutral ramp to overlay2. Ordinary line numbers use subtext1. The current number uses the deeper blue from the group role, which reaches 4.5:1 on both the editor background and the cursor band. The Normal mode pill uses the same blue behind its light label.
 - **astrodark** moves waiting and the popup and pane borders up one step on its neutral ramp, to the comment grey `#696C76`, and lifts line numbers to `#858892`.
 - **Catppuccin Frappé, Macchiato and Mocha** draw group labels in lavender, which reads at 4.5:1 on the popup surface, and line numbers in overlay2.
 - **doom_one, one_dark and one_light** move waiting to a value that reaches 3:1 and lift line numbers to 4.5:1; one_dark and one_light lift group labels to 4.5:1, one_light darkens its popup border, and all three raise pane split borders to 3:1. The minimal fallback theme lifts its muted grey and border the same way.
 
 These are theme fixes, not design changes, and the storyboard factory's light-theme renders are how they stay fixed.
+
+File-tab labels use full tab ink; the active marker and background still show which file has focus. In the terminal an icon without its own colour inherits the label ink. The terminal draws end-of-buffer tildes in the line-number ink instead of borrowing muted chrome text.
 
 ## On the design canvas
 

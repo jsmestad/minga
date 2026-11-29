@@ -188,7 +188,7 @@ func (m Model) renderTabs(tabBar protocol.TabBar, width int) string {
 	editorBG := m.editorBackground()
 	rowStyle := lipgloss.NewStyle().Background(chromeBG).Width(width)
 	activeStyle := lipgloss.NewStyle().Bold(true).Foreground(theme.TabActiveText()).Background(editorBG).Padding(padding(spaceHairline, spaceSM))
-	inactiveStyle := lipgloss.NewStyle().Foreground(theme.TabInactiveText()).Background(chromeBG).Padding(padding(spaceHairline, spaceSM))
+	inactiveStyle := lipgloss.NewStyle().Foreground(theme.TabActiveText()).Background(chromeBG).Padding(padding(spaceHairline, spaceSM))
 	rendered := make([]string, 0, len(tabBar.Tabs))
 	for _, tab := range tabBar.Tabs {
 		tabBG := chromeBG

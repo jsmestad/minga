@@ -242,9 +242,9 @@ Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairn
 36 74-74 #7c7f93 #eff1f5 -
 36 75-149 #4c4f69 #eff1f5 -
 37 0-0 #8c8fa1 #e6e9ef -
-37 1-1 #4c4f69 #1e66f5 -
-37 2-7 #eff1f5 #1e66f5 bold
-37 8-8 #4c4f69 #1e66f5 -
+37 1-1 #4c4f69 #1650c0 -
+37 2-7 #eff1f5 #1650c0 bold
+37 8-8 #4c4f69 #1650c0 -
 37 9-19 #4c4f69 #e6e9ef -
 37 20-34 #8839ef #e6e9ef -
 37 35-149 #4c4f69 #e6e9ef -

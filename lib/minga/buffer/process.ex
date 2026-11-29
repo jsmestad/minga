@@ -4711,7 +4711,7 @@ defmodule Minga.Buffer.Process do
   # Records an agent's whole-content replacement as one undo entry with one patch per changed
   # region, so each change keeps its author and step. The document, cursor, decorations, dirty
   # state, version and change event match `replace_content_preserving_cursor_state/3`, and an
-  # unchanged replacement still records one empty patch, as that path does.
+  # unchanged replacement is no edit, as on that path.
   @spec replace_content_by_changes(
           state(),
           String.t(),
@@ -4731,13 +4731,17 @@ defmodule Minga.Buffer.Process do
       |> Document.new()
       |> Document.move_to(Document.cursor(state.document))
 
-    patches = replacement_patches(state.document, new_document, geometry)
+    if unchanged_replacement?(state, new_document) do
+      keep_unchanged_content(state, new_document)
+    else
+      patches = replacement_patches(state.document, new_document, geometry)
 
-    state
-    |> record_replacement(new_document, source, patches, origins, geometry)
-    |> mark_dirty()
-    |> Map.put(:decorations, Decorations.new())
-    |> record_installed(state.document, EditSource.from_undo_source(source))
+      state
+      |> record_replacement(new_document, source, patches, origins, geometry)
+      |> mark_dirty()
+      |> Map.put(:decorations, Decorations.new())
+      |> record_installed(state, EditSource.from_undo_source(source))
+    end
   end
 
   @spec record_replacement(
@@ -4814,9 +4818,24 @@ defmodule Minga.Buffer.Process do
 
   @spec replace_content_document_state(state(), Document.t(), BufState.edit_source()) :: state()
   defp replace_content_document_state(state, new_document, source) do
-    event_source = EditSource.from_undo_source(source)
-    apply_operation(state, {:full, new_document}, event_source, {:force_full, source, :clear})
+    if unchanged_replacement?(state, new_document) do
+      keep_unchanged_content(state, new_document)
+    else
+      event_source = EditSource.from_undo_source(source)
+      apply_operation(state, {:full, new_document}, event_source, {:force_full, source, :clear})
+    end
   end
+
+  # A replacement with the text the buffer already holds is no edit: no undo entry, no new version, no dirty mark
+  # and no change for consumers, so the parser, the renderer and language servers keep what they have. Only the
+  # cursor moves where the replacement would have put it.
+  @spec unchanged_replacement?(state(), Document.t()) :: boolean()
+  defp unchanged_replacement?(state, new_document),
+    do: Document.content(state.document) == Document.content(new_document)
+
+  @spec keep_unchanged_content(state(), Document.t()) :: state()
+  defp keep_unchanged_content(state, new_document),
+    do: %{state | document: Document.move_to(state.document, Document.cursor(new_document))}
 
   @spec record_operation(state(), Operation.result(), EditSource.t()) :: state()
   defp record_operation(state, :unchanged, _event_source), do: state
@@ -4884,7 +4903,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_batch(new_buf, undo_source, patches)
     |> mark_dirty()
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(
@@ -4896,7 +4915,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_force(new_buf, undo_source, delta)
     |> mark_dirty()
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:force_full, undo_source, :clear}) do
@@ -4908,7 +4927,7 @@ defmodule Minga.Buffer.Process do
     # replace_generated_content and accept_saved_content. They are reset before
     # the change is recorded, so recording it has nothing to move.
     |> Map.put(:decorations, Decorations.new())
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:full, undo_source, :clear}) do
@@ -5425,18 +5444,30 @@ defmodule Minga.Buffer.Process do
     state
     |> restore_candidate(restore, history)
     |> restore_swap()
-    |> record_installed(state.document, EditSource.from_undo_source(restore.source))
+    |> record_installed(state, EditSource.from_undo_source(restore.source))
   end
 
   # An undo, a redo, a batch, a find and replace or a content replacement installs a whole document. Its consumers
   # are told the edits that lead there, so the parser, the renderer, decorations and a window's folds follow it as
-  # they follow typing. A change too large to describe, or one that changed no byte, resets them as before.
-  @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
+  # they follow typing. A change too large to describe resets them.
+  # Invariant: whenever the version changes, consumers are told, and unchanged text never makes them start over.
+  # So a change that leaves every byte as it was and keeps the version is not published at all, and one that moves
+  # the version is published as one zero-width edit at the start of the document, which every consumer follows as
+  # an edit that changed nothing.
+  @spec record_installed(state(), state(), EditSource.t()) :: state()
   defp record_installed(state, previous, source) do
-    case DocumentChange.describe(previous, state.document, @max_described_bytes) do
+    case DocumentChange.describe(previous.document, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
-      _unchanged_or_too_large -> clear_edits(state, source)
+      :unchanged -> record_unchanged(state, previous, source)
+      :too_large -> clear_edits(state, source)
     end
+  end
+
+  @spec record_unchanged(state(), state(), EditSource.t()) :: state()
+  defp record_unchanged(state, previous, source) do
+    if BufState.version(state) == BufState.version(previous),
+      do: state,
+      else: record_described(state, [EditDelta.insertion(0, {0, 0}, "", {0, 0})], source)
   end
 
   # Records deltas that describe a document already installed, each under its own change-log sequence.

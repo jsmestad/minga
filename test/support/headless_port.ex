@@ -628,14 +628,24 @@ defmodule Minga.Test.HeadlessPort do
   end
 
   defp apply_command(
-         <<@op_gui_resident_semantics, _size::32, 1, _mode, window_id::16,
-           _header::binary-size(36), flags, cursor_row::32, cursor_col::16, overlays::binary>>,
+         <<@op_gui_resident_semantics, _size::32, 1, mode, window_id::16, _content_epoch::32,
+           _base_revision::32, _result_revision::32, target_row_revision::32,
+           _boundaries::binary-size(20), flags, cursor_row::32, cursor_col::16,
+           overlays::binary>>,
          state
        ) do
     overlays =
       if (flags &&& 0x02) != 0,
         do: binary_part(overlays, 7, byte_size(overlays) - 7),
         else: overlays
+
+    row_revision =
+      check_row_revision!(
+        state.windows |> Map.get(window_id, %{}) |> Map.get(:semantic_row_revision),
+        mode,
+        target_row_revision,
+        resident_row_splice_count(overlays, flags)
+      )
 
     selection =
       if (flags &&& 0x04) != 0 do
@@ -656,11 +666,13 @@ defmodule Minga.Test.HeadlessPort do
       selection: selection
     }
 
-    %{
-      state
-      | windows:
-          Map.update!(state.windows, window_id, &Map.put(&1, :resident_semantics, semantics))
-    }
+    update = fn window ->
+      window
+      |> Map.put(:resident_semantics, semantics)
+      |> Map.put(:semantic_row_revision, row_revision)
+    end
+
+    %{state | windows: Map.update!(state.windows, window_id, update)}
   end
 
   defp apply_command(<<@op_gui_gutter, _rest::binary>> = binary, state) do
@@ -2062,5 +2074,41 @@ defmodule Minga.Test.HeadlessPort do
         blank_cell
       end
     end
+  end
+
+  # The Go and Swift frontends move a resident text store to its next revision only by applying row splices, and
+  # reject a semantics delta whose target row revision says otherwise (docs/GUI_PROTOCOL.md, gui_resident_semantics).
+  # A keyframe may name any positive revision.
+  @spec check_row_revision!(pos_integer() | nil, 0 | 1, pos_integer(), non_neg_integer()) ::
+          pos_integer()
+  defp check_row_revision!(_previous, 0, target, _splices), do: target
+
+  defp check_row_revision!(previous, 1, target, splices) when is_integer(previous) do
+    expected = if splices > 0, do: previous + 1, else: previous
+
+    if target != expected do
+      raise ArgumentError,
+            "resident semantics delta names row revision #{target}, but a frontend at #{previous} " <>
+              "applying #{splices} row splices reaches #{expected}"
+    end
+
+    target
+  end
+
+  defp check_row_revision!(nil, 1, _target, _splices),
+    do: raise(ArgumentError, "resident semantics delta before any keyframe")
+
+  # The row-rank splice count, after the optional selection and the guide configuration.
+  @spec resident_row_splice_count(binary(), non_neg_integer()) :: non_neg_integer()
+  defp resident_row_splice_count(overlays, flags) do
+    rest =
+      if (flags &&& 0x04) != 0,
+        do: binary_part(overlays, 13, byte_size(overlays) - 13),
+        else: overlays
+
+    <<_tab_width, _active_col::16, guide_count::16, rest::binary>> = rest
+    guide_bytes = guide_count * 2
+    <<_guide_cols::binary-size(^guide_bytes), splice_count::16, _rest::binary>> = rest
+    splice_count
   end
 end

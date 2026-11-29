@@ -432,6 +432,74 @@ defmodule MingaEditor.Renderer.SubmissionTest do
            }) == []
   end
 
+  test "a buffer change without a parse result sends the highlight without its absolute spans", %{
+    editor: editor,
+    buffer: buffer,
+    render: render
+  } do
+    text = Enum.map_join(0..999, "\n", fn _ -> "word word" end)
+    spans = for line <- 0..999, col <- 0..8, do: Span.new(line * 10 + col, line * 10 + col + 1, 0)
+    lines = spans |> Minga.Test.LineSpansEncoder.encode(text) |> as_port_slices()
+
+    parsed =
+      Highlight.new()
+      |> Highlight.put_names(["keyword"])
+      |> Highlight.put_spans(1, spans)
+      |> Highlight.put_line_spans(EventCorrelation.new(make_ref(), 1, 0), lines)
+
+    editor = put_highlight(editor, buffer, parsed)
+    {render, first} = submit(render, editor)
+
+    {receiver, _intent, _admission} =
+      RendererState.receive_submission(RendererState.new([]), first)
+
+    # The edit splices the line store; the absolute spans are the ones the renderer already holds.
+    edited =
+      Highlight.apply_buffer_change(
+        parsed,
+        Minga.Buffer.EditDelta.insertion(0, {0, 0}, "x", {0, 1}),
+        1
+      )
+
+    edited_editor = put_highlight(editor, buffer, edited)
+    {render, after_edit} = submit(render, edited_editor)
+
+    assert :erts_debug.flat_size(after_edit) * 4 < :erts_debug.flat_size(first)
+    {receiver, restored, _admission} = RendererState.receive_submission(receiver, after_edit)
+    assert Map.fetch!(restored.frame.highlighting.highlights, buffer) == edited
+
+    # New absolute spans travel again.
+    reparsed = Highlight.put_spans(edited, 2, spans)
+    {_render, after_parse} = submit(render, put_highlight(editor, buffer, reparsed))
+    assert :erts_debug.flat_size(after_parse) > :erts_debug.flat_size(after_edit) * 4
+    {_receiver, restored, _admission} = RendererState.receive_submission(receiver, after_parse)
+    assert Map.fetch!(restored.frame.highlighting.highlights, buffer) == reparsed
+  end
+
+  # The parser's line binaries are slices of one message, which another process receives as references.
+  defp as_port_slices(lines) do
+    frame = lines |> Tuple.to_list() |> IO.iodata_to_binary()
+
+    {slices, _at} =
+      lines
+      |> Tuple.to_list()
+      |> Enum.map_reduce(0, fn line, at ->
+        {binary_part(frame, at, byte_size(line)), at + byte_size(line)}
+      end)
+
+    List.to_tuple(slices)
+  end
+
+  test "spans are restored only from a held highlight of the same span identity" do
+    spans = [Span.new(0, 4, 0)]
+    held = Highlight.new() |> Highlight.put_spans(1, spans)
+    other = Highlight.put_spans(held, 2, spans)
+
+    assert Highlight.attach_spans(Highlight.detach_spans(held), held) == held
+    refute Highlight.has_spans?(Highlight.attach_spans(Highlight.detach_spans(held), other))
+    refute Highlight.has_spans?(Highlight.attach_spans(Highlight.detach_spans(held), nil))
+  end
+
   @spec collect_boundary([atom()], map(), map(), {pid(), pid()}) :: :ok
   def collect_boundary(_event, measurements, metadata, {parent, renderer})
       when self() == renderer do
