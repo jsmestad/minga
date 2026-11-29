@@ -1168,12 +1168,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp compose_decoration_fold_header_entry(
          buf_line,
          hidden,
-         {line_text, hl_segments, line_byte_offset},
+         {line_text, hl_segments, _line_byte_offset},
          ctx,
          retain_ctx
        ) do
     text = decoration_fold_summary(hidden)
-    line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx, line_byte_offset)
+    line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx)
 
     %Row{
       row_id: Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line)),
