@@ -99,7 +99,7 @@ struct AgentPromptPresentationTests {
         return try GUIWindowContent(
             windowId: 65534, fullRefresh: true, contentEpoch: 7, cursorRow: cursorRow, cursorCol: 0, cursorShape: .beam,
             rows: texts.enumerated().map { index, text in
-                GUIVisualRow(rowType: .normal, rowId: UInt64(index + 1), bufLine: bufferLines?[index] ?? viewportTop, contentHash: UInt32(index + 1), text: text,
+                GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: bufferLines?[index] ?? viewportTop, contentHash: UInt32(index + 1), text: text,
                     spans: [GUIHighlightSpan(startCol: 0, endCol: 24, fg: 0xFFFFFF, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)])
             },
             selection: selection ? GUISelectionOverlay(type: .char, startRow: 0, startCol: 0, endRow: UInt16(texts.count - 1), endCol: 1) : nil,

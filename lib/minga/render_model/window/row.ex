@@ -5,6 +5,11 @@ defmodule Minga.RenderModel.Window.Row do
   Row ids use the fixed unsigned 64-bit layout `kind:4 | source_id:32 |
   row_slot:28`. Producers must allocate stable row slots; this module never
   hashes, truncates, or derives a positional fallback.
+
+  Every row stands for a number of source lines (`source_lines/1`), and the wire carries that number on every row. The
+  row type fixes it, except for a `:fold_start` row, which holds its own count in `source_lines`: its header line plus
+  the lines the closed fold hides. A frontend derives a resident row's source line from these counts, so a fold
+  header's count is part of its content hash (`compute_fold_hash/3`).
   """
 
   import Bitwise
@@ -15,6 +20,8 @@ defmodule Minga.RenderModel.Window.Row do
   @source_shift 28
   @max_source_id 0xFFFF_FFFF
   @max_row_slot 0x0FFF_FFFF
+  # The resident store packs a chunk's line total into 32 bits, so one row stands for at most this many lines.
+  @max_source_lines 67_108_862
 
   @enforce_keys [:row_id, :row_type, :buf_line, :text, :spans]
   defstruct row_id: 0,
@@ -23,7 +30,8 @@ defmodule Minga.RenderModel.Window.Row do
             visual_index: 0,
             text: "",
             spans: [],
-            content_hash: 0
+            content_hash: 0,
+            source_lines: nil
 
   @type row_type :: :normal | :fold_start | :virtual_line | :block | :wrap_continuation
   @type identity_kind ::
@@ -43,7 +51,8 @@ defmodule Minga.RenderModel.Window.Row do
           visual_index: non_neg_integer(),
           text: String.t(),
           spans: [Span.t()],
-          content_hash: non_neg_integer()
+          content_hash: non_neg_integer(),
+          source_lines: pos_integer() | nil
         }
 
   @doc "Builds an injective row id from identity kind, durable source, and stable slot."
@@ -68,9 +77,41 @@ defmodule Minga.RenderModel.Window.Row do
     %{row | buf_line: buf_line}
   end
 
-  @doc "Computes a content hash for cache invalidation, not identity."
+  @doc """
+  Computes the content hash of a row that is not a fold header.
+
+  A row reference on the wire carries only the row id and this hash, so the hash covers every other field a
+  frontend keeps for the row. The row type is part of the id.
+  """
   @spec compute_hash(String.t(), [Span.t()]) :: non_neg_integer()
   def compute_hash(text, spans), do: :erlang.phash2({text, spans})
+
+  @doc "Computes the content hash of a fold header, which also covers the number of source lines it stands for."
+  @spec compute_fold_hash(String.t(), [Span.t()], pos_integer()) :: non_neg_integer()
+  def compute_fold_hash(text, spans, source_lines)
+      when is_integer(source_lines) and source_lines >= 1 and source_lines <= @max_source_lines,
+      do: :erlang.phash2({text, spans, source_lines})
+
+  @doc "Returns the largest number of source lines one row can stand for."
+  @spec max_source_lines() :: pos_integer()
+  def max_source_lines, do: @max_source_lines
+
+  @doc """
+  Returns the number of source lines the row stands for.
+
+  A normal row starts one line. A fold header stands for its own line and the lines its fold hides. Wrap
+  continuations, virtual lines and block rows stand for none: they belong to the line before them.
+  """
+  @spec source_lines(t()) :: non_neg_integer()
+  def source_lines(%__MODULE__{row_type: :normal}), do: 1
+
+  def source_lines(%__MODULE__{row_type: :fold_start, source_lines: count})
+      when is_integer(count) and count >= 1 and count <= @max_source_lines,
+      do: count
+
+  def source_lines(%__MODULE__{row_type: type})
+      when type in [:wrap_continuation, :virtual_line, :block],
+      do: 0
 
   @spec decoration_kind(row_type()) :: identity_kind()
   defp decoration_kind(:fold_start), do: :decoration_fold

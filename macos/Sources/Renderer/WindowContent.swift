@@ -169,20 +169,75 @@ public struct GUIHighlightSpan: Sendable, Equatable {
 /// The BEAM has already resolved word wrap, folding, virtual text splicing,
 /// and conceal ranges. The `text` field is the final composed UTF-8 string.
 public struct GUIVisualRow: Sendable, Equatable {
-    public let rowType: GUIVisualRowType
+    /// What a row shows. Only a fold header's source-line count varies, so only it is stored; every other kind implies its count.
+    public enum Kind: Sendable, Equatable {
+        case normal
+        /// A closed fold's header row, standing for its own line plus the lines the fold hides.
+        case foldStart(sourceLines: UInt32)
+        case virtualLine
+        case block
+        case wrapContinuation
+
+        /// The kind a wire row stands for, or nil when its source-line count disagrees with its type.
+        ///
+        /// A normal row stands for exactly 1 line, a fold header for 1 through `maxFoldSourceLines`, and every other row for 0.
+        public init?(rowType: GUIVisualRowType, sourceLines: UInt32) {
+            switch (rowType, sourceLines) {
+            case (.normal, 1): self = .normal
+            case (.foldStart, 1...GUIVisualRow.maxFoldSourceLines): self = .foldStart(sourceLines: sourceLines)
+            case (.virtualLine, 0): self = .virtualLine
+            case (.block, 0): self = .block
+            case (.wrapContinuation, 0): self = .wrapContinuation
+            case (.normal, _), (.foldStart, _), (.virtualLine, _), (.block, _), (.wrapContinuation, _): return nil
+            }
+        }
+    }
+
+    /// Largest source-line count a fold header may carry on the wire.
+    public static let maxFoldSourceLines: UInt32 = 67_108_862
+
+    public let kind: Kind
     public let rowId: UInt64
     public let bufLine: UInt32
     public let contentHash: UInt32
     public let text: String
     public let spans: [GUIHighlightSpan]
 
-    public init(rowType: GUIVisualRowType, rowId: UInt64, bufLine: UInt32, contentHash: UInt32, text: String, spans: [GUIHighlightSpan]) {
-        self.rowType = rowType
+    public init(kind: Kind, rowId: UInt64, bufLine: UInt32, contentHash: UInt32, text: String, spans: [GUIHighlightSpan]) {
+        self.kind = kind
         self.rowId = rowId
         self.bufLine = bufLine
         self.contentHash = contentHash
         self.text = text
         self.spans = spans
+    }
+
+    /// The wire row type, without a fold header's count.
+    public var rowType: GUIVisualRowType {
+        switch kind {
+        case .normal: .normal
+        case .foldStart: .foldStart
+        case .virtualLine: .virtualLine
+        case .block: .block
+        case .wrapContinuation: .wrapContinuation
+        }
+    }
+
+    /// Number of source lines this row stands for in a resident store.
+    ///
+    /// A normal row stands for one line and a fold header for the lines it covers. Wrap continuations, virtual lines and block rows stand for none and belong to the group of the row before them.
+    public var sourceLineCount: Int {
+        switch kind {
+        case .normal: 1
+        case .foldStart(let sourceLines): Int(sourceLines)
+        case .virtualLine, .block, .wrapContinuation: 0
+        }
+    }
+
+    /// The same row with a different buffer line, used to project a resident row onto its current line.
+    public func placed(atBufferLine line: UInt32) -> GUIVisualRow {
+        guard line != bufLine else { return self }
+        return GUIVisualRow(kind: kind, rowId: rowId, bufLine: line, contentHash: contentHash, text: text, spans: spans)
     }
 }
 
@@ -722,7 +777,7 @@ public final class GUIWindowContent: Sendable {
 
     /// Row-store origin shared by rendering, pointer hits, and accessibility.
     public var presentationRowOrigin: Int {
-        if rowStore.mode == .sequentialWrapped { return wrappedResidentAnchor ?? 0 }
+        if rowStore.mode == .residentWrapped { return wrappedResidentAnchor ?? 0 }
         guard let presentation = scrollPresentation else { return 0 }
         let anchored = rowStore.lowerBound(bufferLine: presentation.anchorTop) + Int(presentation.anchorVisualRowOffset)
         return anchored < rowStore.count ? anchored : rowStore.lowerBound(bufferLine: presentation.visibleStartLine)
@@ -730,17 +785,16 @@ public final class GUIWindowContent: Sendable {
 
     /// Last valid top when the complete wrapped document is resident.
     public var wrappedResidentMaxTop: Int? {
-        guard rowStore.mode == .sequentialWrapped, let viewport = paneGeometry?.viewport else { return nil }
+        guard rowStore.mode == .residentWrapped, let viewport = paneGeometry?.viewport else { return nil }
         return max(Int(viewport.totalVisualRows) - Int(viewport.rows), 0)
     }
 
     private static func wrappedAnchor(in store: ResidentRowStore, presentation: GUIScrollPresentation?) -> Int? {
-        guard store.mode == .sequentialWrapped, let presentation, presentation.isWrapped else { return nil }
+        guard store.mode == .residentWrapped, let presentation, presentation.isWrapped else { return nil }
         let line = presentation.anchorTop
         let offset = Int(presentation.anchorVisualRowOffset)
         if store.isEmpty { return line == 0 && offset == 0 ? 0 : nil }
-        let rank = store.lowerBound(bufferLine: line) + offset
-        return store.row(at: rank)?.bufLine == line ? rank : nil
+        return store.anchorRank(sourceLine: Int(line), visualRowOffset: offset)
     }
     /// User-facing buffer identity for the pane's accessibility text area.
     public let accessibilityLabel: String
@@ -940,7 +994,7 @@ public final class GUIWindowContent: Sendable {
                 delta, residentLimit: effectiveResidentLimit, stagingLimit: effectiveStagingLimit
             )
         }
-        guard rowStore.mode != .sequentialWrapped else {
+        guard rowStore.mode != .residentWrapped else {
             return .failure(.invalidRange(index: 0, removeCount: 0, rowCount: rowStore.count))
         }
 

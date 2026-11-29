@@ -926,8 +926,112 @@ public enum ResidentRowStoreError: Error, Sendable, Equatable {
     case contentHashMismatch(rowID: UInt64, expected: UInt32, actual: UInt32)
     /// The exact resulting resident weight exceeds policy or overflows.
     case resourcePolicy
-    /// Wrapped residence admits only source starts and soft-wrap continuations.
-    case unsupportedWrappedRowKind(GUIVisualRowType)
+    /// An unwrapped resident store received a soft-wrap continuation row.
+    case wrapContinuationInUnwrappedStore(rowID: UInt64)
+}
+
+/// The rows that one source line resolves to in a resident store.
+///
+/// A group is a row that stands for at least one source line plus the rows after it that stand for none. Line 0's group also holds any leading rows that stand for no line, and a line hidden inside a closed fold resolves to that fold's group.
+public struct ResidentSourceLineGroup: Sendable, Equatable {
+    /// First rank of the group.
+    public let firstRank: Int
+    /// Rank of the row that carries the group's count. The gutter entry and the cursor-line match belong here.
+    public let countRowRank: Int
+    /// Current source line of the count-bearing row.
+    public let firstLine: Int
+    /// Number of source lines the group stands for.
+    public let lineCount: Int
+
+    public init(firstRank: Int, countRowRank: Int, firstLine: Int, lineCount: Int) {
+        self.firstRank = firstRank
+        self.countRowRank = countRowRank
+        self.firstLine = firstLine
+        self.lineCount = lineCount
+    }
+}
+
+/// Where the next row stands in a resident store's source-line sequence.
+///
+/// It holds the sum of the counts before that row and the count of the last count-bearing row before it, which is all a row needs to find its group's line without looking back.
+struct SourceLineCursor: Sendable, Equatable {
+    /// Sum of the source-line counts of the rows already passed.
+    var lineCount = 0
+    /// Count of the last count-bearing row already passed, or 0 when there is none.
+    var lastGroupLineCount = 0
+
+    /// Current source line of `row` when it is the next row: the line of its group's count-bearing row.
+    func line(of row: GUIVisualRow) -> Int {
+        row.sourceLineCount > 0 ? lineCount : lineCount - lastGroupLineCount
+    }
+
+    mutating func advance(past row: GUIVisualRow) {
+        let count = row.sourceLineCount
+        guard count > 0 else { return }
+        lineCount += count
+        lastGroupLineCount = count
+    }
+
+    mutating func advance(past summary: SourceLineSummary) {
+        lineCount += summary.cursor.lineCount
+        if summary.cursor.lastGroupLineCount > 0 { lastGroupLineCount = summary.cursor.lastGroupLineCount }
+    }
+}
+
+/// Source-line facts of a contiguous run of resident rows, combined up the store's tree.
+///
+/// The counts let any rank find its line and any line find its rank by descent. The row types at the edges let the final store prove that every wrap continuation follows its line without a row scan.
+struct SourceLineSummary: Sendable, Equatable {
+    /// The cursor after passing every row of the run, starting from nothing.
+    private(set) var cursor = SourceLineCursor()
+    /// Type of the run's first row, nil for an empty run.
+    private(set) var firstRowType: GUIVisualRowType?
+    /// Type of the run's last row, nil for an empty run.
+    private(set) var lastRowType: GUIVisualRowType?
+    /// Whether a wrap continuation in the run follows a virtual or block row.
+    private(set) var hasDetachedContinuation = false
+
+    /// Sum of the run's source-line counts.
+    var lineCount: Int { cursor.lineCount }
+
+    init() {}
+
+    init(rows: some Sequence<GUIVisualRow>) {
+        for row in rows {
+            if let lastRowType, row.rowType == .wrapContinuation, !Self.canPrecedeContinuation(lastRowType) {
+                hasDetachedContinuation = true
+            }
+            if firstRowType == nil { firstRowType = row.rowType }
+            lastRowType = row.rowType
+            cursor.advance(past: row)
+        }
+    }
+
+    /// This run followed directly by `next`.
+    func followed(by next: SourceLineSummary) -> SourceLineSummary {
+        guard let nextFirst = next.firstRowType else { return self }
+        guard let last = lastRowType else { return next }
+        var combined = self
+        combined.cursor.advance(past: next)
+        combined.lastRowType = next.lastRowType
+        combined.hasDetachedContinuation = hasDetachedContinuation || next.hasDetachedContinuation
+            || (nextFirst == .wrapContinuation && !Self.canPrecedeContinuation(last))
+        return combined
+    }
+
+    /// Whether every wrap continuation follows a normal row, a fold header or another continuation.
+    ///
+    /// This also means a leading run of rows that stand for no line holds only virtual and block rows.
+    var continuationsFollowTheirLines: Bool {
+        !hasDetachedContinuation && firstRowType != .wrapContinuation
+    }
+
+    private static func canPrecedeContinuation(_ type: GUIVisualRowType) -> Bool {
+        switch type {
+        case .normal, .foldStart, .wrapContinuation: true
+        case .virtualLine, .block: false
+        }
+    }
 }
 
 /// One resolved immutable-base splice for atomic store application.
@@ -954,24 +1058,25 @@ struct ResidentRowMetadata: Sendable, Equatable {
     let bufferLine: UInt32
 }
 
+/// Interpretation of `bufLine` metadata stored with resident rows.
+public enum ResidentRowStoreMode: Sendable, Equatable {
+    /// Rows retain their explicit BEAM-provided buffer-line ordering.
+    case windowed
+    /// The store is the complete unwrapped document. A row's current line comes from the source-line counts before it.
+    case resident
+    /// The complete document in a wrapped presentation. Lines resolve by the same counts as `.resident`.
+    case residentWrapped
+
+    /// Whether row and semantic deltas address the complete document by visual rank.
+    public var isResident: Bool { self != .windowed }
+}
+
 /// A value-semantic, copy-on-write sequence optimized for resident editor rows.
 ///
 /// Rows live in fixed-capacity leaves of an immutable order-statistics treap.
 /// Structural edits rebuild only leaves intersecting the splice and the O(log n)
 /// tree paths above them. Durable row locators contain stable leaf identities, so
 /// rows after a splice never need their global indexes rewritten.
-/// Interpretation of `bufLine` metadata stored with resident rows.
-public enum ResidentRowStoreMode: Sendable, Equatable {
-    /// Rows retain their explicit BEAM-provided buffer-line ordering.
-    case windowed
-    /// The store is a complete unwrapped document, so row rank is the current buffer line.
-    case sequential
-    /// The complete document has one normal row per source line, then its continuations.
-    case sequentialWrapped
-
-    /// Whether row and semantic deltas address the complete document by visual rank.
-    public var isResident: Bool { self != .windowed }
-}
 
 public struct ResidentRowStore: Sendable {
     /// Maximum rows stored in one sequence leaf.
@@ -984,7 +1089,7 @@ public struct ResidentRowStore: Sendable {
         let rows: [GUIVisualRow]
         let minBufferLine: UInt32
         let maxBufferLine: UInt32
-        let normalStartCount: Int
+        let sourceLines: SourceLineSummary
         let resourceWeight: FrameResourceWeight
 
         init(id: UInt64, rows: [GUIVisualRow]) {
@@ -993,13 +1098,11 @@ public struct ResidentRowStore: Sendable {
             minBufferLine = rows.first?.bufLine ?? 0
             maxBufferLine = rows.last?.bufLine ?? 0
             var weight = FrameResourceWeight()
-            var starts = 0
             for row in rows {
                 weight = weight.addingPrevalidated(ResidentRowStore.weight(of: row))
-                if row.rowType == .normal { starts += 1 }
             }
             resourceWeight = weight
-            normalStartCount = starts
+            sourceLines = SourceLineSummary(rows: rows)
         }
     }
 
@@ -1010,7 +1113,7 @@ public struct ResidentRowStore: Sendable {
         let right: Node?
         let rowCount: Int
         let chunkCount: Int
-        let normalStartCount: Int
+        let sourceLines: SourceLineSummary
         let minBufferLine: UInt32
         let maxBufferLine: UInt32
         let resourceWeight: FrameResourceWeight
@@ -1022,7 +1125,9 @@ public struct ResidentRowStore: Sendable {
             self.right = right
             rowCount = (left?.rowCount ?? 0) + chunk.rows.count + (right?.rowCount ?? 0)
             chunkCount = (left?.chunkCount ?? 0) + 1 + (right?.chunkCount ?? 0)
-            normalStartCount = (left?.normalStartCount ?? 0) + chunk.normalStartCount + (right?.normalStartCount ?? 0)
+            sourceLines = (left?.sourceLines ?? SourceLineSummary())
+                .followed(by: chunk.sourceLines)
+                .followed(by: right?.sourceLines ?? SourceLineSummary())
             minBufferLine = left?.minBufferLine ?? chunk.minBufferLine
             maxBufferLine = right?.maxBufferLine ?? chunk.maxBufferLine
             resourceWeight = (left?.resourceWeight ?? FrameResourceWeight())
@@ -1452,8 +1557,16 @@ public struct ResidentRowStore: Sendable {
 
     /// Number of resident visual rows.
     public var count: Int { storage.root?.rowCount ?? 0 }
-    /// Number of normal source starts, cached across persistent subtree edits.
-    public var normalStartCount: Int { storage.root?.normalStartCount ?? 0 }
+    /// Sum of the rows' source-line counts, cached across persistent subtree edits. For a final resident store this is the document's line count.
+    ///
+    /// Each count is at most 2^26 and the row count is bounded by resource policy, so the sum cannot overflow `Int`.
+    public var sourceLineCount: Int { storage.root?.sourceLines.lineCount ?? 0 }
+    /// Whether every wrap continuation follows a normal row, a fold header or another continuation.
+    ///
+    /// When it holds, a leading run of rows that stand for no line contains only virtual and block rows. Splices may pass through broken states; validate the final store.
+    public var continuationsFollowTheirLines: Bool {
+        storage.root?.sourceLines.continuationsFollowTheirLines ?? true
+    }
     /// Whether the store contains no rows.
     public var isEmpty: Bool { count == 0 }
     /// Number of sequence leaf chunks.
@@ -1515,21 +1628,14 @@ public struct ResidentRowStore: Sendable {
         storage.counters.fullResets += 1
     }
 
-    /// Returns a projected row by visual index, inspecting at most one chunk.
+    /// Returns a row by visual index, inspecting at most one chunk. A resident row carries its current source line.
     public func row(at index: Int) -> GUIVisualRow? {
-        guard let location = locateRow(at: index, countSourceStarts: mode == .sequentialWrapped) else { return nil }
+        guard let location = locateRow(at: index) else { return nil }
         let row = location.chunk.rows[location.offset]
-        switch mode {
-        case .windowed:
-            return row
-        case .sequential:
-            return Self.projected(row, bufferLine: index)
-        case .sequentialWrapped:
-            var starts = location.startsBeforeChunk
-            for row in location.chunk.rows[...location.offset] where row.rowType == .normal { starts += 1 }
-            guard starts > 0 else { return nil }
-            return Self.projected(row, bufferLine: starts - 1)
-        }
+        guard mode.isResident else { return row }
+        var cursor = location.cursorBeforeChunk
+        for earlier in location.chunk.rows[..<location.offset] { cursor.advance(past: earlier) }
+        return Self.placed(row, at: cursor)
     }
 
     /// Returns the immutable wire row for identity checks, without source projection.
@@ -1538,25 +1644,70 @@ public struct ResidentRowStore: Sendable {
         return location.chunk.rows[location.offset]
     }
 
-    private func locateRow(at index: Int, countSourceStarts: Bool = false)
-        -> (chunk: Chunk, offset: Int, startsBeforeChunk: Int)?
-    {
+    private func locateRow(at index: Int) -> (chunk: Chunk, offset: Int, cursorBeforeChunk: SourceLineCursor)? {
         guard index >= 0, index < count else { return nil }
         var node = storage.root
         var remaining = index
-        var startsBeforeChunk = 0
+        var cursor = SourceLineCursor()
         while let current = node {
             let leftCount = current.left?.rowCount ?? 0
             if remaining < leftCount {
                 node = current.left
             } else {
-                if countSourceStarts { startsBeforeChunk += current.left?.normalStartCount ?? 0 }
+                if let left = current.left { cursor.advance(past: left.sourceLines) }
                 let offset = remaining - leftCount
-                if offset < current.chunk.rows.count { return (current.chunk, offset, startsBeforeChunk) }
-                if countSourceStarts { startsBeforeChunk += current.chunk.normalStartCount }
+                if offset < current.chunk.rows.count { return (current.chunk, offset, cursor) }
+                cursor.advance(past: current.chunk.sourceLines)
                 remaining = offset - current.chunk.rows.count
                 node = current.right
             }
+        }
+        return nil
+    }
+
+    /// Finds the group a source line resolves to: one descent by source-line counts and a scan inside one chunk.
+    ///
+    /// Returns nil for a windowed store or a line at or past `sourceLineCount`.
+    public func group(containingSourceLine line: Int) -> ResidentSourceLineGroup? {
+        guard mode.isResident, line >= 0, line < sourceLineCount else { return nil }
+        var node = storage.root
+        var remaining = line
+        var rank = 0
+        while let current = node {
+            let leftLines = current.left?.sourceLines.lineCount ?? 0
+            if remaining < leftLines {
+                node = current.left
+                continue
+            }
+            remaining -= leftLines
+            rank += current.left?.rowCount ?? 0
+            guard remaining >= current.chunk.sourceLines.lineCount else {
+                return Self.group(containing: remaining, in: current.chunk, line: line, chunkRank: rank)
+            }
+            remaining -= current.chunk.sourceLines.lineCount
+            rank += current.chunk.rows.count
+            node = current.right
+        }
+        return nil
+    }
+
+    /// The group in `chunk` whose count-bearing row covers the chunk-local line offset `remaining`.
+    private static func group(containing remaining: Int, in chunk: Chunk, line: Int, chunkRank: Int)
+        -> ResidentSourceLineGroup?
+    {
+        var remaining = remaining
+        for (offset, row) in chunk.rows.enumerated() {
+            let count = row.sourceLineCount
+            if remaining < count {
+                let firstLine = line - remaining
+                let countRowRank = chunkRank + offset
+                // Only line 0's group can begin before its count-bearing row: the leading rows that stand for no line.
+                return ResidentSourceLineGroup(
+                    firstRank: firstLine == 0 ? 0 : countRowRank, countRowRank: countRowRank,
+                    firstLine: firstLine, lineCount: count
+                )
+            }
+            remaining -= count
         }
         return nil
     }
@@ -1611,43 +1762,24 @@ public struct ResidentRowStore: Sendable {
         storage.counters.fullResets += counters.fullResets
     }
 
-    /// Returns the first visual row whose buffer line is at least `bufferLine`.
-    /// Multiple wraps or decorations may share a buffer line; the first is returned.
+    /// Returns the first visual row of `bufferLine`, or `count` when no row has it.
+    ///
+    /// A windowed store searches its explicit buffer lines. A resident store returns the first rank of the line's group, so a line hidden in a fold resolves to the fold.
     public func lowerBound(bufferLine: UInt32) -> Int {
-        if mode == .sequential {
-            return min(Int(bufferLine), count)
-        } else if mode == .sequentialWrapped {
-            return visualRank(ofSourceLine: Int(bufferLine)) ?? count
+        guard mode.isResident else {
+            return Self.lowerBound(node: storage.root, bufferLine: bufferLine, base: 0) ?? count
         }
-        return Self.lowerBound(node: storage.root, bufferLine: bufferLine, base: 0) ?? count
+        return group(containingSourceLine: Int(bufferLine))?.firstRank ?? count
     }
 
-    /// Selects the zero-based normal start in a wrapped document by source line.
-    private func visualRank(ofSourceLine line: Int) -> Int? {
-        guard line >= 0, line < normalStartCount else { return nil }
-        var node = storage.root
-        var remaining = line
-        var rank = 0
-        while let current = node {
-            let leftStarts = current.left?.normalStartCount ?? 0
-            if remaining < leftStarts {
-                node = current.left
-                continue
-            }
-            remaining -= leftStarts
-            rank += current.left?.rowCount ?? 0
-            if remaining < current.chunk.normalStartCount {
-                for (offset, row) in current.chunk.rows.enumerated() where row.rowType == .normal {
-                    if remaining == 0 { return rank + offset }
-                    remaining -= 1
-                }
-                return nil
-            }
-            remaining -= current.chunk.normalStartCount
-            rank += current.chunk.rows.count
-            node = current.right
-        }
-        return nil
+    /// Resolves a resident scroll anchor to a rank: the first rank of the line's group plus the visual-row offset.
+    ///
+    /// Returns nil when the line is not below `sourceLineCount` or the offset leaves the line's group.
+    public func anchorRank(sourceLine line: Int, visualRowOffset offset: Int) -> Int? {
+        guard offset >= 0, let group = group(containingSourceLine: line) else { return nil }
+        let rank = group.firstRank + offset
+        // Every row of a group carries the group's line, and the next group starts on a later line.
+        return row(at: rank)?.bufLine == UInt32(group.firstLine) ? rank : nil
     }
 
     /// Visits exactly the requested row range plus O(log chunks) index nodes.
@@ -1657,7 +1789,7 @@ public struct ResidentRowStore: Sendable {
         var rows: [GUIVisualRow] = []
         rows.reserveCapacity(upper - lower)
         var touched = 0
-        collect(storage.root, nodeStart: 0, startsBeforeNode: 0, range: lower..<upper, rows: &rows, touched: &touched)
+        collect(storage.root, nodeStart: 0, cursorBeforeNode: SourceLineCursor(), range: lower..<upper, rows: &rows, touched: &touched)
         var counters = ResidentRowStoreCounters()
         counters.rowsVisited = rows.count
         counters.chunksTouched = touched
@@ -1880,7 +2012,8 @@ public struct ResidentRowStore: Sendable {
         let chunks = Self.flattenChunks(storage.root)
         guard chunks.allSatisfy({
             !$0.rows.isEmpty && $0.rows.count <= Self.chunkCapacity &&
-                (try? Self.weight(of: $0.rows)) == $0.resourceWeight
+                (try? Self.weight(of: $0.rows)) == $0.resourceWeight &&
+                SourceLineSummary(rows: $0.rows) == $0.sourceLines
         }) else { return false }
         guard (storage.root?.resourceWeight ?? FrameResourceWeight()) == storage.resourceWeight else {
             return false
@@ -2178,8 +2311,8 @@ public struct ResidentRowStore: Sendable {
             if !idsAscending, !ids.insert(row.rowId).inserted {
                 throw ResidentRowStoreError.duplicateRowID(row.rowId)
             }
-            if mode == .sequentialWrapped, row.rowType != .normal, row.rowType != .wrapContinuation {
-                throw ResidentRowStoreError.unsupportedWrappedRowKind(row.rowType)
+            if mode == .resident, row.rowType == .wrapContinuation {
+                throw ResidentRowStoreError.wrapContinuationInUnwrappedStore(rowID: row.rowId)
             }
             if mode == .windowed, let previousBufferLine, previousBufferLine > row.bufLine {
                 throw ResidentRowStoreError.unsortedBufferLine(previous: previousBufferLine, next: row.bufLine)
@@ -2188,12 +2321,9 @@ public struct ResidentRowStore: Sendable {
         }
     }
 
-    private static func projected(_ row: GUIVisualRow, bufferLine: Int) -> GUIVisualRow {
-        guard row.bufLine != UInt32(bufferLine) else { return row }
-        return GUIVisualRow(
-            rowType: row.rowType, rowId: row.rowId, bufLine: UInt32(bufferLine),
-            contentHash: row.contentHash, text: row.text, spans: row.spans
-        )
+    /// The row carrying its current source line, given the cursor just before it. An invalid frame may sum past `UInt32.max`; it clamps here and final validation rejects it.
+    private static func placed(_ row: GUIVisualRow, at cursor: SourceLineCursor) -> GUIVisualRow {
+        row.placed(atBufferLine: UInt32(clamping: cursor.line(of: row)))
     }
 
     private static func priority(for id: UInt64) -> UInt64 {
@@ -2283,39 +2413,37 @@ public struct ResidentRowStore: Sendable {
         )
     }
 
-    private func collect(_ node: Node?, nodeStart: Int, startsBeforeNode: Int, range: Range<Int>,
+    private func collect(_ node: Node?, nodeStart: Int, cursorBeforeNode: SourceLineCursor, range: Range<Int>,
                          rows: inout [GUIVisualRow], touched: inout Int) {
         guard let node, !range.isEmpty else { return }
         let leftCount = node.left?.rowCount ?? 0
         let chunkStart = nodeStart + leftCount
         let chunkEnd = chunkStart + node.chunk.rows.count
-        let startsBeforeChunk = startsBeforeNode + (node.left?.normalStartCount ?? 0)
+        var cursorBeforeChunk = cursorBeforeNode
+        if let left = node.left { cursorBeforeChunk.advance(past: left.sourceLines) }
         if range.lowerBound < chunkStart {
-            collect(node.left, nodeStart: nodeStart, startsBeforeNode: startsBeforeNode, range: range, rows: &rows, touched: &touched)
+            collect(node.left, nodeStart: nodeStart, cursorBeforeNode: cursorBeforeNode, range: range, rows: &rows, touched: &touched)
         }
         let overlapStart = max(range.lowerBound, chunkStart)
         let overlapEnd = min(range.upperBound, chunkEnd)
         if overlapStart < overlapEnd {
             touched += 1
             let offsets = (overlapStart - chunkStart)..<(overlapEnd - chunkStart)
-            switch mode {
-            case .windowed:
-                rows.append(contentsOf: node.chunk.rows[offsets])
-            case .sequential:
-                for index in offsets {
-                    rows.append(Self.projected(node.chunk.rows[index], bufferLine: chunkStart + index))
-                }
-            case .sequentialWrapped:
-                var starts = startsBeforeChunk
-                for row in node.chunk.rows[..<offsets.lowerBound] where row.rowType == .normal { starts += 1 }
+            if mode.isResident {
+                var cursor = cursorBeforeChunk
+                for row in node.chunk.rows[..<offsets.lowerBound] { cursor.advance(past: row) }
                 for row in node.chunk.rows[offsets] {
-                    if row.rowType == .normal { starts += 1 }
-                    rows.append(Self.projected(row, bufferLine: max(starts - 1, 0)))
+                    rows.append(Self.placed(row, at: cursor))
+                    cursor.advance(past: row)
                 }
+            } else {
+                rows.append(contentsOf: node.chunk.rows[offsets])
             }
         }
         if range.upperBound > chunkEnd {
-            collect(node.right, nodeStart: chunkEnd, startsBeforeNode: startsBeforeChunk + node.chunk.normalStartCount, range: range, rows: &rows, touched: &touched)
+            var cursorAfterChunk = cursorBeforeChunk
+            cursorAfterChunk.advance(past: node.chunk.sourceLines)
+            collect(node.right, nodeStart: chunkEnd, cursorBeforeNode: cursorAfterChunk, range: range, rows: &rows, touched: &touched)
         }
     }
 }

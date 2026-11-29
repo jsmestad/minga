@@ -212,7 +212,7 @@ private func residentContent(geometry: GUIPaneGeometry, rowCount: Int = resident
     rows.reserveCapacity(rowCount)
     for index in 0..<rowCount {
         rows.append(GUIVisualRow(
-            rowType: .normal,
+            kind: .normal,
             rowId: UInt64(index + 1),
             bufLine: UInt32(index),
             contentHash: UInt32(index + 1),
@@ -263,7 +263,7 @@ private func legalPayloadLongLineContent(geometry: GUIPaneGeometry) throws -> GU
         cursorRow: 0,
         cursorCol: 0,
         cursorShape: .block,
-        rows: [GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: [])],
+        rows: [GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: [])],
         selection: nil,
         searchMatches: [],
         diagnosticUnderlines: [],

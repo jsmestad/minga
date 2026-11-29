@@ -116,8 +116,8 @@ defmodule MingaEditor.Frontend.Protocol.RecordedFrame do
   defp rows(rest, 0, acc), do: {Enum.reverse(acc), rest}
 
   defp rows(
-         <<_type, id::64, line::32, hash::32, length::32, text::binary-size(length), spans::16,
-           rest::binary>>,
+         <<_type, id::64, line::32, hash::32, _source_lines::32, length::32,
+           text::binary-size(length), spans::16, rest::binary>>,
          count,
          acc
        ) do

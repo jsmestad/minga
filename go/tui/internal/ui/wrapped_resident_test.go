@@ -28,13 +28,13 @@ func wrappedTestWindow(height uint16, groups ...int) protocol.WindowContent {
 	}
 	for line, count := range groups {
 		for ordinal := range count {
-			kind := protocol.WindowRowNormal
+			kind, lines := protocol.WindowRowNormal, uint32(1)
 			if ordinal > 0 {
-				kind = protocol.WindowRowWrapContinuation
+				kind, lines = protocol.WindowRowWrapContinuation, 0
 			}
 			rank := len(window.Rows)
 			window.Rows = append(window.Rows, protocol.WindowRow{
-				Kind: kind, ID: uint64(rank + 1), ContentHash: uint32(rank + 11),
+				Kind: kind, SourceLines: lines, ID: uint64(rank + 1), ContentHash: uint32(rank + 11),
 				BufferLine: uint32(line), Text: fmt.Sprintf("fragment %d", rank),
 			})
 		}
@@ -229,7 +229,7 @@ func TestWrappedResidentA2A9ResizeGroupAndShiftSparseGutter(t *testing.T) {
 	inserted := []protocol.WindowRow{
 		window.Rows[0], window.Rows[1],
 		{ID: 90, ContentHash: 90, Kind: protocol.WindowRowWrapContinuation, Text: "new wrap"},
-		{ID: 91, ContentHash: 91, Kind: protocol.WindowRowNormal, Text: "new line"},
+		{ID: 91, ContentHash: 91, Kind: protocol.WindowRowNormal, SourceLines: 1, Text: "new line"},
 	}
 	delta := residentTestRowsDelta(t, 7, 9, 6, 8, 0, 2, inserted)
 	delta.Window.Geometry = window.Geometry
@@ -284,7 +284,7 @@ func TestWrappedResidentA2A9ResizeGroupAndShiftSparseGutter(t *testing.T) {
 func TestWrappedResidentRejectsMalformedGeometryAndGroups(t *testing.T) {
 	for name, mutate := range map[string]func(*protocol.WindowContent){
 		"leading continuation": func(w *protocol.WindowContent) { w.Rows[0].Kind = protocol.WindowRowWrapContinuation },
-		"unsupported kind":     func(w *protocol.WindowContent) { w.Rows[1].Kind = 1 },
+		"unknown kind":         func(w *protocol.WindowContent) { w.Rows[1].Kind = 5 },
 		"logical extent":       func(w *protocol.WindowContent) { w.Geometry.TotalLines++ },
 		"visual extent":        func(w *protocol.WindowContent) { w.Geometry.TotalVisualRows++ },
 		"absent wrap flag":     func(w *protocol.WindowContent) { w.Scroll.Wrapped = false },

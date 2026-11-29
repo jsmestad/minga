@@ -2,6 +2,7 @@ defmodule MingaEditor.RenderModel.Window.ReviewBuilderTest do
   use ExUnit.Case, async: true
 
   alias Minga.Core.WidthOracle.Monospace
+  alias Minga.RenderModel.Window.Row
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.View.Preview
   alias MingaEditor.Renderer.RenderWindow
@@ -41,6 +42,11 @@ defmodule MingaEditor.RenderModel.Window.ReviewBuilderTest do
     for {row, rank} <- Enum.with_index(first.rows) do
       assert row.buf_line == rank
     end
+
+    # A review addresses its rows by rank, so every physical row is one line of the resident store.
+    assert Enum.sum_by(first.rows, &Row.source_lines/1) == first.geometry.viewport.total_lines
+    assert length(first.rows) == first.geometry.viewport.total_visual_rows
+    assert Enum.any?(first.rows, &(&1.visual_index > 0))
 
     offset =
       Enum.find_index(first.rows, &(&1.visual_index == 1 and String.contains?(&1.text, "界")))

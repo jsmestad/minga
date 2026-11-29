@@ -606,7 +606,7 @@ struct NativeRenderResourcesTests {
         )
         drawableDescriptor.usage = .renderTarget
         guard let drawableTexture = device.makeTexture(descriptor: drawableDescriptor) else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0,
+        let row = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0,
                                contentHash: 1, text: "atomic", spans: [])
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0,
@@ -664,7 +664,7 @@ struct NativeRenderResourcesTests {
         )
         drawableDescriptor.usage = .renderTarget
         guard let drawableTexture = device.makeTexture(descriptor: drawableDescriptor) else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 0,
+        let row = GUIVisualRow(kind: .normal, rowId: 2, bufLine: 0,
                                contentHash: 2, text: "fault", spans: [])
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0,
@@ -975,7 +975,7 @@ struct NativeRenderResourcesTests {
         )
         descriptor.usage = .renderTarget
         guard let texture = device.makeTexture(descriptor: descriptor) else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 51, bufLine: 0,
+        let row = GUIVisualRow(kind: .normal, rowId: 51, bufLine: 0,
                                contentHash: 51, text: "warm", spans: [])
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0,
@@ -1096,7 +1096,7 @@ struct NativeRenderResourcesTests {
         )
         descriptor.usage = .renderTarget
         guard let texture = device.makeTexture(descriptor: descriptor) else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 41, bufLine: 0,
+        let row = GUIVisualRow(kind: .normal, rowId: 41, bufLine: 0,
                                contentHash: 41, text: "ok", spans: [])
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0,

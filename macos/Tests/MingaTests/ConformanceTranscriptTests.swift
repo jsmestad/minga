@@ -476,6 +476,14 @@ struct ConformanceTranscriptTests {
             assertRows(wantRows, rows: window?.rows ?? [], index: index, name: name)
         }
 
+        if let wantLineRanks = expect["line_ranks"] as? [[String: Any]] {
+            if let window {
+                assertLineRanks(wantLineRanks, store: window.rowStore, index: index, name: name)
+            } else {
+                Issue.record("\(name) step \(index): line_ranks expected but window \(windowId) has no store")
+            }
+        }
+
         if let wantAnchor = expect["anchor"] as? [String: Any], let sp = window?.scrollPresentation {
             let top = wantAnchor["top"] as? Int ?? -1
             let left = wantAnchor["left"] as? Int ?? -1
@@ -559,6 +567,23 @@ struct ConformanceTranscriptTests {
         }
     }
 
+    /// Asserts that each source line resolves to the expected first rank of its group and rank of its count-bearing row.
+    static func assertLineRanks(_ want: [[String: Any]], store: ResidentRowStore, index: Int, name: String) {
+        for entry in want {
+            guard let line = entry["line"] as? Int,
+                  let wantFirst = entry["group_first_rank"] as? Int,
+                  let wantCount = entry["count_row_rank"] as? Int else {
+                Issue.record("\(name) step \(index): malformed line_ranks entry \(entry)")
+                continue
+            }
+            let group = store.group(containingSourceLine: line)
+            #expect(group?.firstRank == wantFirst && group?.countRowRank == wantCount,
+                    "\(name) step \(index): line \(line) = {first:\(String(describing: group?.firstRank)) count:\(String(describing: group?.countRowRank))}, want {first:\(wantFirst) count:\(wantCount)}")
+            #expect(store.lowerBound(bufferLine: UInt32(line)) == wantFirst,
+                    "\(name) step \(index): lowerBound(\(line)) disagrees with group_first_rank \(wantFirst)")
+        }
+    }
+
     // MARK: - Resident agent-transcript assertions (0x86, #2654)
 
     /// Asserts the resident store's epoch, truncated flag, count, and ordered
@@ -626,7 +651,7 @@ struct ConformanceTranscriptTests {
         var rows = (0..<rowCount).map { row in
             let text = row == 0 ? wideText : prefix + String(row)
             return GUIVisualRow(
-                rowType: .normal, rowId: UInt64(row + 1), bufLine: UInt32(row),
+                kind: .normal, rowId: UInt64(row + 1), bufLine: UInt32(row),
                 contentHash: UInt32(row + 1), text: text, spans: []
             )
         }
@@ -639,7 +664,7 @@ struct ConformanceTranscriptTests {
 
         var before = store.counters
         rows[editIndex] = GUIVisualRow(
-            rowType: .normal, rowId: rows[editIndex].rowId, bufLine: UInt32(editIndex),
+            kind: .normal, rowId: rows[editIndex].rowId, bufLine: UInt32(editIndex),
             contentHash: rows[editIndex].contentHash &+ 1, text: "edited", spans: [])
         try store.replace(at: editIndex, with: rows[editIndex])
         var delta = store.counters - before
@@ -649,7 +674,7 @@ struct ConformanceTranscriptTests {
         #expect(delta.chunksTouched <= 4)
 
         before = store.counters
-        let inserted = GUIVisualRow(rowType: .normal, rowId: UInt64.max - 1,
+        let inserted = GUIVisualRow(kind: .normal, rowId: UInt64.max - 1,
                                     bufLine: UInt32(structuralIndex), contentHash: 0xA11CE,
                                     text: "inserted-near-start", spans: [])
         try store.splice(at: structuralIndex, removeCount: 0, inserting: [inserted])
@@ -753,7 +778,7 @@ struct ConformanceTranscriptTests {
         dispatcher.dispatch(.guiWindowContent(data: try GUIWindowContent(
             windowId: 1, fullRefresh: true, contentEpoch: epoch,
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            rows: [GUIVisualRow(rowType: .normal, rowId: 999, bufLine: 0,
+            rows: [GUIVisualRow(kind: .normal, rowId: 999, bufLine: 0,
                                 contentHash: 999, text: "must-not-publish", spans: [])],
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: paneGeometry
