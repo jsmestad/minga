@@ -458,4 +458,34 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     assert back == tl(Enum.reverse(tops)) ++ ["lens two"]
     assert screen_rows(ctx) == start
   end
+
+  test "a line jump and a search land on the right rows across lenses and a closed decoration fold" do
+    ctx =
+      start_decorated([
+        {:above, 0, "lens one"},
+        {:fold, 10, 20},
+        {:above, 30, "lens thirty"},
+        {:below, 44, "under"}
+      ])
+
+    send_keys_sync(ctx, ":46<CR>")
+    assert buffer_cursor(ctx) == {45, 0}
+    assert cursor_text(ctx) =~ ~r/line 45\s*$/
+
+    # Line 15 is inside the closed fold, so the cursor's row is the fold's header. A decoration fold's header shows
+    # its summary and not the line's text.
+    send_keys_sync(ctx, ":16<CR>")
+    assert cursor_text(ctx) =~ "··· 10 lines"
+
+    send_keys_sync(ctx, "gg/line 3<CR>")
+    assert buffer_cursor(ctx) == {3, 0}
+    assert cursor_text(ctx) =~ ~r/line 3\s*$/
+
+    send_keys_sync(ctx, "n")
+    assert buffer_cursor(ctx) == {30, 0}
+    assert cursor_text(ctx) =~ ~r/line 30\s*$/
+
+    {row, _col} = screen_cursor(ctx)
+    assert screen_row(ctx, row - 1) =~ "lens thirty"
+  end
 end
