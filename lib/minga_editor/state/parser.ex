@@ -53,6 +53,16 @@ defmodule MingaEditor.State.Parser do
   def accept_injection_ranges(%__MODULE__{} = parser, ranges) when is_map(ranges),
     do: %{parser | injection_ranges: ranges}
 
+  @doc """
+  Forgets the injected regions reported for a buffer whose parser registration was replaced.
+
+  The parser treats the new registration as a new buffer and reports an empty list only after it reported some,
+  so regions kept from the old registration would never be cleared.
+  """
+  @spec forget_injection_ranges(t(), pid()) :: t()
+  def forget_injection_ranges(%__MODULE__{} = parser, buffer_pid) when is_pid(buffer_pid),
+    do: %{parser | injection_ranges: Map.delete(parser.injection_ranges, buffer_pid)}
+
   @doc "Reconciles the face override registry associated with a buffer."
   @spec reconcile_face_overrides(t(), pid(), Registry.t() | nil) :: t()
   def reconcile_face_overrides(%__MODULE__{} = parser, buffer_pid, nil)

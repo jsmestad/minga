@@ -279,8 +279,8 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
         alloc.free(conceal);
         counts.bytes.conceal = conceal.len + frame_prefix;
     }
-    if (hl.injection_ranges.len > 0) {
-        const injections = try protocol.encodeInjectionRanges(alloc, 1, hl.injection_ranges);
+    if (result.injection_ranges.len > 0) {
+        const injections = try protocol.encodeInjectionRanges(alloc, 1, result.injection_ranges);
         alloc.free(injections);
         counts.bytes.injections = injections.len + frame_prefix;
     }
@@ -323,7 +323,7 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| counts.injected_language_regions[i] = entry.regions;
     counts.spans = result.spans.len;
     counts.conceal_spans = result.conceal_spans.len;
-    counts.injection_ranges = hl.injection_ranges.len;
+    counts.injection_ranges = result.injection_ranges.len;
 
     ns[@intFromEnum(Stage.parse)] = parsed - started;
     ns[@intFromEnum(Stage.highlights)] = highlighted - parsed;

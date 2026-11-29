@@ -38,6 +38,27 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   end
 
   describe "setup and parser lifecycle" do
+    test "a parser restart forgets the injected regions the old parser reported" do
+      state = base_state()
+      buffer = active_buffer(state)
+
+      state = %{
+        state
+        | parser:
+            ParserState.accept_injection_ranges(state.parser, %{
+              buffer => [:reported_by_old_parser]
+            })
+      }
+
+      {restarted, _effects} =
+        state
+        |> with_highlight(buffer)
+        |> mark_parser_restarting()
+        |> HighlightHandler.handle({:minga_highlight, :parser_restarted})
+
+      assert restarted.parser.injection_ranges == %{}
+    end
+
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
       state = base_state()
       {_, setup_effects} = HighlightHandler.handle(state, :setup_highlight)

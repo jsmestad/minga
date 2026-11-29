@@ -210,7 +210,10 @@ defmodule MingaEditor.HighlightSync do
       end
       |> Highlight.correlate(correlation)
 
-    state = put_highlight(state, buf_pid, highlight)
+    state =
+      state
+      |> forget_replaced_registration(buf_pid, correlation)
+      |> put_highlight(buf_pid, highlight)
 
     case custom_syntax do
       nil ->
@@ -228,6 +231,21 @@ defmodule MingaEditor.HighlightSync do
                 )
               )
         }
+    end
+  end
+
+  # A buffer registered again with the same configuration keeps its generation and its reported regions. A new
+  # generation means the parser sees a new buffer, so the regions of the old one no longer describe it.
+  @spec forget_replaced_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
+          EditorState.t()
+  defp forget_replaced_registration(state, buf_pid, correlation) do
+    case Map.get(state.parser.highlighting.highlights, buf_pid) do
+      %Highlight{parser_correlation: %{generation: generation}}
+      when generation == correlation.generation ->
+        state
+
+      _replaced_or_new ->
+        %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buf_pid)}
     end
   end
 
