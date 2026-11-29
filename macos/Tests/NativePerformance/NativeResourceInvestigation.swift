@@ -392,7 +392,7 @@ private func investigationFixture(paneCount: Int, cols: UInt16 = investigationCo
         for row in 0..<rowCount {
             let rowIdentity = rowOffset + UInt64(row + 1)
             rows.append(GUIVisualRow(
-                rowType: .normal,
+                kind: .normal,
                 rowId: rowIdentity,
                 bufLine: UInt32(row),
                 contentHash: UInt32(truncatingIfNeeded: rowIdentity),
@@ -480,7 +480,7 @@ private func replacementContent(
     rowIndex: Int = 20
 ) throws -> GUIWindowContent {
     let row = GUIVisualRow(
-        rowType: .normal,
+        kind: .normal,
         rowId: UInt64(rowIndex + 1),
         bufLine: UInt32(rowIndex),
         contentHash: UInt32(1_000_000 + version),

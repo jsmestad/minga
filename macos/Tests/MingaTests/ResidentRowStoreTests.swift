@@ -95,7 +95,7 @@ struct ResidentRowStoreTests {
             ids.map { row($0, bufferLine: UInt32(10_000 - $0), type: $0 == ids.lowerBound ? .normal : .wrapContinuation) }
         }
         let original = group(1..<4) + group(4..<5) + group(5..<138) + group(138..<142)
-        var store = try ResidentRowStore(rows: original, mode: .sequentialWrapped)
+        var store = try ResidentRowStore(rows: original, mode: .residentWrapped)
         let snapshot = store
         var oracle = original
 
@@ -113,7 +113,7 @@ struct ResidentRowStoreTests {
             }
             #expect(store.rows(in: 1..<store.count).rows.map(\.bufLine) == Array(expected.dropFirst()))
             #expect(store.lowerBound(bufferLine: line + 1) == store.count)
-            #expect(store.normalStartCount == Int(line) + 1)
+            #expect(store.sourceLineCount == Int(line) + 1)
         }
         expectProjection()
 
@@ -146,7 +146,7 @@ struct ResidentRowStoreTests {
         let rows = (0..<visualRows).map {
             row(UInt64($0 + 1), bufferLine: 0, type: $0.isMultiple(of: 2) ? .normal : .wrapContinuation)
         }
-        var store = try ResidentRowStore(rows: rows, mode: .sequentialWrapped)
+        var store = try ResidentRowStore(rows: rows, mode: .residentWrapped)
         let counters = store.counters
         try store.applyBatch(
             [ResidentRowSplice(startIndex: 1_001, deleteCount: 1, insertedRows: [])],
@@ -156,7 +156,7 @@ struct ResidentRowStoreTests {
         #expect(work.fullResets == 0)
         #expect(work.chunksTouched <= 7)
         #expect(work.rowsVisited <= 6 * ResidentRowStore.chunkCapacity + 1)
-        #expect(store.normalStartCount == visualRows / 2)
+        #expect(store.sourceLineCount == visualRows / 2)
         #expect(store.lowerBound(bufferLine: 501) == 1_001)
         #expect(store.row(at: 1_000)?.bufLine == 500)
         #expect(store.row(at: visualRows - 2)?.rowId == UInt64(visualRows))
@@ -191,7 +191,7 @@ struct ResidentRowStoreTests {
     @Test("cached resident weight exactly owns UTF-8, spans, rows, and locators")
     func exactResidentWeight() throws {
         let styled = GUIVisualRow(
-            rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1,
+            kind: .normal, rowId: 1, bufLine: 0, contentHash: 1,
             text: "a😀", spans: [
                 GUIHighlightSpan(
                     startCol: 0, endCol: 1, fg: 1, bg: 0,
@@ -368,7 +368,7 @@ struct ResidentRowStoreTests {
         // Two edits far apart in one frame: a line near the top becomes three, and one near the bottom
         // becomes two. The second splice's index is not adjusted for the rows the first one added.
         let original = rows(0..<300)
-        var store = try ResidentRowStore(rows: original, mode: .sequential)
+        var store = try ResidentRowStore(rows: original, mode: .resident)
         let top = rows(1_000..<1_003, bufferLine: 20)
         let bottom = rows(2_000..<2_002, bufferLine: 282)
 
@@ -397,7 +397,7 @@ struct ResidentRowStoreTests {
     @Test("a large removal and an append in one batch keep every other row")
     func removalAndAppendInOneBatch() throws {
         let original = rows(0..<300)
-        var store = try ResidentRowStore(rows: original, mode: .sequential)
+        var store = try ResidentRowStore(rows: original, mode: .resident)
         let joined = rows(1_000..<1_001, bufferLine: 100)
         let appended = rows(2_000..<2_002, bufferLine: 199)
 
@@ -420,9 +420,9 @@ struct ResidentRowStoreTests {
         #expect(store.validateInvariants())
     }
 
-    @Test("sequential replacement keeps the identity fast path after a structural shift")
-    func sequentialReplacementAfterStructuralShift() throws {
-        var store = try ResidentRowStore(rows: rows(0..<300), mode: .sequential)
+    @Test("resident replacement keeps the identity fast path after a structural shift")
+    func residentReplacementAfterStructuralShift() throws {
+        var store = try ResidentRowStore(rows: rows(0..<300), mode: .resident)
         try store.splice(
             at: 50,
             removeCount: 1,
@@ -695,7 +695,7 @@ struct ResidentRowStoreTests {
     )
     func bulkLocatorIndexMatchesPerRowInserts(size: Int) throws {
         for rowSet in locatorRowSets(count: size, seed: UInt64(size) &+ 0x3906) {
-            let bulk = try ResidentRowStore(rows: rowSet, mode: .sequential)
+            let bulk = try ResidentRowStore(rows: rowSet, mode: .resident)
             let reference = bulk.rebuildingLocatorsIncrementally()
 
             #expect(bulk.locatorIndexStructurallyEquals(reference))
@@ -717,7 +717,7 @@ struct ResidentRowStoreTests {
         for (index, identity) in identities.enumerated() {
             unsorted.append(row(identity, bufferLine: UInt32(index)))
         }
-        let bulk = try ResidentRowStore(rows: unsorted, mode: .sequential)
+        let bulk = try ResidentRowStore(rows: unsorted, mode: .resident)
         let reference = bulk.rebuildingLocatorsIncrementally()
 
         #expect(bulk.locatorIndexStructurallyEquals(reference))
@@ -736,7 +736,7 @@ struct ResidentRowStoreTests {
         for line in 0..<1_100 {
             oracle.append(row(productionRowID(source: UInt64(line)), bufferLine: UInt32(line)))
         }
-        var bulk = try ResidentRowStore(rows: oracle, mode: .sequential)
+        var bulk = try ResidentRowStore(rows: oracle, mode: .resident)
         var reference = bulk.rebuildingLocatorsIncrementally()
         var removedIDs: [UInt64] = []
         var nextSource: UInt64 = 1_100
@@ -845,7 +845,7 @@ struct ResidentRowStoreTests {
     private func semanticContent(rows: [GUIVisualRow]) throws -> GUIWindowContent {
         try GUIWindowContent(
             windowId: 7, fullRefresh: true, contentEpoch: 9, cursorVisible: false,
-            cursorRow: 0, cursorCol: 0, cursorShape: .block, rowStoreMode: .sequential,
+            cursorRow: 0, cursorCol: 0, cursorShape: .block, rowStoreMode: .resident,
             rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: []
         )
     }
@@ -855,9 +855,9 @@ struct ResidentRowStoreTests {
     }
 
     private func row(_ id: UInt64, bufferLine: UInt32? = nil, text: String? = nil,
-                     hash: UInt32? = nil, type: GUIVisualRowType = .normal) -> GUIVisualRow {
+                     hash: UInt32? = nil, type: GUIVisualRow.Kind = .normal) -> GUIVisualRow {
         GUIVisualRow(
-            rowType: type,
+            kind: type,
             rowId: id,
             bufLine: bufferLine ?? UInt32(clamping: id),
             contentHash: hash ?? UInt32(truncatingIfNeeded: id &* 31),

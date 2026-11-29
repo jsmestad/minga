@@ -1524,12 +1524,12 @@ final class CommandDispatcher {
         if next.scrollPresentation?.resetRequired == true { return true }
         guard let previous, previous !== next else { return false }
         if previous.rowStore.mode != next.rowStore.mode,
-           previous.rowStore.mode == .sequentialWrapped || next.rowStore.mode == .sequentialWrapped {
+           previous.rowStore.mode == .residentWrapped || next.rowStore.mode == .residentWrapped {
             return true
         }
         // An edit or hydration may change the absolute visual coordinate basis without
         // changing the epoch. Do not reconcile that change as a wheel acknowledgment.
-        if next.rowStore.mode == .sequentialWrapped,
+        if next.rowStore.mode == .residentWrapped,
            next.rowStoreOperationCounters.fullResets > 0 || next.rowStoreOperationCounters.splices > 0 {
             return true
         }

@@ -214,7 +214,7 @@ struct ContentViewTests {
             let contentHash = UInt32(index + 1)
             let text = "line \(index)"
             rows.append(GUIVisualRow(
-                rowType: .normal,
+                kind: .normal,
                 rowId: rowID,
                 bufLine: bufferLine,
                 contentHash: contentHash,
@@ -812,7 +812,7 @@ struct ContentViewTests {
         dispatcher.promoteVisibleEditorSnapshot(authoritative)
         wheel(1, phase: precise ? .began : [])
         #expect(editor.prepareLocalScrollPresentationForTesting(committedSnapshot: authoritative).unconfirmedLines == 1)
-        let insert = GUIVisualRow(rowType: .wrapContinuation, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
+        let insert = GUIVisualRow(kind: .wrapContinuation, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
         let grown = WrappedScrollFixture(groups: [4, 1, 4])
         var rows = fixture.rows
         rows.insert(insert, at: 3)
@@ -1018,7 +1018,7 @@ struct ContentViewTests {
         )
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, contentEpoch: scroll.contentEpoch, cursorRow: 0, cursorCol: 0,
-            cursorShape: .block, rowStoreMode: .sequentialWrapped, rows: rows, selection: nil,
+            cursorShape: .block, rowStoreMode: .residentWrapped, rows: rows, selection: nil,
             searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], paneGeometry: geometry,
             scrollPresentation: scroll, accessibilityGeneration: 77
         )
@@ -1231,7 +1231,7 @@ struct ContentViewTests {
     ) throws -> GUIWindowContent {
         let rows = (0..<4).map { index in
             GUIVisualRow(
-                rowType: .normal,
+                kind: .normal,
                 rowId: UInt64(contentEpoch) * 10 + UInt64(index),
                 bufLine: UInt32(index),
                 contentHash: UInt32(contentEpoch) * 10 + UInt32(index),

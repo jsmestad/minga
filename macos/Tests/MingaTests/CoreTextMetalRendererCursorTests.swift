@@ -175,9 +175,9 @@ struct CoreTextMetalRendererCursorTests {
             windowId: 7, fullRefresh: true, contentEpoch: 1, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
             scrollLeft: 0,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 10, contentHash: 1, text: "first", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "second", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "third", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 10, contentHash: 1, text: "first", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "second", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "third", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], lineAnnotations: [], paneGeometry: geometry, cursorline: nil,
@@ -200,9 +200,9 @@ struct CoreTextMetalRendererCursorTests {
             windowId: 7, fullRefresh: true, contentEpoch: 1, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
             scrollLeft: 0,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "top", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "bottom", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "top", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "bottom", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], lineAnnotations: [], paneGeometry: nil, cursorline: nil,
@@ -224,10 +224,10 @@ struct CoreTextMetalRendererCursorTests {
             windowId: 7, fullRefresh: true, contentEpoch: 1, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
             scrollLeft: 0,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above first wrap", spans: []),
-                GUIVisualRow(rowType: .wrapContinuation, rowId: 2, bufLine: 9, contentHash: 2, text: "above second wrap", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 3, bufLine: 10, contentHash: 3, text: "visible", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 4, bufLine: 11, contentHash: 4, text: "below", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above first wrap", spans: []),
+                GUIVisualRow(kind: .wrapContinuation, rowId: 2, bufLine: 9, contentHash: 2, text: "above second wrap", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 3, bufLine: 10, contentHash: 3, text: "visible", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 4, bufLine: 11, contentHash: 4, text: "below", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], lineAnnotations: [], paneGeometry: nil, cursorline: nil,
@@ -604,7 +604,7 @@ struct CoreTextMetalRendererCursorTests {
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true,
             cursorRow: 0, cursorCol: 4, cursorShape: .block,
-            rows: [GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "this", spans: [])],
+            rows: [GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "this", spans: [])],
             selection: nil,
             searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: []
@@ -618,7 +618,7 @@ struct CoreTextMetalRendererCursorTests {
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true,
             cursorRow: 0, cursorCol: 4, cursorShape: .beam,
-            rows: [GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "this", spans: [])],
+            rows: [GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "this", spans: [])],
             selection: nil,
             searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: []
@@ -632,7 +632,7 @@ struct CoreTextMetalRendererCursorTests {
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true,
             cursorRow: 0, cursorCol: 2, cursorShape: .block,
-            rows: [GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "界", spans: [])],
+            rows: [GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "界", spans: [])],
             selection: nil,
             searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: []
@@ -647,8 +647,8 @@ struct CoreTextMetalRendererCursorTests {
             windowId: 1, fullRefresh: true,
             cursorRow: 0, cursorCol: 4, cursorShape: .block,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "this", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 9, contentHash: 1, text: "above", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "this", spans: [])
             ],
             selection: nil,
             searchMatches: [], diagnosticUnderlines: [],
@@ -665,9 +665,9 @@ struct CoreTextMetalRendererCursorTests {
             windowId: 1, fullRefresh: true, contentEpoch: 1,
             cursorRow: 0, cursorCol: 4, cursorShape: .block,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 10, contentHash: 1,
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 10, contentHash: 1,
                              text: "longtext", spans: []),
-                GUIVisualRow(rowType: .wrapContinuation, rowId: 2, bufLine: 10, contentHash: 2,
+                GUIVisualRow(kind: .wrapContinuation, rowId: 2, bufLine: 10, contentHash: 2,
                              text: "x", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],

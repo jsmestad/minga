@@ -158,7 +158,7 @@ struct EditorAccessibilityTests {
         let projection = EditorAccessibilityProjection.build(
             surface: try makeSurface(
                 texts: ["a\tb", "wrap 🙂", "folded text", "virtual note"],
-                rowTypes: [.normal, .wrapContinuation, .foldStart, .virtualLine],
+                rowKinds: [.normal, .wrapContinuation, .foldStart(sourceLines: 2), .virtualLine],
                 selection: GUISelectionOverlay(type: .char, startRow: 0, startCol: 1, endRow: 0, endCol: 1),
                 accessibilitySelectionRanges: [GUIAccessibilityRange(row: 0, startUTF16: 1, endUTF16: 2)]
             ),
@@ -179,7 +179,7 @@ struct EditorAccessibilityTests {
         let projection = EditorAccessibilityProjection.build(
             surface: try makeSurface(
                 texts: ["first", "virtual", "third"],
-                rowTypes: [.normal, .virtualLine, .normal],
+                rowKinds: [.normal, .virtualLine, .normal],
                 selection: GUISelectionOverlay(
                     type: .char, startRow: 0, startCol: 0, endRow: 2, endCol: 5
                 ),
@@ -205,7 +205,7 @@ struct EditorAccessibilityTests {
     func logicalSoftWraps() throws {
         let surface = try makeSurface(
             texts: ["aé", "界👩‍💻", "tail"],
-            rowTypes: [.normal, .wrapContinuation, .normal],
+            rowKinds: [.normal, .wrapContinuation, .normal],
             selection: GUISelectionOverlay(type: .char, startRow: 0, startCol: 1, endRow: 1, endCol: 2),
             bufferLines: [4, 4, 5]
         )
@@ -276,7 +276,7 @@ struct EditorAccessibilityTests {
 
     private func makeSurface(
         texts: [String],
-        rowTypes: [GUIVisualRowType]? = nil,
+        rowKinds: [GUIVisualRow.Kind]? = nil,
         selection: GUISelectionOverlay? = nil,
         cursorCol: UInt16 = 0,
         scrollLeft: UInt16 = 0,
@@ -309,7 +309,7 @@ struct EditorAccessibilityTests {
             cursorShape: .block,
             scrollLeft: scrollLeft,
             rows: texts.enumerated().map { index, text in
-                GUIVisualRow(rowType: rowTypes?[index] ?? .normal, rowId: UInt64(index + 1), bufLine: bufferLines?[index] ?? UInt32(index), contentHash: UInt32(index), text: text, spans: [])
+                GUIVisualRow(kind: rowKinds?[index] ?? .normal, rowId: UInt64(index + 1), bufLine: bufferLines?[index] ?? UInt32(index), contentHash: UInt32(index), text: text, spans: [])
             },
             selection: selection,
             searchMatches: [],
