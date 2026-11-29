@@ -2360,6 +2360,23 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert stored_rows(state) == fresh_rows(state)
     end
 
+    for {name, lines} <- [
+          {"above the fold", [5]},
+          {"below the fold", [20]},
+          {"on both sides of it", [20, 5]}
+        ] do
+      test "a folded window: an edit #{name} drawn before its buffer change paints every row as a fresh frame does" do
+        state = lettered_state(false, fold: {8, 10})
+        edits = insert_lines(state, unquote(lines))
+
+        {edit_frame, state} = build_frame(state)
+        assert {:resident, _rows} = edit_frame.row_store_mode
+
+        state = state |> follow_edits(edits) |> settled_rows()
+        assert stored_rows(state) == fresh_rows(state)
+      end
+    end
+
     test "the same edits drawn after their buffer changes paint every row as a fresh frame does" do
       state = lettered_state(false)
       edits = insert_lines(state, @eighteen)
@@ -2435,10 +2452,10 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {"a pasted block", {1, 2, 1, 2, "x\ny\nz"}, 1..3}
     ]
 
-    # Each window the windowed path paints: past the residence limit, folded, and folded with wrapping.
+    # Each window the windowed path paints: past the residence limit, and folded with wrapping. An unwrapped
+    # folded window is resident (#4388); its case is with the resident ones above.
     @windowed_windows [
       {"a buffer too large for residence", [lines: 65_600, width: 4], false},
-      {"a folded window", [width: 4, fold: {8, 10}], false},
       {"a folded wrapped window", [width: 4, fold: {8, 10}], true}
     ]
 

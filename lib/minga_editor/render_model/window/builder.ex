@@ -1695,7 +1695,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          font_registry
        ) do
     row_id = Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line))
-    line_key = sequential_row_key(line_text, hl_segments, ctx, line_byte_offset)
+    line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx, line_byte_offset)
 
     {row, input_hash, reused?, font_registry} =
       compose_or_reuse(
