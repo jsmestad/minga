@@ -178,8 +178,7 @@ func (m Model) tasksDrawerViewLines(drawer generated.GuiTasksDrawerFields, width
 func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focused bool) []string {
 	p := m.palette()
 	selected := row.Flags&tasksDrawerRowFlagSelected != 0
-	// The selected row is a list selection, like the file tree's: its text takes the selection's own foreground, so
-	// it reads on the selection in every theme. The glyph keeps the state's colour.
+	// Focus changes the fill, not legibility. The glyph and selection edge still show the state colour.
 	barred := selected && focused
 	background := p.Surface()
 	switch {
@@ -201,6 +200,8 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	stateStyle := glyphStyle
 	if barred {
 		text = base.Foreground(p.TreeSelectionText())
+	}
+	if selected {
 		muted, stateStyle = text, text
 	}
 
@@ -257,17 +258,20 @@ func (m Model) tasksDrawerRowLines(row generated.TasksDrawerRow, width int, focu
 	return lines
 }
 
-// tasksDrawerActions draws `key Label` pairs, each its own click target that names the row and the key, with keys in the
-// accent like the drawer's hints. Within `budget` columns (0 for no limit) it keeps whole hints, always at least one, and
-// returns how many it kept so the caller can draw the rest on another line.
+// tasksDrawerActions draws `key Label` pairs, each its own click target that names the row and the key.
+// Within `budget` columns (0 for no limit) it keeps whole hints, always at least one, and returns how
+// many it kept so the caller can draw the rest on another line.
 func (m Model) tasksDrawerActions(row generated.TasksDrawerRow, actions []generated.TasksDrawerHint, base lipgloss.Style, barred bool, budget int) (string, int) {
 	p := m.palette()
-	key := base.Foreground(p.Accent()).Bold(true)
-	label := base.Foreground(p.Text())
-	if barred {
-		key = base.Foreground(p.TreeSelectionText()).Bold(true)
-		label = base.Foreground(p.TreeSelectionText())
+	keyColor, labelColor := p.Accent(), p.Text()
+	switch {
+	case barred:
+		keyColor, labelColor = p.TreeSelectionText(), p.TreeSelectionText()
+	case row.Flags&tasksDrawerRowFlagSelected != 0:
+		keyColor = labelColor
 	}
+	key := base.Foreground(keyColor).Bold(true)
+	label := base.Foreground(labelColor)
 	parts := make([]string, 0, len(actions))
 	used := 0
 	for _, action := range actions {

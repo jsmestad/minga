@@ -1137,7 +1137,7 @@ reason = "The drawer's drawer.hint colour comes from the theme's tokens and miss
 issue = 4137
 
 [[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
+scenario = ["minga.approval.diff", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
 frontend = "macos"
 part = "drawer.hint"
 rule = "contrast"
@@ -1278,7 +1278,7 @@ reason = "The drawer's listRow.meta colour comes from the theme's tokens and mis
 issue = 4137
 
 [[exception]]
-scenario = ["minga.task.new", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
+scenario = ["minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
 frontend = "macos"
 part = "listRow.title"
 rule = "contrast"
@@ -1290,7 +1290,7 @@ reason = "The drawer's listRow.title colour comes from the theme's tokens and mi
 issue = 4137
 
 [[exception]]
-scenario = ["minga.task.new", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
+scenario = ["minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
 frontend = "macos"
 part = "listRow.title"
 rule = "contrast"

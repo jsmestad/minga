@@ -88,6 +88,8 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   @spec from_editor_state(EditorState.t()) :: t()
   def from_editor_state(%EditorState{} = state) do
+    focus_owner = MingaEditor.FocusOwner.derive(state)
+
     %__MODULE__{
       port_manager: state.frontend.port_manager,
       theme: state.appearance.theme,
@@ -106,7 +108,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       backend: state.frontend.backend,
       layout: state.render.layout,
       focus_tree: state.render.focus_tree,
-      focus_owner: MingaEditor.FocusOwner.derive(state),
+      focus_owner: focus_owner,
       act_menu: act_menu(Runtime.state(state.shell_runtime)),
       diff_views: state.git.diff_views,
       git_syncing: EffectScheduler.active_activity?(state.effect_scheduler, :git_syncing),
@@ -123,7 +125,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       gui_config_state: state.appearance.gui_config_state,
       presentation_target: MingaEditor.PresentationTarget.from_editor_state(state),
       home_tasks: home_tasks(state),
-      tasks_drawer: tasks_drawer(state)
+      tasks_drawer: tasks_drawer(state, focus_owner.surface == :tasks)
     }
   end
 
@@ -148,16 +150,20 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   defp home_tasks(%EditorState{}), do: []
 
-  @spec tasks_drawer(EditorState.t()) :: Minga.RenderModel.UI.TasksDrawer.t()
-  defp tasks_drawer(%EditorState{shell_runtime: %Runtime{state: %ShellState{} = shell}} = state) do
+  @spec tasks_drawer(EditorState.t(), boolean()) :: Minga.RenderModel.UI.TasksDrawer.t()
+  defp tasks_drawer(
+         %EditorState{shell_runtime: %Runtime{state: %ShellState{} = shell}} = state,
+         focused?
+       ) do
     MingaEditor.RenderModel.UI.TasksDrawerBuilder.build(
       state.agent_connection.tasks,
       ShellState.drawers(shell),
-      TaskWorkflow.task_time(state)
+      TaskWorkflow.task_time(state),
+      focused?
     )
   end
 
-  defp tasks_drawer(%EditorState{}), do: Minga.RenderModel.UI.TasksDrawer.hidden()
+  defp tasks_drawer(%EditorState{}, _focused?), do: Minga.RenderModel.UI.TasksDrawer.hidden()
 
   @doc "Replaces only the bulk highlight payload while preserving frame metadata."
   @spec with_highlight_payload(t(), %{pid() => MingaEditor.UI.Highlight.t()}, map()) :: t()

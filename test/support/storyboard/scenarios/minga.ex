@@ -371,7 +371,15 @@ defmodule Minga.Test.Storyboard.Scenarios.Minga do
         reach: "1 SPC a a c f i x",
         recognize: &new_task_prompt?/1,
         checks: [
-          Check.new("the prompt says New task ›", &assert(&1.minibuffer_prompt =~ "New task ›"))
+          Check.new("the prompt says New task ›", &assert(&1.minibuffer_prompt =~ "New task ›")),
+          Check.new("the task stays selected without the drawer's keyboard hints", fn model ->
+            assert %{visible?: true, focused?: false, hints: []} = drawer = model.ui.tasks_drawer
+
+            assert %{title: "Refactor the picker sources"} =
+                     Minga.RenderModel.UI.TasksDrawer.selected(drawer)
+
+            model
+          end)
         ]
       ),
       Entry.built("minga.approval.diff",

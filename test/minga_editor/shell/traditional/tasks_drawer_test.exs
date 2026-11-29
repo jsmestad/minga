@@ -284,15 +284,28 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
       assert_receive {:fake_task_continued, ^stopped}
     end
 
-    test "c opens the New task prompt, and esc returns to the drawer", %{ctx: ctx} do
+    test "New task gets the keyboard and cancel restores the selected task and hints", %{ctx: ctx} do
+      FakeTaskSession.start(ctx.editor, "Add tests", :needs_you)
+      FakeTaskSession.start(ctx.editor, "Update the docs", :needs_you)
       send_keys_sync(ctx, "<Space>aa")
-      send_keys_sync(ctx, "c")
+      initial_id = TasksDrawer.selected(drawer(ctx)).id
+      send_keys_sync(ctx, "j")
 
-      model = StoryboardSession.model(session(ctx))
-      assert model.minibuffer_prompt =~ "New task ›"
+      assert %TasksDrawer{focused?: true, hints: [_ | _] = hints} = before = drawer(ctx)
+      assert %{id: id, state: :needs_you} = TasksDrawer.selected(before)
+      refute id == initial_id
+
+      send_keys_sync(ctx, "cy")
+
+      assert minibuffer(ctx) =~ "New task › y"
+      assert %TasksDrawer{visible?: true, focused?: false, hints: []} = pending = drawer(ctx)
+      assert %{id: ^id, state: :needs_you} = TasksDrawer.selected(pending)
 
       send_keys_sync(ctx, "<Esc>")
-      assert drawer(ctx).visible? and drawer(ctx).focused?
+
+      refute minibuffer(ctx) =~ "New task ›"
+      assert %TasksDrawer{visible?: true, focused?: true, hints: ^hints} = restored = drawer(ctx)
+      assert %{id: ^id, state: :needs_you} = TasksDrawer.selected(restored)
     end
 
     test "letters are ignored while a drawer that opened on its own is arming", %{ctx: ctx} do
