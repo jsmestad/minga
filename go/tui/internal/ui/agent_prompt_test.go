@@ -33,6 +33,7 @@ func decodedPromptCommand(t *testing.T, rows []protocol.WindowRow, cursorRow, cu
 		encodedRows = binary.BigEndian.AppendUint64(encodedRows, row.ID)
 		encodedRows = binary.BigEndian.AppendUint32(encodedRows, row.BufferLine)
 		encodedRows = binary.BigEndian.AppendUint32(encodedRows, row.ContentHash)
+		encodedRows = binary.BigEndian.AppendUint32(encodedRows, row.SourceLines)
 		encodedRows = binary.BigEndian.AppendUint32(encodedRows, uint32(len(row.Text)))
 		encodedRows = append(encodedRows, row.Text...)
 		encodedRows = binary.BigEndian.AppendUint16(encodedRows, uint16(len(row.Spans)))
@@ -132,8 +133,8 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 	if model.lastCommittedSeq != seq {
 		t.Fatalf("prompt frame %d rejected: %s", seq, renderedBody(model))
 	}
-	if model.windows[protocol.AgentPromptWindowID].SequentialRows {
-		t.Fatal("wrapped prompt falsely marked sequential")
+	if model.windows[protocol.AgentPromptWindowID].ResidentRows {
+		t.Fatal("wrapped prompt falsely marked unwrapped resident")
 	}
 	return model
 }
@@ -141,7 +142,7 @@ func commitPrompt(t *testing.T, model Model, chat protocol.AgentChat, command pr
 func promptRows(texts ...string) []protocol.WindowRow {
 	rows := make([]protocol.WindowRow, len(texts))
 	for i, text := range texts {
-		rows[i] = protocol.WindowRow{ID: uint64(100 + i), ContentHash: uint32(i + 1), BufferLine: 0, Text: text}
+		rows[i] = protocol.WindowRow{ID: uint64(100 + i), ContentHash: uint32(i + 1), BufferLine: 0, SourceLines: 1, Text: text}
 	}
 	return rows
 }

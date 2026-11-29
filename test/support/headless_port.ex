@@ -747,8 +747,51 @@ defmodule Minga.Test.HeadlessPort do
 
   defp apply_staged_command(command, state), do: apply_command(command, state)
 
+  # The final-store rules of a resident row store (docs/GUI_PROTOCOL.md, "Resident source lines"). A real
+  # frontend rejects a frame that breaks them; this one raises, so a producer that breaks them fails its test.
+  #
+  # An empty store is not checked yet. Closing a pane sends an unchanged resident pane with no rows in the keyframe
+  # that follows (#4492); a real frontend rejects that frame and recovers, which this frontend cannot do.
+  defp validate_resident_store!(%{rows: []}), do: :ok
+
+  defp validate_resident_store!(%{rows: rows, geometry: %{viewport: viewport}} = window) do
+    wrapped? = Map.get(window, :wrapped_rows, false)
+
+    if wrapped? or Map.get(window, :sequential_rows, false) do
+      lines = rows |> Enum.map(& &1.source_lines) |> Enum.sum()
+
+      if lines != viewport.total_lines or length(rows) != viewport.total_visual_rows do
+        raise "resident window #{window.window_id}: #{length(rows)} rows stand for #{lines} lines, " <>
+                "but the viewport says #{viewport.total_visual_rows} rows and #{viewport.total_lines} lines"
+      end
+
+      Enum.reduce(rows, :leading, fn row, previous ->
+        validate_resident_row!(row.row_type, previous, wrapped?, window.window_id)
+      end)
+    end
+
+    :ok
+  end
+
+  defp validate_resident_store!(_window), do: :ok
+
+  # `previous` is `:leading` before the first row that stands for a line, then the type of the row before.
+  defp validate_resident_row!(:wrap_continuation, _previous, false, id),
+    do: raise("resident window #{id}: a wrap continuation in an unwrapped store")
+
+  defp validate_resident_row!(:wrap_continuation, previous, true, id)
+       when previous not in [:normal, :fold_start, :wrap_continuation],
+       do: raise("resident window #{id}: a wrap continuation after a #{previous} row")
+
+  defp validate_resident_row!(type, :leading, _wrapped?, _id)
+       when type in [:virtual_line, :block],
+       do: :leading
+
+  defp validate_resident_row!(type, _previous, _wrapped?, _id), do: type
+
   @spec apply_commit_frame(State.t(), non_neg_integer()) :: State.t()
   defp apply_commit_frame(state, input_seq) do
+    Enum.each(state.windows, fn {_id, window} -> validate_resident_store!(window) end)
     state = project_semantic_grid(state)
 
     snapshot = %{
@@ -947,9 +990,11 @@ defmodule Minga.Test.HeadlessPort do
 
   defp resident_visual_origin(%{wrapped_rows: true, rows: rows}, vp) do
     {origin, _} =
-      Enum.reduce_while(rows, {0, -1}, fn row, {rank, line} ->
-        line = if row.row_type == :normal, do: line + 1, else: line
-        if line == vp.top, do: {:halt, {rank, line}}, else: {:cont, {rank + 1, line}}
+      Enum.reduce_while(rows, {0, 0}, fn row, {rank, next_line} ->
+        # The group that holds the viewport's top line starts at its count-bearing row.
+        if row.source_lines > 0 and vp.top < next_line + row.source_lines,
+          do: {:halt, {rank, next_line}},
+          else: {:cont, {rank + 1, next_line + row.source_lines}}
       end)
 
     origin + vp.visual_row_offset
@@ -959,9 +1004,10 @@ defmodule Minga.Test.HeadlessPort do
 
   defp visible_resident_rows(rows, _gutter, %{wrapped_rows: true, geometry: %{viewport: vp}}) do
     {rows, _last_line} =
-      Enum.map_reduce(rows, -1, fn row, line ->
-        line = if row.row_type == :normal, do: line + 1, else: line
-        {%{row | buf_line: line}, line}
+      Enum.map_reduce(rows, {0, 0}, fn row, {line, next_line} ->
+        # A row that stands for lines starts a group at the next line; the rows after it share that line.
+        line = if row.source_lines > 0, do: next_line, else: line
+        {%{row | buf_line: line}, {line, next_line + row.source_lines}}
       end)
 
     rows
@@ -1367,8 +1413,8 @@ defmodule Minga.Test.HeadlessPort do
          ])
 
   defp decode_delta_rows(
-         <<1::8, row_type::8, row_id::64, buf_line::32, content_hash::32, text_len::32,
-           text::binary-size(text_len), span_count::16, rest::binary>>,
+         <<1::8, row_type::8, row_id::64, buf_line::32, content_hash::32, source_lines::32,
+           text_len::32, text::binary-size(text_len), span_count::16, rest::binary>>,
          remaining,
          window_cache,
          acc
@@ -1380,6 +1426,7 @@ defmodule Minga.Test.HeadlessPort do
       row_id: row_id,
       buf_line: buf_line,
       content_hash: content_hash,
+      source_lines: source_lines,
       text: text,
       spans: spans
     }

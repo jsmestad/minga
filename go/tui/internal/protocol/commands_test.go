@@ -194,6 +194,7 @@ func TestDecodeWindowContentRows(t *testing.T) {
 		0, 0, 0, 0, 0, 0, 0, 9,
 		0, 0, 0, 4,
 		0, 0, 0, 5,
+		0, 0, 0, 1,
 		0, 0, 0, 2,
 		'h', 'i',
 		0, 1,
@@ -221,7 +222,7 @@ func TestDecodeWindowContentRows(t *testing.T) {
 	if !command.Window.CursorVisible {
 		t.Fatalf("full window header should decode cursor_visible from flags: %+v", command.Window)
 	}
-	if command.Window.SequentialRows {
+	if command.Window.ResidentRows {
 		t.Fatalf("ordinary full window should remain windowed: %+v", command.Window)
 	}
 	if len(command.Window.Rows) != 1 || command.Window.Rows[0].Text != "hi" {
@@ -232,7 +233,7 @@ func TestDecodeWindowContentRows(t *testing.T) {
 	}
 }
 
-func TestDecodeWindowContentSequentialRowsFlag(t *testing.T) {
+func TestDecodeWindowContentResidentRowsFlag(t *testing.T) {
 	header := []byte{0, 7, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11}
 	packet := windowContentPacket(section32(0x01, header), section32(0x02, []byte{0, 0, 0, 0}))
 
@@ -240,8 +241,8 @@ func TestDecodeWindowContentSequentialRowsFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeCommand returned error: %v", err)
 	}
-	if !command.Window.CursorVisible || !command.Window.SequentialRows {
-		t.Fatalf("sequential residence flag decoded incorrectly: %+v", command.Window)
+	if !command.Window.CursorVisible || !command.Window.ResidentRows {
+		t.Fatalf("unwrapped residence flag decoded incorrectly: %+v", command.Window)
 	}
 }
 
@@ -252,7 +253,7 @@ func TestDecodeWindowContentWrappedResidentRowsFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !command.Window.WrappedResidentRows || command.Window.SequentialRows || !command.Window.CursorVisible {
+	if !command.Window.WrappedResidentRows || command.Window.ResidentRows || !command.Window.CursorVisible {
 		t.Fatalf("wrapped residence flag decoded incorrectly: %+v", command.Window)
 	}
 

@@ -1397,7 +1397,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 			window := command.Window
 			window.Rows = compatibilityRows(store)
 			working[id], stores[id], updated[id] = window, store, true
-			if store.mode == wrappedRows {
+			if store.mode == residentWrappedMode {
 				wrappedUpdates[id] = wrappedSemanticBasis{hydration: true}
 			} else {
 				delete(wrappedUpdates, id)
@@ -1405,7 +1405,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 			if !store.complete() {
 				delete(semantics, id)
 				delete(pendingSemantics, id)
-			} else if store.mode == wrappedRows || initializedSemantics[id] || semantics[id] != nil {
+			} else if store.mode == residentWrappedMode || initializedSemantics[id] || semantics[id] != nil {
 				pendingSemantics[id] = true
 			}
 		case protocol.CommandWindowDelta:
@@ -1421,7 +1421,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				if !exists {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
 				}
-				if store.mode == wrappedRows && len(command.Window.RowSplices) > 0 {
+				if store.mode == residentWrappedMode && len(command.Window.RowSplices) > 0 {
 					if _, pending := wrappedUpdates[command.Window.ID]; pending {
 						return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
 					}
@@ -1438,7 +1438,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				if len(command.Window.RowSplices) > 0 {
 					previous.Rows = compatibilityRows(next)
 				}
-				if next.complete() && (next.mode == sequentialRows || len(command.Window.RowSplices) > 0) &&
+				if next.complete() && (next.mode == residentMode || len(command.Window.RowSplices) > 0) &&
 					(initializedSemantics[command.Window.ID] || semantics[command.Window.ID] != nil) {
 					pendingSemantics[command.Window.ID] = true
 				}
@@ -1447,7 +1447,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				if !exists {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: true}
 				}
-				if store.mode == wrappedRows {
+				if store.mode == residentWrappedMode {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
 				}
 				next, refMiss, err := store.resolveRows(command.Window.Rows)
@@ -1469,7 +1469,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 			if !windowOK || !storeOK {
 				return nil, &windowReferenceFailure{windowID: wire.WindowID, reason: protocol.RejectInvalidRetainedRows}
 			}
-			if store.mode == wrappedRows {
+			if store.mode == residentWrappedMode {
 				basis := wrappedUpdates[wire.WindowID]
 				if (basis.hydration && wire.Mode != 0) || !residentSplicesMatch(basis.splices, wire.RowSplices) {
 					return nil, &windowReferenceFailure{windowID: wire.WindowID, reason: protocol.RejectInvalidRetainedRows}
@@ -1487,11 +1487,11 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 	}
 	for id, window := range working {
 		store := stores[id]
-		if store.complete() && (!window.GeometrySet || store.count() != int(window.Geometry.TotalVisualRows) || store.lineCount() != int(window.Geometry.TotalLines)) {
+		if err := store.validateComplete(window); err != nil {
 			return nil, &windowReferenceFailure{windowID: id, reason: protocol.RejectInvalidRetainedRows}
 		}
-		if store.mode == wrappedRows {
-			anchorRank, anchorOK := store.wrappedAnchor(window.Scroll)
+		if store.mode == residentWrappedMode {
+			anchorRank, anchorOK := store.anchorRank(window.Scroll)
 			maxAnchorRank := max(store.count()-int(window.Geometry.ViewportRows), 0)
 			if !window.ScrollSet || !window.Scroll.Wrapped || !anchorOK || store.count() > maxResidentSemanticRows ||
 				window.Scroll.AnchorTop != window.Geometry.ViewportTop ||
@@ -1750,21 +1750,21 @@ func (m *Model) applyExtensionRuntime(payload protocol.ExtensionRuntimePayload) 
 }
 
 func buildWindowRowStore(window protocol.WindowContent) (residentRows, error) {
-	mode := windowedRows
+	mode := windowedMode
 	if window.WrappedResidentRows {
-		if window.SequentialRows {
+		if window.ResidentRows {
 			return residentRows{}, fmt.Errorf("conflicting resident row modes")
 		}
-		mode = wrappedRows
-	} else if window.SequentialRows {
-		mode = sequentialRows
+		mode = residentWrappedMode
+	} else if window.ResidentRows {
+		mode = residentMode
 	}
 	return newResidentRows(window.Rows, mode)
 }
 
 func (m *Model) publishWindow(window protocol.WindowContent, store residentRows) {
 	previous, hadWindow := m.residentRows[window.ID]
-	if hadWindow && (previous.mode != store.mode || (store.mode == wrappedRows && previous.root != store.root)) {
+	if hadWindow && (previous.mode != store.mode || (store.mode == residentWrappedMode && previous.root != store.root)) {
 		m.localPresentation.removeWindow(window.ID)
 		m.lineCache.dropWindow(window.ID)
 	}
@@ -1801,7 +1801,7 @@ func mergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowConte
 		window.DiagnosticsSet = true
 	}
 	// On resident windows the highlight section is a snapshot of the transient source.
-	if delta.HighlightsSet || window.SequentialRows || window.WrappedResidentRows {
+	if delta.HighlightsSet || window.ResidentRows || window.WrappedResidentRows {
 		window.Highlights = delta.Highlights
 		window.HighlightsSet = delta.HighlightsSet
 	}
@@ -1836,7 +1836,7 @@ func mergeWindowDelta(window, delta protocol.WindowContent) protocol.WindowConte
 func (m *Model) reconcilePresentationScroll(window protocol.WindowContent) {
 	anchor := 0
 	if window.WrappedResidentRows {
-		anchor, _ = m.residentRows[window.ID].wrappedAnchor(window.Scroll)
+		anchor, _ = m.residentRows[window.ID].anchorRank(window.Scroll)
 	}
 	m.localPresentation.reconcileScroll(window, anchor)
 }

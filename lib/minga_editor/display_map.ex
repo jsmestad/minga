@@ -262,10 +262,17 @@ defmodule MingaEditor.DisplayMap do
   @spec insert_fold(fold(), [fold()]) :: [fold()]
   defp insert_fold({start, last, {:fold_start, _}}, [{first, stop, kind} | rest])
        when start <= stop and last > stop,
-       do: [{first, last, kind} | rest]
+       do: [{first, last, widen(kind, first, last)} | rest]
 
   defp insert_fold({start, _, _}, [{_, stop, _} | _] = folds) when start <= stop, do: folds
   defp insert_fold(fold, folds), do: [fold | folds]
+
+  # A header that absorbs an overlapping fold stands for the whole merged range, in its summary and its line count.
+  @spec widen(source_kind(), non_neg_integer(), non_neg_integer()) :: source_kind()
+  defp widen({:fold_start, _hidden}, first, last), do: {:fold_start, last - first}
+
+  defp widen({:decoration_fold, fold}, _first, last),
+    do: {:decoration_fold, FoldRegion.extend_to(fold, last)}
 
   @doc "Finds the visible source group at or containing a buffer line."
   @spec visible_source(projection(), non_neg_integer()) :: non_neg_integer()

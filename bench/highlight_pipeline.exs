@@ -358,7 +358,9 @@ defmodule Minga.Bench.HighlightPipeline do
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
           "folds=#{w["folds"]["captures"]} spans=#{c["spans"]} bytes=#{c["bytes"]["total"]} " <>
+          "(spans #{c["bytes"]["spans"]}, line_spans #{c["bytes"]["line_spans"]}) " <>
           "| parse #{time(t["parse"])} highlights #{time(t["highlights"])} " <>
+          "encode #{time(t["encode_highlights"])} line_spans #{time(t["encode_line_spans"])} " <>
           "(injected parse #{time(t["injected_parse"])}) folds #{time(t["folds"])} " <>
           "positions #{time(t["textobjects"])} symbols #{time(t["symbols"])} total #{time(t["total"])}"
       )

@@ -26,12 +26,12 @@ struct PresentedTextLayoutTests {
         let fixture = WrappedScrollFixture()
         var rows = fixture.rows
         rows[5] = GUIVisualRow(
-            rowType: .wrapContinuation, rowId: 6, bufLine: 2, contentHash: 60,
+            kind: .wrapContinuation, rowId: 6, bufLine: 2, contentHash: 60,
             text: "éé  界😀z", spans: []
         )
         let original = try fixture.content(top: 2, continuation: 1, rowPayload: rows)
         let grown = WrappedScrollFixture(groups: [3, 1, 1, 4])
-        let inserted = GUIVisualRow(rowType: .normal, rowId: 20, bufLine: 1, contentHash: 20, text: "new", spans: [])
+        let inserted = GUIVisualRow(kind: .normal, rowId: 20, bufLine: 1, contentHash: 20, text: "new", spans: [])
         let adjusted = try original.applyingRowsDeltaChecked(grown.delta(
             top: 3, continuation: 1, baseRowCount: 8,
             rowSplices: [GUIWindowRowSplice(startIndex: 3, deleteCount: 0, insertEntries: [.full(inserted)])]

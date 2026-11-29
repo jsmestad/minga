@@ -470,6 +470,27 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
     end
 
+    # Slice 1 of #4475 only adds the message; the editor consumes it in slice 2.
+    test "line spans change nothing yet, not even the accepted correlation" do
+      state = base_state()
+      buffer = active_buffer(state)
+      registered = EventCorrelation.new(make_ref(), 0)
+
+      state =
+        state
+        |> with_highlight(buffer)
+        |> then(fn state ->
+          current = HighlightSync.get_highlight(state, buffer)
+          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
+        end)
+
+      line_event =
+        {:minga_highlight,
+         {:buffer_event, buffer, %{registered | version: 3}, {:highlight_line_spans, {"", ""}}}}
+
+      assert HighlightHandler.handle(state, line_event) == {state, []}
+    end
+
     test "a parse_complete from another registration generation is dropped" do
       state = base_state()
       buffer = active_buffer(state)

@@ -479,11 +479,11 @@ struct PreparedFrameTransactionBuilder {
             }
             let aggregated = aggregatingOperationCounters(for: content)
             guard stageWindow(aggregated) else { return }
-            if content.rowStore.mode == .sequentialWrapped {
+            if content.rowStore.mode == .residentWrapped {
                 pendingWrappedSemantics[content.windowId] = .hydration
             } else {
                 pendingWrappedSemantics.removeValue(forKey: content.windowId)
-                if content.rowStore.mode == .sequential,
+                if content.rowStore.mode == .resident,
                    initializedResidentSemanticWindowIds.contains(content.windowId) || workingResidentSemantics[content.windowId] != nil {
                     pendingResidentSemanticWindowIds.insert(content.windowId)
                 } else if !content.rowStore.mode.isResident {
@@ -502,7 +502,7 @@ struct PreparedFrameTransactionBuilder {
         case .guiResidentSemantics(let update):
             touchedWindowIds.insert(update.windowId)
             guard let content = workingWindows[update.windowId] else { rejection = .invalidRetainedRows(windowId: update.windowId, contentEpoch: update.contentEpoch); return }
-            if content.rowStore.mode == .sequentialWrapped {
+            if content.rowStore.mode == .residentWrapped {
                 let matches: Bool
                 switch pendingWrappedSemantics[update.windowId] {
                 case .some(.hydration):
@@ -841,23 +841,35 @@ struct PreparedFrameTransactionBuilder {
         return metadata
     }
 
+    /// Checks a final resident store against its viewport. Every check reads cached totals or makes one tree descent, so no rows are scanned.
+    ///
+    /// The source-line counts must sum to the document's lines and the rows must match its visual rows. A store with lines therefore has a count-bearing row. Every wrap continuation must follow its line, which also limits a leading run that stands for no line to virtual and block rows.
     private func validResidentGeometry(_ content: GUIWindowContent) -> Bool {
         let store = content.rowStore
-        guard let viewport = content.paneGeometry?.viewport, store.count == Int(viewport.totalVisualRows) else {
+        guard let viewport = content.paneGeometry?.viewport,
+              store.count == Int(viewport.totalVisualRows),
+              store.sourceLineCount == Int(viewport.totalLines),
+              store.continuationsFollowTheirLines else {
             return false
         }
-        if store.mode == .sequential {
-            return viewport.totalVisualRows == viewport.totalLines && content.scrollPresentation?.isWrapped != true
+        switch store.mode {
+        case .windowed:
+            return true
+        case .resident:
+            guard content.scrollPresentation?.isWrapped != true else { return false }
+            guard !store.isEmpty else { return true }
+            let line = content.scrollPresentation?.anchorTop ?? viewport.top
+            let offset = content.scrollPresentation.map { Int($0.anchorVisualRowOffset) } ?? Int(viewport.visualRowOffset)
+            return store.anchorRank(sourceLine: Int(line), visualRowOffset: offset) != nil
+        case .residentWrapped:
+            guard let scroll = content.scrollPresentation,
+                  scroll.belongsTo(windowId: content.windowId, contentEpoch: content.contentEpoch),
+                  viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
+                  let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else {
+                return false
+            }
+            return anchor <= maxTop
         }
-        guard let scroll = content.scrollPresentation,
-              scroll.belongsTo(windowId: content.windowId, contentEpoch: content.contentEpoch),
-              viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
-              store.normalStartCount == Int(viewport.totalLines),
-              store.isEmpty || store.row(at: 0)?.rowType == .normal,
-              let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else {
-            return false
-        }
-        return anchor <= maxTop
     }
 
     private func residentGutterFailure() -> PreparedFrameRejection? {
@@ -945,13 +957,13 @@ struct PreparedFrameTransactionBuilder {
         }
         let aggregated = aggregatingOperationCounters(for: updated)
         guard stageWindow(aggregated) else { return }
-        if updated.rowStore.mode == .sequentialWrapped, let splices = delta.rowSplices, !splices.isEmpty {
+        if updated.rowStore.mode == .residentWrapped, let splices = delta.rowSplices, !splices.isEmpty {
             guard pendingWrappedSemantics[delta.windowId] == nil else {
                 rejection = .invalidRetainedRows(windowId: delta.windowId, contentEpoch: delta.contentEpoch)
                 return
             }
             pendingWrappedSemantics[delta.windowId] = .splices(splices)
-        } else if updated.rowStore.mode == .sequential,
+        } else if updated.rowStore.mode == .resident,
                   initializedResidentSemanticWindowIds.contains(delta.windowId) || workingResidentSemantics[delta.windowId] != nil {
             pendingResidentSemanticWindowIds.insert(delta.windowId)
         }

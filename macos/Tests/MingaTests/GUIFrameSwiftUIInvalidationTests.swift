@@ -1578,7 +1578,7 @@ struct GUIFrameSwiftUIInvalidationTests {
             fontId: 0
         )
         let row = GUIVisualRow(
-            rowType: .normal,
+            kind: .normal,
             rowId: UInt64(epoch),
             bufLine: 0,
             contentHash: epoch,
