@@ -140,13 +140,25 @@ jobs:
           MINGA_STARTUP_TIMER: "1"
         run: |
           set -o pipefail
-          status=0
           MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive bash after/scripts/preview.sh --all 2>&1 \
-            | tee "$RUNNER_TEMP/chrome-previews/after.log" || status=$?
-          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=direct-present PREVIEW_OUTPUT_DIR="$RUNNER_TEMP/chrome-previews/submit-api-control" \
-            bash after/scripts/preview.sh AgentChromeView 2>&1 \
-            | tee "$RUNNER_TEMP/chrome-previews/submit-api-control.log" || true
-          exit "$status"
+            | tee "$RUNNER_TEMP/chrome-previews/after.log"
+
+      - name: Compare marked prompt window and displayed composition
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/chrome-previews/display-plane"
+          tag=$(( (GITHUB_RUN_ID % 524288) * 2 ))
+          for arm in before after; do
+            arm_dir="$RUNNER_TEMP/chrome-previews/display-plane/$arm"
+            mkdir -p "$arm_dir"
+            status=0
+            MINGA_NATIVE_DISPLAY_PROBE_TAG="$tag" MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive \
+              PREVIEW_PROJECT_ROOT="$GITHUB_WORKSPACE/$arm" PREVIEW_OUTPUT_DIR="$arm_dir" \
+              bash after/scripts/preview.sh AgentChromeView 2>&1 | tee "$arm_dir/driver.log" || status=$?
+            printf 'Independent %s probe exited %d\n' "$arm" "$status" | tee -a "$arm_dir/driver.log"
+            tag=$(( tag + 1 ))
+          done
 
       - name: Build contact sheets and exact pixel manifest
         run: |

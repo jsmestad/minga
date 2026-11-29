@@ -1991,6 +1991,11 @@ final class CoreTextMetalRenderer {
             return .failed
         }
 
+        if let aperture = promptTransform?.clip {
+            encodeNativeDisplayProbeMark(generation: generation, aperture: aperture, viewport: uniforms.viewportSize,
+                                         scale: scale, encoder: encoder, pipeline: bgPipeline)
+        }
+
         // Submit only the offscreen render. The drawable is neither written nor
         // registered for presentation until this command completes successfully.
         encoder.endEncoding()
@@ -2165,7 +2170,10 @@ final class CoreTextMetalRenderer {
                     }
                 }
                 traceNativeActivation("register generation=\(generation) drawable=\(drawable.drawableID) frame=\(presentationFrame.frameSeq)")
+                recordNativeDisplayProbeDrawable(drawable, generation: generation, frame: presentationFrame.frameSeq,
+                                                 connection: connectionID, epoch: candidateConfigurationEpoch)
                 self.factories.observeDisplay(drawable) { [weak self] timestamp in
+                    recordNativeDisplayProbe("actor_receipt generation=\(generation) presented_time=\(timestamp)")
                     self?.receiveDisplayReceipt(timestamp, generation: generation)
                 }
 
