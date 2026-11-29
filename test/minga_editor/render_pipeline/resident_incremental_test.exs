@@ -2891,23 +2891,19 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       |> Map.put(:path, path)
     end
 
-    @replacements %{
-      replace_generated_content: &BufferProcess.replace_generated_content/2,
-      replace_content_with_decorations: &__MODULE__.replace_with_decorations/2,
-      accept_saved_content: &BufferProcess.accept_saved_content/2,
-      reload: :reload
-    }
-
-    @doc false
-    def replace_with_decorations(buffer, text),
-      do: BufferProcess.replace_content_with_decorations(buffer, text, & &1)
-
     defp replace_content(state, buffer, :reload, text) do
       File.write!(state.path, text)
       :ok = BufferProcess.reload(buffer)
     end
 
-    defp replace_content(_state, buffer, replace, text), do: :ok = replace.(buffer, text)
+    defp replace_content(_state, buffer, :replace_generated_content, text),
+      do: :ok = BufferProcess.replace_generated_content(buffer, text)
+
+    defp replace_content(_state, buffer, :replace_content_with_decorations, text),
+      do: :ok = BufferProcess.replace_content_with_decorations(buffer, text, & &1)
+
+    defp replace_content(_state, buffer, :accept_saved_content, text),
+      do: :ok = BufferProcess.accept_saved_content(buffer, text)
 
     defp answer(state, :result), do: deliver_tokens(state, [{60, 0, 1} | @semantic_tokens])
     defp answer(state, :nil_result), do: deliver_token_response(state, {:ok, nil})
@@ -2933,7 +2929,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           |> List.replace_at(60, "changed text!")
           |> Enum.join("\n")
 
-        replace_content(state, buffer, Map.fetch!(@replacements, unquote(producer)), text)
+        replace_content(state, buffer, unquote(producer), text)
 
         state = deliver_replacement_change(state, buffer)
         {_replacement_frame, state} = build_frame(state)
