@@ -72,7 +72,7 @@ final class ConformancePixelRunner {
             Float(rowOffsets[windowID ?? 1] ?? 0) * Float(cellHeight))
         let outcome = await waiter.awaitOutcome {
             renderer.render(snapshot: snapshot, fontManager: fontManager,
-                cursorBlinkVisible: false, drawableProvider: { drawable },
+                cursorBlinkVisible: false, acquireDrawable: { $0(drawable) },
                 viewportSize: CGSize(width: width, height: height), contentScale: 1,
                 scrollOffset: offset, presentationWindowId: windowID,
                 presentationInputSeq: UInt32(index + 1), onPresented: { self.waiter.succeed($0) })

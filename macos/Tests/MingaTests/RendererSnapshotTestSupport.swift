@@ -102,7 +102,7 @@ extension CoreTextMetalRenderer {
         isMouseInGutter: Bool = false,
         gutterHoverWindowId: UInt16? = nil,
         gutterHoverRowIndex: Int? = nil,
-        drawableProvider: @escaping @MainActor () -> CAMetalDrawable?,
+        drawableProvider: @escaping @MainActor @Sendable () -> CAMetalDrawable?,
         viewportSize: CGSize,
         contentScale: Float,
         scrollOffset: SIMD2<Float> = .zero,
@@ -111,7 +111,7 @@ extension CoreTextMetalRenderer {
         presentationFrame: GUICommittedFrame? = nil,
         latencyRecorder: LatencyRecorder? = nil,
         connectionID: UInt64 = 0,
-        isPresentationCurrent: @escaping @MainActor () -> Bool = { true },
+        presentationDiscardReason: @escaping @MainActor () -> LatencyRecorder.DiscardReason? = { nil },
         onPresented: @escaping @MainActor (CommittedEditorSnapshot) -> Void = { _ in }
     ) -> NativeRenderSubmissionOutcome {
         let snapshot = rendererSnapshot(
@@ -131,7 +131,7 @@ extension CoreTextMetalRenderer {
             isMouseInGutter: isMouseInGutter,
             gutterHoverWindowId: gutterHoverWindowId,
             gutterHoverRowIndex: gutterHoverRowIndex,
-            drawableProvider: drawableProvider,
+            acquireDrawable: { $0(drawableProvider()) },
             viewportSize: viewportSize,
             contentScale: contentScale,
             scrollOffset: scrollOffset,
@@ -139,7 +139,7 @@ extension CoreTextMetalRenderer {
             presentationInputSeq: presentationInputSeq,
             latencyRecorder: latencyRecorder,
             connectionID: connectionID,
-            isPresentationCurrent: isPresentationCurrent,
+            presentationDiscardReason: presentationDiscardReason,
             onPresented: onPresented
         )
     }

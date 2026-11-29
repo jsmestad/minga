@@ -6,24 +6,6 @@ import QuartzCore
 import Synchronization
 import Testing
 
-private final class NativeTestDrawable: NSObject, CAMetalDrawable {
-    let texture: MTLTexture
-    let layer = CAMetalLayer()
-    let drawableID: Int = 1
-    let presentedTime: CFTimeInterval = 0
-    private var presentedHandlers: [MTLDrawablePresentedHandler] = []
-
-    init(texture: MTLTexture) { self.texture = texture }
-    func present() {
-        let handlers = presentedHandlers
-        presentedHandlers.removeAll(keepingCapacity: true)
-        for handler in handlers { handler(self) }
-    }
-    func present(at presentationTime: CFTimeInterval) { present() }
-    func present(afterMinimumDuration duration: CFTimeInterval) { present() }
-    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) { presentedHandlers.append(block) }
-}
-
 private enum InjectedSubmissionFailure: Error { case failed }
 
 /// Zero-gutter pane geometry so `render(frameState:windowContents:)` fixtures can
@@ -51,11 +33,7 @@ struct NativeRenderResourcesTests {
     )
 
     @MainActor private func nativeTestFactories() -> NativeRenderFactories {
-        var factories = NativeRenderFactories.production
-        factories.makeLibrary = { device in
-            Bundle.allBundles.lazy.compactMap { try? device.makeDefaultLibrary(bundle: $0) }.first
-        }
-        return factories
+        offscreenNativeTestFactories()
     }
 
     @Test("checked multiply overflow is a typed local failure")
@@ -460,11 +438,18 @@ struct NativeRenderResourcesTests {
         let newerReservation = ordering.issue(slotCount: 3)
         let older = try #require(olderReservation)
         let newer = try #require(newerReservation)
+        let scheduledNewer = ordering.schedule(newer.generation)
+        let scheduledOlder = ordering.schedule(older.generation)
+        #expect(scheduledNewer)
+        #expect(!scheduledOlder)
         let promotedNewer = ordering.complete(newer.generation)
         let promotedOlder = ordering.complete(older.generation)
         #expect(promotedNewer)
         #expect(!promotedOlder)
         #expect(ordering.completed == newer.generation)
+        #expect(ordering.inFlightCount == 2)
+        ordering.retire(older.generation)
+        ordering.retire(newer.generation)
         #expect(ordering.inFlightCount == 0)
     }
 
@@ -497,6 +482,7 @@ struct NativeRenderResourcesTests {
             slots.append(reservation.slot)
             let completed = ordering.complete(reservation.generation)
             #expect(completed)
+            ordering.retire(reservation.generation)
         }
 
         #expect(slots == [0, 1, 2, 0])
@@ -628,7 +614,10 @@ struct NativeRenderResourcesTests {
                     defer { bufferCall += 1 }
                     return bufferCall == failedCall ? nil : device.makeBuffer(length: length, options: options)
                 }
-                factories.present = { _ in presentCalls += 1 }
+                factories.schedulePresentation = { _, drawable, completion in
+                    presentCalls += 1
+                    completeTestPresentation(drawable, completion)
+                }
                 factories.reportFailure = { reports.append($0) }
                 guard let renderer = CoreTextMetalRenderer(factories: factories) else { continue }
                 let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
@@ -643,7 +632,7 @@ struct NativeRenderResourcesTests {
                 renderer.render(
                     frameState: frame, fontManager: fontManager,
                     windowContents: [1: content],
-                    drawableProvider: { NativeTestDrawable(texture: drawableTexture) },
+                    drawableProvider: { ReadbackDrawable(texture: drawableTexture) },
                     viewportSize: CGSize(width: 640, height: 128), contentScale: 1,
                     presentationInputSeq: UInt32(100 + failedCall)
                 )
@@ -700,7 +689,10 @@ struct NativeRenderResourcesTests {
             var presentCalls = 0
             var factories = nativeTestFactories()
             configure(&factories)
-            factories.present = { _ in presentCalls += 1 }
+            factories.schedulePresentation = { _, drawable, completion in
+                presentCalls += 1
+                completeTestPresentation(drawable, completion)
+            }
             factories.reportFailure = { reports.append($0) }
             guard let renderer = CoreTextMetalRenderer(factories: factories) else {
                 Issue.record("renderer unavailable")
@@ -712,7 +704,7 @@ struct NativeRenderResourcesTests {
             renderer.render(
                 frameState: frame, fontManager: fontManager,
                 windowContents: [1: content],
-                drawableProvider: { NativeTestDrawable(texture: drawableTexture) },
+                drawableProvider: { ReadbackDrawable(texture: drawableTexture) },
                 viewportSize: CGSize(width: 640, height: 128), contentScale: 1,
                 presentationInputSeq: 200
             )
@@ -737,7 +729,10 @@ struct NativeRenderResourcesTests {
         var presentCalls = 0
         var factories = nativeTestFactories()
         factories.preSubmit = { _ in throw InjectedSubmissionFailure.failed }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         factories.reportFailure = { reports.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
@@ -746,7 +741,7 @@ struct NativeRenderResourcesTests {
 
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 77
         )
@@ -771,7 +766,6 @@ struct NativeRenderResourcesTests {
         var finishedAttempts = 0
         var textPresentations = 0
         var factories = nativeTestFactories()
-        factories.present = { _ in }
         factories.observeCompletion = { _, completion in
             completion(false, Int(MTLCommandBufferStatus.error.rawValue))
         }
@@ -785,10 +779,10 @@ struct NativeRenderResourcesTests {
         let before = renderer.activeResourceSnapshot()
         renderer.render(
             snapshot: CommittedEditorSnapshot(generation: 1, frameSeq: 1, frameState: FrameState(cols: 4, rows: 4), themeColors: nil, surfaces: [], activeWindowId: nil, metadata: .empty), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            acquireDrawable: { $0(ReadbackDrawable(texture: texture)) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 301,
-            onAttemptFinished: { finishedAttempts += 1 },
+            onAttemptFinished: { _ in finishedAttempts += 1 },
             onInteractionPresented: { _, _, _ in textPresentations += 1 }
         )
         #expect(reports.count == 1)
@@ -816,7 +810,10 @@ struct NativeRenderResourcesTests {
             let succeeds = completionCalls > 3
             completion(succeeds, Int((succeeds ? MTLCommandBufferStatus.completed : .error).rawValue))
         }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         factories.reportFailure = { reports.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
@@ -825,7 +822,7 @@ struct NativeRenderResourcesTests {
         for sequence in 1...4 {
             renderer.render(
                 frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-                drawableProvider: { NativeTestDrawable(texture: texture) },
+                drawableProvider: { ReadbackDrawable(texture: texture) },
                 viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
                 presentationInputSeq: UInt32(sequence)
             )
@@ -836,8 +833,16 @@ struct NativeRenderResourcesTests {
         #expect(renderer.lastCompletedPresentationGeneration == 4)
     }
 
-    @Test("input keeps the old presentation until the submitted drawable reports display")
-    @MainActor func twoStagePresentationOrdering() {
+    enum DisplayOutcome: CaseIterable {
+        case displayed
+        case dropped
+        case scheduleError
+    }
+
+    @Test("input requires both successful scheduling and a positive display receipt", arguments: [false, true], DisplayOutcome.allCases)
+    @MainActor func twoStagePresentationOrdering(receiptFirst: Bool, outcome: DisplayOutcome) throws {
+        let drop = outcome == .dropped
+        let failSchedule = outcome == .scheduleError
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: 64, height: 64, mipmapped: false
@@ -847,42 +852,54 @@ struct NativeRenderResourcesTests {
 
         typealias Completion = @MainActor @Sendable (Bool, Int) -> Void
         var completions: [Completion] = []
+        var drawableReply: NativeDrawableReply?
         var presentCalls = 0
-        var finishedAttempts = 0
+        var finishedAttempts: [NativeDrawAttemptOutcome] = []
+        var scheduleReply: NativeCommandCompletion?
+        var failures: [NativePresentationFailure] = []
         var textPresentations = 0
         let metrics = GUIFramePresentationMetrics()
         let committedFrame = GUICommittedFrame(generation: 3, frameSeq: 42)
         metrics.beginCommitted(frame: committedFrame, impact: .editor)
         var factories = nativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, _, completion in
+            presentCalls += 1
+            scheduleReply = completion
+        }
+        factories.reportFailure = { failures.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         renderer.presentationMetrics = metrics
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
         let before = renderer.activeResourceSnapshot()
-        let drawable = NativeTestDrawable(texture: texture)
+        let drawable = ReadbackDrawable(texture: texture)
 
         renderer.render(
             snapshot: CommittedEditorSnapshot(generation: 3, frameSeq: 42, frameState: FrameState(cols: 4, rows: 4), themeColors: nil, surfaces: [], activeWindowId: nil, metadata: .empty), fontManager: fontManager,
-            drawableProvider: { drawable },
+            acquireDrawable: { drawableReply = $0 },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 302,
-            onAttemptFinished: { finishedAttempts += 1 },
+            onAttemptFinished: { finishedAttempts.append($0) },
             onInteractionPresented: { snapshot, _, _ in
                 #expect(snapshot.frameSeq == 42)
                 textPresentations += 1
             }
         )
         #expect(completions.count == 1)
-        #expect(finishedAttempts == 0 && textPresentations == 0)
+        #expect(finishedAttempts.isEmpty && textPresentations == 0)
         #expect(presentCalls == 0)
         #expect(metrics.snapshot().isEmpty)
         #expect(renderer.activeResourceSnapshot() == before)
 
         completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        #expect(renderer.inFlightPresentationCount == 1)
+        #expect(completions.count == 1)
+        let reply = try #require(drawableReply)
+        drawableReply = nil
+        reply(drawable)
         #expect(completions.count == 2)
-        #expect(finishedAttempts == 0 && textPresentations == 0)
+        #expect(finishedAttempts.isEmpty && textPresentations == 0)
         #expect(presentCalls == 0)
         #expect(metrics.snapshot() == [
             .init(frame: committedFrame, domain: .editor, outcome: .submitted)
@@ -891,7 +908,27 @@ struct NativeRenderResourcesTests {
 
         completions[1](true, Int(MTLCommandBufferStatus.completed.rawValue))
         #expect(presentCalls == 1)
-        #expect(finishedAttempts == 1 && textPresentations == 0)
+        let scheduled = try #require(scheduleReply)
+        if receiptFirst {
+            if drop { drawable.drop() } else { drawable.show() }
+        }
+        #expect(renderer.inFlightPresentationCount == 1)
+        #expect(finishedAttempts.isEmpty && textPresentations == 0)
+        #expect(renderer.activeResourceSnapshot() == before)
+        scheduled(!failSchedule, Int((failSchedule ? MTLCommandBufferStatus.error : .completed).rawValue))
+        if !receiptFirst {
+            if !failSchedule { #expect(renderer.inFlightPresentationCount == 1) }
+            if drop { drawable.drop() } else { drawable.show() }
+        }
+        #expect(renderer.inFlightPresentationCount == 0)
+        if failSchedule {
+            #expect(failures.map(\.dimension) == [.presentationSchedule])
+            #expect(finishedAttempts == [.displayFailed] && textPresentations == 0)
+            #expect(renderer.activeResourceSnapshot() == before)
+            return
+        }
+        #expect(failures.isEmpty)
+        #expect(finishedAttempts == [drop ? .displayFailed : .retired])
         #expect(metrics.snapshot() == [
             .init(frame: committedFrame, domain: .editor, outcome: .submitted),
             .init(frame: committedFrame, domain: .editor, outcome: .presented)
@@ -899,12 +936,12 @@ struct NativeRenderResourcesTests {
         #expect(renderer.lastCompletedPresentationGeneration == 1)
         #expect(renderer.activeResourceSnapshot() != before)
 
-        drawable.present()
-        #expect(textPresentations == 1)
+        #expect(renderer.inFlightPresentationCount == 0)
+        #expect(textPresentations == (drop ? 0 : 1))
     }
 
-    @Test("old connection completion retires its slot without presenting or promoting resources")
-    @MainActor func oldConnectionCompletionOnlyRetiresResources() throws {
+    @Test("old connection retires its slot without presenting or promoting resources", arguments: [false, true])
+    @MainActor func oldConnectionCompletionOnlyRetiresResources(waitingForDrawable: Bool) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: 64, height: 64, mipmapped: false
@@ -914,32 +951,49 @@ struct NativeRenderResourcesTests {
 
         typealias Completion = @MainActor @Sendable (Bool, Int) -> Void
         var completions: [Completion] = []
+        var drawableReply: NativeDrawableReply?
+        var finishedAttempts = 0
         var presentCalls = 0
         var promotedConnections: [UInt64] = []
         let currentConnectionID = Mutex<UInt64>(1)
         var factories = nativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         let renderer = try #require(CoreTextMetalRenderer(factories: factories))
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
         let before = renderer.activeResourceSnapshot()
-        let oldFrame = GUICommittedFrame(connectionID: 1, generation: 9, frameSeq: 90)
 
         renderer.render(
-            frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            snapshot: CommittedEditorSnapshot(generation: 9, frameSeq: 90, frameState: FrameState(cols: 4, rows: 4), themeColors: nil, surfaces: [], activeWindowId: nil, metadata: .empty), fontManager: fontManager,
+            acquireDrawable: { drawableReply = $0 },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
-            presentationInputSeq: 1, presentationFrame: oldFrame,
+            presentationInputSeq: 1,
             connectionID: 1,
-            isPresentationCurrent: { currentConnectionID.withLock { $0 == 1 } },
+            presentationDiscardReason: { currentConnectionID.withLock { $0 == 1 ? nil : .connectionReplaced } },
+            onAttemptFinished: { _ in finishedAttempts += 1 },
             onPresented: { _ in promotedConnections.append(1) }
         )
         #expect(renderer.inFlightPresentationCount == 1)
         #expect(completions.count == 1)
 
-        currentConnectionID.withLock { $0 = 2 }
-        completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        if waitingForDrawable {
+            completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
+            #expect(renderer.inFlightPresentationCount == 1)
+            #expect(finishedAttempts == 0)
+            currentConnectionID.withLock { $0 = 2 }
+            let reply = try #require(drawableReply)
+            drawableReply = nil
+            reply(ReadbackDrawable(texture: texture))
+        } else {
+            currentConnectionID.withLock { $0 = 2 }
+            completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
+            #expect(drawableReply == nil)
+        }
+        #expect(finishedAttempts == 1)
         #expect(renderer.inFlightPresentationCount == 0)
         #expect(completions.count == 1)
         #expect(presentCalls == 0)
@@ -949,11 +1003,11 @@ struct NativeRenderResourcesTests {
         let newFrame = GUICommittedFrame(connectionID: 2, generation: 1, frameSeq: 1)
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 2, presentationFrame: newFrame,
             connectionID: 2,
-            isPresentationCurrent: { currentConnectionID.withLock { $0 == 2 } },
+            presentationDiscardReason: { currentConnectionID.withLock { $0 == 2 ? nil : .connectionReplaced } },
             onPresented: { _ in promotedConnections.append(2) }
         )
         #expect(completions.count == 2)
@@ -965,6 +1019,32 @@ struct NativeRenderResourcesTests {
         #expect(presentCalls == 1)
         #expect(promotedConnections == [2])
         #expect(renderer.activeResourceSnapshot() != before)
+    }
+
+    @Test("a saturated native drawable pool does not block the main actor")
+    @MainActor func saturatedDrawablePoolDoesNotBlockMainActor() async throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try #require(CoreTextMetalRenderer())
+        let layer = CAMetalLayer()
+        layer.device = device
+        layer.drawableSize = CGSize(width: 64, height: 64)
+        layer.maximumDrawableCount = 3
+        var held = autoreleasepool { (0..<layer.maximumDrawableCount).compactMap { _ in layer.nextDrawable() } }
+        try #require(held.count == layer.maximumDrawableCount)
+
+        let request = renderer.drawableRequest(for: layer)
+        var released = false
+        let acquired: Bool = await withCheckedContinuation { continuation in
+            request { value in
+                #expect(released)
+                continuation.resume(returning: value != nil)
+            }
+            DispatchQueue.main.async {
+                released = true
+                held.removeAll()
+            }
+        }
+        #expect(acquired)
     }
 
     @Test("warm native slots reuse draw buffers and render targets after three in-flight generations")
@@ -999,7 +1079,6 @@ struct NativeRenderResourcesTests {
         factories.observeCompletion = { _, completion in
             completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
         }
-        factories.present = { _ in }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
@@ -1007,7 +1086,7 @@ struct NativeRenderResourcesTests {
         for seq in 1...3 {
             renderer.render(
                 frameState: frame, fontManager: fontManager,
-                windowContents: [1: content], drawableProvider: { NativeTestDrawable(texture: texture) },
+                windowContents: [1: content], drawableProvider: { ReadbackDrawable(texture: texture) },
                 viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
                 presentationInputSeq: UInt32(seq)
             )
@@ -1017,7 +1096,7 @@ struct NativeRenderResourcesTests {
 
         renderer.render(
             frameState: frame, fontManager: fontManager,
-            windowContents: [1: content], drawableProvider: { NativeTestDrawable(texture: texture) },
+            windowContents: [1: content], drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 4
         )
@@ -1056,7 +1135,7 @@ struct NativeRenderResourcesTests {
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
         renderer.onPresentationCapacityAvailable = { capacityAvailableCalls += 1 }
-        let drawable = NativeTestDrawable(texture: texture)
+        let drawable = ReadbackDrawable(texture: texture)
 
         var outcomes: [NativeRenderSubmissionOutcome] = []
         for sequence in 1...4 {
@@ -1116,12 +1195,15 @@ struct NativeRenderResourcesTests {
         factories.observeCompletion = { _, completion in
             completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
         }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         factories.reportFailure = { reports.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
-        let drawable = NativeTestDrawable(texture: texture)
+        let drawable = ReadbackDrawable(texture: texture)
 
         renderer.render(
             frameState: frame, fontManager: fontManager,
@@ -1149,8 +1231,8 @@ struct NativeRenderResourcesTests {
         #expect(renderer.lastCompletedPresentationGeneration == 1)
     }
 
-    @Test("late older renderer completion cannot replace newer resources")
-    @MainActor func rendererCompletionOrdering() {
+    @Test("late older renderer completion cannot replace newer resources", arguments: [false, true])
+    @MainActor func rendererCompletionOrdering(waitingOnCopy: Bool) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: 64, height: 64, mipmapped: false
@@ -1163,11 +1245,14 @@ struct NativeRenderResourcesTests {
         var presentCalls = 0
         var factories = nativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
-        let drawable = NativeTestDrawable(texture: texture)
+        let drawable = ReadbackDrawable(texture: texture)
 
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
@@ -1179,18 +1264,29 @@ struct NativeRenderResourcesTests {
             drawableProvider: { drawable }, viewportSize: CGSize(width: 64, height: 64),
             contentScale: 1, presentationInputSeq: 321
         )
-        #expect(completions.count == 2)
+        try #require(completions.count == 2)
 
-        completions[1](true, Int(MTLCommandBufferStatus.completed.rawValue))
-        #expect(completions.count == 3)
-        completions[2](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        let olderCompletion = completions[0]
+        let newerCompletion = completions[1]
+        if waitingOnCopy {
+            olderCompletion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            try #require(completions.count == 3)
+        }
+
+        newerCompletion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+        try #require(completions.count == (waitingOnCopy ? 4 : 3))
+        completions[completions.count - 1](true, Int(MTLCommandBufferStatus.completed.rawValue))
         let newer = renderer.activeResourceSnapshot()
         #expect(renderer.lastCompletedPresentationGeneration == 2)
         #expect(presentCalls == 1)
 
-        completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
-        #expect(completions.count == 4)
-        completions[3](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        if waitingOnCopy {
+            completions[2](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        } else {
+            olderCompletion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            #expect(completions.count == 3)
+        }
+        #expect(renderer.inFlightPresentationCount == 0)
         #expect(renderer.activeResourceSnapshot() == newer)
         #expect(renderer.lastCompletedPresentationGeneration == 2)
         #expect(presentCalls == 1)
@@ -1210,13 +1306,16 @@ struct NativeRenderResourcesTests {
         var presentCalls = 0
         var factories = nativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         renderer.setupRenderers(fontManager: fontManager)
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 303
         )
@@ -1251,7 +1350,10 @@ struct NativeRenderResourcesTests {
             completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
         }
         factories.prePresentationSubmit = { _ in throw InjectedSubmissionFailure.failed }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         factories.reportFailure = { reports.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
@@ -1260,7 +1362,7 @@ struct NativeRenderResourcesTests {
 
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64), contentScale: 1,
             presentationInputSeq: 304
         )
@@ -1308,7 +1410,10 @@ struct NativeRenderResourcesTests {
         factories.observeCompletion = { _, completion in
             completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
         }
-        factories.present = { _ in presentCalls += 1 }
+        factories.schedulePresentation = { _, drawable, completion in
+            presentCalls += 1
+            completeTestPresentation(drawable, completion)
+        }
         factories.reportFailure = { reports.append($0) }
         guard let renderer = CoreTextMetalRenderer(factories: factories) else { return }
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
@@ -1317,7 +1422,7 @@ struct NativeRenderResourcesTests {
 
         renderer.render(
             frameState: FrameState(cols: 4, rows: 4), fontManager: fontManager,
-            drawableProvider: { NativeTestDrawable(texture: texture) },
+            drawableProvider: { ReadbackDrawable(texture: texture) },
             viewportSize: CGSize(width: 64, height: 64),
             contentScale: 1, presentationInputSeq: 306
         )

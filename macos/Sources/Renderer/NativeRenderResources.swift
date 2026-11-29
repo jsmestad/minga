@@ -38,6 +38,7 @@ public enum NativeRenderResourceDimension: String, Sendable, Equatable {
     case presentationCommandBuffer = "presentation_command_buffer"
     case presentationEncoder = "presentation_encoder"
     case presentationCopy = "presentation_copy"
+    case presentationSchedule = "presentation_schedule"
     case drawable
     case submission
     case completion
@@ -82,6 +83,14 @@ enum NativeRenderSubmissionOutcome: Sendable, Equatable {
     case deferredCapacity
     case failed
 }
+
+enum NativeDrawAttemptOutcome: Equatable {
+    case retired
+    case displayFailed
+}
+
+typealias NativeCommandCompletion = @MainActor @Sendable (Bool, Int) -> Void
+typealias NativeDisplayReceipt = @MainActor @Sendable (CFTimeInterval) -> Void
 
 /// Exact checked demand derived from already-bounded visible preparation and
 /// native ABI strides. No guessed slot or instance constants are accepted.
@@ -321,10 +330,14 @@ struct NativeRenderFactories {
     /// Delivers only metadata from Metal's sendable completion callback back to the main actor.
     var observeCompletion: (
         MTLCommandBuffer,
-        @escaping @MainActor @Sendable (_ succeeded: Bool, _ status: Int) -> Void
+        @escaping NativeCommandCompletion
     ) -> Void
-    /// Called only after the command that copied into the drawable completed successfully.
-    var present: (CAMetalDrawable) throws -> Void
+    /// Delivers only the drawable timestamp to the renderer's main actor.
+    var observeDisplay: (CAMetalDrawable, @escaping NativeDisplayReceipt) -> Void
+    /// Commits a presentation-only buffer after the copy has completed successfully.
+    var schedulePresentation: (
+        MTLCommandBuffer, CAMetalDrawable, @escaping NativeCommandCompletion
+    ) -> Void
     var reportFailure: (NativePresentationFailure) -> Void
     /// Passive investigation hooks. Production leaves these as no-ops; the Release harness
     /// records exact candidate, atlas-copy, and bounded-render work without changing ownership.
@@ -372,7 +385,21 @@ struct NativeRenderFactories {
                 Task { @MainActor in completion(succeeded, status) }
             }
         },
-        present: { $0.present() },
+        observeDisplay: { drawable, receive in
+            drawable.addPresentedHandler { @Sendable shown in
+                let timestamp = shown.presentedTime
+                Task { @MainActor in receive(timestamp) }
+            }
+        },
+        schedulePresentation: { command, drawable, completion in
+            command.present(drawable)
+            command.addCompletedHandler { @Sendable completed in
+                let succeeded = completed.status == .completed
+                let status = Int(completed.status.rawValue)
+                Task { @MainActor in completion(succeeded, status) }
+            }
+            command.commit()
+        },
         reportFailure: { failure in
             // Rendering can fail on consecutive frames. Keep this trace off the input pipe.
             os_log(.error, log: nativePresentationLog,
@@ -395,6 +422,7 @@ struct NativePresentationGeneration: Sendable, Equatable {
     }
 
     private(set) var next: UInt64 = 0
+    private(set) var scheduled: UInt64 = 0
     private(set) var completed: UInt64 = 0
     private var inFlightSlots: [UInt64: Int] = [:]
     private var nextSlot = 0
@@ -411,9 +439,14 @@ struct NativePresentationGeneration: Sendable, Equatable {
         return Reservation(generation: next, slot: slot)
     }
 
+    mutating func schedule(_ generation: UInt64) -> Bool {
+        guard inFlightSlots[generation] != nil, generation > scheduled else { return false }
+        scheduled = generation
+        return true
+    }
+
     mutating func complete(_ generation: UInt64) -> Bool {
-        guard inFlightSlots.removeValue(forKey: generation) != nil,
-              generation > completed else { return false }
+        guard inFlightSlots[generation] != nil, generation > completed else { return false }
         completed = generation
         return true
     }

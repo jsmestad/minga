@@ -300,7 +300,7 @@ struct AgentPromptPresentationTests {
         let placement = AgentPromptPlacement(rect: CGRect(x: 50, y: 250, width: font.cellWidth * 24, height: pitch * 3), maximumHeight: pitch * 8)
         let outcome = await waiter.awaitOutcome {
             renderer.render(snapshot: snapshot, fontManager: font, cursorBlinkVisible: true,
-                drawableProvider: { drawable }, viewportSize: CGSize(width: 640, height: 480), contentScale: 1,
+                acquireDrawable: { $0(drawable) }, viewportSize: CGSize(width: 640, height: 480), contentScale: 1,
                 promptPlacement: placement,
                 onInteractionPresented: { snapshot, layout, geometry in
                     dispatcher.promoteVisibleEditorPresentation(snapshot: snapshot, localTransform: nil, geometry: geometry, textLayout: layout, connectionID: dispatcher.connectionID)

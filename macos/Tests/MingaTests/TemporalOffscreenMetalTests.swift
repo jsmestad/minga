@@ -9,7 +9,7 @@ import Testing
 /// Temporal offscreen Metal acceptance tests (Minga issue #2999).
 ///
 /// These exercise the production presentation path
-/// `CoreTextMetalRenderer.render(snapshot:..., drawableProvider:, onPresented:)`
+/// `CoreTextMetalRenderer.render(snapshot:..., acquireDrawable:, onPresented:)`
 /// (via the `render(frameState:...)` fixture wrapper in
 /// RendererSnapshotTestSupport) against real GPU work, then read the
 /// drawable-copy-completed pixels through `OffscreenReadback`. Completion is always
@@ -322,7 +322,7 @@ struct TemporalOffscreenMetalTests {
             var textLayout: PresentedTextLayout?
             waiter.reset()
             let outcome = await waiter.awaitOutcome {
-                renderer.render(snapshot: snapshot, fontManager: font, drawableProvider: { drawable },
+                renderer.render(snapshot: snapshot, fontManager: font, acquireDrawable: { $0(drawable) },
                     viewportSize: CGSize(width: width, height: height), contentScale: scale,
                     scrollOffset: SIMD2<Float>(state.localColumns * cellWidthPoints, 0), presentationWindowId: 1, presentationInputSeq: seq,
                     onInteractionPresented: { presented, layout, _ in
@@ -458,7 +458,7 @@ struct TemporalOffscreenMetalTests {
         let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
         let drawable = ReadbackDrawable(texture: texture)
         let outcome = await waiter.awaitOutcome {
-            renderer.render(snapshot: snapshot, fontManager: font, cursorBlinkVisible: false, drawableProvider: { drawable },
+            renderer.render(snapshot: snapshot, fontManager: font, cursorBlinkVisible: false, acquireDrawable: { $0(drawable) },
                 viewportSize: CGSize(width: width, height: height), contentScale: 1,
                 scrollOffset: SIMD2<Float>(Float(direction) * 1.5 * cellW, 0),
                 presentationWindowId: 1, presentationInputSeq: 1, onPresented: { waiter.succeed($0) })
@@ -708,7 +708,7 @@ struct TemporalOffscreenMetalTests {
         let outcome = await waiter.awaitOutcome {
             renderer.render(
                 snapshot: snapshot, fontManager: fontManager,
-                drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
+                acquireDrawable: { $0(drawable) }, viewportSize: CGSize(width: width, height: height),
                 contentScale: scale, presentationWindowId: 1, presentationInputSeq: 1,
                 onInteractionPresented: { snapshot, _, geometry in
                     hitGeometry = geometry
@@ -810,7 +810,7 @@ struct TemporalOffscreenMetalTests {
             let outcome = await waiter.awaitOutcome {
                 renderer.render(
                     snapshot: snapshot, fontManager: fontManager,
-                    drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
+                    acquireDrawable: { $0(drawable) }, viewportSize: CGSize(width: width, height: height),
                     contentScale: scale, scrollOffset: SIMD2<Float>(0, line == 1 ? cellH / scale / 4 : 0),
                     presentationWindowId: 1, presentationInputSeq: sequence,
                     onInteractionPresented: { snapshot, _, geometry in
@@ -1075,8 +1075,9 @@ struct TemporalOffscreenMetalTests {
         var presentedDrawables: [Int] = []
         var factories = nativeTestFactories()
         factories.observeCompletion = { coordinator.observeCompletion($0, $1) }
-        factories.present = { drawable in
+        factories.schedulePresentation = { _, drawable, completion in
             if let d = drawable as? ReadbackDrawable { presentedDrawables.append(d.drawableID) }
+            completeTestPresentation(drawable, completion)
         }
         guard let renderer = makeRenderer(factories: factories, fontManager: fontManager) else {
             Issue.record("renderer unavailable"); return

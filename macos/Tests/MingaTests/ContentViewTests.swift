@@ -147,7 +147,7 @@ private final class NativeCompletionQueue {
 
     func present(_ drawable: CAMetalDrawable) {
         presentationCount += 1
-        drawable.present()
+        testDrawable(drawable).show()
     }
 }
 
@@ -895,10 +895,7 @@ struct ContentViewTests {
         let dispatcher = CommandDispatcher(cols: 80, rows: 3, guiState: gui)
         let spy = SpyEncoder()
         let completions = QueuedCompletionCoordinator()
-        var factories = NativeRenderFactories.production
-        factories.makeLibrary = { device in
-            Bundle.allBundles.lazy.compactMap { try? device.makeDefaultLibrary(bundle: $0) }.first
-        }
+        var factories = offscreenNativeTestFactories()
         factories.observeCompletion = { completions.observeCompletion($0, $1) }
         let editor = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: spy, factories: factories)
         let frame = NSRect(x: 0, y: 0, width: 640, height: 300)
@@ -943,7 +940,7 @@ struct ContentViewTests {
         func draw(_ sequence: UInt32) async throws -> ReadbackImage {
             let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
             let drawable = ReadbackDrawable(texture: texture)
-            editor.drawableProvider = { drawable }
+            editor.acquireDrawable = { $0(drawable) }
             editor.draw(editor.bounds)
             try #require(editor.inFlightNativePresentationCountForTesting == 1)
             await completions.waitForPending(1)
@@ -1390,13 +1387,15 @@ struct ContentViewTests {
         frameSeq: UInt32,
         anchorTop: UInt32,
         inputSeq: UInt32 = 0,
-        cursorCol: UInt16 = 0
+        cursorCol: UInt16 = 0,
+        presentationTarget: PresentationTarget? = nil
     ) throws -> CommittedEditorSnapshot {
         dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
         if frameSeq == 1 {
             dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         }
         dispatcher.dispatch(.guiWindowContent(data: try nativeInteractionContent(anchorTop: anchorTop, cursorCol: cursorCol)))
+        if let presentationTarget { dispatcher.dispatch(.presentationTarget(presentationTarget)) }
         dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: inputSeq))
         return try #require(dispatcher.committedEditorSnapshot)
     }
@@ -1418,12 +1417,12 @@ struct ContentViewTests {
         let texture = try #require(device.makeTexture(descriptor: descriptor))
         let drawable = ReadbackDrawable(texture: texture)
         let completions = NativeCompletionQueue()
-        var factories = NativeRenderFactories.production
-        factories.makeLibrary = { device in
-            Bundle.allBundles.lazy.compactMap { try? device.makeDefaultLibrary(bundle: $0) }.first
-        }
+        var factories = offscreenNativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { completions.present($0) }
+        factories.schedulePresentation = { _, drawable, completion in
+            completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            completions.present(drawable)
+        }
         configure(&factories)
 
         let gui = GUIState()
@@ -1434,7 +1433,7 @@ struct ContentViewTests {
             encoder: ClosureOutboundActionEncoder { _ in .accepted },
             factories: factories
         )
-        view.drawableProvider = { drawable }
+        view.acquireDrawable = { $0(drawable) }
         view.autoResizeDrawable = false
         view.frame = NSRect(origin: .zero, size: size)
         let window = ControlledPresentationWindow(
@@ -1482,6 +1481,229 @@ struct ContentViewTests {
         fixture.completions.complete(1)
         #expect(fixture.completions.completions.count == 5)
         #expect(fixture.view.inFlightNativePresentationCountForTesting == 2)
+    }
+
+    @Test("resize while drawable acquisition waits retires the old draw without copying")
+    func resizeWhileAcquiringDrawable() throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        let originalRequest = try #require(fixture.view.acquireDrawable)
+        var delayed: NativeDrawableReply?
+        fixture.view.acquireDrawable = { delayed = $0 }
+
+        let seq = fixture.dispatcher.latency.stamp()
+        _ = try commitScrollFrame(fixture.dispatcher, frameSeq: 1, anchorTop: 10, inputSeq: seq)
+        fixture.view.draw(fixture.view.bounds)
+        try #require(fixture.completions.completions.count == 1)
+        fixture.completions.complete(0)
+        let reply = try #require(delayed)
+        delayed = nil
+
+        fixture.view.drawableSize.width += 16
+        originalRequest(reply)
+        #expect(fixture.completions.completions.count == 1)
+        #expect(fixture.completions.presentationCount == 0)
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+        #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+        #expect(fixture.dispatcher.pendingPresentationFrame()?.frameSeq == 1)
+        #expect(fixture.dispatcher.latency.snapshot().discardCounts[.superseded] == 1)
+    }
+
+    @Test("an idle dropped drawable retries even without an IPC receipt", arguments: [false, true], [false, true])
+    func droppedDrawableRetriesOnce(dropRetry: Bool, clearReceipt: Bool) throws {
+        var scheduled: ReadbackDrawable?
+        let fixture = try makeNativeSaturationFixture { factories in
+            factories.schedulePresentation = { _, drawable, completion in
+                scheduled = drawable as? ReadbackDrawable
+                completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            }
+        }
+        defer {
+            fixture.window.orderOut(nil)
+            fixture.window.contentView = nil
+        }
+        var results: [NativeOperationResult] = []
+        fixture.dispatcher.onOperationNativeResult = { results.append($0) }
+        if !clearReceipt {
+            fixture.dispatcher.dispatch(.presentationOperation(PresentationOperation(
+                operationID: 21, targetToken: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+            )))
+        }
+        _ = try commitScrollFrame(fixture.dispatcher, frameSeq: 1, anchorTop: 10,
+                                 presentationTarget: PresentationTarget(
+                                     token: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+                                 ))
+        if clearReceipt {
+            fixture.dispatcher.discardPendingPresentation(reason: .hidden)
+            #expect(fixture.dispatcher.pendingPresentationFrame() == nil)
+        }
+
+        func draw() throws -> ReadbackDrawable {
+            let offset = fixture.completions.completions.count
+            fixture.view.draw(fixture.view.bounds)
+            try #require(fixture.completions.completions.count == offset + 1)
+            fixture.completions.complete(offset)
+            try #require(fixture.completions.completions.count == offset + 2)
+            fixture.completions.complete(offset + 1)
+            let drawable = try #require(scheduled)
+            scheduled = nil
+            #expect(fixture.view.inFlightNativePresentationCountForTesting == 1)
+            return drawable
+        }
+
+        let first = try draw()
+        fixture.view.needsDisplay = false
+        first.drop()
+        #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+        #expect(fixture.view.needsDisplay)
+        #expect(results.isEmpty)
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+
+        let retry = try draw()
+        fixture.view.needsDisplay = false
+        if dropRetry {
+            retry.drop()
+            #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+            if clearReceipt {
+                #expect(results.isEmpty)
+            } else {
+                try #require(results.count == 1)
+                let result = try #require(results.first)
+                #expect(result.outcome == .presentationFailed && result.operationID == 21)
+                #expect(result.evidence.boundary == .none)
+            }
+        } else {
+            retry.show()
+            #expect(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 1)
+        }
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+    }
+
+    @Test("a deferred draw can display the exact frame after the earlier retry drops")
+    func deferredDrawSettlesDroppedRetry() async throws {
+        var scheduled: ReadbackDrawable?
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false) { factories in
+            factories.schedulePresentation = { _, drawable, completion in
+                scheduled = drawable as? ReadbackDrawable
+                completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            }
+        }
+        var results: [NativeOperationResult] = []
+        fixture.dispatcher.onOperationNativeResult = { results.append($0) }
+        fixture.dispatcher.dispatch(.presentationOperation(PresentationOperation(
+            operationID: 21, targetToken: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+        )))
+        _ = try commitScrollFrame(fixture.dispatcher, frameSeq: 1, anchorTop: 10,
+                                 presentationTarget: PresentationTarget(
+                                     token: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+                                 ))
+
+        func receipt(draw: Int) throws -> ReadbackDrawable {
+            let copy = fixture.completions.completions.count
+            fixture.completions.complete(draw)
+            try #require(fixture.completions.completions.count == copy + 1)
+            fixture.completions.complete(copy)
+            let drawable = try #require(scheduled)
+            scheduled = nil
+            return drawable
+        }
+
+        fixture.view.draw(fixture.view.bounds)
+        try receipt(draw: 0).drop()
+        #expect(results.isEmpty)
+
+        let firstRetry = fixture.completions.completions.count
+        let slotCount = CoreTextMetalRenderer.nativeFrameSlotCount
+        for _ in 0...slotCount { fixture.view.draw(fixture.view.bounds) }
+        try #require(fixture.view.hasPendingCapacityRedraw)
+        for draw in firstRetry..<(firstRetry + slotCount) { try receipt(draw: draw).drop() }
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+        #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+        #expect(results.isEmpty)
+        #expect(fixture.dispatcher.pendingPresentationFrame()?.frameSeq == 1)
+
+        await awaitCapacityRetry(fixture)
+        #expect(fixture.view.capacityRetryScheduleCount == 1)
+        let deferred = fixture.completions.completions.count
+        fixture.view.draw(fixture.view.bounds)
+        try receipt(draw: deferred).show()
+        #expect(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 1)
+        #expect(!fixture.view.hasPendingCapacityRedraw)
+    }
+
+    @Test("detaching the surface retires a GPU-complete draw without waiting for its display callback")
+    func detachRetiresDisplayWait() throws {
+        var scheduled: ReadbackDrawable?
+        let fixture = try makeNativeSaturationFixture { factories in
+            factories.schedulePresentation = { _, drawable, completion in
+                scheduled = drawable as? ReadbackDrawable
+                completion(true, Int(MTLCommandBufferStatus.completed.rawValue))
+            }
+        }
+        defer {
+            fixture.window.orderOut(nil)
+            fixture.window.contentView = nil
+        }
+        _ = try commitScrollFrame(fixture.dispatcher, frameSeq: 1, anchorTop: 10)
+        fixture.view.draw(fixture.view.bounds)
+        try #require(fixture.completions.completions.count == 1)
+        fixture.completions.complete(0)
+        try #require(fixture.completions.completions.count == 2)
+        fixture.completions.complete(1)
+        let drawable = try #require(scheduled)
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 1)
+        fixture.window.contentView = nil
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+        drawable.show()
+        #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+    }
+
+    @Test("a scheduler failure cannot fail an operation whose sibling draw displays")
+    func siblingDisplaySurvivesScheduleFailure() async throws {
+        var schedules: [(CAMetalDrawable, NativeCommandCompletion)] = []
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false) { factories in
+            factories.schedulePresentation = { _, drawable, complete in
+                schedules.append((drawable, complete))
+            }
+        }
+        let request = try #require(fixture.view.acquireDrawable)
+        fixture.view.acquireDrawable = { reply in
+            request { drawable in
+                reply(drawable.map { ReadbackDrawable(texture: $0.texture) })
+            }
+        }
+        var results: [NativeOperationResult] = []
+        fixture.dispatcher.onOperationNativeResult = { results.append($0) }
+        fixture.dispatcher.dispatch(.presentationOperation(PresentationOperation(
+            operationID: 21, targetToken: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+        )))
+        _ = try commitScrollFrame(fixture.dispatcher, frameSeq: 1, anchorTop: 10,
+                                 presentationTarget: PresentationTarget(
+                                     token: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+                                 ))
+
+        for attempt in 0..<2 {
+            let offset = attempt * 2
+            fixture.view.draw(fixture.view.bounds)
+            try #require(fixture.completions.completions.count == offset + 1)
+            fixture.completions.complete(offset)
+            try #require(fixture.completions.completions.count == offset + 2)
+            fixture.completions.complete(offset + 1)
+        }
+        try #require(schedules.count == 2)
+        schedules[0].1(true, Int(MTLCommandBufferStatus.completed.rawValue))
+        schedules[1].1(false, Int(MTLCommandBufferStatus.error.rawValue))
+        #expect(results.isEmpty)
+        #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 1)
+
+        testDrawable(schedules[0].0).show()
+        #expect(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 1)
+        #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+        for _ in 0..<20 where results.isEmpty { await Task.yield() }
+        try #require(results.count == 1)
+        let result = try #require(results.first)
+        #expect(result.outcome == .ready && result.operationID == 21)
+        #expect(result.evidence.boundary == .metalDrawableCompleted)
     }
 
     @Test("duplicate Agent dismissal cannot invalidate an in-flight replacement editor frame")
@@ -1541,12 +1763,8 @@ struct ContentViewTests {
         let drawable = ReadbackDrawable(texture: texture)
         typealias Completion = @MainActor @Sendable (Bool, Int) -> Void
         var completions: [Completion] = []
-        var factories = NativeRenderFactories.production
-        factories.makeLibrary = { device in
-            Bundle.allBundles.lazy.compactMap { try? device.makeDefaultLibrary(bundle: $0) }.first
-        }
+        var factories = offscreenNativeTestFactories()
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { $0.present() }
 
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
@@ -1556,14 +1774,14 @@ struct ContentViewTests {
             encoder: ClosureOutboundActionEncoder { _ in .accepted },
             factories: factories
         )
-        view.drawableProvider = { drawable }
+        view.acquireDrawable = { $0(drawable) }
         view.frame = NSRect(origin: .zero, size: size)
         view.drawableSize = size
 
         let firstInput = dispatcher.latency.stamp()
         _ = try commitScrollFrame(dispatcher, frameSeq: 1, anchorTop: 10, inputSeq: firstInput)
         for _ in 0..<3 { view.draw(view.bounds) }
-        #expect(completions.count == 3)
+        try #require(completions.count == 3)
         #expect(dispatcher.capturePresentationInputSeq() == 0)
 
         let deferredInput = dispatcher.latency.stamp()
@@ -1579,7 +1797,7 @@ struct ContentViewTests {
         #expect(dispatcher.capturePresentationInputSeq() == latestInput)
 
         completions[0](true, Int(MTLCommandBufferStatus.completed.rawValue))
-        #expect(completions.count == 4)
+        try #require(completions.count == 4)
         completions[3](true, Int(MTLCommandBufferStatus.completed.rawValue))
         for _ in 0..<20 where view.capacityRetryScheduleCount == 0 {
             await Task.yield()
@@ -1587,18 +1805,19 @@ struct ContentViewTests {
         #expect(view.capacityRetryScheduleCount == 1)
 
         view.draw(view.bounds)
-        #expect(completions.count == 5)
+        try #require(completions.count == 5)
         #expect(!view.hasPendingCapacityRedraw)
         #expect(dispatcher.capturePresentationInputSeq() == 0)
 
         completions[4](true, Int(MTLCommandBufferStatus.completed.rawValue))
-        #expect(completions.count == 6)
+        try #require(completions.count == 6)
         completions[5](true, Int(MTLCommandBufferStatus.completed.rawValue))
         #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 3)
 
         completions[1](true, Int(MTLCommandBufferStatus.completed.rawValue))
-        #expect(completions.count == 7)
-        completions[6](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        completions[2](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        #expect(completions.count == 6)
+        #expect(view.inFlightNativePresentationCountForTesting == 0)
         #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 3)
     }
 
@@ -1622,7 +1841,9 @@ struct ContentViewTests {
             Bundle.allBundles.lazy.compactMap { try? device.makeDefaultLibrary(bundle: $0) }.first
         }
         factories.observeCompletion = { _, completion in completions.append(completion) }
-        factories.present = { $0.present() }
+        factories.schedulePresentation = { _, drawable, completion in
+            completeTestPresentation(drawable, completion)
+        }
 
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 80, rows: 24, guiState: gui)
@@ -1633,7 +1854,7 @@ struct ContentViewTests {
             encoder: ClosureOutboundActionEncoder { _ in .accepted },
             factories: factories
         )
-        view.drawableProvider = { drawable }
+        view.acquireDrawable = { $0(drawable) }
         view.frame = NSRect(origin: .zero, size: size)
         view.drawableSize = size
 

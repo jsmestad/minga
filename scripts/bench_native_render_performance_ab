@@ -53,6 +53,10 @@ build_revision() {
   echo "::group::Build native Metal benchmark $side ($revision)"
   mkdir -p "$source_root"
   git archive "$revision" | tar -x -C "$source_root" || return 1
+  # Keep the fixture and comparator shared across the native scheduling API cutover.
+  if ! grep -q 'var schedulePresentation:' "$source_root/macos/Sources/Renderer/NativeRenderResources.swift"; then
+    conditions+=" MINGA_LEGACY_DRAWABLE_SCHEDULER"
+  fi
   for path in "${ruler_paths[@]}"; do
     mkdir -p "$source_root/$(dirname "$path")"
     git show "$head_sha:$path" > "$source_root/$path" || return 1

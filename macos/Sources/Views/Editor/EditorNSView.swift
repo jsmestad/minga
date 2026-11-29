@@ -31,9 +31,9 @@ final class EditorNSView: MTKView {
     /// CoreText-based renderer.
     let coreTextRenderer: CoreTextMetalRenderer
 
-    /// Narrow drawable acquisition seam. Production leaves this nil and uses
-    /// MTKView.currentDrawable; tests may inject nil without retaining a drawable.
-    var drawableProvider: (() -> CAMetalDrawable?)?
+    /// Tests may supply a drawable request instead of using the native layer's pool.
+    var acquireDrawable: NativeDrawableRequest?
+    private lazy var nativeDrawableRequest = coreTextRenderer.drawableRequest(for: layer as? CAMetalLayer)
 
     /// Sole owner of the primary font and per-span font families.
     let fontManager: FontManager
@@ -160,6 +160,25 @@ final class EditorNSView: MTKView {
     private var pendingCapacityRedrawStartedAt: CFTimeInterval?
     private var capacityRetryTask: Task<Void, Never>?
     private var presentationAvailabilityEpoch: UInt64 = 0
+    private var lastDisplayedTarget: DisplayRetryTarget?
+    private var droppedPresentation: DisplayRetryTarget?
+    private var retriedPresentation: DisplayRetryTarget?
+
+    private struct DrawSurface: Equatable {
+        let epoch: UInt64
+        let extent: CGSize
+        let scale: Float
+    }
+
+    private struct DisplayRetryTarget: Equatable {
+        let frame: GUICommittedFrame
+        let surface: DrawSurface
+    }
+
+    private var drawSurface: DrawSurface {
+        DrawSurface(epoch: presentationAvailabilityEpoch, extent: drawableSize,
+                    scale: Float(window?.backingScaleFactor ?? 2.0))
+    }
 
     /// Multiplier applied to system cursor blink timing under thermal or low-power pressure. A value of 0 keeps the cursor solid.
     private var cursorBlinkMultiplier: UInt64 = 1
@@ -197,7 +216,7 @@ final class EditorNSView: MTKView {
         agentPromptPlacement = placement
         layer?.isOpaque = placement == nil && !agentChatVisible
         lastPromptFit = nil
-        presentationAvailabilityEpoch &+= 1
+        invalidatePresentationAvailability()
         renderFrame()
     }
 
@@ -293,7 +312,8 @@ final class EditorNSView: MTKView {
 
         coreTextRenderer.setCursorAnimationReduceMotionDisabled(reduceMotionEnabled)
         coreTextRenderer.onNativePresentationFailure = { [weak dispatcher] frame, outcome in
-            dispatcher?.nativePresentationFailed(frame: frame, outcome: outcome)
+            guard let dispatcher, dispatcher.isCurrentConnection(frame.connectionID) else { return }
+            dispatcher.nativePresentationFailed(frame: frame, outcome: outcome)
         }
         coreTextRenderer.onPresentationCapacityAvailable = { [weak self] in
             self?.schedulePendingCapacityRedraw()
@@ -411,6 +431,7 @@ final class EditorNSView: MTKView {
     /// Pauses Metal rendering and cursor blinking while the screens are asleep.
     func pauseForScreenSleep() {
         isScreenAsleep = true
+        invalidatePresentationAvailability()
         dispatcher.discardPendingPresentation(reason: .screenSleep)
         blinkTask?.cancel()
         cursorBlinkVisible = true
@@ -712,7 +733,7 @@ final class EditorNSView: MTKView {
             handlePresentationPreflightFailure(reason)
             return
         }
-        let scale = Float(window?.backingScaleFactor ?? 2.0)
+        let surface = drawSurface
 
         guard let committedSnapshot = dispatcher.committedEditorSnapshot else {
             dispatcher.discardPendingPresentation(reason: .hidden)
@@ -744,7 +765,11 @@ final class EditorNSView: MTKView {
         let cursorAnimationGeneration = coreTextRenderer.cursorAnimationGeneration
         let presentationInputSeq = dispatcher.capturePresentationInputSeq()
         let connectionID = dispatcher.connectionID
-        let presentationAvailabilityEpoch = presentationAvailabilityEpoch
+        let retryTarget = DisplayRetryTarget(
+            frame: GUICommittedFrame(connectionID: connectionID, generation: committedSnapshot.generation,
+                                     frameSeq: committedSnapshot.frameSeq),
+            surface: surface
+        )
         let textAttempt = dispatcher.textPresentationLeases.beginAttempt(committedSnapshot)
         let submissionOutcome = coreTextRenderer.render(
             snapshot: committedSnapshot,
@@ -753,15 +778,9 @@ final class EditorNSView: MTKView {
             isMouseInGutter: validMouseInGutter,
             gutterHoverWindowId: validGutterHoverWindowId,
             gutterHoverRowIndex: validGutterHoverRowIndex,
-            drawableProvider: { [weak self] in
-                guard let self else { return nil }
-                if let drawableProvider = self.drawableProvider {
-                    return drawableProvider()
-                }
-                return self.currentDrawable
-            },
-            viewportSize: drawableSize,
-            contentScale: scale,
+            acquireDrawable: acquireDrawable ?? nativeDrawableRequest,
+            viewportSize: surface.extent,
+            contentScale: surface.scale,
             scrollOffset: SIMD2<Float>(
                 Float(localScrollPresentation?.offset.x ?? 0),
                 Float(localScrollPresentation?.offset.y ?? 0)
@@ -772,24 +791,28 @@ final class EditorNSView: MTKView {
             presentationInputSeq: presentationInputSeq,
             latencyRecorder: dispatcher.latency,
             connectionID: connectionID,
-            isPresentationCurrent: { [weak self, weak dispatcher] in
-                guard let self, let dispatcher else { return false }
-                return dispatcher.isCurrentConnection(connectionID) &&
-                    self.presentationAvailabilityEpoch == presentationAvailabilityEpoch &&
-                    self.presentationPreflightDiscardReason() == nil
+            presentationDiscardReason: { [weak self, weak dispatcher] in
+                guard let dispatcher, dispatcher.isCurrentConnection(connectionID) else { return .connectionReplaced }
+                guard let self else { return .hidden }
+                if let reason = self.presentationPreflightDiscardReason() { return reason }
+                return self.drawSurface == surface ? nil : .superseded
             },
-            onAttemptFinished: { [weak dispatcher] in
-                guard let dispatcher, dispatcher.isCurrentConnection(connectionID) else { return }
-                dispatcher.textPresentationLeases.finishAttempt(textAttempt)
+            onAttemptFinished: { [weak self, weak dispatcher] outcome in
+                if let dispatcher, dispatcher.isCurrentConnection(connectionID) {
+                    dispatcher.textPresentationLeases.finishAttempt(textAttempt)
+                }
+                self?.finishDisplayAttempt(outcome, target: retryTarget)
             },
             onInteractionPresented: { [weak self, localScrollPresentation] snapshot, textLayout, geometry in
-                self?.promotePresentedSnapshot(
+                guard let self else { return }
+                self.promotePresentedSnapshot(
                     snapshot,
                     localScrollPresentation: localScrollPresentation,
                     geometry: geometry,
                     textLayout: textLayout,
                     connectionID: connectionID
                 )
+                self.lastDisplayedTarget = retryTarget
             }
         )
         handleSubmissionOutcome(submissionOutcome, presentationInputSeq: presentationInputSeq)
@@ -856,8 +879,38 @@ final class EditorNSView: MTKView {
         pendingCapacityRedrawStartedAt = nil
     }
 
+    private func finishDisplayAttempt(_ outcome: NativeDrawAttemptOutcome, target: DisplayRetryTarget) {
+        if outcome == .displayFailed, needsDisplayRetry(target) {
+            droppedPresentation = target
+        }
+        guard coreTextRenderer.inFlightPresentationCount == 0, let dropped = droppedPresentation else { return }
+        droppedPresentation = nil
+        guard needsDisplayRetry(dropped), presentationPreflightDiscardReason() == nil else { return }
+        if hasPendingCapacityRedraw {
+            // The deferred draw reads the latest committed frame. Let it settle this exact target instead of failing readiness or asking for another draw.
+            retriedPresentation = dropped
+            schedulePendingCapacityRedraw()
+        } else if retriedPresentation == dropped {
+            dispatcher.nativePresentationFailed(frame: dropped.frame, outcome: .presentationFailed)
+        } else {
+            retriedPresentation = dropped
+            renderFrame()
+        }
+    }
+
+    // Initial attachment can discard an IPC receipt before this surface has presented a draw.
+    private func needsDisplayRetry(_ target: DisplayRetryTarget) -> Bool {
+        guard target != lastDisplayedTarget, drawSurface == target.surface,
+              dispatcher.isCurrentConnection(target.frame.connectionID),
+              let current = dispatcher.committedEditorSnapshot else { return false }
+        return current.generation == target.frame.generation && current.frameSeq == target.frame.frameSeq
+    }
+
     private func invalidatePresentationAvailability() {
         presentationAvailabilityEpoch &+= 1
+        droppedPresentation = nil
+        retriedPresentation = nil
+        coreTextRenderer.cancelPendingDisplayReceipts()
     }
 
     var hasCapacityRetryTaskForTesting: Bool { capacityRetryTask != nil }
@@ -1053,7 +1106,10 @@ final class EditorNSView: MTKView {
         let pixelWidth = bounds.width * scale
         let pixelHeight = bounds.height * scale
         guard pixelWidth > 0, pixelHeight > 0 else { return }
-        drawableSize = CGSize(width: pixelWidth, height: pixelHeight)
+        let extent = CGSize(width: pixelWidth, height: pixelHeight)
+        guard extent != drawableSize else { return }
+        drawableSize = extent
+        invalidatePresentationAvailability()
     }
 
     /// Sends ready once when a replacement connects after the window already has dimensions.
@@ -1698,7 +1754,7 @@ final class EditorNSView: MTKView {
             lastPromptFit = nil
             promptScrollAccumulator.reset()
         }
-        presentationAvailabilityEpoch &+= 1
+        invalidatePresentationAvailability()
         renderFrame()
     }
 

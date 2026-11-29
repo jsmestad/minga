@@ -245,6 +245,18 @@ struct NativeActiveResourceSnapshot: Equatable {
     let completedGeneration: UInt64
 }
 
+typealias NativeDrawableReply = @MainActor @Sendable (CAMetalDrawable?) -> Void
+typealias NativeDrawableRequest = @MainActor @Sendable (@escaping NativeDrawableReply) -> Void
+
+/// Only the Metal drawable pool's acquisition operation crosses the queue boundary.
+private struct NativeDrawablePool: @unchecked Sendable {
+    private let layer: CAMetalLayer
+
+    init(_ layer: CAMetalLayer) { self.layer = layer }
+
+    func nextDrawable() -> CAMetalDrawable? { layer.nextDrawable() }
+}
+
 /// Renders the editor using CoreText line textures instead of cell-grid instanced drawing.
 ///
 /// `@MainActor` because it accesses `FontManager` (main-actor-isolated)
@@ -262,6 +274,7 @@ final class CoreTextMetalRenderer {
 
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
+    private let drawableQueue = DispatchQueue(label: "minga.native-drawable", qos: .userInteractive)
     private let resourcePolicy: FrameResourcePolicy.NativeRendererLimits
     private let factories: NativeRenderFactories
     private var presentationGeneration = NativePresentationGeneration()
@@ -280,6 +293,8 @@ final class CoreTextMetalRenderer {
     /// Generation of the last GPU-completed presentation whose candidate resources were promoted.
     private(set) var lastCompletedPresentationGeneration: UInt64 = 0
     private var lastDisplayedInteractionGeneration: UInt64 = 0
+    // Only GPU-terminal attempts with a still-outstanding compositor receipt.
+    private var displayWaitCancellations: [UInt64: @MainActor () -> Void] = [:]
     private let bgPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
 
@@ -506,6 +521,7 @@ final class CoreTextMetalRenderer {
     /// Set up the window content renderer and texture atlas. Called once the FontManager is available.
     func setupRenderers(fontManager: FontManager) {
         configurationEpoch &+= 1
+        cancelPendingDisplayReceipts()
         let rasterizer = factories.makeRasterizer()
         self.bitmapRasterizer = rasterizer
         self.windowContentRenderer = WindowContentRenderer(
@@ -519,6 +535,17 @@ final class CoreTextMetalRenderer {
                                       observeTextureCopy: factories.observeAtlasCopy)
     }
 
+    func drawableRequest(for layer: CAMetalLayer?) -> NativeDrawableRequest {
+        guard let layer else { return { $0(nil) } }
+        let pool = NativeDrawablePool(layer)
+        return { [drawableQueue] reply in
+            drawableQueue.async {
+                let drawable = autoreleasepool { pool.nextDrawable() }
+                DispatchQueue.main.async { reply(drawable) }
+            }
+        }
+    }
+
     /// Render the editor from one complete committed snapshot.
     ///
     /// Buffer windows with semantic content are rendered via their already-paired snapshot surfaces. The renderer must not accept independently read `FrameState` and window-content dictionaries from production call sites.
@@ -528,7 +555,7 @@ final class CoreTextMetalRenderer {
                 isMouseInGutter: Bool = false,
                 gutterHoverWindowId: UInt16? = nil,
                 gutterHoverRowIndex: Int? = nil,
-                drawableProvider: @escaping @MainActor () -> CAMetalDrawable?, viewportSize: CGSize,
+                acquireDrawable: @escaping NativeDrawableRequest, viewportSize: CGSize,
                 contentScale: Float, scrollOffset: SIMD2<Float> = .zero,
                 presentationWindowId: UInt16? = nil,
                 promptPlacement: AgentPromptPlacement? = nil,
@@ -536,15 +563,15 @@ final class CoreTextMetalRenderer {
                 presentationInputSeq: UInt32 = 0,
                 latencyRecorder: LatencyRecorder? = nil,
                 connectionID: UInt64 = 0,
-                isPresentationCurrent: @escaping @MainActor () -> Bool = { true },
-                onAttemptFinished: @escaping @MainActor () -> Void = {},
+                presentationDiscardReason: @escaping @MainActor () -> LatencyRecorder.DiscardReason? = { nil },
+                onAttemptFinished: @escaping @MainActor (NativeDrawAttemptOutcome) -> Void = { _ in },
                 onPresented: @escaping @MainActor (CommittedEditorSnapshot) -> Void = { _ in },
                 onInteractionPresented: @escaping @MainActor (CommittedEditorSnapshot, PresentedTextLayout, PresentedEditorGeometry) -> Void = { _, _, _ in }) -> NativeRenderSubmissionOutcome {
         guard let reservation = presentationGeneration.issue(slotCount: Self.nativeFrameSlotCount) else {
             capacityDeferralCount += 1
             os_signpost(.event, log: renderLog, name: "NativeSlotMiss",
                         "input=%{public}u pending_redraw_count=1", presentationInputSeq)
-            onAttemptFinished()
+            onAttemptFinished(.retired)
             return .deferredCapacity
         }
         let generation = reservation.generation
@@ -553,7 +580,7 @@ final class CoreTextMetalRenderer {
         defer {
             if !submitted {
                 retirePresentationGeneration(generation)
-                onAttemptFinished()
+                onAttemptFinished(.retired)
             }
         }
 
@@ -1951,37 +1978,32 @@ final class CoreTextMetalRenderer {
         let commitTime = CACurrentMediaTime()
         let candidateInstanceSlots = lineInstances.count
         let candidateQuadCapacity = bufferDemand.quadBytesPerBuffer / MemoryLayout<QuadGPU>.stride
-        factories.observeCompletion(cmdBuf) { [weak self] completed, status in
+        let surfaceIsCurrent: @MainActor @Sendable () -> Bool = {
+            guard let reason = presentationDiscardReason() else { return true }
+            latencyRecorder?.discard(seq: presentationInputSeq, reason: reason)
+            return false
+        }
+        let finish: @MainActor @Sendable (NativeDrawAttemptOutcome) -> Void = { [weak self] outcome in
+            self?.retirePresentationGeneration(generation)
+            onAttemptFinished(outcome)
+        }
+        let discardSuperseded: @MainActor @Sendable (CoreTextMetalRenderer) -> Void = { renderer in
+            latencyRecorder?.discard(seq: presentationInputSeq, reason: .superseded)
+            renderer.presentationMetrics?.discard(
+                domain: .editor, outcome: .superseded, frame: presentationFrame
+            )
+        }
+        let receiveDrawable: NativeDrawableReply = { [weak self] drawable in
             var presentationSubmitted = false
-            defer {
-                if !presentationSubmitted {
-                    self?.retirePresentationGeneration(generation)
-                    onAttemptFinished()
-                }
-            }
+            defer { if !presentationSubmitted { finish(.retired) } }
             guard let self else { return }
-            guard isPresentationCurrent() else { return }
-            let completionLatencyMs = (CACurrentMediaTime() - commitTime) * 1000.0
-            os_signpost(.event, log: renderLog, name: "GPU Timing", signpostID: renderSignpostID,
-                        "commit_to_complete_ms=%{public}.3f", completionLatencyMs)
-            guard completed else {
-                self.recordNativeFailure(NativePresentationFailure(
-                    phase: .completion, dimension: .completion,
-                    frameSequence: presentationInputSeq, reason: .completion
-                ), discardLatency: false, latencyRecorder: latencyRecorder, presentationFrame: presentationFrame)
-                latencyRecorder?.discard(seq: presentationInputSeq, reason: .gpuFailure)
-                os_signpost(.event, log: renderLog, name: "PresentationDropped", signpostID: renderSignpostID,
-                            "input=%{public}u status=%{public}d", presentationInputSeq, status)
+            guard surfaceIsCurrent() else { return }
+            guard self.configurationEpoch == candidateConfigurationEpoch,
+                  generation > self.presentationGeneration.scheduled else {
+                discardSuperseded(self)
                 return
             }
-            guard self.configurationEpoch == candidateConfigurationEpoch else {
-                latencyRecorder?.discard(seq: presentationInputSeq, reason: .superseded)
-                self.presentationMetrics?.discard(
-                    domain: .editor, outcome: .superseded, frame: presentationFrame
-                )
-                return
-            }
-            guard let drawable = drawableProvider() else {
+            guard let drawable else {
                 self.recordNativeFailure(NativePresentationFailure(
                     phase: .drawable, dimension: .drawable,
                     frameSequence: presentationInputSeq, reason: .unavailable
@@ -2047,12 +2069,10 @@ final class CoreTextMetalRenderer {
             }
 
             self.factories.observeCompletion(presentationBuffer) { [weak self] copied, _ in
-                defer {
-                    self?.retirePresentationGeneration(generation)
-                    onAttemptFinished()
-                }
-                guard let self else { return }
-                guard isPresentationCurrent() else { return }
+                var displayScheduled = false
+                var attemptOutcome = NativeDrawAttemptOutcome.retired
+                defer { if !displayScheduled { finish(attemptOutcome) } }
+                guard let self, surfaceIsCurrent() else { return }
                 guard copied else {
                     self.recordNativeFailure(NativePresentationFailure(
                         phase: .completion, dimension: .presentationCopy,
@@ -2062,13 +2082,23 @@ final class CoreTextMetalRenderer {
                     return
                 }
                 guard self.configurationEpoch == candidateConfigurationEpoch,
-                      generation > self.presentationGeneration.completed else {
-                    latencyRecorder?.discard(seq: presentationInputSeq, reason: .superseded)
-                    self.presentationMetrics?.discard(
-                        domain: .editor, outcome: .superseded, frame: presentationFrame
-                    )
+                      generation > self.presentationGeneration.scheduled else {
+                    discardSuperseded(self)
                     return
                 }
+                guard let scheduleBuffer = self.factories.makeCommandBuffer(self.commandQueue) else {
+                    self.recordNativeFailure(NativePresentationFailure(
+                        phase: .command, dimension: .presentationSchedule,
+                        frameSequence: presentationInputSeq, reason: .unavailable
+                    ), resolveReceipt: false, latencyRecorder: latencyRecorder, presentationFrame: presentationFrame)
+                    attemptOutcome = .displayFailed
+                    return
+                }
+                guard self.presentationGeneration.schedule(generation) else {
+                    discardSuperseded(self)
+                    return
+                }
+
                 let presentedTextLayout = if let promptTransform {
                     PresentedTextLayout(
                         panes: candidateTextLayout.panes, promptTransform: promptTransform,
@@ -2077,58 +2107,94 @@ final class CoreTextMetalRenderer {
                 } else {
                     candidateTextLayout
                 }
-                let publishInteraction: @MainActor @Sendable () -> Void = { [weak self] in
-                    guard let self, isPresentationCurrent(),
-                          self.configurationEpoch == candidateConfigurationEpoch,
-                          generation > self.lastDisplayedInteractionGeneration else { return }
-                    self.lastDisplayedInteractionGeneration = generation
-                    onInteractionPresented(presentedSnapshot, presentedTextLayout, candidateGeometry)
-                }
+                var schedulingCompleted = false
+                var reportedTime: CFTimeInterval?
+                var settled = false
                 let recordsStartup = ProcessInfo.processInfo.environment["MINGA_STARTUP_TIMER"] == "1"
-                drawable.addPresentedHandler { shown in
+                let receiveDisplay: NativeDisplayReceipt = { [weak self] timestamp in
+                    guard !settled else { return }
+                    guard schedulingCompleted else {
+                        reportedTime = timestamp
+                        return
+                    }
+                    settled = true
+                    guard let self, surfaceIsCurrent(), self.configurationEpoch == candidateConfigurationEpoch,
+                          generation > self.lastDisplayedInteractionGeneration else {
+                        finish(.retired)
+                        return
+                    }
+                    guard timestamp > 0 else {
+                        finish(.displayFailed)
+                        return
+                    }
+                    self.lastDisplayedInteractionGeneration = generation
                     if recordsStartup {
                         recordStartupPhase("drawable_presented", frameSequence: presentationFrame.frameSeq,
-                                           presentedTime: shown.presentedTime)
+                                           presentedTime: timestamp)
                     }
-                    if Thread.isMainThread {
-                        MainActor.assumeIsolated { publishInteraction() }
+                    onInteractionPresented(presentedSnapshot, presentedTextLayout, candidateGeometry)
+                    finish(.retired)
+                }
+                self.factories.observeDisplay(drawable, receiveDisplay)
+
+                displayScheduled = true
+                self.factories.schedulePresentation(scheduleBuffer, drawable) { [weak self] completed, status in
+                    guard !settled else { return }
+                    guard let self, surfaceIsCurrent() else {
+                        settled = true
+                        finish(.retired)
+                        return
+                    }
+                    guard self.configurationEpoch == candidateConfigurationEpoch else {
+                        discardSuperseded(self)
+                        settled = true
+                        finish(.retired)
+                        return
+                    }
+                    guard completed else {
+                        settled = true
+                        self.recordNativeFailure(NativePresentationFailure(
+                            phase: .completion, dimension: .presentationSchedule,
+                            frameSequence: presentationInputSeq, reason: .completion
+                        ), discardLatency: false, resolveReceipt: false,
+                           latencyRecorder: latencyRecorder, presentationFrame: presentationFrame)
+                        latencyRecorder?.discard(seq: presentationInputSeq, reason: .gpuFailure)
+                        os_signpost(.event, log: renderLog, name: "PresentationScheduleFailed",
+                                    signpostID: renderSignpostID, "status=%{public}d", status)
+                        finish(.displayFailed)
+                        return
+                    }
+                    if self.presentationGeneration.complete(generation) {
+                        self.atlas = candidateAtlas
+                        self.bitmapRasterizer = candidateRasterizer
+                        self.windowContentRenderer = candidateWindowRenderer
+                        self.atlasFullRefreshIdentities = candidateFullRefreshIdentities
+                        self.instanceBuffer = candidateInstanceBuffer
+                        self.maxInstanceSlots = candidateInstanceSlots
+                        self.quadBuffers = candidateQuadBuffers
+                        self.quadBufferCapacity = candidateQuadCapacity
+                        self.lastCompletedPresentationGeneration = generation
+                        latencyRecorder?.markPresented(seq: presentationInputSeq)
+                        self.presentationMetrics?.recordMetalPresented(presentationFrame: presentationFrame)
+                        onPresented(presentedSnapshot)
+                        os_signpost(.event, log: renderLog, name: "PresentationComplete",
+                                    signpostID: renderSignpostID, "input=%{public}u", presentationInputSeq)
                     } else {
-                        DispatchQueue.main.async { publishInteraction() }
+                        discardSuperseded(self)
+                    }
+                    schedulingCompleted = true
+                    if let reportedTime {
+                        receiveDisplay(reportedTime)
+                    } else if surfaceIsCurrent(), self.configurationEpoch == candidateConfigurationEpoch {
+                        self.displayWaitCancellations[generation] = {
+                            settled = true
+                            finish(.retired)
+                        }
+                    } else {
+                        settled = true
+                        finish(.retired)
                     }
                 }
-
-                do {
-                    try self.factories.present(drawable)
-                } catch {
-                    self.recordNativeFailure(NativePresentationFailure(
-                        phase: .submission, dimension: .drawable,
-                        frameSequence: presentationInputSeq, reason: .submission
-                    ), latencyRecorder: latencyRecorder, presentationFrame: presentationFrame)
-                    return
-                }
-                guard self.completePresentationGeneration(generation) else {
-                    latencyRecorder?.discard(seq: presentationInputSeq, reason: .superseded)
-                    self.presentationMetrics?.discard(
-                        domain: .editor, outcome: .superseded, frame: presentationFrame
-                    )
-                    return
-                }
-
-                self.atlas = candidateAtlas
-                self.bitmapRasterizer = candidateRasterizer
-                self.windowContentRenderer = candidateWindowRenderer
-                self.atlasFullRefreshIdentities = candidateFullRefreshIdentities
-                self.instanceBuffer = candidateInstanceBuffer
-                self.maxInstanceSlots = candidateInstanceSlots
-                self.quadBuffers = candidateQuadBuffers
-                self.quadBufferCapacity = candidateQuadCapacity
-                self.lastCompletedPresentationGeneration = generation
-                latencyRecorder?.markPresented(seq: presentationInputSeq)
-                self.presentationMetrics?.recordMetalPresented(presentationFrame: presentationFrame)
-                onPresented(presentedSnapshot)
-                os_signpost(.event, log: renderLog, name: "PresentationComplete",
-                            signpostID: renderSignpostID,
-                            "input=%{public}u", presentationInputSeq)
             }
             presentationSubmitted = true
             presentationBuffer.commit()
@@ -2136,6 +2202,32 @@ final class CoreTextMetalRenderer {
             os_signpost(.event, log: renderLog, name: "MetalPresentationSubmit", signpostID: renderSignpostID,
                         "input=%{public}u frame=%{public}u", presentationInputSeq,
                         presentationFrame.frameSeq)
+        }
+        factories.observeCompletion(cmdBuf) { [weak self] completed, status in
+            var requestedDrawable = false
+            defer { if !requestedDrawable { finish(.retired) } }
+            guard let self, surfaceIsCurrent() else { return }
+            let completionLatencyMs = (CACurrentMediaTime() - commitTime) * 1000.0
+            os_signpost(.event, log: renderLog, name: "GPU Timing", signpostID: renderSignpostID,
+                        "commit_to_complete_ms=%{public}.3f", completionLatencyMs)
+            guard completed else {
+                self.recordNativeFailure(NativePresentationFailure(
+                    phase: .completion, dimension: .completion,
+                    frameSequence: presentationInputSeq, reason: .completion
+                ), discardLatency: false, latencyRecorder: latencyRecorder, presentationFrame: presentationFrame)
+                latencyRecorder?.discard(seq: presentationInputSeq, reason: .gpuFailure)
+                os_signpost(.event, log: renderLog, name: "PresentationDropped", signpostID: renderSignpostID,
+                            "input=%{public}u status=%{public}d", presentationInputSeq, status)
+                return
+            }
+            guard self.configurationEpoch == candidateConfigurationEpoch,
+                  generation > self.presentationGeneration.scheduled else {
+                discardSuperseded(self)
+                return
+            }
+            // Keep the native slot and text attempt reserved across the layer-pool wait.
+            requestedDrawable = true
+            acquireDrawable(receiveDrawable)
         }
         submitted = true
         cmdBuf.commit()
@@ -2159,17 +2251,18 @@ final class CoreTextMetalRenderer {
 
     var inFlightPresentationCount: Int { presentationGeneration.inFlightCount }
 
+    func cancelPendingDisplayReceipts() {
+        while let (generation, cancel) = displayWaitCancellations.first {
+            displayWaitCancellations.removeValue(forKey: generation)
+            cancel()
+        }
+    }
+
     private func retirePresentationGeneration(_ generation: UInt64) {
+        displayWaitCancellations.removeValue(forKey: generation)
         let priorCount = presentationGeneration.inFlightCount
         presentationGeneration.retire(generation)
         notifyCapacityAvailableIfNeeded(priorCount: priorCount)
-    }
-
-    private func completePresentationGeneration(_ generation: UInt64) -> Bool {
-        let priorCount = presentationGeneration.inFlightCount
-        let completed = presentationGeneration.complete(generation)
-        notifyCapacityAvailableIfNeeded(priorCount: priorCount)
-        return completed
     }
 
     private func notifyCapacityAvailableIfNeeded(priorCount: Int) {
@@ -2181,6 +2274,7 @@ final class CoreTextMetalRenderer {
         _ failure: NativePresentationFailure,
         frameSequence: UInt32? = nil,
         discardLatency: Bool = true,
+        resolveReceipt: Bool = true,
         latencyRecorder: LatencyRecorder?,
         presentationFrame: GUICommittedFrame? = nil
     ) {
@@ -2203,6 +2297,7 @@ final class CoreTextMetalRenderer {
             presentationMetrics?.discard(
                 domain: .editor, outcome: outcome, frame: presentationFrame
             )
+            guard resolveReceipt else { return }
             let receiptOutcome: NativeOperationResult.Outcome =
                 recorded.reason == .unavailable ? .unavailable : .presentationFailed
             onNativePresentationFailure?(presentationFrame, receiptOutcome)

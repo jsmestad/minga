@@ -21,24 +21,37 @@ final class ReadbackDrawable: NSObject, CAMetalDrawable {
     let texture: MTLTexture
     let layer = CAMetalLayer()
     let drawableID: Int
-    let presentedTime: CFTimeInterval = 0
+    private(set) var presentedTime: CFTimeInterval = 0
     private(set) var presentCount = 0
-    private var presentedHandlers: [MTLDrawablePresentedHandler] = []
+    @MainActor private var displayReceipts: [NativeDisplayReceipt] = []
 
     init(texture: MTLTexture, drawableID: Int = 1) {
         self.texture = texture
         self.drawableID = drawableID
     }
 
-    func present() {
+    @MainActor func show() {
         presentCount += 1
-        let handlers = presentedHandlers
-        presentedHandlers.removeAll(keepingCapacity: true)
-        for handler in handlers { handler(self) }
+        finishPresentation(at: CACurrentMediaTime())
     }
+
+    @MainActor func drop() { finishPresentation(at: 0) }
+
+    @MainActor func observeDisplay(_ receive: @escaping NativeDisplayReceipt) { displayReceipts.append(receive) }
+
+    @MainActor private func finishPresentation(at time: CFTimeInterval) {
+        presentedTime = time
+        let receipts = displayReceipts
+        displayReceipts.removeAll(keepingCapacity: true)
+        for receive in receipts { receive(time) }
+    }
+
+    func present() { preconditionFailure("offscreen drawables use controlled display receipts") }
     func present(at presentationTime: CFTimeInterval) { present() }
     func present(afterMinimumDuration duration: CFTimeInterval) { present() }
-    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) { presentedHandlers.append(block) }
+    func addPresentedHandler(_ block: @escaping MTLDrawablePresentedHandler) {
+        preconditionFailure("offscreen drawables use controlled display receipts")
+    }
 }
 
 /// A single normalized (0...1) BGRA pixel color sample.
