@@ -1680,7 +1680,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert hydrations == 0
       assert [%{start_index: 20, delete_count: 10, insert_rows: rows}] = model.row_delta.splices
-      assert length(rows) == 10
+      assert Enum.map(rows, & &1.buf_line) == Enum.to_list(20..29)
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
     end
 

@@ -147,38 +147,38 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
     # What a frontend does with a delta: apply the row splices to the diagnostics it holds, dropping every
     # diagnostic that starts in a deleted row, then apply the replacements.
     defp frontend_diagnostics(held, row_delta, layer) do
-      {kept, _shift} =
-        Enum.reduce(row_delta.splices, {held, 0}, fn splice, {held, shift} ->
-          first = splice.start_index + shift
-          last = first + splice.delete_count
-          net = RowSplice.insert_count(splice) - splice.delete_count
+      {kept, _shift} = Enum.reduce(row_delta.splices, {held, 0}, &apply_row_splice/2)
 
-          held =
-            held
-            |> Enum.reject(&(&1.start_row >= first and &1.start_row < last))
-            |> Enum.map(fn range ->
-              if range.start_row >= last,
-                do: %{range | start_row: range.start_row + net, end_row: range.end_row + net},
-                else: range
-            end)
-
-          {held, shift + net}
-        end)
-
-      case layer do
-        :retain ->
-          kept
-
-        {:replace_ranges, replacements} ->
-          Enum.reduce(replacements, kept, fn replace, kept ->
-            Enum.reject(
-              kept,
-              &(&1.start_row >= replace.start_row and &1.start_row < replace.end_row)
-            ) ++
-              replace.diagnostics
-          end)
-      end
+      kept
+      |> apply_diagnostic_layer(layer)
       |> Enum.sort_by(& &1.start_row)
+    end
+
+    defp apply_row_splice(splice, {held, shift}) do
+      first = splice.start_index + shift
+      last = first + splice.delete_count
+      net = RowSplice.insert_count(splice) - splice.delete_count
+
+      held =
+        held
+        |> Enum.reject(&(&1.start_row >= first and &1.start_row < last))
+        |> Enum.map(&shift_after(&1, last, net))
+
+      {held, shift + net}
+    end
+
+    defp shift_after(%{start_row: start_row} = range, last, net) when start_row >= last,
+      do: %{range | start_row: start_row + net, end_row: range.end_row + net}
+
+    defp shift_after(range, _last, _net), do: range
+
+    defp apply_diagnostic_layer(kept, :retain), do: kept
+
+    defp apply_diagnostic_layer(kept, {:replace_ranges, replacements}) do
+      Enum.reduce(replacements, kept, fn replace, kept ->
+        Enum.reject(kept, &(&1.start_row >= replace.start_row and &1.start_row < replace.end_row)) ++
+          replace.diagnostics
+      end)
     end
 
     defp keyframe_diagnostics(resident, diagnostics) do
