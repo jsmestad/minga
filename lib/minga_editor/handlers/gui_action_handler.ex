@@ -1543,13 +1543,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   # ── Window helpers ─────────────────────────────────────────────────
 
-  # Commits a scroll-to-line viewport for the thumb-drag/track-click path (#2665),
-  # echo-marking the committed top and recording a free-scroll event so the move is
-  # treated exactly like a wheel/trackpad free-scroll (no `scroll_seq` bump, no cursor
-  # re-anchor). When the window has a live buffer the cursor position feeds
-  # `record_scroll_event/3`; without one there is nothing to detach from, so only the
-  # echo mark is recorded.
-  @spec scroll_to_line_commit(Window.t(), Viewport.t()) :: Window.t()
   # A frontend names a source line. An unwrapped pane's top counts rows, and a closed fold shows one row for all
   # the lines it covers, so the line becomes the row that shows it. A wrapped pane's top is a line already.
   @spec scroll_target_top(Window.t(), non_neg_integer()) :: non_neg_integer()
@@ -1562,6 +1555,13 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp scroll_target_top(%Window{}, line), do: line
 
+  # Commits a scroll-to-line viewport for the thumb-drag/track-click path (#2665),
+  # echo-marking the committed top and recording a free-scroll event so the move is
+  # treated exactly like a wheel/trackpad free-scroll (no `scroll_seq` bump, no cursor
+  # re-anchor). When the window has a live buffer the cursor position feeds
+  # `record_scroll_event/3`; without one there is nothing to detach from, so only the
+  # echo mark is recorded.
+  @spec scroll_to_line_commit(Window.t(), Viewport.t()) :: Window.t()
   defp scroll_to_line_commit(%Window{content: {:buffer, buf}} = window, new_vp)
        when is_pid(buf) do
     now = System.monotonic_time(:millisecond)

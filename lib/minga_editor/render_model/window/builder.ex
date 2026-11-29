@@ -915,16 +915,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {:ranges, [{first, lines} | extras]}
   end
 
-  # Composes complete visual groups only for dirty logical lines.
-  @spec build_dirty_entries(
-          MapSet.t(non_neg_integer()),
-          [Minga.Buffer.RenderSnapshot.extra_range()],
-          boolean(),
-          Context.t(),
-          map(),
-          retain_ctx(),
-          FontRegistry.t()
-        ) :: {%{non_neg_integer() => [visual_row_entry()]}, FontRegistry.t()}
   # A whole-document build. With no closed fold it is the sequential or wrapped build it always was. With closed
   # folds, every line is built through the same per-line path a splice uses, so a fold's header and the lines it
   # hides come out the same in a full build and in a splice.
@@ -959,6 +949,16 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end
   end
 
+  # Composes complete visual groups only for dirty logical lines.
+  @spec build_dirty_entries(
+          MapSet.t(non_neg_integer()),
+          [Minga.Buffer.RenderSnapshot.extra_range()],
+          {wrapped? :: boolean(), FoldLayout.t()},
+          Context.t(),
+          map(),
+          retain_ctx(),
+          FontRegistry.t()
+        ) :: {%{non_neg_integer() => [visual_row_entry()]}, FontRegistry.t()}
   defp build_dirty_entries(
          dirty,
          sources,
@@ -1669,18 +1669,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end)
   end
 
-  # Composes (or reuses) the single visual-row entry for one sequential line.
-  # Shared by the full sequential build and the residence dirty-line splice
-  # (#2658) so both produce byte-identical entries for the same inputs.
-  @spec compose_sequential_entry(
-          non_neg_integer(),
-          String.t(),
-          [Highlight.styled_segment()] | nil,
-          non_neg_integer(),
-          Context.t(),
-          retain_ctx(),
-          FontRegistry.t()
-        ) :: {visual_row_entry(), FontRegistry.t()}
   # A closed fold's header in a resident store. It is the same row the windowed path draws for the fold. It is
   # retained on what its line is painted from plus the number of lines it hides, and it carries its line's own
   # hash, so a restyle compares it as the line it sits on.
@@ -1726,6 +1714,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {entry, font_registry}
   end
 
+  # Composes (or reuses) the single visual-row entry for one sequential line.
+  # Shared by the full sequential build and the residence dirty-line splice
+  # (#2658) so both produce byte-identical entries for the same inputs.
+  @spec compose_sequential_entry(
+          non_neg_integer(),
+          String.t(),
+          [Highlight.styled_segment()] | nil,
+          non_neg_integer(),
+          Context.t(),
+          retain_ctx(),
+          FontRegistry.t()
+        ) :: {visual_row_entry(), FontRegistry.t()}
   defp compose_sequential_entry(
          buf_line,
          line_text,

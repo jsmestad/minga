@@ -1660,15 +1660,22 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
        ) do
     in_slice? = cursor_line >= first and cursor_line < first + length(lines)
 
-    with false <- in_slice? or text != "",
-         [] <- Window.pending_edit_deltas(window),
-         %ResidentBuild{store: store} <- Window.resident_build(window),
-         {:ok, row} <- ResidentStore.source_row(store, cursor_line) do
-      row.source_text
+    if in_slice? or text != "" or Window.pending_edit_deltas(window) != [] do
+      text
     else
-      _ -> text
+      stored_line_text(Window.resident_build(window), cursor_line, text)
     end
   end
+
+  @spec stored_line_text(ResidentBuild.t() | nil, non_neg_integer(), String.t()) :: String.t()
+  defp stored_line_text(%ResidentBuild{store: store}, line, default) do
+    case ResidentStore.source_row(store, line) do
+      {:ok, row} -> row.source_text
+      :error -> default
+    end
+  end
+
+  defp stored_line_text(nil, _line, default), do: default
 
   @spec cursor_line_text([String.t()], non_neg_integer(), non_neg_integer()) :: String.t()
   defp cursor_line_text(lines, cursor_line, first_line) do

@@ -1231,7 +1231,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {resident, _state} = build_frame(state)
       assert windowed.row_store_mode == :windowed
       assert {:resident, _rows} = resident.row_store_mode
-      {windowed_view(windowed), resident_view(resident), resident}
+      {windowed_view(windowed), resident_view(resident), resident, windowed}
     end
 
     for {name, folds, cursors} <- [
@@ -1243,7 +1243,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         ],
         cursor <- cursors do
       test "#{name}, cursor on line #{cursor}: the resident frame shows what the windowed frame shows" do
-        {windowed, resident, model} = both_views(300, unquote(folds), {unquote(cursor), 3})
+        {windowed, resident, model, windowed_model} =
+          both_views(300, unquote(folds), {unquote(cursor), 3})
+
+        # The top a frontend is told is the source line of its first row, in both kinds of frame.
+        {first_line, _type, _id, _text} = hd(windowed.rows)
+        assert windowed_model.geometry.viewport.top == first_line
+        assert model.geometry.viewport.top == first_line
 
         assert resident.rows == windowed.rows
         assert resident.cursor == windowed.cursor
@@ -1329,6 +1335,21 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert cost.hydrations == 0
       assert rows_composed(model) == 1
       assert cost.fetched <= 20 + 12
+    end
+
+    test "the wheel stops at the last page of rows, not of lines" do
+      state = warm(close_fold(warm(resident_state(300)), 100, 180))
+      id = state.editor.workspace.windows.active
+
+      # 300 lines show as 220 rows. A long wheel scroll must stop where the last 220th row is at the bottom.
+      editor = Mouse.handle_scroll_batch(state.editor, id, 5_000, :down)
+      {model, _state} = build_frame(%{state | editor: editor})
+
+      viewport = model.geometry.viewport
+      assert viewport.total_visual_rows == 220
+      shown = resident_view(fresh_resident_frame(editor)).rows
+      assert length(shown) == viewport.rows
+      assert {299, :normal, _id, _text} = Enum.at(shown, viewport.rows - 1)
     end
 
     test "opening the fold puts its lines back with one splice" do
