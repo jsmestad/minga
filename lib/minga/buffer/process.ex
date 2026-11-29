@@ -4678,7 +4678,7 @@ defmodule Minga.Buffer.Process do
       |> record_replacement(new_document, source, patches, origins, geometry)
       |> mark_dirty()
       |> Map.put(:decorations, Decorations.new())
-      |> record_installed(state.document, EditSource.from_undo_source(source))
+      |> record_installed(state, EditSource.from_undo_source(source))
     end
   end
 
@@ -4841,7 +4841,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_batch(new_buf, undo_source, patches)
     |> mark_dirty()
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(
@@ -4853,7 +4853,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_force(new_buf, undo_source, delta)
     |> mark_dirty()
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:force_full, undo_source, :clear}) do
@@ -4865,7 +4865,7 @@ defmodule Minga.Buffer.Process do
     # replace_generated_content and accept_saved_content. They are reset before
     # the change is recorded, so recording it has nothing to move.
     |> Map.put(:decorations, Decorations.new())
-    |> record_installed(state.document, source)
+    |> record_installed(state, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:full, undo_source, :clear}) do
@@ -5382,20 +5382,30 @@ defmodule Minga.Buffer.Process do
     state
     |> restore_candidate(restore, history)
     |> restore_swap()
-    |> record_installed(state.document, EditSource.from_undo_source(restore.source))
+    |> record_installed(state, EditSource.from_undo_source(restore.source))
   end
 
   # An undo, a redo, a batch, a find and replace or a content replacement installs a whole document. Its consumers
   # are told the edits that lead there, so the parser, the renderer, decorations and a window's folds follow it as
-  # they follow typing. A change too large to describe resets them. One that changed no byte tells them nothing:
-  # there is nothing to follow, and an unknown change would make them start over.
-  @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
+  # they follow typing. A change too large to describe resets them.
+  # Invariant: whenever the version changes, consumers are told, and unchanged text never makes them start over.
+  # So a change that leaves every byte as it was and keeps the version is not published at all, and one that moves
+  # the version is published as one zero-width edit at the start of the document, which every consumer follows as
+  # an edit that changed nothing.
+  @spec record_installed(state(), state(), EditSource.t()) :: state()
   defp record_installed(state, previous, source) do
-    case DocumentChange.describe(previous, state.document, @max_described_bytes) do
+    case DocumentChange.describe(previous.document, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
-      :unchanged -> state
+      :unchanged -> record_unchanged(state, previous, source)
       :too_large -> clear_edits(state, source)
     end
+  end
+
+  @spec record_unchanged(state(), state(), EditSource.t()) :: state()
+  defp record_unchanged(state, previous, source) do
+    if BufState.version(state) == BufState.version(previous),
+      do: state,
+      else: record_described(state, [EditDelta.insertion(0, {0, 0}, "", {0, 0})], source)
   end
 
   # Records deltas that describe a document already installed, each under its own change-log sequence.

@@ -254,6 +254,20 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.syntax_matches?(edited, 4)
     end
 
+    test "an edit that changes no text keeps every line's records" do
+      before = stored([1, 2, 3], 3)
+      unchanged = EditDelta.insertion(0, {0, 0}, "", {0, 0})
+      edited = Highlight.apply_buffer_change(before, unchanged, 4)
+
+      for line <- 0..2 do
+        assert Highlight.styles_for_line(edited, line, "x", 0, nil) ==
+                 Highlight.styles_for_line(before, line, "x", 0, nil)
+      end
+
+      assert Highlight.has_line_spans?(edited)
+      assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == [0]
+    end
+
     test "a change with no delta drops every line's records, so no line paints another's" do
       before = stored([1, 2, 3], 3)
       edited = Highlight.apply_buffer_change(before, nil, 4)

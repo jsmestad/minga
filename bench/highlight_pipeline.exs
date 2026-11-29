@@ -62,9 +62,8 @@ defmodule Minga.Bench.HighlightPipeline do
   }
 
   @gated_fixture "elixir_7000"
-  # `open_string` is a one-character edit too, but the parser's order for tied spans moves with it.
-  # So it is printed and not gated; see the `candidate_lines` entry in `gated_counts/2`.
-  @candidate_gated_edits ["start", "middle", "end"]
+  # The one-character edits: three literal edits, and the open string, which changes highlights on two lines.
+  @candidate_gated_edits ["start", "middle", "end", "open_string"]
 
   @typedoc "Parsed command-line options."
   @type options :: %{
@@ -283,7 +282,7 @@ defmodule Minga.Bench.HighlightPipeline do
       never rebuild and resend the document.
     * `editor.elixir_7000.<wrap>.middle.rows_emitted`: resident rows emitted for a one-character edit that
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
-    * `editor.elixir_7000.<wrap>.<edit>.candidate_lines` for the literal edits `start`, `middle` and `end`: lines the restyles after the edit hashed, so a change that hashes lines whose highlights did not change fails (#4475). `open_string` is printed but not gated: the parser sorts tied spans (same start, layer, pattern and end) with an unstable sort, so an edit that changes the number of spans can reorder the records of distant unchanged lines, and those lines are reported too.
+    * `editor.elixir_7000.<wrap>.<edit>.candidate_lines` for the one-character edits `start`, `middle`, `end` and `open_string`: lines the restyles after the edit hashed, so a change that hashes lines whose highlights did not change fails (#4475).
     * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
       that makes the full query more expensive fails.
     * `parser.elixir_7000.<edit>.textobject_positions.captures` and `.symbols.captures`: captures the

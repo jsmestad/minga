@@ -1004,6 +1004,33 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       refute Enum.any?(calls.messages, &match?({:render_lines, _, 0, 300}, &1))
     end
 
+    test "GUI Find stays ready after an edit that moves the version but changes no text" do
+      state = resident_state(300) |> install_gui_search("line 221:") |> warm()
+      buffer = state.editor.workspace.buffers.active
+      {_version, before} = BufferProcess.sync_revision(buffer)
+
+      {:ok, _message} = BufferProcess.find_and_replace(buffer, "line 50:", "line 50:", :user)
+      {version, sequence} = BufferProcess.sync_revision(buffer)
+      assert {:ok, ^sequence, [delta]} = BufferProcess.changes_since(buffer, before)
+
+      event = %BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        delta: delta,
+        version: version,
+        sequence: sequence
+      }
+
+      editor = GuiSearchWorkflow.buffer_changed(state.editor, event)
+
+      assert {:ok, _generation} =
+               MingaEditor.State.Search.Session.ready_generation(
+                 editor.workspace.search.gui_search,
+                 buffer,
+                 {version, sequence}
+               )
+    end
+
     test "indexed GUI search survives an unrelated edit and a query generation replaces it" do
       state = resident_state(300) |> install_gui_search("line 221:") |> warm()
       buffer = state.editor.workspace.buffers.active

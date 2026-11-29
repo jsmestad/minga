@@ -1,6 +1,6 @@
 {
   "command": "MIX_ENV=test mix run bench/highlight_pipeline.exs --profile ci --update-baseline",
-  "commit": "6dbea8b414bf9ac54922c8f3b82ec43f5829b1aa",
+  "commit": "1ced264458e4094d3b853afec8b76411c54a2579",
   "counts": {
     "editor.elixir_200.nowrap.end.full_hydrations": 0,
     "editor.elixir_200.nowrap.middle.full_hydrations": 0,
@@ -18,6 +18,7 @@
     "editor.elixir_7000.nowrap.middle.full_hydrations": 0,
     "editor.elixir_7000.nowrap.middle.rows_emitted": 2,
     "editor.elixir_7000.nowrap.multiline.full_hydrations": 0,
+    "editor.elixir_7000.nowrap.open_string.candidate_lines": 2,
     "editor.elixir_7000.nowrap.open_string.full_hydrations": 0,
     "editor.elixir_7000.nowrap.start.candidate_lines": 1,
     "editor.elixir_7000.nowrap.start.full_hydrations": 0,
@@ -27,6 +28,7 @@
     "editor.elixir_7000.wrap.middle.full_hydrations": 0,
     "editor.elixir_7000.wrap.middle.rows_emitted": 2,
     "editor.elixir_7000.wrap.multiline.full_hydrations": 0,
+    "editor.elixir_7000.wrap.open_string.candidate_lines": 2,
     "editor.elixir_7000.wrap.open_string.full_hydrations": 0,
     "editor.elixir_7000.wrap.start.candidate_lines": 1,
     "editor.elixir_7000.wrap.start.full_hydrations": 0,
