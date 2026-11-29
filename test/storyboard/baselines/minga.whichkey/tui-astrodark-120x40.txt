@@ -7,12 +7,12 @@
 ## text
  ▌  storyboard.ex *
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ minga.whichkey ❯ lib ❯ storyboard.ex
-▾  3  defmodule UsageLimit do
-   2 ▚  def label, do: "Your plan limit applies"
-   1 ▐  def window, do: 45
-   4 ▐  def retry?, do: true
-   1  end
-   2
+ 3▾   defmodule UsageLimit do
+ 2   ▚  def label, do: "Your plan limit applies"
+ 1   ▐  def window, do: 45
+ 4   ▐  def retry?, do: true
+ 1    end
+ 2
       ~
       ~
       ~
@@ -64,8 +64,9 @@
 1 61-63 #adb0bb #1a1d23 -
 1 64-66 #3a3e47 #1a1d23 -
 1 67-119 #adb0bb #1a1d23 -
-2 0-1 #595c66 #1a1d23 -
-2 2-4 #858892 #1a1d23 -
+2 0-1 #858892 #1a1d23 -
+2 2-2 #595c66 #1a1d23 -
+2 3-4 #858892 #1a1d23 -
 2 5-5 #adb0bb #1a1d23 -
 2 6-14 #dd97f1 #1a1d23 bold
 2 15-15 #adb0bb #1a1d23 -
@@ -106,11 +107,12 @@
 5 20-23 #4ac2b8 #1a1d23 -
 5 24-27 #f5983a #1a1d23 bold
 5 28-119 #adb0bb #1a1d23 -
-6 0-5 #858892 #1a1d23 -
+6 0-4 #858892 #1a1d23 -
+6 5-5 #adb0bb #1a1d23 -
 6 6-8 #dd97f1 #1a1d23 bold
 6 9-119 #adb0bb #1a1d23 -
-7 0-5 #858892 #1a1d23 -
-7 6-119 #adb0bb #1a1d23 -
+7 0-4 #858892 #1a1d23 -
+7 5-119 #adb0bb #1a1d23 -
 8 0-5 #858892 #1a1d23 -
 8 6-119 #595c66 #1a1d23 -
 9 0-5 #858892 #1a1d23 -

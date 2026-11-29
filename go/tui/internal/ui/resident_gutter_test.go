@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
@@ -217,7 +218,12 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 		for mode, name := range []string{"hybrid", "absolute", "relative", "hidden"} {
 			for _, current := range []bool{true, false} {
 				t.Run(fmt.Sprintf("%s/%s/current=%t", fold.glyph, name, current), func(t *testing.T) {
-					gutter := protocol.Gutter{SignColWidth: 2, LineNumberWidth: 4, LineNumberStyle: uint8(mode), CursorLine: 8}
+					gutter := protocol.Gutter{SignColWidth: 3, LineNumberWidth: 4, LineNumberStyle: uint8(mode), CursorLine: 8}
+					foldCol := 3
+					if name == "hidden" {
+						gutter.LineNumberWidth = 0
+						foldCol = 0
+					}
 					if !current {
 						gutter.CursorLine = 10
 					}
@@ -228,11 +234,14 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, entry, true, 0, current, 0x223344)))
 					}
 					want, got := paint(plain), paint(folded)
-					sign := got.CellAt(0, 0)
+					sign := got.CellAt(foldCol, 0)
 					if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
 						t.Fatalf("fold sign lost its glyph or ink: %+v", sign)
 					}
-					for col := gutterSignCells; col < width; col++ {
+					for col := 0; col < width; col++ {
+						if col == foldCol {
+							continue
+						}
 						a, b := got.CellAt(col, 0), want.CellAt(col, 0)
 						if a == nil || b == nil || a.Content != b.Content ||
 							!effectiveStyle(a.Style, "", "").sameStyle(effectiveStyle(b.Style, "", "")) {
@@ -242,6 +251,135 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestDiagnosticGutterSignsUseSeverityGlyphAndColor(t *testing.T) {
+	theme := testThemeCommand()
+	theme.Chrome.Theme.Colors[themeDiagnosticError] = 0xC04020
+	theme.Chrome.Theme.Colors[themeWarningFG] = 0xE0B040
+	model := applyTo(t, New(26, 6, nil), beginFrame(1, 0), theme, commitFrame(1))
+	gutter := protocol.Gutter{SignColWidth: 3, LineNumberWidth: 4, LineNumberStyle: 1}
+	for _, tc := range []struct {
+		sign  uint8
+		glyph string
+		color string
+	}{{4, "E", "#C04020"}, {5, "W", "#E0B040"}} {
+		entry := protocol.GutterEntry{BufferLine: 1, DisplayType: 1, SignType: tc.sign}
+		line := model.renderGutterEntry(gutter, entry, true, 0, false, 0)
+		canvas := lipgloss.NewCanvas(gutterRenderWidth(gutter), 1).Compose(lipgloss.NewLayer(line))
+		sign := canvas.CellAt(4, 0)
+		if fold := canvas.CellAt(3, 0); fold == nil || fold.Content != "▸" {
+			t.Fatalf("diagnostic sign displaced fold control at column 3: %+v", fold)
+		}
+		if sign == nil || sign.Content != tc.glyph || !strings.EqualFold(effectiveStyle(sign.Style, "", "").fg, tc.color) {
+			t.Errorf("diagnostic sign = %+v; want %s in %s", sign, tc.glyph, tc.color)
+		}
+	}
+}
+
+func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
+	const windowID, epoch = 7, 10
+	window := residentWindowCommand(windowID, epoch, 3, protocol.CommandWindowContent)
+	window.Window.AccessibilityGeneration = 41
+	window.Window.Geometry.ContentRect = protocol.Rect{Width: 32, Height: 3}
+	window.Window.Geometry.ViewportRows = 3
+	gutter := residentGutterCommand(windowID, epoch, 3, false, map[uint32]protocol.GutterEntry{
+		0: {BufferLine: 0, DisplayType: 1, SignType: 4, FoldEndLine: 2},
+	})
+	gutter.Chrome.WindowGutter.LineNumberWidth = 4
+	gutter.Chrome.WindowGutter.SignColWidth = 3
+	model := applyTo(t, New(40, 8, nil), beginFrame(1, 0), testThemeCommand(), window, gutter, commitFrame(1))
+	shown := model.View()
+	if shown.OnMouse == nil {
+		t.Fatal("the visible editor offers no mouse handler")
+	}
+
+	moved := residentGutterCommand(windowID, epoch, 3, true, nil)
+	moved.Chrome.WindowGutter.LineNumberWidth = 5
+	moved.Chrome.WindowGutter.SignColWidth = 3
+	model = applyTo(t, model, beginFrame(2, 1), moved, commitFrame(2))
+	for _, tc := range []struct {
+		name   string
+		view   tea.View
+		col    int
+		button tea.MouseButton
+		want   []byte
+	}{
+		{"old chevron", shown, 3, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
+		{"old chevron menu", shown, 3, tea.MouseRight, protocol.EncodeGUIActMenuFoldTarget(windowID, 41, 0)},
+		{"old diagnostic cell", shown, 4, tea.MouseLeft, nil},
+		{"new chevron", model.View(), 4, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
+	} {
+		click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + tc.col, Y: model.layout.body.Y, Button: tc.button})
+		tc.view.OnMouse(click)
+		hit := model.presentedClick.take()
+		if hit.claimed != (tc.want != nil) || !bytes.Equal(hit.packet, tc.want) {
+			t.Errorf("%s: sent %x; want %x", tc.name, hit.packet, tc.want)
+		}
+		if tc.want == nil {
+			if packet, ok := model.semanticMousePacket(click); ok {
+				t.Errorf("unclaimed painted cell was retargeted to %x", packet)
+			}
+		}
+	}
+}
+
+func TestCursorDiagnosticMovesAndClearsWithoutReplacingResidentRows(t *testing.T) {
+	const windowID, epoch = 7, 10
+	window := residentWindowCommand(windowID, epoch, 4, protocol.CommandWindowContent)
+	window.Window.Geometry.ContentRect = protocol.Rect{Width: 36, Height: 4}
+	window.Window.Geometry.ViewportRows = 4
+	model := applyTo(t, New(40, 8, nil), beginFrame(1, 0), testThemeCommand(), window,
+		residentGutterCommand(windowID, epoch, 4, false, nil), commitFrame(1))
+	for i, tc := range []struct {
+		line uint32
+		text string
+	}{{0, "Expert: first"}, {2, "Expert: moved"}, {1, ""}} {
+		update := residentGutterCommand(windowID, epoch, 4, true, nil)
+		update.Chrome.WindowGutter.Active = true
+		update.Chrome.WindowGutter.CursorLine = tc.line
+		update.Chrome.WindowGutter.CursorDiagnostic = tc.text
+		seq := uint32(i + 2)
+		model = applyTo(t, model, beginFrame(seq, seq-1), update, commitFrame(seq))
+		for row, line := range model.renderWindowRows(model.windows[windowID]) {
+			if got, want := strings.Contains(line, "Expert:"), uint32(row) == tc.line && tc.text != ""; got != want {
+				t.Errorf("frame %d row %d: diagnostic presence %t, want %t", seq, row, got, want)
+			}
+			if tc.text != "" && uint32(row) == tc.line && !strings.Contains(line, tc.text) {
+				t.Errorf("frame %d row %d did not show %q", seq, row, tc.text)
+			}
+		}
+	}
+}
+
+func TestCursorDiagnosticStaysOnItsVisibleFoldHeader(t *testing.T) {
+	const windowID = 7
+	model := New(40, 8, nil)
+	window := protocol.WindowContent{ID: windowID, GeometrySet: true, Geometry: protocol.PaneGeometry{
+		ContentRect: protocol.Rect{Width: 36, Height: 2}, ViewportRows: 2, TotalLines: 4, TotalVisualRows: 2,
+	}, Rows: []protocol.WindowRow{
+		{ID: 1, Kind: protocol.WindowRowFoldStart, BufferLine: 0, Text: "fold header"},
+		{ID: 2, Kind: protocol.WindowRowNormal, BufferLine: 3, Text: "next line"},
+	}}
+	gutter := protocol.Gutter{WindowID: windowID, Active: true, ContentHeight: 2, CursorDiagnostic: "Probe: on fold header"}
+	model = applyTo(t, model, beginFrame(1, 0), testThemeCommand(),
+		protocol.Command{Kind: protocol.CommandWindowContent, Window: window},
+		protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+			Opcode: generated.OPGuiGutter, WindowGutter: gutter,
+		}}, commitFrame(1))
+	rendered := strings.Join(model.renderWindowRows(model.windows[windowID]), "\n")
+	if !strings.Contains(xansi.Strip(rendered), "fold header  Probe: on fold header") {
+		t.Fatalf("the diagnostic disappeared on the folded source line:\n%s", rendered)
+	}
+	gutter.CursorLine = 1 // A hidden source line, not the visible header.
+	gutter.CursorDiagnostic = "Probe: hidden"
+	model = applyTo(t, model, beginFrame(2, 1), protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode: generated.OPGuiGutter, WindowGutter: gutter,
+	}}, commitFrame(2))
+	rendered = strings.Join(model.renderWindowRows(model.windows[windowID]), "\n")
+	if strings.Contains(rendered, "Probe:") {
+		t.Fatalf("hidden source line leaked onto the fold header:\n%s", rendered)
 	}
 }
 

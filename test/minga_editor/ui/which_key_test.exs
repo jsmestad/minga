@@ -216,6 +216,33 @@ defmodule MingaEditor.UI.WhichKeyTest do
       assert Enum.map(WhichKey.bindings_from_node(trie), & &1.key) == ["q", "a", "s", "S"]
     end
 
+    test "keeps direct actions and deduplicates only equivalent rows" do
+      command = {:move, :next}
+
+      trie =
+        Bindings.new()
+        |> Bindings.bind([{?a, 0}, {?a, 0}], :longer_command, "Longer command")
+        |> Bindings.bind([{?a, 0}], command, "Next")
+        |> Bindings.bind([{?A, 0}], command, "Next")
+        |> Bindings.bind([{?b, 0}], command, "Other label")
+        |> Bindings.bind([{?c, 0}], :other_command, "Next")
+        |> Bindings.bind([{?g, 0}, {?s, 0}], :git_status, "Git status")
+        |> Bindings.bind_prefix([{?g, 0}], "+git")
+        |> Bindings.bind_prefix([{?z, 0}, {?z, 0}], "Empty")
+
+      rows =
+        for row <- WhichKey.bindings_from_node(trie) do
+          {row.key, row.codepoint, row.modifiers, row.description, row.kind, row.command}
+        end
+
+      assert rows == [
+               {"g", ?g, 0, "Git", :group, nil},
+               {"a", ?a, 0, "Next", :command, command},
+               {"b", ?b, 0, "Other label", :command, command},
+               {"c", ?c, 0, "Next", :command, :other_command}
+             ]
+    end
+
     test "returns empty list for leaf node with no children" do
       trie = Bindings.bind(Bindings.new(), [{?s, 0}], :save, "Save")
       {:command, :save} = Bindings.lookup(trie, {?s, 0})

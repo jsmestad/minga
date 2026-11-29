@@ -588,7 +588,7 @@ struct CommandDispatcherRoutingTests {
             hintCount: 0, macroRecording: 0, parserStatus: 0, agentStatus: 0,
             gitAdded: 0, gitModified: 0, gitDeleted: 0, icon: "",
             iconColorR: 0, iconColorG: 0, iconColorB: 0, filename: "",
-            diagnosticHint: "", backgroundSubagentCount: 0,
+            backgroundSubagentCount: 0,
             backgroundSubagentLabel: ""
         )))
         dispatcher.applyForTesting(.guiGitStatus(
@@ -1145,7 +1145,7 @@ struct CommandDispatcherRoutingTests {
                                            activeToolName: "",
                                            gitAdded: 5, gitModified: 3, gitDeleted: 1,
                                            icon: "", iconColorR: 0, iconColorG: 0, iconColorB: 0,
-                                           filename: "editor.ex", diagnosticHint: "",
+                                           filename: "editor.ex",
                                            backgroundSubagentCount: 0, backgroundSubagentLabel: "",
                                            indent: .init(kind: 1, size: 4),
                                            modelineLeftSegments: [Wire.StatusBarSegment(id: 0, text: " NORMAL ", fgColor: 0xFFFFFF, bgColor: 0x000000, attrs: 1, command: "")],
@@ -1177,7 +1177,7 @@ struct CommandDispatcherRoutingTests {
                                            activeToolName: "",
                                            gitAdded: 5, gitModified: 3, gitDeleted: 1,
                                            icon: "", iconColorR: 0, iconColorG: 0, iconColorB: 0,
-                                           filename: "editor.ex", diagnosticHint: "",
+                                           filename: "editor.ex",
                                            backgroundSubagentCount: 0, backgroundSubagentLabel: "",
                                            indent: .init(kind: 1, size: 4),
                                            modelineLeftSegments: [Wire.StatusBarSegment(id: 0, text: " NORMAL ", fgColor: 0xFFFFFF, bgColor: 0x000000, attrs: 1, command: "")],
@@ -1201,7 +1201,7 @@ struct CommandDispatcherRoutingTests {
                                            activeToolName: "read_file",
                                            gitAdded: 3, gitModified: 2, gitDeleted: 0,
                                            icon: "", iconColorR: 0, iconColorG: 0, iconColorB: 0,
-                                           filename: "editor.ex", diagnosticHint: "",
+                                           filename: "editor.ex",
                                            backgroundSubagentCount: 2, backgroundSubagentLabel: "session-2: tests",
                                            modelineLeftSegments: [], modelineRightSegments: [])))
 
@@ -2423,7 +2423,7 @@ struct CommandDispatcherStagingTests {
             macroRecording: 0, parserStatus: 0, agentStatus: 0,
             gitAdded: 0, gitModified: 0, gitDeleted: 0, icon: "",
             iconColorR: 0, iconColorG: 0, iconColorB: 0,
-            filename: "Commit.swift", diagnosticHint: "",
+            filename: "Commit.swift",
             backgroundSubagentCount: 0, backgroundSubagentLabel: ""
         )
     }

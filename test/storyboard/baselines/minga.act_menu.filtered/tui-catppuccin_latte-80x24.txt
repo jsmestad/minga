@@ -6,12 +6,12 @@
 # cursor: none
 ## text
  ▌  storyboard.ex *
-▾  1  defmodule UsageLimit do
-   2 ▚  def label, do: "Your plan limit applies"
-   1    def window, do╭─○ Minga’s change · 1 line · unreviewed───› conversation╮
-   2    def retry?, do│ This change ───────────────────────────────────────────│
-   3  end             │ o Open conversation                                    │
-   4                  ╰↑↓ move · ↵ choose · esc close──────────────────────────╯
+ 1▾   defmodule UsageLimit do
+ 2   ▚  def label, do: "Your plan limit applies"
+ 1      def window, do╭─○ Minga’s change · 1 line · unreviewed───› conversation╮
+ 2      def retry?, do│ This change ───────────────────────────────────────────│
+ 3    end             │ o Open conversation                                    │
+ 4                    ╰↑↓ move · ↵ choose · esc close──────────────────────────╯
       ~
       ~
       ~
@@ -39,11 +39,10 @@
 0 18-18 #ccaf83 #eff1f5 -
 0 19-19 #7d6b50 #eff1f5 -
 0 20-79 #9ea0af #eff1f5 -
-1 0-0 #6c6d73 #eff1f5 -
-1 1-1 #bec0cb #eff1f5 -
-1 2-2 #a6a8b6 #eff1f5 -
-1 3-3 #6c6d76 #eff1f5 -
-1 4-4 #a6a8b6 #eff1f5 -
+1 0-0 #a6a8b6 #eff1f5 -
+1 1-1 #6c6d76 #eff1f5 -
+1 2-2 #6c6d73 #eff1f5 -
+1 3-4 #a6a8b6 #eff1f5 -
 1 5-5 #9ea0af #eff1f5 -
 1 6-14 #7c629f #eff1f5 bold
 1 15-15 #9ea0af #eff1f5 -
@@ -51,9 +50,9 @@
 1 26-26 #9ea0af #eff1f5 -
 1 27-28 #7c629f #eff1f5 bold
 1 29-79 #9ea0af #eff1f5 -
-2 0-2 #83a1db #e7e9ef bold
-2 3-3 #56698f #e7e9ef bold
-2 4-4 #83a1db #e7e9ef bold
+2 0-0 #83a1db #e7e9ef bold
+2 1-1 #56698f #e7e9ef bold
+2 2-4 #83a1db #e7e9ef bold
 2 5-5 #765d98 #e9e6f5 -
 2 6-7 #9ea0af #e7e9ef -
 2 8-10 #7c629f #eff1f5 bold
@@ -71,10 +70,10 @@
 2 39-39 #98c990 #eff1f5 -
 2 40-47 #597554 #eff1f5 -
 2 48-79 #9ea0af #eff1f5 -
-3 0-2 #a6a8b6 #eff1f5 -
-3 3-3 #6c6d76 #eff1f5 -
-3 4-5 #a6a8b6 #eff1f5 -
-3 6-7 #9ea0af #eff1f5 -
+3 0-0 #a6a8b6 #eff1f5 -
+3 1-1 #6c6d76 #eff1f5 -
+3 2-4 #a6a8b6 #eff1f5 -
+3 5-7 #9ea0af #eff1f5 -
 3 8-10 #7c629f #eff1f5 bold
 3 11-11 #9ea0af #eff1f5 -
 3 12-17 #566e9d #eff1f5 -
@@ -86,10 +85,10 @@
 3 62-64 #8839ef #ccd0da -
 3 65-78 #4c4f69 #ccd0da -
 3 79-79 #8839ef #ccd0da -
-4 0-2 #a6a8b6 #eff1f5 -
-4 3-3 #6c6d76 #eff1f5 -
-4 4-5 #a6a8b6 #eff1f5 -
-4 6-7 #9ea0af #eff1f5 -
+4 0-0 #a6a8b6 #eff1f5 -
+4 1-1 #6c6d76 #eff1f5 -
+4 2-4 #a6a8b6 #eff1f5 -
+4 5-7 #9ea0af #eff1f5 -
 4 8-10 #7c629f #eff1f5 bold
 4 11-11 #9ea0af #eff1f5 -
 4 12-17 #566e9d #eff1f5 -
@@ -99,18 +98,19 @@
 4 22-22 #8839ef #ccd0da -
 4 23-78 #4c4f69 #ccd0da -
 4 79-79 #8839ef #ccd0da -
-5 0-2 #a6a8b6 #eff1f5 -
-5 3-3 #6c6d76 #eff1f5 -
-5 4-5 #a6a8b6 #eff1f5 -
+5 0-0 #a6a8b6 #eff1f5 -
+5 1-1 #6c6d76 #eff1f5 -
+5 2-4 #a6a8b6 #eff1f5 -
+5 5-5 #9ea0af #eff1f5 -
 5 6-8 #7c629f #eff1f5 bold
 5 9-21 #9ea0af #eff1f5 -
 5 22-22 #8839ef #ccd0da -
 5 23-78 #eff1f5 #8839ef reverse
 5 79-79 #8839ef #ccd0da -
-6 0-2 #a6a8b6 #eff1f5 -
-6 3-3 #6c6d76 #eff1f5 -
-6 4-5 #a6a8b6 #eff1f5 -
-6 6-21 #9ea0af #eff1f5 -
+6 0-0 #a6a8b6 #eff1f5 -
+6 1-1 #6c6d76 #eff1f5 -
+6 2-4 #a6a8b6 #eff1f5 -
+6 5-21 #9ea0af #eff1f5 -
 6 22-22 #8839ef #ccd0da -
 6 23-52 #4c4f69 #ccd0da -
 6 53-79 #8839ef #ccd0da -

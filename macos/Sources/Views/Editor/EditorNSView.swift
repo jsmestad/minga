@@ -1786,6 +1786,12 @@ final class EditorNSView: MTKView {
             return
         }
 
+        if !imeComposition.hasMarkedText,
+           focusPolicy.focusOwnerState.decodedOwner?.retainsNativeHoverSelection == true,
+           dispatcher.guiState.hoverPopupState.scrollFocusedDocument(event, in: window) {
+            return
+        }
+
         if !ownsActMenu { dispatcher.previewAgentHelpNavigation(event, in: window) }
 
         // Special keys outside composition bypass IME.
@@ -3565,7 +3571,7 @@ final class EditorNSView: MTKView {
         guard Int(gutter.signColWidth) >= 3 else { return nil }
 
         let gutterX = CGFloat(gutter.contentCol) * cellWidth + CoreTextMetalRenderer.gutterLeftMarginPt
-        let foldColumnOffset = CGFloat(Int(gutter.signColWidth) - 1)
+        let foldColumnOffset = CGFloat(CoreTextMetalRenderer.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth))
         let foldStartX = gutterX + foldColumnOffset * cellWidth
         guard point.x >= foldStartX && point.x < foldStartX + cellWidth else { return nil }
 

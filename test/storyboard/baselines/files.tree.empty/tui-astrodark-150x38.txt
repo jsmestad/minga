@@ -7,14 +7,14 @@
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
                              │  / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ files.tree.empty ❯ lib ❯ storyboard.ex
-                             │▾  1  defmodule Storyboard do
-   notes/ is empty.          │   1    @moduledoc "A small file every storyboard scenario starts in."
-   Make the first file or    │   2
-   folder here.              │▾  3    def greet(name) do
-                             │   4    │ "Hello, " <> name
-   a New file                │   5    end
-   A New folder              │   6  end
-                             │   7
+                             │ 1▾   defmodule Storyboard do
+   notes/ is empty.          │ 1      @moduledoc "A small file every storyboard scenario starts in."
+   Make the first file or    │ 2
+   folder here.              │ 3▾     def greet(name) do
+                             │ 4      │ "Hello, " <> name
+   a New file                │ 5      end
+   A New folder              │ 6    end
+                             │ 7
                              │      ~
                              │      ~
                              │      ~
@@ -65,8 +65,9 @@
 1 99-149 #adb0bb #1a1d23 -
 2 0-28 #adb0bb #16181d -
 2 29-29 #50a4e9 #16181d -
-2 30-31 #595c66 #1e222a bold
-2 32-34 #adb0bb #1e222a bold
+2 30-31 #adb0bb #1e222a bold
+2 32-32 #595c66 #1e222a bold
+2 33-34 #adb0bb #1e222a bold
 2 35-35 #adb0bb #1a1d23 -
 2 36-44 #dd97f1 #1a1d23 bold
 2 45-45 #adb0bb #1e222a -
@@ -78,8 +79,8 @@
 3 3-18 #adb0bb #16181d bold
 3 19-28 #adb0bb #16181d -
 3 29-29 #50a4e9 #16181d -
-3 30-35 #858892 #1a1d23 -
-3 36-37 #adb0bb #1a1d23 -
+3 30-34 #858892 #1a1d23 -
+3 35-37 #adb0bb #1a1d23 -
 3 38-47 #696c76 #1a1d23 italic
 3 48-48 #f5983a #1a1d23 -
 3 49-99 #696c76 #1a1d23 italic
@@ -88,14 +89,15 @@
 4 3-24 #595c66 #16181d -
 4 25-28 #adb0bb #16181d -
 4 29-29 #50a4e9 #16181d -
-4 30-35 #858892 #1a1d23 -
-4 36-149 #adb0bb #1a1d23 -
+4 30-34 #858892 #1a1d23 -
+4 35-149 #adb0bb #1a1d23 -
 5 0-2 #adb0bb #16181d -
 5 3-14 #595c66 #16181d -
 5 15-28 #adb0bb #16181d -
 5 29-29 #50a4e9 #16181d -
-5 30-31 #595c66 #1a1d23 -
-5 32-34 #858892 #1a1d23 -
+5 30-31 #858892 #1a1d23 -
+5 32-32 #595c66 #1a1d23 -
+5 33-34 #858892 #1a1d23 -
 5 35-37 #adb0bb #1a1d23 -
 5 38-40 #dd97f1 #1a1d23 bold
 5 41-41 #adb0bb #1a1d23 -
@@ -108,8 +110,8 @@
 5 56-149 #adb0bb #1a1d23 -
 6 0-28 #adb0bb #16181d -
 6 29-29 #50a4e9 #16181d -
-6 30-35 #858892 #1a1d23 -
-6 36-37 #adb0bb #1a1d23 -
+6 30-34 #858892 #1a1d23 -
+6 35-37 #adb0bb #1a1d23 -
 6 38-38 #858892 #1a1d23 -
 6 39-39 #adb0bb #1a1d23 -
 6 40-48 #87c05f #1a1d23 -
@@ -118,21 +120,22 @@
 7 3-3 #16181d #50a4e9 -
 7 4-28 #adb0bb #26343f -
 7 29-29 #50a4e9 #16181d -
-7 30-35 #858892 #1a1d23 -
-7 36-37 #adb0bb #1a1d23 -
+7 30-34 #858892 #1a1d23 -
+7 35-37 #adb0bb #1a1d23 -
 7 38-40 #dd97f1 #1a1d23 bold
 7 41-149 #adb0bb #1a1d23 -
 8 0-2 #adb0bb #16181d -
 8 3-3 #50a4e9 #16181d -
 8 4-28 #adb0bb #16181d -
 8 29-29 #50a4e9 #16181d -
-8 30-35 #858892 #1a1d23 -
+8 30-34 #858892 #1a1d23 -
+8 35-35 #adb0bb #1a1d23 -
 8 36-38 #dd97f1 #1a1d23 bold
 8 39-149 #adb0bb #1a1d23 -
 9 0-28 #adb0bb #16181d -
 9 29-29 #50a4e9 #16181d -
-9 30-35 #858892 #1a1d23 -
-9 36-149 #adb0bb #1a1d23 -
+9 30-34 #858892 #1a1d23 -
+9 35-149 #adb0bb #1a1d23 -
 10 0-28 #adb0bb #16181d -
 10 29-29 #50a4e9 #16181d -
 10 30-35 #858892 #1a1d23 -

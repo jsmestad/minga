@@ -7,12 +7,12 @@
 ## text
  ▌  storyboard.ex *
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ minga.hover.attribution ❯ lib ❯ storyboard.ex
-▾  1  defmodule UsageLimit do
-   2 ▚  def label, do: "Your plan limit applies"
-   1 ▐  def window, do: ╭─ K more ───────────────────────────────╮
-   2 ▐  def retry?, do: │ Minga · Clarify the plan limit message │
-   3  end               │ Unreviewed · just now                  │
-   4                    ╰─────────── ↩ conversation   g. actions ╯
+ 1▾   defmodule UsageLimit do
+ 2   ▚  def label, do: "Your plan limit applies"
+ 1   ▐  def window, do: ╭─ K more ───────────────────────────────╮
+ 2   ▐  def retry?, do: │ Minga · Clarify the plan limit message │
+ 3    end               │ Unreviewed · just now                  │
+ 4                      ╰─────────── ↩ conversation   g. actions ╯
       ~
       ~
       ~
@@ -64,8 +64,9 @@
 1 70-72 #adb0bb #1a1d23 -
 1 73-75 #3a3e47 #1a1d23 -
 1 76-119 #adb0bb #1a1d23 -
-2 0-1 #595c66 #1a1d23 -
-2 2-4 #858892 #1a1d23 -
+2 0-1 #858892 #1a1d23 -
+2 2-2 #595c66 #1a1d23 -
+2 3-4 #858892 #1a1d23 -
 2 5-5 #adb0bb #1a1d23 -
 2 6-14 #dd97f1 #1a1d23 bold
 2 15-15 #adb0bb #1a1d23 -
@@ -114,15 +115,16 @@
 5 64-64 #adb0bb #111317 -
 5 65-65 #696c76 #111317 -
 5 66-119 #adb0bb #1a1d23 -
-6 0-5 #858892 #1a1d23 -
+6 0-4 #858892 #1a1d23 -
+6 5-5 #adb0bb #1a1d23 -
 6 6-8 #dd97f1 #1a1d23 bold
 6 9-23 #adb0bb #1a1d23 -
 6 24-24 #696c76 #111317 -
 6 25-64 #adb0bb #111317 -
 6 65-65 #696c76 #111317 -
 6 66-119 #adb0bb #1a1d23 -
-7 0-5 #858892 #1a1d23 -
-7 6-23 #adb0bb #1a1d23 -
+7 0-4 #858892 #1a1d23 -
+7 5-23 #adb0bb #1a1d23 -
 7 24-35 #696c76 #111317 -
 7 36-36 #adb0bb #111317 -
 7 37-50 #adb0bb #111317 underline

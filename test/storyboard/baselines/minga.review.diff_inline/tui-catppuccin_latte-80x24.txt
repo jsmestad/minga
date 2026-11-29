@@ -6,26 +6,26 @@
 # cursor: 10,6
 ## text
  ▌  storyboard.ex
-   7  Clarify the plan limit message   │▾  3  defmodule UsageLimit do
-   6  Starting · 1 file                │   2 ▚  def label, do: "Your plan limit
-   5  y Keep  n Reject  = Diff  Y Keep │   1 ▐  def window, do: 45
-      all                              │   4 ▐  def retry?, do: true
-   4  ]h Next  [h Previous  ↩ Go to  q │   1  end
-      Close                            │   2
-   3                                   │      ~
-   2  Unreviewed                       │      ~
-   1    lib/storyboard.ex              │      ~
-   8    › Change at 2:19               │      ~
-   1    │ │ @@ 2                       │      ~
-   2    │ │ -   def label, do: "Rate   │      ~
+ 7    Clarify the plan limit message   │ 3▾   defmodule UsageLimit do
+ 6    Starting · 1 file                │ 2   ▚  def label, do: "Your plan limit
+ 5    y Keep  n Reject  = Diff  Y Keep │ 1   ▐  def window, do: 45
+      all                              │ 4   ▐  def retry?, do: true
+ 4    ]h Next  [h Previous  ↩ Go to  q │ 1    end
+      Close                            │ 2
+ 3                                     │      ~
+ 2    Unreviewed                       │      ~
+ 1      lib/storyboard.ex              │      ~
+ 8      › Change at 2:19               │      ~
+ 1      │ │ @@ 2                       │      ~
+ 2      │ │ -   def label, do: "Rate   │      ~
         │ │ limited"                   │      ~
-   3    │ │ +   def label, do: "Your   │      ~
+ 3      │ │ +   def label, do: "Your   │      ~
         │ │ plan limit applies"        │      ~
-   4    │ Change at 3:19               │      ~
-   5    │ Change at 4:19               │      ~
-   6                                   │      ~
-   7  Kept                             │      ~
-   8                                   │      ~
+ 4      │ Change at 3:19               │      ~
+ 5      │ Change at 4:19               │      ~
+ 6                                     │      ~
+ 7    Kept                             │      ~
+ 8                                     │      ~
       ~                                │      ~
       ~                                │      ~
   NORMAL  *minga-review* [RO]                                          Text 8:1
@@ -33,11 +33,12 @@
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-79 #4c4f69 #eff1f5 -
-1 0-5 #5c5f77 #eff1f5 -
-1 6-38 #4c4f69 #eff1f5 -
+1 0-4 #5c5f77 #eff1f5 -
+1 5-38 #4c4f69 #eff1f5 -
 1 39-39 #7c7f93 #eff1f5 -
-1 40-41 #8c8fa1 #eff1f5 -
-1 42-44 #5c5f77 #eff1f5 -
+1 40-41 #5c5f77 #eff1f5 -
+1 42-42 #8c8fa1 #eff1f5 -
+1 43-44 #5c5f77 #eff1f5 -
 1 45-45 #4c4f69 #eff1f5 -
 1 46-54 #8839ef #eff1f5 bold
 1 55-55 #4c4f69 #eff1f5 -
@@ -45,8 +46,8 @@
 1 66-66 #4c4f69 #eff1f5 -
 1 67-68 #8839ef #eff1f5 bold
 1 69-79 #4c4f69 #eff1f5 -
-2 0-5 #5c5f77 #eff1f5 -
-2 6-38 #4c4f69 #eff1f5 -
+2 0-4 #5c5f77 #eff1f5 -
+2 5-38 #4c4f69 #eff1f5 -
 2 39-39 #7c7f93 #eff1f5 -
 2 40-44 #5c5f77 #eff1f5 -
 2 45-45 #8839ef #d5c3f4 -
@@ -58,8 +59,8 @@
 2 58-58 #4c4f69 #eff1f5 -
 2 59-62 #d20f39 #eff1f5 -
 2 63-79 #40a02b #eff1f5 -
-3 0-5 #5c5f77 #eff1f5 -
-3 6-38 #4c4f69 #eff1f5 -
+3 0-4 #5c5f77 #eff1f5 -
+3 5-38 #4c4f69 #eff1f5 -
 3 39-39 #7c7f93 #eff1f5 -
 3 40-44 #5c5f77 #eff1f5 -
 3 45-45 #8839ef #d5c3f4 -
@@ -86,40 +87,42 @@
 4 60-63 #d20f39 #eff1f5 -
 4 64-67 #fe640b #eff1f5 bold
 4 68-79 #4c4f69 #eff1f5 -
-5 0-5 #5c5f77 #eff1f5 -
-5 6-38 #4c4f69 #eff1f5 -
+5 0-4 #5c5f77 #eff1f5 -
+5 5-38 #4c4f69 #eff1f5 -
 5 39-39 #7c7f93 #eff1f5 -
-5 40-45 #5c5f77 #eff1f5 -
+5 40-44 #5c5f77 #eff1f5 -
+5 45-45 #4c4f69 #eff1f5 -
 5 46-48 #8839ef #eff1f5 bold
 5 49-79 #4c4f69 #eff1f5 -
 6 0-5 #5c5f77 #eff1f5 -
 6 6-38 #4c4f69 #eff1f5 -
 6 39-39 #7c7f93 #eff1f5 -
-6 40-45 #5c5f77 #eff1f5 -
-6 46-79 #4c4f69 #eff1f5 -
-7 0-5 #5c5f77 #eff1f5 -
-7 6-38 #4c4f69 #eff1f5 -
+6 40-44 #5c5f77 #eff1f5 -
+6 45-79 #4c4f69 #eff1f5 -
+7 0-4 #5c5f77 #eff1f5 -
+7 5-38 #4c4f69 #eff1f5 -
 7 39-39 #7c7f93 #eff1f5 -
 7 40-45 #5c5f77 #eff1f5 -
 7 46-79 #8c8fa1 #eff1f5 -
-8 0-5 #5c5f77 #eff1f5 -
-8 6-38 #4c4f69 #eff1f5 -
+8 0-4 #5c5f77 #eff1f5 -
+8 5-38 #4c4f69 #eff1f5 -
 8 39-39 #7c7f93 #eff1f5 -
 8 40-45 #5c5f77 #eff1f5 -
 8 46-79 #8c8fa1 #eff1f5 -
-9 0-5 #5c5f77 #eff1f5 -
-9 6-38 #4c4f69 #eff1f5 -
+9 0-4 #5c5f77 #eff1f5 -
+9 5-38 #4c4f69 #eff1f5 -
 9 39-39 #7c7f93 #eff1f5 -
 9 40-45 #5c5f77 #eff1f5 -
 9 46-79 #8c8fa1 #eff1f5 -
-10 0-5 #1650c0 #ccd0da bold
+10 0-4 #1650c0 #ccd0da bold
+10 5-5 #4c4f69 #eff1f5 -
 10 6-23 #4c4f69 #ccd0da -
 10 24-38 #4c4f69 #eff1f5 -
 10 39-39 #7c7f93 #eff1f5 -
 10 40-45 #5c5f77 #eff1f5 -
 10 46-79 #8c8fa1 #eff1f5 -
-11 0-5 #5c5f77 #eff1f5 -
-11 6-7 #4c4f69 #eff1f5 -
+11 0-4 #5c5f77 #eff1f5 -
+11 5-7 #4c4f69 #eff1f5 -
 11 8-8 #5c5f77 #eff1f5 -
 11 9-9 #4c4f69 #eff1f5 -
 11 10-10 #5c5f77 #eff1f5 -
@@ -127,8 +130,8 @@
 11 39-39 #7c7f93 #eff1f5 -
 11 40-45 #5c5f77 #eff1f5 -
 11 46-79 #8c8fa1 #eff1f5 -
-12 0-5 #5c5f77 #eff1f5 -
-12 6-7 #4c4f69 #eff1f5 -
+12 0-4 #5c5f77 #eff1f5 -
+12 5-7 #4c4f69 #eff1f5 -
 12 8-8 #5c5f77 #eff1f5 -
 12 9-9 #4c4f69 #eff1f5 -
 12 10-10 #5c5f77 #eff1f5 -
@@ -145,8 +148,8 @@
 13 39-39 #7c7f93 #eff1f5 -
 13 40-45 #5c5f77 #eff1f5 -
 13 46-79 #8c8fa1 #eff1f5 -
-14 0-5 #5c5f77 #eff1f5 -
-14 6-7 #4c4f69 #eff1f5 -
+14 0-4 #5c5f77 #eff1f5 -
+14 5-7 #4c4f69 #eff1f5 -
 14 8-8 #5c5f77 #eff1f5 -
 14 9-9 #4c4f69 #eff1f5 -
 14 10-10 #5c5f77 #eff1f5 -
@@ -163,32 +166,32 @@
 15 39-39 #7c7f93 #eff1f5 -
 15 40-45 #5c5f77 #eff1f5 -
 15 46-79 #8c8fa1 #eff1f5 -
-16 0-5 #5c5f77 #eff1f5 -
-16 6-7 #4c4f69 #eff1f5 -
+16 0-4 #5c5f77 #eff1f5 -
+16 5-7 #4c4f69 #eff1f5 -
 16 8-8 #5c5f77 #eff1f5 -
 16 9-38 #4c4f69 #eff1f5 -
 16 39-39 #7c7f93 #eff1f5 -
 16 40-45 #5c5f77 #eff1f5 -
 16 46-79 #8c8fa1 #eff1f5 -
-17 0-5 #5c5f77 #eff1f5 -
-17 6-7 #4c4f69 #eff1f5 -
+17 0-4 #5c5f77 #eff1f5 -
+17 5-7 #4c4f69 #eff1f5 -
 17 8-8 #5c5f77 #eff1f5 -
 17 9-38 #4c4f69 #eff1f5 -
 17 39-39 #7c7f93 #eff1f5 -
 17 40-45 #5c5f77 #eff1f5 -
 17 46-79 #8c8fa1 #eff1f5 -
-18 0-5 #5c5f77 #eff1f5 -
-18 6-38 #4c4f69 #eff1f5 -
+18 0-4 #5c5f77 #eff1f5 -
+18 5-38 #4c4f69 #eff1f5 -
 18 39-39 #7c7f93 #eff1f5 -
 18 40-45 #5c5f77 #eff1f5 -
 18 46-79 #8c8fa1 #eff1f5 -
-19 0-5 #5c5f77 #eff1f5 -
-19 6-38 #4c4f69 #eff1f5 -
+19 0-4 #5c5f77 #eff1f5 -
+19 5-38 #4c4f69 #eff1f5 -
 19 39-39 #7c7f93 #eff1f5 -
 19 40-45 #5c5f77 #eff1f5 -
 19 46-79 #8c8fa1 #eff1f5 -
-20 0-5 #5c5f77 #eff1f5 -
-20 6-38 #4c4f69 #eff1f5 -
+20 0-4 #5c5f77 #eff1f5 -
+20 5-38 #4c4f69 #eff1f5 -
 20 39-39 #7c7f93 #eff1f5 -
 20 40-45 #5c5f77 #eff1f5 -
 20 46-79 #8c8fa1 #eff1f5 -

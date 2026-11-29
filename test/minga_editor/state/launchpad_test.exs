@@ -43,22 +43,35 @@ defmodule MingaEditor.State.LaunchpadTest do
     end
   end
 
-  describe "number keys" do
-    test "open recent files in a project and recent projects outside one" do
-      assert Launchpad.numbered_id(home(recents: ["a.ex"]), 1) == "recent-1"
-      assert Launchpad.numbered_id(home(recents: ["a.ex"]), 2) == nil
+  describe "activation resolution" do
+    test "number keys select the recent collection for the current place" do
+      project = home(recents: ["lib/a.ex"], projects: ["/other"])
+      outside = home(project_root: nil, place: :outside, recents: ["a.ex"], projects: ["/other"])
 
-      outside = home(project_root: nil, place: :outside, projects: ["/a"])
-      assert Launchpad.numbered_id(outside, 1) == "project-1"
+      assert Launchpad.numbered_activation(project, 1) == {:edit, "/work/minga/lib/a.ex"}
+      assert Launchpad.numbered_activation(project, 2) == nil
+      assert Launchpad.numbered_activation(outside, 1) == {:open_project, "/other"}
     end
 
-    test "resolve recent files against the root and projects to their root" do
-      lp = home(recents: ["lib/a.ex"])
-      assert Launchpad.recent_path(lp, "recent-1") == "/work/minga/lib/a.ex"
-      assert Launchpad.recent_path(lp, "recent-9") == nil
+    test "IDs name their own collection and malformed or unoffered items do not resolve" do
+      lp = home(recents: ["lib/a.ex"], projects: ["/other"])
 
-      outside = home(project_root: nil, place: :outside, projects: ["/a"])
-      assert Launchpad.project_root(outside, "project-1") == "/a"
+      for {id, expected} <- [
+            {"recent-+01", {:edit, "/work/minga/lib/a.ex"}},
+            {"project-1", {:open_project, "/other"}},
+            {"task-0", {:workspace, 0}},
+            {"task-37", {:workspace, 37}},
+            {"action-project_find_file", {:command, :project_find_file}},
+            {"action-find_file", nil},
+            {"recent-0", nil},
+            {"recent--1", nil},
+            {"recent-9", nil},
+            {"project-1x", nil},
+            {"task-1x", nil},
+            {"unknown", nil}
+          ] do
+        assert Launchpad.activation(lp, id) == expected
+      end
     end
   end
 

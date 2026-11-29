@@ -20,8 +20,9 @@ defmodule MingaEditor.Renderer.GutterTest do
       assert Gutter.fold_column_width() == 1
     end
 
-    test "fold_column_offset/0 starts after the sign column" do
-      assert Gutter.fold_column_offset() == 2
+    test "fold control follows the line digits and begins at the pane edge without numbers" do
+      assert Gutter.fold_column_offset(Gutter.total_width(4)) == 3
+      assert Gutter.fold_column_offset(Gutter.total_width(0)) == 0
     end
   end
 end

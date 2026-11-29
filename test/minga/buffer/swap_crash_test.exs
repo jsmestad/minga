@@ -15,7 +15,6 @@ defmodule Minga.Buffer.SwapCrashTest do
 
   @moduletag :tmp_dir
   @moduletag capture_log: true
-  @timeout 2_000
 
   setup %{tmp_dir: tmp_dir} do
     registry = Module.concat(__MODULE__, "Events#{System.unique_integer([:positive])}")
@@ -78,7 +77,7 @@ defmodule Minga.Buffer.SwapCrashTest do
 
       monitor = raise_in_callback(buffer)
       release_crash_write(buffer, ctx.path, "newest text", :ok)
-      assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}, @timeout
+      assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}
 
       assert {:ok, _path, "newest text"} = Session.recover_swap_file(swap_path)
     end
@@ -95,7 +94,7 @@ defmodule Minga.Buffer.SwapCrashTest do
         capture_log(fn ->
           monitor = raise_in_callback(buffer)
           release_crash_write(buffer, ctx.path, "newest text", {:error, :disk_full})
-          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}, @timeout
+          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}
         end)
 
       assert log =~ "crash_flush_failed"
@@ -115,7 +114,7 @@ defmodule Minga.Buffer.SwapCrashTest do
         capture_log(fn ->
           monitor = raise_in_callback(buffer)
           release_crash_write(buffer, ctx.path, "unsaved text", {:error, :disk_full})
-          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}, @timeout
+          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}
         end)
 
       assert log =~ "Its unsaved text could not be kept"
@@ -142,7 +141,7 @@ defmodule Minga.Buffer.SwapCrashTest do
         capture_log(fn ->
           monitor = raise_in_callback(buffer)
           release_crash_write(buffer, ctx.path, "unsaved text", {:error, :disk_full})
-          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}, @timeout
+          assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}
         end)
 
       assert log =~ "Its unsaved text could not be kept"
@@ -223,11 +222,10 @@ defmodule Minga.Buffer.SwapCrashTest do
 
   defp publish_swap(buffer, path, content) do
     send(buffer, :write_swap)
-    assert_receive {:swap_prepare, worker, generation, ^path, ^content}, @timeout
+    assert_receive {:swap_prepare, worker, generation, ^path, ^content}
     send(worker, {:swap_prepare_result, generation, :ok})
 
-    assert_receive {:swap_published, ^buffer, ^worker, ^generation, ^path, ^content, :ok},
-                   @timeout
+    assert_receive {:swap_published, ^buffer, ^worker, ^generation, ^path, ^content, :ok}
   end
 
   # No callback handles this message, so `handle_info/2` raises a FunctionClauseError.
@@ -239,12 +237,12 @@ defmodule Minga.Buffer.SwapCrashTest do
 
   defp crash(buffer) do
     monitor = raise_in_callback(buffer)
-    assert_receive {:DOWN, ^monitor, :process, ^buffer, {:function_clause, _stack}}, @timeout
+    assert_receive {:DOWN, ^monitor, :process, ^buffer, {:function_clause, _stack}}
   end
 
   # The crash write runs in the dying buffer process, so the buffer itself waits at the backend barrier.
   defp release_crash_write(buffer, path, content, result) do
-    assert_receive {:swap_prepare, ^buffer, generation, ^path, ^content}, @timeout
+    assert_receive {:swap_prepare, ^buffer, generation, ^path, ^content}
     send(buffer, {:swap_prepare_result, generation, result})
   end
 end

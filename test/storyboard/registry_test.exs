@@ -78,6 +78,33 @@ defmodule Minga.Storyboard.RegistryTest do
     end
   end
 
+  @tag scenario: "code.diagnostics.in_file"
+  test "diagnostic navigation moves the inline message and ordinary motion clears it" do
+    session = Registry.drive("code.diagnostics.in_file", rendering: :enabled)
+
+    try do
+      messages = fn session ->
+        session |> Session.screen_text() |> Enum.filter(&String.contains?(&1, "Expert:"))
+      end
+
+      assert [error] = messages.(session)
+      assert error =~ "fetch(:missing)  Expert: Undefined function fetch/1"
+
+      session = Session.press(session, "] e")
+      assert [warning] = messages.(session)
+      assert warning =~ "size = 1  Expert: Unused variable size"
+      assert session |> Session.model() |> Registry.classify() == "code.diagnostics.in_file"
+
+      session = Session.press(session, "[ e")
+      assert messages.(session) == [error]
+      session = Session.press(session, "j j")
+      assert messages.(session) == []
+      assert session |> Session.model() |> Registry.classify() == "edit.plain"
+    after
+      Session.stop(session)
+    end
+  end
+
   describe "built scenarios" do
     for entry <- Registry.built() do
       @id entry.id

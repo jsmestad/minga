@@ -215,7 +215,6 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         result["icon_color_g"] = Int(update.iconColorG)
         result["icon_color_b"] = Int(update.iconColorB)
         result["filename"] = update.filename
-        result["diagnostic_hint"] = update.diagnosticHint
         result["background_subagent_count"] = Int(update.backgroundSubagentCount)
         result["background_subagent_label"] = update.backgroundSubagentLabel
         result["indent_type"] = Int(update.indent.kind)
@@ -488,6 +487,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
             "sign_col_width": Int(data.signColWidth),
             "entries": entries
         ]
+        result["cursor_diagnostic"] = data.cursorDiagnostic
         if let residentIdentity {
             result["content_epoch"] = Int(residentIdentity.contentEpoch)
             result["line_count"] = Int(residentIdentity.lineCount)

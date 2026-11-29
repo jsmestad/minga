@@ -158,7 +158,7 @@ final class PreviewHostDelegate {{
                     with self.assertRaisesRegex(ValueError, "expected one preview fixture member"):
                         evidence.shared_capture_transport(before, after)
 
-    def test_shared_fixture_keeps_the_base_editor_startup_overlay_dismissed(self):
+    def test_shared_fixture_preserves_base_startup_and_wire_requirements(self):
         def registry(fixture, reports_ready):
             readiness = "        appState.hasReceivedFirstFrame = true\n" if reports_ready else ""
             return (
@@ -176,21 +176,36 @@ final class PreviewHostDelegate {{
                 "}\n"
             )
 
-        fixtures = (
-            "public enum PreviewFixtures {\n"
-            "    static var themeSlots: [Int] { [] }\n"
-            "    static func applyPreviewTheme() {}\n"
-            "    static func statusBarUpdate() {}\n"
-            "}\n"
-        )
+        def fixtures(hint, message):
+            return (
+                "public enum PreviewFixtures {\n"
+                "    static var themeSlots: [Int] { [] }\n"
+                "    static func applyPreviewTheme() {}\n"
+                "    static func statusBarUpdate() -> StatusBarUpdate {\n"
+                "        return StatusBarUpdate(\n"
+                f'            message: "{message}",\n'
+                f"{hint}"
+                "            backgroundSubagentCount: 0\n"
+                "        )\n"
+                "    }\n"
+                "}\n"
+            )
+
+        legacy_hint = '            diagnosticHint: "",\n'
         for base_requires_ready, head_reports_ready in [(True, False), (False, True)]:
-            with self.subTest(base_requires_ready=base_requires_ready):
-                prepared, _, _ = evidence.shared_capture_support(
-                    registry("oldFixture", base_requires_ready),
-                    registry("newFixture", head_reports_ready),
-                    fixtures, fixtures,
-                )
-                self.assertEqual(prepared, registry("newFixture", base_requires_ready))
+            for hint in ("", legacy_hint):
+                with self.subTest(base_requires_ready=base_requires_ready, hint=bool(hint)):
+                    prepared, prepared_fixtures, _ = evidence.shared_capture_support(
+                        registry("oldFixture", base_requires_ready),
+                        registry("newFixture", head_reports_ready),
+                        fixtures(hint, "previous"),
+                        fixtures("", "shared"),
+                    )
+                    self.assertEqual(prepared, registry("newFixture", base_requires_ready))
+                    self.assertEqual(prepared_fixtures, fixtures(hint, "shared"))
+                    again = evidence.shared_capture_support(prepared, registry("newFixture", head_reports_ready),
+                                                            prepared_fixtures, fixtures("", "shared"))
+                    self.assertEqual(again[:2], (prepared, prepared_fixtures))
 
     def test_capture_support_missing_fixture_fails_before_mutating_base(self):
         with tempfile.TemporaryDirectory() as directory:

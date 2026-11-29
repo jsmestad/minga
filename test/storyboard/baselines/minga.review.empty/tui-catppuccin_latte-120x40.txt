@@ -6,17 +6,17 @@
 # cursor: 7,6
 ## text
  ▌  storyboard.ex
-   6  Clarify the plan limit message                       │▾  1  defmodule UsageLimit do
-   5  Starting · 0 files                                   │   1    def label, do: "Rate limited"
-   4  SPC a a Tasks  q Close                               │   2    def window, do: 60
-   3                                                       │   3    def retry?, do: false
-   2                                                       │   4  end
-   1  Unreviewed                                           │   5
-   7                                                       │      ~
-   1  Kept                                                 │      ~
-   2                                                       │      ~
-   3  No changes to review.                                │      ~
-   4                                                       │      ~
+ 6    Clarify the plan limit message                       │ 1▾   defmodule UsageLimit do
+ 5    Starting · 0 files                                   │ 1      def label, do: "Rate limited"
+ 4    SPC a a Tasks  q Close                               │ 2      def window, do: 60
+ 3                                                         │ 3      def retry?, do: false
+ 2                                                         │ 4    end
+ 1    Unreviewed                                           │ 5
+ 7                                                         │      ~
+ 1    Kept                                                 │      ~
+ 2                                                         │      ~
+ 3    No changes to review.                                │      ~
+ 4                                                         │      ~
       ~                                                    │      ~
       ~                                                    │      ~
       ~                                                    │      ~
@@ -49,11 +49,12 @@
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-119 #4c4f69 #eff1f5 -
-1 0-5 #5c5f77 #eff1f5 -
-1 6-58 #4c4f69 #eff1f5 -
+1 0-4 #5c5f77 #eff1f5 -
+1 5-58 #4c4f69 #eff1f5 -
 1 59-59 #7c7f93 #eff1f5 -
-1 60-61 #8c8fa1 #eff1f5 bold
-1 62-64 #1650c0 #eff1f5 bold
+1 60-61 #1650c0 #eff1f5 bold
+1 62-62 #8c8fa1 #eff1f5 bold
+1 63-64 #1650c0 #eff1f5 bold
 1 65-65 #4c4f69 #eff1f5 -
 1 66-74 #8839ef #eff1f5 bold
 1 75-75 #4c4f69 #eff1f5 -
@@ -61,11 +62,11 @@
 1 86-86 #4c4f69 #eff1f5 -
 1 87-88 #8839ef #eff1f5 bold
 1 89-119 #4c4f69 #eff1f5 -
-2 0-5 #5c5f77 #eff1f5 -
-2 6-58 #4c4f69 #eff1f5 -
+2 0-4 #5c5f77 #eff1f5 -
+2 5-58 #4c4f69 #eff1f5 -
 2 59-59 #7c7f93 #eff1f5 -
-2 60-65 #5c5f77 #eff1f5 -
-2 66-67 #4c4f69 #eff1f5 -
+2 60-64 #5c5f77 #eff1f5 -
+2 65-67 #4c4f69 #eff1f5 -
 2 68-70 #8839ef #eff1f5 bold
 2 71-71 #4c4f69 #eff1f5 -
 2 72-76 #1e66f5 #eff1f5 -
@@ -74,11 +75,11 @@
 2 79-82 #d20f39 #eff1f5 -
 2 83-96 #40a02b #eff1f5 -
 2 97-119 #4c4f69 #eff1f5 -
-3 0-5 #5c5f77 #eff1f5 -
-3 6-58 #4c4f69 #eff1f5 -
+3 0-4 #5c5f77 #eff1f5 -
+3 5-58 #4c4f69 #eff1f5 -
 3 59-59 #7c7f93 #eff1f5 -
-3 60-65 #5c5f77 #eff1f5 -
-3 66-67 #4c4f69 #eff1f5 -
+3 60-64 #5c5f77 #eff1f5 -
+3 65-67 #4c4f69 #eff1f5 -
 3 68-70 #8839ef #eff1f5 bold
 3 71-71 #4c4f69 #eff1f5 -
 3 72-77 #1e66f5 #eff1f5 -
@@ -87,11 +88,11 @@
 3 80-83 #d20f39 #eff1f5 -
 3 84-85 #fe640b #eff1f5 -
 3 86-119 #4c4f69 #eff1f5 -
-4 0-5 #5c5f77 #eff1f5 -
-4 6-58 #4c4f69 #eff1f5 -
+4 0-4 #5c5f77 #eff1f5 -
+4 5-58 #4c4f69 #eff1f5 -
 4 59-59 #7c7f93 #eff1f5 -
-4 60-65 #5c5f77 #eff1f5 -
-4 66-67 #4c4f69 #eff1f5 -
+4 60-64 #5c5f77 #eff1f5 -
+4 65-67 #4c4f69 #eff1f5 -
 4 68-70 #8839ef #eff1f5 bold
 4 71-71 #4c4f69 #eff1f5 -
 4 72-77 #1e66f5 #eff1f5 -
@@ -100,39 +101,41 @@
 4 80-83 #d20f39 #eff1f5 -
 4 84-88 #fe640b #eff1f5 bold
 4 89-119 #4c4f69 #eff1f5 -
-5 0-5 #5c5f77 #eff1f5 -
-5 6-58 #4c4f69 #eff1f5 -
+5 0-4 #5c5f77 #eff1f5 -
+5 5-58 #4c4f69 #eff1f5 -
 5 59-59 #7c7f93 #eff1f5 -
-5 60-65 #5c5f77 #eff1f5 -
+5 60-64 #5c5f77 #eff1f5 -
+5 65-65 #4c4f69 #eff1f5 -
 5 66-68 #8839ef #eff1f5 bold
 5 69-119 #4c4f69 #eff1f5 -
-6 0-5 #5c5f77 #eff1f5 -
-6 6-58 #4c4f69 #eff1f5 -
+6 0-4 #5c5f77 #eff1f5 -
+6 5-58 #4c4f69 #eff1f5 -
 6 59-59 #7c7f93 #eff1f5 -
-6 60-65 #5c5f77 #eff1f5 -
-6 66-119 #4c4f69 #eff1f5 -
-7 0-5 #1650c0 #ccd0da bold
+6 60-64 #5c5f77 #eff1f5 -
+6 65-119 #4c4f69 #eff1f5 -
+7 0-4 #1650c0 #ccd0da bold
+7 5-5 #4c4f69 #eff1f5 -
 7 6-58 #4c4f69 #ccd0da -
 7 59-59 #7c7f93 #eff1f5 -
 7 60-65 #5c5f77 #eff1f5 -
 7 66-119 #8c8fa1 #eff1f5 -
-8 0-5 #5c5f77 #eff1f5 -
-8 6-58 #4c4f69 #eff1f5 -
+8 0-4 #5c5f77 #eff1f5 -
+8 5-58 #4c4f69 #eff1f5 -
 8 59-59 #7c7f93 #eff1f5 -
 8 60-65 #5c5f77 #eff1f5 -
 8 66-119 #8c8fa1 #eff1f5 -
-9 0-5 #5c5f77 #eff1f5 -
-9 6-58 #4c4f69 #eff1f5 -
+9 0-4 #5c5f77 #eff1f5 -
+9 5-58 #4c4f69 #eff1f5 -
 9 59-59 #7c7f93 #eff1f5 -
 9 60-65 #5c5f77 #eff1f5 -
 9 66-119 #8c8fa1 #eff1f5 -
-10 0-5 #5c5f77 #eff1f5 -
-10 6-58 #4c4f69 #eff1f5 -
+10 0-4 #5c5f77 #eff1f5 -
+10 5-58 #4c4f69 #eff1f5 -
 10 59-59 #7c7f93 #eff1f5 -
 10 60-65 #5c5f77 #eff1f5 -
 10 66-119 #8c8fa1 #eff1f5 -
-11 0-5 #5c5f77 #eff1f5 -
-11 6-58 #4c4f69 #eff1f5 -
+11 0-4 #5c5f77 #eff1f5 -
+11 5-58 #4c4f69 #eff1f5 -
 11 59-59 #7c7f93 #eff1f5 -
 11 60-65 #5c5f77 #eff1f5 -
 11 66-119 #8c8fa1 #eff1f5 -

@@ -75,7 +75,7 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     {render, frame_a} = submit(ctx.render, ctx.editor)
     assert {:seed, _, 1, _, _} = frame_a.transcript
     Server.cast_snapshot(renderer, frame_a, 1)
-    assert_receive {:presented, 1, ^generation, false, presented_a}, 1_000
+    assert_receive {:presented, 1, ^generation, false, presented_a}
     assert {2, :approval} in presented_a
 
     # B: the middle tool completes and its approval resolves.
@@ -104,7 +104,7 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     refute {2, :approval} in summary(successor.intent)
 
     Server.frame_status(renderer, {:frame_applied, generation, 1})
-    assert_receive {:presented, 3, ^generation, false, presented_c}, 1_000
+    assert_receive {:presented, 3, ^generation, false, presented_c}
     refute_receive {:presented, 2, _, _, _}, 0
     assert {2, {:tool_call, :complete}} in presented_c
   end
@@ -115,14 +115,14 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     {generation, 0} = Server.acknowledgement_state(renderer)
     {render, frame_a} = submit(ctx.render, ctx.editor)
     Server.cast_snapshot(renderer, frame_a, 1)
-    assert_receive {:presented, 1, ^generation, false, presented_a}, 1_000
+    assert_receive {:presented, 1, ^generation, false, presented_a}
 
     Server.frame_status(
       renderer,
       {:frame_rejected, generation, 1, 0, :base_sequence_mismatch, :retryable_recovery}
     )
 
-    assert_receive {:presented, retry_seq, retry_generation, true, ^presented_a}, 1_000
+    assert_receive {:presented, retry_seq, retry_generation, true, ^presented_a}
     assert retry_generation > generation
 
     {_source, projection_b} = revise_tool(ctx.source, ctx.projection)
@@ -136,7 +136,7 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
        :retryable_recovery}
     )
 
-    assert_receive {:presented, _seq, _generation, true, presented_b}, 1_000
+    assert_receive {:presented, _seq, _generation, true, presented_b}
     assert {2, {:tool_call, :complete}} in presented_b
     refute {2, :approval} in presented_b
   end
@@ -246,7 +246,7 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     renderer = start_renderer(require_ack?: false)
     {render, frame_a} = submit(ctx.render, ctx.editor)
     Server.cast_snapshot(renderer, frame_a, 1)
-    assert_receive {:presented, 1, _, _, _}, 1_000
+    assert_receive {:presented, 1, _, _, _}
 
     source =
       Source.update_at(ctx.source, 1, fn {:tool_call, _call} ->
@@ -262,7 +262,7 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     {render, invalid} = submit(render, editor_b)
     assert {:changes, _, 1, 2, _, _} = invalid.transcript
     Server.cast_snapshot(renderer, invalid, 2)
-    assert_receive {:presented, 2, _, _, presented}, 1_000
+    assert_receive {:presented, 2, _, _, presented}
     assert {2, :system} in presented
 
     # Composer-only and further transcript frames stay contiguous with the Editor base.
@@ -277,8 +277,8 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     assert {:changes, _, 2, 3, _, _} = next.transcript
     Server.cast_snapshot(renderer, next, 4)
 
-    assert_receive {:presented, 3, _, _, _}, 1_000
-    assert_receive {:presented, 4, _, _, after_append}, 1_000
+    assert_receive {:presented, 3, _, _, _}
+    assert_receive {:presented, 4, _, _, after_append}
     assert {2, :system} in after_append
     assert {4, :assistant} in after_append
     assert :sys.get_state(renderer).agent_transcript.revision == 3
@@ -322,8 +322,8 @@ defmodule MingaEditor.Renderer.TranscriptAdmissionTest do
     assert {:changes, _, _, _, _, _} = delta.transcript
 
     Server.cast_snapshot(renderer, delta, 1)
-    assert_receive {:renderer_transcript_reseed, ^renderer}, 1_000
-    assert_receive {:presented, 1, _generation, _keyframe?, []}, 1_000
+    assert_receive {:renderer_transcript_reseed, ^renderer}
+    assert_receive {:presented, 1, _generation, _keyframe?, []}
   end
 
   defp submit(render, editor),

@@ -7,14 +7,14 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ minga.tasks.working ❯ lib ❯ storyboard.ex
-▾  1  defmodule Storyboard do
-   1    @moduledoc "A small file every storyboard scenario starts in."
-   2
-▾  3    def greet(name) do
-   4    │ "Hello, " <> name
-   5    end
-   6  end
-   7
+ 1▾   defmodule Storyboard do
+ 1      @moduledoc "A small file every storyboard scenario starts in."
+ 2
+ 3▾     def greet(name) do
+ 4      │ "Hello, " <> name
+ 5      end
+ 6    end
+ 7
       ~
       ~
       ~
@@ -60,8 +60,9 @@
 1 66-68 #4c4f69 #eff1f5 -
 1 69-71 #8c8fa1 #eff1f5 -
 1 72-149 #4c4f69 #eff1f5 -
-2 0-1 #8c8fa1 #ccd0da bold
-2 2-4 #1650c0 #ccd0da bold
+2 0-1 #1650c0 #ccd0da bold
+2 2-2 #8c8fa1 #ccd0da bold
+2 3-4 #1650c0 #ccd0da bold
 2 5-5 #4c4f69 #eff1f5 -
 2 6-14 #8839ef #eff1f5 bold
 2 15-15 #4c4f69 #ccd0da -
@@ -69,16 +70,17 @@
 2 26-26 #4c4f69 #ccd0da -
 2 27-28 #8839ef #eff1f5 bold
 2 29-149 #4c4f69 #eff1f5 -
-3 0-5 #5c5f77 #eff1f5 -
-3 6-7 #4c4f69 #eff1f5 -
+3 0-4 #5c5f77 #eff1f5 -
+3 5-7 #4c4f69 #eff1f5 -
 3 8-17 #7c7f93 #eff1f5 italic
 3 18-18 #fe640b #eff1f5 -
 3 19-69 #7c7f93 #eff1f5 italic
 3 70-149 #4c4f69 #eff1f5 -
-4 0-5 #5c5f77 #eff1f5 -
-4 6-149 #4c4f69 #eff1f5 -
-5 0-1 #8c8fa1 #eff1f5 -
-5 2-4 #5c5f77 #eff1f5 -
+4 0-4 #5c5f77 #eff1f5 -
+4 5-149 #4c4f69 #eff1f5 -
+5 0-1 #5c5f77 #eff1f5 -
+5 2-2 #8c8fa1 #eff1f5 -
+5 3-4 #5c5f77 #eff1f5 -
 5 5-7 #4c4f69 #eff1f5 -
 5 8-10 #8839ef #eff1f5 bold
 5 11-11 #4c4f69 #eff1f5 -
@@ -89,23 +91,24 @@
 5 23-23 #4c4f69 #eff1f5 -
 5 24-25 #8839ef #eff1f5 bold
 5 26-149 #4c4f69 #eff1f5 -
-6 0-5 #5c5f77 #eff1f5 -
-6 6-7 #4c4f69 #eff1f5 -
+6 0-4 #5c5f77 #eff1f5 -
+6 5-7 #4c4f69 #eff1f5 -
 6 8-8 #5c5f77 #eff1f5 -
 6 9-9 #4c4f69 #eff1f5 -
 6 10-18 #40a02b #eff1f5 -
 6 19-19 #4c4f69 #eff1f5 -
 6 20-21 #04a5e5 #eff1f5 -
 6 22-149 #4c4f69 #eff1f5 -
-7 0-5 #5c5f77 #eff1f5 -
-7 6-7 #4c4f69 #eff1f5 -
+7 0-4 #5c5f77 #eff1f5 -
+7 5-7 #4c4f69 #eff1f5 -
 7 8-10 #8839ef #eff1f5 bold
 7 11-149 #4c4f69 #eff1f5 -
-8 0-5 #5c5f77 #eff1f5 -
+8 0-4 #5c5f77 #eff1f5 -
+8 5-5 #4c4f69 #eff1f5 -
 8 6-8 #8839ef #eff1f5 bold
 8 9-149 #4c4f69 #eff1f5 -
-9 0-5 #5c5f77 #eff1f5 -
-9 6-149 #4c4f69 #eff1f5 -
+9 0-4 #5c5f77 #eff1f5 -
+9 5-149 #4c4f69 #eff1f5 -
 10 0-5 #5c5f77 #eff1f5 -
 10 6-149 #8c8fa1 #eff1f5 -
 11 0-5 #5c5f77 #eff1f5 -

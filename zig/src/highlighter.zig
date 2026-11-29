@@ -68,6 +68,8 @@ pub const Highlighter = struct {
     current_language_name: ?[]const u8 = null,
     current_source: ?[]const u8 = null,
     languages: std.StringHashMapUnmanaged(*const c.TSLanguage),
+    /// Names of dynamically loaded grammars. `languages` borrows these as keys, so they live as long as the map.
+    dynamic_language_names: std.ArrayListUnmanaged([]u8) = .empty,
     query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     predicate_cache: std.StringHashMapUnmanaged(predicates_mod.PredicateTable),
     injection_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
@@ -86,6 +88,8 @@ pub const Highlighter = struct {
     cached_highlight_spans: []Span = &.{},
     cached_has_active_injections: bool = false,
     has_changed_range: bool = false,
+    /// Buffer whose spans `cached_highlight_spans` holds. One highlighter serves every buffer.
+    highlight_cache_buffer_id: ?u32 = null,
     changed_old_start_byte: u32 = 0,
     changed_old_end_byte: u32 = 0,
     changed_new_start_byte: u32 = 0,
@@ -186,15 +190,20 @@ pub const Highlighter = struct {
         if (self.tree) |t| c.ts_tree_delete(t);
         c.ts_parser_delete(self.parser);
         self.languages.deinit(self.allocator);
+        for (self.dynamic_language_names.items) |owned| self.allocator.free(owned);
+        self.dynamic_language_names.deinit(self.allocator);
     }
 
     /// Set the active language by name. Returns false if not found.
     /// Restores cached highlight and injection queries for this language.
     pub fn setLanguage(self: *Highlighter, name: []const u8) bool {
-        const lang = self.languages.get(name) orelse return false;
+        const registered = self.languages.getEntry(name) orelse return false;
+        const lang = registered.value_ptr.*;
         _ = c.ts_parser_set_language(self.parser, lang);
         self.current_language = lang;
-        self.current_language_name = name;
+        // Keep the registry's own key: the caller's slice may be a frame or buffer string that is freed later,
+        // and this name becomes the key of the per-language query caches.
+        self.current_language_name = registered.key_ptr.*;
         // Invalidate existing tree since language changed
         if (self.tree) |t| {
             c.ts_tree_delete(t);
@@ -538,7 +547,7 @@ pub const Highlighter = struct {
         _ = c.ts_query_cursor_set_point_range(
             cursor,
             .{ .row = context_start, .column = 0 },
-            .{ .row = line + 1, .column = 0 },
+            .{ .row = line +| 1, .column = 0 },
         );
         c.ts_query_cursor_exec(cursor, iq, root);
 
@@ -992,10 +1001,22 @@ pub const Highlighter = struct {
             return self.parse(new_source);
         };
 
-        c.ts_tree_delete(old_tree);
-        self.tree = new_tree;
         self.current_source = new_source;
         self.setChangedRangeForEdits(edits, new_source);
+        // Must run before the old tree is deleted: it compares the two trees.
+        if (self.has_changed_range and !syntaxChangeStaysWithin(old_tree, new_tree, self.changed_new_start_byte, self.changed_new_end_byte)) {
+            self.has_changed_range = false;
+        }
+
+        c.ts_tree_delete(old_tree);
+        self.tree = new_tree;
+    }
+
+    /// Call before parsing a buffer. The span cache holds one buffer's spans, so it is dropped when the buffer changes;
+    /// the next highlight of that buffer then runs the full query and fills the cache again.
+    pub fn useHighlightCacheFor(self: *Highlighter, buffer_id: u32) void {
+        if (self.highlight_cache_buffer_id != buffer_id) self.clearHighlightCache();
+        self.highlight_cache_buffer_id = buffer_id;
     }
 
     fn clearHighlightCache(self: *Highlighter) void {
@@ -1572,20 +1593,19 @@ pub const Highlighter = struct {
             }
         }
 
+        // The query above returned every span that touches the edited line, so every cached span that touches the
+        // old line is replaced. That includes a span that starts far before the line and encloses it, such as a
+        // multi-line string: it is not next to the line in start order, so each cached span is tested on its own.
         const cached = self.cached_highlight_spans;
-        var remove_start = lowerBoundSpanStart(cached, old_start_byte);
-        while (remove_start > 0 and cached[remove_start - 1].end_byte > old_start_byte) : (remove_start -= 1) {}
-        var remove_end = remove_start;
-        while (remove_end < cached.len and cached[remove_end].start_byte < old_end_byte) : (remove_end += 1) {}
-
         var merged: std.ArrayListUnmanaged(Span) = .empty;
         errdefer merged.deinit(alloc);
-        const merged_len = cached.len - (remove_end - remove_start) + changed_spans.items.len;
-        try merged.ensureTotalCapacity(alloc, merged_len);
-        try merged.appendSlice(alloc, cached[0..remove_start]);
-        try merged.appendSlice(alloc, changed_spans.items);
-        for (cached[remove_end..]) |span| {
-            merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
+        try merged.ensureTotalCapacity(alloc, cached.len + changed_spans.items.len);
+        for (cached) |span| {
+            if (span.end_byte < old_start_byte) merged.appendAssumeCapacity(span);
+        }
+        merged.appendSliceAssumeCapacity(changed_spans.items);
+        for (cached) |span| {
+            if (span.start_byte > old_end_byte) merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
         }
         if (!spansAreSorted(merged.items)) std.mem.sortUnstable(Span, merged.items, {}, spanLessThan);
         self.last_highlight_span_count = merged.items.len;
@@ -1625,8 +1645,8 @@ pub const Highlighter = struct {
     /// Dynamically load a grammar from a shared library.
     /// The library must export `tree_sitter_{name}() -> *TSLanguage`.
     pub fn loadGrammar(self: *Highlighter, name: []const u8, lib_path: []const u8) !void {
-        var buf: [256]u8 = undefined;
-        const symbol_name = std.fmt.bufPrint(&buf, "tree_sitter_{s}", .{name}) catch
+        var symbol_buf: [256]u8 = undefined;
+        const symbol_name = std.fmt.bufPrintZ(&symbol_buf, "tree_sitter_{s}", .{name}) catch
             return error.NameTooLong;
 
         // Null-terminate for dlopen/dlsym
@@ -1637,35 +1657,74 @@ pub const Highlighter = struct {
 
         var lib = std.DynLib.open(path_buf[0..lib_path.len :0]) catch
             return error.LibraryLoadFailed;
+        // A rejected library is unloaded. A registered one stays loaded: the language points into its memory.
+        errdefer lib.close();
 
-        // Null-terminate symbol name
-        var sym_buf: [256]u8 = undefined;
-        @memcpy(sym_buf[0..symbol_name.len], symbol_name);
-        sym_buf[symbol_name.len] = 0;
-
-        const func = lib.lookup(LanguageFn, sym_buf[0..symbol_name.len :0]) orelse
+        const func = lib.lookup(LanguageFn, symbol_name) orelse
             return error.SymbolNotFound;
 
         const lang = func() orelse return error.LanguageInitFailed;
 
-        // Note: we intentionally don't close the DynLib — the language
-        // struct points into the library's memory and must stay loaded.
+        // A grammar built for another runtime ABI cannot be parsed with; refuse it here so the caller is told
+        // the load failed, instead of reporting success and failing every later parse.
+        if (!languageAbiSupported(c.ts_language_abi_version(lang))) return error.IncompatibleLanguageVersion;
 
-        try self.languages.put(self.allocator, name, lang);
+        try self.registerDynamicLanguage(name, lang);
+    }
+
+    /// Registers a dynamically loaded language under its own copy of `name`.
+    /// `name` is usually a slice of a protocol frame that is freed after the command, so the registry cannot borrow it.
+    ///
+    /// Loading the same library again is a no-op. A different language under a registered name is refused: compiled
+    /// queries and buffer trees for that name belong to the first language and cannot be used with another one.
+    fn registerDynamicLanguage(self: *Highlighter, name: []const u8, lang: *const c.TSLanguage) !void {
+        if (self.languages.get(name)) |existing| {
+            if (existing == lang) return;
+            return error.LanguageAlreadyRegistered;
+        }
+        const owned = try self.allocator.dupe(u8, name);
+        errdefer self.allocator.free(owned);
+        try self.dynamic_language_names.append(self.allocator, owned);
+        errdefer _ = self.dynamic_language_names.pop();
+        try self.languages.put(self.allocator, owned, lang);
     }
 };
+
+/// Returns whether every syntactic difference between the two trees lies inside `[start_byte, end_byte]` of the new source.
+///
+/// An edit on one line can change the structure of later lines: an opening quote or comment delimiter turns the
+/// text after it into a string or a comment. Cached highlight spans outside the edited line are then stale, so the
+/// caller must run the full query instead of the changed-line query. `old_tree` must already carry the edit.
+fn syntaxChangeStaysWithin(old_tree: *c.TSTree, new_tree: *c.TSTree, start_byte: u32, end_byte: u32) bool {
+    var count: u32 = 0;
+    const ranges = c.ts_tree_get_changed_ranges(old_tree, new_tree, &count);
+    defer if (ranges != null) std.c.free(ranges);
+    if (count == 0) return true;
+    // A null result with a nonzero count would mean the comparison failed; treat it as a change everywhere.
+    if (ranges == null) return false;
+
+    for (ranges[0..count]) |range| {
+        if (range.start_byte < start_byte or range.end_byte > end_byte) return false;
+    }
+    return true;
+}
+
+/// Returns whether this tree-sitter runtime can parse with a grammar of the given ABI version.
+fn languageAbiSupported(abi: u32) bool {
+    return abi >= c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION and abi <= c.TREE_SITTER_LANGUAGE_VERSION;
+}
 
 // ── Match-item helpers ────────────────────────────────────────────────────
 
 fn nodeAtPoint(root: c.TSNode, row: u32, col: u32) c.TSNode {
     const start = c.TSPoint{ .row = row, .column = col };
-    const end = c.TSPoint{ .row = row, .column = col + 1 };
+    const end = c.TSPoint{ .row = row, .column = col +| 1 };
     return c.ts_node_descendant_for_point_range(root, start, end);
 }
 
 fn namedNodeAtPoint(root: c.TSNode, row: u32, col: u32) c.TSNode {
     const start = c.TSPoint{ .row = row, .column = col };
-    const end = c.TSPoint{ .row = row, .column = col + 1 };
+    const end = c.TSPoint{ .row = row, .column = col +| 1 };
     return c.ts_node_named_descendant_for_point_range(root, start, end);
 }
 
@@ -2727,6 +2786,87 @@ test "highlighter: structural nav ancestors walk outward from the node at the po
     try std.testing.expect(hl.structuralNav(0, 2, @enumFromInt(base + 10)) == null);
 }
 
+test "highlighter: a dynamic language stays registered after the caller's name buffer is reused" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    const json = hl.languages.get("json") orelse return error.MissingGrammar;
+
+    // The parser passes a slice of a protocol frame, then frees the frame.
+    const frame = try std.testing.allocator.dupe(u8, "jsondyn");
+    try hl.registerDynamicLanguage(frame, json);
+    @memset(frame, 'x');
+    std.testing.allocator.free(frame);
+
+    try std.testing.expect(hl.setLanguage("jsondyn"));
+    try hl.parse("{\"a\": [1, 2]}");
+    try std.testing.expect(hl.tree != null);
+}
+
+test "highlighter: a registered language name keeps its first language" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    const json = hl.languages.get("json") orelse return error.MissingGrammar;
+    const zig_lang = hl.languages.get("zig") orelse return error.MissingGrammar;
+
+    // Loading the same library again is accepted and changes nothing.
+    try hl.registerDynamicLanguage("reloaded", json);
+    try hl.registerDynamicLanguage("reloaded", json);
+    try std.testing.expectEqual(@as(usize, 1), hl.dynamic_language_names.items.len);
+
+    // Queries and trees cached for a name belong to its first language, so another language is refused.
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("reloaded", zig_lang));
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("json", zig_lang));
+    try std.testing.expect(hl.languages.get("reloaded").? == json);
+    try std.testing.expect(hl.languages.get("json").? == json);
+}
+
+test "highlighter: loadGrammar rejects a name too long for its symbol without loading anything" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // "tree_sitter_" plus 244 bytes fills the symbol buffer and leaves no room for the terminator.
+    const name = "n" ** 244;
+    try std.testing.expectError(error.NameTooLong, hl.loadGrammar(name, "/nonexistent/lib.dylib"));
+    try std.testing.expectError(error.LibraryLoadFailed, hl.loadGrammar("n" ** 243, "/nonexistent/lib.dylib"));
+}
+
+test "highlighter: the active language name does not borrow the caller's buffer" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // A buffer owns its language name and frees it when it closes or changes language.
+    const buffer_name = try std.testing.allocator.dupe(u8, "json");
+    try std.testing.expect(hl.setLanguage(buffer_name));
+    @memset(buffer_name, 'x');
+    std.testing.allocator.free(buffer_name);
+
+    try std.testing.expectEqualStrings("json", hl.current_language_name.?);
+}
+
+test "highlighter: only grammar ABI versions this runtime supports are accepted" {
+    try std.testing.expect(!languageAbiSupported(0));
+    try std.testing.expect(!languageAbiSupported(c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION - 1));
+    try std.testing.expect(languageAbiSupported(c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION));
+    try std.testing.expect(languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION));
+    try std.testing.expect(!languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION + 1));
+}
+
+test "highlighter: requests at the largest row and column answer without a result" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse("defmodule A do\n  def f(x), do: x + 1\nend\n");
+
+    const max = std.math.maxInt(u32);
+    try std.testing.expectEqual(@as(i32, 0), hl.computeIndent(max));
+    try std.testing.expect(hl.findMatchingItem(0, max) == null);
+    try std.testing.expect(hl.findMatchingItem(max, max) == null);
+    try std.testing.expect(hl.structuralNav(max, max, .parent) == null);
+}
+
 test "highlighter: structural nav returns null when no target exists" {
     var hl = try Highlighter.init(std.testing.allocator);
     defer hl.deinit();
@@ -2952,6 +3092,154 @@ test "highlighter: injection query loaded for markdown" {
     // Switch back: injection query restored from cache
     try std.testing.expect(hl.setLanguage("markdown"));
     try std.testing.expect(hl.injection_query != null);
+}
+
+/// Highlights `source` with `text` inserted at the start of `row`, once through an incremental edit of a highlighted
+/// buffer and once through a cold parse of the edited bytes, and expects the same spans from both.
+fn expectIncrementalHighlightMatchesColdParse(language: []const u8, source: []const u8, row: u32, text: []const u8, shortcut: enum { changed_line_query, full_query }) !void {
+    const alloc = std.testing.allocator;
+
+    var start: usize = 0;
+    var line: u32 = 0;
+    while (line < row) : (line += 1) start = std.mem.indexOfScalarPos(u8, source, start, '\n').? + 1;
+
+    const edited = try std.mem.concat(alloc, u8, &.{ source[0..start], text, source[start..] });
+    defer alloc.free(edited);
+
+    var incremental = try Highlighter.init(alloc);
+    defer incremental.deinit();
+    try std.testing.expect(incremental.setLanguage(language));
+    try incremental.parse(source);
+    var before = try incremental.highlightWithInjections();
+    before.deinit();
+
+    const edit = protocol.EditDelta{
+        .start_byte = @intCast(start),
+        .old_end_byte = @intCast(start),
+        .new_end_byte = @intCast(start + text.len),
+        .start_row = row,
+        .start_col = 0,
+        .old_end_row = row,
+        .old_end_col = 0,
+        .new_end_row = row,
+        .new_end_col = @intCast(text.len),
+        .inserted_text = text,
+    };
+    try incremental.parseIncremental(&.{edit}, edited);
+    try std.testing.expectEqual(shortcut == .changed_line_query, incremental.has_changed_range);
+    var after = try incremental.highlightWithInjections();
+    defer after.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage(language));
+    try cold.parse(edited);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
+}
+
+test "highlighter: an edit that changes later lines highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\  def h(z), do: "s"
+        \\end
+        \\
+    ;
+    const swift =
+        \\struct A {
+        \\    let x = 1
+        \\    let y = "s"
+        \\    func f() -> Int { return x } /* done */
+        \\}
+        \\
+    ;
+
+    // An opening quote or comment delimiter turns the following lines into a string or a comment.
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "\"", .full_query);
+    // tree-sitter confines these two Swift edits to their line, so the changed-line query still applies.
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "\"", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "/* ", .changed_line_query);
+}
+
+test "highlighter: an edit confined to its line highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\end
+        \\
+    ;
+
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, " ", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "x", .changed_line_query);
+}
+
+test "highlighter: an edit inside a multi-line string keeps one span for the string" {
+    // The string span starts before the edited line and an escape span lies between them in start order.
+    const elixir = "x = \"\"\"\na\\tb\nc\n\"\"\"\n";
+    const heredoc = "defmodule A do\n  @doc \"\"\"\n  Hello \\t x\n  more\n  \"\"\"\n  def f, do: 1\nend\n";
+    const rust = "fn f() {\n    let s = \"a\\tb\n    c\n    d\";\n}\n";
+
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "d", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("elixir", heredoc, 3, "d", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("rust", rust, 2, "d", .changed_line_query);
+}
+
+test "highlighter: the span cache of one buffer is not merged into another buffer of the same language" {
+    const alloc = std.testing.allocator;
+    const first = "defmodule A do\n  def f(x), do: x + 1\nend\n";
+    const first_edited = "defmodule A do\ny  def f(x), do: x + 1\nend\n";
+    const second = "x = 1\n";
+
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+
+    // The parser process keeps one tree per buffer and installs it before each command.
+    hl.useHighlightCacheFor(1);
+    try hl.parse(first);
+    var first_result = try hl.highlightWithInjections();
+    first_result.deinit();
+    const first_tree = hl.tree.?;
+    hl.tree = null;
+
+    hl.useHighlightCacheFor(2);
+    try hl.parse(second);
+    var second_result = try hl.highlightWithInjections();
+    second_result.deinit();
+    c.ts_tree_delete(hl.tree.?);
+
+    hl.tree = first_tree;
+    hl.current_source = first;
+    hl.useHighlightCacheFor(1);
+    const edit = protocol.EditDelta{
+        .start_byte = 15,
+        .old_end_byte = 15,
+        .new_end_byte = 16,
+        .start_row = 1,
+        .start_col = 0,
+        .old_end_row = 1,
+        .old_end_col = 0,
+        .new_end_row = 1,
+        .new_end_col = 1,
+        .inserted_text = "y",
+    };
+    try hl.parseIncremental(&.{edit}, first_edited);
+    var after = try hl.highlightWithInjections();
+    defer after.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage("elixir"));
+    try cold.parse(first_edited);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
 }
 
 test "highlighter: highlightWithInjections falls back for non-injection language" {

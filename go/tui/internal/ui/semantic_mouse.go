@@ -351,11 +351,6 @@ func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		return m.leftPaneMousePacket(msg)
 	case m.layout.footer.Contains(mouse.X, mouse.Y):
 		return m.footerMousePacket(msg)
-	case m.layout.body.Contains(mouse.X, mouse.Y):
-		if m.agentChatVisible() {
-			return nil, false
-		}
-		return m.gutterFoldMousePacket(msg)
 	}
 	return nil, false
 }
@@ -415,49 +410,6 @@ func (m Model) footerMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		return packet, true
 	}
 	return m.modelineMousePacket(msg)
-}
-
-// gutterFoldMousePacket maps a click on a fold chevron in the gutter to
-// fold_toggle_at_line, the same gui_action the macOS frontend sends
-// (EditorNSView.swift handleFoldChevronClick). A click that does not land on a
-// foldable gutter entry returns ok=false so it falls through to the raw mouse
-// path.
-func (m Model) gutterFoldMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	mouse := msg.Mouse()
-	bodyX, bodyY := m.layout.body.Translate(mouse.X, mouse.Y)
-	windowID, ok := m.presentationScrollWindowAtBody(bodyX, bodyY)
-	if !ok {
-		return nil, false
-	}
-	window := m.windows[windowID]
-	gutter, ok := m.windowGutter(windowID)
-	if !ok || gutter.SignColWidth < 2 {
-		return nil, false
-	}
-	placement, ok := m.semanticWindowPlacement(window)
-	if !ok {
-		return nil, false
-	}
-	localX := bodyX - placement.col
-	if localX < 0 || localX >= int(gutter.SignColWidth) {
-		return nil, false
-	}
-	localY := bodyY - placement.row
-	_, height := m.windowRenderDimensions(window, true, gutter)
-	if localY < 0 || localY >= height {
-		return nil, false
-	}
-	sourceStart := m.presentationSourceStart(window, height)
-	sourceRowIndex := localY + sourceStart
-	row, hasRow := m.windowRow(window, sourceRowIndex)
-	entry, ok := presentedGutterEntry(window.WrappedResidentRows, gutter, sourceRowIndex, row, hasRow)
-	if !ok {
-		return nil, false
-	}
-	if entry.DisplayType != 1 && entry.DisplayType != 4 {
-		return nil, false
-	}
-	return protocol.EncodeGUIFoldToggleAtLine(gutter.WindowID, window.AccessibilityGeneration, entry.BufferLine), true
 }
 
 // floatPopupMousePacket maps a click in the float popup's overlay band but
@@ -692,10 +644,18 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
 	hover, hoverStamp := m.presentedHoverHandler()
-	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && actTarget == nil && hover == nil {
+	hoverWheel := m.presentedHoverWheel(layers)
+	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && actTarget == nil && hover == nil && hoverWheel == nil {
 		return nil, 0
 	}
 	return func(msg tea.MouseMsg) tea.Cmd {
+		if hoverWheel != nil {
+			if packet := hoverWheel(msg); packet != nil {
+				claim.claimed = true
+				claim.packet = packet
+				return nil
+			}
+		}
 		click, ok := msg.(tea.MouseClickMsg)
 		if ok && actTarget != nil && (click.Button == tea.MouseLeft || click.Button == tea.MouseRight) {
 			if packet, exact := actTarget(click); exact {
@@ -726,6 +686,36 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 		}
 		return nil
 	}, targetStamp ^ hoverStamp
+}
+
+func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
+	winner, ok := m.overlayWinner()
+	if !ok || winner.surfaceID != surfaceIDHoverPopup {
+		return nil
+	}
+	gridY, hoverZ := m.layout.grid.Y, winner.order+2
+	return func(msg tea.MouseMsg) []byte {
+		mouse := msg.Mouse()
+		delta, horizontal := wheelScroll(mouse)
+		if horizontal || delta == 0 {
+			return nil
+		}
+		topZ := -1
+		for _, layer := range layers {
+			box := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
+			if box.Contains(mouse.X, mouse.Y) {
+				topZ = max(topZ, layer.GetZ())
+			}
+		}
+		if topZ != hoverZ {
+			return nil
+		}
+		button := byte(0x40)
+		if delta > 0 {
+			button = 0x41
+		}
+		return protocol.EncodeMouseEvent(int16(mouse.Y-gridY), int16(mouse.X), button, keyModToProtocol(mouse.Mod), protocol.MousePress, 1)
+	}
 }
 
 type gutterActHit struct {
@@ -831,12 +821,16 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 			if hit.head.Unit != 0 {
 				return protocol.EncodeGUIReviewRibbonAct(hit.window, hit.revision, hit.head, uint16(click.Y-gridY), uint16(click.X)), true
 			}
-			if click.Button == tea.MouseRight {
-				if hit.authored {
+			if hit.authored {
+				if click.Button == tea.MouseRight {
 					return nil, true // Do not retarget a non-head mark to the text under it.
 				}
+				continue
+			}
+			if click.Button == tea.MouseRight {
 				return protocol.EncodeGUIActMenuFoldTarget(hit.window, hit.revision, hit.foldLine), true
 			}
+			return protocol.EncodeGUIFoldToggleAtLine(hit.window, hit.revision, hit.foldLine), true
 		}
 		if click.Button == tea.MouseRight {
 			for _, row := range rows {

@@ -379,6 +379,10 @@ func decodeStatus(payload []byte) (StatusBar, string, int, error) {
 				status.LineCount = u32(section, 8)
 				parts = append(parts, fmt.Sprintf("%d:%d", status.Line, status.Column))
 			}
+		case 0x03:
+			if len(section) != 8 {
+				return StatusBar{}, "", 0, fmt.Errorf("malformed gui_status_bar diagnostic counts")
+			}
 		case 0x06:
 			icon, filename, filetype, ok := statusFile(section)
 			if ok {

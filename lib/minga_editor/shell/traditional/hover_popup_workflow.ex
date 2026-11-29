@@ -66,8 +66,7 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
          direction
        ) do
     update(state, fn
-      %HoverPopup{code_source: source, terminal: %Terminal{} = terminal} = popup
-      when source != nil ->
+      %HoverPopup{terminal: %Terminal{} = terminal} = popup ->
         case Presenter.terminal_box(popup, {vp.rows, vp.cols}) do
           {_y, _x, _width, height} ->
             position = {popup.scroll_offset, popup.terminal_scroll_byte}
@@ -101,10 +100,9 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
   def reflow_terminal(
         %{
           frontend: %{capabilities: %{frontend_type: :tui}},
-          shell_runtime: %{state: %{hover_popup: %HoverPopup{code_source: source}}}
+          shell_runtime: %{state: %{hover_popup: %HoverPopup{terminal: %Terminal{}}}}
         } = state
-      )
-      when source != nil,
+      ),
       do: update(state, &Function.identity/1)
 
   def reflow_terminal(state), do: state
@@ -253,9 +251,9 @@ defmodule MingaEditor.Shell.Traditional.HoverPopupWorkflow do
   @spec drawable_popup(EditorState.t(), HoverPopup.t()) :: HoverPopup.t() | nil
   defp drawable_popup(
          %{frontend: %{capabilities: %{frontend_type: :tui}, terminal_viewport: vp}},
-         %HoverPopup{code_source: source} = popup
+         %HoverPopup{code_source: source, terminal: terminal} = popup
        )
-       when source != nil do
+       when source != nil or terminal != nil do
     popup = HoverPopup.fit_terminal(popup, vp.cols)
     if Presenter.terminal_box(popup, {vp.rows, vp.cols}) != nil, do: popup
   end

@@ -1,11 +1,14 @@
 package protocol
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/binary"
 	"fmt"
 	"slices"
 	"sort"
+	"unicode"
+	"unicode/utf8"
 )
 
 func decodeGutter(payload []byte) (Gutter, string, int) {
@@ -74,6 +77,14 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 			if !decodeGutterAuthorshipRegions(section, regions) {
 				gutter.DecodeError = "malformed gutter authorship regions"
 			}
+		case 0x09:
+			if gutter.CursorDiagnostic != "" || len(section) < 3 || len(section) > 4098 ||
+				int(u16(section, 0)) != len(section)-2 || !utf8.Valid(section[2:]) ||
+				bytes.IndexFunc(section[2:], unicode.IsControl) >= 0 {
+				gutter.DecodeError = "malformed cursor diagnostic"
+				continue
+			}
+			gutter.CursorDiagnostic = string(section[2:])
 		}
 	}
 	if sawResidentHeader && sawDenseEntries {
@@ -87,6 +98,10 @@ func decodeGutter(payload []byte) (Gutter, string, int) {
 	}
 	if gutter.AuthorshipUpdate != nil && (!sawWindow || !sawConfig) {
 		gutter.DecodeError = "gutter authorship missing window or config"
+	}
+	if gutter.CursorDiagnostic != "" && (!sawWindow || !sawConfig || !gutter.Active ||
+		(gutter.Resident != nil && gutter.CursorLine >= gutter.Resident.LineCount)) {
+		gutter.DecodeError = "cursor diagnostic without a valid active gutter position"
 	}
 
 	return gutter, gutterSummary(gutter), offset

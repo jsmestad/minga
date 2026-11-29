@@ -368,7 +368,7 @@ exits = [
   { key = "SPC o b", click = "mode pill › Open › BEAM observatory (macOS: also the menu bar)", to = "settings.observatory" },
   { key = "⌘,", click = "Minga › Settings…", to = "settings.panel" },
   { key = "SPC q q", click = "window close button, ⌘Q or Minga › Quit (TUI: mode pill › Quit)", to = "start.quit.confirm" },
-  { key = "]e", click = "click an underlined diagnostic", to = "code.diagnostics.in_file" },
+  { key = "]e (with diagnostics in this file)", click = "click an underlined diagnostic", to = "code.diagnostics.in_file" },
   { key = "SPC a S t", click = "mode pill › Minga › Session › Thinking level (macOS: also the menu bar)", to = "minga.thinking_picker" },
   { key = "SPC a S k", click = "mode pill › Minga › Session › Minga's checklist (macOS: also the menu bar)", to = "minga.checklist" },
   { key = "SPC a x l", click = "mode pill › Minga › Context › Draft attachments (macOS: also the menu bar)", to = "minga.attachments" },

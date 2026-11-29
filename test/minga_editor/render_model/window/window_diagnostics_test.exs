@@ -52,6 +52,54 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnosticsTest do
     assert WindowDiagnostics.visible(current, 5, 4) == []
   end
 
+  test "the inline message ignores an exclusive line end but includes point diagnostics" do
+    spanning = %{
+      diagnostic(1, 2, "previous error")
+      | range: %{start_line: 1, start_col: 1, end_line: 2, end_col: 0}
+    }
+
+    warning = %{diagnostic(2, 2, "This line") | severity: :warning, source: "Expert"}
+
+    point = %{
+      diagnostic(3, 3, "point")
+      | range: %{start_line: 3, start_col: 0, end_line: 3, end_col: 0}
+    }
+
+    current = view([spanning, warning, point])
+
+    assert WindowDiagnostics.cursor_message(current, 1) == "previous error"
+    assert WindowDiagnostics.cursor_message(current, 2) == "Expert: This line"
+    assert WindowDiagnostics.cursor_message(current, 3) == "point"
+    assert WindowDiagnostics.cursor_message(current, 4) == nil
+  end
+
+  test "the inline message selects by severity and then published order" do
+    malformed = diagnostic(7, 1, "Malformed range")
+    warning = %{diagnostic(0, 6, "Earlier warning") | severity: :warning}
+    first = diagnostic(1, 6, "First error")
+    second = diagnostic(4, 6, "Second error")
+
+    assert WindowDiagnostics.cursor_message(view([malformed, warning, first, second]), 5) ==
+             "First error"
+
+    assert WindowDiagnostics.cursor_message(view([malformed, warning, second, first]), 5) ==
+             "Second error"
+  end
+
+  test "a blank winning message does not expose a less severe diagnostic" do
+    warning = %{diagnostic(0, 2, "Earlier warning") | severity: :warning}
+    error = diagnostic(1, 2, " \t\rIgnored second line")
+
+    assert WindowDiagnostics.cursor_message(view([warning, error]), 1) == nil
+  end
+
+  test "an oversized diagnostic stays on one line and ends on a valid UTF-8 boundary" do
+    entry = %{diagnostic(1, 1, String.duplicate("é", 2_100) <> "\nextra") | source: "Expert"}
+
+    assert WindowDiagnostics.cursor_message(view([entry]), 1) ==
+             "Expert: " <> String.duplicate("é", 2_042) <> "…"
+  end
+
   property "viewport ranges from visible candidates equal ranges from the full list" do
     line = integer(0..60)
 

@@ -331,6 +331,22 @@ defmodule Minga.Test.HeadlessPort do
     end
   end
 
+  @doc """
+  Drops a frame waiter registered with `prepare_await/2` and discards a frame it already received.
+
+  Use it when the caller stops waiting, so a later frame does not arrive in its mailbox unasked.
+  """
+  @spec cancel_await(GenServer.server(), reference()) :: :ok
+  def cancel_await(server, ref) do
+    :ok = GenServer.call(server, {:cancel_wait_for_frame, ref})
+
+    receive do
+      {:frame_ready, ^ref, _snapshot} -> :ok
+    after
+      0 -> :ok
+    end
+  end
+
   @doc "Resets the screen to blank state."
   @spec reset(GenServer.server()) :: :ok
   def reset(server) do
@@ -487,6 +503,11 @@ defmodule Minga.Test.HeadlessPort do
 
   def handle_call({:wait_for_frame, pid, ref, input_seq}, _from, state) do
     {:reply, :ok, %{state | waiters: [{pid, ref, input_seq} | state.waiters]}}
+  end
+
+  def handle_call({:cancel_wait_for_frame, ref}, _from, state) do
+    waiters = Enum.reject(state.waiters, fn {_pid, waiting, _input_seq} -> waiting == ref end)
+    {:reply, :ok, %{state | waiters: waiters}}
   end
 
   def handle_call({:send_commands, commands}, _from, state) do
@@ -833,7 +854,8 @@ defmodule Minga.Test.HeadlessPort do
 
   @spec draw_window_rows(State.t(), map(), non_neg_integer()) :: State.t()
   defp draw_window_rows(state, %{rows: rows} = window, offset) do
-    rows = visible_resident_rows(rows, Map.get(state.gutters, window.window_id), window)
+    gutter = Map.get(state.gutters, window.window_id)
+    rows = visible_resident_rows(rows, gutter, window)
     window = project_resident_overlays(window, length(rows))
     {row0, col0} = window_text_origin(window)
     row0 = row0 + offset
@@ -857,6 +879,8 @@ defmodule Minga.Test.HeadlessPort do
         end
       end)
 
+    state = draw_cursor_diagnostic(state, rows, window, gutter, row0, col0, region)
+
     rows
     |> length()
     |> draw_window_tildes(state, window, row0, col0, region)
@@ -864,6 +888,41 @@ defmodule Minga.Test.HeadlessPort do
   end
 
   defp draw_window_rows(state, _window, _offset), do: state
+
+  defp draw_cursor_diagnostic(
+         state,
+         rows,
+         %{geometry: %{text_rect: {_row, _col, width, _height}}},
+         %{cursor_line: line, cursor_diagnostic: message},
+         row0,
+         col0,
+         region
+       )
+       when is_binary(message) do
+    last_segment =
+      rows
+      |> Enum.with_index()
+      |> Enum.reduce(nil, fn
+        {%{buf_line: ^line, row_type: type, text: text}, index}, _last
+        when type in [:normal, :fold_start, :wrap_continuation] ->
+          {index, text}
+
+        _row, last ->
+          last
+      end)
+
+    case last_segment do
+      {index, text} when index < region ->
+        start = Unicode.display_width(text) + 2
+        message = Unicode.truncate_display_width(message, max(width - start, 0))
+        draw_text(state, row0 + index, col0 + start, 0xFFFFFF, 0x000000, [:italic], message)
+
+      _other ->
+        state
+    end
+  end
+
+  defp draw_cursor_diagnostic(state, _rows, _window, _gutter, _row0, _col0, _region), do: state
 
   defp project_resident_overlays(
          %{resident_semantics: semantics, geometry: %{viewport: vp}} = window,
@@ -1379,6 +1438,7 @@ defmodule Minga.Test.HeadlessPort do
         line_number_style: :none,
         line_number_width: 0,
         sign_col_width: 0,
+        cursor_diagnostic: nil,
         entries: []
       })
 
@@ -1451,6 +1511,9 @@ defmodule Minga.Test.HeadlessPort do
 
     %{result | resident: {:replace, epoch, total, overrides}}
   end
+
+  defp decode_gutter_section(0x09, <<len::16, text::binary-size(len)>>, result),
+    do: %{result | cursor_diagnostic: text}
 
   defp decode_gutter_section(_section_id, _payload, result), do: result
 

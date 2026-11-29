@@ -227,8 +227,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   defp close_run(nil, acc), do: acc
 
-  # An edit that removes no line starts where the next line starts, and two splices cannot share a start. That
-  # one case joins the run to the edit.
+  # Two splices cannot share a start, so a run that starts where an edit removing no line starts is joined to it.
+  # `EditDelta.line_splices/1` never emits such an edit today: every hunk includes the line the edit started on.
+  # If a source of them appears, this join makes the run a deletion again and its diagnostics are dropped until
+  # the next keyframe, so that source needs its own handling.
   defp close_run({first, length}, [{first, 0, insert_count} | acc]),
     do: [{first, length, insert_count + length} | acc]
 

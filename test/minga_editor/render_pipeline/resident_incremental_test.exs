@@ -1498,6 +1498,63 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
   end
 
+  describe "undo and redo (#4433)" do
+    test "undo and redo of an off-screen line insert update the store with row deltas, never a full replace" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      base_rows = fresh_resident_frame(state.editor).rows
+      {_before, state} = build_frame(state)
+
+      BufferProcess.move_to(buffer, {250, 0})
+      BufferProcess.insert_text(buffer, "new line\n")
+      BufferProcess.break_undo_coalescing(buffer)
+      {inserted, state} = build_frame(state)
+      rows_with_line = apply_row_update(base_rows, inserted)
+      assert length(rows_with_line) == length(base_rows) + 1
+
+      test_pid = self()
+      handler = {__MODULE__, :undo_hydration, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :full_hydration],
+        fn _event, _measurements, metadata, _config ->
+          # Telemetry runs in the process that emits it; other tests hydrate concurrently.
+          if self() == test_pid, do: send(test_pid, {:hydrated, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert :ok = BufferProcess.undo(buffer)
+      {undone, state} = build_frame(state)
+
+      assert [%{start_index: 250, delete_count: 2, insert_rows: [_restored]}] =
+               undone.row_delta.splices
+
+      # The undo returns the store to the rows it held before the insert.
+      rows_without_line = apply_row_update(rows_with_line, undone)
+
+      assert Enum.map(rows_without_line, &{&1.text, &1.spans}) ==
+               Enum.map(base_rows, &{&1.text, &1.spans})
+
+      assert :ok = BufferProcess.redo(buffer)
+      {redone, state} = build_frame(state)
+
+      assert [%{start_index: 250, delete_count: 1, insert_rows: [_, _]}] =
+               redone.row_delta.splices
+
+      rows_redone = apply_row_update(rows_without_line, redone)
+
+      # Checked before the fresh build below, which hydrates in this process by design.
+      refute_received {:hydrated, _metadata}
+
+      assert Enum.map(rows_redone, &{&1.text, &1.spans}) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+  end
+
   describe "new highlight spans on a resident buffer (#4464)" do
     # Every line is 13 bytes plus its newline, so a line's byte offset is `line * 14`.
     @line "ordinary line"
@@ -1692,9 +1749,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
             {_model, state} = build_frame(state)
 
             # The parse result, delivered the way the parser manager delivers it.
+            # `typed` bytes now precede these lines. The capture also moves along its line each time, so every
+            # result paints both lines differently from the one before.
+            first = typed + rem(typed, 3) + 1
+
             spans = [
-              HighlightSpan.new(10 * @line_bytes + typed, 10 * @line_bytes + typed + 8, 0),
-              HighlightSpan.new(40 * @line_bytes + typed, 40 * @line_bytes + typed + 8, 0)
+              HighlightSpan.new(10 * @line_bytes + first, 10 * @line_bytes + first + 6, 0),
+              HighlightSpan.new(40 * @line_bytes + first, 40 * @line_bytes + first + 6, 0)
             ]
 
             {editor, _effects} =
@@ -1703,7 +1764,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
                 {:minga_highlight, {:highlight_spans, buffer, spans}}
               )
 
-            {_model, state} = build_frame(%{state | editor: editor})
+            {model, state} = build_frame(%{state | editor: editor})
+            # The spans were installed and painted: both highlighted lines are replaced in place.
+            assert [%{start_index: 10, delete_count: 1}, %{start_index: 40, delete_count: 1}] =
+                     model.row_delta.splices
+
             state
           end)
         end)

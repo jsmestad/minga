@@ -757,10 +757,7 @@ defmodule Minga.Integration.GUIProtocolTest do
           safe_mode?: true,
           dirty?: true,
           cursor: %Cursor{line: 41, col: 9, line_count: 200},
-          diagnostics: %Diagnostics{
-            counts: {2, 4, 1, 0},
-            hint: "✖ undefined function foo/0 [ElixirLS]"
-          },
+          diagnostics: %Diagnostics{counts: {2, 4, 1, 0}},
           language: %Language{lsp_status: :ready, parser_status: :available},
           git: %Git{branch: "main", diff_summary: {5, 3, 1}},
           file: %StatusFile{name: "foo.ex", filetype: :elixir, icon: "", icon_color: 0xA074C4},
@@ -831,7 +828,6 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert decoded["git_modified"] == 3
       assert decoded["git_deleted"] == 1
       assert decoded["filename"] == "foo.ex"
-      assert decoded["diagnostic_hint"] == "✖ undefined function foo/0 [ElixirLS]"
       assert decoded["indent_type"] == 0
       assert decoded["indent_size"] == 2
 
@@ -895,10 +891,7 @@ defmodule Minga.Integration.GUIProtocolTest do
           safe_mode?: true,
           dirty?: true,
           cursor: %Cursor{line: 10, col: 5, line_count: 100},
-          diagnostics: %Diagnostics{
-            counts: {1, 2, 0, 1},
-            hint: "⚠ unused variable [ElixirLS]"
-          },
+          diagnostics: %Diagnostics{counts: {1, 2, 0, 1}},
           language: %Language{lsp_status: :ready, parser_status: :available},
           git: %Git{branch: "feat/agent", diff_summary: {3, 2, 0}},
           file: %StatusFile{name: "editor.ex", filetype: :elixir, icon: "", icon_color: 0xA074C4},
@@ -939,7 +932,6 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert decoded["git_modified"] == 2
       assert decoded["git_deleted"] == 0
       assert decoded["filename"] == "editor.ex"
-      assert decoded["diagnostic_hint"] == "⚠ unused variable [ElixirLS]"
       assert decoded["indent_type"] == 1
       assert decoded["indent_size"] == 4
       assert decoded["selection_mode"] == 2
@@ -1207,7 +1199,20 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert e3["sign_type"] == 4
     end
 
-    test "adapter resident gutter replace, retain, and clear round-trip through Swift", %{
+    test "the adapter rejects a cursor diagnostic above the wire byte limit" do
+      model = resident_window(300, 7, [])
+      gutter = %{model.gutter | cursor_diagnostic: String.duplicate("x", 4097)}
+
+      error =
+        assert_raise Minga.Frontend.Adapter.GUI.EncodingError, fn ->
+          GUI.encode_windows([%{model | gutter: gutter}], Caches.new())
+        end
+
+      assert %{command: :gui_gutter, field: :cursor_diagnostic_length, actual: 4097, max: 4096} =
+               error
+    end
+
+    test "adapter resident gutter retains overrides independently of the cursor diagnostic", %{
       harness: harness
     } do
       alias Minga.RenderModel.Window.Gutter.ResidentRows
@@ -1217,6 +1222,12 @@ defmodule Minga.Integration.GUIProtocolTest do
         resident_window(300, 7, [
           %GutterEntry{buf_line: 120, display_type: :normal, sign_type: :diag_error}
         ])
+        |> then(fn window ->
+          %{
+            window
+            | gutter: %{window.gutter | cursor_line: 120, cursor_diagnostic: "Expert: undefined"}
+          }
+        end)
 
       {commands, caches} = GUI.encode_windows([model], Caches.new())
       replaced = round_trip(harness, find_command(commands, Opcodes.gui_gutter()), "gui_gutter")
@@ -1225,9 +1236,11 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert replaced["line_count"] == 300
       assert replaced["retain_overrides"] == false
       assert [%{"buf_line" => 120, "sign_type" => 4}] = replaced["entries"]
+      assert replaced["cursor_line"] == 120
+      assert replaced["cursor_diagnostic"] == "Expert: undefined"
 
       caches = Caches.acknowledge_pending_window_deltas(caches)
-      moved = %{model | gutter: %{model.gutter | cursor_line: 50}}
+      moved = %{model | gutter: %{model.gutter | cursor_line: 50, cursor_diagnostic: nil}}
       {commands, caches} = GUI.encode_windows([moved], caches)
       retained = round_trip(harness, find_command(commands, Opcodes.gui_gutter()), "gui_gutter")
 
@@ -1235,6 +1248,8 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert retained["line_count"] == 300
       assert retained["retain_overrides"] == true
       assert retained["entries"] == []
+      assert retained["cursor_line"] == 50
+      refute Map.has_key?(retained, "cursor_diagnostic")
 
       cleared = %{
         moved

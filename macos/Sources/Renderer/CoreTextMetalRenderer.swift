@@ -29,6 +29,13 @@ struct QuadGPU {
     var size: SIMD2<Float> = .zero
     var color: SIMD3<Float> = .zero
     var alpha: Float = 1.0
+    var paint: UInt32 = QuadPaint.solid.rawValue
+    var paintOffset: SIMD2<Float> = .zero
+}
+
+// Shared with QuadPaint in CoreTextShaders.metal.
+private enum QuadPaint: UInt32 {
+    case solid, wave, dots, errorSign, warningSign
 }
 
 /// GPU line instance for texture blitting (must match LineInstance in CoreTextShaders.metal).
@@ -48,6 +55,7 @@ struct CTUniformsGPU {
 /// Per-draw-call parameters for bg/cursor passes (must match BgParams in CoreTextShaders.metal).
 struct BgParamsGPU {
     var cornerRadius: Float = 0.0
+    var scale: Float = 1.0
 }
 
 /// Cursor geometry in device pixels for the current render frame.
@@ -960,6 +968,7 @@ final class CoreTextMetalRenderer {
                 var visibleRowEnds: [Int: Float] = [:]
                 var textRows: [PresentedTextLayout.Row] = []
                 var hoverIndex = hoverStart
+                let textYOffset = (displayCellH - cellH) * scale * 0.5
                 for command in preparedRows.commands {
                     let displayRow = command.displayRow
                     let presentationRow = command.presentationRow
@@ -984,7 +993,6 @@ final class CoreTextMetalRenderer {
                             bgQuads.append(quad)
                         }
                     }
-                    let textYOffset = (displayCellH - cellH) * scale * 0.5
                     let rawLineY = yPos + textYOffset
                     guard CoreTextMetalRenderer.clipVerticalQuad(y: rawLineY, height: Float(wcr.linePixelHeight), top: contentTopPx, bottom: contentBottomPx) != nil else { continue }
                     let rawLineX = contentColOffset + Float(command.composedStartColumn - scrollLeftInt) * cellW * scale - scrollableWindowColOffset
@@ -1071,6 +1079,43 @@ final class CoreTextMetalRenderer {
                     ))
                 }
 
+                var diagnosticEnd: (row: Int, x: Float)?
+                if gutter.isActive, let message = gutter.cursorDiagnostic, let atlas {
+                    let slice = preparedSurface.slice
+                    if let offset = slice.rows.lastIndex(where: {
+                        $0.bufLine == gutter.cursorLine &&
+                            ($0.rowType == .normal || $0.rowType == .foldStart || $0.rowType == .wrapContinuation)
+                    }) {
+                        let next = offset + 1 < slice.rows.count
+                            ? slice.rows[offset + 1]
+                            : content.rowStore.row(at: slice.range.lowerBound + offset + 1)
+                        let continues = next?.rowType == .wrapContinuation && next?.bufLine == gutter.cursorLine
+                        let row = offset - slice.overscanBeforeRows
+                        let emptyLineIsVisible = slice.rows[offset].text.isEmpty && scrollLeftInt == 0 && scrollableWindowColOffset == 0
+                        let end = visibleRowEnds[row] ?? (emptyLineIsVisible ? contentColOffset : -.infinity)
+                        let x = end + Float(wcr.annotationGap) * scale
+                        let y = Self.viewportLocalRowY(localRow: row, origin: scrollableWindowRowOffset, cellHeight: displayCellH, scale: scale) + textYOffset
+                        if !continues, end >= contentColOffset, x < contentRightPx, y < contentBottomPx, y + Float(wcr.linePixelHeight) > contentTopPx {
+                            let fg = wcr.defaultFgRGB
+                            let key = AtlasKey(namespace: .cursorDiagnostic, windowId: content.windowId, row: 0, subIndex: 0)
+                            if let entry = wcr.renderSimpleText(
+                                message, fg: fg, italic: true, key: key,
+                                contentHash: gutterContentHash(text: message, fg: fg), atlas: atlas, metrics: &frameMetrics
+                            ) {
+                                let (uvOrigin, uvSize) = atlas.uvForSlot(entry.slotIndex, pixelWidth: entry.pixelWidth)
+                                let width = min(Float(entry.pixelWidth), contentRightPx - x)
+                                let visibleUV = SIMD2<Float>(uvSize.x * width / Float(entry.pixelWidth), uvSize.y)
+                                appendClippedGutterLine(
+                                    x: x, y: y, width: width, height: Float(entry.pixelHeight),
+                                    uvOrigin: uvOrigin, uvSize: visibleUV, clipTop: contentTopPx,
+                                    clipBottom: contentBottomPx, lineInstances: &lineInstances
+                                )
+                                diagnosticEnd = (row, x + width + Float(wcr.annotationSpacing) * scale)
+                            }
+                        }
+                    }
+                }
+
                 // Line annotation pills/text (drawn after line content).
                 let residentAnnotations = preparedSurface.surface.residentSemantics
                 if (residentAnnotations != nil || !content.lineAnnotations.isEmpty), let atlas {
@@ -1093,6 +1138,9 @@ final class CoreTextMetalRenderer {
                         )
                         guard let clippedRow = CoreTextMetalRenderer.clipVerticalQuad(y: rowY, height: displayCellH * scale, top: contentTopPx, bottom: contentBottomPx) else { continue }
                         var cursorX = max(contentColOffset, rowEndX + Float(wcr.annotationGap) * scale)
+                        if let diagnosticEnd, diagnosticEnd.row == rowIndex {
+                            cursorX = max(cursorX, diagnosticEnd.x)
+                        }
 
                         for (annIdx, ann) in rowAnnotations.enumerated() {
                             let annKey = AtlasKey.lineAnnotation(windowId: content.windowId, row: ann.row, subIndex: UInt16(min(annIdx, Int(UInt16.max))))
@@ -1138,29 +1186,31 @@ final class CoreTextMetalRenderer {
                 for residentDiagnostic in residentDiagnostics {
                     let diag = residentDiagnostic.underline
                     guard diag.endCol > diag.startCol else { continue }
-                    let diagColor: SIMD3<Float> = switch diag.severity {
-                    case .error:   SIMD3<Float>(1.0, 0.42, 0.42)   // red
-                    case .warning: SIMD3<Float>(0.93, 0.75, 0.48)  // yellow
-                    case .info:    SIMD3<Float>(0.32, 0.69, 0.94)  // blue
-                    case .hint:    SIMD3<Float>(0.33, 0.33, 0.33)  // gray
+                    let colors = frameState.gutterColors
+                    let (tone, alpha): (UInt32, Float) = switch diag.severity {
+                    case .error: (colors.errorFg, 1)
+                    case .warning: (colors.warningFg, 0.7)
+                    case .info, .hint: (colors.hintFg, 0.55)
                     }
 
                     let diagY = CoreTextMetalRenderer.viewportLocalRowY(
                         localRow: residentDiagnostic.row, origin: scrollableWindowRowOffset,
                         cellHeight: displayCellH, scale: scale
-                    ) + displayCellH * scale - 2.0 * scale
+                    ) + displayCellH * scale - 3.0 * scale
                     let rawDiagX = contentColOffset + Float(diag.startCol) * cellW * scale - hScrollPx - scrollableWindowColOffset
                     let rawDiagRight = rawDiagX + Float(diag.endCol - diag.startCol) * cellW * scale
                     let diagX = max(rawDiagX, contentColOffset)
                     let diagRight = min(rawDiagRight, contentRightPx)
                     guard diagRight > diagX,
-                          let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: diagY, height: 2.0 * scale, top: contentTopPx, bottom: contentBottomPx) else { continue }
+                          let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: diagY, height: 3.0 * scale, top: contentTopPx, bottom: contentBottomPx) else { continue }
 
                     var quad = QuadGPU()
                     quad.position = SIMD2<Float>(diagX, clipped.y)
                     quad.size = SIMD2<Float>(diagRight - diagX, clipped.height)
-                    quad.color = diagColor
-                    quad.alpha = 1.0
+                    quad.color = colorFromU24(tone, default: .zero)
+                    quad.alpha = alpha
+                    quad.paint = (diag.severity == .error ? QuadPaint.wave : .dots).rawValue
+                    quad.paintOffset = SIMD2<Float>(diagX - rawDiagX, clipped.y - diagY)
                     textMarkQuads.append(quad)
                 }
             }
@@ -1419,7 +1469,7 @@ final class CoreTextMetalRenderer {
 
         // Default fragment params: no corner radius (sharp rectangles).
         // The cursor draw call overrides this with a nonzero radius.
-        var defaultBgParams = BgParamsGPU(cornerRadius: 0.0)
+        var defaultBgParams = BgParamsGPU(scale: scale)
         encoder.setFragmentBytes(&defaultBgParams, length: MemoryLayout<BgParamsGPU>.size, index: 0)
 
         // Pass 1: Background fills.
@@ -2205,6 +2255,7 @@ final class CoreTextMetalRenderer {
             guard CoreTextMetalRenderer.clipVerticalQuad(y: rowY, height: cellH * scale, top: clipTop, bottom: clipBottom) != nil else { continue }
             let yPos = rowY
             let xOffset = Float(baseCol) * cellW * scale + gutterLeftMarginPx
+            let foldX = xOffset + Float(Self.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth)) * cellW * scale
 
             // Use the code-facing point gap without moving the sign, line number or text rectangles.
             if let authorship = gutter.authorship, row.rowType == .normal || row.rowType == .wrapContinuation {
@@ -2259,10 +2310,11 @@ final class CoreTextMetalRenderer {
 
             guard let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) else { continue }
 
-            // Sign column (leftmost in gutter)
+            // Keep signs to the right of the digits and dedicated fold control.
             if signColWidth > 0 {
                 renderGutterSign(
-                    entry: entry, windowId: gutter.windowId, atlasRow: atlasRow, yPos: yPos, xOffset: xOffset,
+                    entry: entry, windowId: gutter.windowId, atlasRow: atlasRow, yPos: yPos,
+                    xOffset: foldX + (signColWidth >= 3 ? cellW * scale : 0),
                     cellW: cellW, cellH: cellH, scale: scale,
                     frameState: frameState,
                     clipTop: clipTop, clipBottom: clipBottom,
@@ -2271,7 +2323,7 @@ final class CoreTextMetalRenderer {
                 )
             }
 
-            // Fold indicator (dedicated cell after the diagnostic/git sign column)
+            // The fold control has its own cell and never displaces a sign.
             if signColWidth >= 3 {
                 appendFoldRangeHighlight(
                     entry: entry, rowIndex: rowIndex, yPos: yPos,
@@ -2288,8 +2340,7 @@ final class CoreTextMetalRenderer {
                 )
 
                 renderGutterFoldIndicator(
-                    entry: entry, yPos: yPos, xOffset: xOffset,
-                    signColWidth: signColWidth,
+                    entry: entry, yPos: yPos, foldX: foldX,
                     cellW: cellW, cellH: cellH, scale: scale,
                     frameState: frameState,
                     isMouseInGutter: isMouseInGutter,
@@ -2300,12 +2351,11 @@ final class CoreTextMetalRenderer {
                 )
             }
 
-            // Line number (after sign and fold columns)
+            // Line numbers occupy the first cells of the gutter.
             if gutter.lineNumberStyle != .none && gutter.lineNumberWidth > 0 && shouldRenderLineNumber(for: entry) {
                 renderGutterLineNumber(
                     entry: entry, gutter: gutter,
                     atlasRow: atlasRow, yPos: yPos, xOffset: xOffset,
-                    signColWidth: signColWidth,
                             cellW: cellW, cellH: cellH, scale: scale,
                             frameState: frameState,
                             clipTop: clipTop, clipBottom: clipBottom,
@@ -2411,11 +2461,7 @@ final class CoreTextMetalRenderer {
         return lineGPU
     }
 
-    /// Renders a git or diagnostic sign for one gutter row.
-    ///
-    /// Git signs (added/modified/deleted) are drawn as thin colored bars
-    /// using Metal quads. Diagnostic signs (E/W/I/H) are rendered as
-    /// CTLine textures in the diagnostic color.
+    /// Draws themed diagnostic marks and Git bars as quads, and text signs through the atlas.
     private func renderGutterSign(
         entry: Wire.GutterEntry, windowId: UInt16, atlasRow: UInt16, yPos: Float, xOffset: Float,
         cellW: Float, cellH: Float, scale: Float,
@@ -2439,7 +2485,24 @@ final class CoreTextMetalRenderer {
             let barHeight = round(2.0 * scale)
             appendClippedGutterQuad(x: xOffset, y: yPos + cellH * scale - barHeight, width: cellW * 2 * scale, height: barHeight, color: gutterSignColor(entry.signType, frameState: frameState), alpha: 1.0, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
 
-        case .gitRemoved, .diagError, .diagWarning, .diagInfo, .diagHint, .diagAdvisory:
+        case .diagError, .diagWarning:
+            let isError = entry.signType == .diagError
+            // A 1.5 pt outline needs more than the error bar's 3 pt width.
+            let width = (isError ? 3.0 : 4.5) * scale
+            let height = 12.0 * scale
+            let y = yPos + (cellH * scale - height) / 2
+            let top = max(yPos, clipTop)
+            let bottom = min(yPos + cellH * scale, clipBottom)
+            guard let clipped = Self.clipVerticalQuad(y: y, height: height, top: top, bottom: bottom) else { return }
+            var sign = QuadGPU()
+            sign.position = SIMD2<Float>(xOffset + (8.0 * scale - width) / 2, clipped.y)
+            sign.size = SIMD2<Float>(width, clipped.height)
+            sign.color = gutterSignColor(entry.signType, frameState: frameState)
+            sign.paint = (isError ? QuadPaint.errorSign : .warningSign).rawValue
+            sign.paintOffset.y = clipped.y - y
+            bgQuads.append(sign)
+
+        case .gitRemoved, .diagInfo, .diagHint, .diagAdvisory:
             let (text, fg) = gutterTextSignAndColor(entry.signType, frameState: frameState)
             let cacheKey = AtlasKey.diagnosticSign(windowId: windowId, row: atlasRow)
             let contentHash = gutterContentHash(text: text, fg: fg)
@@ -2496,10 +2559,13 @@ final class CoreTextMetalRenderer {
         appendClippedGutterQuad(x: contentX, y: yPos, width: width, height: Float(rowsInRange) * cellH * scale, color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)), alpha: 0.10, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
     }
 
+    static func foldColumnOffset(lineNumberWidth: UInt8) -> Int {
+        max(Int(lineNumberWidth) - 1, 0)
+    }
+
     /// Renders the fold indicator for one gutter row as a path-style chevron.
     private func renderGutterFoldIndicator(
-        entry: Wire.GutterEntry, yPos: Float, xOffset: Float,
-        signColWidth: Int,
+        entry: Wire.GutterEntry, yPos: Float, foldX: Float,
         cellW: Float, cellH: Float, scale: Float,
         frameState: FrameState,
         isMouseInGutter: Bool,
@@ -2519,9 +2585,7 @@ final class CoreTextMetalRenderer {
             return
         }
 
-        let foldColumnOffset = signColWidth - 1
-        let cellX = xOffset + Float(foldColumnOffset) * cellW * scale
-        let centerX = cellX + cellW * scale * 0.5
+        let centerX = foldX + cellW * scale * 0.5
         let centerY = yPos + cellH * scale * 0.5
         let size = cellH * scale * 0.42
         let half = size * 0.5
@@ -2651,7 +2715,6 @@ final class CoreTextMetalRenderer {
     private func renderGutterLineNumber(
         entry: Wire.GutterEntry, gutter: Wire.WindowGutter,
         atlasRow: UInt16, yPos: Float, xOffset: Float,
-        signColWidth: Int,
         cellW: Float, cellH: Float, scale: Float,
         frameState: FrameState,
         clipTop: Float, clipBottom: Float,
@@ -2671,16 +2734,14 @@ final class CoreTextMetalRenderer {
         let lnWidth = Int(gutter.lineNumberWidth)
 
         // Right-align the number within the line number column space.
-        // The number starts after the reserved sign/fold prefix columns.
         let padCols = max(lnWidth - numberStr.count - 1, 0)
-        let startCol = UInt16(signColWidth + padCols)
 
         let cacheKey = AtlasKey.gutterLineNumber(windowId: gutter.windowId, row: atlasRow)
         let contentHash = gutterContentHash(text: numberStr, fg: fg)
         if let entry = windowRenderer.renderSimpleText(numberStr, fg: fg,
                                              key: cacheKey, contentHash: contentHash, atlas: atlas, metrics: &frameMetrics) {
             let (uvOrigin, uvSize) = atlas.uvForSlot(entry.slotIndex, pixelWidth: entry.pixelWidth)
-            let xPos = xOffset + Float(startCol) * cellW * scale
+            let xPos = xOffset + Float(padCols) * cellW * scale
             appendClippedGutterLine(x: xPos, y: yPos, width: Float(entry.pixelWidth), height: Float(entry.pixelHeight), uvOrigin: uvOrigin, uvSize: uvSize, clipTop: clipTop, clipBottom: clipBottom, lineInstances: &lineInstances)
         }
     }
@@ -2741,8 +2802,6 @@ final class CoreTextMetalRenderer {
     private func gutterTextSignAndColor(_ signType: Wire.GutterSignType, frameState: FrameState) -> (String, UInt32) {
         switch signType {
         case .gitRemoved: return ("-", frameState.gutterColors.gitDeletedFg)
-        case .diagError: return ("E", frameState.gutterColors.errorFg)
-        case .diagWarning: return ("W", frameState.gutterColors.warningFg)
         case .diagInfo: return ("I", frameState.gutterColors.infoFg)
         case .diagHint: return ("H", frameState.gutterColors.hintFg)
         case .diagAdvisory:
@@ -2866,6 +2925,7 @@ final class CoreTextMetalRenderer {
     ) -> Int {
         // Six texture keys per pane: single/multiline head, body, last, kept, and shared.
         var demand = if gutter.authorship?.isEmpty == false { min(slice.rows.count, 6) } else { 0 }
+        if gutter.isActive && gutter.cursorDiagnostic != nil && !slice.rows.isEmpty { demand += 1 }
         for (offset, row) in slice.rows.enumerated() {
             let rowIndex = slice.range.lowerBound + offset
             guard let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) else { continue }
@@ -2884,9 +2944,9 @@ final class CoreTextMetalRenderer {
 
     private nonisolated static func signTextureDemand(_ signType: Wire.GutterSignType) -> Int {
         switch signType {
-        case .gitRemoved, .diagError, .diagWarning, .diagInfo, .diagHint, .diagAdvisory, .annotation:
+        case .gitRemoved, .diagInfo, .diagHint, .diagAdvisory, .annotation:
             return 1
-        case .gitAdded, .gitModified, .gitDeleted, .none:
+        case .gitAdded, .gitModified, .gitDeleted, .diagError, .diagWarning, .none:
             return 0
         }
     }

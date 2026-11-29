@@ -1482,7 +1482,7 @@ func TestSemanticWindowRendersGutterCursorlineTildesAndModeline(t *testing.T) {
 
 	view := ansi.Strip(model.View().Content)
 
-	if !strings.Contains(view, "1 hello") || !strings.Contains(view, "~") {
+	if !strings.Contains(view, " 1   hello") || !strings.Contains(view, "~") {
 		t.Fatalf("semantic view should include gutter line number, content, and tilde filler: %q", view)
 	}
 	if !strings.Contains(view, " NORMAL ") || !strings.Contains(view, "1:1 Top") {

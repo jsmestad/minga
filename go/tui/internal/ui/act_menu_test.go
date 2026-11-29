@@ -234,6 +234,7 @@ func TestReviewRibbonActUsesPaintedStickyHeadNotItsBody(t *testing.T) {
 		1: {BufferLine: 1, DisplayType: 1},
 	})
 	gutter.Chrome.WindowGutter.ContentHeight = 3
+	gutter.Chrome.WindowGutter.SignColWidth = 3
 	gutter.Chrome.WindowGutter.AuthorshipUpdate = &protocol.GutterAuthorshipUpdate{
 		Kind: protocol.GutterAuthorshipSnapshot, Revision: 0x11223344, Added: []protocol.AuthoredGutterRegion{
 			{Role: protocol.AuthoredGutterPending, Unit: 0x1234, FirstLine: 0, FirstColumn: 3, LastLine: 3},
@@ -301,7 +302,11 @@ func TestReviewRibbonActUsesPaintedStickyHeadNotItsBody(t *testing.T) {
 			t.Fatalf("physical press at row %d button=%v = %x, want %x", tc.row, tc.button, ribbon, want)
 		}
 	}
-	click := tea.MouseClickMsg(tea.Mouse{X: 5, Y: topY, Button: tea.MouseRight})
+	foldX := int(window.Window.Geometry.ContentRect.Col) + 2 // after the two visible number cells
+	if cell := canvas.CellAt(foldX, topY); cell == nil || cell.Content != "▸" {
+		t.Fatalf("physical fold cell %d,%d = %+v; want closed chevron", foldX, topY, cell)
+	}
+	click := tea.MouseClickMsg(tea.Mouse{X: foldX, Y: topY, Button: tea.MouseRight})
 	assertActMenuOpeningPacket(t, model, view, out, click, []byte{0x07, 0x7a, 1, 0, windowID, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 1})
 }
 

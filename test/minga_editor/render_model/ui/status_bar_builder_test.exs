@@ -218,19 +218,13 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
                []
     end
 
-    test "arbitrates macro, operation, notice, then diagnostic while retaining operation data" do
+    test "arbitrates macro, operation, and notice while retaining operation data" do
       operation = Operation.new(7, :lsp_rename, "main.ex", "Renaming", true, 7)
 
       data =
         put_common(minimal_buffer_data(), fn common ->
           common
-          |> put_status(
-            &%{
-              &1
-              | recording: {true, "q"},
-                diagnostics: %{&1.diagnostics | hint: "diagnostic hint"}
-            }
-          )
+          |> put_status(&%{&1 | recording: {true, "q"}})
           |> then(&%{&1 | selected_operation: operation, notice: "ordinary notice"})
         end)
 
@@ -272,7 +266,7 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
       assert %StatusOperation{id: 7, status: :success, message: "Renamed"} =
                terminal_dwell_model.operation
 
-      diagnostic_model =
+      idle_model =
         data
         |> put_common(fn common ->
           common
@@ -281,9 +275,9 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
         end)
         |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
 
-      assert diagnostic_model.data.message == "diagnostic hint"
+      assert idle_model.data.message == nil
 
-      terminal_with_diagnostic =
+      terminal_without_notice =
         data
         |> put_common(fn common ->
           common
@@ -292,8 +286,8 @@ defmodule MingaEditor.RenderModel.UI.StatusBarBuilderTest do
         end)
         |> StatusBarBuilder.build(minimal_theme(), minimal_ctx())
 
-      assert terminal_with_diagnostic.data.message == "diagnostic hint"
-      assert terminal_with_diagnostic.operation.status == :success
+      assert terminal_without_notice.data.message == nil
+      assert terminal_without_notice.operation.status == :success
     end
 
     test "ordinary notice punctuation has no operation semantics" do

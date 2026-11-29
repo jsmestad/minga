@@ -3,7 +3,7 @@ import MingaProtocol
 
 @Observable
 public final class StatusBarState {
-    public init(contentKind: EditorContentKind = .buffer, mode: EditorMode = .normal, cursorLine: UInt32 = 1, cursorCol: UInt32 = 1, lineCount: UInt32 = 1, flags: StatusBarFlags = [], lspStatus: UInt8 = 0, gitBranch: String = "", message: String = "", filetype: String = "", errorCount: UInt16 = 0, warningCount: UInt16 = 0, modelName: String = "", messageCount: UInt32 = 0, sessionStatus: AgentStatus = .idle, infoCount: UInt16 = 0, hintCount: UInt16 = 0, macroRecording: UInt8 = 0, parserStatus: UInt8 = 0, agentStatus: AgentStatus = .idle, activeToolName: String = "", gitAdded: UInt16 = 0, gitModified: UInt16 = 0, gitDeleted: UInt16 = 0, icon: String = "", iconColorR: UInt8 = 0, iconColorG: UInt8 = 0, iconColorB: UInt8 = 0, filename: String = "", diagnosticHint: String = "", backgroundSubagentCount: UInt16 = 0, backgroundSubagentLabel: String = "", indent: StatusBarUpdate.IndentInfo = .init(kind: 0, size: 2), modelineSegmentsPresent: Bool = false, modelineLeftSegments: [Wire.StatusBarSegment] = [], modelineRightSegments: [Wire.StatusBarSegment] = [], selection: StatusBarUpdate.SelectionInfo = .init(mode: 0, size: 0), pendingKeys: String = "") {
+    public init(contentKind: EditorContentKind = .buffer, mode: EditorMode = .normal, cursorLine: UInt32 = 1, cursorCol: UInt32 = 1, lineCount: UInt32 = 1, flags: StatusBarFlags = [], lspStatus: UInt8 = 0, gitBranch: String = "", message: String = "", filetype: String = "", errorCount: UInt16 = 0, warningCount: UInt16 = 0, modelName: String = "", messageCount: UInt32 = 0, sessionStatus: AgentStatus = .idle, infoCount: UInt16 = 0, hintCount: UInt16 = 0, macroRecording: UInt8 = 0, parserStatus: UInt8 = 0, agentStatus: AgentStatus = .idle, activeToolName: String = "", gitAdded: UInt16 = 0, gitModified: UInt16 = 0, gitDeleted: UInt16 = 0, icon: String = "", iconColorR: UInt8 = 0, iconColorG: UInt8 = 0, iconColorB: UInt8 = 0, filename: String = "", backgroundSubagentCount: UInt16 = 0, backgroundSubagentLabel: String = "", indent: StatusBarUpdate.IndentInfo = .init(kind: 0, size: 2), modelineSegmentsPresent: Bool = false, modelineLeftSegments: [Wire.StatusBarSegment] = [], modelineRightSegments: [Wire.StatusBarSegment] = [], selection: StatusBarUpdate.SelectionInfo = .init(mode: 0, size: 0), pendingKeys: String = "") {
         self.contentKind = contentKind
         self.mode = mode
         self.cursorLine = cursorLine
@@ -33,7 +33,6 @@ public final class StatusBarState {
         self.iconColorG = iconColorG
         self.iconColorB = iconColorB
         self.filename = filename
-        self.diagnosticHint = diagnosticHint
         self.backgroundSubagentCount = backgroundSubagentCount
         self.backgroundSubagentLabel = backgroundSubagentLabel
         self.indent = indent
@@ -76,7 +75,6 @@ public final class StatusBarState {
     public var iconColorG: UInt8 = 0
     public var iconColorB: UInt8 = 0
     public var filename: String = ""
-    public var diagnosticHint: String = ""
     public var backgroundSubagentCount: UInt16 = 0
     public var backgroundSubagentLabel: String = ""
     public var indent: StatusBarUpdate.IndentInfo = .init(kind: 0, size: 2)
@@ -125,7 +123,6 @@ public final class StatusBarState {
         if self.iconColorG != data.iconColorG { self.iconColorG = data.iconColorG }
         if self.iconColorB != data.iconColorB { self.iconColorB = data.iconColorB }
         if self.filename != data.filename { self.filename = data.filename }
-        if self.diagnosticHint != data.diagnosticHint { self.diagnosticHint = data.diagnosticHint }
         if self.backgroundSubagentCount != data.backgroundSubagentCount { self.backgroundSubagentCount = data.backgroundSubagentCount }
         if self.backgroundSubagentLabel != data.backgroundSubagentLabel { self.backgroundSubagentLabel = data.backgroundSubagentLabel }
         if self.indent != data.indent { self.indent = data.indent }
@@ -189,7 +186,6 @@ public final class StatusBarState {
         iconColorG = 0
         iconColorB = 0
         filename = ""
-        diagnosticHint = ""
         backgroundSubagentCount = 0
         backgroundSubagentLabel = ""
         indent = .init(kind: 0, size: 2)

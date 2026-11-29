@@ -235,11 +235,18 @@ defmodule MingaAgent.Session do
 
   Accepts either a plain text string or a list of ContentPart structs
   (for multi-modal messages with images).
+
+  The call returns when the Session has admitted the prompt, which includes preparing the provider request and
+  committing the turn. `timeout` bounds that wait, as in `send_prompt_for_id/4`.
   """
-  @spec send_prompt(GenServer.server(), String.t() | [ReqLLM.Message.ContentPart.t()]) ::
-          :ok | {:queued, :steering} | {:error, term()}
-  def send_prompt(session, content) when is_binary(content) or is_list(content) do
-    GenServer.call(session, {:send_prompt, content})
+  @spec send_prompt(
+          GenServer.server(),
+          String.t() | [ReqLLM.Message.ContentPart.t()],
+          non_neg_integer() | :infinity
+        ) :: :ok | {:queued, :steering} | {:error, term()}
+  def send_prompt(session, content, timeout \\ 5_000)
+      when is_binary(content) or is_list(content) do
+    GenServer.call(session, {:send_prompt, content}, timeout)
   end
 
   @doc """

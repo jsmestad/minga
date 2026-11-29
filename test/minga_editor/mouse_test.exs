@@ -661,13 +661,29 @@ defmodule MingaEditor.MouseTest do
   end
 
   describe "fold gutter clicks" do
+    test "raw mouse coordinates cannot select a fold on a semantic frontend" do
+      {state, _buffer} = start_mouse_state("defmodule Example do\n  def run, do: :ok\nend")
+
+      frontend =
+        MingaEditor.State.Frontend.accept_capabilities(
+          state.frontend,
+          %Capabilities{frontend_type: :tui, semantic_ui: true}
+        )
+
+      state = set_active_fold_ranges(%{state | frontend: frontend}, [FoldRange.new!(0, 2)])
+      {row, col} = active_content_origin(state)
+      clicked = mouse(state, row, col + 2, :left, :press)
+
+      refute FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+    end
+
     test "clicking a fold indicator toggles the window fold" do
       {state, _buffer} = start_mouse_state("defmodule Example do\n  def run, do: :ok\nend")
       state = set_active_fold_ranges(state, [FoldRange.new!(0, 2)])
       {row, col} = active_content_origin(state)
 
       state =
-        mouse(state, row, col + MingaEditor.Renderer.Gutter.fold_column_offset(), :left, :press)
+        mouse(state, row, col + 2, :left, :press)
 
       assert FoldMap.fold_start?(
                MingaEditor.Session.State.active_window_struct(state.workspace).fold_map,
@@ -680,7 +696,7 @@ defmodule MingaEditor.MouseTest do
       {row, col} = active_content_origin(state)
 
       state =
-        mouse(state, row, col + MingaEditor.Renderer.Gutter.fold_column_offset(), :left, :press)
+        mouse(state, row, col + 2, :left, :press)
 
       refute FoldMap.fold_start?(
                MingaEditor.Session.State.active_window_struct(state.workspace).fold_map,
@@ -701,7 +717,7 @@ defmodule MingaEditor.MouseTest do
       state = set_active_fold_ranges(state, [FoldRange.new!(0, 4), FoldRange.new!(1, 2)])
       state = fold_active_window_at(state, 1)
       {row, col} = active_content_origin(state)
-      fold_col = col + MingaEditor.Renderer.Gutter.fold_column_offset()
+      fold_col = col
 
       assert %{fold_map: closed} = SessionState.active_window_struct(state.workspace)
       assert FoldMap.fold_start?(closed, 1)
@@ -737,7 +753,7 @@ defmodule MingaEditor.MouseTest do
       end)
 
       {row, col} = active_content_origin(state)
-      mouse(state, row, col + MingaEditor.Renderer.Gutter.fold_column_offset(), :left, :press)
+      mouse(state, row, col + 2, :left, :press)
 
       assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
     end

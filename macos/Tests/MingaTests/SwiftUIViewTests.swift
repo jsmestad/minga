@@ -400,6 +400,7 @@ struct SemanticPopupViewTests {
             .findAll(ViewInspectorQuery.text)
             .compactMap { try? $0.string() }
 
+        #expect(strings.contains("Argument 1 · value"))
         #expect(strings.contains("call(value)"))
         #expect(strings.contains("Current parameter docs"))
     }
@@ -571,7 +572,7 @@ struct StatusBarViewViewTests {
             infoCount: 0, hintCount: 0, macroRecording: 0, parserStatus: 0, agentStatus: 0,
             activeToolName: "",
             gitAdded: 0, gitModified: 0, gitDeleted: 0,
-            icon: "", iconColorR: 0, iconColorG: 0, iconColorB: 0, filename: "", diagnosticHint: "",
+            icon: "", iconColorR: 0, iconColorG: 0, iconColorB: 0, filename: "",
             backgroundSubagentCount: 0, backgroundSubagentLabel: "",
             modelineSegmentsPresent: true,
             modelineLeftSegments: leftSegments,

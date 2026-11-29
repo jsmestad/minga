@@ -1898,6 +1898,17 @@ func DecodeGuiGutterAuthorshipRemoved(data []byte, offset int, windowEnd int) ([
 	return items, pos, nil
 }
 
+func DecodeGuiGutterCursorDiagnostic(data []byte, offset int, windowEnd int) (GuiGutterCursorDiagnostic, int, error) {
+	pos := offset
+	message, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiGutterCursorDiagnostic{}, offset, err
+	}
+	return GuiGutterCursorDiagnostic{
+		Message: message,
+	}, pos, nil
+}
+
 // Section decoders for gui_picker
 
 func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHeader, int, error) {
@@ -2194,16 +2205,11 @@ func DecodeGuiStatusBarDiagnostics(data []byte, offset int, windowEnd int) (GuiS
 	}
 	hints := decodeU16(data, pos)
 	pos += 2
-	hintText, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiStatusBarDiagnostics{}, offset, err
-	}
 	return GuiStatusBarDiagnostics{
 		Errors:   errors,
 		Warnings: warnings,
 		Info:     info,
 		Hints:    hints,
-		HintText: hintText,
 	}, pos, nil
 }
 

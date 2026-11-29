@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "f53502abf2d6cb57714c2c29f32aa5b152789c1f",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
       "macos-astrodark-1280.json": "ff236d164e1293e0a6bf55160a1521e21134147b10c2069a341aac4a3752f54c",
       "macos-astrodark-1440.json": "1ff8ce305dc19fbcfe76f5bf058e95424785873e639a3ac9dde6c19e3b5338fa",
@@ -10,27 +10,31 @@
       "macos-catppuccin_latte-1440.json": "710e5ce9bf4fcc91613c33f5c41584161b5abc7c77e34b3275308cd4f0e66d41"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "6dfdabe5c184f4db7428cd1ae0bf0f290e77454d39bc3e996fe20d8b1f1240d8",
-      "macos-astrodark-1440.json": "3e57874bf358adf4940511c97e788b30a0beabbb96f8e9394299ef4098b6c132",
-      "macos-catppuccin_frappe-1280.json": "012db4f2abd59298ede7ba8003f3c6e0768c9c234a952ab8f7ee10249bbb344b",
-      "macos-catppuccin_frappe-1440.json": "51006da4cae3a5781d701955be0c67175a879e223c258777b806a779e2985937",
-      "macos-catppuccin_latte-1280.json": "15dff5b656522522a89daade93dd53f3b5cfe8d1aad6ec8dd684a48871949681",
-      "macos-catppuccin_latte-1440.json": "e71f783b6d399b7adbfe1d53d9ad3a05a2ccaf192862884c6ecb7a04b034f12c"
+      "macos-astrodark-1280.json": "9e15b0c89414dda9f3b5a868f53f2b888945f854c98c40877654d2434ccf1757",
+      "macos-astrodark-1440.json": "e962aedeeda8f35d86a55dbd20296c818695eab1fb15d6725b16488e971aed4d",
+      "macos-catppuccin_frappe-1280.json": "c91f9e7b76f679549d35d124ccf1f30d8c44c3eee35d70133f1a59350a41c281",
+      "macos-catppuccin_frappe-1440.json": "51b0bf860faf45c16f07ce3a5503a9c292aad9a189684e015d6bbe058f0003d6",
+      "macos-catppuccin_latte-1280.json": "266b56d677af784560eb2e9d97cad5d3a5310c52e852cb79f394313070730adf",
+      "macos-catppuccin_latte-1440.json": "27447a762a61717dda9c2c3a7b90e74d6cfb3e15de1d0f6bc69fb02496f10c41"
     }
+  },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "the terminal now draws line numbers before the fold mark; macOS already uses that order"
   },
   "scenario": "code.hover.focused",
   "tui": {
-    "commit": "f53502abf2d6cb57714c2c29f32aa5b152789c1f",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "1114963b792c47177fa8beee5a41536abc7f93e0e0a350912c74d7dfcf645db3",
-      "tui-astrodark-150x38.txt": "b0de6b0dc7cd4d9391be19bca892adb80f45231ee61865bc7bd2216517ac93c9",
-      "tui-astrodark-80x24.txt": "04418eaa54e6f484a5f96cbce74e86856412e1f0553e28905f74d0376ceb5370",
-      "tui-catppuccin_frappe-120x40.txt": "6990b59be5934692f583fdd7353bc29bb393e9a75c95c30d19e6fada528fc157",
-      "tui-catppuccin_frappe-150x38.txt": "db68182e4fb7deb4a61e834c6a0539785d4389ac1726055ca05c39d16b65913d",
-      "tui-catppuccin_frappe-80x24.txt": "aa7ffd297dc0c007a94f077b3fc62a0a2369f40fea2df5149ab63cf97f4e6e9a",
-      "tui-catppuccin_latte-120x40.txt": "64bb4df52512be49f0964ce9e28f83a496db0f663bb222cec0e84cfda963fc5b",
-      "tui-catppuccin_latte-150x38.txt": "f6761a7aa5d12841dba4d6406548bac5e171e51ec7782cf475d224e9c9758325",
-      "tui-catppuccin_latte-80x24.txt": "b22cf53374a83303bceecb3825fc74aa934c6a6d6a85482f9d210e23d3d7b9e1"
+      "tui-astrodark-120x40.txt": "4e9de45af8997c5164e8e67f0b963c5493c23d18624d74ade80da9deaff36f8b",
+      "tui-astrodark-150x38.txt": "d9c1c5ae579c6d248943d4dbd7c85ea3e07ef05f7257f31681a10f9440dc60cd",
+      "tui-astrodark-80x24.txt": "44f586b899d267ff55264939d49d0e0e20666428231222d04f5fbffa54bbc0b3",
+      "tui-catppuccin_frappe-120x40.txt": "18e63c61651c797f9228d45b519c8e36c92ed899ac366841280835cf0610d8d8",
+      "tui-catppuccin_frappe-150x38.txt": "b68cc2ea164203262e135a1affc21310ba229f1c1aa3393c44458e6e63fe7efd",
+      "tui-catppuccin_frappe-80x24.txt": "90850826db7103d0c6b576ab34a028464317f17b7e08e32e658f223b31a23414",
+      "tui-catppuccin_latte-120x40.txt": "1a2c995980da084b8e8568584d27f539438fb70ed0b0eb6f360991f439d94e19",
+      "tui-catppuccin_latte-150x38.txt": "198d9a0a4803d583ff3fcf95aabbf55346b508a583ab48abff84f4790418c693",
+      "tui-catppuccin_latte-80x24.txt": "ac2e6c16c35b250502b1ac7764bb33e1076d60c295575fe8097baef35ee177e8"
     }
   }
 }

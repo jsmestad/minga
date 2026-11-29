@@ -42,11 +42,8 @@ defmodule MingaEditor.State.OperationFeedback do
 
     operation = Operation.new(id, kind, resource, message, cancelable?, id)
 
-    feedback =
-      feedback
-      |> Map.put(:next_id, id + 1)
-      |> Map.put(:operations, Map.put(operations, id, operation))
-      |> enforce_limit()
+    operations = Map.put(operations, id, operation)
+    feedback = enforce_limit(%{feedback | next_id: id + 1, operations: operations})
 
     {feedback, operation}
   end
@@ -56,15 +53,18 @@ defmodule MingaEditor.State.OperationFeedback do
           {:ok, t()} | {:error, OperationQueue.error()}
   def queued(%__MODULE__{} = feedback, id, message, position, total) do
     case OperationQueue.new(position, total) do
-      {:ok, queue} -> {:ok, queue_active(feedback, id, message, queue)}
-      {:error, reason} -> {:error, reason}
+      {:ok, queue} ->
+        {:ok, replace_operation(feedback, id, &Operation.queued(&1, message, queue))}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
   @doc "Applies a running transition if the identity is still active."
   @spec running(t(), Operation.id(), String.t()) :: t()
   def running(%__MODULE__{} = feedback, id, message) do
-    run_active(feedback, id, message)
+    replace_operation(feedback, id, &Operation.running(&1, message))
   end
 
   @doc "Records validated domain progress if the identity is still active."
@@ -73,17 +73,26 @@ defmodule MingaEditor.State.OperationFeedback do
   def report_progress(%__MODULE__{} = feedback, id, current, total) do
     case OperationProgress.new(current, total) do
       {:ok, progress} ->
-        {:ok, progress_active(feedback, id, progress)}
+        {:ok, replace_operation(feedback, id, &Operation.report_progress(&1, progress))}
 
-      {:error, reason} ->
-        {:error, reason}
+      {:error, _reason} = error ->
+        error
     end
   end
 
   @doc "Finishes an active identity with one of the semantic terminal statuses."
   @spec finish(t(), Operation.id(), Operation.terminal_status(), String.t()) :: t()
   def finish(%__MODULE__{} = feedback, id, status, message) do
-    finish_active(feedback, id, status, message)
+    case Map.fetch(feedback.operations, id) do
+      {:ok, operation} ->
+        operations =
+          Map.put(feedback.operations, id, Operation.finish(operation, status, message))
+
+        enforce_limit(%{feedback | operations: operations})
+
+      :error ->
+        feedback
+    end
   end
 
   @doc "Marks an active identity timed out."
@@ -139,85 +148,37 @@ defmodule MingaEditor.State.OperationFeedback do
   defp replace_operations(operations, _resource, false), do: operations
 
   defp replace_operations(operations, resource, true) do
-    Map.new(operations, fn {operation_id, operation} ->
-      {operation_id, replace_matching(operation, resource)}
+    Enum.reduce(operations, operations, fn
+      {id, %Operation{resource: ^resource} = operation}, acc ->
+        case Operation.finish(operation, :stale, "Replaced by a newer operation") do
+          ^operation -> acc
+          stale -> Map.put(acc, id, stale)
+        end
+
+      {_id, _operation}, acc ->
+        acc
     end)
   end
 
-  @spec replace_matching(Operation.t(), Operation.resource()) :: Operation.t()
-  defp replace_matching(%Operation{resource: resource} = operation, resource) do
-    Operation.finish(operation, :stale, "Replaced by a newer operation")
-  end
-
-  defp replace_matching(operation, _resource), do: operation
-
-  @spec queue_active(t(), Operation.id(), String.t(), OperationQueue.t()) :: t()
-  defp queue_active(%__MODULE__{} = feedback, id, message, %OperationQueue{} = queue) do
-    case Map.fetch(feedback.operations, id) do
-      {:ok, operation} ->
-        update_operation(feedback, id, Operation.queued(operation, message, queue))
-
-      :error ->
-        feedback
-    end
-  end
-
-  @spec run_active(t(), Operation.id(), String.t()) :: t()
-  defp run_active(%__MODULE__{} = feedback, id, message) do
-    case Map.fetch(feedback.operations, id) do
-      {:ok, operation} -> update_operation(feedback, id, Operation.running(operation, message))
-      :error -> feedback
-    end
-  end
-
-  @spec progress_active(t(), Operation.id(), OperationProgress.t()) :: t()
-  defp progress_active(%__MODULE__{} = feedback, id, %OperationProgress{} = progress) do
-    case Map.fetch(feedback.operations, id) do
-      {:ok, operation} ->
-        update_operation(feedback, id, Operation.report_progress(operation, progress))
-
-      :error ->
-        feedback
-    end
-  end
-
-  @spec finish_active(t(), Operation.id(), Operation.terminal_status(), String.t()) :: t()
-  defp finish_active(%__MODULE__{} = feedback, id, status, message) do
-    case Map.fetch(feedback.operations, id) do
-      {:ok, operation} ->
-        update_operation(feedback, id, Operation.finish(operation, status, message))
-
-      :error ->
-        feedback
-    end
-  end
-
-  @spec update_operation(t(), Operation.id(), Operation.t()) :: t()
-  defp update_operation(%__MODULE__{} = feedback, id, %Operation{} = operation) do
-    if Map.has_key?(feedback.operations, id) do
-      feedback
-      |> Map.put(:operations, Map.put(feedback.operations, id, operation))
-      |> enforce_limit()
-    else
-      feedback
-    end
+  # Queue, running, and progress cannot add entries or make an entry evictable.
+  @spec replace_operation(t(), Operation.id(), (Operation.t() -> Operation.t())) :: t()
+  defp replace_operation(%__MODULE__{operations: operations} = feedback, id, transition) do
+    %{feedback | operations: Map.replace_lazy(operations, id, transition)}
   end
 
   @spec enforce_limit(t()) :: t()
-  defp enforce_limit(%__MODULE__{} = feedback) do
-    terminals =
-      feedback.operations
-      |> Map.values()
-      |> Enum.filter(&Operation.terminal?/1)
-      |> Enum.sort_by(& &1.order)
+  defp enforce_limit(%__MODULE__{operations: operations, limit: limit} = feedback)
+       when map_size(operations) <= limit,
+       do: feedback
 
-    eviction_count =
-      min(max(map_size(feedback.operations) - feedback.limit, 0), length(terminals))
+  defp enforce_limit(%__MODULE__{operations: operations, limit: limit} = feedback) do
+    terminals = for {_id, operation} <- operations, Operation.terminal?(operation), do: operation
 
     operations =
       terminals
-      |> Enum.take(eviction_count)
-      |> Enum.reduce(feedback.operations, fn operation, operations ->
+      |> Enum.sort_by(& &1.order)
+      |> Enum.take(map_size(operations) - limit)
+      |> Enum.reduce(operations, fn operation, operations ->
         Map.delete(operations, operation.id)
       end)
 

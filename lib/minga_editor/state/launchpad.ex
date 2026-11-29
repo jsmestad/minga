@@ -105,14 +105,6 @@ defmodule MingaEditor.State.Launchpad do
   def action_id({command, _label}), do: action_id(command)
   def action_id(command) when is_atom(command), do: "action-" <> Atom.to_string(command)
 
-  @doc "The command a next-action id runs, or nil for an id that is not one of this home's actions."
-  @spec action_command(t(), String.t()) :: atom() | nil
-  def action_command(%__MODULE__{} = home, id) do
-    Enum.find_value(actions(home), fn {command, _label} ->
-      if action_id(command) == id, do: command
-    end)
-  end
-
   @doc "The item id for the recent file at 1-based position `i`."
   @spec recent_id(pos_integer()) :: String.t()
   def recent_id(i) when is_integer(i) and i > 0, do: "recent-#{i}"
@@ -125,48 +117,65 @@ defmodule MingaEditor.State.Launchpad do
   @spec task_id(non_neg_integer()) :: String.t()
   def task_id(workspace_id) when is_integer(workspace_id), do: "task-#{workspace_id}"
 
-  @doc "The item id the number key `n` opens: a recent file in a project or folder, a recent project outside one."
-  @spec numbered_id(t(), pos_integer()) :: String.t() | nil
-  def numbered_id(%__MODULE__{place: :outside, projects: projects}, n),
-    do: if(Enum.at(projects, n - 1), do: project_id(n))
+  @type activation ::
+          {:edit, String.t()}
+          | {:open_project, String.t()}
+          | {:workspace, integer()}
+          | {:command, atom()}
 
-  def numbered_id(%__MODULE__{recents: recents}, n),
-    do: if(Enum.at(recents, n - 1), do: recent_id(n))
+  @doc "Resolves the number key's recent file or recent project on this home."
+  @spec numbered_activation(t(), pos_integer()) :: activation() | nil
+  def numbered_activation(%__MODULE__{place: :outside} = home, number),
+    do: row_activation(home, :project, number)
 
-  @doc "The absolute path of a recent file id, or nil."
-  @spec recent_path(t(), String.t()) :: String.t() | nil
-  def recent_path(%__MODULE__{recents: recents, root: root}, "recent-" <> idx) do
-    with {i, ""} when i > 0 <- Integer.parse(idx),
-         path when is_binary(path) <- Enum.at(recents, i - 1) do
-      if root, do: Path.expand(path, root), else: path
-    else
-      _other -> nil
-    end
-  end
+  def numbered_activation(%__MODULE__{} = home, number),
+    do: row_activation(home, :recent, number)
 
-  def recent_path(%__MODULE__{}, _id), do: nil
+  @doc "Resolves a home item ID in the current snapshot without performing its action."
+  @spec activation(t(), String.t()) :: activation() | nil
+  def activation(%__MODULE__{} = home, "recent-" <> idx),
+    do: resolve_row(home, :recent, idx)
 
-  @doc "The root of a recent project id, or nil."
-  @spec project_root(t(), String.t()) :: String.t() | nil
-  def project_root(%__MODULE__{projects: projects}, "project-" <> idx) do
-    case Integer.parse(idx) do
-      {i, ""} when i > 0 -> Enum.at(projects, i - 1)
-      _other -> nil
-    end
-  end
+  def activation(%__MODULE__{} = home, "project-" <> idx),
+    do: resolve_row(home, :project, idx)
 
-  def project_root(%__MODULE__{}, _id), do: nil
-
-  @doc "The workspace id of a task item id, or nil."
-  @spec task_workspace(String.t()) :: non_neg_integer() | nil
-  def task_workspace("task-" <> id) do
+  def activation(%__MODULE__{}, "task-" <> id) do
     case Integer.parse(id) do
-      {i, ""} -> i
+      {workspace_id, ""} -> {:workspace, workspace_id}
       _other -> nil
     end
   end
 
-  def task_workspace(_id), do: nil
+  def activation(%__MODULE__{} = home, "action-" <> _ = id) do
+    Enum.find_value(actions(home), fn {command, _label} ->
+      if action_id(command) == id, do: {:command, command}
+    end)
+  end
+
+  def activation(%__MODULE__{}, _id), do: nil
+
+  @spec resolve_row(t(), :recent | :project, String.t()) :: activation() | nil
+  defp resolve_row(home, kind, idx) do
+    case Integer.parse(idx) do
+      {i, ""} when i > 0 -> row_activation(home, kind, i)
+      _other -> nil
+    end
+  end
+
+  @spec row_activation(t(), :recent | :project, pos_integer()) :: activation() | nil
+  defp row_activation(%__MODULE__{recents: recents, root: root}, :recent, i) do
+    case Enum.at(recents, i - 1) do
+      path when is_binary(path) -> {:edit, if(root, do: Path.expand(path, root), else: path)}
+      _other -> nil
+    end
+  end
+
+  defp row_activation(%__MODULE__{projects: projects}, :project, i) do
+    case Enum.at(projects, i - 1) do
+      nil -> nil
+      root -> {:open_project, root}
+    end
+  end
 
   @doc """
   Marks the recent projects with unsaved text waiting in swap files (`Minga.Session.recoverable_projects/1`), so the home says where text can be recovered.
