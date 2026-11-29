@@ -141,9 +141,10 @@ jobs:
           status=0
           MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive bash after/scripts/preview.sh --all 2>&1 \
             | tee "$RUNNER_TEMP/chrome-previews/after.log" || status=$?
-          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=activate PREVIEW_OUTPUT_DIR="$RUNNER_TEMP/chrome-previews/activation-control" \
-            bash after/scripts/preview.sh AgentChromeView 2>&1 \
-            | tee "$RUNNER_TEMP/chrome-previews/activation-control.log" || true
+          python3 after/scripts/preview_activation_control.py \
+            "$GITHUB_WORKSPACE/after/macos/DerivedData/PreviewHost/Build/Products/Debug/PreviewHost.app" \
+            "$RUNNER_TEMP/chrome-previews/activation-control" \
+            2>&1 | tee "$RUNNER_TEMP/chrome-previews/activation-control.log" || true
           exit "$status"
 
       - name: Build contact sheets and exact pixel manifest

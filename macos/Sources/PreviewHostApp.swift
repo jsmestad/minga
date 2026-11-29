@@ -241,21 +241,37 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func installNativeActivationControl(for window: NSWindow) {
+        guard let readyPath = ProcessInfo.processInfo.environment["PREVIEW_ACTIVATION_READY"] else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(activationDiagnosticWindowDidBecomeKey(_:)),
                                                name: NSWindow.didBecomeKeyNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(activationDiagnosticAppDidBecomeActive(_:)),
+                                               name: NSApplication.didBecomeActiveNotification, object: NSApp)
         CoreTextMetalRenderer.diagnosticDisplayWaiting = { [weak window] generation in
-            guard let window, window.isVisible else { return }
+            // The first two hosted submissions returned zero before a launcher could key the window.
+            guard generation >= 3, let window, window.isVisible else { return }
             CoreTextMetalRenderer.diagnosticDisplayWaiting = nil
-            traceNativeActivation("activation_requested generation=\(generation) window=\(window.windowNumber) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+            let pid = ProcessInfo.processInfo.processIdentifier
+            traceNativeActivation("activation_requested generation=\(generation) pid=\(pid) window=\(window.windowNumber) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+            let policyAccepted = NSApp.setActivationPolicy(.regular)
             NSApp.activate()
+            window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
-            traceNativeActivation("activation_returned generation=\(generation) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+            traceNativeActivation("activation_returned generation=\(generation) pid=\(pid) regular_policy_accepted=\(policyAccepted) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+            do {
+                try String(pid).write(toFile: readyPath, atomically: true, encoding: .utf8)
+            } catch {
+                traceNativeActivation("activation_launcher_receipt_failed error=\(error)")
+            }
         }
     }
 
     @objc private func activationDiagnosticWindowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        traceNativeActivation("window_became_key window=\(window.windowNumber) active=\(NSApp.isActive)")
+        traceNativeActivation("window_became_key pid=\(ProcessInfo.processInfo.processIdentifier) window=\(window.windowNumber) active=\(NSApp.isActive)")
+    }
+
+    @objc private func activationDiagnosticAppDidBecomeActive(_ notification: Notification) {
+        traceNativeActivation("app_became_active pid=\(ProcessInfo.processInfo.processIdentifier) key_window=\(NSApp.keyWindow?.windowNumber ?? -1)")
     }
 
     /// Layout schedules asynchronous offscreen rendering and drawable-copy completion.
