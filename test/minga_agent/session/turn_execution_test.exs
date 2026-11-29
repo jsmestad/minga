@@ -1017,6 +1017,43 @@ defmodule MingaAgent.Session.TurnExecutionTest do
   end
 
   describe "a saved queue" do
+    test "shares the live count limit across both queues" do
+      steering_only = queue(:steering, List.duplicate("steer", 16))
+
+      full =
+        Enum.reduce(1..16, steering_only, fn _, execution ->
+          {:queued, next} = TurnExecution.admit_prompt(execution, :follow_up, "follow up")
+          next
+        end)
+
+      saved = {next_id, steering, follow_up, receipts} = TurnExecution.pending_inputs(full)
+      assert TurnExecution.valid_pending_inputs?(saved)
+      assert TurnExecution.admit_prompt(full, :follow_up, "extra") == {:error, :prompt_queue_full}
+
+      extra = {next_id, 1, "extra", [], nil}
+      oversized = {next_id + 1, steering, [extra | follow_up], receipts}
+      refute TurnExecution.valid_pending_inputs?(oversized)
+    end
+
+    test "shares the encoded byte limit with live edits" do
+      execution = queue(:follow_up, ["", ""])
+      {_, steering, follow_up, _} = TurnExecution.pending_inputs(execution)
+      empty_bytes = :erlang.external_size({steering, follow_up})
+      text = :binary.copy("x", 16 * 1024 * 1024 - empty_bytes)
+
+      assert {:ok, full} =
+               TurnExecution.change_queued_input(execution, 1, 1, {:replace_text, text})
+
+      saved = {next_id, [], [first, _second], receipts} = TurnExecution.pending_inputs(full)
+      assert TurnExecution.valid_pending_inputs?(saved)
+
+      assert TurnExecution.change_queued_input(full, 2, 1, {:replace_text, "x"}) ==
+               {:error, :prompt_queue_full}
+
+      oversized = {next_id, [], [first, {2, 2, "x", [], nil}], receipts}
+      refute TurnExecution.valid_pending_inputs?(oversized)
+    end
+
     test "keeps the order its user gave it" do
       {:ok, reordered} =
         :follow_up
