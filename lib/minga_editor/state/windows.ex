@@ -226,18 +226,6 @@ defmodule MingaEditor.State.Windows do
     before.fold_map != next.fold_map or before.fold_ranges != next.fold_ranges
   end
 
-  @doc "Replaces text-object positions in one window."
-  @spec set_textobject_positions(t(), Window.id(), map()) :: t()
-  def set_textobject_positions(%__MODULE__{} = state, id, positions) when is_map(positions) do
-    case fetch(state, id) do
-      {:ok, window} ->
-        replace_window(state, id, Window.set_textobject_positions(window, positions))
-
-      :error ->
-        state
-    end
-  end
-
   @doc "Updates one window's fold state."
   @spec toggle_fold(t(), Window.id(), non_neg_integer()) :: t()
   def toggle_fold(%__MODULE__{} = state, id, line) do
@@ -301,18 +289,6 @@ defmodule MingaEditor.State.Windows do
       {:ok, window} -> replace_window(state, id, Window.unfold_containing(window, lines))
       :error -> state
     end
-  end
-
-  @doc "Sets document symbols in every window showing a buffer."
-  @spec set_document_symbols_for_buffer(t(), pid(), list()) :: t()
-  def set_document_symbols_for_buffer(%__MODULE__{} = state, buffer, symbols)
-      when is_pid(buffer) and is_list(symbols) do
-    map =
-      for {id, %Window{content: {:buffer, ^buffer}} = window} <- state.map, reduce: state.map do
-        map -> Map.put(map, id, Window.set_document_symbols(window, symbols))
-      end
-
-    set_map(state, map)
   end
 
   @doc "Finds the first window showing a buffer."

@@ -13,7 +13,6 @@ defmodule MingaEditor.Window do
   alias Minga.Buffer
   alias MingaEditor.FoldMap
   alias Minga.Editing.Fold.Range, as: FoldRange
-  alias Minga.Language.Symbol
   alias MingaEditor.Viewport
   alias MingaEditor.Window.Content
   alias MingaEditor.Window.RenderCache
@@ -33,8 +32,6 @@ defmodule MingaEditor.Window do
           fold_map: FoldMap.t(),
           fold_ranges: [FoldRange.t()],
           fold_sequence: Minga.Buffer.ChangeLog.sequence(),
-          textobject_positions: %{atom() => [{non_neg_integer(), non_neg_integer()}]},
-          document_symbols: [Symbol.t()],
           popup_meta: PopupActive.t() | nil,
           render_cache: RenderCache.t(),
           scroll_velocity: ScrollVelocity.t(),
@@ -55,8 +52,6 @@ defmodule MingaEditor.Window do
     fold_map: %FoldMap{folds: []},
     fold_ranges: [],
     fold_sequence: 0,
-    textobject_positions: %{},
-    document_symbols: [],
     popup_meta: nil,
     render_cache: %RenderCache{
       viewport_top: 0,
@@ -153,7 +148,6 @@ defmodule MingaEditor.Window do
 
   def show_empty_state(%__MODULE__{} = window) do
     %{window | content: Content.empty(), accessibility_generation: new_accessibility_generation()}
-    |> set_document_symbols([])
   end
 
   @doc "Switches the window from the launchpad back to a buffer."
@@ -167,7 +161,6 @@ defmodule MingaEditor.Window do
         accessibility_generation: new_accessibility_generation(),
         fold_sequence: 0
     }
-    |> set_document_symbols([])
   end
 
   @doc "Changes an existing Agent pane without converting a human buffer or empty window."
@@ -183,7 +176,6 @@ defmodule MingaEditor.Window do
       | content: Content.agent_review(),
         accessibility_generation: new_accessibility_generation()
     }
-    |> set_document_symbols([])
   end
 
   def show_agent_body(%__MODULE__{content: {:agent_review, :semantic}} = window, :chat) do
@@ -192,7 +184,6 @@ defmodule MingaEditor.Window do
       | content: Content.agent_chat(),
         accessibility_generation: new_accessibility_generation()
     }
-    |> set_document_symbols([])
   end
 
   def show_agent_body(%__MODULE__{content: {:buffer, _buffer}} = window, body)
@@ -411,37 +402,6 @@ defmodule MingaEditor.Window do
   @doc "Returns true if this window has any active folds."
   @spec has_folds?(t()) :: boolean()
   def has_folds?(%__MODULE__{fold_map: fm}), do: not FoldMap.empty?(fm)
-
-  @doc "Updates the document symbols available for this window."
-  @spec set_document_symbols(t(), [Symbol.t()]) :: t()
-  def set_document_symbols(%__MODULE__{} = window, symbols) when is_list(symbols) do
-    %{window | document_symbols: symbols}
-  end
-
-  @doc "Updates textobject positions available for this window."
-  @spec set_textobject_positions(t(), map()) :: t()
-  def set_textobject_positions(%__MODULE__{} = window, positions) when is_map(positions) do
-    %{window | textobject_positions: positions}
-  end
-
-  @doc "Finds the next textobject position of the given type after (row, col)."
-  @spec next_textobject(t(), atom(), {non_neg_integer(), non_neg_integer()}) ::
-          {non_neg_integer(), non_neg_integer()} | nil
-  def next_textobject(%__MODULE__{textobject_positions: positions}, type, {row, col}) do
-    positions
-    |> Map.get(type, [])
-    |> Enum.find(fn {r, c} -> r > row or (r == row and c > col) end)
-  end
-
-  @doc "Finds the previous textobject position of the given type before (row, col)."
-  @spec prev_textobject(t(), atom(), {non_neg_integer(), non_neg_integer()}) ::
-          {non_neg_integer(), non_neg_integer()} | nil
-  def prev_textobject(%__MODULE__{textobject_positions: positions}, type, {row, col}) do
-    positions
-    |> Map.get(type, [])
-    |> Enum.reverse()
-    |> Enum.find(fn {r, c} -> r < row or (r == row and c < col) end)
-  end
 
   @doc "Toggles the fold at the given buffer line using the window's available fold ranges."
   @spec toggle_fold(t(), non_neg_integer()) :: t()

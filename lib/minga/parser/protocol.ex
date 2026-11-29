@@ -36,6 +36,8 @@ defmodule Minga.Parser.Protocol do
   @op_request_match_item Opcodes.request_match_item()
   @op_request_structural_nav Opcodes.request_structural_nav()
   @op_set_tags_query Opcodes.set_tags_query()
+  @op_request_textobject_target Opcodes.request_textobject_target()
+  @op_request_document_symbols Opcodes.request_document_symbols()
   @op_highlight_spans Opcodes.highlight_spans()
   @op_highlight_line_spans Opcodes.highlight_line_spans()
   @line_span_record_size LineSpans.record_size()
@@ -46,21 +48,17 @@ defmodule Minga.Parser.Protocol do
   @op_fold_ranges Opcodes.fold_ranges()
   @op_indent_result Opcodes.indent_result()
   @op_textobject_result Opcodes.textobject_result()
-  @op_textobject_positions Opcodes.textobject_positions()
+  @op_textobject_target_result Opcodes.textobject_target_result()
   @op_conceal_spans Opcodes.conceal_spans()
   @op_request_reparse Opcodes.request_reparse()
   @op_match_item_result Opcodes.match_item_result()
   @op_node_info Opcodes.node_info()
-  @op_document_symbols Opcodes.document_symbols()
+  @op_document_symbols_result Opcodes.document_symbols_result()
   @op_parse_complete Opcodes.parse_complete()
 
-  # Well-known textobject type IDs (match Zig constants)
-  @textobj_function 0
-  @textobj_class 1
-  @textobj_parameter 2
-  @textobj_block 3
-  @textobj_comment 4
-  @textobj_test 5
+  # Text-object kind ids: the TEXTOBJ_* constants in zig/src/highlighter.zig.
+  @textobject_kind_ids %{function: 0, class: 1, parameter: 2, block: 3, comment: 4, test: 5}
+  @textobject_direction_ids %{next: 0, prev: 1}
 
   # Well-known document symbol kind IDs (match Zig constants)
   @symbol_function 0
@@ -190,6 +188,50 @@ defmodule Minga.Parser.Protocol do
              is_binary(capture_name) do
     <<@op_request_textobject, buffer_id::32, request_id::32, row::32, col::32,
       byte_size(capture_name)::16, capture_name::binary>>
+  end
+
+  @typedoc "A kind of text object whose targets the structural motions visit."
+  @type textobject_kind :: :function | :class | :parameter | :block | :comment | :test
+
+  @typedoc "Whether a text-object target lies after or before the requested position."
+  @type textobject_direction :: :next | :prev
+
+  @doc "Guards a `t:textobject_kind/0`, so callers reject an unknown kind before it reaches the encoder."
+  defguard is_textobject_kind(kind)
+           when kind in [:function, :class, :parameter, :block, :comment, :test]
+
+  @doc "Guards a `count` that a `request_textobject_target` command can carry."
+  defguard is_textobject_count(count) when is_integer(count) and count in 1..0xFFFF
+
+  @doc """
+  Encodes a request_textobject_target command: buffer_id(4) + request_id(4) + row(4) + col(4) + kind(1) + direction(1) + count(2).
+
+  The parser answers with the start of the `count`-th target of `kind` strictly after (`:next`) or before (`:prev`) the position, or the farthest one when fewer exist.
+  """
+  @spec encode_request_textobject_target(
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          textobject_kind(),
+          textobject_direction(),
+          pos_integer()
+        ) :: binary()
+  def encode_request_textobject_target(buffer_id, request_id, row, col, kind, direction, count)
+      when is_integer(buffer_id) and buffer_id >= 0 and is_integer(request_id) and
+             is_integer(row) and row >= 0 and is_integer(col) and col >= 0 and
+             is_textobject_kind(kind) and is_map_key(@textobject_direction_ids, direction) and
+             is_textobject_count(count) do
+    <<@op_request_textobject_target, buffer_id::32, request_id::32, row::32, col::32,
+      Map.fetch!(@textobject_kind_ids, kind)::8,
+      Map.fetch!(@textobject_direction_ids, direction)::8, count::16>>
+  end
+
+  @doc "Encodes a request_document_symbols command: buffer_id(4) + request_id(4)."
+  @spec encode_request_document_symbols(non_neg_integer(), non_neg_integer()) :: binary()
+  def encode_request_document_symbols(buffer_id, request_id)
+      when is_integer(buffer_id) and buffer_id >= 0 and is_integer(request_id) do
+    <<@op_request_document_symbols, buffer_id::32, request_id::32>>
   end
 
   @doc "Encodes a request_match_item command: buffer_id(4) + request_id(4) + row(4) + col(4)."
@@ -345,11 +387,12 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:node_info, request_id, nil}}
   end
 
-  def decode_event(
-        <<@op_textobject_positions, buffer_id::32, version::32, count::32, entries::binary>>
-      ) do
-    positions = decode_textobject_entries(entries, count, %{})
-    {:ok, {:textobject_positions, buffer_id, version, positions}}
+  def decode_event(<<@op_textobject_target_result, request_id::32, 1, row::32, col::32>>) do
+    {:ok, {:textobject_target_result, request_id, {row, col}}}
+  end
+
+  def decode_event(<<@op_textobject_target_result, request_id::32, 0>>) do
+    {:ok, {:textobject_target_result, request_id, nil}}
   end
 
   def decode_event(<<@op_conceal_spans, buffer_id::32, version::32, count::32, rest::binary>>) do
@@ -368,9 +411,9 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:parse_complete, buffer_id, version}}
   end
 
-  def decode_event(<<@op_document_symbols, buffer_id::32, version::32, count::32, rest::binary>>) do
+  def decode_event(<<@op_document_symbols_result, request_id::32, count::32, rest::binary>>) do
     case decode_document_symbols(rest, count, []) do
-      {:ok, symbols} -> {:ok, {:document_symbols, buffer_id, version, symbols}}
+      {:ok, symbols} -> {:ok, {:document_symbols_result, request_id, symbols}}
       :error -> {:error, :malformed}
     end
   end
@@ -473,7 +516,7 @@ defmodule Minga.Parser.Protocol do
 
   @spec decode_document_symbols(binary(), non_neg_integer(), [Symbol.t()]) ::
           {:ok, [Symbol.t()]} | :error
-  defp decode_document_symbols(_data, 0, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode_document_symbols(<<>>, 0, acc), do: {:ok, Enum.reverse(acc)}
 
   defp decode_document_symbols(
          <<kind_id::8, name_len::16, name::binary-size(name_len), start_row::32, start_col::32,
@@ -491,26 +534,6 @@ defmodule Minga.Parser.Protocol do
   end
 
   defp decode_document_symbols(_data, _remaining, _acc), do: :error
-
-  @spec decode_textobject_entries(binary(), non_neg_integer(), map()) :: map()
-  defp decode_textobject_entries(_data, 0, acc) do
-    Map.new(acc, fn {type, positions} -> {type, Enum.reverse(positions)} end)
-  end
-
-  defp decode_textobject_entries(
-         <<type_id::8, row::32, col::32, rest::binary>>,
-         remaining,
-         acc
-       ) do
-    type_atom = textobj_type_to_atom(type_id)
-    existing = Map.get(acc, type_atom, [])
-    updated = Map.put(acc, type_atom, [{row, col} | existing])
-    decode_textobject_entries(rest, remaining - 1, updated)
-  end
-
-  defp decode_textobject_entries(_, _, acc) do
-    Map.new(acc, fn {type, positions} -> {type, Enum.reverse(positions)} end)
-  end
 
   @spec decode_injection_ranges(binary(), non_neg_integer(), [InjectionRange.t()]) ::
           [InjectionRange.t()]
@@ -538,15 +561,6 @@ defmodule Minga.Parser.Protocol do
   defp symbol_kind_to_atom(@symbol_interface), do: :interface
   defp symbol_kind_to_atom(@symbol_test), do: :test
   defp symbol_kind_to_atom(_), do: :function
-
-  @spec textobj_type_to_atom(non_neg_integer()) :: atom()
-  defp textobj_type_to_atom(@textobj_function), do: :function
-  defp textobj_type_to_atom(@textobj_class), do: :class
-  defp textobj_type_to_atom(@textobj_parameter), do: :parameter
-  defp textobj_type_to_atom(@textobj_block), do: :block
-  defp textobj_type_to_atom(@textobj_comment), do: :comment
-  defp textobj_type_to_atom(@textobj_test), do: :test
-  defp textobj_type_to_atom(_), do: :unknown
 
   @spec decode_log_level(non_neg_integer()) :: String.t()
   defp decode_log_level(0), do: "ERR"

@@ -310,10 +310,6 @@ fn handleCommand(
             if (hl.fold_query != null) {
                 sendFoldResults(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
             }
-            if (hl.textobjects != null) {
-                sendTextobjectPositions(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
-            }
-            sendDocumentSymbols(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
 
             // Save tree back to buffer state.
             saveTreeToBuffer(hl, bs);
@@ -397,6 +393,33 @@ fn handleCommand(
             const result = hl.findTextobject(req.row, req.col, req.capture_name);
             saveTreeToBuffer(hl, bs);
             try sendTextobjectResult(stdout, req.request_id, result);
+        },
+        .request_textobject_target => |req| {
+            const bs = buffers.getPtr(req.buffer_id) orelse {
+                try sendTextobjectTargetResult(stdout, req.request_id, null);
+                return;
+            };
+            if (!activateBuffer(hl, bs)) {
+                try sendTextobjectTargetResult(stdout, req.request_id, null);
+                return;
+            }
+            const target = hl.findTextobjectTarget(req.kind, req.direction, req.row, req.col, req.count);
+            saveTreeToBuffer(hl, bs);
+            try sendTextobjectTargetResult(stdout, req.request_id, target);
+        },
+        .request_document_symbols => |req| {
+            const bs = buffers.getPtr(req.buffer_id) orelse {
+                try sendDocumentSymbolsResult(stdout, req.request_id, &.{}, alloc);
+                return;
+            };
+            if (!activateBuffer(hl, bs)) {
+                try sendDocumentSymbolsResult(stdout, req.request_id, &.{}, alloc);
+                return;
+            }
+            const symbols = hl.collectSymbols(alloc);
+            defer if (symbols.len > 0) alloc.free(symbols);
+            saveTreeToBuffer(hl, bs);
+            try sendDocumentSymbolsResult(stdout, req.request_id, symbols, alloc);
         },
         .request_match_item => |req| {
             const bs = buffers.getPtr(req.buffer_id) orelse {
@@ -522,10 +545,6 @@ fn handleEditBuffer(
     if (hl.fold_query != null) {
         sendFoldResults(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
     }
-    if (hl.textobjects != null) {
-        sendTextobjectPositions(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
-    }
-    sendDocumentSymbols(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
 
     // Save tree back to buffer state.
     saveTreeToBuffer(hl, bs);
@@ -576,35 +595,27 @@ fn sendStructuralNavResult(stdout: *std.Io.Writer, request_id: u32, result: ?pro
     try stdout.flush();
 }
 
-/// Send textobject positions to stdout.
-fn sendTextobjectPositions(
-    hl: *highlighter_mod.Highlighter,
-    buffer_id: u32,
-    version: u32,
-    stdout: *std.Io.Writer,
-    alloc: std.mem.Allocator,
-) !void {
-    const entries = hl.collectTextobjectPositions(alloc);
-    defer if (entries.len > 0) alloc.free(entries);
-
-    const buf = try protocol.encodeTextobjectPositions(alloc, buffer_id, version, entries);
-    defer alloc.free(buf);
-    try protocol.writeMessage(stdout, buf);
+fn sendTextobjectTargetResult(stdout: *std.Io.Writer, request_id: u32, target: ?protocol.TextobjectTarget) !void {
+    var rbuf: [14]u8 = undefined;
+    const rlen = protocol.encodeTextobjectTargetResult(&rbuf, request_id, target);
+    try protocol.writeMessage(stdout, rbuf[0..rlen]);
     try stdout.flush();
 }
 
-/// Send document symbols to stdout.
-fn sendDocumentSymbols(
-    hl: *highlighter_mod.Highlighter,
-    buffer_id: u32,
-    version: u32,
+/// Answers a document symbols request. A failed encoding still answers, with no symbols, so the request never waits for its timeout.
+fn sendDocumentSymbolsResult(
     stdout: *std.Io.Writer,
+    request_id: u32,
+    symbols: []const highlighter_mod.Highlighter.DocumentSymbol,
     alloc: std.mem.Allocator,
 ) !void {
-    const symbols = hl.collectSymbols(alloc);
-    defer if (symbols.len > 0) alloc.free(symbols);
-
-    const buf = try protocol.encodeDocumentSymbols(alloc, buffer_id, version, symbols);
+    const buf = protocol.encodeDocumentSymbolsResult(alloc, request_id, symbols) catch {
+        var empty: [9]u8 = undefined;
+        const len = protocol.encodeEmptyDocumentSymbolsResult(&empty, request_id);
+        try protocol.writeMessage(stdout, empty[0..len]);
+        try stdout.flush();
+        return;
+    };
     defer alloc.free(buf);
     try protocol.writeMessage(stdout, buf);
     try stdout.flush();
@@ -679,8 +690,9 @@ fn sendInjectionRanges(bs: *BufferState, buffer_id: u32, stdout: *std.Io.Writer,
     bs.injection_ranges_reported = bs.injection_ranges.len > 0;
 }
 
-/// Sends the last message of a parse. Highlights go first so they reach the screen as early as possible; folds,
-/// text objects and symbols follow, and this message tells the BEAM that nothing more of the parse is coming (#4314).
+/// Sends the last message of a parse. Highlights go first so they reach the screen as early as possible; folds
+/// follow, and this message tells the BEAM that nothing more of the parse is coming (#4314).
+/// Text-object targets and document symbols are not part of a parse; they answer requests (#4477).
 fn sendParseComplete(buffer_id: u32, version: u32, stdout: *std.Io.Writer) void {
     var buf: [9]u8 = undefined;
     const msg = protocol.encodeParseComplete(&buf, buffer_id, version);
@@ -986,6 +998,75 @@ const TestParser = struct {
         return error.NoLanguageAtResponse;
     }
 
+    /// Asks for a text-object target and returns the answer.
+    fn textobjectTarget(
+        self: *TestParser,
+        buffer_id: u32,
+        kind: u8,
+        direction: protocol.TextobjectDirection,
+        row: u32,
+        col: u32,
+        count: u16,
+    ) !?protocol.TextobjectTarget {
+        self.out.clearRetainingCapacity();
+        try self.command(.{ .request_textobject_target = .{
+            .buffer_id = buffer_id,
+            .request_id = 9,
+            .row = row,
+            .col = col,
+            .kind = kind,
+            .direction = direction,
+            .count = count,
+        } });
+        var messages = MessageIterator{ .bytes = self.out.written() };
+        const payload = messages.next() orelse return error.NoTextobjectTargetResult;
+        try testing.expectEqual(protocol.OP_TEXTOBJECT_TARGET_RESULT, payload[0]);
+        try testing.expectEqual(@as(u32, 9), std.mem.readInt(u32, payload[1..5], .big));
+        try testing.expectEqual(@as(?[]const u8, null), messages.next());
+        if (payload[5] == 0) return null;
+        return .{ .row = std.mem.readInt(u32, payload[6..10], .big), .col = std.mem.readInt(u32, payload[10..14], .big) };
+    }
+
+    /// Asks for a buffer's document symbols and returns them; their names are valid until the next command.
+    fn documentSymbols(self: *TestParser, buffer_id: u32) ![]protocol.DocumentSymbol {
+        self.out.clearRetainingCapacity();
+        try self.command(.{ .request_document_symbols = .{ .buffer_id = buffer_id, .request_id = 11 } });
+        var messages = MessageIterator{ .bytes = self.out.written() };
+        const payload = messages.next() orelse return error.NoDocumentSymbolsResult;
+        try testing.expectEqual(protocol.OP_DOCUMENT_SYMBOLS_RESULT, payload[0]);
+        try testing.expectEqual(@as(u32, 11), std.mem.readInt(u32, payload[1..5], .big));
+        try testing.expectEqual(@as(?[]const u8, null), messages.next());
+
+        const count = std.mem.readInt(u32, payload[5..9], .big);
+        const symbols = try testing.allocator.alloc(protocol.DocumentSymbol, count);
+        errdefer testing.allocator.free(symbols);
+        var off: usize = 9;
+        for (symbols) |*symbol| {
+            const name_len = std.mem.readInt(u16, payload[off + 1 ..][0..2], .big);
+            const name_end = off + 3 + name_len;
+            symbol.* = .{
+                .kind = payload[off],
+                .name = payload[off + 3 .. name_end],
+                .start_row = std.mem.readInt(u32, payload[name_end..][0..4], .big),
+                .start_col = std.mem.readInt(u32, payload[name_end + 4 ..][0..4], .big),
+                .end_row = std.mem.readInt(u32, payload[name_end + 8 ..][0..4], .big),
+                .end_col = std.mem.readInt(u32, payload[name_end + 12 ..][0..4], .big),
+            };
+            off = name_end + 16;
+        }
+        try testing.expectEqual(payload.len, off);
+        return symbols;
+    }
+
+    /// The opcodes of the messages the last operation sent, in order.
+    fn sentOpcodes(self: *TestParser) ![]u8 {
+        var opcodes: std.ArrayListUnmanaged(u8) = .empty;
+        errdefer opcodes.deinit(testing.allocator);
+        var messages = MessageIterator{ .bytes = self.out.written() };
+        while (messages.next()) |payload| try opcodes.append(testing.allocator, payload[0]);
+        return opcodes.toOwnedSlice(testing.allocator);
+    }
+
     /// The number of ranges in the injection_ranges message the last operation sent for a buffer, or null if none.
     fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u16 {
         var count: ?u16 = null;
@@ -1189,6 +1270,178 @@ test "parser: a parse that highlights nothing sends every line of the source wit
     p.out.clearRetainingCapacity();
     try sendEmptyHighlight(&bs, 3, 1, &p.out.writer, testing.allocator);
     try testing.expectEqual(@as(usize, 0), try expectLineSpansFollowSpans(&p, 3, 1, source));
+}
+
+// ── Text-object targets and document symbols on request (#4477) ──────────────
+
+const Highlighter = highlighter_mod.Highlighter;
+
+/// Definitions, calls with do blocks that are not definitions, an anonymous function and a nested module.
+const elixir_targets =
+    \\defmodule Outer do
+    \\  def add(a, b) do
+    \\    if a > b do
+    \\      a
+    \\    end
+    \\  end
+    \\
+    \\  defp double(x), do: x * 2
+    \\
+    \\  def run(list) do
+    \\    Enum.each(list, fn item -> item end)
+    \\  end
+    \\
+    \\  schema "users" do
+    \\    field(:name)
+    \\  end
+    \\
+    \\  defmodule Inner do
+    \\    def inner_fun, do: :ok
+    \\  end
+    \\end
+    \\
+;
+
+fn expectTarget(expected: ?[2]u32, actual: ?protocol.TextobjectTarget) !void {
+    const expected_target: ?protocol.TextobjectTarget = if (expected) |point| .{ .row = point[0], .col = point[1] } else null;
+    try testing.expectEqual(expected_target, actual);
+}
+
+fn expectParseSendsNoTargetsOrSymbols(p: *TestParser) !void {
+    const opcodes = try p.sentOpcodes();
+    defer testing.allocator.free(opcodes);
+    try testing.expect(std.mem.indexOfScalar(u8, opcodes, protocol.OP_TEXTOBJECT_TARGET_RESULT) == null);
+    try testing.expect(std.mem.indexOfScalar(u8, opcodes, protocol.OP_DOCUMENT_SYMBOLS_RESULT) == null);
+    try testing.expect(std.mem.indexOfScalar(u8, opcodes, protocol.OP_FOLD_RANGES) != null);
+    try testing.expectEqual(protocol.OP_PARSE_COMPLETE, opcodes[opcodes.len - 1]);
+}
+
+test "parser: a parse and an edit send folds and parse_complete last, and no text-object targets or symbols" {
+    var p = try TestParser.init();
+    defer p.deinit();
+
+    try p.open(1, "elixir", elixir_targets);
+    try expectParseSendsNoTargetsOrSymbols(&p);
+
+    const start: u32 = @intCast(std.mem.indexOf(u8, elixir_targets, "double").?);
+    try p.edit(1, elixir_targets, start, "double", "twice");
+    try expectParseSendsNoTargetsOrSymbols(&p);
+}
+
+test "parser: Elixir function targets are definitions and anonymous functions, not calls with do blocks" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "elixir", elixir_targets);
+    const function = Highlighter.TEXTOBJ_FUNCTION;
+
+    try expectTarget(.{ 1, 2 }, try p.textobjectTarget(1, function, .next, 0, 0, 1));
+    // The `if` and `schema` blocks and `field(...)` are skipped; `fn` and the nested module's `def` are targets.
+    try expectTarget(.{ 7, 2 }, try p.textobjectTarget(1, function, .next, 1, 2, 1));
+    try expectTarget(.{ 9, 2 }, try p.textobjectTarget(1, function, .next, 7, 2, 1));
+    try expectTarget(.{ 10, 20 }, try p.textobjectTarget(1, function, .next, 9, 2, 1));
+    try expectTarget(.{ 18, 4 }, try p.textobjectTarget(1, function, .next, 10, 20, 1));
+    try expectTarget(null, try p.textobjectTarget(1, function, .next, 18, 4, 1));
+    try expectTarget(.{ 10, 20 }, try p.textobjectTarget(1, function, .prev, 18, 4, 1));
+    try expectTarget(null, try p.textobjectTarget(1, function, .prev, 1, 2, 1));
+
+    try expectTarget(.{ 17, 2 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_CLASS, .next, 0, 0, 1));
+    try expectTarget(.{ 0, 0 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_CLASS, .prev, 17, 2, 1));
+}
+
+test "parser: a text-object target request takes a count and stops at the farthest target" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "elixir", elixir_targets);
+    const function = Highlighter.TEXTOBJ_FUNCTION;
+
+    try expectTarget(.{ 9, 2 }, try p.textobjectTarget(1, function, .next, 0, 0, 3));
+    try expectTarget(.{ 18, 4 }, try p.textobjectTarget(1, function, .next, 0, 0, 100));
+    try expectTarget(.{ 7, 2 }, try p.textobjectTarget(1, function, .prev, 10, 0, 2));
+    try expectTarget(.{ 1, 2 }, try p.textobjectTarget(1, function, .prev, 20, 3, 100));
+    // From inside a definition, the previous target is its own start.
+    try expectTarget(.{ 1, 2 }, try p.textobjectTarget(1, function, .prev, 3, 6, 1));
+    try expectTarget(null, try p.textobjectTarget(1, function, .next, 0, 0, 0));
+}
+
+test "parser: a text-object target request after an edit answers from the edited tree" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "elixir", elixir_targets);
+    const function = Highlighter.TEXTOBJ_FUNCTION;
+    try expectTarget(.{ 9, 2 }, try p.textobjectTarget(1, function, .next, 7, 2, 1));
+
+    // A new definition typed between `double` and `run` is the next target at once.
+    const start: u32 = @intCast(std.mem.indexOf(u8, elixir_targets, "\n\n  def run").?);
+    try p.edit(1, elixir_targets, start, "", "\n  def new_one, do: 1");
+    try expectTarget(.{ 8, 2 }, try p.textobjectTarget(1, function, .next, 7, 2, 1));
+}
+
+test "parser: target and symbol requests answer none for an unknown buffer or a language without the query" {
+    var p = try TestParser.init();
+    defer p.deinit();
+
+    try expectTarget(null, try p.textobjectTarget(42, Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1));
+    const unknown = try p.documentSymbols(42);
+    defer testing.allocator.free(unknown);
+    try testing.expectEqual(@as(usize, 0), unknown.len);
+
+    try p.open(2, "json", "{\"a\": {\"b\": 1}}\n");
+    try expectTarget(null, try p.textobjectTarget(2, Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1));
+    const json = try p.documentSymbols(2);
+    defer testing.allocator.free(json);
+    try testing.expectEqual(@as(usize, 0), json.len);
+
+    // A buffer with a language but no text yet has no tree.
+    try p.command(.{ .set_language = .{ .buffer_id = 3, .name = "elixir" } });
+    try expectTarget(null, try p.textobjectTarget(3, Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1));
+}
+
+test "parser: a document symbols request answers the buffer's definitions after an edit" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "elixir", elixir_targets);
+
+    {
+        const symbols = try p.documentSymbols(1);
+        defer testing.allocator.free(symbols);
+        try testing.expectEqual(protocol.SYMBOL_MODULE, symbols[0].kind);
+        try testing.expectEqualStrings("Outer", symbols[0].name);
+        try testing.expectEqual(@as(u32, 0), symbols[0].start_row);
+        var found_double = false;
+        for (symbols) |symbol| {
+            if (std.mem.eql(u8, symbol.name, "double")) found_double = symbol.kind == protocol.SYMBOL_FUNCTION and symbol.start_row == 7;
+        }
+        try testing.expect(found_double);
+    }
+
+    const start: u32 = @intCast(std.mem.indexOf(u8, elixir_targets, "double").?);
+    try p.edit(1, elixir_targets, start, "double", "twice");
+    const symbols = try p.documentSymbols(1);
+    defer testing.allocator.free(symbols);
+    var names: usize = 0;
+    for (symbols) |symbol| {
+        try testing.expect(!std.mem.eql(u8, symbol.name, "double"));
+        if (std.mem.eql(u8, symbol.name, "twice")) names += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), names);
+}
+
+test "parser: Go and TypeScript target requests find functions, types, parameters, tests and comments" {
+    var p = try TestParser.init();
+    defer p.deinit();
+
+    try p.open(1, "go", "package main\n\nfunc add(a int, b int) int {\n\treturn a + b\n}\n\ntype S struct {\n\tx int\n}\n\n" ++
+        "func TestAdd(t *testing.T) {\n\t// hi\n}\n");
+    try expectTarget(.{ 10, 0 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_FUNCTION, .next, 2, 0, 1));
+    try expectTarget(.{ 6, 0 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_CLASS, .next, 0, 0, 1));
+    try expectTarget(.{ 2, 16 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_PARAMETER, .next, 2, 0, 3));
+    try expectTarget(.{ 10, 0 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_TEST, .next, 0, 0, 1));
+    try expectTarget(.{ 11, 1 }, try p.textobjectTarget(1, Highlighter.TEXTOBJ_COMMENT, .prev, 20, 0, 1));
+
+    try p.open(2, "typescript", "class Foo {\n  bar(a: number, b: string) {\n    return a;\n  }\n}\n\nfunction baz(x) {\n  return () => x;\n}\n");
+    try expectTarget(.{ 1, 2 }, try p.textobjectTarget(2, Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1));
+    try expectTarget(.{ 7, 9 }, try p.textobjectTarget(2, Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 3));
+    try expectTarget(.{ 0, 0 }, try p.textobjectTarget(2, Highlighter.TEXTOBJ_CLASS, .prev, 6, 0, 1));
 }
 
 // Pull in tests from imported modules for the parser test step.

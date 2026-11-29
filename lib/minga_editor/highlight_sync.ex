@@ -35,9 +35,7 @@ defmodule MingaEditor.HighlightSync do
         send_parse_only(state, language)
 
       :unsupported ->
-        state
-        |> put_active_highlight(Highlight.from_theme(state.appearance.theme))
-        |> clear_active_document_symbols()
+        put_active_highlight(state, Highlight.from_theme(state.appearance.theme))
     end
   end
 
@@ -136,27 +134,6 @@ defmodule MingaEditor.HighlightSync do
     ParserManager.request_parse(buf_pid, state.parser.parser_manager)
     state
   end
-
-  @spec clear_active_document_symbols(EditorState.t()) :: EditorState.t()
-  defp clear_active_document_symbols(
-         %EditorState{workspace: %{buffers: %{active: active_buf}}} = state
-       )
-       when is_pid(active_buf) do
-    %{
-      state
-      | workspace:
-          MingaEditor.Session.State.set_windows(
-            state.workspace,
-            MingaEditor.State.Windows.set_document_symbols_for_buffer(
-              state.workspace.windows,
-              active_buf,
-              []
-            )
-          )
-    }
-  end
-
-  defp clear_active_document_symbols(%EditorState{} = state), do: state
 
   @spec send_parse_for_pid(EditorState.t(), pid(), String.t(), [setup_opt()]) :: EditorState.t()
   defp send_parse_for_pid(state, buf_pid, language, opts) do

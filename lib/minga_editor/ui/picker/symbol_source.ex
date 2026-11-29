@@ -2,17 +2,30 @@ defmodule MingaEditor.UI.Picker.SymbolSource do
   @moduledoc """
   Picker source for tree-sitter document symbols in the active buffer.
 
-  The source reads the active window's `document_symbols` list, which is populated by the parser from `tags.scm` queries. Buffers without tag support simply return no candidates.
+  `open/1` asks the parser for the active buffer's symbols, which come from its `tags.scm` query, and opens the picker with them in the source context. Buffers without tag support, or without a parser, open an empty picker.
   """
 
   @behaviour MingaEditor.UI.Picker.Source
 
   alias Minga.Buffer
   alias Minga.Language.Symbol
+  alias Minga.Parser.Manager, as: ParserManager
+  alias MingaEditor.PickerUI
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.Source
+
+  @doc """
+  Opens the picker on the active buffer's document symbols.
+
+  The parser request blocks the Editor until the answer arrives, at most the rest of the buffer's parse in flight, so keys typed after `SPC s i` reach the open picker.
+  """
+  @spec open(EditorState.t()) :: EditorState.t()
+  def open(%{workspace: %{buffers: %{active: buffer}}} = state) when is_pid(buffer) do
+    symbols = ParserManager.request_document_symbols(buffer, state.parser.parser_manager)
+    PickerUI.open(state, __MODULE__, %{document_symbols: symbols})
+  end
 
   @impl true
   @spec title() :: String.t()
@@ -20,9 +33,11 @@ defmodule MingaEditor.UI.Picker.SymbolSource do
 
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
-  def candidates(%Context{document_symbols: symbols}) do
-    Enum.map(symbols, &format_candidate/1)
-  end
+  def candidates(%Context{picker_ui: %{context: %{document_symbols: symbols}}})
+      when is_list(symbols),
+      do: Enum.map(symbols, &format_candidate/1)
+
+  def candidates(%Context{}), do: []
 
   @impl true
   @spec on_select(Item.t(), EditorState.t()) :: EditorState.t()

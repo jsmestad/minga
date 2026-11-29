@@ -13,7 +13,9 @@ defmodule Minga.Bench.HighlightPipeline do
 
     * Parser: `zig build highlight-bench` replays the parser's `edit_buffer` work for every edit of every
       fixture. Every edit runs the full highlight query on the incrementally reparsed tree. It reports
-      query-cursor matches and captures per result kind, spans, bytes per message, and stage times.
+      query-cursor matches and captures per result kind, spans, bytes per message, and stage times. After each
+      edit it also makes one text-object target request and one document symbols request on the edited tree
+      (#4477) and reports their work under `requests`; an edit itself computes neither.
     * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real
       `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed
       as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders,
@@ -248,14 +250,31 @@ defmodule Minga.Bench.HighlightPipeline do
         {output, 0} ->
           output
           |> String.split("\n", trim: true)
-          |> Enum.map(&JSON.decode!/1)
-          |> Enum.map(&Map.put(&1, "fixture", fixture.name))
+          |> Enum.map(&(&1 |> JSON.decode!() |> Map.put("fixture", fixture.name) |> check_requests_counted!()))
 
         {output, status} ->
           raise "highlight-bench failed on #{fixture.name} (#{status}):\n#{output}"
       end
     end)
   end
+
+  # Positive control for the per-edit zeros: on the gated fixture the target request finds a function and both
+  # requests count query work. If they did not, a removed or renamed counter would make every gated zero pass, so
+  # the run stops instead.
+  defp check_requests_counted!(%{"fixture" => @gated_fixture} = record) do
+    requests = record["counts"]["requests"]
+    target = requests["textobject_target"]
+    symbols = requests["document_symbols"]
+
+    if target["found"] != true or target["captures"] == 0 or symbols["captures"] == 0 do
+      raise "#{@gated_fixture}/#{record["edit"]}: the text-object target and symbols requests counted no work " <>
+              "(#{inspect(requests)}); the per-edit zeros would prove nothing"
+    end
+
+    record
+  end
+
+  defp check_requests_counted!(record), do: record
 
   # ── Gated counts ─────────────────────────────────────────────────────────────
 
@@ -268,8 +287,13 @@ defmodule Minga.Bench.HighlightPipeline do
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
     * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
       that makes the full query more expensive fails.
-    * `parser.elixir_7000.<edit>.textobject_positions.captures`: captures the text-object positions query
-      visits per edit (the quadratic query of #4457).
+    * `parser.elixir_7000.<edit>.textobject_positions.captures` and `.symbols.captures`: captures the
+      text-object positions and document symbols queries visit per edit. An edit runs neither (#4477), so
+      both are budgeted at 0.
+    * `parser.elixir_7000.<edit>.requests.textobject_target.captures` and
+      `.requests.document_symbols.captures`: the same queries' work when the editor asks for a target or for
+      symbols. These are the positive control for the zeros above: if the counters stopped seeing the queries,
+      these would read 0 too, and the gate fails a count that is 0 where the baseline is not.
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -286,13 +310,25 @@ defmodule Minga.Bench.HighlightPipeline do
          record["counts"]["rows_emitted"]}
       end
 
-    parser =
+    gated_parser_records =
       for %{"fixture" => @gated_fixture, "edit" => edit} = record <- parser_records,
           edit != "cold",
-          query <- ["highlights", "textobject_positions"],
+          do: record
+
+    parser =
+      for %{"edit" => edit} = record <- gated_parser_records,
+          query <- ["highlights", "textobject_positions", "symbols"],
           into: %{} do
         {"parser.#{@gated_fixture}.#{edit}.#{query}.captures",
          record["counts"]["work"][query]["captures"]}
+      end
+
+    requests =
+      for %{"edit" => edit} = record <- gated_parser_records,
+          request <- ["textobject_target", "document_symbols"],
+          into: %{} do
+        {"parser.#{@gated_fixture}.#{edit}.requests.#{request}.captures",
+         record["counts"]["requests"][request]["captures"]}
       end
 
     unstable =
@@ -303,7 +339,7 @@ defmodule Minga.Bench.HighlightPipeline do
     if unstable != [],
       do: IO.puts("WARNING: counts differed between repetitions: #{inspect(unstable)}")
 
-    hydrations |> Map.merge(rows) |> Map.merge(parser)
+    hydrations |> Map.merge(rows) |> Map.merge(parser) |> Map.merge(requests)
   end
 
   defp write_baseline(result, options) do
@@ -357,12 +393,15 @@ defmodule Minga.Bench.HighlightPipeline do
           "hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
+          "requested positions=#{c["requests"]["textobject_target"]["captures"]} " <>
+          "requested symbols=#{c["requests"]["document_symbols"]["captures"]} " <>
           "folds=#{w["folds"]["captures"]} spans=#{c["spans"]} bytes=#{c["bytes"]["total"]} " <>
           "(spans #{c["bytes"]["spans"]}, line_spans #{c["bytes"]["line_spans"]}) " <>
           "| parse #{time(t["parse"])} highlights #{time(t["highlights"])} " <>
           "encode #{time(t["encode_highlights"])} line_spans #{time(t["encode_line_spans"])} " <>
           "(injected parse #{time(t["injected_parse"])}) folds #{time(t["folds"])} " <>
-          "positions #{time(t["textobjects"])} symbols #{time(t["symbols"])} total #{time(t["total"])}"
+          "total #{time(t["total"])} | requests: target #{time(t["request_textobject_target"])} " <>
+          "symbols #{time(t["request_document_symbols"])}"
       )
     end
 

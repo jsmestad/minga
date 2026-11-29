@@ -328,7 +328,7 @@ defmodule MingaEditor.Commands.Lsp do
 
   command(:document_symbols, "Document symbols",
     requires_buffer: true,
-    execute: fn state -> PickerUI.open(state, MingaEditor.UI.Picker.SymbolSource) end
+    execute: &MingaEditor.UI.Picker.SymbolSource.open/1
   )
 
   command(:selection_expand, "Smart selection expand",

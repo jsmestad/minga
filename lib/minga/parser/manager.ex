@@ -53,6 +53,8 @@ defmodule Minga.Parser.Manager do
   alias Minga.Parser.SnippetState
   alias Minga.Parser.StructuralNavResult
 
+  require Protocol
+
   # ── Restart constants ──
 
   @default_highlight_timeout_ms 50
@@ -191,6 +193,69 @@ defmodule Minga.Parser.Manager do
     )
   catch
     :exit, _ -> nil
+  end
+
+  @doc """
+  Requests the start of the next or previous text object of one kind synchronously.
+
+  Like `request_textobject/5`, the request reaches the parser only after the parse that includes every buffer change made before the call, so a motion pressed right after typing sees the edited tree. It then blocks until the answer arrives or the request times out.
+
+  `count` picks the `count`-th target strictly after (`:next`) or before (`:prev`) the position, or the farthest one when fewer exist.
+
+  Returns `{row, col}`, or `nil` when there is no target, the parser is unavailable, or the request times out.
+  """
+  @spec request_textobject_target(
+          pid(),
+          non_neg_integer(),
+          non_neg_integer(),
+          Protocol.textobject_kind(),
+          Protocol.textobject_direction(),
+          pos_integer(),
+          GenServer.server()
+        ) :: {non_neg_integer(), non_neg_integer()} | nil
+  def request_textobject_target(
+        buffer_pid,
+        row,
+        col,
+        kind,
+        direction,
+        count,
+        server \\ __MODULE__
+      )
+      when is_pid(buffer_pid) and is_integer(row) and row >= 0 and is_integer(col) and col >= 0 and
+             Protocol.is_textobject_kind(kind) and direction in [:next, :prev] and
+             Protocol.is_textobject_count(count) do
+    GenServer.call(
+      server,
+      {:request_textobject_target, buffer_pid, row, col, kind, direction, count,
+       @default_textobject_request_timeout_ms},
+      @default_textobject_request_timeout_ms + @request_client_timeout_slack_ms
+    )
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc """
+  Requests the buffer's tree-sitter document symbols synchronously.
+
+  Fenced like `request_textobject_target/7`: the answer comes from a tree that includes every buffer change made before the call.
+
+  Returns the symbols sorted by position, or `[]` when the language has none, the parser is unavailable, or the request times out.
+  """
+  @spec request_document_symbols(pid(), GenServer.server()) :: [Minga.Language.Symbol.t()]
+  def request_document_symbols(buffer_pid, server \\ __MODULE__) when is_pid(buffer_pid) do
+    request = {:request_document_symbols, buffer_pid, @default_textobject_request_timeout_ms}
+
+    case GenServer.call(
+           server,
+           request,
+           @default_textobject_request_timeout_ms + @request_client_timeout_slack_ms
+         ) do
+      symbols when is_list(symbols) -> symbols
+      nil -> []
+    end
+  catch
+    :exit, _ -> []
   end
 
   @doc """
@@ -424,6 +489,22 @@ defmodule Minga.Parser.Manager do
   def handle_call({:request_textobject, buffer, row, col, capture, timeout}, from, state) do
     enqueue_request(state, buffer, from, timeout, fn id, request_id ->
       Protocol.encode_request_textobject(id, request_id, row, col, capture)
+    end)
+  end
+
+  def handle_call(
+        {:request_textobject_target, buffer, row, col, kind, direction, count, timeout},
+        from,
+        state
+      ) do
+    enqueue_request(state, buffer, from, timeout, fn id, request_id ->
+      Protocol.encode_request_textobject_target(id, request_id, row, col, kind, direction, count)
+    end)
+  end
+
+  def handle_call({:request_document_symbols, buffer, timeout}, from, state) do
+    enqueue_request(state, buffer, from, timeout, fn id, request_id ->
+      Protocol.encode_request_document_symbols(id, request_id)
     end)
   end
 

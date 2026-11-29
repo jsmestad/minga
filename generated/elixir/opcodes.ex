@@ -124,6 +124,10 @@ defmodule Minga.Protocol.Opcodes do
   def request_structural_nav, do: 0x2F
   @spec set_tags_query() :: non_neg_integer()
   def set_tags_query, do: 0x40
+  @spec request_textobject_target() :: non_neg_integer()
+  def request_textobject_target, do: 0x42
+  @spec request_document_symbols() :: non_neg_integer()
+  def request_document_symbols, do: 0x43
 
   # Parser Responses
   @spec highlight_spans() :: non_neg_integer()
@@ -144,8 +148,8 @@ defmodule Minga.Protocol.Opcodes do
   def indent_result, do: 0x37
   @spec textobject_result() :: non_neg_integer()
   def textobject_result, do: 0x38
-  @spec textobject_positions() :: non_neg_integer()
-  def textobject_positions, do: 0x39
+  @spec textobject_target_result() :: non_neg_integer()
+  def textobject_target_result, do: 0x39
   @spec conceal_spans() :: non_neg_integer()
   def conceal_spans, do: 0x3A
   @spec request_reparse() :: non_neg_integer()
@@ -154,8 +158,8 @@ defmodule Minga.Protocol.Opcodes do
   def match_item_result, do: 0x3C
   @spec node_info() :: non_neg_integer()
   def node_info, do: 0x3D
-  @spec document_symbols() :: non_neg_integer()
-  def document_symbols, do: 0x3E
+  @spec document_symbols_result() :: non_neg_integer()
+  def document_symbols_result, do: 0x3E
   @spec parse_complete() :: non_neg_integer()
   def parse_complete, do: 0x3F
   @spec highlight_line_spans() :: non_neg_integer()

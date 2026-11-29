@@ -55,7 +55,6 @@ defmodule MingaEditor.Commands do
   alias MingaEditor.LspActions
   alias MingaEditor.MinibufferData
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.Window
   alias Minga.Keymap
   alias Minga.Keymap.Bindings
   alias Minga.Mode
@@ -511,45 +510,13 @@ defmodule MingaEditor.Commands do
   def execute(state, {:next_presented_review_change, _target} = command),
     do: InFileReview.sequence(state, command, &InFileReview.move_presented/2)
 
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:goto_next_textobject, type})
-      when is_pid(buf) do
-    {row, col} = Buffer.cursor(buf)
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:goto_next_textobject, kind})
+      when is_pid(buf),
+      do: goto_textobject(state, buf, kind, :next)
 
-    case MingaEditor.Session.State.active_window_struct(state.workspace) do
-      nil ->
-        state
-
-      %Window{} = win ->
-        case Window.next_textobject(win, type, {row, col}) do
-          nil ->
-            state
-
-          {target_row, target_col} ->
-            Buffer.move_to(buf, {target_row, target_col})
-            state
-        end
-    end
-  end
-
-  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:goto_prev_textobject, type})
-      when is_pid(buf) do
-    {row, col} = Buffer.cursor(buf)
-
-    case MingaEditor.Session.State.active_window_struct(state.workspace) do
-      nil ->
-        state
-
-      %Window{} = win ->
-        case Window.prev_textobject(win, type, {row, col}) do
-          nil ->
-            state
-
-          {target_row, target_col} ->
-            Buffer.move_to(buf, {target_row, target_col})
-            state
-        end
-    end
-  end
+  def execute(%{workspace: %{buffers: %{active: buf}}} = state, {:goto_prev_textobject, kind})
+      when is_pid(buf),
+      do: goto_textobject(state, buf, kind, :prev)
 
   # ── Macro commands (return action tuples) ─────────────────────────────────
 
@@ -882,6 +849,34 @@ defmodule MingaEditor.Commands do
   end
 
   defp record_jump_if_moved(state, _buf, _from, _from_line), do: state
+
+  # `]f` and its kin move to the start of the next or previous text object strictly after or before the cursor,
+  # without wrapping, a message or a jump. The keymap discards the count.
+  # The request blocks the Editor, as `vif`, `%` and structural navigation do, so later keys see the moved cursor.
+  # The parser answers from a tree that includes every edit made before the request, so the motion lands right even
+  # straight after typing; the wait is at most the rest of that buffer's parse in flight.
+  @spec goto_textobject(state(), pid(), Minga.Parser.Protocol.textobject_kind(), :next | :prev) ::
+          state()
+  defp goto_textobject(state, buf, kind, direction) do
+    {row, col} = Buffer.cursor(buf)
+
+    case ParserManager.request_textobject_target(
+           buf,
+           row,
+           col,
+           kind,
+           direction,
+           1,
+           state.parser.parser_manager
+         ) do
+      nil ->
+        state
+
+      {_row, _col} = target ->
+        Buffer.move_to(buf, target)
+        state
+    end
+  end
 
   # ── Public buffer helpers (called directly from Editor) ───────────────────
 

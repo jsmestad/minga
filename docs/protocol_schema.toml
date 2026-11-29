@@ -587,6 +587,21 @@ name = "set_tags_query"
 value = 0x40
 direction = "beam_to_parser"
 
+# The start of the next or previous text object of one kind, answered from the buffer's current tree (#4477).
+# 0x20-0x2F are taken, so the parser's on-request queries follow set_tags_query.
+[[opcodes]]
+category = "parser_commands"
+name = "request_textobject_target"
+value = 0x42
+direction = "beam_to_parser"
+
+# The buffer's document symbols, answered from its current tree (#4477).
+[[opcodes]]
+category = "parser_commands"
+name = "request_document_symbols"
+value = 0x43
+direction = "beam_to_parser"
+
 # Parser responses.
 [[opcodes]]
 category = "parser_responses"
@@ -642,9 +657,10 @@ name = "textobject_result"
 value = 0x38
 direction = "parser_to_beam"
 
+# The answer to request_textobject_target. Until #4477 this value pushed every text-object position after each parse.
 [[opcodes]]
 category = "parser_responses"
-name = "textobject_positions"
+name = "textobject_target_result"
 value = 0x39
 direction = "parser_to_beam"
 
@@ -672,9 +688,10 @@ name = "node_info"
 value = 0x3D
 direction = "parser_to_beam"
 
+# The answer to request_document_symbols. Until #4477 this value pushed every symbol after each parse.
 [[opcodes]]
 category = "parser_responses"
-name = "document_symbols"
+name = "document_symbols_result"
 value = 0x3E
 direction = "parser_to_beam"
 

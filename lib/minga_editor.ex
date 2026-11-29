@@ -2174,7 +2174,6 @@ defmodule MingaEditor do
   # 2. Deltas arriving mid-window are picked up by the pending timer.
   # 3. The timer fires, renders the latest state, and clears the guard
   #    so the next delta can schedule again.
-  # apply_textobject_positions moved to HighlightHandler
 
   @spec schedule_render_delay_ms(state(), non_neg_integer()) :: non_neg_integer()
   def schedule_render_delay_ms(%EditorState{} = state, delay_ms)

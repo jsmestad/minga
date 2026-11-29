@@ -7,7 +7,6 @@ defmodule MingaEditor.UI.Picker.SymbolSourceTest do
 
   alias Minga.Buffer
   alias Minga.Language.Symbol
-  alias MingaEditor.State, as: EditorState
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.SymbolSource
@@ -15,15 +14,16 @@ defmodule MingaEditor.UI.Picker.SymbolSourceTest do
   import MingaEditor.RenderPipeline.TestHelpers
 
   describe "candidates/1" do
-    test "returns no candidates when the active window has no document symbols" do
+    test "returns no candidates without document symbols in the source context" do
       ctx = base_state() |> Context.from_editor_state()
 
       assert SymbolSource.candidates(ctx) == []
+      assert SymbolSource.candidates(Context.from_editor_state(base_state(), %{})) == []
     end
 
     test "formats symbols with jump position, name, kind, and one-based line" do
       symbol = %Symbol{kind: :function, name: "run", range: {2, 4, 3, 8}}
-      ctx = [symbol] |> state_with_symbols() |> Context.from_editor_state()
+      ctx = Context.from_editor_state(base_state(), %{document_symbols: [symbol]})
 
       assert [item] = SymbolSource.candidates(ctx)
       assert %Item{id: {2, 4}, label: label, description: "line 3", annotation: "function"} = item
@@ -40,27 +40,5 @@ defmodule MingaEditor.UI.Picker.SymbolSourceTest do
       assert new_state == MingaEditor.WindowFocus.remember_active_cursor(state)
       assert Buffer.cursor(state.workspace.buffers.active) == {2, 1}
     end
-  end
-
-  @spec state_with_symbols([Symbol.t()]) :: EditorState.t()
-  defp state_with_symbols(symbols) do
-    state = base_state()
-
-    then(state, fn state ->
-      %{
-        state
-        | workspace:
-            then(state.workspace, fn workspace ->
-              MingaEditor.Session.State.set_windows(
-                workspace,
-                MingaEditor.State.Windows.set_document_symbols_for_buffer(
-                  state.workspace.windows,
-                  state.workspace.buffers.active,
-                  symbols
-                )
-              )
-            end)
-      }
-    end)
   end
 end

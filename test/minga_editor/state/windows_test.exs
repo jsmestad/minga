@@ -1,7 +1,6 @@
 defmodule MingaEditor.State.WindowsTest do
   use ExUnit.Case, async: true
 
-  alias Minga.Language.Symbol
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
@@ -132,25 +131,6 @@ defmodule MingaEditor.State.WindowsTest do
       ws = Windows.replace_window(ws, 2, window)
       assert Map.fetch!(ws.map, 2).cursor == {10, 5}
       assert Map.fetch!(ws.map, 1).cursor == {0, 0}
-    end
-
-    test "sets document symbols in every pane showing the target buffer only" do
-      other_buffer = start_supervised!({Agent, fn -> nil end})
-      other_symbols = [%Symbol{kind: :function, name: "other", range: {0, 0, 0, 4}}]
-
-      other_window =
-        3
-        |> Window.new(other_buffer, 24, 40)
-        |> Window.set_document_symbols(other_symbols)
-
-      ws = split_windows() |> Windows.add_window(other_window)
-      symbols = [%Symbol{kind: :function, name: "run", range: {2, 4, 3, 8}}]
-
-      ws = Windows.set_document_symbols_for_buffer(ws, self(), symbols)
-
-      assert {:ok, %Window{document_symbols: ^symbols}} = Windows.fetch(ws, 1)
-      assert {:ok, %Window{document_symbols: ^symbols}} = Windows.fetch(ws, 2)
-      assert {:ok, ^other_window} = Windows.fetch(ws, 3)
     end
   end
 

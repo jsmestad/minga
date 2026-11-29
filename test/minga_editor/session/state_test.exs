@@ -10,7 +10,6 @@ defmodule MingaEditor.Session.StateTest do
 
   alias Minga.Mode
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Language.Symbol
   alias MingaEditor.VimState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Tab.Context
@@ -67,50 +66,15 @@ defmodule MingaEditor.Session.StateTest do
       assert Content.buffer_pid(result_window.content) == nil
     end
 
-    test "clears document symbols when the active window switches buffers" do
-      state = base_state(content: "defmodule First do\nend\n")
-      win_id = state.workspace.windows.active
-      {:ok, new_buf} = BufferProcess.start_link(content: "plain text")
-      symbols = [%Symbol{kind: :module, name: "First", range: {0, 0, 1, 3}}]
-
-      workspace =
-        state.workspace
-        |> SessionState.replace_window(
-          win_id,
-          Window.set_document_symbols(Map.fetch!(state.workspace.windows.map, win_id), symbols)
-        )
-        |> then(fn ws ->
-          %{
-            ws
-            | buffers: %{
-                ws.buffers
-                | active: new_buf,
-                  list: [ws.buffers.active, new_buf],
-                  active_index: 1
-              }
-          }
-        end)
-
-      synced = SessionState.activate_buffer(workspace, workspace.buffers)
-      window = Map.fetch!(synced.windows.map, win_id)
-
-      assert window.document_symbols == []
-    end
-
-    test "preserves window observations when the requested buffer is already active" do
+    test "preserves the window when the requested buffer is already active" do
       state = base_state(content: "defmodule Same do\nend\n")
       window_id = state.workspace.windows.active
-      symbols = [%Symbol{kind: :module, name: "Same", range: {0, 0, 1, 3}}]
-
-      workspace =
-        SessionState.replace_window(
-          state.workspace,
-          window_id,
-          Window.set_document_symbols(Map.fetch!(state.workspace.windows.map, window_id), symbols)
-        )
+      workspace = state.workspace
 
       activated = SessionState.activate_buffer(workspace, workspace.buffers)
-      assert Map.fetch!(activated.windows.map, window_id).document_symbols == symbols
+
+      assert Map.fetch!(activated.windows.map, window_id) ==
+               Map.fetch!(workspace.windows.map, window_id)
     end
 
     test "leaves the launchpad with editor scope and clears stale hover observations" do
