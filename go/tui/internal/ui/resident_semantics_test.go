@@ -124,9 +124,9 @@ func TestResidentRecoveryKeyframeAcceptsPositiveRowRevisionAndPointDiagnostic(t 
 func TestResidentTextSpansRemainSearchAndDocumentHighlightAuthority(t *testing.T) {
 	model, window := residentSemanticFixture(t)
 	row, _ := model.residentRows[7].get(4)
-	withBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil)
+	withBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil, "")
 	row.Spans = nil
-	withoutBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil)
+	withoutBakedSpan := model.renderRowAt(window, row, 4, 1, 12, false, 0, nil, "")
 	if withBakedSpan == withoutBakedSpan || xansi.Strip(withBakedSpan) != xansi.Strip(withoutBakedSpan) {
 		t.Fatal("resident rendering must preserve baked search/document span styling without duplicate viewport overlays")
 	}

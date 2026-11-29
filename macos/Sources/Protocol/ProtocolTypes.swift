@@ -1642,6 +1642,7 @@ public enum Wire {
         public let contentWidth: UInt16
 
         public let cursorLine: UInt32
+        public let cursorDiagnostic: String?
         public let lineNumberStyle: LineNumberStyle
         public let lineNumberWidth: UInt8
         public let signColWidth: UInt8
@@ -1660,7 +1661,7 @@ public enum Wire {
         }
 
         /// Creates resolved gutter state from an immutable entry collection.
-        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entries: GutterEntries, authorship: GutterAuthorship? = nil) {
+        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entries: GutterEntries, authorship: GutterAuthorship? = nil, cursorDiagnostic: String? = nil) {
             self.windowId = windowId
             self.contentRow = contentRow
             self.contentCol = contentCol
@@ -1668,6 +1669,7 @@ public enum Wire {
             self.isActive = isActive
             self.contentWidth = contentWidth
             self.cursorLine = cursorLine
+            self.cursorDiagnostic = cursorDiagnostic
             self.lineNumberStyle = lineNumberStyle
             self.lineNumberWidth = lineNumberWidth
             self.signColWidth = signColWidth
@@ -1694,6 +1696,7 @@ public enum Wire {
         public let isActive: Bool
         public let contentWidth: UInt16
         public let cursorLine: UInt32
+        public let cursorDiagnostic: String?
         public let lineNumberStyle: LineNumberStyle
         public let lineNumberWidth: UInt8
         public let signColWidth: UInt8
@@ -1701,7 +1704,7 @@ public enum Wire {
         public let authorshipUpdate: GutterAuthorshipUpdate?
 
         /// Creates one unresolved gutter transition from decoded wire fields.
-        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entryUpdate: GutterEntryUpdate, authorshipUpdate: GutterAuthorshipUpdate? = nil) {
+        public init(windowId: UInt16, contentRow: UInt16, contentCol: UInt16, contentHeight: UInt16, isActive: Bool, contentWidth: UInt16, cursorLine: UInt32, lineNumberStyle: LineNumberStyle, lineNumberWidth: UInt8, signColWidth: UInt8, entryUpdate: GutterEntryUpdate, authorshipUpdate: GutterAuthorshipUpdate? = nil, cursorDiagnostic: String? = nil) {
             self.windowId = windowId
             self.contentRow = contentRow
             self.contentCol = contentCol
@@ -1709,6 +1712,7 @@ public enum Wire {
             self.isActive = isActive
             self.contentWidth = contentWidth
             self.cursorLine = cursorLine
+            self.cursorDiagnostic = cursorDiagnostic
             self.lineNumberStyle = lineNumberStyle
             self.lineNumberWidth = lineNumberWidth
             self.signColWidth = signColWidth
@@ -1725,7 +1729,8 @@ public enum Wire {
                 cursorLine: gutter.cursorLine, lineNumberStyle: gutter.lineNumberStyle,
                 lineNumberWidth: gutter.lineNumberWidth, signColWidth: gutter.signColWidth,
                 entryUpdate: .replace(gutter.entries),
-                authorshipUpdate: gutter.authorship.map { .snapshot(revision: $0.revision, regions: $0.index.map(\.region)) }
+                authorshipUpdate: gutter.authorship.map { .snapshot(revision: $0.revision, regions: $0.index.map(\.region)) },
+                cursorDiagnostic: gutter.cursorDiagnostic
             )
         }
 
@@ -1767,7 +1772,7 @@ public enum Wire {
                 contentHeight: contentHeight, isActive: isActive, contentWidth: contentWidth,
                 cursorLine: cursorLine, lineNumberStyle: lineNumberStyle,
                 lineNumberWidth: lineNumberWidth, signColWidth: signColWidth,
-                entries: entries, authorship: authorship
+                entries: entries, authorship: authorship, cursorDiagnostic: cursorDiagnostic
             )
         }
     }

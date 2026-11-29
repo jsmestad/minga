@@ -125,6 +125,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_gutter_authorship 0x06
   @section_gutter_authorship_added 0x07
   @section_gutter_authorship_removed 0x08
+  @section_gutter_cursor_diagnostic 0x09
   @authored_regions_per_section div(65_535 - 2, 21)
   @no_fold_range 0xFFFF_FFFF
 
@@ -1188,7 +1189,9 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       [
         encode_gutter_section(@section_gutter_window, window_payload),
         encode_gutter_section(@section_gutter_config, config_payload)
-      ] ++ gutter_entry_sections(gutter.entries, retain?) ++ authorship_sections(authorship)
+      ] ++
+        gutter_entry_sections(gutter.entries, retain?) ++
+        authorship_sections(authorship) ++ gutter_cursor_diagnostic(gutter.cursor_diagnostic)
 
     command
     |> Writer.new()
@@ -1196,6 +1199,20 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     |> Writer.uint8(:section_count, Enum.count(sections))
     |> Writer.append(sections)
     |> Writer.finish()
+  end
+
+  @spec gutter_cursor_diagnostic(String.t() | nil) :: [binary()]
+  defp gutter_cursor_diagnostic(nil), do: []
+
+  defp gutter_cursor_diagnostic(message) do
+    payload =
+      :gui_gutter
+      |> Writer.new()
+      |> Writer.uint16(:cursor_diagnostic_length, byte_size(message), 4096)
+      |> Writer.append(message)
+      |> Writer.to_iodata()
+
+    [encode_gutter_section(@section_gutter_cursor_diagnostic, payload)]
   end
 
   @spec gutter_entry_sections([GutterEntry.t()] | Gutter.ResidentRows.t(), boolean()) :: [
@@ -1336,7 +1353,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     |> Writer.uint32(:authored_last_line, last)
   end
 
-  @spec encode_gutter_section(non_neg_integer(), binary()) :: binary()
+  @spec encode_gutter_section(non_neg_integer(), iodata()) :: binary()
   defp encode_gutter_section(section_id, payload) do
     :gui_gutter
     |> Writer.new()

@@ -7,12 +7,12 @@
 ## text
  ▌  storyboard.ex *
   / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ minga.review.in_file ❯ lib ❯ storyboard.ex
-▾  1  defmodule UsageLimit do
-   2 ▚  def label, do: "Your plan limit applies"
-   1 ▐  def window, do: 45
-   2 ▐  def retry?, do: true
-   3  end
-   4
+ 1▾   defmodule UsageLimit do
+ 2   ▚  def label, do: "Your plan limit applies"
+ 1   ▐  def window, do: 45
+ 2   ▐  def retry?, do: true
+ 3    end
+ 4
       ~
       ~
       ~
@@ -62,8 +62,9 @@ progress
 1 67-69 #4c4f69 #eff1f5 -
 1 70-72 #8c8fa1 #eff1f5 -
 1 73-149 #4c4f69 #eff1f5 -
-2 0-1 #8c8fa1 #eff1f5 -
-2 2-4 #5c5f77 #eff1f5 -
+2 0-1 #5c5f77 #eff1f5 -
+2 2-2 #8c8fa1 #eff1f5 -
+2 3-4 #5c5f77 #eff1f5 -
 2 5-5 #4c4f69 #eff1f5 -
 2 6-14 #8839ef #eff1f5 bold
 2 15-15 #4c4f69 #eff1f5 -
@@ -104,11 +105,12 @@ progress
 5 20-23 #d20f39 #eff1f5 -
 5 24-27 #fe640b #eff1f5 bold
 5 28-149 #4c4f69 #eff1f5 -
-6 0-5 #5c5f77 #eff1f5 -
+6 0-4 #5c5f77 #eff1f5 -
+6 5-5 #4c4f69 #eff1f5 -
 6 6-8 #8839ef #eff1f5 bold
 6 9-149 #4c4f69 #eff1f5 -
-7 0-5 #5c5f77 #eff1f5 -
-7 6-149 #4c4f69 #eff1f5 -
+7 0-4 #5c5f77 #eff1f5 -
+7 5-149 #4c4f69 #eff1f5 -
 8 0-5 #5c5f77 #eff1f5 -
 8 6-149 #8c8fa1 #eff1f5 -
 9 0-5 #5c5f77 #eff1f5 -

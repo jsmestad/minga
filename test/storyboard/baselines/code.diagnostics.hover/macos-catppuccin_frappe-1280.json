@@ -224,17 +224,6 @@
    ],
    "part": "modeline.modeText",
    "text": "NORMAL"
-  },
-  {
-   "baseline": 819.5,
-   "frame": [
-    609.5,
-    809,
-    185,
-    14
-   ],
-   "part": "notice.message",
-   "text": "\u26a0 Unused argument name [Expert]"
   }
  ],
  "scenario": "code.diagnostics.hover",

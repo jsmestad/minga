@@ -142,6 +142,14 @@ def shared_capture_support(before_registry, after_registry, before_fixtures, aft
                         if replacement.count(initializer) != 1:
                             raise ValueError("expected one AppState initializer in the production preview fixture")
                         replacement = replacement.replace(initializer, initializer + readiness, 1)
+                elif signature == "static func statusBarUpdate(":
+                    # The base still builds against its own wire types when the proposal retires this field.
+                    hint = 'diagnosticHint: "",'
+                    if hint in original and hint not in replacement:
+                        next_argument = "            backgroundSubagentCount:"
+                        if replacement.count(next_argument) != 1:
+                            raise ValueError("expected one insertion point for the base status bar diagnostic hint")
+                        replacement = replacement.replace(next_argument, f"            {hint}\n{next_argument}", 1)
                 current = current[:old_start] + replacement + current[old_end:]
             elif signature == "static var themeSlots:":
                 insertion = current.index("public enum PreviewFixtures {") + len("public enum PreviewFixtures {")
@@ -153,7 +161,7 @@ def shared_capture_support(before_registry, after_registry, before_fixtures, aft
                 "path": f"macos/Sources/{filename}", "member": signature,
                 "originalSha256": hashlib.sha256(original.encode()).hexdigest(),
                 "sha256": hashlib.sha256(replacement.encode()).hexdigest(),
-                "scope": "shared fixture contents and frozen motion with revision-local startup readiness",
+                "scope": "shared fixture contents and frozen motion with revision-local startup and wire requirements",
             })
         if filename == "PreviewRegistry.swift":
             before_registry = current

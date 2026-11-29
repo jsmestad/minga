@@ -9,7 +9,7 @@
 # ---- TUI -----------------------------------------------------------------------------------------------------
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
@@ -23,7 +23,7 @@ reason = "Empty-line tildes, fold marks, separators and icon colours miss 3:1 in
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "text"
 rule = "contrast"
@@ -36,7 +36,7 @@ reason = "Syntax colours, muted comment and gutter text, separators and chips mi
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "text"
 rule = "contrast"
@@ -139,7 +139,7 @@ reason = "Which-key group names, counts and hint words use the text_muted role (
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
@@ -177,7 +177,7 @@ reason = "Empty-line tildes, fold marks, separators and icon colours miss 3:1 in
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.open_dir.restored", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "text"
 rule = "contrast"
@@ -412,7 +412,7 @@ issue = 4137
 # ---- macOS ---------------------------------------------------------------------------------------------------
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
 frontend = "macos"
 part = "editor.code"
 rule = "contrast"
@@ -426,7 +426,7 @@ reason = "Syntax colours, comments and line numbers in the editor miss 4.5:1 in 
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
+scenario = ["edit.plain", "edit.visual", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
 frontend = "macos"
 part = "editor.code"
 rule = "contrast"
@@ -441,7 +441,7 @@ reason = "Syntax colours, comments and line numbers in the editor miss 4.5:1 in 
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "macos"
 part = "modeline.segment"
 rule = "contrast"
@@ -724,7 +724,7 @@ reason = "Syntax colours on the cursor line miss 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
 frontend = "macos"
 part = "breadcrumb.segment"
 rule = "contrast"
@@ -736,7 +736,7 @@ reason = "The breadcrumb.segment text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
 frontend = "macos"
 part = "breadcrumb.segment"
 rule = "contrast"
@@ -748,7 +748,7 @@ reason = "The breadcrumb.segment text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
 frontend = "macos"
 part = "breadcrumb.segment"
 rule = "contrast"
@@ -760,7 +760,7 @@ reason = "The breadcrumb.segment text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
 frontend = "macos"
 part = "modeline.modePill"
 rule = "contrast"
@@ -772,7 +772,7 @@ reason = "The modeline.modePill text misses 4.5:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.empty", "start.open_dir.home", "start.open_dir.not_project", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.queue", "minga.queue.empty", "minga.subagent.peek", "minga.tasks.child_selected", "minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"]
 frontend = "macos"
 part = "modeline.modeText"
 rule = "contrast"
@@ -929,14 +929,13 @@ reason = "Empty-state copy, next-step keys and the echo line use this theme's mu
 issue = 4137
 
 [[exception]]
-scenario = ["files.tree.empty", "git.status.clean", "start.open_dir.restored"]
+scenario = ["files.tree.empty", "git.status.clean"]
 frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
 pairs = [
   "#8c8fa1 on #ccd0da",
-  "#a86d10 on #e6e9ef",
   "#ccd0da on #1e66f5",
 ]
 reason = "Empty-state copy, next-step keys and the echo line use this theme's muted text and accent colours, which miss 4.5:1."
@@ -1431,7 +1430,6 @@ pairs = [
   "#8caaee on #414559",
   "#c6d0f5 on #626880",
   "#ca9ee6 on #414559",
-  "#e78284 on #414559",
   "#ef9f76 on #414559",
 ]
 reason = "The drawer's muted text, counts, ages, state words and tree glyphs come from the theme's tokens and miss their contrast target on the drawer surface or the list selection in this theme."
@@ -1457,7 +1455,6 @@ pairs = [
   "#8c8fa1 on #ccd0da",
   "#8c8fa1 on #eff1f5",
   "#ccd0da on #1e66f5",
-  "#d20f39 on #ccd0da",
   "#d35400 on #ccd0da",
   "#d35400 on #e6e9ef",
   "#df8e1d on #eff1f5",
@@ -1725,7 +1722,7 @@ reason = "Existing muted code-area ink in Frappé misses text contrast."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.working", "chrome.tooltip"]
+scenario = ["edit.working", "chrome.tooltip", "code.diagnostics.in_file"]
 frontend = "macos"
 part = "editor.code"
 rule = "contrast"
@@ -2028,16 +2025,6 @@ reason = "The existing muted breadcrumb ink remains visible above the card."
 issue = 4137
 
 [[exception]]
-scenario = "code.diagnostics.hover"
-frontend = "macos"
-part = "editor.code"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eebf7a on #eff1f6"]
-reason = "The existing diagnostic underline appears in the editor sample outside the card."
-issue = 4137
-
-[[exception]]
 scenario = "minga.hover.attribution"
 frontend = "macos"
 part = "editor.code"
@@ -2085,26 +2072,6 @@ rule = "contrast"
 theme = "catppuccin_latte"
 pairs = ["#eff1f5 on #1f66f5"]
 reason = "The existing Latte Normal pill appears below the card."
-issue = 4137
-
-[[exception]]
-scenario = "code.diagnostics.hover"
-frontend = "macos"
-part = "modeline.segment"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#b38338 on #e6e9ef"]
-reason = "The warning count uses its existing modeline ink; it measures the same with the card hidden."
-issue = 4137
-
-[[exception]]
-scenario = "code.diagnostics.hover"
-frontend = "macos"
-part = "notice.message"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#7b7e92 on #e6e9ef"]
-reason = "The existing notice uses muted ink on the modeline surface."
 issue = 4137
 
 [[exception]]
@@ -2158,17 +2125,17 @@ reason = "The existing muted chrome text and Normal label use the same inks outs
 issue = 4137
 
 [[exception]]
-scenario = "code.diagnostics.hover"
+scenario = "code.diagnostics.in_file"
 frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
-pairs = ["#a86d10 on #e6e9ef", "#eff1f5 on #a86d10"]
-reason = "The warning count uses its existing ink. The source mark reverses the warning text's existing colour pair without changing its contrast."
+pairs = ["#fe640b on #eff1f5"]
+reason = "The existing Elixir literal ink is visible in the new fixture, as in the dirty-file control; diagnostic text and signs are not exempt."
 issue = 4137
 
 [[exception]]
-scenario = ["code.diagnostics.hover", "minga.hover.attribution"]
+scenario = "minga.hover.attribution"
 frontend = "tui"
 part = "text"
 rule = "contrast"

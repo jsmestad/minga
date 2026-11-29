@@ -3,7 +3,7 @@
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
 00│[storyboard.ex]
-01│!   1 greet(name)
+01│!   1 greet(name)  Expert: Unused argument name
 02│    1
 03│      ~
 04│      ~
@@ -23,6 +23,6 @@
 18│      ~
 19│      ~
 20│      ~
-21│NORMAL storyboard.ex 1:1/2 ⚠ Unused argument name [Expert]
+21│NORMAL storyboard.ex 1:1/2
 22│
 ────────────────────────────────────────────────────────────────────────────────

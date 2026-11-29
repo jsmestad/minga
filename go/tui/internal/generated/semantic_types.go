@@ -665,7 +665,6 @@ type GuiStatusBarDiagnostics struct {
 	Warnings uint16
 	Info     uint16
 	Hints    uint16
-	HintText string
 }
 
 type GuiStatusBarLanguage struct {
@@ -773,6 +772,10 @@ type GuiGutterAuthorship struct {
 	Kind         uint8
 	BaseRevision uint64
 	Revision     uint64
+}
+
+type GuiGutterCursorDiagnostic struct {
+	Message string
 }
 
 type GuiWindowViewportDeltaHeader struct {

@@ -7,21 +7,21 @@
 ## text
 Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan limit message (2 tabs)
  󰚩 Clarify the plan limit …   ▌  storyboard.ex
-   6  Clarify the plan limit message                                      │▾  3  defmodule UsageLimit do
-   5  Done · 1 file                                                       │   2    def label, do: "Rate limited"
-   4  ↩ Reply to Minga  q Close                                           │   1 │  def window, do: 45
-   3                                                                      │   4 │  def retry?, do: true
-   2                                                                      │   1  end
-   1  Unreviewed                                                          │   2
-   7                                                                      │      ~
-   1  Kept                                                                │      ~
-   2    lib/storyboard.ex · 2 changes                                     │      ~
-   3                                                                      │      ~
-   4  Rejected                                                            │      ~
-   5    lib/storyboard.ex · 1 change                                      │      ~
-   6                                                                      │      ~
-   7  Passt.                                                              │      ~
-   8                                                                      │      ~
+ 6    Clarify the plan limit message                                      │ 3▾   defmodule UsageLimit do
+ 5    Done · 1 file                                                       │ 2      def label, do: "Rate limited"
+ 4    ↩ Reply to Minga  q Close                                           │ 1   │  def window, do: 45
+ 3                                                                        │ 4   │  def retry?, do: true
+ 2                                                                        │ 1    end
+ 1    Unreviewed                                                          │ 2
+ 7                                                                        │      ~
+ 1    Kept                                                                │      ~
+ 2      lib/storyboard.ex · 2 changes                                     │      ~
+ 3                                                                        │      ~
+ 4    Rejected                                                            │      ~
+ 5      lib/storyboard.ex · 1 change                                      │      ~
+ 6                                                                        │      ~
+ 7    Passt.                                                              │      ~
+ 8                                                                        │      ~
       ~                                                                   │      ~
       ~                                                                   │      ~
       ~                                                                   │      ~
@@ -54,11 +54,12 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 1 28-29 #adb0bb #1a1d23 -
 1 30-30 #50a4e9 #1a1d23 bold
 1 31-149 #adb0bb #1a1d23 -
-2 0-5 #858892 #1a1d23 -
-2 6-73 #adb0bb #1a1d23 -
+2 0-4 #858892 #1a1d23 -
+2 5-73 #adb0bb #1a1d23 -
 2 74-74 #696c76 #1a1d23 -
-2 75-76 #595c66 #1a1d23 -
-2 77-79 #858892 #1a1d23 -
+2 75-76 #858892 #1a1d23 -
+2 77-77 #595c66 #1a1d23 -
+2 78-79 #858892 #1a1d23 -
 2 80-80 #adb0bb #1a1d23 -
 2 81-89 #dd97f1 #1a1d23 bold
 2 90-90 #adb0bb #1a1d23 -
@@ -66,11 +67,11 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 2 101-101 #adb0bb #1a1d23 -
 2 102-103 #dd97f1 #1a1d23 bold
 2 104-149 #adb0bb #1a1d23 -
-3 0-5 #858892 #1a1d23 -
-3 6-73 #adb0bb #1a1d23 -
+3 0-4 #858892 #1a1d23 -
+3 5-73 #adb0bb #1a1d23 -
 3 74-74 #696c76 #1a1d23 -
-3 75-80 #858892 #1a1d23 -
-3 81-82 #adb0bb #1a1d23 -
+3 75-79 #858892 #1a1d23 -
+3 80-82 #adb0bb #1a1d23 -
 3 83-85 #dd97f1 #1a1d23 bold
 3 86-86 #adb0bb #1a1d23 -
 3 87-91 #5eb7ff #1a1d23 -
@@ -79,8 +80,8 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 3 94-97 #4ac2b8 #1a1d23 -
 3 98-111 #87c05f #1a1d23 -
 3 112-149 #adb0bb #1a1d23 -
-4 0-5 #858892 #1a1d23 -
-4 6-73 #adb0bb #1a1d23 -
+4 0-4 #858892 #1a1d23 -
+4 5-73 #adb0bb #1a1d23 -
 4 74-74 #696c76 #1a1d23 -
 4 75-79 #858892 #1a1d23 -
 4 80-80 #ac79be #1a1d23 -
@@ -93,8 +94,8 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 4 95-98 #4ac2b8 #1a1d23 -
 4 99-100 #f5983a #1a1d23 -
 4 101-149 #adb0bb #1a1d23 -
-5 0-5 #858892 #1a1d23 -
-5 6-73 #adb0bb #1a1d23 -
+5 0-4 #858892 #1a1d23 -
+5 5-73 #adb0bb #1a1d23 -
 5 74-74 #696c76 #1a1d23 -
 5 75-79 #adb0bb #1a1d23 bold
 5 80-80 #ac79be #1a1d23 -
@@ -107,59 +108,61 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 5 95-98 #4ac2b8 #1a1d23 -
 5 99-102 #f5983a #1a1d23 bold
 5 103-149 #adb0bb #1a1d23 -
-6 0-5 #858892 #1a1d23 -
-6 6-73 #adb0bb #1a1d23 -
+6 0-4 #858892 #1a1d23 -
+6 5-73 #adb0bb #1a1d23 -
 6 74-74 #696c76 #1a1d23 -
-6 75-80 #858892 #1a1d23 -
+6 75-79 #858892 #1a1d23 -
+6 80-80 #adb0bb #1a1d23 -
 6 81-83 #dd97f1 #1a1d23 bold
 6 84-149 #adb0bb #1a1d23 -
-7 0-5 #858892 #1a1d23 -
-7 6-73 #adb0bb #1a1d23 -
+7 0-4 #858892 #1a1d23 -
+7 5-73 #adb0bb #1a1d23 -
 7 74-74 #696c76 #1a1d23 -
-7 75-80 #858892 #1a1d23 -
-7 81-149 #adb0bb #1a1d23 -
-8 0-5 #adb0bb #1e222a bold
+7 75-79 #858892 #1a1d23 -
+7 80-149 #adb0bb #1a1d23 -
+8 0-4 #adb0bb #1e222a bold
+8 5-5 #adb0bb #1a1d23 -
 8 6-73 #adb0bb #1e222a -
 8 74-74 #696c76 #1a1d23 -
 8 75-80 #858892 #1a1d23 -
 8 81-149 #595c66 #1a1d23 -
-9 0-5 #858892 #1a1d23 -
-9 6-73 #adb0bb #1a1d23 -
+9 0-4 #858892 #1a1d23 -
+9 5-73 #adb0bb #1a1d23 -
 9 74-74 #696c76 #1a1d23 -
 9 75-80 #858892 #1a1d23 -
 9 81-149 #595c66 #1a1d23 -
-10 0-5 #858892 #1a1d23 -
-10 6-73 #adb0bb #1a1d23 -
+10 0-4 #858892 #1a1d23 -
+10 5-73 #adb0bb #1a1d23 -
 10 74-74 #696c76 #1a1d23 -
 10 75-80 #858892 #1a1d23 -
 10 81-149 #595c66 #1a1d23 -
-11 0-5 #858892 #1a1d23 -
-11 6-73 #adb0bb #1a1d23 -
+11 0-4 #858892 #1a1d23 -
+11 5-73 #adb0bb #1a1d23 -
 11 74-74 #696c76 #1a1d23 -
 11 75-80 #858892 #1a1d23 -
 11 81-149 #595c66 #1a1d23 -
-12 0-5 #858892 #1a1d23 -
-12 6-73 #adb0bb #1a1d23 -
+12 0-4 #858892 #1a1d23 -
+12 5-73 #adb0bb #1a1d23 -
 12 74-74 #696c76 #1a1d23 -
 12 75-80 #858892 #1a1d23 -
 12 81-149 #595c66 #1a1d23 -
-13 0-5 #858892 #1a1d23 -
-13 6-73 #adb0bb #1a1d23 -
+13 0-4 #858892 #1a1d23 -
+13 5-73 #adb0bb #1a1d23 -
 13 74-74 #696c76 #1a1d23 -
 13 75-80 #858892 #1a1d23 -
 13 81-149 #595c66 #1a1d23 -
-14 0-5 #858892 #1a1d23 -
-14 6-73 #adb0bb #1a1d23 -
+14 0-4 #858892 #1a1d23 -
+14 5-73 #adb0bb #1a1d23 -
 14 74-74 #696c76 #1a1d23 -
 14 75-80 #858892 #1a1d23 -
 14 81-149 #595c66 #1a1d23 -
-15 0-5 #858892 #1a1d23 -
-15 6-73 #adb0bb #1a1d23 -
+15 0-4 #858892 #1a1d23 -
+15 5-73 #adb0bb #1a1d23 -
 15 74-74 #696c76 #1a1d23 -
 15 75-80 #858892 #1a1d23 -
 15 81-149 #595c66 #1a1d23 -
-16 0-5 #858892 #1a1d23 -
-16 6-73 #adb0bb #1a1d23 -
+16 0-4 #858892 #1a1d23 -
+16 5-73 #adb0bb #1a1d23 -
 16 74-74 #696c76 #1a1d23 -
 16 75-80 #858892 #1a1d23 -
 16 81-149 #595c66 #1a1d23 -

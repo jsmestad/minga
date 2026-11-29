@@ -128,12 +128,12 @@ public struct StatusBarView: View {
     }
 
     private var hasCenterStatus: Bool {
-        state.isRecordingMacro || !state.message.isEmpty || !state.diagnosticHint.isEmpty
+        state.isRecordingMacro || !state.message.isEmpty
     }
 
     private var centerText: String {
         if state.isRecordingMacro, let reg = state.macroRegister { return "recording @\(String(reg))" }
-        return state.message.isEmpty ? state.diagnosticHint : state.message
+        return state.message
     }
 
     @ViewBuilder
@@ -363,12 +363,6 @@ public struct StatusBarView: View {
                 }
                 noticeLine
             }
-        } else if !state.diagnosticHint.isEmpty {
-            Text(state.diagnosticHint)
-                .font(Typography.font(.small))
-                .foregroundStyle(theme.modelineBarFg.opacity(0.45))
-                .lineLimit(1)
-                .truncationMode(.tail)
         }
     }
 }

@@ -101,7 +101,8 @@ version = "2.0.0"
 # protocol_version 60 adds the shared act menu (0xB1), native file-location actions (0xB2), focus owner surface 16, and exact menu, ribbon and chrome target actions (0x78–0x7A).
 # protocol_version 61 scopes hover activations to one presented offer and names the exact action (0x3F). gui_hover_action (0x96) carries the offer's ID and footer; gui_hover_popup (0x81) segments can carry exact link action IDs.
 # gui_window_update (0xA0) optionally carries the transient document-highlight section (kind 4) without replacing resident rows.
-protocol_version = 61
+# protocol_version 62 moves the modeline diagnostic text to gui_gutter (0x7B), independently of retained rows and gutter overrides. gui_status_bar (0x76) retains only the diagnostic counts.
+protocol_version = 62
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -2645,7 +2646,6 @@ fields = [
   { name = "warnings", type = "u16" },
   { name = "info", type = "u16" },
   { name = "hints", type = "u16" },
-  { name = "hint_text", type = "string16" },
 ]
 
 [[sections]]
@@ -2818,8 +2818,8 @@ layout = "counted_array"
 count_type = "u16"
 element = "gutter_entry"
 
-# Resident gutters have a sequential normal/no-sign baseline and sparse exceptions.
-# Retention is scoped to the exact window, content epoch, and row count.
+# Resident gutters have a default no-sign entry per source line and sparse source-line overrides.
+# Retention is scoped to the exact window, content epoch, and source-line count.
 [[sections]]
 opcode = "gui_gutter"
 id = 0x04
@@ -2865,6 +2865,15 @@ name = "authorship_removed"
 layout = "counted_array"
 count_type = "u16"
 element = "gutter_authored_region"
+
+# The cursor message is window metadata keyed by config.cursor_line, not retained gutter entries.
+[[sections]]
+opcode = "gui_gutter"
+id = 0x09
+name = "cursor_diagnostic"
+fields = [
+  { name = "message", type = "string16" },
+]
 
 # gui_window_viewport_delta (0xA1) sections
 

@@ -119,6 +119,145 @@ struct TemporalOffscreenMetalTests {
         }
     }
 
+    @Test("diagnostics draw error waves and solid signs, warning dots and hollow signs")
+    @MainActor
+    func diagnosticMarkShapes() async throws {
+        guard let (device, queue) = requireDevice() else { return }
+        let scale: Float = 2
+        let font = FontManager(name: "Menlo", size: 13, scale: CGFloat(scale))
+        let cellW = Float(font.cellWidth) * scale
+        let cellH = Float(font.cellHeight) * scale
+        let cols: UInt16 = 32, rows: UInt16 = 3
+        let width = Int(ceil(Float(cols) * cellW))
+        let height = Int(ceil(Float(rows) * cellH))
+        var frameState = FrameState(cols: cols, rows: rows)
+        frameState.defaultBg = Self.neutral
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: 2, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, rows: blankRows(startingAt: 1, count: rows), selection: nil, searchMatches: [],
+            diagnosticUnderlines: [
+                .init(startRow: 0, startCol: 6, endRow: 0, endCol: 22, severity: .error),
+                .init(startRow: 1, startCol: 6, endRow: 1, endCol: 22, severity: .warning),
+            ],
+            documentHighlights: []
+        )
+        let waiter = PresentationWaiter()
+        var factories = nativeTestFactories()
+        factories.reportFailure = { waiter.fail($0) }
+        let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
+        let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
+        let drawable = ReadbackDrawable(texture: texture)
+        let gutter = Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0,
+            contentHeight: rows, isActive: true, contentWidth: cols,
+            cursorLine: 2, lineNumberStyle: .absolute, lineNumberWidth: 4, signColWidth: 3,
+            entries: [
+                .init(bufLine: 0, displayType: .normal, signType: .diagError),
+                .init(bufLine: 1, displayType: .normal, signType: .diagWarning),
+                .init(bufLine: 2, displayType: .normal, signType: .none),
+            ]
+        )
+        let outcome = await waiter.awaitOutcome {
+            renderer.render(
+                frameState: frameState, fontManager: font, windowContents: [1: content],
+                windowGutters: [1: gutter],
+                drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
+                contentScale: scale, onPresented: { waiter.succeed($0) }
+            )
+        }
+        guard case .presented = outcome else {
+            Issue.record("Diagnostic frame did not present: \(outcome)")
+            return
+        }
+        let image = try #require(await OffscreenReadback.read(texture: texture, queue: queue))
+        let signCenterX = Int((Float(CoreTextMetalRenderer.gutterLeftMarginPt) + 4) * scale + 4 * cellW)
+        let errorY = Int(cellH * 0.5)
+        let warningY = Int(cellH * 1.5)
+        let errorInk = Self.expectedColor(frameState.gutterColors.errorFg)
+        let warningInk = Self.expectedColor(frameState.gutterColors.warningFg)
+        #expect(image.pixel(x: signCenterX, y: errorY).rgbDistanceSquared(to: errorInk) < 0.025)
+        #expect(image.pixel(x: signCenterX - 3, y: warningY).rgbDistanceSquared(to: warningInk) < 0.025)
+        #expect(image.pixel(x: signCenterX, y: warningY).rgbDistanceSquared(to: warningInk) > 0.025)
+
+        let background = Self.expectedColor(Self.neutral)
+        func markHeights(row: Int) -> [Int?] {
+            let bottom = Int(Float(row + 1) * cellH)
+            return (Int(10 * cellW)..<Int(26 * cellW)).map { x in
+                (bottom - 7..<bottom).first {
+                    image.pixel(x: x, y: $0).rgbDistanceSquared(to: background) > 0.025
+                }
+            }
+        }
+        let error = markHeights(row: 0)
+        let warning = markHeights(row: 1)
+        let firstError = try #require(error.firstIndex { $0 != nil })
+        let lastError = try #require(error.lastIndex { $0 != nil })
+        #expect(lastError - firstError >= Int(4 * cellW))
+        #expect(error[firstError...lastError].allSatisfy { $0 != nil })
+        #expect(Set(error.compactMap { $0 }).count >= 2)
+        let firstWarning = try #require(warning.firstIndex { $0 != nil })
+        let lastWarning = try #require(warning.lastIndex { $0 != nil })
+        #expect(lastWarning - firstWarning >= Int(4 * cellW))
+        #expect(warning[firstWarning...lastWarning].contains(nil))
+    }
+
+    @Test("a folded line's diagnostic shares the code baseline with expanded line spacing")
+    @MainActor
+    func foldedDiagnosticBaseline() async throws {
+        guard let (device, queue) = requireDevice() else { return }
+        let scale: Float = 2
+        let font = FontManager(name: "Menlo", size: 13, scale: CGFloat(scale))
+        let cellW = Float(font.cellWidth) * scale
+        let cellH = Float(font.cellHeight) * scale
+        let cols: UInt16 = 26, rows: UInt16 = 2
+        var frameState = FrameState(cols: cols, rows: rows)
+        frameState.defaultBg = Self.neutral
+        frameState.lineSpacing = 1.6
+        let width = Int(ceil(Float(cols) * cellW))
+        let height = Int(ceil(Float(rows) * cellH * frameState.lineSpacing))
+        let row = GUIVisualRow(rowType: .foldStart, rowId: 1, bufLine: 0, contentHash: 1, text: "H", spans: [])
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: 1, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, rows: [row], selection: nil, searchMatches: [],
+            diagnosticUnderlines: [], documentHighlights: []
+        )
+        let gutter = Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0,
+            contentHeight: rows, isActive: true, contentWidth: cols,
+            cursorLine: 0, lineNumberStyle: .none, lineNumberWidth: 0, signColWidth: 0,
+            entries: Wire.GutterEntries([]),
+            cursorDiagnostic: "HHHHHH"
+        )
+        let waiter = PresentationWaiter()
+        var factories = nativeTestFactories()
+        factories.reportFailure = { waiter.fail($0) }
+        let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
+        let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
+        let drawable = ReadbackDrawable(texture: texture)
+        let outcome = await waiter.awaitOutcome {
+            renderer.render(
+                frameState: frameState, fontManager: font, windowContents: [1: content],
+                windowGutters: [1: gutter],
+                drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
+                contentScale: scale, onPresented: { waiter.succeed($0) }
+            )
+        }
+        guard case .presented = outcome else {
+            Issue.record("Folded diagnostic frame did not present: \(outcome)")
+            return
+        }
+        let image = try #require(await OffscreenReadback.read(texture: texture, queue: queue))
+        let background = Self.expectedColor(Self.neutral)
+        func topInk(_ xs: Range<Int>) -> Int? {
+            (0..<Int(cellH * frameState.lineSpacing)).first { y in
+                xs.contains { image.pixel(x: $0, y: y).rgbDistanceSquared(to: background) > 0.05 }
+            }
+        }
+        let codeTop = try #require(topInk(0..<Int(2.5 * cellW)))
+        let messageTop = try #require(topInk(Int(3.5 * cellW)..<Int(7 * cellW)))
+        #expect(abs(codeTop - messageTop) <= 2)
+    }
+
     private func horizontalGeometry(cols: UInt16, rows: UInt16, left: UInt16) -> GUIPaneGeometry {
         let pane = GUICellRect(row: 0, col: 0, width: cols, height: rows)
         return GUIPaneGeometry(

@@ -33,7 +33,7 @@ defmodule MingaEditor.Renderer.Gutter do
   @spec fold_column_width() :: non_neg_integer()
   def fold_column_width, do: @fold_col_width
 
-  @doc "Returns the gutter-relative column where fold indicators are drawn."
-  @spec fold_column_offset() :: non_neg_integer()
-  def fold_column_offset, do: @sign_col_width
+  @doc "Returns the fold column, immediately after the line-number digits."
+  @spec fold_column_offset(non_neg_integer()) :: non_neg_integer()
+  def fold_column_offset(gutter_width), do: max(gutter_width - total_width(0) - 1, 0)
 end

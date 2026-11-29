@@ -20,7 +20,7 @@ struct ReviewChromeViewTests {
             macroRecording: 0, parserStatus: 0, agentStatus: 0,
             gitAdded: 0, gitModified: 0, gitDeleted: 0, icon: "",
             iconColorR: 0, iconColorG: 0, iconColorB: 0, filename: "ordinary.ex",
-            diagnosticHint: "", backgroundSubagentCount: 0, backgroundSubagentLabel: "",
+            backgroundSubagentCount: 0, backgroundSubagentLabel: "",
             review: review
         )
     }

@@ -7,14 +7,14 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ minga.tasks.needs_you ❯ lib ❯ storyboard.ex
-▾  1  defmodule Storyboard do
-   1    @moduledoc "A small file every storyboard scenario starts in."
-   2
-▾  3    def greet(name) do
-   4    │ "Hello, " <> name
-   5    end
-   6  end
-   7
+ 1▾   defmodule Storyboard do
+ 1      @moduledoc "A small file every storyboard scenario starts in."
+ 2
+ 3▾     def greet(name) do
+ 4      │ "Hello, " <> name
+ 5      end
+ 6    end
+ 7
       ~
       ~
       ~
@@ -62,8 +62,9 @@
 1 68-70 #adb0bb #1a1d23 -
 1 71-73 #3a3e47 #1a1d23 -
 1 74-119 #adb0bb #1a1d23 -
-2 0-1 #595c66 #1e222a bold
-2 2-4 #adb0bb #1e222a bold
+2 0-1 #adb0bb #1e222a bold
+2 2-2 #595c66 #1e222a bold
+2 3-4 #adb0bb #1e222a bold
 2 5-5 #adb0bb #1a1d23 -
 2 6-14 #dd97f1 #1a1d23 bold
 2 15-15 #adb0bb #1e222a -
@@ -71,16 +72,17 @@
 2 26-26 #adb0bb #1e222a -
 2 27-28 #dd97f1 #1a1d23 bold
 2 29-119 #adb0bb #1a1d23 -
-3 0-5 #858892 #1a1d23 -
-3 6-7 #adb0bb #1a1d23 -
+3 0-4 #858892 #1a1d23 -
+3 5-7 #adb0bb #1a1d23 -
 3 8-17 #696c76 #1a1d23 italic
 3 18-18 #f5983a #1a1d23 -
 3 19-69 #696c76 #1a1d23 italic
 3 70-119 #adb0bb #1a1d23 -
-4 0-5 #858892 #1a1d23 -
-4 6-119 #adb0bb #1a1d23 -
-5 0-1 #595c66 #1a1d23 -
-5 2-4 #858892 #1a1d23 -
+4 0-4 #858892 #1a1d23 -
+4 5-119 #adb0bb #1a1d23 -
+5 0-1 #858892 #1a1d23 -
+5 2-2 #595c66 #1a1d23 -
+5 3-4 #858892 #1a1d23 -
 5 5-7 #adb0bb #1a1d23 -
 5 8-10 #dd97f1 #1a1d23 bold
 5 11-11 #adb0bb #1a1d23 -
@@ -91,21 +93,22 @@
 5 23-23 #adb0bb #1a1d23 -
 5 24-25 #dd97f1 #1a1d23 bold
 5 26-119 #adb0bb #1a1d23 -
-6 0-5 #858892 #1a1d23 -
-6 6-7 #adb0bb #1a1d23 -
+6 0-4 #858892 #1a1d23 -
+6 5-7 #adb0bb #1a1d23 -
 6 8-8 #858892 #1a1d23 -
 6 9-9 #adb0bb #1a1d23 -
 6 10-18 #87c05f #1a1d23 -
 6 19-119 #adb0bb #1a1d23 -
-7 0-5 #858892 #1a1d23 -
-7 6-7 #adb0bb #1a1d23 -
+7 0-4 #858892 #1a1d23 -
+7 5-7 #adb0bb #1a1d23 -
 7 8-10 #dd97f1 #1a1d23 bold
 7 11-119 #adb0bb #1a1d23 -
-8 0-5 #858892 #1a1d23 -
+8 0-4 #858892 #1a1d23 -
+8 5-5 #adb0bb #1a1d23 -
 8 6-8 #dd97f1 #1a1d23 bold
 8 9-119 #adb0bb #1a1d23 -
-9 0-5 #858892 #1a1d23 -
-9 6-119 #adb0bb #1a1d23 -
+9 0-4 #858892 #1a1d23 -
+9 5-119 #adb0bb #1a1d23 -
 10 0-5 #858892 #1a1d23 -
 10 6-119 #595c66 #1a1d23 -
 11 0-5 #858892 #1a1d23 -

@@ -1,0 +1,36 @@
+{
+  "macos": {
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "files": {
+      "macos-astrodark-1280.json": "e13675ddeb80091f2a99009942bcfb8624ee70f60d2b8b70c03414f99c063cdd",
+      "macos-astrodark-1440.json": "42e6147b7c6292cf26d767d176e17e35d8ae068a975e22c1848b76c73d1603d7",
+      "macos-catppuccin_frappe-1280.json": "f1017fcb46dbad31afc5cc5344df657f819130f73dc64d028a642559f39dd3dc",
+      "macos-catppuccin_frappe-1440.json": "e59f22f28b195cea8b989150beef2ebc4a732476f9c224796ec465ce5b4bf36f",
+      "macos-catppuccin_latte-1280.json": "6eb3ac2eaa959484d04f957f394c14765e8bca21a1cc858d07880ed09fbb6b60",
+      "macos-catppuccin_latte-1440.json": "d5705682a35737bb151cf8c124b28b4b88f0e2cebe8981d76fdc480d9b544421"
+    },
+    "transcripts": {
+      "macos-astrodark-1280.json": "5c3a58f2e29dc294439fa65c4eac230e68700f3f6d9d39975d6cd1c24fc3e7cf",
+      "macos-astrodark-1440.json": "3e63e467f09d61c53f72688e20e845e9eb6dcf07b7e0ef44316804789655ae82",
+      "macos-catppuccin_frappe-1280.json": "f56c8321f6a6b3d0ef81bc32a3c154ecf60fc28b591539f6abcf1416725e8bc8",
+      "macos-catppuccin_frappe-1440.json": "bed39c43b689b3041828d7f0fbc00538341ec58d3d37354fb0d944fd00f60296",
+      "macos-catppuccin_latte-1280.json": "fd35972c5d3e75ab6ff292d5de19f72af3a396fa0c2ccfc09bb6e4e38cbaec9e",
+      "macos-catppuccin_latte-1440.json": "9f60f96cfcbe4e397b8da43592b963167a19142c1cf672bd3e67a2077e58fcbe"
+    }
+  },
+  "scenario": "code.diagnostics.in_file",
+  "tui": {
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "files": {
+      "tui-astrodark-120x40.txt": "38349f4798b155c90a10d5f328bcef10d9abbac0b3b1ffc65a863d546cb66cbd",
+      "tui-astrodark-150x38.txt": "2322bec84f30f1dcca9a823a798eb4026daa0ea43fd413a63cad84e99b3f491d",
+      "tui-astrodark-80x24.txt": "06f0f2f701a8372e1943d3a5a8e0659fd7d560485ed89a7746da27fb00d4ea14",
+      "tui-catppuccin_frappe-120x40.txt": "8be9122b38d5e72f094b35fcdc425bde4a4a8ec3e3135e462ce1d8c44045286b",
+      "tui-catppuccin_frappe-150x38.txt": "7e54f055c2fdddd0dfe15e89aed54c3a55ae3a722a3fd997c81da8f3a61444a5",
+      "tui-catppuccin_frappe-80x24.txt": "2e8a828bf90a66fbc1a9ae810f3208413e329e08c513aa2bae509c825e583689",
+      "tui-catppuccin_latte-120x40.txt": "d66ae1285921ef3752bffa9545bbe1d3f785c92c08cffa0183beed8271cae6bc",
+      "tui-catppuccin_latte-150x38.txt": "5616e95264a68c091c07f5ce0e8403f3824cf2defede51783d8076012ed47032",
+      "tui-catppuccin_latte-80x24.txt": "24b460e6af45d2d471a1bc16672e6fc05f96c7708335862265de8161aaf5001f"
+    }
+  }
+}

@@ -1047,7 +1047,7 @@ struct ContentViewTests {
 
         func click(row: CGFloat) throws {
             let point = NSPoint(
-                x: CoreTextMetalRenderer.gutterLeftMarginPt + editor.cellWidth * 2.5,
+                x: CoreTextMetalRenderer.gutterLeftMarginPt + editor.cellWidth * 3.5,
                 y: row * editor.cellHeight
             )
             editor.mouseDown(with: try #require(mouseEvent(
@@ -2294,7 +2294,7 @@ struct ContentViewTests {
         #expect(spy.mouseEventCalls.last?.col == 11)
 
         dispatcher.promoteVisibleEditorPresentation(snapshot: visibleSnapshot, localTransform: nil)
-        let foldPoint = NSPoint(x: editorView.cellWidth * 3.2, y: editorView.cellHeight * 0.5)
+        let foldPoint = NSPoint(x: CoreTextMetalRenderer.gutterLeftMarginPt + editorView.cellWidth * 3.5, y: editorView.cellHeight * 0.5)
         let foldEvent = try #require(mouseEvent(
             type: .leftMouseDown,
             locationInWindow: editorView.convert(foldPoint, to: nil),

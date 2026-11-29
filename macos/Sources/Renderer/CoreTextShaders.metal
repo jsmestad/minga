@@ -24,7 +24,12 @@ struct QuadInstance {
     float3 color;
     /// Alpha (1.0 for opaque fills, < 1.0 for blended overlays).
     float alpha;
+    uint paint;
+    float2 paintOffset;
 };
+
+// Shared with QuadPaint in CoreTextMetalRenderer.swift.
+enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign };
 
 /// Per-line instance data for the texture blit pass.
 struct LineInstance {
@@ -71,6 +76,7 @@ inline float3 srgbToLinear(float3 c) {
 /// Bound at fragment buffer(0). Non-cursor draws set cornerRadius = 0.
 struct BgParams {
     float cornerRadius;
+    float scale;
 };
 
 struct BgVertexOut {
@@ -79,6 +85,8 @@ struct BgVertexOut {
     float alpha;
     float2 localPos;    // [0,1] UV within the quad (for SDF)
     float2 quadSize;    // quad size in pixels (for SDF)
+    uint paint [[flat]];
+    float2 paintOffset [[flat]];
 };
 
 vertex BgVertexOut ct_bg_vertex(
@@ -97,6 +105,8 @@ vertex BgVertexOut ct_bg_vertex(
     out.alpha = quad.alpha;
     out.localPos = pos;         // unit quad UV, interpolates to [0,1]
     out.quadSize = quad.size;   // pixel size, constant across quad vertices
+    out.paint = quad.paint;
+    out.paintOffset = quad.paintOffset;
     return out;
 }
 
@@ -106,6 +116,26 @@ fragment float4 ct_bg_fragment(
 ) {
     float3 linearColor = srgbToLinear(in.color);
     float alpha = in.alpha;
+
+    if (in.paint != Solid) {
+        float2 point = (in.localPos * in.quadSize + in.paintOffset) / params.scale;
+        float distance;
+        if (in.paint == Wave) {
+            float wave = 1.5 + 0.72 * sin(point.x * 1.5707963);
+            distance = abs(point.y - wave) - 0.55;
+        } else if (in.paint == Dots) {
+            float dotX = fmod(point.x, 3.0) - 1.5;
+            distance = length(float2(dotX, point.y - 1.5)) - 0.65;
+        } else {
+            float2 halfSize = float2(in.quadSize.x / params.scale * 0.5, 6.0);
+            float2 d = abs(point - halfSize) - (halfSize - 1.5);
+            distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - 1.5;
+            if (in.paint == WarningSign) {
+                distance = max(distance, -distance - 1.5);
+            }
+        }
+        alpha *= 1.0 - smoothstep(-0.5, 0.5, distance * params.scale);
+    }
 
     if (params.cornerRadius > 0.0) {
         // SDF rounded rectangle in pixel space.

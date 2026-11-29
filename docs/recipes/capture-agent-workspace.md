@@ -43,7 +43,7 @@ For cold/warm measurements, set `PREVIEW_DERIVED_DATA` to a new private director
 
 ## Compare the base without replacing its production views
 
-The existing `scripts/chrome_preview_evidence.py prepare-base` command installs the same preview-only fixtures and capture transport in a separate base checkout. Its manifest records original and installed hashes. It does not copy proposed production Views sources into the base.
+The existing `scripts/chrome_preview_evidence.py prepare-base` command installs the same preview-only fixtures and capture transport in a separate base checkout. Its manifest records original and installed hashes. The base keeps its own production views and wire types. A fixture that needs a retired wire argument on the base keeps it there without adding it back to the proposed protocol.
 
 The agent-workspace comparison uses the repaired complete Doom One palette and frozen fixture on both sides. It does not compare against the old unreadable neutral-gray fixture. Keep that limit with the images; equal pixels under a shared fixture do not prove live-session behavior. Use the existing before/after pipeline rather than creating a second screenshot framework.
 

@@ -745,6 +745,7 @@ type Gutter struct {
 	Active           bool
 	ContentWidth     uint16
 	CursorLine       uint32
+	CursorDiagnostic string
 	LineNumberStyle  byte
 	LineNumberWidth  byte
 	SignColWidth     byte

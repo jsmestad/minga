@@ -7,8 +7,8 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ code.hover.focused ❯ lib ❯ storyboard.ex
-   1  greet(name)
-   1  ╭─ j/k scroll · q close ───────────────────────────────────────────────╮
+ 1    greet(name)
+ 1    ╭─ j/k scroll · q close ───────────────────────────────────────────────╮
       │ ┌─ elixir ─                                                          │
       │ greet(name :: String.t()) :: String.t()                              │
       │ └─                                                                   │
@@ -62,14 +62,16 @@
 1 65-67 #4c4f69 #eff1f5 -
 1 68-70 #8c8fa1 #eff1f5 -
 1 71-119 #4c4f69 #eff1f5 -
-2 0-5 #1650c0 #ccd0da bold
+2 0-4 #1650c0 #ccd0da bold
+2 5-5 #4c4f69 #eff1f5 -
 2 6-6 #eff1f5 #1e66f5 reverse
 2 7-10 #1e66f5 #eff1f5 -
 2 11-11 #8c8fa1 #eff1f5 -
 2 12-15 #4c4f69 #eff1f5 -
 2 16-16 #8c8fa1 #eff1f5 -
 2 17-119 #4c4f69 #eff1f5 -
-3 0-5 #5c5f77 #eff1f5 -
+3 0-4 #5c5f77 #eff1f5 -
+3 5-5 #4c4f69 #eff1f5 -
 3 6-7 #1e66f5 #e6e9ef -
 3 8-29 #4c4f69 #e6e9ef -
 3 30-77 #1e66f5 #e6e9ef -

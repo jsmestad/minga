@@ -953,6 +953,16 @@ func TestDecodeStatusChrome(t *testing.T) {
 	}
 }
 
+func TestDecodeStatusRejectsMalformedDiagnosticCounts(t *testing.T) {
+	for _, size := range []int{7, 8, 10} {
+		packet := append([]byte{generated.OPGuiStatusBar, 1}, section(0x03, make([]byte, size))...)
+		_, err := DecodeCommand(packet)
+		if got, want := err == nil, size == 8; got != want {
+			t.Errorf("diagnostic counts section with %d bytes accepted=%t; want %t", size, got, want)
+		}
+	}
+}
+
 func TestDecodeStatusOperationUsesGeneratedMappingAndKeepsNoticeSeparate(t *testing.T) {
 	operation := make([]byte, 8)
 	binary.BigEndian.PutUint64(operation, 4_294_967_297)
@@ -1086,6 +1096,38 @@ func TestDecodeGutterChrome(t *testing.T) {
 	gutter := command.Chrome.WindowGutter
 	if gutter.WindowID != 7 || gutter.ContentRow != 1 || gutter.ContentCol != 2 || gutter.CursorLine != 4 || gutter.LineNumberWidth != 4 || len(gutter.Entries) != 2 || gutter.Entries[1].DisplayType != 3 {
 		t.Fatalf("gutter decoded incorrectly: %+v", gutter)
+	}
+}
+
+func TestDecodeCursorDiagnosticOnRetainedGutter(t *testing.T) {
+	resident := section(0x04, []byte{0, 0, 0, 44, 0, 0, 0, 9, 1})
+	for _, tc := range []struct {
+		name   string
+		active byte
+		line   byte
+		text   string
+		valid  bool
+	}{
+		{"active", 1, 4, "Expert: unused", true},
+		{"inactive", 0, 4, "Expert: unused", false},
+		{"outside the source extent", 1, 9, "Expert: unused", false},
+		{"control characters", 1, 4, "Expert:\x1b[2J", false},
+	} {
+		window := section(0x01, []byte{0, 7, 0, 1, 0, 2, 0, 3, tc.active, 0, 80})
+		config := section(0x02, []byte{0, 0, 0, tc.line, 0, 4, 2})
+		packet := []byte{generated.OPGuiGutter, 4}
+		packet = append(packet, window...)
+		packet = append(packet, config...)
+		packet = append(packet, resident...)
+		packet = append(packet, section(0x09, append([]byte{0, byte(len(tc.text))}, tc.text...))...)
+		command, err := DecodeCommand(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gutter := command.Chrome.WindowGutter
+		if (gutter.DecodeError == "") != tc.valid || (tc.valid && gutter.CursorDiagnostic != tc.text) {
+			t.Errorf("%s: diagnostic decoded as %q, error %q", tc.name, gutter.CursorDiagnostic, gutter.DecodeError)
+		}
 	}
 }
 

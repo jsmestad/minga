@@ -6,14 +6,14 @@
 # cursor: 1,6
 ## text
  ▌  storyboard.ex
-git main  ahead 2   │▾  1  defmodule Storyboard do
-                    │   1    @moduledoc "A small file every storyboard scenario
-   ● Nothing to     │   2
-     commit on      │▾  3    def greet(name) do
-     main.          │   4    │ "Hello, " <> name
-   2 commits to     │   5    end
-   push.            │   6  end
-                    │   7
+git main  ahead 2   │ 1▾   defmodule Storyboard do
+                    │ 1      @moduledoc "A small file every storyboard scenario
+   ● Nothing to     │ 2
+     commit on      │ 3▾     def greet(name) do
+     main.          │ 4      │ "Hello, " <> name
+   2 commits to     │ 5      end
+   push.            │ 6    end
+                    │ 7
    P Push to remote │      ~
    l Pull from…     │      ~
    f Fetch from…    │      ~
@@ -35,8 +35,9 @@ git main  ahead 2   │▾  1  defmodule Storyboard do
 0 2-79 #c6d0f5 #303446 -
 1 0-19 #838ba7 #414559 bold
 1 20-20 #838ba7 #303446 -
-1 21-22 #838ba7 #414559 bold
-1 23-25 #babbf1 #414559 bold
+1 21-22 #babbf1 #414559 bold
+1 23-23 #838ba7 #414559 bold
+1 24-25 #babbf1 #414559 bold
 1 26-26 #c6d0f5 #303446 -
 1 27-35 #ca9ee6 #303446 bold
 1 36-36 #c6d0f5 #414559 -
@@ -46,8 +47,8 @@ git main  ahead 2   │▾  1  defmodule Storyboard do
 1 50-79 #c6d0f5 #303446 -
 2 0-19 #c6d0f5 #414559 -
 2 20-20 #838ba7 #303446 -
-2 21-26 #949cbb #303446 -
-2 27-28 #c6d0f5 #303446 -
+2 21-25 #949cbb #303446 -
+2 26-28 #c6d0f5 #303446 -
 2 29-38 #949cbb #303446 italic
 2 39-39 #ef9f76 #303446 -
 2 40-79 #949cbb #303446 italic
@@ -56,13 +57,15 @@ git main  ahead 2   │▾  1  defmodule Storyboard do
 3 4-14 #c6d0f5 #414559 bold
 3 15-19 #c6d0f5 #414559 -
 3 20-20 #838ba7 #303446 -
-3 21-26 #949cbb #303446 -
-3 27-79 #c6d0f5 #303446 -
+3 21-25 #949cbb #303446 -
+3 26-79 #c6d0f5 #303446 -
 4 0-2 #c6d0f5 #414559 -
 4 3-13 #c6d0f5 #414559 bold
 4 14-19 #c6d0f5 #414559 -
-4 20-22 #838ba7 #303446 -
-4 23-25 #949cbb #303446 -
+4 20-20 #838ba7 #303446 -
+4 21-22 #949cbb #303446 -
+4 23-23 #838ba7 #303446 -
+4 24-25 #949cbb #303446 -
 4 26-28 #c6d0f5 #303446 -
 4 29-31 #ca9ee6 #303446 bold
 4 32-32 #c6d0f5 #303446 -
@@ -77,8 +80,8 @@ git main  ahead 2   │▾  1  defmodule Storyboard do
 5 3-9 #c6d0f5 #414559 bold
 5 10-19 #c6d0f5 #414559 -
 5 20-20 #838ba7 #303446 -
-5 21-26 #949cbb #303446 -
-5 27-28 #c6d0f5 #303446 -
+5 21-25 #949cbb #303446 -
+5 26-28 #c6d0f5 #303446 -
 5 29-29 #949cbb #303446 -
 5 30-30 #c6d0f5 #303446 -
 5 31-39 #a6d189 #303446 -
@@ -89,21 +92,22 @@ git main  ahead 2   │▾  1  defmodule Storyboard do
 6 3-14 #838ba7 #414559 -
 6 15-19 #c6d0f5 #414559 -
 6 20-20 #838ba7 #303446 -
-6 21-26 #949cbb #303446 -
-6 27-28 #c6d0f5 #303446 -
+6 21-25 #949cbb #303446 -
+6 26-28 #c6d0f5 #303446 -
 6 29-31 #ca9ee6 #303446 bold
 6 32-79 #c6d0f5 #303446 -
 7 0-2 #c6d0f5 #414559 -
 7 3-7 #838ba7 #414559 -
 7 8-19 #c6d0f5 #414559 -
 7 20-20 #838ba7 #303446 -
-7 21-26 #949cbb #303446 -
+7 21-25 #949cbb #303446 -
+7 26-26 #c6d0f5 #303446 -
 7 27-29 #ca9ee6 #303446 bold
 7 30-79 #c6d0f5 #303446 -
 8 0-19 #c6d0f5 #414559 -
 8 20-20 #838ba7 #303446 -
-8 21-26 #949cbb #303446 -
-8 27-79 #c6d0f5 #303446 -
+8 21-25 #949cbb #303446 -
+8 26-79 #c6d0f5 #303446 -
 9 0-2 #c6d0f5 #626880 -
 9 3-3 #414559 #8caaee -
 9 4-19 #c6d0f5 #626880 -

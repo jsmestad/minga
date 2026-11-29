@@ -273,9 +273,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 						window: window.ID, revision: gutter.Authorship.Revision, head: twist.head, authored: true,
 					})
 				}
-				if hasEntry && entry.SignType == 0 && (entry.DisplayType == 1 || entry.DisplayType == 4) {
+				if glyph := gutterFoldGlyph(entry); hasEntry && gutter.SignColWidth > gutterSignCells && glyph != "" {
 					*gutterHits = append(*gutterHits, gutterActHit{
-						x: x, y: y + rowIndex, glyph: strings.TrimSpace(m.gutterSign(entry)),
+						x: x + gutterNumberCells(gutter), y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
 					})
 				}
@@ -289,6 +289,16 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		} else if len(hover) > 1 {
 			// Inlays can split one source range. Retain the other rows' cache entries.
 			cacheable = false
+		}
+		diagnostic := ""
+		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == gutter.CursorLine &&
+			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
+			next, ok := m.windowRow(window, sourceRowIndex+1)
+			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
+				diagnostic = gutter.CursorDiagnostic
+				// A cursor diagnostic can change while this row's text is unchanged.
+				cacheable = false
+			}
 		}
 		if cacheable {
 			if cached, ok := builder.lookup(key); ok {
@@ -309,7 +319,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 
 		var content string
 		if hasRow {
-			content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover)
+			content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover, diagnostic)
 		} else {
 			content = m.renderTildeRow(contentWidth, cursorline, cursorlineBG)
 		}
@@ -612,10 +622,10 @@ func (m Model) renderTildeRow(width int, cursorline bool, cursorlineBG uint32) s
 }
 
 func (m Model) renderRow(window protocol.WindowContent, row protocol.WindowRow, rowIndex int, width int, cursorline bool, cursorlineBG uint32) string {
-	return m.renderRowAt(window, row, rowIndex, rowIndex, width, cursorline, cursorlineBG, hoverHighlightAt(window.Highlights, rowIndex))
+	return m.renderRowAt(window, row, rowIndex, rowIndex, width, cursorline, cursorlineBG, hoverHighlightAt(window.Highlights, rowIndex), "")
 }
 
-func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow, sourceRowIndex int, contentRowIndex int, width int, cursorline bool, cursorlineBG uint32, hover []protocol.DocumentHighlight) string {
+func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow, sourceRowIndex int, contentRowIndex int, width int, cursorline bool, cursorlineBG uint32, hover []protocol.DocumentHighlight, diagnostic string) string {
 	base := m.editorStyle().Width(width)
 	if window.ID == protocol.AgentPromptWindowID {
 		base = base.Background(m.palette().AgentInputSurface())
@@ -661,6 +671,7 @@ func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow
 		builder.WriteString(renderCell(style, text))
 		col = end
 	}
+	textEndVisible := col >= scrollLeft
 	// A span's background covers its whole column range, including columns past the row
 	// text (for example a Diff Review line tint), so paint those cells as blanks.
 	for ; col < scrollRight; col++ {
@@ -673,6 +684,10 @@ func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow
 		}
 	}
 	if col < scrollRight {
+		if diagnostic != "" && textEndVisible {
+			ink := base.Width(0).Italic(true)
+			builder.WriteString(ink.Render(gap(spaceXL) + diagnostic))
+		}
 		if annotation := m.renderRowAnnotationsAt(window, sourceRowIndex, contentRowIndex); annotation != "" {
 			builder.WriteString(annotation)
 		}
@@ -1288,32 +1303,29 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEn
 	if entry.BufferLine == gutter.CursorLine && gutter.LineNumberStyle != 2 {
 		style = style.Foreground(m.palette().GutterCurrentText()).Bold(true)
 	}
-	sign := m.gutterSign(entry)
-	number := m.gutterLineNumber(gutter, entry)
-	if entry.DisplayType == 1 || entry.DisplayType == 4 {
-		foldStyle := lipgloss.NewStyle().Foreground(m.palette().GutterFold()).Background(bg)
-		if entry.BufferLine == gutter.CursorLine && gutter.LineNumberStyle != 2 {
-			foldStyle = foldStyle.Bold(true)
+	cellStyle := style.Width(0)
+	content := cellStyle.Render(m.gutterLineNumber(gutter, entry))
+	signWidth := int(gutter.SignColWidth)
+	if signWidth > gutterSignCells {
+		fold := gutterFoldGlyph(entry)
+		if fold == "" {
+			content += cellStyle.Render(" ")
+		} else {
+			content += cellStyle.Foreground(m.palette().GutterFold()).Render(fold)
 		}
-		numStyle := style.Width(0)
-		content := foldStyle.Render(sign) + numStyle.Render(number+" ")
-		return style.Render(fitStyled(content, width)) + mark
+		signWidth--
 	}
-
-	// Apply theme-derived git sign colors (added/modified/deleted).
-	if signColor, ok := m.gutterSignColor(entry); ok {
-		signStyle := lipgloss.NewStyle().Foreground(signColor).Background(bg)
-		numStyle := style.Width(0)
-		content := signStyle.Render(sign) + numStyle.Render(number+" ")
-		return style.Render(fitStyled(content, width)) + mark
+	if signWidth > 0 {
+		signStyle := cellStyle
+		if signColor, ok := m.gutterSignColor(entry); ok {
+			signStyle = lipgloss.NewStyle().Foreground(signColor).Background(bg)
+		}
+		content += signStyle.Render(fit(m.gutterSign(entry), signWidth))
 	}
-
-	return style.Render(fit(sign+number+" ", width)) + mark
+	return style.Render(fitStyled(content, width)) + mark
 }
 
-// gutterSignColor returns the foreground color for a gutter sign based on its
-// type. Git diff signs use the theme palette (green/yellow/red); annotation
-// signs (type 8) use their wire-supplied foreground color.
+// gutterSignColor returns the sign's diagnostic, Git, or annotation color.
 func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 	switch entry.SignType {
 	case 1: // git_added
@@ -1322,6 +1334,10 @@ func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 		return m.palette().GitModified(), true
 	case 3: // git_deleted
 		return m.palette().GitDeleted(), true
+	case 4: // diag_error
+		return m.palette().Diagnostic(diagnosticSeverityError), true
+	case 5: // diag_warning
+		return m.palette().Diagnostic(1), true
 	case 8: // annotation with custom fg
 		if entry.SignFG != 0 {
 			return lipgloss.Color(fmt.Sprintf("#%06X", entry.SignFG)), true
@@ -1334,8 +1350,12 @@ func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 	}
 }
 
+func gutterNumberCells(gutter protocol.Gutter) int {
+	return max(int(gutter.LineNumberWidth)-1, 0)
+}
+
 func (m Model) gutterLineNumber(gutter protocol.Gutter, entry protocol.GutterEntry) string {
-	width := max(int(gutter.LineNumberWidth)-1, 0)
+	width := gutterNumberCells(gutter)
 	if width == 0 || gutter.LineNumberStyle == 3 || entry.DisplayType == 3 || entry.DisplayType == 5 {
 		return strings.Repeat(" ", width)
 	}
@@ -1360,16 +1380,27 @@ func (m Model) gutterSign(entry protocol.GutterEntry) string {
 	if entry.SignType == 9 {
 		return "- "
 	}
+	switch entry.SignType {
+	case 4: // diag_error
+		return "E "
+	case 5: // diag_warning
+		return "W "
+	}
 	if entry.SignType != 0 {
 		return "│ "
 	}
-	if entry.DisplayType == 1 {
-		return "▸ "
-	}
-	if entry.DisplayType == 4 {
-		return "▾ "
-	}
 	return strings.Repeat(" ", gutterSignCells)
+}
+
+func gutterFoldGlyph(entry protocol.GutterEntry) string {
+	switch entry.DisplayType {
+	case 1:
+		return "▸"
+	case 4:
+		return "▾"
+	default:
+		return ""
+	}
 }
 
 // fileTreeRowGuides holds precomputed guide characters for a single file tree row.

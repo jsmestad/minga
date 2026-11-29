@@ -1387,7 +1387,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             iconColorG: 0,
             iconColorB: 0,
             filename: "",
-            diagnosticHint: "",
             backgroundSubagentCount: 0,
             backgroundSubagentLabel: ""
         )

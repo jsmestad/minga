@@ -27,6 +27,7 @@ defmodule Minga.RenderModel.Window.Gutter do
             is_active: false,
             content_width: 0,
             cursor_line: 0,
+            cursor_diagnostic: nil,
             line_number_style: :none,
             line_number_width: 0,
             sign_col_width: 0,
@@ -41,6 +42,7 @@ defmodule Minga.RenderModel.Window.Gutter do
           is_active: boolean(),
           content_width: non_neg_integer(),
           cursor_line: non_neg_integer(),
+          cursor_diagnostic: String.t() | nil,
           line_number_style: line_number_style(),
           line_number_width: non_neg_integer(),
           sign_col_width: non_neg_integer(),
@@ -49,5 +51,5 @@ defmodule Minga.RenderModel.Window.Gutter do
         }
   @doc "Retires keyboard ownership while preserving the committed gutter geometry."
   @spec deactivate(t()) :: t()
-  def deactivate(%__MODULE__{} = gutter), do: %{gutter | is_active: false}
+  def deactivate(%__MODULE__{} = gutter), do: %{gutter | is_active: false, cursor_diagnostic: nil}
 end
