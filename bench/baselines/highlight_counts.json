@@ -1,6 +1,6 @@
 {
   "command": "MIX_ENV=test mix run bench/highlight_pipeline.exs --profile ci --update-baseline",
-  "commit": "85bce455d7d1b267fe81238b0730e21d92da8dd6",
+  "commit": "d653a2cb576c9f4f5a34db1ec359a25a2c2d86db",
   "counts": {
     "editor.elixir_200.nowrap.end.full_hydrations": 0,
     "editor.elixir_200.nowrap.middle.full_hydrations": 0,
@@ -94,11 +94,16 @@
     "editor.markdown_800.wrap.multiline.full_hydrations": 0,
     "editor.markdown_800.wrap.open_string.full_hydrations": 0,
     "editor.markdown_800.wrap.start.full_hydrations": 0,
-    "parser.elixir_7000.end.shortcut.textobject_positions.captures": 10680,
-    "parser.elixir_7000.middle.shortcut.textobject_positions.captures": 10680,
-    "parser.elixir_7000.multiline.shortcut.textobject_positions.captures": 10680,
-    "parser.elixir_7000.open_string.shortcut.textobject_positions.captures": 10680,
-    "parser.elixir_7000.start.shortcut.textobject_positions.captures": 10680
+    "parser.elixir_7000.end.highlights.captures": 96811,
+    "parser.elixir_7000.end.textobject_positions.captures": 10680,
+    "parser.elixir_7000.middle.highlights.captures": 96811,
+    "parser.elixir_7000.middle.textobject_positions.captures": 10680,
+    "parser.elixir_7000.multiline.highlights.captures": 96841,
+    "parser.elixir_7000.multiline.textobject_positions.captures": 10680,
+    "parser.elixir_7000.open_string.highlights.captures": 96796,
+    "parser.elixir_7000.open_string.textobject_positions.captures": 10680,
+    "parser.elixir_7000.start.highlights.captures": 96811,
+    "parser.elixir_7000.start.textobject_positions.captures": 10680
   },
   "fixtures": {
     "elixir_200": "9c7f99b7c1824021e366d28ed8c3c3558b6d3533df984d7852734b5c5fb5f62f",

@@ -12,9 +12,8 @@ defmodule Minga.Bench.HighlightPipeline do
   Two layers, one run:
 
     * Parser: `zig build highlight-bench` replays the parser's `edit_buffer` work for every edit of every
-      fixture, with the changed-line shortcut (as shipped) and without it (the full highlight query on every
-      edit). It reports query-cursor matches and captures per result kind, spans, bytes per message, and
-      whether the shortcut ran.
+      fixture. Every edit runs the full highlight query on the incrementally reparsed tree. It reports
+      query-cursor matches and captures per result kind, spans, bytes per message, and stage times.
     * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real
       `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed
       as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders,
@@ -266,8 +265,10 @@ defmodule Minga.Bench.HighlightPipeline do
       never rebuild and resend the document.
     * `editor.elixir_7000.<wrap>.middle.rows_emitted`: resident rows emitted for a one-character edit that
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
-    * `parser.elixir_7000.<edit>.shortcut.textobject_positions.captures`: captures the text-object positions
-      query visits per edit (the quadratic query of #4457).
+    * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
+      that makes the full query more expensive fails.
+    * `parser.elixir_7000.<edit>.textobject_positions.captures`: captures the text-object positions query
+      visits per edit (the quadratic query of #4457).
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -284,24 +285,24 @@ defmodule Minga.Bench.HighlightPipeline do
          record["counts"]["rows_emitted"]}
       end
 
-    positions =
-      for %{"fixture" => @gated_fixture, "mode" => "shortcut", "edit" => edit} = record <-
-            parser_records,
+    parser =
+      for %{"fixture" => @gated_fixture, "edit" => edit} = record <- parser_records,
           edit != "cold",
+          query <- ["highlights", "textobject_positions"],
           into: %{} do
-        {"parser.#{@gated_fixture}.#{edit}.shortcut.textobject_positions.captures",
-         record["counts"]["work"]["textobject_positions"]["captures"]}
+        {"parser.#{@gated_fixture}.#{edit}.#{query}.captures",
+         record["counts"]["work"][query]["captures"]}
       end
 
     unstable =
       for record <- parser_records ++ editor_records, record["stable"] == false do
-        "#{record["fixture"]}/#{record["edit"]}/#{record["mode"] || record["wrap"]}"
+        "#{record["fixture"]}/#{record["edit"]}/#{record["wrap"] || "parser"}"
       end
 
     if unstable != [],
       do: IO.puts("WARNING: counts differed between repetitions: #{inspect(unstable)}")
 
-    hydrations |> Map.merge(rows) |> Map.merge(positions)
+    hydrations |> Map.merge(rows) |> Map.merge(parser)
   end
 
   defp write_baseline(result, options) do
@@ -351,8 +352,8 @@ defmodule Minga.Bench.HighlightPipeline do
       t = r["time_us"]
 
       IO.puts(
-        "  #{pad(r["fixture"], 14)} #{pad(r["edit"], 11)} #{pad(r["mode"], 8)} " <>
-          "shortcut=#{c["shortcut_taken"]} hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
+        "  #{pad(r["fixture"], 14)} #{pad(r["edit"], 11)} " <>
+          "hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
           "folds=#{w["folds"]["captures"]} spans=#{c["spans"]} bytes=#{c["bytes"]["total"]} " <>
@@ -396,7 +397,7 @@ defmodule Minga.Bench.HighlightPipeline do
     end
 
     for r <- result["parser"], r["edit"] in ["cold", "middle", "open_string"] do
-      prefix = "highlight_parser_#{r["fixture"]}_#{r["edit"]}_#{r["mode"]}"
+      prefix = "highlight_parser_#{r["fixture"]}_#{r["edit"]}"
       IO.puts("METRIC #{prefix}_total_us_min=#{r["time_us"]["total"]["min"]}")
       IO.puts("METRIC #{prefix}_total_us_median=#{r["time_us"]["total"]["median"]}")
     end

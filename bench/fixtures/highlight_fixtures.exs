@@ -7,13 +7,12 @@ defmodule Minga.Bench.HighlightFixtures do
   SHA-256 is recorded next to its gated counts in `bench/baselines/highlight_counts.json`, and the count check
   fails when a fixture's bytes change, so a generator change cannot move a baseline silently.
 
-  Three languages cover the three highlighter paths:
+  Every edit runs the full highlight query. Three languages cover the three injection cases:
 
-    * `elixir` has an injection query, but these fixtures contain no `~H` sigil (no sigil at all), so the
-      parser's changed-line shortcut can run.
+    * `elixir` has an injection query, but these fixtures contain no `~H` or `~LVN` sigil, so it finds no region.
     * `markdown` has an injection query with active injections on every paragraph (`markdown_inline`) and on the
-      fenced Elixir code blocks, so every edit runs the full query and parses the injected languages again.
-    * `go` has no injection query, so every edit runs the full highlight query.
+      fenced Elixir code blocks, so every edit also parses the injected languages again.
+    * `go` has no injection query.
 
   Every fixture repeats one unit of code, so an edit at the start, middle and end of the file meets the same
   syntax. Each unit has an anchor line, `total = ... + 42` in some form, and every edit is an insertion on an
