@@ -154,11 +154,11 @@
    "frame": [
     75,
     145.5,
-    94,
+    70,
     15
    ],
    "part": "emptyState.actionLabel",
-   "text": "Pull from remote"
+   "text": "Pull updates"
   },
   {
    "baseline": 156.5,
@@ -176,11 +176,11 @@
    "frame": [
     75,
     169.5,
-    105,
+    81,
     15
    ],
    "part": "emptyState.actionLabel",
-   "text": "Fetch from remote"
+   "text": "Fetch updates"
   },
   {
    "baseline": 180.5,

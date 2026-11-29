@@ -14,8 +14,8 @@ git main  ahead 2             │ 1▾   defmodule Storyboard do
    2 commits to push.         │ 4      │ "Hello, " <> name
                               │ 5      end
    P Push to remote           │ 6    end
-   l Pull from remote         │ 7
-   f Fetch from remote        │      ~
+   l Pull updates             │ 7
+   f Fetch updates            │      ~
                               │      ~
                               │      ~
                               │      ~
