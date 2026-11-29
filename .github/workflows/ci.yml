@@ -696,6 +696,24 @@ jobs:
       - name: Check tree-sitter queries compile against grammars
         run: cd zig && zig build query-check
 
+      # Highlighting cost (#4472). Counts are deterministic and gated against bench/latency_budgets.json; the
+      # wall-clock METRIC lines are reported only, from this one HEAD run on a shared runner.
+      - name: Highlight pipeline counts (gated) and times (reported)
+        run: |
+          set -o pipefail
+          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
+          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
+
+      - name: Upload highlight pipeline results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: highlight-pipeline
+          path: |
+            highlight_pipeline.json
+            highlight_pipeline_metrics.txt
+          if-no-files-found: warn
+
   test-go-tui:
     name: Test (Go TUI)
     runs-on: ubuntu-latest

@@ -50,6 +50,16 @@ pub fn build(b: *std.Build) void {
     // Always optimize vendored C code — query compilation is 100x slower
     // in debug mode, and we never debug third-party C libraries.
     const c_optimize: std.builtin.OptimizeMode = .ReleaseFast;
+    // Measurement only (#4472): `-Dc-assertions=true` keeps the vendored C's assert() calls, which ReleaseFast
+    // removes by defining NDEBUG. Off by default, so the shipping build is unchanged.
+    const c_assertions = b.option(bool, "c-assertions", "Compile the vendored tree-sitter C with assert() enabled") orelse false;
+
+    // Query-cursor work counters are compiled into the highlight benchmark only; the parser and its tests never
+    // carry them.
+    const parser_options = b.addOptions();
+    parser_options.addOption(bool, "highlight_work_counters", false);
+    const bench_options = b.addOptions();
+    bench_options.addOption(bool, "highlight_work_counters", true);
 
     const ts_lib = b.addLibrary(.{
         .name = "tree-sitter",
@@ -61,7 +71,7 @@ pub fn build(b: *std.Build) void {
     });
     ts_lib.root_module.addCSourceFile(.{
         .file = b.path("vendor/tree-sitter/src/lib.c"),
-        .flags = &.{ "-std=c11", "-D_GNU_SOURCE" },
+        .flags = if (c_assertions) &.{ "-std=c11", "-D_GNU_SOURCE", "-UNDEBUG" } else &.{ "-std=c11", "-D_GNU_SOURCE" },
     });
     ts_lib.root_module.addIncludePath(b.path("vendor/tree-sitter/src"));
     ts_lib.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
@@ -130,7 +140,7 @@ pub fn build(b: *std.Build) void {
 
     var grammar_libs: [grammars.len]*std.Build.Step.Compile = undefined;
     for (grammars, 0..) |g, i| {
-        grammar_libs[i] = addGrammar(b, target, c_optimize, g.name, g.has_scanner, g.scanner_extra_flags);
+        grammar_libs[i] = addGrammar(b, target, c_optimize, g.name, g.has_scanner, g.scanner_extra_flags, c_assertions);
     }
 
     const test_step = b.step("test", "Run unit tests");
@@ -148,6 +158,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    parser_exe.root_module.addOptions("build_options", parser_options);
     parser_exe.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
     parser_exe.root_module.link_libc = true;
     parser_exe.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
@@ -221,6 +232,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    parser_tests.root_module.addOptions("build_options", parser_options);
     parser_tests.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
     parser_tests.root_module.link_libc = true;
     parser_tests.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
@@ -249,6 +261,7 @@ pub fn build(b: *std.Build) void {
         }),
         .filters = &.{"query guard:"},
     });
+    query_check_tests.root_module.addOptions("build_options", parser_options);
     query_check_tests.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
     query_check_tests.root_module.link_libc = true;
     query_check_tests.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
@@ -285,7 +298,8 @@ pub fn build(b: *std.Build) void {
     const run_clone_tree_tests = b.addRunArtifact(clone_tree_tests);
     test_step.dependOn(&run_clone_tree_tests.step);
 
-    // Tree-sitter highlight benchmark used by autoresearch.
+    // Tree-sitter highlight benchmark: the synthetic edit loop used by autoresearch, or per-edit work counts and
+    // stage times for a fixture and edit script (#4472). Pass arguments after `--`; `--help` lists them.
     const highlight_bench = b.addExecutable(.{
         .use_llvm = use_lld,
         .use_lld = use_lld,
@@ -296,6 +310,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    highlight_bench.root_module.addOptions("build_options", bench_options);
     highlight_bench.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
     highlight_bench.root_module.link_libc = true;
     highlight_bench.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
@@ -303,8 +318,14 @@ pub fn build(b: *std.Build) void {
     for (grammar_libs) |gl| highlight_bench.root_module.linkLibrary(gl);
 
     const run_highlight_bench = b.addRunArtifact(highlight_bench);
+    if (b.args) |args| run_highlight_bench.addArgs(args);
     const highlight_bench_step = b.step("highlight-bench", "Run tree-sitter highlight benchmark");
     highlight_bench_step.dependOn(&run_highlight_bench.step);
+
+    // Installs only the benchmark binary (into the prefix's bin/), for scripts that run it many times.
+    const install_highlight_bench = b.addInstallArtifact(highlight_bench, .{});
+    const install_highlight_bench_step = b.step("highlight-bench-install", "Install the tree-sitter highlight benchmark");
+    install_highlight_bench_step.dependOn(&install_highlight_bench.step);
 }
 
 /// Build a static library for a tree-sitter grammar.
@@ -316,6 +337,7 @@ fn addGrammar(
     name: []const u8,
     has_scanner: bool,
     scanner_extra_flags: []const []const u8,
+    c_assertions: bool,
 ) *std.Build.Step.Compile {
     const lib = b.addLibrary(.{
         .name = b.fmt("ts-grammar-{s}", .{name}),
@@ -334,7 +356,7 @@ fn addGrammar(
     // parser.c
     lib.root_module.addCSourceFile(.{
         .file = b.path(b.fmt("vendor/grammars/{s}/src/parser.c", .{name})),
-        .flags = &.{"-std=c11"},
+        .flags = if (c_assertions) &.{ "-std=c11", "-UNDEBUG" } else &.{"-std=c11"},
     });
 
     // scanner.c (optional)
@@ -345,6 +367,10 @@ fn addGrammar(
         var flag_count: usize = 1;
         for (scanner_extra_flags) |f| {
             flag_buf[flag_count] = f;
+            flag_count += 1;
+        }
+        if (c_assertions) {
+            flag_buf[flag_count] = "-UNDEBUG";
             flag_count += 1;
         }
 

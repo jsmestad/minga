@@ -53,7 +53,7 @@ zig/
 
 - **minga-parser**: `parser_main.zig` → `protocol.zig` + `highlighter.zig` + all grammars. Links the 50 vendored tree-sitter grammars and the tree-sitter runtime.
 - **minga-hook-runner**: `hook_runner_main.zig` → a small standalone POSIX helper.
-- **highlight-bench**: the tree-sitter highlight benchmark used by autoresearch.
+- **highlight-bench**: the tree-sitter highlight benchmark. Without arguments it runs the synthetic edit loop autoresearch tracks; with `--fixture`, `--language` and `--edits` it reports deterministic per-edit query-cursor work, spans and bytes for `bench/highlight_pipeline.exs` (#4472). The work counters in `highlighter.zig` are compiled into this binary only (`build_options.highlight_work_counters`). `-Dc-assertions=true` builds the vendored C with `assert()` on, for measurement; it is off by default.
 
 The parser links the tree-sitter runtime and all vendored grammar C files. There are no external Zig package dependencies.
 
