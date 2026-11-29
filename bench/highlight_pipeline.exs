@@ -39,7 +39,8 @@ defmodule Minga.Bench.HighlightPipeline do
   Options:
 
     * `--profile full|ci`: repetitions. `full` (default) repeats every parser edit 20 times and every editor
-      edit 5 times; `ci` runs 5 and 1, and one burst per fixture.
+      edit 5 times; `ci` runs 5 and 2, and one burst per fixture. The count gate needs at least two
+      repetitions of every record, because each record's `stable` flag compares its own repetitions.
     * `--only NAME,...`: fixtures to run, such as `elixir_7000`. Default: all nine.
     * `--skip-parser`, `--skip-editor`, `--skip-burst`: leave out a layer.
     * `--output PATH`: where the JSON result goes. Default `_build/highlight_bench/highlight_pipeline.json`.
@@ -60,7 +61,7 @@ defmodule Minga.Bench.HighlightPipeline do
 
   @profiles %{
     "full" => %{parser_iterations: 20, parser_warmup: 3, editor_reps: 5, burst_reps: 3},
-    "ci" => %{parser_iterations: 5, parser_warmup: 1, editor_reps: 1, burst_reps: 1}
+    "ci" => %{parser_iterations: 5, parser_warmup: 1, editor_reps: 2, burst_reps: 1}
   }
 
   @gated_fixture "elixir_7000"
@@ -670,6 +671,12 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     started = System.monotonic_time()
     send(env.ctx.editor, {:minga_input, {:key_press, key, 0}})
     events = settle(env, sequence + 1)
+
+    # Positive control: every edit splices at least its own row. Without this, a renamed or silent
+    # [:minga, :render, :resident_work] event would make rows_emitted read 0 and pass its budget.
+    unless Enum.any?(events, &match?({:tel, [:minga, :render, :resident_work], _, _, _}, &1)) do
+      raise "#{env.fixture.name}: #{edit.name} saw no [:minga, :render, :resident_work] event"
+    end
 
     if verify?,
       do: verify_content(env, HighlightFixtures.apply_edit(env.fixture.content, edit), edit)

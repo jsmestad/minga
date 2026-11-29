@@ -25,7 +25,7 @@
     }
   },
   "highlight_counts": {
-    "description": "Deterministic highlighting counts from bench/highlight_pipeline.exs (#4472), gated by bench/check_latency_budgets.exs --highlight-counts. A count above its budget fails, a count that differs between runs fails, and a budget that matches no count fails. Keys are dotted count names; * matches one segment. The measured values live in bench/baselines/highlight_counts.json; change a budget only in the pull request that changes the measured path, with the reason.",
+    "description": "Deterministic highlighting counts from bench/highlight_pipeline.exs (#4472), gated by bench/check_latency_budgets.exs --highlight-counts (Minga.Bench.HighlightCountsCheck). The gate fails when a parser or editor record reports unstable repetitions or was measured fewer than twice; when runs passed together disagree on a count; when a count or fixture named in bench/baselines/highlight_counts.json is missing from a run, or a fixture digest is missing or different; when a gated count is 0 where the baseline is not; when a count has no budget or a budget matches no count; and when a count exceeds its budget. A nonzero count that differs from the baseline within budget is reported, not failed. Keys are dotted count names; * matches one segment. Budgets of 0 (full_hydrations) rely on the benchmark positive control that sees a hydration while the first frame is laid out. Change a budget or the baseline only in the pull request that changes the measured path, with the reason.",
     "budgets": {
       "editor.*.*.*.full_hydrations": 0,
       "editor.elixir_7000.*.middle.rows_emitted": 2,
