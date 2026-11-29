@@ -489,6 +489,115 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
     assert hd(decoded.rows).text == text
   end
 
+  defp fold_header(line, text, source_lines) do
+    %Row{
+      row_id: Row.stable_id(:fold_start, line),
+      row_type: :fold_start,
+      buf_line: line,
+      text: text,
+      spans: [],
+      source_lines: source_lines,
+      content_hash: Row.compute_fold_hash(text, [], source_lines)
+    }
+  end
+
+  defp plain_row(type, line, text) do
+    %Row{
+      row_id: Row.stable_id(type, line),
+      row_type: type,
+      buf_line: line,
+      text: text,
+      spans: [],
+      content_hash: Row.compute_hash(text, [])
+    }
+  end
+
+  describe "source-line counts (protocol version 64)" do
+    test "only a fold header carries its count, after the content hash" do
+      header = fold_header(1, "def run do", 201)
+
+      rows = [
+        plain_row(:normal, 0, "top"),
+        header,
+        plain_row(:virtual_line, 1, "note"),
+        plain_row(:block, 1, "block"),
+        plain_row(:wrap_continuation, 1, "tail")
+      ]
+
+      encoded = WindowEncoder.encode_window_content(window(rows: rows))
+
+      fold_bytes =
+        <<1, header.row_id::64, 1::32, header.content_hash::32, 201::32, 10::32, "def run do",
+          0::16>>
+
+      assert :binary.match(encoded, fold_bytes) != :nomatch
+
+      for %Row{row_type: type} = row <- rows, type != :fold_start do
+        plain_bytes =
+          <<type_tag(type), row.row_id::64, row.buf_line::32, row.content_hash::32,
+            byte_size(row.text)::32, row.text::binary, 0::16>>
+
+        assert :binary.match(encoded, plain_bytes) != :nomatch
+      end
+
+      assert [1, 201, 0, 0, 0] ==
+               encoded
+               |> GUIWindowDecoder.decode()
+               |> Map.fetch!(:rows)
+               |> Enum.map(& &1.source_lines)
+    end
+
+    test "a fold header without a count in range never reaches the wire" do
+      for count <- [nil, 0, Row.max_source_lines() + 1] do
+        header = %{fold_header(1, "def run do", 2) | source_lines: count}
+
+        assert_raise FunctionClauseError, fn ->
+          WindowEncoder.encode_window_content(window(rows: [header]))
+        end
+      end
+    end
+
+    test "a fold header whose count changed is sent whole, though its text and spans did not change" do
+      before = [plain_row(:normal, 0, "top"), fold_header(1, "def run do", 4)]
+      grown = fold_header(1, "def run do", 5)
+      {:ok, delta} = RowDelta.new(2, 2, [RowSplice.new(1, 1, [grown])])
+
+      {encoded, has_refs?} =
+        WindowEncoder.encode_rows_delta(
+          window(rows: [hd(before), grown]),
+          delta,
+          Map.new(before, &{&1.row_id, &1.content_hash})
+        )
+
+      refute has_refs?
+
+      assert :binary.match(
+               encoded,
+               <<1, 1, grown.row_id::64, 1::32, grown.content_hash::32, 5::32>>
+             ) != :nomatch
+    end
+
+    test "a fold header whose count did not change is sent by reference" do
+      header = fold_header(1, "def run do", 4)
+      {:ok, delta} = RowDelta.new(2, 2, [RowSplice.new(1, 1, [header])])
+
+      {encoded, has_refs?} =
+        WindowEncoder.encode_rows_delta(
+          window(rows: [plain_row(:normal, 0, "top"), header]),
+          delta,
+          %{header.row_id => header.content_hash}
+        )
+
+      assert has_refs?
+      assert :binary.match(encoded, <<0, header.row_id::64, header.content_hash::32>>) != :nomatch
+    end
+  end
+
+  defp type_tag(:normal), do: 0
+  defp type_tag(:virtual_line), do: 2
+  defp type_tag(:block), do: 3
+  defp type_tag(:wrap_continuation), do: 4
+
   test "one-row A2 edit in 65,536 rows emits one bounded splice entry" do
     rows =
       for line <- 0..65_535 do
