@@ -304,6 +304,24 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjectionTest do
       assert span_at(context, 6).bg == 0
     end
 
+    test "refresh reuses baseline rows and highlights newly composed rows by display source" do
+      theme = Theme.get!(:minga_default)
+      symbol_fg = Keyword.fetch!(theme.syntax["string.special.symbol"], :fg)
+      layout = ReviewLayout.new(80, %Monospace{}, theme, 4, %{new: ready(:new, [{4, 8, 0}])})
+      preview = Preview.set_diff(Preview.new(), DiffReview.new("a.ex", @before_text, @after_text))
+      {:ok, previous, allocator, nil} = project(nil, preview, RowSlotAllocator.new(), layout)
+      removed = row_with_text(previous, "- x = :old")
+      changed = DiffReview.new("a.ex", @before_text, "x = :two\ny = 1")
+      preview = Preview.set_diff(preview, changed)
+
+      assert {:ok, refreshed, _allocator, %RowDelta{} = delta} =
+               project(previous, preview, allocator, layout)
+
+      assert row_with_text(refreshed, "- x = :old") == removed
+      assert span_at(row_with_text(refreshed, "+ x = :two"), 6).fg == symbol_fg
+      assert apply_delta(previous.rows, delta) == refreshed.rows
+    end
+
     test "a parse that arrives later restyles rows in place without new identities" do
       theme = Theme.get!(:minga_default)
       preview = Preview.set_diff(Preview.new(), DiffReview.new("a.ex", @before_text, @after_text))

@@ -531,10 +531,12 @@ defmodule MingaAgent.Session.TurnExecution do
           {:ok, t()} | {:error, queued_edit_error()}
   def change_queued_input(%__MODULE__{} = execution, id, revision, operation) do
     with {:ok, field, queue, entry} <- find_pending_entry(execution, id),
-         {:ok, updated} <- change_queue_entry(queue, entry, revision, operation),
-         next = %{execution | field => updated},
-         true <- pending_size_allowed?(next) || {:error, :prompt_queue_full} do
-      {:ok, keep_removed(next, field, entry, operation)}
+         {:ok, updated} <- change_queue_entry(queue, entry, revision, operation) do
+      next = %{execution | field => updated}
+
+      if pending_size_allowed?(next),
+        do: {:ok, keep_removed(next, field, entry, operation)},
+        else: {:error, :prompt_queue_full}
     end
   end
 
@@ -962,19 +964,21 @@ defmodule MingaAgent.Session.TurnExecution do
   def valid_pending_inputs?({next, steering, follow_up, receipts})
       when is_integer(next) and next > 0 and is_list(steering) and is_list(follow_up) and
              is_list(receipts) do
-    with true <- length(steering) + length(follow_up) <= @max_pending_inputs,
-         true <- :erlang.external_size({steering, follow_up}) <= @max_pending_bytes,
-         {:ok, seen} <- validate_entries(steering, next, %{}),
-         {:ok, _seen} <- validate_entries(follow_up, next, seen),
-         true <- length(receipts) <= @max_queue_receipts + @max_pending_inputs,
-         true <- valid_queue_receipts?(receipts, next, %{}) do
-      true
-    else
-      _invalid -> false
-    end
+    pending_size_allowed?(steering, follow_up) and
+      valid_pending_entries?(steering, follow_up, next) and
+      length(receipts) <= @max_queue_receipts + @max_pending_inputs and
+      valid_queue_receipts?(receipts, next, %{})
   end
 
   def valid_pending_inputs?(_invalid), do: false
+
+  @spec valid_pending_entries?(list(), list(), pos_integer()) :: boolean()
+  defp valid_pending_entries?(steering, follow_up, next) do
+    case validate_entries(steering, next, %{}) do
+      {:ok, seen} -> match?({:ok, _}, validate_entries(follow_up, next, seen))
+      :invalid -> false
+    end
+  end
 
   @spec valid_queue_receipts?(list(), pos_integer(), %{optional(String.t()) => true}) :: boolean()
   defp valid_queue_receipts?([], _next, _seen), do: true
@@ -1283,7 +1287,11 @@ defmodule MingaAgent.Session.TurnExecution do
   end
 
   @spec pending_size_allowed?(t()) :: boolean()
-  defp pending_size_allowed?(%__MODULE__{steering_queue: steering, follow_up_queue: follow_up}) do
+  defp pending_size_allowed?(%__MODULE__{steering_queue: steering, follow_up_queue: follow_up}),
+    do: pending_size_allowed?(steering, follow_up)
+
+  @spec pending_size_allowed?(list(), list()) :: boolean()
+  defp pending_size_allowed?(steering, follow_up) do
     length(steering) + length(follow_up) <= @max_pending_inputs and
       :erlang.external_size({steering, follow_up}) <= @max_pending_bytes
   end
