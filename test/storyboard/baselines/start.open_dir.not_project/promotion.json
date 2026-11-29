@@ -20,11 +20,11 @@
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "fold marks draw now that the parse says when it is complete (#4337); macOS baselines record no fold marks, and the 80x24 empty-list inset is terminal only"
+    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
   },
   "scenario": "start.open_dir.not_project",
   "tui": {
-    "commit": "09bd202e8f10812843ba7ef2340ff7fbc6de0297",
+    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
     "files": {
       "tui-astrodark-120x40.txt": "42ded01093cba53eac78701518a318899a273152ef73936825d5b67ce14a4778",
       "tui-astrodark-150x38.txt": "9c32760e4c1ee5d2729b3dd27a466d2c7f765ea1b1e551303959e15bbeee1f22",
@@ -32,9 +32,9 @@
       "tui-catppuccin_frappe-120x40.txt": "48a1ed83b69a966683d860d33d23d3d791c5924cd31bb1bbbf93bb0477e447f0",
       "tui-catppuccin_frappe-150x38.txt": "6ffde0505eb2d1dd0da73fb97164fd93b2ee437bbfbc0a3dc9960e1c31ce3b83",
       "tui-catppuccin_frappe-80x24.txt": "b7134a4af436d6d93e4e6d457f0143980bcddadb6aa1212150c224430150bfa0",
-      "tui-catppuccin_latte-120x40.txt": "84d667dc416348ddab7a0629a26a0f4ac8f993249bfa7523523d85cfe60d527f",
-      "tui-catppuccin_latte-150x38.txt": "612ec5b4c8a711f2d0379b9ba3ccba51563d9c46e437176878f242ed20bdadbb",
-      "tui-catppuccin_latte-80x24.txt": "5370a1e5fbdb29ce189c2bb62ba7a4cc3c9afd257350dcbc1924746cb226a659"
+      "tui-catppuccin_latte-120x40.txt": "e09d2f6b9a00cfe48ad955069bd17c60991f1229293cca8d1cfcaac6f520da3b",
+      "tui-catppuccin_latte-150x38.txt": "3712806a2b4d77d4bc3b91923254d96f9fc5651490007c852a8bc55edab2aae5",
+      "tui-catppuccin_latte-80x24.txt": "194cfb3dd7173b48080af4a38ac008c36ca2d0fcefac68f55c6b25d41c45ccd2"
     }
   }
 }
