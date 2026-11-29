@@ -138,6 +138,9 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(PreviewSnapshotPolicy.size(named: viewName))
         window.center()
         orderCaptureWindow(window, viewName: viewName)
+        if viewName == "AgentChromeView", nativeActivationDiagnosticMode == "activate" {
+            installNativeActivationControl(for: window)
+        }
         contentView.layoutSubtreeIfNeeded()
         contentView.display()
         // Let AppKit's layout/display and the compositor run after final sizing.
@@ -235,6 +238,24 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
             window.level = .floating
         }
         window.orderFrontRegardless()
+    }
+
+    private func installNativeActivationControl(for window: NSWindow) {
+        NotificationCenter.default.addObserver(self, selector: #selector(activationDiagnosticWindowDidBecomeKey(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: window)
+        CoreTextMetalRenderer.diagnosticDisplayWaiting = { [weak window] generation in
+            guard let window, window.isVisible else { return }
+            CoreTextMetalRenderer.diagnosticDisplayWaiting = nil
+            traceNativeActivation("activation_requested generation=\(generation) window=\(window.windowNumber) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            traceNativeActivation("activation_returned generation=\(generation) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+        }
+    }
+
+    @objc private func activationDiagnosticWindowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        traceNativeActivation("window_became_key window=\(window.windowNumber) active=\(NSApp.isActive)")
     }
 
     /// Layout schedules asynchronous offscreen rendering and drawable-copy completion.

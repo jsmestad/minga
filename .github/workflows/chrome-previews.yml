@@ -138,7 +138,13 @@ jobs:
           PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/after
         run: |
           set -o pipefail
-          bash after/scripts/preview.sh --all 2>&1 | tee "$RUNNER_TEMP/chrome-previews/after.log"
+          status=0
+          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive bash after/scripts/preview.sh --all 2>&1 \
+            | tee "$RUNNER_TEMP/chrome-previews/after.log" || status=$?
+          MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=activate PREVIEW_OUTPUT_DIR="$RUNNER_TEMP/chrome-previews/activation-control" \
+            bash after/scripts/preview.sh AgentChromeView 2>&1 \
+            | tee "$RUNNER_TEMP/chrome-previews/activation-control.log" || true
+          exit "$status"
 
       - name: Build contact sheets and exact pixel manifest
         run: |

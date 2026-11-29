@@ -313,6 +313,7 @@ final class CoreTextMetalRenderer {
     private static let displayReceiptTimeout: DispatchTimeInterval = .seconds(1)
     private var displayReceipts: [UInt64: DisplayReceiptWait] = [:]
     private var nextDisplayReceiptDeadline: DispatchTime?
+    static var diagnosticDisplayWaiting: ((UInt64) -> Void)?
     private lazy var displayReceiptTimer: any DispatchSourceTimer = {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.setEventHandler { [weak self] in
@@ -2154,6 +2155,7 @@ final class CoreTextMetalRenderer {
                     case .reported:
                         finish(.displayFailed)
                     case .expired:
+                        traceNativeActivation("expired generation=\(generation)")
                         os_signpost(.event, log: renderLog, name: "DisplayReceiptExpired",
                                     signpostID: renderSignpostID, "frame=%{public}u generation=%{public}llu",
                                     presentationFrame.frameSeq, generation)
@@ -2162,6 +2164,7 @@ final class CoreTextMetalRenderer {
                         finish(.retired)
                     }
                 }
+                traceNativeActivation("register generation=\(generation) drawable=\(drawable.drawableID) frame=\(presentationFrame.frameSeq)")
                 self.factories.observeDisplay(drawable) { [weak self] timestamp in
                     self?.receiveDisplayReceipt(timestamp, generation: generation)
                 }
@@ -2270,6 +2273,7 @@ final class CoreTextMetalRenderer {
     var inFlightPresentationCount: Int { presentationGeneration.inFlightCount }
 
     private func receiveDisplayReceipt(_ timestamp: CFTimeInterval, generation: UInt64) {
+        traceNativeActivation("actor_callback generation=\(generation) presented_time=\(timestamp)")
         switch displayReceipts[generation]?.state {
         case .scheduling(nil):
             displayReceipts[generation]?.state = .scheduling(timestamp)
@@ -2282,6 +2286,7 @@ final class CoreTextMetalRenderer {
 
     private func waitForDisplayReceipt(_ generation: UInt64) {
         guard case .scheduling(let alreadyReported) = displayReceipts[generation]?.state else { return }
+        traceNativeActivation("gpu_terminal generation=\(generation) early_receipt=\(String(describing: alreadyReported))")
         guard generation > lastDisplayedInteractionGeneration else {
             settleDisplayReceipt(generation, as: .invalidated)
             return
@@ -2292,6 +2297,7 @@ final class CoreTextMetalRenderer {
             // Only GPU-terminal work can expire and release its reusable slot.
             displayReceipts[generation]?.state = .waiting(.now() + Self.displayReceiptTimeout)
             scheduleDisplayReceiptDeadline()
+            Self.diagnosticDisplayWaiting?(generation)
         }
     }
 

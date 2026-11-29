@@ -7,6 +7,13 @@ import os
 
 private let nativePresentationLog = OSLog(subsystem: PortLogger.subsystem, category: "NativePresentation")
 
+let nativeActivationDiagnosticMode = ProcessInfo.processInfo.environment["MINGA_NATIVE_ACTIVATION_DIAGNOSTIC"]
+
+func traceNativeActivation(_ message: @autoclosure () -> String) {
+    guard let mode = nativeActivationDiagnosticMode else { return }
+    FileHandle.standardError.write(Data("ACTIVATION_TRACE mode=\(mode) uptime=\(ProcessInfo.processInfo.systemUptime) \(message())\n".utf8))
+}
+
 /// Metal does not expose a per-device 2D edge property. macOS 15's documented
 /// feature tables guarantee and cap 2D textures at 16,384 for every supported
 /// Mac GPU family; keep that device-API ceiling separate from configured policy.
@@ -388,6 +395,7 @@ struct NativeRenderFactories {
         observeDisplay: { drawable, receive in
             drawable.addPresentedHandler { @Sendable shown in
                 let timestamp = shown.presentedTime
+                traceNativeActivation("raw_callback drawable=\(shown.drawableID) presented_time=\(timestamp)")
                 Task { @MainActor in receive(timestamp) }
             }
         },
