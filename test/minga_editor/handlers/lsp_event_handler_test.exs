@@ -2470,6 +2470,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       buffer: buffer,
       uri: Minga.LSP.SyncServer.path_to_uri(Minga.Buffer.file_path(buffer)),
       buffer_revision: Minga.Buffer.version(buffer),
+      buffer_sequence: 0,
       lsp_version: 1,
       encoding: :utf16
     }
@@ -2670,12 +2671,13 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         fake_lsp_client_loop(parent, valid_wire_version)
 
       {:"$gen_call", from,
-       {:request_document, uri, buffer, revision, method, params, _content, caller, ref}} ->
+       {:request_document, uri, buffer, snapshot, method, params, caller, ref}} ->
         context = %Minga.LSP.DocumentContext{
           client: self(),
           buffer: buffer,
           uri: uri,
-          buffer_revision: revision,
+          buffer_revision: snapshot.version,
+          buffer_sequence: snapshot.sequence,
           lsp_version: 1,
           encoding: :utf16
         }

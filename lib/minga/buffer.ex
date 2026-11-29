@@ -173,6 +173,10 @@ defmodule Minga.Buffer do
   @spec content_with_version(t()) :: {String.t(), non_neg_integer()}
   defdelegate content_with_version(server), to: BufferProcess
 
+  @doc "The whole text with its content version and change sequence, captured atomically in one call."
+  @spec text_snapshot(t()) :: Minga.Buffer.TextSnapshot.t()
+  defdelegate text_snapshot(server), to: BufferProcess
+
   @doc "Finds the version of the exact observed bytes, using the original version when available."
   @spec version_for_content(t(), binary(), non_neg_integer() | nil) ::
           {:ok, non_neg_integer()} | {:error, :stale}

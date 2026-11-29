@@ -68,7 +68,7 @@ defmodule MingaEditor.LspWorkspaceTranscriptTest do
         )
 
       uri = SyncServer.path_to_uri(path)
-      Client.did_open(client, uri, "elixir", original, buffer, BufferProcess.version(buffer))
+      Client.did_open(client, uri, "elixir", buffer, BufferProcess.text_snapshot(buffer))
       assert Client.status(client) == :ready
       attach_clients(buffer, [client])
 

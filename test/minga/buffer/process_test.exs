@@ -162,6 +162,33 @@ defmodule Minga.Buffer.ProcessTest do
     end
   end
 
+  describe "text_snapshot/1" do
+    test "an undo takes back the earlier version while the change sequence keeps growing" do
+      events = :"text_snapshot_events_#{System.unique_integer([:positive])}"
+      start_supervised!(Minga.Events.child_spec(name: events))
+      buffer = start_supervised!({BufferProcess, content: "base", events_registry: events})
+
+      assert %Buffer.TextSnapshot{content: "base", version: base_version, sequence: base_sequence} =
+               Buffer.text_snapshot(buffer)
+
+      :ok = Buffer.insert_text(buffer, "x")
+
+      assert %Buffer.TextSnapshot{content: "xbase", version: edited, sequence: after_edit} =
+               Buffer.text_snapshot(buffer)
+
+      assert edited > base_version
+      assert after_edit > base_sequence
+
+      :ok = Buffer.undo(buffer)
+
+      assert %Buffer.TextSnapshot{content: "base", version: ^base_version, sequence: after_undo} =
+               Buffer.text_snapshot(buffer)
+
+      assert after_undo > after_edit
+      assert Buffer.sync_revision(buffer) == {base_version, after_undo}
+    end
+  end
+
   describe "child_spec/1" do
     test "uses restart: :temporary so crashed buffers stay dead" do
       spec = BufferProcess.child_spec(file_path: "test.ex")

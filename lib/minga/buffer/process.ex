@@ -687,6 +687,10 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, :content_with_version)
   end
 
+  @doc "Returns the whole text with its content version and change sequence, read in one turn."
+  @spec text_snapshot(GenServer.server()) :: Minga.Buffer.TextSnapshot.t()
+  def text_snapshot(server), do: GenServer.call(server, :text_snapshot)
+
   @doc "Returns the version if it still names the observed buffer content."
   @spec version_for_content(GenServer.server(), binary(), non_neg_integer() | nil) ::
           {:ok, non_neg_integer()} | {:error, :stale}
@@ -2439,6 +2443,16 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:content_with_version, _from, state) do
     {:reply, {Document.content(state.document), BufState.version(state)}, state}
+  end
+
+  def handle_call(:text_snapshot, _from, state) do
+    snapshot = %Minga.Buffer.TextSnapshot{
+      content: Document.content(state.document),
+      version: BufState.version(state),
+      sequence: ChangeLog.sequence(state.change_log)
+    }
+
+    {:reply, snapshot, state}
   end
 
   def handle_call({:version_for_content, fingerprint, observed_version}, _from, state) do
