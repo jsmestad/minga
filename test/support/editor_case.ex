@@ -1032,43 +1032,49 @@ defmodule Minga.Test.EditorCase do
   end
 
   @doc """
-  Polls the editor state until the given function returns a truthy value.
-  Retries up to `max_attempts` times with `interval_ms` between attempts.
-  Returns the final state on success, or raises with the given message.
+  Waits until the given function returns a truthy value for the editor state.
+  Returns that state, or raises with the given message when the wait's failure deadline passes.
+  Prefer a direct barrier (`sync_editor/1`, an awaited frame, an event) where one exists.
   Useful for waiting on async state transitions (file opens, picker
   selection, highlight clears) that may not settle within a single frame.
   """
   @spec wait_until(editor_ctx(), (map() -> boolean()), keyword()) :: map()
   def wait_until(%{editor: editor} = _ctx, condition, opts \\ []) do
-    max = Keyword.get(opts, :max_attempts, 20)
-    interval = Keyword.get(opts, :interval_ms, 10)
-    message = Keyword.get(opts, :message, "Condition not met after polling")
-    do_wait_until(editor, condition, max, interval, message)
+    message = Keyword.get(opts, :message, "Condition not met")
+    do_wait_until(editor, condition, wait_deadline(), message)
   end
 
-  defp do_wait_until(editor, condition, remaining, interval, message) when remaining > 0 do
+  # How long a wait may last before the test fails. It is a failure bound, not a budget the condition must fit in:
+  # a wait returns as soon as its condition holds, and a short bound fails a correct test on a busy machine.
+  @wait_deadline_ms 30_000
+  # How long one check waits before it looks again when nothing signals a change.
+  @recheck_ms 20
+
+  defp wait_deadline, do: System.monotonic_time(:millisecond) + @wait_deadline_ms
+  defp past?(deadline), do: System.monotonic_time(:millisecond) >= deadline
+
+  defp do_wait_until(editor, condition, deadline, message) do
     state = get_editor_state(editor)
 
-    if condition.(state) do
-      state
-    else
-      receive do
-      after
-        interval ->
-          do_wait_until(editor, condition, remaining - 1, interval, message)
-      end
+    cond do
+      condition.(state) ->
+        state
+
+      past?(deadline) ->
+        raise ExUnit.AssertionError,
+          message:
+            "#{message} within #{@wait_deadline_ms} ms\nFinal state mode: #{Minga.Editing.mode(state)}"
+
+      true ->
+        receive do
+        after
+          @recheck_ms -> do_wait_until(editor, condition, deadline, message)
+        end
     end
   end
 
-  defp do_wait_until(editor, _condition, _remaining, _interval, message) do
-    state = get_editor_state(editor)
-
-    raise ExUnit.AssertionError,
-      message: "#{message}\nFinal state mode: #{Minga.Editing.mode(state)}"
-  end
-
   @doc """
-  Polls until a screen-based condition is true.
+  Waits until a screen-based condition is true, checking again after every frame the port commits.
 
   Unlike `wait_until`, this syncs both the editor GenServer AND the
   HeadlessPort before each check. This ensures render commands have been
@@ -1084,34 +1090,35 @@ defmodule Minga.Test.EditorCase do
   @spec wait_until_screen(editor_ctx(), (-> boolean()), keyword()) :: :ok
   def wait_until_screen(%{editor: editor, port: port} = ctx, condition, opts \\ []) do
     assert_rendering_enabled!(ctx, "wait_until_screen/3")
-    max = Keyword.get(opts, :max_attempts, 50)
-    interval = Keyword.get(opts, :interval_ms, 20)
-    message = Keyword.get(opts, :message, "Screen condition not met after polling")
-    do_wait_screen(editor, port, condition, max, interval, message)
+    message = Keyword.get(opts, :message, "Screen condition not met")
+    do_wait_screen(editor, port, condition, wait_deadline(), message)
   end
 
-  defp do_wait_screen(editor, port, condition, remaining, interval, message) when remaining > 0 do
+  # The waiter is registered before the check, so a frame committed between the check and the wait is not missed.
+  # A condition can also depend on editor state that changes with no new frame, so the wait looks again after a
+  # short interval when no frame arrives.
+  defp do_wait_screen(editor, port, condition, deadline, message) do
+    ref = HeadlessPort.prepare_await(port)
     sync_editor(editor)
     sync_port(port)
 
-    if condition.() do
-      :ok
-    else
-      receive do
-      after
-        interval ->
-          do_wait_screen(editor, port, condition, remaining - 1, interval, message)
-      end
+    cond do
+      condition.() ->
+        HeadlessPort.cancel_await(port, ref)
+
+      past?(deadline) ->
+        HeadlessPort.cancel_await(port, ref)
+        state = get_editor_state(editor)
+
+        raise ExUnit.AssertionError,
+          message:
+            "#{message} within #{@wait_deadline_ms} ms\nFinal state mode: #{Minga.Editing.mode(state)}"
+
+      true ->
+        _frame_or_timeout = HeadlessPort.collect_frame(ref, @recheck_ms)
+        HeadlessPort.cancel_await(port, ref)
+        do_wait_screen(editor, port, condition, deadline, message)
     end
-  end
-
-  defp do_wait_screen(editor, port, _condition, _remaining, _interval, message) do
-    # Sync both processes so any post-failure inspection sees stable state
-    state = get_editor_state(editor)
-    sync_port(port)
-
-    raise ExUnit.AssertionError,
-      message: "#{message}\nFinal state mode: #{Minga.Editing.mode(state)}"
   end
 
   # ── Mouse and resize helpers ─────────────────────────────────────────────────

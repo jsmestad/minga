@@ -549,13 +549,14 @@ defmodule Minga.Buffer.ReviewRecoveryTest do
 
   defp deliver_pending_saves(buffer, previous \\ nil) do
     # Deliver already-armed callbacks directly rather than waiting on a wall-clock debounce.
-    armed = :sys.get_state(buffer).auto_save_token
+    armed = :sys.get_state(buffer, :infinity).auto_save_token
 
     for token <- Enum.uniq([previous, armed]),
         is_reference(token),
         do: send(buffer, {:auto_save, token})
 
-    :sys.get_state(buffer)
+    # A barrier, not a deadline: the save it waits for writes a real file. The test's own timeout bounds it.
+    :sys.get_state(buffer, :infinity)
   end
 
   defp start_buffer(ctx, opts \\ []) do

@@ -46,7 +46,7 @@ defmodule MingaAgent.RecoveryGateTest do
       assert is_pid(Session.get_provider(session))
 
       # Turn 1: multi-tool turn
-      assert :ok = Session.send_prompt(session, "read and write the file")
+      assert :ok = Session.send_prompt(session, "read and write the file", :infinity)
       assert_receive {:agent_event, _, {:status_changed, :idle}}, @event_timeout
 
       messages_before = Session.messages(session)
@@ -58,7 +58,7 @@ defmodule MingaAgent.RecoveryGateTest do
 
       assert {:ok, _summary} = Session.compact(session)
 
-      assert :ok = Session.send_prompt(session, "what happened?")
+      assert :ok = Session.send_prompt(session, "what happened?", :infinity)
 
       assert_receive {:recovery_provider_request, _, %{messages: turn_two_messages}},
                      @event_timeout
@@ -96,7 +96,7 @@ defmodule MingaAgent.RecoveryGateTest do
       session = start_subscribed_session(CorpusProvider, provider_opts)
       assert is_pid(Session.get_provider(session))
 
-      assert :ok = Session.send_prompt(session, "run a long command")
+      assert :ok = Session.send_prompt(session, "run a long command", :infinity)
 
       # Wait for the provider to hit the barrier (tool_start sent, tool_end pending)
       assert_receive {:recovery_provider_barrier, provider}, @event_timeout
@@ -144,7 +144,7 @@ defmodule MingaAgent.RecoveryGateTest do
       original_id = Session.session_id(session)
 
       # Complete a turn so we have messages to persist
-      assert :ok = Session.send_prompt(session, "save this conversation")
+      assert :ok = Session.send_prompt(session, "save this conversation", :infinity)
       assert_receive {:agent_event, _, {:status_changed, :idle}}, @event_timeout
 
       messages_before = Session.messages(session)
@@ -185,7 +185,7 @@ defmodule MingaAgent.RecoveryGateTest do
       Session.subscribe(session)
       original_id = Session.session_id(session)
 
-      assert :ok = Session.send_prompt(session, "persist me")
+      assert :ok = Session.send_prompt(session, "persist me", :infinity)
       assert_receive {:agent_event, _, {:status_changed, :idle}}, @event_timeout
 
       # Start a fresh session and load the saved conversation into it.
@@ -235,7 +235,7 @@ defmodule MingaAgent.RecoveryGateTest do
       session = start_subscribed_session(CorpusProvider, provider_opts)
 
       # Start the first turn
-      assert :ok = Session.send_prompt(session, "initial task")
+      assert :ok = Session.send_prompt(session, "initial task", :infinity)
       assert_receive {:recovery_provider_barrier, provider}, @event_timeout
 
       # Queue a steering prompt while the turn is active
@@ -282,14 +282,14 @@ defmodule MingaAgent.RecoveryGateTest do
       state_before = :sys.get_state(session)
       rev_before = state_before.continuation.revision
 
-      assert :ok = Session.send_prompt(session, "first")
+      assert :ok = Session.send_prompt(session, "first", :infinity)
       assert_receive {:agent_event, _, {:status_changed, :idle}}, @event_timeout
 
       state_mid = :sys.get_state(session)
       rev_mid = state_mid.continuation.revision
       assert rev_mid > rev_before
 
-      assert :ok = Session.send_prompt(session, "second")
+      assert :ok = Session.send_prompt(session, "second", :infinity)
       assert_receive {:agent_event, _, {:status_changed, :idle}}, @event_timeout
 
       state_after = :sys.get_state(session)

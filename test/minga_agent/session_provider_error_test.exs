@@ -135,7 +135,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
       Session.subscribe(session)
       _provider = Session.get_provider(session)
 
-      assert :ok = Session.send_prompt(session, "discover mcp")
+      assert :ok = Session.send_prompt(session, "discover mcp", :infinity)
 
       assert_receive {:agent_event, ^session,
                       {:approval_pending,
@@ -153,7 +153,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
       assert Enum.any?(Session.messages(session), &match?({:system, _text, :error}, &1))
       assert_receive {:agent_event, ^session, {:status_changed, :error}}, @event_timeout
 
-      assert :ok = Session.send_prompt(session, "continue")
+      assert :ok = Session.send_prompt(session, "continue", :infinity)
       await_durable_mcp_turn(session, "builtin_echo", 3, "builtin recovery")
       assert_receive {:session_mcp_tools, 2, tool_names}, @event_timeout
       assert "builtin_echo" in tool_names
@@ -177,7 +177,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
     test "a provider stream failure adds one error message", %{tmp_dir: dir} do
       session = start_failing_native_session(dir, fn _count -> {:error, :stream_failed} end)
 
-      assert :ok = Session.send_prompt(session, "fail")
+      assert :ok = Session.send_prompt(session, "fail", :infinity)
       message = await_failed_turn(session)
 
       assert error_messages(session) == [message]
@@ -204,7 +204,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
         end)
 
       assert :ok = Session.set_tool_trust(session, "read_file", :turn)
-      assert :ok = Session.send_prompt(session, "read then fail")
+      assert :ok = Session.send_prompt(session, "read then fail", :infinity)
       message = await_failed_turn(session)
 
       messages = Session.messages(session)
@@ -292,7 +292,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
           inference_routes: registry
         )
 
-      assert :ok = Session.send_prompt(session, "hello")
+      assert :ok = Session.send_prompt(session, "hello", :infinity)
       assert_receive {:usage_limit_request, 0, request}, @durable_workflow_timeout
       assert {:queued, :follow_up} = Session.queue_follow_up(session, "after the limit")
       send(request, :respond)
@@ -324,7 +324,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
       end
 
       # A later request that succeeds on the route, from any session, lifts the limit for both.
-      assert :ok = Session.send_prompt(other, "try again")
+      assert :ok = Session.send_prompt(other, "try again", :infinity)
       assert_receive {:other_request, 0}, @durable_workflow_timeout
       assert_receive {:agent_event, ^other, {:status_changed, :idle}}, @durable_workflow_timeout
 
@@ -468,7 +468,7 @@ defmodule MingaAgent.SessionProviderErrorTest do
           test_pid: self()
         )
 
-      assert :ok = Session.send_prompt(session, "start a turn")
+      assert :ok = Session.send_prompt(session, "start a turn", :infinity)
       assert_receive {:continuation_request, _request}, @event_timeout
 
       send_provider_event(session, %Event.Error{
