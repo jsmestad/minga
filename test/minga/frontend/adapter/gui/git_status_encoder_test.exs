@@ -413,8 +413,8 @@ defmodule Minga.Frontend.Adapter.GUI.GitStatusEncoderTest do
                why: "Up to date with its upstream.",
                selected: 0,
                actions: [
-                 {"git_status_pull", "l", "Pull from remote"},
-                 {"git_status_fetch", "f", "Fetch from remote"}
+                 {"git_status_pull", "l", "Pull updates"},
+                 {"git_status_fetch", "f", "Fetch updates"}
                ]
              } = decode_git_status(cmd).empty
 

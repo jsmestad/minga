@@ -43,8 +43,8 @@ defmodule MingaEditor.GitStatus.CleanTree do
   @spec steps(facts()) :: [EmptyStateBuilder.step()]
   defp steps(%{ahead: ahead, behind: behind}) do
     push = if ahead > 0, do: [{:git_status_push, "Push to remote", "P"}], else: []
-    pull = [{:git_status_pull, "Pull from remote", "l"}]
-    fetch = [{:git_status_fetch, "Fetch from remote", "f"}]
+    pull = [{:git_status_pull, "Pull updates", "l"}]
+    fetch = [{:git_status_fetch, "Fetch updates", "f"}]
     if behind > 0, do: pull ++ push ++ fetch, else: push ++ pull ++ fetch
   end
 
