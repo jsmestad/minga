@@ -179,7 +179,13 @@ func (m Model) overlayCandidates() []overlayCandidate {
 			return m.renderCompletion(completion, rect.Width, rect.Height)
 		}),
 		m.candidate(surfaceIDHoverPopup, hoverOK && hover.Visible && len(hover.Lines) > 0, func() []string { return m.renderHover(hover) }),
-		m.candidate(surfaceIDSignatureHelp, sigOK && sig.Visible && len(sig.Signatures) > 0, func() []string { return m.renderSignature(sig) }),
+		m.candidate(surfaceIDSignatureHelp, sigOK && sig.Visible && len(sig.Signatures) > 0, func() []string {
+			rect, ok := m.surfaceScreenRect(surfaceIDSignatureHelp)
+			if !ok || rect.Width == 0 || rect.Height == 0 {
+				return nil
+			}
+			return m.renderSignature(sig, rect.Width, rect.Height)
+		}),
 		m.candidate(surfaceIDFloatPopup, floatOK && float.Visible, func() []string { return m.renderFloat(float) }),
 		m.candidate(surfaceIDAgentContext, contextOK && context.Visible, func() []string { return m.renderAgentContext(context) }),
 		m.candidate(surfaceIDBottomPanel, bottomOK && bottom.Visible, func() []string { return m.renderBottomPanel(bottom) }),
@@ -351,21 +357,42 @@ func (m Model) renderHoverLine(line protocol.RichLine, base lipgloss.Style, widt
 	return rendered.String()
 }
 
-func (m Model) renderSignature(sig protocol.SignatureHelp) []string {
-	style := m.panelStyle()
-	active := sig.Signatures[min(int(sig.ActiveSignature), len(sig.Signatures)-1)]
-	lines := []string{style.Bold(true).Foreground(m.palette().Accent()).Render(fit(active.Label, m.width))}
-	if active.Doc != "" {
-		lines = append(lines, style.Render(fit(active.Doc, m.width)))
+func (m Model) renderSignature(sig protocol.SignatureHelp, width, height int) []string {
+	style := m.panelStyle().Width(width)
+	renderLine := func(style lipgloss.Style, text string) string {
+		line, _, _ := strings.Cut(text, "\n")
+		return style.Render(fit(line, width))
 	}
-	for i, param := range active.Parameters {
+	active := sig.Signatures[min(int(sig.ActiveSignature), len(sig.Signatures)-1)]
+	activeIndex := int(sig.ActiveParameter)
+	hasActive := activeIndex < len(active.Parameters)
+	parameterLine := func(i int) string {
+		param := active.Parameters[i]
 		label := param.Label
-		if byte(i) == sig.ActiveParameter {
+		if i == activeIndex {
 			label = "> " + label
 		}
-		lines = append(lines, style.Render(fit(label+gap(spaceXL)+param.Doc, m.width)))
+		return renderLine(style, label+gap(spaceXL)+param.Doc)
 	}
-	return takeLines(lines, m.maxOverlayHeight())
+	if height == 1 && hasActive {
+		return []string{parameterLine(activeIndex)}
+	}
+
+	lines := make([]string, 0, min(height, len(active.Parameters)+2))
+	lines = append(lines, renderLine(style.Bold(true).Foreground(m.palette().Accent()), active.Label))
+	if active.Doc != "" && height-len(lines) > 0 && (!hasActive || height-len(lines) > 1) {
+		lines = append(lines, renderLine(style, active.Doc))
+	}
+
+	rows := height - len(lines)
+	start := 0
+	if hasActive {
+		start = max(0, activeIndex-rows+1)
+	}
+	for i := start; i < min(start+rows, len(active.Parameters)); i++ {
+		lines = append(lines, parameterLine(i))
+	}
+	return lines
 }
 
 func (m Model) renderFloat(float protocol.FloatPopup) []string {

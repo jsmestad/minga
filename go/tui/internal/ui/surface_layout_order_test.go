@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
@@ -188,7 +189,7 @@ func TestOverlayBottomPanelOpenSignatureHelpWins(t *testing.T) {
 	}
 	model.surfacePlacements = []generated.SurfacePlacement{
 		{SurfaceID: surfaceIDBottomPanel, Z: 200, HitKind: 7},
-		{SurfaceID: surfaceIDSignatureHelp, Z: 280, HitKind: 8},
+		{SurfaceID: surfaceIDSignatureHelp, Rect: generated.Rect{Width: 40, Height: 3}, Z: 280, HitKind: 8},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -197,6 +198,42 @@ func TestOverlayBottomPanelOpenSignatureHelpWins(t *testing.T) {
 	}
 	if strings.Contains(got, "panel-msg") {
 		t.Fatalf("bottom panel must not win over signature help, got %q", got)
+	}
+}
+
+func TestOverlaySignatureHelpKeepsActiveParameterVisible(t *testing.T) {
+	for _, height := range []uint16{1, 2, 3} {
+		model := New(60, 16, nil)
+		model.chrome = map[byte]protocol.ChromePayload{
+			generated.OPGuiSignatureHelp: {
+				Opcode: generated.OPGuiSignatureHelp,
+				Signature: protocol.SignatureHelp{
+					Visible: true, ActiveParameter: 4,
+					Signatures: []protocol.Signature{{
+						Label: "probe(first_long_operand, second_long_operand, third_long_operand, fourth_long_operand, LATE_TARGET)",
+						Doc:   "Probe documentation.\nSecond line.",
+						Parameters: []protocol.SignatureParameter{
+							{Label: "first_long_operand"}, {Label: "second_long_operand"}, {Label: "third_long_operand"},
+							{Label: "fourth_long_operand"}, {Label: "LATE_TARGET", Doc: "First line.\nSecond line."},
+						},
+					}},
+				},
+			},
+		}
+		model.surfacePlacements = []generated.SurfacePlacement{
+			{SurfaceID: surfaceIDSignatureHelp, Rect: generated.Rect{Width: 28, Height: height}, Z: 280, HitKind: 8},
+		}
+		layer := model.overlayLayer()
+		if layer == nil {
+			t.Fatalf("height %d: no signature overlay", height)
+		}
+		got := layer.GetContent()
+		if w, h := lipgloss.Size(got); w > 28 || h > int(height) {
+			t.Errorf("height %d: signature overlay drew %dx%d outside placement", height, w, h)
+		}
+		if !strings.Contains(got, "> LATE_TARGET") {
+			t.Errorf("height %d: active parameter not visible in %q", height, got)
+		}
 	}
 }
 

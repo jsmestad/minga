@@ -171,7 +171,7 @@ func chromeFrameScenarios() []chromeFrameScenario {
 			return one(m.renderPromptChoices(promptChoiceFixture(1)))
 		}},
 		{"signature", func(m Model) []string {
-			return m.renderSignature(protocol.SignatureHelp{Visible: true, Signatures: []protocol.Signature{{Label: "Println(a ...any)", Doc: "Println formats.", Parameters: []protocol.SignatureParameter{{Label: "a", Doc: "values"}}}}})
+			return m.renderSignature(protocol.SignatureHelp{Visible: true, Signatures: []protocol.Signature{{Label: "Println(a ...any)", Doc: "Println formats.", Parameters: []protocol.SignatureParameter{{Label: "a", Doc: "values"}}}}}, m.width, m.maxOverlayHeight())
 		}},
 		{"bottom_panel", func(m Model) []string {
 			m.bottomPanelScrollback = 2

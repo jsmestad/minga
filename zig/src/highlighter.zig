@@ -68,6 +68,8 @@ pub const Highlighter = struct {
     current_language_name: ?[]const u8 = null,
     current_source: ?[]const u8 = null,
     languages: std.StringHashMapUnmanaged(*const c.TSLanguage),
+    /// Names of dynamically loaded grammars. `languages` borrows these as keys, so they live as long as the map.
+    dynamic_language_names: std.ArrayListUnmanaged([]u8) = .empty,
     query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
     predicate_cache: std.StringHashMapUnmanaged(predicates_mod.PredicateTable),
     injection_query_cache: std.StringHashMapUnmanaged(*c.TSQuery),
@@ -188,15 +190,20 @@ pub const Highlighter = struct {
         if (self.tree) |t| c.ts_tree_delete(t);
         c.ts_parser_delete(self.parser);
         self.languages.deinit(self.allocator);
+        for (self.dynamic_language_names.items) |owned| self.allocator.free(owned);
+        self.dynamic_language_names.deinit(self.allocator);
     }
 
     /// Set the active language by name. Returns false if not found.
     /// Restores cached highlight and injection queries for this language.
     pub fn setLanguage(self: *Highlighter, name: []const u8) bool {
-        const lang = self.languages.get(name) orelse return false;
+        const registered = self.languages.getEntry(name) orelse return false;
+        const lang = registered.value_ptr.*;
         _ = c.ts_parser_set_language(self.parser, lang);
         self.current_language = lang;
-        self.current_language_name = name;
+        // Keep the registry's own key: the caller's slice may be a frame or buffer string that is freed later,
+        // and this name becomes the key of the per-language query caches.
+        self.current_language_name = registered.key_ptr.*;
         // Invalidate existing tree since language changed
         if (self.tree) |t| {
             c.ts_tree_delete(t);
@@ -540,7 +547,7 @@ pub const Highlighter = struct {
         _ = c.ts_query_cursor_set_point_range(
             cursor,
             .{ .row = context_start, .column = 0 },
-            .{ .row = line + 1, .column = 0 },
+            .{ .row = line +| 1, .column = 0 },
         );
         c.ts_query_cursor_exec(cursor, iq, root);
 
@@ -1638,8 +1645,8 @@ pub const Highlighter = struct {
     /// Dynamically load a grammar from a shared library.
     /// The library must export `tree_sitter_{name}() -> *TSLanguage`.
     pub fn loadGrammar(self: *Highlighter, name: []const u8, lib_path: []const u8) !void {
-        var buf: [256]u8 = undefined;
-        const symbol_name = std.fmt.bufPrint(&buf, "tree_sitter_{s}", .{name}) catch
+        var symbol_buf: [256]u8 = undefined;
+        const symbol_name = std.fmt.bufPrintZ(&symbol_buf, "tree_sitter_{s}", .{name}) catch
             return error.NameTooLong;
 
         // Null-terminate for dlopen/dlsym
@@ -1650,21 +1657,36 @@ pub const Highlighter = struct {
 
         var lib = std.DynLib.open(path_buf[0..lib_path.len :0]) catch
             return error.LibraryLoadFailed;
+        // A rejected library is unloaded. A registered one stays loaded: the language points into its memory.
+        errdefer lib.close();
 
-        // Null-terminate symbol name
-        var sym_buf: [256]u8 = undefined;
-        @memcpy(sym_buf[0..symbol_name.len], symbol_name);
-        sym_buf[symbol_name.len] = 0;
-
-        const func = lib.lookup(LanguageFn, sym_buf[0..symbol_name.len :0]) orelse
+        const func = lib.lookup(LanguageFn, symbol_name) orelse
             return error.SymbolNotFound;
 
         const lang = func() orelse return error.LanguageInitFailed;
 
-        // Note: we intentionally don't close the DynLib — the language
-        // struct points into the library's memory and must stay loaded.
+        // A grammar built for another runtime ABI cannot be parsed with; refuse it here so the caller is told
+        // the load failed, instead of reporting success and failing every later parse.
+        if (!languageAbiSupported(c.ts_language_abi_version(lang))) return error.IncompatibleLanguageVersion;
 
-        try self.languages.put(self.allocator, name, lang);
+        try self.registerDynamicLanguage(name, lang);
+    }
+
+    /// Registers a dynamically loaded language under its own copy of `name`.
+    /// `name` is usually a slice of a protocol frame that is freed after the command, so the registry cannot borrow it.
+    ///
+    /// Loading the same library again is a no-op. A different language under a registered name is refused: compiled
+    /// queries and buffer trees for that name belong to the first language and cannot be used with another one.
+    fn registerDynamicLanguage(self: *Highlighter, name: []const u8, lang: *const c.TSLanguage) !void {
+        if (self.languages.get(name)) |existing| {
+            if (existing == lang) return;
+            return error.LanguageAlreadyRegistered;
+        }
+        const owned = try self.allocator.dupe(u8, name);
+        errdefer self.allocator.free(owned);
+        try self.dynamic_language_names.append(self.allocator, owned);
+        errdefer _ = self.dynamic_language_names.pop();
+        try self.languages.put(self.allocator, owned, lang);
     }
 };
 
@@ -1687,17 +1709,22 @@ fn syntaxChangeStaysWithin(old_tree: *c.TSTree, new_tree: *c.TSTree, start_byte:
     return true;
 }
 
+/// Returns whether this tree-sitter runtime can parse with a grammar of the given ABI version.
+fn languageAbiSupported(abi: u32) bool {
+    return abi >= c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION and abi <= c.TREE_SITTER_LANGUAGE_VERSION;
+}
+
 // ── Match-item helpers ────────────────────────────────────────────────────
 
 fn nodeAtPoint(root: c.TSNode, row: u32, col: u32) c.TSNode {
     const start = c.TSPoint{ .row = row, .column = col };
-    const end = c.TSPoint{ .row = row, .column = col + 1 };
+    const end = c.TSPoint{ .row = row, .column = col +| 1 };
     return c.ts_node_descendant_for_point_range(root, start, end);
 }
 
 fn namedNodeAtPoint(root: c.TSNode, row: u32, col: u32) c.TSNode {
     const start = c.TSPoint{ .row = row, .column = col };
-    const end = c.TSPoint{ .row = row, .column = col + 1 };
+    const end = c.TSPoint{ .row = row, .column = col +| 1 };
     return c.ts_node_named_descendant_for_point_range(root, start, end);
 }
 
@@ -2757,6 +2784,87 @@ test "highlighter: structural nav ancestors walk outward from the node at the po
     try std.testing.expectEqualStrings("call_expression", call.type_name);
 
     try std.testing.expect(hl.structuralNav(0, 2, @enumFromInt(base + 10)) == null);
+}
+
+test "highlighter: a dynamic language stays registered after the caller's name buffer is reused" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    const json = hl.languages.get("json") orelse return error.MissingGrammar;
+
+    // The parser passes a slice of a protocol frame, then frees the frame.
+    const frame = try std.testing.allocator.dupe(u8, "jsondyn");
+    try hl.registerDynamicLanguage(frame, json);
+    @memset(frame, 'x');
+    std.testing.allocator.free(frame);
+
+    try std.testing.expect(hl.setLanguage("jsondyn"));
+    try hl.parse("{\"a\": [1, 2]}");
+    try std.testing.expect(hl.tree != null);
+}
+
+test "highlighter: a registered language name keeps its first language" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    const json = hl.languages.get("json") orelse return error.MissingGrammar;
+    const zig_lang = hl.languages.get("zig") orelse return error.MissingGrammar;
+
+    // Loading the same library again is accepted and changes nothing.
+    try hl.registerDynamicLanguage("reloaded", json);
+    try hl.registerDynamicLanguage("reloaded", json);
+    try std.testing.expectEqual(@as(usize, 1), hl.dynamic_language_names.items.len);
+
+    // Queries and trees cached for a name belong to its first language, so another language is refused.
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("reloaded", zig_lang));
+    try std.testing.expectError(error.LanguageAlreadyRegistered, hl.registerDynamicLanguage("json", zig_lang));
+    try std.testing.expect(hl.languages.get("reloaded").? == json);
+    try std.testing.expect(hl.languages.get("json").? == json);
+}
+
+test "highlighter: loadGrammar rejects a name too long for its symbol without loading anything" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // "tree_sitter_" plus 244 bytes fills the symbol buffer and leaves no room for the terminator.
+    const name = "n" ** 244;
+    try std.testing.expectError(error.NameTooLong, hl.loadGrammar(name, "/nonexistent/lib.dylib"));
+    try std.testing.expectError(error.LibraryLoadFailed, hl.loadGrammar("n" ** 243, "/nonexistent/lib.dylib"));
+}
+
+test "highlighter: the active language name does not borrow the caller's buffer" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // A buffer owns its language name and frees it when it closes or changes language.
+    const buffer_name = try std.testing.allocator.dupe(u8, "json");
+    try std.testing.expect(hl.setLanguage(buffer_name));
+    @memset(buffer_name, 'x');
+    std.testing.allocator.free(buffer_name);
+
+    try std.testing.expectEqualStrings("json", hl.current_language_name.?);
+}
+
+test "highlighter: only grammar ABI versions this runtime supports are accepted" {
+    try std.testing.expect(!languageAbiSupported(0));
+    try std.testing.expect(!languageAbiSupported(c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION - 1));
+    try std.testing.expect(languageAbiSupported(c.TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION));
+    try std.testing.expect(languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION));
+    try std.testing.expect(!languageAbiSupported(c.TREE_SITTER_LANGUAGE_VERSION + 1));
+}
+
+test "highlighter: requests at the largest row and column answer without a result" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse("defmodule A do\n  def f(x), do: x + 1\nend\n");
+
+    const max = std.math.maxInt(u32);
+    try std.testing.expectEqual(@as(i32, 0), hl.computeIndent(max));
+    try std.testing.expect(hl.findMatchingItem(0, max) == null);
+    try std.testing.expect(hl.findMatchingItem(max, max) == null);
+    try std.testing.expect(hl.structuralNav(max, max, .parent) == null);
 }
 
 test "highlighter: structural nav returns null when no target exists" {

@@ -259,9 +259,6 @@ defmodule MingaEditor.PickerUI do
   defp picker_state(%{shell_runtime: %{state: %{modal: {:picker, %PickerPayload{} = payload}}}}),
     do: payload.picker_ui
 
-  @spec current_callback_source(state()) :: PickerState.callback_source()
-  defp current_callback_source(state), do: picker_state(state).callback_source
-
   @doc "Applies a scheduler-owned candidate result when its picker revision is live."
   @spec apply_fetch_result(state(), module(), reference(), fetch_result()) ::
           {:ok, state()} | :stale
@@ -1123,34 +1120,11 @@ defmodule MingaEditor.PickerUI do
 
   defp line_edit(state, %PickerState{}, _edit), do: state
 
-  @doc "Activates the exact picker item offered to a native frontend."
-  @spec activate_item(state(), non_neg_integer(), non_neg_integer()) ::
-          state() | {state(), action()}
-  def activate_item(
-        %{
-          shell_runtime: %{
-            state: %{
-              modal:
-                {:picker,
-                 %{
-                   picker_ui: %PickerState{picker: %Picker{}} = picker_state
-                 }}
-            }
-          }
-        } = state,
-        generation,
-        activation_id
-      ) do
-    case PickerState.resolve_item_activation(picker_state, generation, activation_id) do
-      {:ok, index, item} ->
-        select_resolved_item(state, picker_state, index, item)
-
-      :error ->
-        stale_activation(state)
-    end
+  @doc "Activates an item resolved by `MingaEditor.Target` in the same editor snapshot."
+  @spec activate_item(state(), non_neg_integer(), Item.t()) :: state() | {state(), action()}
+  def activate_item(state, index, %Item{} = item) do
+    select_resolved_item(state, picker_state(state), index, item)
   end
-
-  def activate_item(state, _generation, _activation_id), do: stale_activation(state)
 
   @spec select_resolved_item(state(), PickerState.t(), non_neg_integer(), Item.t()) ::
           state() | {state(), action()}
@@ -1174,7 +1148,7 @@ defmodule MingaEditor.PickerUI do
         state
 
       {:ok, _index, %Item{} = item} ->
-        {lead, choices} = menu_choices(state, ps, item)
+        {lead, choices} = menu_choices(ps, item)
         source = {generation, id, ps.acknowledged_query_edit_seq, item}
         menu = ActMenu.new(item.label, :neutral, nil, {:picker, source}, lead, choices)
         ActMenuWorkflow.replace(state, menu)
@@ -1197,9 +1171,8 @@ defmodule MingaEditor.PickerUI do
       item_id: <<id::32>>
     }
 
-    with {:ok, {:picker_item, ^generation, ^id}} <- MingaEditor.Target.resolve(state, target),
-         %PickerState{acknowledged_query_edit_seq: ^query_edit_seq} = ps <- picker_state(state),
-         {:ok, index, ^item} <- PickerState.resolve_item_activation(ps, generation, id) do
+    with {:ok, {:picker_item, index, ^item}} <- MingaEditor.Target.resolve(state, target),
+         %PickerState{acknowledged_query_edit_seq: ^query_edit_seq} = ps <- picker_state(state) do
       perform_menu_action(state, ps, index, item, action)
     else
       _stale -> {:error, :choice_not_found}
@@ -1221,18 +1194,17 @@ defmodule MingaEditor.PickerUI do
   end
 
   defp perform_menu_action(state, ps, _index, item, {:source, action}) do
-    actions = current_item_actions(state, ps.source, ps.picker, item, ps.callback_source)
+    actions = current_item_actions(ps, item)
 
     case Enum.find(actions, fn {_label, id} -> id == action end) do
       nil -> {:error, :choice_not_found}
-      _current -> {:ok, run_source_action(state, ps.source, action, item)}
+      _current -> {:ok, run_source_action(state, ps, action, item)}
     end
   end
 
-  @spec menu_choices(state(), PickerState.t(), Item.t()) ::
-          {[ActMenu.choice()], [ActMenu.choice()]}
-  defp menu_choices(state, ps, item) do
-    case current_item_actions(state, ps.source, ps.picker, item, ps.callback_source) do
+  @spec menu_choices(PickerState.t(), Item.t()) :: {[ActMenu.choice()], [ActMenu.choice()]}
+  defp menu_choices(ps, item) do
+    case current_item_actions(ps, item) do
       [] ->
         # A source's ordinary selection can discard data or uninstall a tool.
         {[],
@@ -1285,24 +1257,40 @@ defmodule MingaEditor.PickerUI do
     |> EditorState.reset_frontend_render_state()
   end
 
-  @spec run_source_action(EditorState.t(), module(), term(), Picker.item()) :: EditorState.t()
-  defp run_source_action(state, DirectorySource, :open, item) do
-    select_single_item(state, item, DirectorySource, current_callback_source(state))
+  @spec run_source_action(state(), PickerState.t(), term(), Item.t()) :: state()
+  defp run_source_action(
+         state,
+         %PickerState{source: DirectorySource, callback_source: owner},
+         :open,
+         item
+       ) do
+    select_single_item(state, item, DirectorySource, owner)
   end
 
-  defp run_source_action(state, source, action_id, item) do
-    case {picker_state(state), item} do
-      {%PickerState{extension: %ExtensionPicker{args: args}, callback_source: owner},
-       %Item{meta: %{extension_item: public_item}}} ->
-        PublicSource.on_action(owner, source, close(state), action_id, public_item, args)
+  defp run_source_action(
+         state,
+         %PickerState{
+           source: source,
+           callback_source: owner,
+           extension: %ExtensionPicker{args: args}
+         },
+         action,
+         %Item{meta: %{extension_item: public_item}}
+       ) do
+    PublicSource.on_action(owner, source, close(state), action, public_item, args)
+  end
 
-      {%PickerState{extension: %ExtensionPicker{}}, _item} ->
-        state
+  defp run_source_action(state, %PickerState{extension: %ExtensionPicker{}}, _action, _item),
+    do: state
 
-      {%PickerState{callback_source: callback_source}, _item} ->
-        new_state = state |> restore_picker_origin() |> close()
-        run_action(source, action_id, item, new_state, callback_source)
-    end
+  defp run_source_action(
+         state,
+         %PickerState{source: source, callback_source: owner},
+         action,
+         item
+       ) do
+    next = state |> restore_picker_origin() |> close()
+    run_action(source, action, item, next, owner)
   end
 
   @spec type_printable_char(EditorState.t(), PickerState.t(), String.t()) :: EditorState.t()
@@ -1426,26 +1414,25 @@ defmodule MingaEditor.PickerUI do
     PublicSource.on_select(owner, source, close(state), item, args)
   end
 
-  @spec current_item_actions(
-          state(),
-          module(),
-          Picker.t(),
-          Item.t(),
-          PickerState.callback_source()
-        ) ::
-          [Source.action_entry()]
-  defp current_item_actions(state, source, picker, item, owner) do
-    case {picker_state(state), item} do
-      {%PickerState{extension: %ExtensionPicker{args: args}},
-       %Item{meta: %{extension_item: public_item}}} ->
-        PublicSource.actions(owner, source, public_item, args)
+  @spec current_item_actions(PickerState.t(), Item.t()) :: [Source.action_entry()]
+  defp current_item_actions(
+         %PickerState{
+           source: source,
+           callback_source: owner,
+           extension: %ExtensionPicker{args: args}
+         },
+         %Item{meta: %{extension_item: public_item}}
+       ) do
+    PublicSource.actions(owner, source, public_item, args)
+  end
 
-      {%PickerState{extension: %ExtensionPicker{}}, _item} ->
-        []
+  defp current_item_actions(%PickerState{extension: %ExtensionPicker{}}, _item), do: []
 
-      {%PickerState{}, _item} ->
-        action_menu_actions(source, picker, item, owner)
-    end
+  defp current_item_actions(
+         %PickerState{source: source, picker: picker, callback_source: owner},
+         item
+       ) do
+    action_menu_actions(source, picker, item, owner)
   end
 
   @spec complete_selected_item(EditorState.t()) :: EditorState.t()

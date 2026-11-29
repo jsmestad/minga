@@ -577,14 +577,18 @@ defmodule Minga.Diagnostics do
   @spec find_prev([Diagnostic.t()], non_neg_integer()) :: Diagnostic.t() | nil
   defp find_prev([], _current_line), do: nil
 
-  defp find_prev(sorted_diags, current_line) do
-    case sorted_diags
-         |> Enum.filter(fn d -> d.range.start_line < current_line end)
-         |> Enum.at(-1) do
-      nil -> Enum.at(sorted_diags, -1)
-      diag -> diag
-    end
-  end
+  defp find_prev([first | _] = sorted_diags, current_line)
+       when first.range.start_line >= current_line,
+       do: List.last(sorted_diags)
+
+  defp find_prev([first | rest], current_line), do: last_before_line(rest, current_line, first)
+
+  @spec last_before_line([Diagnostic.t()], non_neg_integer(), Diagnostic.t()) :: Diagnostic.t()
+  defp last_before_line([diag | rest], current_line, _previous)
+       when diag.range.start_line < current_line,
+       do: last_before_line(rest, current_line, diag)
+
+  defp last_before_line(_rest, _current_line, previous), do: previous
 
   @spec update_uri_index(:ets.table(), uri(), source(), :add | :remove) :: :ok
   defp update_uri_index(uri_index, uri, source, :add) do

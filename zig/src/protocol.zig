@@ -902,7 +902,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
         },
         OP_SET_TITLE => {
             if (rest.len < 2) return error.Malformed;
-            const title_len = std.mem.readInt(u16, rest[0..2], .big);
+            const title_len: usize = std.mem.readInt(u16, rest[0..2], .big);
             if (rest.len < 2 + title_len) return error.Malformed;
             return .{ .set_title = rest[2 .. 2 + title_len] };
         },
@@ -916,7 +916,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, name_len:2, name
             if (rest.len < 6) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const name_len = std.mem.readInt(u16, rest[4..6], .big);
+            const name_len: usize = std.mem.readInt(u16, rest[4..6], .big);
             if (rest.len < 6 + name_len) return error.Malformed;
             return .{ .set_language = .{
                 .buffer_id = buffer_id,
@@ -928,7 +928,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             if (rest.len < 12) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
             const version = std.mem.readInt(u32, rest[4..8], .big);
-            const source_len = std.mem.readInt(u32, rest[8..12], .big);
+            const source_len: usize = std.mem.readInt(u32, rest[8..12], .big);
             if (rest.len < 12 + source_len) return error.Malformed;
             return .{ .parse_buffer = .{
                 .buffer_id = buffer_id,
@@ -940,7 +940,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_highlight_query = .{
                 .buffer_id = buffer_id,
@@ -951,7 +951,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_injection_query = .{
                 .buffer_id = buffer_id,
@@ -962,7 +962,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_fold_query = .{
                 .buffer_id = buffer_id,
@@ -973,7 +973,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_indent_query = .{
                 .buffer_id = buffer_id,
@@ -993,7 +993,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_textobject_query = .{
                 .buffer_id = buffer_id,
@@ -1004,7 +1004,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, request_id:4, row:4, col:4, name_len:2, name
             if (rest.len < 18) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const name_len = std.mem.readInt(u16, rest[16..18], .big);
+            const name_len: usize = std.mem.readInt(u16, rest[16..18], .big);
             if (rest.len < 18 + name_len) return error.Malformed;
             return .{ .request_textobject = .{
                 .buffer_id = buffer_id,
@@ -1039,7 +1039,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
             const buffer_id = std.mem.readInt(u32, rest[0..4], .big);
-            const query_len = std.mem.readInt(u32, rest[4..8], .big);
+            const query_len: usize = std.mem.readInt(u32, rest[4..8], .big);
             if (rest.len < 8 + query_len) return error.Malformed;
             return .{ .set_tags_query = .{
                 .buffer_id = buffer_id,
@@ -1049,11 +1049,11 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
         OP_LOAD_GRAMMAR => {
             // name_len:2, name, path_len:2, path
             if (rest.len < 2) return error.Malformed;
-            const name_len = std.mem.readInt(u16, rest[0..2], .big);
+            const name_len: usize = std.mem.readInt(u16, rest[0..2], .big);
             if (rest.len < 2 + name_len + 2) return error.Malformed;
             const name = rest[2 .. 2 + name_len];
             const path_off = 2 + name_len;
-            const path_len = std.mem.readInt(u16, rest[path_off..][0..2], .big);
+            const path_len: usize = std.mem.readInt(u16, rest[path_off..][0..2], .big);
             if (rest.len < path_off + 2 + path_len) return error.Malformed;
             return .{ .load_grammar = .{
                 .name = name,
@@ -1088,7 +1088,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             // request_id:4, text_len:2, text
             if (rest.len < 6) return error.Malformed;
             const request_id = std.mem.readInt(u32, rest[0..4], .big);
-            const text_len = std.mem.readInt(u16, rest[4..6], .big);
+            const text_len: usize = std.mem.readInt(u16, rest[4..6], .big);
             if (rest.len < 6 + text_len) return error.Malformed;
             return .{ .measure_text = .{
                 .request_id = request_id,
@@ -1098,7 +1098,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
         OP_SET_FONT => {
             // size:2, weight:1, ligatures:1, name_len:2 = 6 bytes after opcode
             if (rest.len < 6) return error.Malformed;
-            const name_len = std.mem.readInt(u16, rest[4..6], .big);
+            const name_len: usize = std.mem.readInt(u16, rest[4..6], .big);
             if (rest.len < 6 + name_len) return error.Malformed;
             // TUI ignores font config.
             return .noop;
@@ -1106,7 +1106,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
         OP_REGISTER_FONT => {
             // font_id:1, name_len:2, name:bytes
             if (rest.len < 3) return error.Malformed;
-            const name_len = std.mem.readInt(u16, rest[1..3], .big);
+            const name_len: usize = std.mem.readInt(u16, rest[1..3], .big);
             if (rest.len < 3 + name_len) return error.Malformed;
             // TUI ignores font registration.
             return .noop;
@@ -3257,6 +3257,35 @@ test "commandSize: set_language" {
     std.mem.writeInt(u16, data[5..7], 6, .big);
     @memcpy(data[7..13], "elixir");
     try std.testing.expectEqual(@as(usize, 13), commandSize(&data));
+}
+
+test "decode rejects a parse_buffer whose length field exceeds the frame" {
+    var data: [16]u8 = undefined;
+    data[0] = OP_PARSE_BUFFER;
+    std.mem.writeInt(u32, data[1..5], 1, .big);
+    std.mem.writeInt(u32, data[5..9], 1, .big);
+    @memcpy(data[13..16], "abc");
+
+    for ([_]u32{ 4, 5000, std.math.maxInt(u32) - 11, std.math.maxInt(u32) }) |source_len| {
+        std.mem.writeInt(u32, data[9..13], source_len, .big);
+        try std.testing.expectError(error.Malformed, decodeCommand(&data));
+    }
+}
+
+test "decode rejects query and name commands whose length field exceeds the frame" {
+    var query: [12]u8 = undefined;
+    query[0] = OP_SET_HIGHLIGHT_QUERY;
+    std.mem.writeInt(u32, query[1..5], 1, .big);
+    std.mem.writeInt(u32, query[5..9], std.math.maxInt(u32), .big);
+    @memcpy(query[9..12], "abc");
+    try std.testing.expectError(error.Malformed, decodeCommand(&query));
+
+    var language: [10]u8 = undefined;
+    language[0] = OP_SET_LANGUAGE;
+    std.mem.writeInt(u32, language[1..5], 1, .big);
+    std.mem.writeInt(u16, language[5..7], std.math.maxInt(u16), .big);
+    @memcpy(language[7..10], "abc");
+    try std.testing.expectError(error.Malformed, decodeCommand(&language));
 }
 
 test "commandSize: parse_buffer" {
