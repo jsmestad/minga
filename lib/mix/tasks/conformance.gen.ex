@@ -506,7 +506,7 @@ defmodule Mix.Tasks.Conformance.Gen do
     rows = [
       accessibility_row(0, :normal, "a\tb"),
       accessibility_row(1, :wrap_continuation, "wrapped 🙂"),
-      accessibility_row(2, :fold_start, "folded ··· 3 lines"),
+      fold_row(2, "folded ··· 3 lines", 4),
       accessibility_row(3, :virtual_line, "virtual note")
     ]
 
@@ -1606,6 +1606,21 @@ defmodule Mix.Tasks.Conformance.Gen do
       text: text,
       spans: [],
       content_hash: Row.compute_hash(text, [])
+    }
+  end
+
+  # A closed fold's header: it stands for its own line and the lines the fold hides.
+  @spec fold_row(non_neg_integer(), String.t(), pos_integer()) :: Row.t()
+  defp fold_row(buf_line, text, source_lines) do
+    %Row{
+      row_id: Row.stable_id(:fold_start, buf_line),
+      row_type: :fold_start,
+      buf_line: buf_line,
+      visual_index: buf_line,
+      text: text,
+      spans: [],
+      source_lines: source_lines,
+      content_hash: Row.compute_fold_hash(text, [], source_lines)
     }
   end
 

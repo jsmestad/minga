@@ -947,9 +947,11 @@ defmodule Minga.Test.HeadlessPort do
 
   defp resident_visual_origin(%{wrapped_rows: true, rows: rows}, vp) do
     {origin, _} =
-      Enum.reduce_while(rows, {0, -1}, fn row, {rank, line} ->
-        line = if row.row_type == :normal, do: line + 1, else: line
-        if line == vp.top, do: {:halt, {rank, line}}, else: {:cont, {rank + 1, line}}
+      Enum.reduce_while(rows, {0, 0}, fn row, {rank, next_line} ->
+        # The group that holds the viewport's top line starts at its count-bearing row.
+        if row.source_lines > 0 and vp.top < next_line + row.source_lines,
+          do: {:halt, {rank, next_line}},
+          else: {:cont, {rank + 1, next_line + row.source_lines}}
       end)
 
     origin + vp.visual_row_offset
@@ -959,9 +961,10 @@ defmodule Minga.Test.HeadlessPort do
 
   defp visible_resident_rows(rows, _gutter, %{wrapped_rows: true, geometry: %{viewport: vp}}) do
     {rows, _last_line} =
-      Enum.map_reduce(rows, -1, fn row, line ->
-        line = if row.row_type == :normal, do: line + 1, else: line
-        {%{row | buf_line: line}, line}
+      Enum.map_reduce(rows, {0, 0}, fn row, {line, next_line} ->
+        # A row that stands for lines starts a group at the next line; the rows after it share that line.
+        line = if row.source_lines > 0, do: next_line, else: line
+        {%{row | buf_line: line}, {line, next_line + row.source_lines}}
       end)
 
     rows
@@ -1366,8 +1369,9 @@ defmodule Minga.Test.HeadlessPort do
            Map.fetch!(window_cache, {row_id, content_hash}) | acc
          ])
 
+  # A fold header carries the number of source lines it stands for; every other row type implies its own.
   defp decode_delta_rows(
-         <<1::8, row_type::8, row_id::64, buf_line::32, content_hash::32, text_len::32,
+         <<1::8, 1::8, row_id::64, buf_line::32, content_hash::32, source_lines::32, text_len::32,
            text::binary-size(text_len), span_count::16, rest::binary>>,
          remaining,
          window_cache,
@@ -1376,10 +1380,34 @@ defmodule Minga.Test.HeadlessPort do
     {spans, rest} = decode_spans(rest, span_count, [])
 
     row = %{
-      row_type: decode_row_type(row_type),
+      row_type: :fold_start,
       row_id: row_id,
       buf_line: buf_line,
       content_hash: content_hash,
+      source_lines: source_lines,
+      text: text,
+      spans: spans
+    }
+
+    decode_delta_rows(rest, remaining - 1, window_cache, [row | acc])
+  end
+
+  defp decode_delta_rows(
+         <<1::8, row_type::8, row_id::64, buf_line::32, content_hash::32, text_len::32,
+           text::binary-size(text_len), span_count::16, rest::binary>>,
+         remaining,
+         window_cache,
+         acc
+       ) do
+    {spans, rest} = decode_spans(rest, span_count, [])
+    row_type = decode_row_type(row_type)
+
+    row = %{
+      row_type: row_type,
+      row_id: row_id,
+      buf_line: buf_line,
+      content_hash: content_hash,
+      source_lines: if(row_type == :normal, do: 1, else: 0),
       text: text,
       spans: spans
     }

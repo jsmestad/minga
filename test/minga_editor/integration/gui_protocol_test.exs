@@ -1969,6 +1969,7 @@ defmodule Minga.Integration.GUIProtocolTest do
             buf_line: 1,
             text: "  :ok",
             spans: [],
+            source_lines: 4,
             content_hash: 99
           }
         ],

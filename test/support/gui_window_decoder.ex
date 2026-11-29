@@ -203,8 +203,9 @@ defmodule Minga.Test.GUIWindowDecoder do
 
   defp decode_rows(rest, 0, acc), do: {Enum.reverse(acc), rest}
 
+  # A fold header carries the number of source lines it stands for; every other row type implies its own.
   defp decode_rows(
-         <<row_type::8, row_id::64, buf_line::32, content_hash::32, text_len::32,
+         <<1::8, row_id::64, buf_line::32, content_hash::32, source_lines::32, text_len::32,
            text::binary-size(text_len), span_count::16, rest::binary>>,
          remaining,
          acc
@@ -212,10 +213,33 @@ defmodule Minga.Test.GUIWindowDecoder do
     {spans, rest} = decode_spans(rest, span_count, [])
 
     row = %{
-      row_type: decode_row_type(row_type),
+      row_type: :fold_start,
       row_id: row_id,
       buf_line: buf_line,
       content_hash: content_hash,
+      source_lines: source_lines,
+      text: text,
+      spans: spans
+    }
+
+    decode_rows(rest, remaining - 1, [row | acc])
+  end
+
+  defp decode_rows(
+         <<row_type::8, row_id::64, buf_line::32, content_hash::32, text_len::32,
+           text::binary-size(text_len), span_count::16, rest::binary>>,
+         remaining,
+         acc
+       ) do
+    {spans, rest} = decode_spans(rest, span_count, [])
+    row_type = decode_row_type(row_type)
+
+    row = %{
+      row_type: row_type,
+      row_id: row_id,
+      buf_line: buf_line,
+      content_hash: content_hash,
+      source_lines: if(row_type == :normal, do: 1, else: 0),
       text: text,
       spans: spans
     }
