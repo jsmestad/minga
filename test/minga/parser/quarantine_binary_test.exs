@@ -67,12 +67,17 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     assert text =~ "Parser crashed while parsing bad.toml"
     assert_receive {:minga_highlight, :parser_restarted}
 
-    assert_receive {:minga_highlight, {:buffer_event, ^bad, _correlation, {:highlight_spans, []}}}
+    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
 
     # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
     for good <- [good_json, good_toml] do
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^good, _correlation, {:highlight_spans, [_ | _]}}}
+                      {:buffer_event, ^good, correlation, {:highlight_spans, [_ | _]}}}
+
+      assert_receive {:minga_highlight,
+                      {:buffer_event, ^good, ^correlation, {:highlight_line_spans, lines}}}
+
+      assert records?(lines)
     end
 
     assert quarantined?(server, bad)
@@ -82,9 +87,15 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     :ok = Minga.Buffer.apply_edit(bad, 1, 0, 1, 1, "")
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^bad, %EventCorrelation{version: version},
+                    {:buffer_event, ^bad, %EventCorrelation{version: version} = correlation,
                      {:highlight_spans, [_ | _]}}}
                    when version > 0
+
+    # The editor paints from the line records, which come with the same correlation as the spans.
+    assert_receive {:minga_highlight,
+                    {:buffer_event, ^bad, ^correlation, {:highlight_line_spans, lines}}}
+
+    assert records?(lines)
 
     refute quarantined?(server, bad)
   end
@@ -145,6 +156,8 @@ defmodule Minga.Parser.QuarantineBinaryTest do
       id: {:buffer, make_ref()}
     )
   end
+
+  defp records?(lines), do: lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
 
   defp quarantined?(server, buffer) do
     {:ok, registration} = BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)

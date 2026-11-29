@@ -843,15 +843,15 @@ defmodule Minga.Parser.Manager do
     state
   end
 
-  # The same empty result the parser sends for a buffer it cannot highlight: no spans, no line records, then the end
-  # of the parse. An empty line tuple clears every line of a presentation that paints from line records.
+  # Not a parse result: an empty result is compared with the editor's line store by change sequence, and the editor
+  # can have applied edits this manager has not seen yet, which would drop it. This signal clears unconditionally for
+  # the registration's generation, and the next real result follows the usual rules.
   @spec show_unhighlighted(t(), pid(), BufferRegistration.t()) :: :ok
   defp show_unhighlighted(state, buffer, registration) do
-    correlation = BufferRegistration.quarantine_correlation(registration)
-    event = &{:minga_highlight, {:buffer_event, buffer, correlation, &1}}
-    broadcast(state.subscribers, event.({:highlight_spans, []}))
-    broadcast(state.subscribers, event.({:highlight_line_spans, {}}))
-    broadcast(state.subscribers, event.(:parse_complete))
+    broadcast(
+      state.subscribers,
+      {:minga_highlight, {:syntax_unavailable, buffer, registration.generation}}
+    )
   end
 
   # The unit at the head of the in-flight record is exactly the work the parser was doing when it failed.

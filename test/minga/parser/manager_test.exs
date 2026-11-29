@@ -387,12 +387,7 @@ defmodule Minga.Parser.ManagerTest do
       assert_receive {:minga_highlight, :parser_restarted}, 2_000
 
       # The buffer is told it has no highlights, and it is not parsed again until it changes.
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, %EventCorrelation{version: 0},
-                       {:highlight_spans, []}}}
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, %EventCorrelation{version: 0}, :parse_complete}}
+      assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, _generation}}
 
       :sys.get_state(server)
       refute_received {:snapshot_requested, ^buffer, _, _, _}

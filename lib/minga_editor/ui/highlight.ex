@@ -442,6 +442,29 @@ defmodule MingaEditor.UI.Highlight do
       when is_tuple(lines),
       do: put_syntax(hl, LineSpans.reset(store, lines), seq)
 
+  @doc """
+  Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.
+
+  The parser manager sends this for a buffer it holds out of parsing because the parser died on it. Unlike a parse result it carries no text to compare with the store, so neither the change sequence nor the parser version can make it stale: the absolute spans and every line's records go, every line is stamped for repainting, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The parse counts as settled, since nothing more is coming for it. A highlight correlated with another generation, such as a buffer registered again with another language, is left alone (`:foreign`).
+  """
+  @spec clear_syntax(t(), EventCorrelation.generation()) :: {:ok, t()} | :foreign
+  def clear_syntax(
+        %__MODULE__{parser_correlation: %EventCorrelation{generation: generation} = correlation} =
+          hl,
+        generation
+      ) do
+    cleared = hl |> put_spans(hl.version + 1, []) |> clear_line_store()
+    {:ok, %{cleared | completed_parse: correlation}}
+  end
+
+  def clear_syntax(%__MODULE__{}, _generation), do: :foreign
+
+  @spec clear_line_store(t()) :: t()
+  defp clear_line_store(%__MODULE__{syntax: nil} = hl), do: hl
+
+  defp clear_line_store(%__MODULE__{syntax: %LineSpans{} = store} = hl),
+    do: put_syntax(hl, LineSpans.reset(store, {}), hl.syntax_sequence)
+
   @spec put_syntax(t(), LineSpans.t(), Minga.Buffer.ChangeLog.sequence()) :: t()
   defp put_syntax(hl, store, sequence),
     do: %{hl | syntax: store, syntax_sequence: sequence, syntax_result: hl.syntax_result + 1}

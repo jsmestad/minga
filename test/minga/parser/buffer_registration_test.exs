@@ -242,18 +242,6 @@ defmodule Minga.Parser.BufferRegistrationTest do
       {:ok, completed} = once |> parse.(4) |> BufferRegistration.complete_parse(4)
       assert completed.abandons == 0
     end
-
-    test "the empty highlight of a quarantined buffer is version 0 at the newest known change" do
-      generation = make_ref()
-
-      quarantined =
-        BufferRegistration.new(1, %BufferConfig{language: "elixir"}, generation)
-        |> BufferRegistration.mark_dirty(12)
-        |> BufferRegistration.quarantine(10)
-
-      assert BufferRegistration.quarantine_correlation(quarantined) ==
-               EventCorrelation.new(generation, 0, 12)
-    end
   end
 
   defp registration_in(phase) do

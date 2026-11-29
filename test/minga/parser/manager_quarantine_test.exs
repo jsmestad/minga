@@ -14,7 +14,6 @@ defmodule Minga.Parser.ManagerQuarantineTest do
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
-  alias Minga.Parser.EventCorrelation
   alias Minga.Parser.InFlight
   alias Minga.Parser.Manager
   alias Minga.Protocol.Opcodes
@@ -393,8 +392,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       restart(server)
 
-      refute_received {:minga_highlight,
-                       {:buffer_event, ^a, %EventCorrelation{version: 0}, {:highlight_spans, []}}}
+      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
 
       parse_round(server, a, 1)
       refute quarantined?(server, a)
@@ -653,18 +651,10 @@ defmodule Minga.Parser.ManagerQuarantineTest do
     assert_receive {:minga_highlight, :parser_restarted}
   end
 
-  # The empty result the parser sends for a buffer it cannot highlight, at a version a restarted presentation takes.
+  # The manager tells the editor the buffer has no syntax, for the buffer's registration generation.
   defp assert_unhighlighted(buffer) do
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, %EventCorrelation{version: 0},
-                     {:highlight_spans, []}}}
-
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, %EventCorrelation{version: 0},
-                     {:highlight_line_spans, {}}}}
-
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, %EventCorrelation{version: 0}, :parse_complete}}
+    assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, generation}}
+    assert is_reference(generation)
   end
 
   defp wait_for_head(server, matches?, attempts \\ 200) do

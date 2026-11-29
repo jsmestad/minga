@@ -279,16 +279,6 @@ defmodule Minga.Parser.BufferRegistration do
     )
   end
 
-  @doc """
-  Returns the correlation of the empty highlight a quarantined buffer shows.
-
-  Its version is 0, which a restarted parser's presentation accepts, and its sequence is the newest change the manager knows of, so the empty highlight is not older than the text on screen.
-  """
-  @spec quarantine_correlation(t()) :: EventCorrelation.t()
-  def quarantine_correlation(%__MODULE__{} = registration) do
-    EventCorrelation.new(registration.generation, 0, registration.latest_dirty_sequence)
-  end
-
   @doc "Resets volatile parser state and requires a fresh full snapshot; a quarantine stays in place."
   @spec restart(t()) :: t()
   def restart(%__MODULE__{phase: {:quarantined, _release} = phase} = registration),
