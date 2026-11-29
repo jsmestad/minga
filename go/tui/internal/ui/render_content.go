@@ -685,7 +685,7 @@ func (m Model) renderRowAt(window protocol.WindowContent, row protocol.WindowRow
 	}
 	if col < scrollRight {
 		if diagnostic != "" && textEndVisible {
-			ink := base.Width(0).Foreground(m.palette().Muted()).Italic(true)
+			ink := base.Width(0).Italic(true)
 			builder.WriteString(ink.Render(gap(spaceXL) + diagnostic))
 		}
 		if annotation := m.renderRowAnnotationsAt(window, sourceRowIndex, contentRowIndex); annotation != "" {

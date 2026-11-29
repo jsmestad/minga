@@ -83,20 +83,29 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   # Line numbers are secondary text, so they need 4.5:1 against `base`.
   # overlay2 reaches it on the dark flavours and subtext1 on Latte.
   # Latte's popup and pane borders also move to overlay2 to reach 3:1.
+  # The failure and warning roles also paint text in the modeline and the terminal gutter, including over the cursor line.
   @spec overrides(atom(), map()) :: map()
   defp overrides(:catppuccin_latte, p) do
     %{
       syntax: syntax(p),
-      gutter: %{current_fg: @latte_accent_ink, fg: p.subtext1},
+      gutter: %{
+        current_fg: @latte_accent_ink,
+        fg: p.subtext1,
+        error_fg: 0xA80F2F,
+        warning_fg: 0x694104
+      },
       popup: %{border_fg: p.overlay2},
       editor: %{split_border_fg: p.overlay2}
     }
   end
 
-  defp overrides(_name, p) do
+  defp overrides(name, p) do
+    gutter = %{current_fg: p.lavender, fg: p.overlay2}
+    gutter = if name == :catppuccin_frappe, do: Map.put(gutter, :error_fg, 0xF8ADB0), else: gutter
+
     %{
       syntax: syntax(p),
-      gutter: %{current_fg: p.lavender, fg: p.overlay2}
+      gutter: gutter
     }
   end
 

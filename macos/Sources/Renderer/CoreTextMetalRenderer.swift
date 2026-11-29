@@ -1096,7 +1096,7 @@ final class CoreTextMetalRenderer {
                         let x = end + Float(wcr.annotationGap) * scale
                         let y = Self.viewportLocalRowY(localRow: row, origin: scrollableWindowRowOffset, cellHeight: displayCellH, scale: scale) + textYOffset
                         if !continues, end >= contentColOffset, x < contentRightPx, y < contentBottomPx, y + Float(wcr.linePixelHeight) > contentTopPx {
-                            let fg = frameState.gutterColors.fg
+                            let fg = wcr.defaultFgRGB
                             let key = AtlasKey(namespace: .cursorDiagnostic, windowId: content.windowId, row: 0, subIndex: 0)
                             if let entry = wcr.renderSimpleText(
                                 message, fg: fg, italic: true, key: key,
