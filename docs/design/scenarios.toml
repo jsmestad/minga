@@ -1536,10 +1536,9 @@ boards = { macos = "V3NeedsYou.dc.html", tui = "V41TuiTerminalPowers.dc.html" }
 reached_by = "Minga needs you while the app is in the background"
 outside_app = true
 exits = [
-  { key = "", click = "Approve", to = "minga.tasks.working" },
   { key = "", click = "notification body", to = "minga.tasks.needs_you" },
 ]
-notes = "Not an in-app screen; reachability comes from Minga's state, not a key. macOS board predates V4.1."
+notes = "A task that starts needing an answer can raise a notification while Minga is in the background. The macOS notification opens the associated task without answering it. Approve and Deny stay inside Minga. Terminal notifications depend on the terminal's capabilities."
 
 [[scenario]]
 id = "minga.context_bar"

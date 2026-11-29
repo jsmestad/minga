@@ -232,9 +232,10 @@ The parent conversation reports progress as tool-step lines ("1 of 4 reports in"
 Only needs-you escalates, and nothing steals focus.
 
 - In the app: the needs-you segment in the modeline.
-- macOS in the background: a Dock badge with the needs-you count, one informational bounce, and a time-sensitive notification with "Approve once" and "Deny" for low-risk requests. Clicking it opens the tasks drawer on that task.
+- macOS in the background: when a task starts needing you, Minga updates the Dock badge, requests one informational bounce, and posts a notification if macOS permits it. The notification says "Minga needs you" and "A task is waiting for your answer." It includes no project, task, tool, or path details.
+- Clicking the macOS notification brings Minga forward and opens Tasks on the associated task if Minga still tracks it. If Minga no longer knows the alert, it opens Tasks without targeting a task. Approve and Deny are available only inside Minga.
 - Terminal: see [tui.md](tui.md#terminal-capabilities) for notifications from inside the terminal, the tab title and the tab progress bar.
-- An approval answered in one place shows "Already answered in Minga" everywhere else.
+- When you answer a request, Minga withdraws its desktop notification. Other in-app views show "Already answered in Minga". Task completion does not post a desktop notification.
 
 ## Errors and notices
 

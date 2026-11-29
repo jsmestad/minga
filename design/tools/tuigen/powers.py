@@ -33,7 +33,7 @@ g1.put(1,7,"╳",PURPLED); g1.put(2,7,"┃",PURPLED); g1.put(3,7,"┃",PURPLED)
 ml(g1,6,W,[(" NORMAL ","#12304a",BLUE,"b"),(" ",None),(" ◉ Needs you ",AMBER,"#3a3120","b"),(" ",None),(" ◐ Minga 2/3 ",PURPLE,"#25262c")],[(" 234:7 ",TXT,"#30313a")])
 notif='''<div style="position:absolute;right:10px;top:64px;width:290px;background:rgba(48,49,56,0.97);border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:10px 12px;box-shadow:0 12px 30px rgba(0,0,0,0.55);font-size:11.5px;line-height:15px;color:#e6e4df;display:flex;gap:10px">
 <div style="width:30px;height:30px;border-radius:7px;background:#14151a;display:flex;align-items:center;justify-content:center;font:11px Menlo;color:#a5a39e;flex:none">&gt;_</div>
-<div><div style="font-weight:600">Minga needs you</div><div style="color:#c9c7c2">Add tests for the usage-limit classifier wants to create usage_limit_test.exs</div><div style="color:#7a7c85;font-size:10.5px;margin-top:3px">from the terminal · OSC 777 notify (OSC 9 fallback)</div></div></div>'''
+<div><div style="font-weight:600">Minga needs you</div><div style="color:#c9c7c2">A task is waiting for your answer.</div><div style="color:#7a7c85;font-size:10.5px;margin-top:3px">from the terminal · OSC 777 notify (OSC 9 fallback)</div></div></div>'''
 f1=frame("1  Needs you, from inside the terminal","tab title, tab progress, desktop notification",g1.html("tg small"),
          tabs=[tab("Minga needs you · minga",True,progress=66,dot=AMBER),tab("zsh"),tab("logs")],notif=notif)
 

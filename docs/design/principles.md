@@ -28,7 +28,7 @@ What keys do is derived from what is on screen and under the cursor, not from a 
 
 ## 7. Interrupt by need, never by focus
 
-Only "needs you" escalates: first the modeline, then a desktop notification and a Dock badge if Minga is in the background. Nothing steals focus. An approval answered in one place says "Already answered" everywhere else.
+Only "needs you" escalates: first the modeline, then a desktop notification and a Dock badge if Minga is in the background. The notification does not take focus or answer a request. Click it to return to Minga, and approve or deny there. An approval answered in one place says "Already answered" in other in-app views.
 
 ## 8. The text keeps its width
 
@@ -36,7 +36,7 @@ Panels yield before code does. The editor keeps at least 100 columns; drawers an
 
 ## 9. Voice at the edges
 
-Minga is Bavarian for Munich, and the voice shows up only at the edges: three lines and no more: "Servus." on welcome, "Passt." once when a task finishes (the notification and the moment it completes), and "Ciao." on quit. "Ciao" is everyday Munich speech. Everywhere else the words are plain: "Done", "Stopped", "Waiting". The agent is called Minga; conversations are named by their goal.
+Minga is Bavarian for Munich, and the voice shows up only at the edges: three lines and no more: "Servus." on welcome, "Passt." once inside Minga when a task finishes, and "Ciao." on quit. "Ciao" is everyday Munich speech. Everywhere else the words are plain: "Done", "Stopped", "Waiting". The agent is called Minga; conversations are named by their goal.
 
 ## 10. The keyboard is how you discover
 
