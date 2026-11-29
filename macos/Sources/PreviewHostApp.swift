@@ -137,7 +137,7 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
 
         window.setContentSize(PreviewSnapshotPolicy.size(named: viewName))
         window.center()
-        window.orderFrontRegardless()
+        orderCaptureWindow(window, viewName: viewName)
         contentView.layoutSubtreeIfNeeded()
         contentView.display()
         // Let AppKit's layout/display and the compositor run after final sizing.
@@ -168,7 +168,9 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
                     + "visible_presentation=\(visible != nil) pane65534=\(pane != nil) "
                     + "expected_id=\(String(describing: expectedID)) presented_id=\(String(describing: pane?.presentationID)) "
                     + "matching_id=\(matchingID) bounds=\(String(describing: editor?.bounds)) "
-                    + "window_attached=\(editor?.window != nil) hidden=\(String(describing: editor?.isHiddenOrHasHiddenAncestor))\n",
+                    + "window_attached=\(editor?.window != nil) hidden=\(String(describing: editor?.isHiddenOrHasHiddenAncestor)) "
+                    + "app_active=\(NSApp.isActive) window_key=\(window.isKeyWindow) "
+                    + "window_visible=\(window.occlusionState.contains(.visible))\n",
                     stderr
                 )
                 fail("agent fixture has not presented its canonical prompt window through the production Metal aperture")
@@ -225,6 +227,14 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApplication.shared.terminate(nil)
+    }
+
+    private func orderCaptureWindow(_ window: NSWindow, viewName: String) {
+        if viewName == "AgentChromeView" || viewName == "AgentWorkspaceChromeView" {
+            // Make the actual composer surface visible to the compositor without taking keyboard focus.
+            window.level = .floating
+        }
+        window.orderFrontRegardless()
     }
 
     /// Layout schedules asynchronous offscreen rendering and drawable-copy completion.
