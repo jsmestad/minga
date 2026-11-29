@@ -370,8 +370,9 @@ fn sameRange(a: c.TSRange, b: c.TSRange) bool {
 
 /// How many embedded levels a highlight builds below the document: a layer at this depth runs no injection query, so
 /// its own embedded languages stay uncolored. Elixir doc strings use four (Markdown, inline Markdown, a fenced Elixir
-/// block, and its own doc strings); the cap only stops a document that keeps embedding itself, such as Markdown in a
-/// fenced `markdown` block in a fenced `markdown` block, from recursing without bound.
+/// block, and its own doc strings); the cap stops a chain that alternates languages, such as Markdown, a `gleam` fence,
+/// its doc comment's Markdown, another `gleam` fence and so on, from recursing without bound. A language that embeds
+/// itself is stopped sooner, by the rule below.
 ///
 /// A language injects itself once in a row: a layer with the language of the layer it was found in (a Rust macro's
 /// token tree in a Rust file, a `markdown` fence in Markdown) injects no region of that language, though it injects
@@ -384,7 +385,8 @@ pub const max_injection_depth: u16 = 8;
 
 /// How many layers nested inside other injected layers (depth 2 and deeper) a highlight builds. Once that many are
 /// found, no further layer runs its injection query, so later regions inside injected layers are neither highlighted
-/// nor reported; the layers already found, possibly a few past the limit from the last query, are kept. Layers are
+/// nor reported. The limit is checked before each layer's injection query, so every layer the last query found is
+/// kept, and one layer with many regions (an HTML block of thousands of `style` elements) can go far past the limit. Layers are
 /// found one depth at a time, so every depth-1 layer, which a highlight without nesting had, is still built; the limit
 /// takes deeper layers, and those near the end of the file, first. Which layers are built depends on the source alone.
 /// The depth limit bounds how often a byte is parsed; this bounds how many trees a highlight queries on every

@@ -1996,8 +1996,8 @@ pub fn fieldValue(comptime T: type, value: usize) EncodeError!T {
 pub const injection_ranges_header_size = 1 + 4 + 4;
 
 /// Encodes injection_ranges: opcode(1) + buffer_id(4) + count(4) + (start_byte:4, end_byte:4, name_len:2, name) for
-/// each. The count is a u32: nested regions are all reported, and a Markdown file of 22,000 paragraphs with an inline
-/// HTML tag each has 66,000.
+/// each. The count is a u32: nested regions are all reported, and a Markdown file of 3,300 paragraphs with 20 inline
+/// HTML tags each has 69,300.
 pub fn encodeInjectionRanges(allocator: std.mem.Allocator, buffer_id: u32, ranges: []const InjectionRange) (EncodeError || std.mem.Allocator.Error)![]u8 {
     var total: usize = injection_ranges_header_size;
     for (ranges) |r| {
@@ -3886,7 +3886,7 @@ test "encode boundaries: every count and length field converts at its maximum an
 
 test "encode boundaries: injection_ranges counts past the old u16 field, and a name past its u16 length fails" {
     const alloc = std.testing.allocator;
-    // One more range than a u16 counts: a Markdown file with 22,000 paragraphs of inline HTML reports 66,000.
+    // One more range than a u16 counts: a Markdown file of 3,300 paragraphs with 20 inline HTML tags each reports 69,300.
     const count: usize = @as(usize, std.math.maxInt(u16)) + 1;
     const ranges = try alloc.alloc(InjectionRange, count);
     defer alloc.free(ranges);
