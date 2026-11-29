@@ -6,6 +6,56 @@ const predicates_mod = @import("predicates.zig");
 const TextobjectQueries = @import("textobject_queries.zig").TextobjectQueries;
 const query_loader = @import("query_loader.zig");
 const language_aliases = @import("generated/language_aliases.zig");
+const build_options = @import("build_options");
+
+/// Whether query-cursor work counters are compiled in. Only the highlight benchmark sets the build option, so the
+/// parser that ships and the tests carry none of the counting code.
+pub const work_counters_enabled: bool = build_options.highlight_work_counters;
+
+/// A query whose cursor work `Work` counts separately.
+pub const WorkQuery = enum { highlights, injections, injected_highlights, folds, textobject_positions, symbols };
+
+/// Cursor work for one query kind: cursors executed, matches the cursor returned (before predicates are evaluated)
+/// and captures in those matches. Deterministic for a given tree and query, unlike wall time.
+pub const QueryWork = struct {
+    cursors: u64 = 0,
+    matches: u64 = 0,
+    captures: u64 = 0,
+};
+
+/// Work recorded since the last `resetWork`. Exists only when `work_counters_enabled`.
+pub const Work = struct {
+    queries: std.EnumArray(WorkQuery, QueryWork) = .initFill(.{}),
+    /// Injection regions the full highlight pass found, before grouping by language.
+    injection_regions: u64 = 0,
+    /// Injected languages that were parsed (one combined parse per language with a highlight query).
+    injected_parses: u64 = 0,
+    /// Nanoseconds spent parsing injected languages, and running their highlight queries.
+    injected_parse_ns: u64 = 0,
+    injected_query_ns: u64 = 0,
+    /// The same, per injected language, in the order the languages were parsed. Holds the first eight.
+    injected_languages: [8]InjectedLanguageWork = [_]InjectedLanguageWork{.{}} ** 8,
+    injected_language_count: usize = 0,
+};
+
+/// Work for one injected language in one highlight pass.
+pub const InjectedLanguageWork = struct {
+    /// Registered language name; points into the highlighter's language registry.
+    language: []const u8 = "",
+    /// Injection regions of this language, parsed together as one tree.
+    regions: u64 = 0,
+    parse_ns: u64 = 0,
+    query_ns: u64 = 0,
+};
+
+/// Monotonic nanoseconds, for the benchmark-only stage timers.
+fn workNanos() u64 {
+    var ts: c_std.timespec = undefined;
+    _ = c_std.clock_gettime(c_std.CLOCK.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
+const c_std = std.c;
 
 /// A highlight span: byte range + capture index.
 /// `pattern_index` is used for priority sorting (higher = more specific)
@@ -106,6 +156,26 @@ pub const Highlighter = struct {
     last_highlight_span_count: usize = 0,
     last_highlight_conceal_count: usize = 0,
     allocator: std.mem.Allocator,
+
+    /// Query-cursor work since the last `resetWork`; zero-sized unless the benchmark compiles counters in.
+    work: if (work_counters_enabled) Work else void = if (work_counters_enabled) .{} else {},
+
+    /// Clears the work counters. Does nothing unless counters are compiled in.
+    pub fn resetWork(self: *Highlighter) void {
+        if (comptime work_counters_enabled) self.work = .{};
+    }
+
+    inline fn countCursor(self: *Highlighter, comptime query: WorkQuery) void {
+        if (comptime work_counters_enabled) self.work.queries.getPtr(query).cursors += 1;
+    }
+
+    inline fn countMatch(self: *Highlighter, comptime query: WorkQuery, match: *const c.TSQueryMatch) void {
+        if (comptime work_counters_enabled) {
+            const entry = self.work.queries.getPtr(query);
+            entry.matches += 1;
+            entry.captures += match.capture_count;
+        }
+    }
 
     /// Register compiled-in grammars; compile queries on first use.
     pub fn init(allocator: std.mem.Allocator) !Highlighter {
@@ -478,12 +548,14 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
         c.ts_query_cursor_exec(cursor, fq, root);
+        self.countCursor(.folds);
 
         var ranges: std.ArrayListUnmanaged(FoldRange) = .empty;
         errdefer ranges.deinit(alloc);
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.folds, &match);
             const captures = if (match.captures == null) continue else match.captures[0..@intCast(match.capture_count)];
             for (captures) |cap| {
                 const node = cap.node;
@@ -727,11 +799,13 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return &.{};
         defer c.ts_query_cursor_delete(cursor);
         c.ts_query_cursor_exec(cursor, tq, root);
+        self.countCursor(.symbols);
 
         var symbols: std.ArrayListUnmanaged(DocumentSymbol) = .empty;
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.symbols, &match);
             if (!predicate_table.evaluate(match, source)) continue;
             const captures = if (match.captures == null) continue else match.captures[0..@intCast(match.capture_count)];
             const name_node = findCaptureNode(captures, name_capture_id.?) orelse continue;
@@ -971,11 +1045,13 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return &.{};
         defer c.ts_query_cursor_delete(cursor);
         c.ts_query_cursor_exec(cursor, tq, root);
+        self.countCursor(.textobject_positions);
 
         var entries: std.ArrayListUnmanaged(TextobjectEntry) = .empty;
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.textobject_positions, &match);
             if (work) |w| {
                 const count: u64 = match.capture_count;
                 w.matches += 1;
@@ -1082,6 +1158,7 @@ pub const Highlighter = struct {
         defer c.ts_query_cursor_delete(cursor);
 
         c.ts_query_cursor_exec(cursor, query, root);
+        self.countCursor(.highlights);
 
         // Collect spans and conceal spans
         var spans: std.ArrayListUnmanaged(Span) = .empty;
@@ -1095,6 +1172,7 @@ pub const Highlighter = struct {
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.highlights, &match);
             // Evaluate predicates (#any-of?, #match?, #eq?, etc.)
             if (self.current_predicates) |preds| {
                 if (!preds.evaluate(match, source)) continue;
@@ -1172,6 +1250,7 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
         c.ts_query_cursor_exec(cursor, query, root);
+        self.countCursor(.highlights);
 
         var spans: std.ArrayListUnmanaged(Span) = .empty;
         errdefer spans.deinit(alloc);
@@ -1182,6 +1261,7 @@ pub const Highlighter = struct {
 
         var match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.highlights, &match);
             // Evaluate predicates (#any-of?, #match?, #eq?, etc.)
             if (self.current_predicates) |preds| {
                 if (!preds.evaluate(match, source)) continue;
@@ -1234,6 +1314,7 @@ pub const Highlighter = struct {
         const inj_cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(inj_cursor);
         c.ts_query_cursor_exec(inj_cursor, inj_query, root);
+        self.countCursor(.injections);
 
         // Find capture indices for @injection.content and @injection.language
         const inj_capture_count = c.ts_query_capture_count(inj_query);
@@ -1279,6 +1360,7 @@ pub const Highlighter = struct {
 
         var inj_match: c.TSQueryMatch = undefined;
         while (c.ts_query_cursor_next_match(inj_cursor, &inj_match)) {
+            self.countMatch(.injections, &inj_match);
             if (!self.injectionMatchAccepted(inj_match, source)) continue;
             var content_node: ?c.TSNode = null;
             var lang_from_capture: ?[]const u8 = null;
@@ -1323,6 +1405,8 @@ pub const Highlighter = struct {
                 .language = lang_name,
             });
         }
+
+        if (comptime work_counters_enabled) self.work.injection_regions += regions.items.len;
 
         // ── Injection regions for language-at-position queries ──
         // The result carries them to the buffer that owns this source; the highlighter keeps no copy.
@@ -1412,6 +1496,7 @@ pub const Highlighter = struct {
             _ = c.ts_parser_set_included_ranges(inj_parser, ts_ranges.ptr, @intCast(ts_ranges.len));
 
             // Parse the full source with included ranges limiting what gets parsed
+            const parse_started = if (comptime work_counters_enabled) workNanos() else {};
             const inj_tree = c.ts_parser_parse_string(
                 inj_parser,
                 null,
@@ -1419,6 +1504,13 @@ pub const Highlighter = struct {
                 @intCast(source.len),
             ) orelse continue;
             defer c.ts_tree_delete(inj_tree);
+            const query_started = if (comptime work_counters_enabled) workNanos() else {};
+            const language_work = if (comptime work_counters_enabled) self.recordInjectedParse(lang_name, lang_regs.len, query_started - parse_started) else {};
+            defer if (comptime work_counters_enabled) {
+                const query_ns = workNanos() - query_started;
+                self.work.injected_query_ns += query_ns;
+                if (language_work) |slot| slot.query_ns += query_ns;
+            };
 
             // Run highlight query on the injection tree
             const hl_cursor = c.ts_query_cursor_new() orelse continue;
@@ -1426,6 +1518,7 @@ pub const Highlighter = struct {
 
             const inj_root = c.ts_tree_root_node(inj_tree);
             c.ts_query_cursor_exec(hl_cursor, hl_query, inj_root);
+            self.countCursor(.injected_highlights);
 
             // Build capture ID remap: injection capture names → unified name list
             const inj_cap_count = c.ts_query_capture_count(hl_query);
@@ -1459,6 +1552,7 @@ pub const Highlighter = struct {
             // Collect injection spans with remapped capture IDs
             var hl_match: c.TSQueryMatch = undefined;
             while (c.ts_query_cursor_next_match(hl_cursor, &hl_match)) {
+                self.countMatch(.injected_highlights, &hl_match);
                 // Evaluate predicates for injection language
                 if (inj_preds) |preds| {
                     if (!preds.evaluate(hl_match, source)) continue;
@@ -1506,6 +1600,17 @@ pub const Highlighter = struct {
             .injection_ranges = inj_ranges,
             .allocator = alloc,
         };
+    }
+
+    /// Benchmark-only: records one injected-language parse and returns its entry, if it fits.
+    fn recordInjectedParse(self: *Highlighter, language: []const u8, regions: usize, parse_ns: u64) ?*InjectedLanguageWork {
+        self.work.injected_parses += 1;
+        self.work.injected_parse_ns += parse_ns;
+        if (self.work.injected_language_count == self.work.injected_languages.len) return null;
+        const entry = &self.work.injected_languages[self.work.injected_language_count];
+        self.work.injected_language_count += 1;
+        entry.* = .{ .language = language, .regions = regions, .parse_ns = parse_ns };
+        return entry;
     }
 
     /// Returns the language name at a given byte offset of the active buffer.
