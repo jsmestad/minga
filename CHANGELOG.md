@@ -165,6 +165,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- If a new syntax grammar is unavailable, the buffer keeps highlighting with its last working grammar. Highlighting in other buffers continues without restarting the parser.
 - Opening the file tree, expanding folders, and revealing the active file no longer wait for a directory scan. If the tree has too many rows or levels to display, the sidebar shows an error instead of dropping the editor frame.
 - The file tree shows the delete confirmation without counting a folder's contents. Creating an item in the last empty folder now shows a name field.
 - Recursive file-tree copies and confirmed deletions run in the background, so editor input stays available while the filesystem operation runs.

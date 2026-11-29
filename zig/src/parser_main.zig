@@ -193,14 +193,22 @@ const BufferState = struct {
         }
     }
 
-    /// Set the language name, taking an owned copy.
-    /// A different language drops the injection ranges, which described the text in the old language.
-    fn setLanguageName(self: *BufferState, alloc: std.mem.Allocator, name: []const u8) !void {
+    /// Install the owned name only after Tree-sitter accepts the grammar.
+    /// A different name drops the injection ranges produced using the old name's queries.
+    fn setLanguage(self: *BufferState, hl: *highlighter_mod.Highlighter, alloc: std.mem.Allocator, name: []const u8) !void {
         const changed = if (self.language_name) |old| !std.mem.eql(u8, old, name) else true;
         const copy = try alloc.dupe(u8, name);
+        errdefer alloc.free(copy);
+        if (!hl.setLanguage(name)) return error.LanguageRejected;
         if (self.language_name) |old| alloc.free(old);
         self.language_name = copy;
         if (changed) self.clearInjectionRanges(alloc);
+        if (self.tree) |tree| {
+            if (c.ts_tree_language(tree) != hl.current_language) {
+                c.ts_tree_delete(tree);
+                self.tree = null;
+            }
+        }
     }
 
     /// Takes ownership of `ranges`, the injection ranges of this buffer's latest highlight, and frees the previous ones.
@@ -278,9 +286,7 @@ fn handleCommand(
     switch (cmd) {
         .set_language => |sl| {
             const bs = try getOrCreateBuffer(buffers, alloc, sl.buffer_id);
-            bs.setLanguageName(alloc, sl.name) catch return;
-            // Set the highlighter's active language so queries get loaded.
-            if (bs.language_name) |name| _ = hl.setLanguage(name);
+            bs.setLanguage(hl, alloc, sl.name) catch return;
         },
         .parse_buffer => |pb| {
             const bs = try getOrCreateBuffer(buffers, alloc, pb.buffer_id);
@@ -745,7 +751,9 @@ fn readExact(fd: std.posix.fd_t, buf: []u8) !bool {
 
 const testing = std.testing;
 
-test "setLanguageName keeps old name if replacing allocation fails" {
+test "set_language preserves the buffer and active grammar if allocating the new name fails" {
+    var hl = try highlighter_mod.Highlighter.init(testing.allocator);
+    defer hl.deinit();
     var backing: [3]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&backing);
     const alloc = fba.allocator();
@@ -753,9 +761,10 @@ test "setLanguageName keeps old name if replacing allocation fails" {
     var bs: BufferState = .{};
     defer bs.deinit(alloc);
 
-    try bs.setLanguageName(alloc, "zig");
-    try testing.expectError(error.OutOfMemory, bs.setLanguageName(alloc, "elixir"));
+    try bs.setLanguage(&hl, alloc, "zig");
+    try testing.expectError(error.OutOfMemory, bs.setLanguage(&hl, alloc, "elixir"));
     try testing.expectEqualStrings("zig", bs.language_name.?);
+    try testing.expectEqualStrings("zig", hl.current_language_name.?);
 }
 
 test "applyEdits: valid edit replaces text" {
@@ -1021,6 +1030,28 @@ const plain_markdown = "# B\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nEnd.\
 
 fn fenceContentOffset() u32 {
     return @intCast(std.mem.indexOf(u8, fenced_markdown, "x = 1").?);
+}
+
+test "parser: rejecting a language preserves the source grammar, tree and injected ranges" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+    try p.open(1, "markdown", fenced_markdown);
+    const buffer = p.buffers.getPtr(1).?;
+    const tree = buffer.tree.?;
+
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "missing" } });
+    try testing.expectEqualStrings("markdown", p.hl.current_language_name.?);
+    try testing.expectEqual(tree, buffer.tree.?);
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
+
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "markdown" } });
+    try testing.expectEqual(tree, buffer.tree.?);
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
+
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "python" } });
+    try testing.expect(buffer.tree == null);
+    try testing.expectEqualStrings("python", try p.languageAt(1, offset));
 }
 
 test "parser: a markdown buffer does not report the code block of another markdown buffer" {
