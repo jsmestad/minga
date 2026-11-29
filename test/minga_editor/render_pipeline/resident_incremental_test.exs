@@ -50,6 +50,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.Renderer.WrapLayout
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.Theme
+  alias Minga.Frontend.Adapter.GUI
+  alias Minga.Frontend.Adapter.GUI.Caches
+  alias Minga.Test.HeadlessPort
 
   import MingaEditor.RenderPipeline.TestHelpers
 
@@ -678,10 +681,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   describe "resident presentation oracle" do
     test "encoded partial updates display the same grid as complete frames" do
-      alias Minga.Frontend.Adapter.GUI
-      alias Minga.Frontend.Adapter.GUI.Caches
-      alias Minga.Test.HeadlessPort
-
       incremental_port =
         start_supervised!(
           Supervisor.child_spec({HeadlessPort, width: 60, height: 14}, id: :incremental)
@@ -3584,6 +3583,570 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       plain = Enum.at(fresh.rows, 20).spans
       refute Enum.at(fresh.rows, 100).spans == plain
       assert Enum.at(fresh.rows, 40).spans == plain
+    end
+  end
+
+  describe "scrolling during and after a parse result (#4456)" do
+    # Each line is a letter and its five-digit number, such as "c00005", painted with that letter's capture.
+    # A row painted from another line's records shows another color.
+    # A row shown at the wrong place shows another number.
+    # Every line is 6 bytes plus its newline, so line `n` starts at byte `n * 7`.
+    @scroll_line_bytes 7
+
+    defp scroll_line(n),
+      do: Enum.at(@letters, rem(n, 3)) <> String.pad_leading(Integer.to_string(n), 5, "0")
+
+    # The spans a parse of `text` returns: a line of a letter and digits takes that letter's capture.
+    defp scroll_spans(text) do
+      {spans, _offset} =
+        text
+        |> String.split("\n")
+        |> Enum.flat_map_reduce(0, fn line, offset ->
+          spans =
+            case scroll_capture(line) do
+              nil -> []
+              capture -> [HighlightSpan.new(offset, offset + byte_size(line), capture)]
+            end
+
+          {spans, offset + byte_size(line) + 1}
+        end)
+
+      spans
+    end
+
+    defp scroll_capture(text) do
+      case Regex.run(~r/\A([abc])\d+\z/, text) do
+        [_text, letter] -> Enum.find_index(@letters, &(&1 == letter))
+        nil -> nil
+      end
+    end
+
+    # A warm highlighted buffer and a headless frontend that holds every frame from a keyframe on.
+    defp scroll_state(opts \\ []) do
+      count = Keyword.get(opts, :lines, 400)
+      wrap? = Keyword.get(opts, :wrap, false)
+      content = Enum.map_join(0..(count - 1), "\n", &scroll_line/1)
+      editor = gui_state(content: content, rows: 12, cols: 60, filetype: :text)
+      buffer = editor.workspace.buffers.active
+      assert {:ok, ^wrap?} = BufferProcess.set_option(buffer, :wrap, wrap?)
+      editor = fold(editor, Keyword.get(opts, :fold))
+      {_model, state} = build_frame(editor)
+
+      highlight =
+        editor.appearance.theme
+        |> Highlight.from_theme()
+        |> Highlight.put_names(["comment", "string", "keyword"])
+        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
+        |> with_spans(buffer, 1, scroll_spans(content))
+
+      highlighting =
+        Highlighting.put_highlight(state.editor.parser.highlighting, buffer, highlight)
+
+      editor = %{
+        state.editor
+        | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+      }
+
+      %{state | editor: editor} |> warm() |> attach_frontend()
+    end
+
+    # Starts the frontend under test and the one the oracle frames go to, and sends the first frame as a keyframe.
+    defp attach_frontend(state) do
+      [port, fresh_port] =
+        for role <- [:incremental, :fresh] do
+          start_supervised!(
+            Supervisor.child_spec({HeadlessPort, width: 60, height: 14}, id: {role, make_ref()})
+          )
+        end
+
+      frontend = %{port: port, fresh_port: fresh_port, caches: Caches.new(), seq: 0, mode: nil}
+
+      {_model, state} =
+        state |> Map.put(:frontend, frontend) |> Map.put(:keyframe?, true) |> present()
+
+      state
+    end
+
+    # Builds one frame and sends it to the frontend, which applies it by the rules the Swift and Go frontends follow.
+    # A row delta applies to the frame it holds, its row references must be retained, and its row revision must match.
+    defp present(%{frontend: frontend} = state) do
+      keyframe? = Map.get(state, :keyframe?, false)
+      {model, built} = build_frame(state)
+      caches = if keyframe?, do: Caches.new(), else: frontend.caches
+      {commands, caches} = GUI.encode_windows([model], caches)
+      seq = frontend.seq + 1
+      base = if keyframe?, do: 0, else: frontend.seq
+
+      assert :accepted = HeadlessPort.send_transaction(frontend.port, seq, base, 0, commands)
+      assert HeadlessPort.production_state(frontend.port).outcome == :accepted
+
+      frontend = %{
+        frontend
+        | caches: Caches.acknowledge_pending_window_deltas(caches),
+          seq: seq,
+          mode: model.row_store_mode
+      }
+
+      {model, Map.put(built, :frontend, frontend)}
+    end
+
+    # The window the frontend holds.
+    defp held(state),
+      do: HeadlessPort.window(state.frontend.port, state.editor.workspace.windows.active)
+
+    # The window a frontend holds after a fresh frame of the same state, the oracle.
+    defp oracle(state) do
+      model = fresh_frame(state.editor)
+      {commands, _caches} = GUI.encode_windows([model], Caches.new())
+      port = state.frontend.fresh_port
+      assert :accepted = HeadlessPort.send_transaction(port, 1, 0, 0, commands)
+      assert HeadlessPort.production_state(port).outcome == :accepted
+      HeadlessPort.window(port, model.window_id)
+    end
+
+    # Each held row with the source line it stands for.
+    # A resident row's line is the sum of the counts before its group (docs/GUI_PROTOCOL.md, "Resident source lines").
+    # Its embedded `buf_line` may be historical.
+    defp held_lines(%{rows: rows}, :windowed), do: Enum.map(rows, &{&1.buf_line, &1})
+
+    defp held_lines(%{rows: rows}, {:resident, _count}) do
+      {lines, _next} =
+        Enum.map_reduce(rows, 0, fn row, next ->
+          case row.source_lines do
+            0 -> {{max(next - 1, 0), row}, next}
+            count -> {{next, row}, next + count}
+          end
+        end)
+
+      lines
+    end
+
+    # The held rows the viewport shows, from the committed anchor down.
+    defp visible_rows(state) do
+      window = held(state)
+      %{top: top, visual_row_offset: offset, rows: rows} = window.geometry.viewport
+
+      window
+      |> held_lines(state.frontend.mode)
+      |> Enum.drop_while(fn {line, _row} -> line < top end)
+      |> Enum.slice(offset, rows)
+    end
+
+    defp identity(rows), do: Enum.map(rows, &{&1.row_id, &1.content_hash, &1.text})
+
+    defp rows_sent(%{row_delta: delta}),
+      do: Enum.sum_by(delta.splices, &length(&1.insert_rows))
+
+    defp splice_ranges(%{row_delta: delta}),
+      do: Enum.map(delta.splices, &{&1.start_index, &1.delete_count, length(&1.insert_rows)})
+
+    # Fails unless every normal row the frontend holds shows its own line's text, naming the first rows that do not.
+    defp assert_no_blank_rows(state) do
+      lines =
+        state.editor.workspace.buffers.active |> BufferProcess.content() |> String.split("\n")
+
+      lines = List.to_tuple(lines)
+
+      wrong =
+        for {{line, %{row_type: :normal} = row}, rank} <-
+              Enum.with_index(held_lines(held(state), state.frontend.mode)),
+            row.text != elem(lines, line),
+            do:
+              "row #{rank} (line #{line}) shows #{inspect(row.text)} with spans #{inspect(row.spans)}, " <>
+                "but the buffer has #{inspect(elem(lines, line))}"
+
+      assert wrong == [], "blank or misplaced rows:\n" <> Enum.join(Enum.take(wrong, 5), "\n")
+    end
+
+    # Fails unless the frontend holds the rows a fresh frame of the same state does, naming the first rows that differ.
+    # A resident row's id and `buf_line` may differ from a fresh frame's after lines move, so they are not compared.
+    defp assert_no_stale_rows(state) do
+      held = held(state)
+      fresh = oracle(state)
+      shown = Enum.map(held.rows, &stale_key(&1, state.frontend.mode))
+      expected = Enum.map(fresh.rows, &stale_key(&1, state.frontend.mode))
+
+      assert Map.take(held.geometry.viewport, [:top, :visual_row_offset]) ==
+               Map.take(fresh.geometry.viewport, [:top, :visual_row_offset])
+
+      assert Enum.count(shown) == Enum.count(expected),
+             "the frontend holds #{Enum.count(shown)} rows, a fresh frame #{Enum.count(expected)}"
+
+      stale =
+        for {{actual, wanted}, rank} <- Enum.with_index(Enum.zip(shown, expected)),
+            actual != wanted,
+            do:
+              "row #{rank}: a fresh frame has #{inspect(wanted)}, the frontend holds #{inspect(actual)}"
+
+      assert stale == [], "stale rows:\n" <> Enum.join(Enum.take(stale, 5), "\n")
+    end
+
+    defp stale_key(row, :windowed), do: {row.row_type, row.buf_line, row.text, shown_spans(row)}
+    defp stale_key(row, {:resident, _count}), do: {row.row_type, row.text, shown_spans(row)}
+
+    # A row's spans as both of the frontend's row decoders give them: a row a delta sends carries no font fields.
+    defp shown_spans(row),
+      do: Enum.map(row.spans, &Map.take(&1, [:start_col, :end_col, :fg, :bg, :attrs]))
+
+    # The foreground each letter's capture paints, from the theme, independent of the painter under test.
+    defp letter_fgs(state) do
+      registry = Highlight.from_theme(state.editor.appearance.theme).face_registry
+
+      Map.new(Enum.with_index(["comment", "string", "keyword"]), fn {name, capture} ->
+        {capture, registry |> FaceRegistry.style_for(name) |> Map.fetch!(:fg)}
+      end)
+    end
+
+    defp painted_with?(row, fg),
+      do:
+        Enum.any?(
+          row.spans,
+          &(&1.fg == fg and &1.start_col == 0 and &1.end_col >= byte_size(row.text))
+        )
+
+    # Fails unless every lettered row the frontend holds has its own letter's color, naming those that do not.
+    # A row whose text is not a letter and digits has no color to check.
+    defp assert_own_colors(state) do
+      fgs = letter_fgs(state)
+
+      wrong =
+        for {line, %{row_type: :normal} = row} <- held_lines(held(state), state.frontend.mode),
+            capture = scroll_capture(row.text),
+            capture != nil,
+            not painted_with?(row, Map.fetch!(fgs, capture)),
+            do:
+              "line #{line} #{inspect(row.text)} wants fg #{Map.fetch!(fgs, capture)}: #{inspect(row.spans)}"
+
+      assert wrong == [],
+             "rows painted with another line's colors:\n" <> Enum.join(Enum.take(wrong, 5), "\n")
+    end
+
+    # Moves the viewport so `line` is on screen: the wheel commits an anchor at `line`, the cursor scrolls to it.
+    defp scroll_to(state, :wheel, line) do
+      id = state.editor.workspace.windows.active
+      delta = line - Map.fetch!(state.editor.workspace.windows.map, id).viewport.top
+      direction = if delta < 0, do: :up, else: :down
+      %{state | editor: Mouse.handle_scroll_batch(state.editor, id, delta, direction)}
+    end
+
+    defp scroll_to(state, :cursor, line) do
+      assert :ok = BufferProcess.move_to(state.editor.workspace.buffers.active, {line, 0})
+      state
+    end
+
+    # Fails unless the frontend's committed anchor shows `line`.
+    # A windowed top counts the lines a fold leaves.
+    defp assert_shows(%{frontend: %{mode: :windowed}} = state, line) do
+      window = held(state)
+      %{top: top, rows: rows} = window.geometry.viewport
+      assert line in top..(top + rows - 1)//1 or Enum.any?(window.rows, &(&1.buf_line == line))
+      assert top in (line - rows - 2)..line//1, "line #{line} is not on screen at top #{top}"
+    end
+
+    defp assert_shows(state, line) do
+      %{top: top, rows: rows} = held(state).geometry.viewport
+      assert line in top..(top + rows - 1)//1, "line #{line} is not on screen at top #{top}"
+      assert [{^top, _row} | _rows] = visible_rows(state)
+    end
+
+    # Replaces the half-open range from `{l1, c1}` to `{l2, c2}` with `text`.
+    # Returns the edit's buffer change, which the highlight has not followed yet.
+    defp scroll_edit(state, {l1, c1, l2, c2, text}) do
+      buffer = state.editor.workspace.buffers.active
+      delta = edit_delta(buffer, {l1, c1}, {l2, c2}, text)
+      length = delta.old_end_byte - delta.start_byte
+      version = BufferProcess.version(buffer)
+
+      assert {:ok, _version} =
+               BufferProcess.replace_byte_range_if_version(
+                 buffer,
+                 version,
+                 {l1, c1},
+                 length,
+                 text
+               )
+
+      {delta, BufferProcess.sync_revision(buffer)}
+    end
+
+    defp parse_scroll_text(state) do
+      text = BufferProcess.content(state.editor.workspace.buffers.active)
+      deliver_parse(state, scroll_spans(text))
+    end
+
+    # Line 5 is "c00005"; the edit makes it "a00005", which its result paints in another color.
+    @recolor {5, 0, 5, 1, "a"}
+
+    for method <- [:wheel, :cursor],
+        {timing_name, timing} <- [
+          {"before the result arrives", :before_the_result},
+          {"in the result's frame", :in_the_results_frame}
+        ] do
+      test "#{method} scroll #{timing_name}: other rows keep their identity, and scrolling back paints fresh" do
+        method = unquote(method)
+        state = scroll_state()
+        fgs = letter_fgs(state)
+        {delta, revision} = scroll_edit(state, @recolor)
+        {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+
+        # The edit repainted line 5 from its old records; only its result paints it as an "a" line.
+        [{5, row}] =
+          held(state) |> held_lines(state.frontend.mode) |> Enum.filter(&(elem(&1, 0) == 5))
+
+        assert row.text == "a00005"
+        refute painted_with?(row, Map.fetch!(fgs, 0))
+
+        {before, model, state} =
+          case unquote(timing) do
+            :before_the_result ->
+              {scrolled, state} = state |> scroll_to(method, 200) |> present()
+              assert scrolled.row_delta.splices == []
+              assert_shows(state, 200)
+              before = held(state)
+              {model, state} = state |> parse_scroll_text() |> present()
+              {before, model, state}
+
+            :in_the_results_frame ->
+              before = held(state)
+              {model, state} = state |> scroll_to(method, 200) |> parse_scroll_text() |> present()
+              {before, model, state}
+          end
+
+        # The result changed line 5 alone: one row is sent, and every other row is the one the frontend held.
+        assert_shows(state, 200)
+        assert splice_ranges(model) == [{5, 1, 1}]
+        after_result = held(state)
+
+        assert identity(List.delete_at(after_result.rows, 5)) ==
+                 identity(List.delete_at(before.rows, 5))
+
+        assert_own_colors(state)
+
+        {back, state} = state |> scroll_to(method, 0) |> present()
+        assert back.row_delta.splices == []
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    # A new line at line 5's start moves every later line down; deleting line 5 moves them up.
+    @moving_edits [
+      {"a new line", {5, 0, 5, 0, "\n"}},
+      {"a deleted line", {5, 0, 6, 0, ""}}
+    ]
+
+    for method <- [:wheel, :cursor], {edit_name, edit} <- @moving_edits do
+      test "#{method} scroll around #{edit_name} before its buffer change: rows paint their own lines' colors" do
+        method = unquote(method)
+        state = scroll_state()
+        {delta, revision} = scroll_edit(state, unquote(Macro.escape(edit)))
+
+        # Drawn before the buffer change reaches the highlight: the frame paints from the records the edit moved.
+        {_unsynced, state} = state |> scroll_to(method, 100) |> present()
+        assert_shows(state, 100)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        # Drawn after the buffer change, before the result.
+        state = follow_edit(state, delta, revision)
+        {_followed, state} = state |> scroll_to(method, 200) |> present()
+        assert_shows(state, 200)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        # The edit moved records but changed no line's colors, so its result sends no row.
+        {result, state} = state |> parse_scroll_text() |> present()
+        assert splice_ranges(result) == []
+
+        {_back, state} = state |> scroll_to(method, 0) |> present()
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    test "a string opened at line 5 restyles the lines below it, sending those rows alone while the view scrolls" do
+      state = scroll_state()
+      string_fg = Map.fetch!(letter_fgs(state), 1)
+      {delta, revision} = scroll_edit(state, {5, 0, 5, 1, "\""})
+      {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      before = held(state)
+
+      # The result paints lines 5 to 60 as one string, and every other line as before.
+      text = BufferProcess.content(state.editor.workspace.buffers.active)
+
+      spans =
+        text
+        |> scroll_spans()
+        |> Enum.reject(
+          &(&1.start_byte >= 5 * @scroll_line_bytes and &1.start_byte < 61 * @scroll_line_bytes)
+        )
+        |> Kernel.++([HighlightSpan.new(5 * @scroll_line_bytes, 60 * @scroll_line_bytes + 6, 1)])
+        |> Enum.sort_by(& &1.start_byte)
+
+      # The result and a scroll into the restyled region land before one frame.
+      {model, state} = state |> deliver_parse(spans) |> scroll_to(:wheel, 30) |> present()
+      assert_shows(state, 30)
+      fresh = oracle(state)
+
+      changed =
+        for {{held_row, fresh_row}, rank} <- Enum.with_index(Enum.zip(before.rows, fresh.rows)),
+            stale_key(held_row, state.frontend.mode) != stale_key(fresh_row, state.frontend.mode),
+            do: rank
+
+      # Every line of 5 to 60 that was not already a string line changed, and no other.
+      assert changed == Enum.reject(5..60, &(rem(&1, 3) == 1))
+
+      sent =
+        Enum.flat_map(model.row_delta.splices, fn splice ->
+          Enum.to_list(splice.start_index..(splice.start_index + splice.delete_count - 1)//1)
+        end)
+
+      assert sent == changed
+      assert rows_sent(model) == Enum.count(changed)
+
+      kept = fn rows -> rows |> Enum.with_index() |> Enum.reject(&(elem(&1, 1) in changed)) end
+
+      assert identity(Enum.map(kept.(held(state).rows), &elem(&1, 0))) ==
+               identity(Enum.map(kept.(before.rows), &elem(&1, 0)))
+
+      # The rows that came into view are the restyled ones.
+      assert Enum.all?(visible_rows(state), fn {_line, row} -> painted_with?(row, string_fg) end)
+      assert_no_stale_rows(state)
+
+      {back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert back.row_delta.splices == []
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
+    end
+
+    test "three lines inserted above a far viewport keep its rows' identity, and scrolling up paints as fresh" do
+      state = scroll_state()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      assert_shows(state, 200)
+      before = held(state)
+
+      # The edit stands for one made elsewhere, which leaves this pane's cursor where the wheel left it.
+      # A typed edit moves the cursor to the edit, and the view follows the cursor there instead.
+      buffer = state.editor.workspace.buffers.active
+      cursor = BufferProcess.cursor(buffer)
+      {delta, revision} = scroll_edit(state, {5, 0, 5, 0, "x\ny\nz\n"})
+      assert :ok = BufferProcess.move_to(buffer, cursor)
+      {edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+
+      # The edit replaces line 5's row with four rows.
+      # Every later row is the row the frontend held, three ranks on.
+      assert splice_ranges(edit_frame) == [{5, 1, 4}]
+      held_rows = held(state).rows
+      assert identity(Enum.drop(held_rows, 8)) == identity(Enum.drop(before.rows, 5))
+
+      # The rows on screen moved by position: each is a row the frontend held before the edit, none sent again.
+      # Which text the anchor shows after lines are inserted above it is the anchor's policy, not this row's.
+      shown = Enum.map(visible_rows(state), &elem(&1, 1))
+      held_before = MapSet.new(identity(before.rows))
+      assert Enum.all?(identity(shown), &MapSet.member?(held_before, &1))
+      assert_no_blank_rows(state)
+
+      # The result for the new text changes no line's colors, so it sends no row and the view keeps its rows.
+      {result, state} = state |> parse_scroll_text() |> present()
+      assert splice_ranges(result) == []
+      assert identity(Enum.map(visible_rows(state), &elem(&1, 1))) == identity(shown)
+
+      {_back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert_shows(state, 0)
+      assert_own_colors(state)
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
+    end
+
+    @windowed_scroll_windows [
+      {"a buffer too large for residence", [lines: 65_600]},
+      {"a folded wrapped window", [wrap: true, fold: {8, 10}]}
+    ]
+
+    for {window_name, opts} <- @windowed_scroll_windows do
+      test "#{window_name}: a result for a region off screen paints it as a fresh frame when it scrolls in" do
+        state = scroll_state(unquote(opts))
+        assert state.frontend.mode == :windowed
+        {delta, revision} = scroll_edit(state, @recolor)
+        {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+        {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+        assert_shows(state, 200)
+        {_result, state} = state |> parse_scroll_text() |> present()
+        assert_no_stale_rows(state)
+
+        {back, state} = state |> scroll_to(:wheel, 0) |> present()
+        assert back.row_store_mode == :windowed
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+
+      test "#{window_name}: scrolls around a new line before its buffer change paint each line's own colors" do
+        state = scroll_state(unquote(opts))
+        assert state.frontend.mode == :windowed
+        {delta, revision} = scroll_edit(state, {5, 0, 5, 0, "\n"})
+        {_unsynced, state} = state |> scroll_to(:wheel, 100) |> present()
+        assert_shows(state, 100)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        state = follow_edit(state, delta, revision)
+        {_followed, state} = state |> scroll_to(:wheel, 200) |> present()
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        {_result, state} = state |> parse_scroll_text() |> present()
+        {_back, state} = state |> scroll_to(:wheel, 0) |> present()
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    test "a token answer that arrives while the view is far away repaints its rows alone, and they scroll in fresh" do
+      state = semantic_state() |> attach_frontend()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      assert_shows(state, 200)
+      before = held(state)
+
+      # Line 5's token moves and becomes a function, and line 20 gains one; lines 10, 100 and 150 keep theirs.
+      state = deliver_tokens(state, [{5, 4, 1}, {10, 2, 1}, {20, 0, 0}, {100, 4, 0}, {150, 0, 1}])
+      {model, state} = present(state)
+      assert splice_ranges(model) == [{5, 1, 1}, {20, 1, 1}]
+      assert_shows(state, 200)
+      unchanged = fn rows -> rows |> List.delete_at(20) |> List.delete_at(5) |> identity() end
+      assert unchanged.(held(state).rows) == unchanged.(before.rows)
+
+      {back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert back.row_delta.splices == []
+      assert_shows(state, 0)
+
+      # Line 5's token moved from columns 0 to 4 to columns 4 to 8; the row shows its styled range there.
+      styled = fn row ->
+        for %{fg: fg} = span <- row.spans, fg != 0, do: {span.start_col, span.end_col}
+      end
+
+      assert styled.(Enum.at(before.rows, 5)) == [{0, 4}]
+      assert styled.(Enum.at(held(state).rows, 5)) == [{4, 8}]
+
+      # The token is painted in the color the theme resolves for its capture name.
+      function_fg =
+        Highlight.from_theme(state.editor.appearance.theme).face_registry
+        |> FaceRegistry.style_for("@lsp.type.function")
+        |> Map.fetch!(:fg)
+
+      row = Enum.at(held(state).rows, 5)
+      assert Enum.any?(row.spans, &match?(%{start_col: 4, end_col: 8, fg: ^function_fg}, &1))
+
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
     end
   end
 
