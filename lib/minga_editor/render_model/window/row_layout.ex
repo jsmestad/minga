@@ -6,7 +6,7 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
   closed fold, the fold's header), then the virtual lines below it. A line a closed fold hides shows nothing, and
   neither do the virtual lines anchored on it. Every other line has exactly one row of its own.
 
-  The layout is built once per frame from the folds `MingaEditor.DisplayMap.closed_folds/2` merges and a sparse
+  The layout is built from the folds `MingaEditor.DisplayMap.closed_folds/2` merges and a sparse
   index of the visible lines that carry virtual lines, so building it and every query cost the number of folds and
   decorated lines, never the size of the document. Each query is logarithmic in those numbers.
 
@@ -74,24 +74,30 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
 
   def new(%FoldMap{} = fold_map, %Decorations{} = decorations, total_lines)
       when is_integer(total_lines) and total_lines >= 0 do
-    {folds, hidden} = fold_entries(DisplayMap.closed_folds(fold_map, decorations))
+    folds = fold_entries(DisplayMap.closed_folds(fold_map, decorations))
     {decorated, extra} = decorated_entries(folds, decorations, total_lines)
 
     %__MODULE__{
       folds: folds,
       decorated: decorated,
-      total_rows: max(total_lines - hidden, 0) + extra
+      total_rows: visible_lines(folds, total_lines) + extra
     }
   end
 
-  @spec fold_entries([FoldSplices.fold()]) :: {tuple(), non_neg_integer()}
+  # A fold may run past the last line, or start past it, when its range is older than an edit. Only lines the
+  # document has are hidden, so the count is the last line's visible index plus one.
+  @spec visible_lines(tuple(), non_neg_integer()) :: non_neg_integer()
+  defp visible_lines(_folds, 0), do: 0
+  defp visible_lines(folds, total_lines), do: visible_index(folds, total_lines - 1) + 1
+
+  @spec fold_entries([FoldSplices.fold()]) :: tuple()
   defp fold_entries(folds) do
-    {entries, hidden} =
+    {entries, _hidden} =
       Enum.map_reduce(folds, 0, fn {first, last}, hidden ->
         {{first, last, hidden}, hidden + last - first}
       end)
 
-    {List.to_tuple(entries), hidden}
+    List.to_tuple(entries)
   end
 
   @spec decorated_entries(tuple(), Decorations.t(), non_neg_integer()) ::

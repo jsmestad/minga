@@ -154,7 +154,11 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
 
         assert RowLayout.folds(layout) == expected_folds
         assert RowLayout.uniform?(layout) == FoldMap.empty?(map)
-        assert RowLayout.total_rows(layout) == FoldMap.visible_line_count(map, total)
+
+        # The fold map's own count subtracts lines past the end, so the two agree only for folds inside the document.
+        if Enum.all?(expected_folds, fn {_first, last} -> last < total end) do
+          assert RowLayout.total_rows(layout) == FoldMap.visible_line_count(map, total)
+        end
 
         for line <- 0..(total + 15) do
           role = RowLayout.role(layout, line)
@@ -331,9 +335,10 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
     end
 
     defp fold_gen(total) do
-      gen all(first <- integer(0..max(total - 2, 0)), length <- integer(1..8)) do
-        # A fold that cannot hide a line is skipped when it is added.
-        {first, min(first + length, total - 1)}
+      # A fold may end past the last line or start past it: a range can be older than the edit that shortened
+      # the document. A fold that cannot hide a line is skipped when it is added.
+      gen all(first <- integer(0..(total + 1)), length <- integer(0..8)) do
+        {first, first + length}
       end
     end
 
