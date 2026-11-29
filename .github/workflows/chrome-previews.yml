@@ -171,6 +171,20 @@ jobs:
             --output "$RUNNER_TEMP/chrome-previews"
           cat "$RUNNER_TEMP/chrome-previews/review.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Report build errors and native probe receipts in the job log
+        if: ${{ !cancelled() }}
+        run: |
+          root="$RUNNER_TEMP/chrome-previews"
+          for dir in "$root/before" "$root/after" "$root/display-plane/before" "$root/display-plane/after"; do
+            printf '\n=== %s ===\n' "$dir"
+            if test -f "$dir/build.log" && ! test -f "$dir/AgentChromeView.log"; then
+              grep -m 20 -E 'error:|BUILD FAILED' "$dir/build.log" || tail -n 30 "$dir/build.log"
+            fi
+            if test -f "$dir/AgentChromeView.log"; then
+              grep -E 'DISPLAY_PROBE|drawable_presented|raw_callback|agent fixture readiness|^error:' "$dir/AgentChromeView.log" || true
+            fi
+          done
+
       # No pixel-difference gate: macOS/Xcode rendering and live animations are
       # review evidence. A failed real capture remains a failure, never a mock.
       - name: Attach before and after review evidence
