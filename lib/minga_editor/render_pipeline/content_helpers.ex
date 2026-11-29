@@ -27,6 +27,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
   alias MingaEditor.Shell.Traditional.NavFlash
   alias Minga.Git
   alias Minga.Mode.VisualState
+  alias MingaEditor.Renderer.EditHistory
   alias MingaEditor.UI.Highlight
 
   @type state :: Input.t()
@@ -158,7 +159,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       gutter_w: gutter_w,
       content_w: content_w,
       confirm_match: confirm_match,
-      highlight: window_highlight(state, window),
+      highlight: window_highlight(state, window, Map.get(params, :change_sequence)),
       cursorline_bg: cursorline_bg,
       nav_flash: active_nav_flash(frame.shell_state.flashes.nav),
       nav_flash_bg: frame.theme.editor.nav_flash_bg,
@@ -460,11 +461,32 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
 
   @doc "Returns the highlight state for a window's buffer."
   @spec window_highlight(state(), window()) :: MingaEditor.UI.Highlight.t() | nil
-  def window_highlight(state, %{content: {:buffer, buffer}}) do
+  def window_highlight(state, window), do: window_highlight(state, window, nil)
+
+  @doc """
+  Returns the highlight a window paints the buffer text at change `sequence` from.
+
+  When the highlight has not followed every edit up to `sequence`, the result follows them through the renderer's edit history, so no line paints another line's records (`MingaEditor.UI.Highlight.following/3`). A `nil` sequence paints from the highlight as it is.
+  """
+  @spec window_highlight(state(), window(), Minga.Buffer.ChangeLog.sequence() | nil) ::
+          MingaEditor.UI.Highlight.t() | nil
+  def window_highlight(state, %{content: {:buffer, buffer}}, sequence) do
     case Map.fetch!(state.composed_highlights, buffer) do
-      nil -> nil
-      highlight -> apply_buffer_face_overrides(highlight, buffer, state)
+      nil ->
+        nil
+
+      highlight ->
+        highlight
+        |> follow_edits(buffer, sequence, state)
+        |> apply_buffer_face_overrides(buffer, state)
     end
+  end
+
+  defp follow_edits(highlight, _buffer, nil, _state), do: highlight
+
+  defp follow_edits(highlight, buffer, sequence, state) do
+    history = Map.get(state.edit_histories, buffer)
+    Highlight.following(highlight, sequence, &EditHistory.between(history, &1, &2))
   end
 
   # Applies buffer-local face overrides to the highlight's face registry.

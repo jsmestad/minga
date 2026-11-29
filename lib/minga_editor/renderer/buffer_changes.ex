@@ -96,6 +96,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
     )
 
     %{state | resident_windows: residents}
+    |> State.record_edits(buffer, consumed)
   end
 
   @spec safe_consume(pid(), non_neg_integer(), [{non_neg_integer(), non_neg_integer()}]) ::
@@ -184,14 +185,9 @@ defmodule MingaEditor.Renderer.BufferChanges do
 
     message_store = merge_message_store(intent.frame.message_store, state.message_store)
 
-    Input.from_intent(
-      intent,
-      windows,
-      state.caches,
-      state.font_registry,
-      message_store,
-      highlights
-    )
+    intent
+    |> Input.from_intent(windows, state.caches, state.font_registry, message_store, highlights)
+    |> Input.with_edit_histories(state.edit_histories)
   end
 
   @spec merge_message_store(

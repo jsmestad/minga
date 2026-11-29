@@ -17,6 +17,7 @@ defmodule MingaEditor.Renderer.State do
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.Renderer.AckLease
+  alias MingaEditor.Renderer.EditHistory
   alias MingaEditor.Renderer.HighlightCache
   alias MingaEditor.Renderer.Submission
   alias MingaEditor.Renderer.FrameAttempt
@@ -60,6 +61,7 @@ defmodule MingaEditor.Renderer.State do
           review_windows: review_windows(),
           text_presentations: TextPresentations.t(),
           observed_buffers: ObservedBuffers.t(),
+          edit_histories: %{optional(pid()) => EditHistory.t()},
           pipeline: pipeline(),
           require_ack?: boolean(),
           recovery_reserver: recovery_reserver() | nil,
@@ -82,6 +84,7 @@ defmodule MingaEditor.Renderer.State do
             review_windows: %{},
             text_presentations: nil,
             observed_buffers: ObservedBuffers.new(),
+            edit_histories: %{},
             pipeline: &RenderPipeline.run/1,
             require_ack?: true,
             recovery_reserver: nil,
@@ -227,6 +230,19 @@ defmodule MingaEditor.Renderer.State do
 
   defp retained_root(root, nil), do: root
   defp retained_root(_root, _update), do: nil
+
+  @doc "Records one buffer observation in that buffer's edit history."
+  @spec record_edits(t(), pid(), Minga.Buffer.RendererConsume.t()) :: t()
+  def record_edits(%__MODULE__{} = state, buffer, consumed) when is_pid(buffer),
+    do: %{
+      state
+      | edit_histories:
+          Map.put(
+            state.edit_histories,
+            buffer,
+            EditHistory.record(Map.get(state.edit_histories, buffer), consumed)
+          )
+    }
 
   @doc "Prepares derived highlights from this attempt's immutable sources."
   @spec prepare_highlights(t(), Intent.t()) :: {t(), HighlightCache.highlights()}

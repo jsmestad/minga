@@ -254,11 +254,13 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.syntax_matches?(edited, 4)
     end
 
-    test "a change with no delta stamps every line" do
+    test "a change with no delta drops every line's records, so no line paints another's" do
       before = stored([1, 2, 3], 3)
       edited = Highlight.apply_buffer_change(before, nil, 4)
 
-      assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == [0, 1, 2]
+      assert Highlight.lines_changed_since(edited, Highlight.cursor(before)) == :all
+      refute Highlight.has_line_spans?(edited)
+      assert Highlight.syntax_matches?(edited, 4)
     end
 
     test "a change the store already followed is skipped" do
@@ -271,6 +273,58 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
       assert Highlight.syntax_matches?(edited, 0)
       assert edited |> Highlight.put_line_spans(correlation(3), lines([1])) == edited
+    end
+  end
+
+  describe "following/3" do
+    defp edits_from(log),
+      do: fn from, to -> {:ok, for(s <- (from + 1)..to//1, do: Map.fetch!(log, s))} end
+
+    defp unavailable, do: fn _from, _to -> :unavailable end
+
+    test "a highlight that has followed every edit is returned as it is" do
+      hl = stored([1, 2, 3], 3)
+      assert Highlight.following(hl, 3, unavailable()) == hl
+    end
+
+    test "pending edits project as the buffer events will, and the stored highlight keeps its stamps" do
+      hl = stored([1, 2, 3], 3)
+      log = %{4 => newline_delta(0), 5 => delta(2)}
+      projected = Highlight.following(hl, 5, edits_from(log))
+
+      followed =
+        hl
+        |> Highlight.apply_buffer_change(newline_delta(0), 4)
+        |> Highlight.apply_buffer_change(delta(2), 5)
+
+      for line <- 0..3 do
+        assert Highlight.styles_for_line(projected, line, "x", 0, nil) ==
+                 Highlight.styles_for_line(followed, line, "x", 0, nil)
+      end
+
+      # The projection is for painting: it still reports the stored sequence and fingerprint.
+      refute Highlight.syntax_matches?(projected, 5)
+      assert Highlight.fingerprint(projected) == Highlight.fingerprint(hl)
+      assert Highlight.span_identity(projected) == Highlight.span_identity(hl)
+      assert Highlight.lines_changed_since(hl, Highlight.cursor(hl)) == []
+    end
+
+    test "missing edits, or a store ahead of the text, paint no records instead of another line's" do
+      hl = stored([1, 2, 3], 3)
+
+      for projected <- [
+            Highlight.following(hl, 5, unavailable()),
+            Highlight.following(hl, 2, unavailable())
+          ] do
+        refute Highlight.has_line_spans?(projected)
+        refute Highlight.syntax_matches?(projected, 5)
+        assert Highlight.lines_changed_since(projected, Highlight.cursor(hl)) == :all
+      end
+    end
+
+    test "a highlight with no line store has nothing to project" do
+      hl = Highlight.new(@syntax)
+      assert Highlight.following(hl, 9, unavailable()) == hl
     end
   end
 

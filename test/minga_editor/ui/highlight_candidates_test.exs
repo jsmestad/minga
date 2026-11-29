@@ -72,6 +72,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
       text: text,
       sequence: 0,
       history: %{0 => text},
+      log: %{},
       events: :queue.new(),
       frame_deltas: [],
       generation: make_ref(),
@@ -92,6 +93,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
         sequence: sequence,
         history: Map.put(model.history, sequence, text),
         events: :queue.in({delta, sequence}, model.events),
+        log: Map.put(model.log, sequence, delta),
         frame_deltas: [delta | model.frame_deltas]
     }
   end
@@ -154,7 +156,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   defp apply_frame_edits(%{frame_deltas: []} = model), do: model
 
   defp apply_frame_edits(model) do
-    painted = paint_all(model.hl, model.text)
+    painted = paint_all(painting(model), model.text)
     # The frame's edits, kept newest first.
     {splices, coverage} =
       model.frame_deltas |> Enum.reverse() |> EditDelta.line_splices_with_coverage()
@@ -216,7 +218,28 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
           cursor: Highlight.cursor(model.hl),
           seen_fp: Highlight.fingerprint(model.hl)
       },
-      else: %{model | rows: paint_all(model.hl, model.text), cursor: nil, seen_fp: nil}
+      else: %{model | rows: paint_all(painting(model), model.text), cursor: nil, seen_fp: nil}
+  end
+
+  # What a frame of the current text paints from: the highlight projected through the edits it has not followed,
+  # as the renderer does with its edit history. It must paint exactly as the highlight will once those buffer
+  # changes arrive.
+  defp painting(model) do
+    edits = fn from, to ->
+      {:ok, for(sequence <- (from + 1)..to//1, do: Map.fetch!(model.log, sequence))}
+    end
+
+    projected = Highlight.following(model.hl, model.sequence, edits)
+
+    followed =
+      model.events
+      |> :queue.to_list()
+      |> Enum.reduce(model.hl, fn {delta, sequence}, hl ->
+        Highlight.apply_buffer_change(hl, delta, sequence)
+      end)
+
+    assert paint_all(projected, model.text) == paint_all(followed, model.text)
+    projected
   end
 
   # A row's input: its text, its segments, and which of its bytes are comments, the TODO scope the builder adds.

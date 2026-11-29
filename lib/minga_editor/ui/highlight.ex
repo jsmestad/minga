@@ -353,7 +353,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Carries the line store through one buffer change, numbered `sequence`.
 
-  A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) stamps every line, so each one is compared again once the next result arrives.
+  A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives.
   """
   @spec apply_buffer_change(t(), EditDelta.t() | nil, Minga.Buffer.ChangeLog.sequence()) :: t()
   def apply_buffer_change(%__MODULE__{syntax_sequence: seen} = hl, _delta, sequence)
@@ -364,14 +364,48 @@ defmodule MingaEditor.UI.Highlight do
     do: %{hl | syntax_sequence: sequence}
 
   def apply_buffer_change(%__MODULE__{syntax: %LineSpans{} = store} = hl, nil, sequence),
-    do: %{hl | syntax: LineSpans.reset(store, LineSpans.lines(store)), syntax_sequence: sequence}
+    do: %{hl | syntax: LineSpans.reset(store, {}), syntax_sequence: sequence}
 
   def apply_buffer_change(%__MODULE__{syntax: %LineSpans{} = store} = hl, delta, sequence),
-    do: %{
-      hl
-      | syntax: LineSpans.splice(store, EditDelta.line_splices([delta])),
-        syntax_sequence: sequence
-    }
+    do: %{hl | syntax: splice_through(store, delta), syntax_sequence: sequence}
+
+  @doc """
+  Returns the highlight a frame of the text at buffer change `sequence` paints from, without changing this one.
+
+  The buffer events that move the line store can reach the Editor after a frame of the edited text is built. Painting that frame from the store as it is would give the lines below an inserted or deleted line another line's records. `edits` returns the edits between two sequences, `(from, to]` in edit order, or `:unavailable`. When the store is behind `sequence`, the result's store is the one `apply_buffer_change/3` will produce from those edits. When they are unavailable, or the store is ahead, the result has no records at all and paints lines without syntax.
+
+  The result keeps this highlight's `syntax_sequence`, so `syntax_matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep. Its absolute spans and their identity are unchanged.
+  """
+  @spec following(
+          t(),
+          Minga.Buffer.ChangeLog.sequence(),
+          (Minga.Buffer.ChangeLog.sequence(), Minga.Buffer.ChangeLog.sequence() ->
+             {:ok, [EditDelta.t()]} | :unavailable)
+        ) :: t()
+  def following(%__MODULE__{syntax: nil} = hl, _sequence, _edits), do: hl
+  def following(%__MODULE__{syntax_sequence: sequence} = hl, sequence, _edits), do: hl
+
+  def following(
+        %__MODULE__{syntax: %LineSpans{} = store, syntax_sequence: from} = hl,
+        sequence,
+        edits
+      )
+      when sequence > from do
+    case edits.(from, sequence) do
+      {:ok, deltas} -> %{hl | syntax: Enum.reduce(deltas, store, &splice_through(&2, &1))}
+      :unavailable -> without_records(hl)
+    end
+  end
+
+  def following(%__MODULE__{} = hl, _sequence, _edits), do: without_records(hl)
+
+  # The edit's own splices, one delta at a time, as the buffer events carry them.
+  @spec splice_through(LineSpans.t(), EditDelta.t()) :: LineSpans.t()
+  defp splice_through(store, delta), do: LineSpans.splice(store, EditDelta.line_splices([delta]))
+
+  # No records and no store identity, so nothing is painted from another line and no cursor matches a real store.
+  @spec without_records(t()) :: t()
+  defp without_records(hl), do: %{hl | syntax: LineSpans.new(0), syntax_identity: nil}
 
   @doc """
   Stores the per-line records of one parse result, sliced by `Minga.Parser.Protocol`.
