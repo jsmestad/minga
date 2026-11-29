@@ -334,8 +334,13 @@ defmodule Minga.Parser.ManagerTest do
       request = :gen_server.send_request(server, {:request_indent, buffer, 1, 10_000})
       assert_receive {:request_sync_snapshot, 0, ^manager, _request_token}, 2_000
 
-      replace_port_with_closed_handle(server)
+      port = replace_port_with_closed_handle(server)
       send_snapshot(manager, buffer, snapshot_token, content)
+
+      # The write finds the Port closed and waits for its exit, which a real Port sends after its last answer.
+      :sys.get_state(server)
+      refute_received {:minga_highlight, :parser_restarted}
+      send(manager, {port, {:exit_status, 0}})
 
       assert :gen_server.wait_response(request, 2_000) == {:reply, nil}
       assert_receive {:minga_highlight, :parser_restarted}, 2_000
@@ -665,6 +670,8 @@ defmodule Minga.Parser.ManagerTest do
       :ok = PortLifecycle.close(state.port.handle)
       %{state | port: PortState.opened(state.port, port)}
     end)
+
+    port
   end
 
   defp stalled_snapshot_provider do

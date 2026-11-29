@@ -61,7 +61,9 @@ defmodule Minga.Parser.PortLifecycle do
   @doc """
   Stops the parser process behind `port`.
 
-  A parser with unanswered work may be stuck in grammar code, where it never reads its closed stdin, so it is killed first. The pid is used only while the Port still reports it, which means the process has not been reaped and its pid cannot belong to another process yet. An idle parser reads stdin and exits on its own when the Port closes.
+  A parser with unanswered work may be stuck in grammar code, where it never reads its closed stdin, so it is killed first. An idle parser reads stdin and exits on its own when the Port closes.
+
+  The pid is signalled only while the Port is still open and still reports it. That narrows the pid-reuse window without closing it: a process that has just exited may already be reaped while its Port has not yet delivered the exit. The window is the time between the reaping and the Port closing, and the kill is only sent for a parser that was busy.
   """
   @spec stop(port() | nil, pos_integer() | nil, InFlight.t(), OsProcess.t()) :: :ok
   def stop(port, os_pid, in_flight, os_process) do

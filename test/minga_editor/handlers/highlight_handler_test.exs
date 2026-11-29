@@ -60,6 +60,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
 
     # Minga.Parser.Manager sends a quarantined buffer this empty result after :parser_restarted (#4476).
+    # The empty line tuple is for the handler that paints from line records (#4498); today's handler ignores it.
     test "a buffer quarantined by a parser restart shows no highlights instead of its old colors" do
       state = base_state()
       buffer = active_buffer(state)
@@ -92,6 +93,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           {:minga_highlight, :parser_crashed},
           {:minga_highlight, :parser_restarted},
           {:minga_highlight, {:buffer_event, buffer, quarantine, {:highlight_spans, []}}},
+          {:minga_highlight, {:buffer_event, buffer, quarantine, {:highlight_line_spans, {}}}},
           {:minga_highlight, {:buffer_event, buffer, quarantine, :parse_complete}}
         ]
         |> Enum.reduce(state, &apply_message(&2, &1))

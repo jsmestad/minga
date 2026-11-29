@@ -6,9 +6,20 @@ defmodule Minga.Parser.BufferRegistration do
 
   ## Quarantine
 
-  When the parser dies or stalls on this buffer's work, the buffer is quarantined: it is not parsed, it answers no requests, and it shows no highlights. The parser restarts for every other buffer, and the death does not count toward the limit that disables highlighting for the session. A quarantined buffer is parsed again on its next edit, a change newer than any the manager knew of when the buffer was quarantined, so repeating the work that killed the parser always needs the user to change the text.
+  When the parser dies or stalls on this buffer's parse, the buffer is quarantined: it is not parsed, it answers no requests, and it shows no highlights. The parser restarts for every other buffer, and the death does not count toward the limit that disables highlighting for the session. A quarantined buffer is parsed again on its next edit, a change newer than any the manager knew of when the buffer was quarantined, so repeating the work that killed the parser always needs the user to change the text.
 
-  Each quarantine is one strike. A parse that completes clears the strikes. A buffer that reaches `max_strikes/0` strikes in a row stays quarantined until the user runs `:parser-restart`, the buffer is registered again with another language, or it is closed. That bounds the restarts one buffer can cause to `max_strikes/0` per streak of fatal edits, however fast the user types.
+  When the parser dies or stalls on a request for this buffer (indent, text objects, structural motions, symbols), the buffer's parses were fine, so it keeps its highlighting and is parsed again after the restart, but its requests are refused, answered `nil` without reaching the parser.
+
+  ## The restart bound
+
+  A hold lasts until the user runs `:parser-restart`, the buffer is registered again with another language, or it is closed; eviction never drops a held registration. Within one registration and between manual restarts:
+
+    * its requests cause at most one restart, because the first request death refuses every later request;
+    * its parses cause at most `max_strikes/0` restarts in a row: each parse death is a strike, only a completed parse clears the strikes, and the strike that reaches `max_strikes/0` holds the buffer out of parsing.
+
+  So however fast the user types, one buffer's text can cost at most `max_strikes/0` restarts per run of fatal edits, plus one for its requests.
+
+  A parse that the parser ends without a `parse_complete` is abandoned and parsed again from a full snapshot; `max_abandons/0` abandons in a row quarantine the buffer until its next edit, so that loop is bounded too.
   """
 
   alias Minga.Buffer.ChangeLog
@@ -16,6 +27,7 @@ defmodule Minga.Parser.BufferRegistration do
   alias Minga.Parser.EventCorrelation
 
   @max_strikes 3
+  @max_abandons 2
 
   @typedoc """
   The synchronization phase.
@@ -43,7 +55,9 @@ defmodule Minga.Parser.BufferRegistration do
     last_completed_version: 0,
     phase: :idle,
     force_full?: true,
-    strikes: 0
+    strikes: 0,
+    abandons: 0,
+    requests: :allowed
   ]
 
   @type t :: %__MODULE__{
@@ -56,7 +70,9 @@ defmodule Minga.Parser.BufferRegistration do
           last_completed_version: non_neg_integer(),
           phase: phase(),
           force_full?: boolean(),
-          strikes: non_neg_integer()
+          strikes: non_neg_integer(),
+          abandons: non_neg_integer(),
+          requests: :allowed | :refused
         }
 
   @doc "Creates a registration that requires an initial full parse."
@@ -68,6 +84,10 @@ defmodule Minga.Parser.BufferRegistration do
   @doc "Returns how many deaths in a row hold a buffer in quarantine until a manual restart."
   @spec max_strikes() :: pos_integer()
   def max_strikes, do: @max_strikes
+
+  @doc "Returns how many parses in a row the parser may end without `parse_complete` before the buffer is quarantined."
+  @spec max_abandons() :: pos_integer()
+  def max_abandons, do: @max_abandons
 
   @doc "Replaces the name messages use for the buffer; a `nil` label keeps the current one."
   @spec relabel(t(), String.t() | nil) :: t()
@@ -100,10 +120,26 @@ defmodule Minga.Parser.BufferRegistration do
 
   def pumpable?(%__MODULE__{}), do: false
 
-  @doc "Returns whether the parser died on this buffer's work and the buffer is held out of parsing."
+  @doc "Returns whether the parser died on this buffer's parse and the buffer is held out of parsing."
   @spec quarantined?(t()) :: boolean()
   def quarantined?(%__MODULE__{phase: {:quarantined, _release}}), do: true
   def quarantined?(%__MODULE__{}), do: false
+
+  @doc "Returns whether a request for this buffer may reach the parser."
+  @spec accepts_requests?(t()) :: boolean()
+  def accepts_requests?(%__MODULE__{phase: {:quarantined, _release}}), do: false
+  def accepts_requests?(%__MODULE__{requests: :refused}), do: false
+  def accepts_requests?(%__MODULE__{requests: :allowed}), do: true
+
+  @doc "Returns whether a parser death holds the buffer: quarantined, or its requests refused."
+  @spec held?(t()) :: boolean()
+  def held?(%__MODULE__{} = registration),
+    do: quarantined?(registration) or registration.requests == :refused
+
+  @doc "Refuses the buffer's requests after the parser died on one; its parses and highlighting are kept."
+  @spec refuse_requests(t()) :: t()
+  def refuse_requests(%__MODULE__{} = registration),
+    do: %{restart(registration) | requests: :refused}
 
   @doc "Returns the cursor to request from the buffer."
   @spec snapshot_cursor(t()) :: :full | ChangeLog.sequence()
@@ -142,7 +178,8 @@ defmodule Minga.Parser.BufferRegistration do
          synced_sequence: target,
          last_completed_version: version,
          force_full?: false,
-         strikes: 0
+         strikes: 0,
+         abandons: 0
      }}
   end
 
@@ -151,11 +188,17 @@ defmodule Minga.Parser.BufferRegistration do
   @doc """
   Ends the parse of `version` that the parser finished without a `parse_complete`, such as an edit it could not decode.
 
-  The registration requires a fresh full parse, which always completes.
+  The registration requires a fresh full parse, which always completes. The `max_abandons/0`-th abandon in a row quarantines the buffer until its next edit instead, so a parser that keeps ending parses early cannot loop.
   """
   @spec abandon_parse(t(), pos_integer()) :: {:ok, t()} | :stale
-  def abandon_parse(%__MODULE__{phase: {:parsing, version, _target}} = registration, version),
-    do: {:ok, restart(registration)}
+  def abandon_parse(%__MODULE__{phase: {:parsing, version, _target}} = registration, version) do
+    abandons = registration.abandons + 1
+    restarted = %{restart(registration) | abandons: abandons}
+
+    if abandons >= @max_abandons,
+      do: {:ok, %{restarted | phase: {:quarantined, registration.latest_dirty_sequence}}},
+      else: {:ok, restarted}
+  end
 
   def abandon_parse(%__MODULE__{}, _version), do: :stale
 
@@ -180,12 +223,16 @@ defmodule Minga.Parser.BufferRegistration do
     }
   end
 
-  @doc "Releases a quarantine for a manual parser restart; strikes are kept, so another death holds it again."
-  @spec release_quarantine(t()) :: t()
-  def release_quarantine(%__MODULE__{phase: {:quarantined, _release}} = registration),
-    do: %{restart(registration) | phase: :idle}
+  @doc """
+  Releases every hold for a manual parser restart: a quarantine and a refusal of requests.
 
-  def release_quarantine(%__MODULE__{} = registration), do: registration
+  Strikes are kept, so another parse death holds the buffer again at once.
+  """
+  @spec release_holds(t()) :: t()
+  def release_holds(%__MODULE__{phase: {:quarantined, _release}} = registration),
+    do: %{restart(registration) | phase: :idle, requests: :allowed, abandons: 0}
+
+  def release_holds(%__MODULE__{} = registration), do: %{registration | requests: :allowed}
 
   @doc "Returns whether the parser is synchronized through the required buffer sequence."
   @spec synchronized?(t(), ChangeLog.sequence()) :: boolean()

@@ -140,7 +140,11 @@ defmodule Minga.Parser.BufferRegistry do
     {buffer_id, monitor_ref, updated}
   end
 
-  @doc "Evicts stale unprotected buffers and returns their identities."
+  @doc """
+  Evicts stale unprotected buffers and returns their identities.
+
+  A held registration (`BufferRegistration.held?/1`) is never evicted: eviction would forget the hold and its strikes, and the next visit would send the parser the work that killed it as if it were new.
+  """
   @spec evict_inactive(t(), [pid()], non_neg_integer(), integer()) ::
           {[{pid(), pos_integer(), reference() | nil}], t()}
   def evict_inactive(%__MODULE__{} = registry, protected_pids, ttl_ms, now) do
@@ -149,7 +153,8 @@ defmodule Minga.Parser.BufferRegistry do
     stale_pids =
       registry.last_active_at
       |> Enum.filter(fn {pid, active_at} ->
-        now - active_at > ttl_ms and not MapSet.member?(protected, pid)
+        now - active_at > ttl_ms and not MapSet.member?(protected, pid) and
+          not BufferRegistration.held?(Map.fetch!(registry.entries, pid))
       end)
       |> Enum.map(&elem(&1, 0))
 
@@ -176,12 +181,12 @@ defmodule Minga.Parser.BufferRegistry do
     end)
   end
 
-  @doc "Releases every quarantine for a manual parser restart."
-  @spec release_quarantines(t()) :: t()
-  def release_quarantines(%__MODULE__{} = registry) do
+  @doc "Releases every hold for a manual parser restart."
+  @spec release_holds(t()) :: t()
+  def release_holds(%__MODULE__{} = registry) do
     entries =
       Map.new(registry.entries, fn {pid, registration} ->
-        {pid, BufferRegistration.release_quarantine(registration)}
+        {pid, BufferRegistration.release_holds(registration)}
       end)
 
     %{registry | entries: entries}

@@ -138,7 +138,10 @@ defmodule Minga.Parser.BufferRegistrationTest do
         :held
       ],
       restart: [:idle, :idle, :idle, :same, :same],
-      release_quarantine: [:same, :same, :same, :idle, :idle],
+      release_holds: [:same, :same, :same, :idle, :idle],
+      accepts_requests?: [true, true, true, false, false],
+      held?: [false, false, false, true, true],
+      refuse_requests: [:idle, :idle, :idle, :same, :same],
       complete_parse: [:stale, :stale, :idle, :stale, :stale],
       abandon_parse: [:stale, :stale, :idle, :stale, :stale]
     }
@@ -187,7 +190,7 @@ defmodule Minga.Parser.BufferRegistrationTest do
       assert held.phase == {:quarantined, :until_restart}
       assert BufferRegistration.mark_dirty(held, 1_000).phase == {:quarantined, :until_restart}
 
-      released = BufferRegistration.release_quarantine(held)
+      released = BufferRegistration.release_holds(held)
       assert released.phase == :idle
       assert released.strikes == max
 
@@ -202,6 +205,42 @@ defmodule Minga.Parser.BufferRegistrationTest do
 
       assert completed.strikes == 0
       assert BufferRegistration.quarantine(completed, 1_001).phase == {:quarantined, 1_001}
+    end
+
+    test "a request death refuses requests until the holds are released, and a completed parse does not clear it" do
+      refused = BufferRegistration.refuse_requests(registration_in(:idle))
+
+      refute BufferRegistration.accepts_requests?(refused)
+      assert BufferRegistration.held?(refused)
+      refute BufferRegistration.quarantined?(refused)
+      assert BufferRegistration.pumpable?(refused)
+      assert refused.strikes == 0
+
+      {:ok, parsed} =
+        refused
+        |> BufferRegistration.await_snapshot(make_ref())
+        |> BufferRegistration.begin_parse(4, 7, true)
+        |> BufferRegistration.complete_parse(4)
+
+      refute BufferRegistration.accepts_requests?(parsed)
+      assert BufferRegistration.accepts_requests?(BufferRegistration.release_holds(parsed))
+    end
+
+    test "the #{BufferRegistration.max_abandons()}th parse in a row ended without completion quarantines the buffer" do
+      parse = fn registration, version ->
+        registration
+        |> BufferRegistration.await_snapshot(make_ref())
+        |> BufferRegistration.begin_parse(version, 6, true)
+      end
+
+      {:ok, once} = registration_in(:idle) |> parse.(3) |> BufferRegistration.abandon_parse(3)
+      assert once.phase == :idle
+      {:ok, twice} = once |> parse.(4) |> BufferRegistration.abandon_parse(4)
+      assert twice.phase == {:quarantined, 6}
+      assert twice.strikes == 0
+
+      {:ok, completed} = once |> parse.(4) |> BufferRegistration.complete_parse(4)
+      assert completed.abandons == 0
     end
 
     test "the empty highlight of a quarantined buffer is version 0 at the newest known change" do
@@ -269,8 +308,16 @@ defmodule Minga.Parser.BufferRegistrationTest do
 
   defp outcome(:restart, registration), do: BufferRegistration.restart(registration).phase
 
-  defp outcome(:release_quarantine, registration),
-    do: BufferRegistration.release_quarantine(registration).phase
+  defp outcome(:release_holds, registration),
+    do: BufferRegistration.release_holds(registration).phase
+
+  defp outcome(:accepts_requests?, registration),
+    do: BufferRegistration.accepts_requests?(registration)
+
+  defp outcome(:held?, registration), do: BufferRegistration.held?(registration)
+
+  defp outcome(:refuse_requests, registration),
+    do: BufferRegistration.refuse_requests(registration).phase
 
   defp outcome(:complete_parse, registration) do
     case BufferRegistration.complete_parse(registration, 3) do

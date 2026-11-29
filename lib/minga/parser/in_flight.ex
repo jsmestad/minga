@@ -24,12 +24,14 @@ defmodule Minga.Parser.InFlight do
     * `{:parse, buffer, generation, version, sequence}`: an admitted parse of an editor buffer registration, reading the buffer through `sequence`.
     * `{:request, buffer, generation, sequence}`: a sequence-fenced request that runs on the tree of the buffer through `sequence`.
     * `{:snippet, key}`: a snippet highlight.
+    * `{:setup, key}`: setup every parser process needs, such as a grammar load, which the manager sends again after a restart.
     * `:command`: setup, grammar loads and closed buffers, which belong to no open editor buffer.
   """
   @type owner ::
           {:parse, pid(), reference(), pos_integer(), ChangeLog.sequence()}
           | {:request, pid(), reference(), ChangeLog.sequence()}
           | {:snippet, term()}
+          | {:setup, term()}
           | :command
 
   @enforce_keys [:stall_timeout_ms]

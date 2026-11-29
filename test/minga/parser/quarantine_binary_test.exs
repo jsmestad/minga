@@ -22,6 +22,7 @@ defmodule Minga.Parser.QuarantineBinaryTest do
   @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
   @fatal_toml "a = 1\n!\n"
   @healthy_json ~s({"a": [1, 2, {"b": null}], "c": "text"}\n)
+  @healthy_toml "b = 2\n"
 
   setup_all do
     unless File.exists?(@parser_path) do
@@ -45,25 +46,21 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     %{events: events}
   end
 
-  test "a buffer whose text kills the parser is quarantined and the other buffer keeps highlighting",
+  test "a buffer whose text kills the parser is quarantined and the other buffers keep highlighting",
        %{aborts: library, events: events} do
     server = start_manager(events)
     load_grammar(server, "tomlabort", library)
+    {:ok, toml_query} = Minga.Language.Grammar.read_query("toml")
 
     bad = start_buffer(events, @fatal_toml)
-    good = start_buffer(events, @healthy_json)
+    good_json = start_buffer(events, @healthy_json)
+    good_toml = start_buffer(events, @healthy_toml)
+    hostile = %BufferConfig{language: "tomlabort", highlight_query: toml_query}
 
-    _ =
-      Manager.register_buffer(bad, %BufferConfig{language: "tomlabort"},
-        server: server,
-        label: "bad.toml"
-      )
-
-    _ =
-      Manager.register_buffer(good, %BufferConfig{language: "json"},
-        server: server,
-        label: "good.json"
-      )
+    # The bad buffer is admitted first; both healthy buffers wait behind its fatal parse.
+    _ = Manager.register_buffer(bad, hostile, server: server, label: "bad.toml")
+    _ = Manager.register_buffer(good_json, %BufferConfig{language: "json"}, server: server)
+    _ = Manager.register_buffer(good_toml, hostile, server: server, label: "good.toml")
 
     assert_receive {:minga_highlight, :parser_crashed}
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
@@ -72,21 +69,21 @@ defmodule Minga.Parser.QuarantineBinaryTest do
 
     assert_receive {:minga_highlight, {:buffer_event, ^bad, _correlation, {:highlight_spans, []}}}
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^good, _correlation, {:highlight_spans, spans}}}
-
-    assert spans != []
+    # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
+    for good <- [good_json, good_toml] do
+      assert_receive {:minga_highlight,
+                      {:buffer_event, ^good, _correlation, {:highlight_spans, [_ | _]}}}
+    end
 
     assert quarantined?(server, bad)
     assert :sys.get_state(server).port.restart_timestamps == []
 
     # Removing the '!' is the next edit: the buffer is parsed again, with no command, and highlights again.
-    # A restarted parser has no dynamically loaded grammars, so the test loads it again first.
-    load_grammar(server, "tomlabort", library)
     :ok = Minga.Buffer.apply_edit(bad, 1, 0, 1, 1, "")
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^bad, %EventCorrelation{version: version}, :parse_complete}}
+                    {:buffer_event, ^bad, %EventCorrelation{version: version},
+                     {:highlight_spans, [_ | _]}}}
                    when version > 0
 
     refute quarantined?(server, bad)

@@ -33,7 +33,7 @@ defmodule Minga.Parser.ParseSync do
   @type snapshot_result :: t() | {:port_write_failed, t()}
   @type completion_result :: {:ok, t(), BufferRegistration.t()} | :stale
   @type timeout_result :: :ok | :drop_buffer
-  @type quarantine_result :: {:quarantined, pid(), BufferRegistration.t(), t()} | :not_registered
+  @type hold_result :: {:held, pid(), BufferRegistration.t(), t()} | :not_registered
 
   @doc "Creates empty work whose parser counts as stalled after `stall_timeout_ms` on one unit."
   @spec new(pos_integer()) :: t()
@@ -75,23 +75,28 @@ defmodule Minga.Parser.ParseSync do
   end
 
   @doc """
-  Quarantines the registration whose work the parser died on.
+  Holds the registration whose work the parser died on: a parse quarantines it, a request refuses its requests.
 
-  Work that belongs to no current registration, because the buffer was closed or registered again with another language since it was written, quarantines nothing.
+  Work that belongs to no current registration, because the buffer was closed or registered again with another language since it was written, holds nothing.
   """
-  @spec quarantine(t(), InFlight.owner()) :: quarantine_result()
-  def quarantine(work, {:parse, buffer_pid, generation, _version, sequence}),
-    do: quarantine_registration(work, buffer_pid, generation, sequence)
+  @spec hold(t(), InFlight.owner()) :: hold_result()
+  def hold(work, {:parse, buffer_pid, generation, _version, sequence}),
+    do:
+      hold_registration(
+        work,
+        buffer_pid,
+        generation,
+        &BufferRegistration.quarantine(&1, sequence)
+      )
 
-  def quarantine(work, {:request, buffer_pid, generation, sequence}),
-    do: quarantine_registration(work, buffer_pid, generation, sequence)
+  def hold(work, {:request, buffer_pid, generation, _sequence}),
+    do: hold_registration(work, buffer_pid, generation, &BufferRegistration.refuse_requests/1)
 
-  def quarantine(_work, _owner), do: :not_registered
+  def hold(_work, _owner), do: :not_registered
 
-  @doc "Releases every quarantine for a manual parser restart."
-  @spec release_quarantines(t()) :: t()
-  def release_quarantines(work),
-    do: %{work | buffers: BufferRegistry.release_quarantines(work.buffers)}
+  @doc "Releases every quarantine and refusal of requests for a manual parser restart."
+  @spec release_holds(t()) :: t()
+  def release_holds(work), do: %{work | buffers: BufferRegistry.release_holds(work.buffers)}
 
   @doc "Releases admission for a buffer whose registration was removed or reset."
   @spec release_buffer(t(), pid()) :: t()
@@ -323,7 +328,7 @@ defmodule Minga.Parser.ParseSync do
         )
 
       :closed ->
-        Minga.Log.warning(:port, "Parser: parse write failed; scheduling restart")
+        Minga.Log.warning(:port, "Parser: parse write found the Port closed; awaiting its exit")
 
         work =
           work
@@ -359,7 +364,7 @@ defmodule Minga.Parser.ParseSync do
          {:ok, abandoned} <- BufferRegistration.abandon_parse(registration, version) do
       Minga.Log.warning(
         :port,
-        "Parser: parse #{version} of #{inspect(buffer_pid)} ended without completion; parsing it again"
+        "Parser: parse #{version} of #{inspect(buffer_pid)} ended without completion (#{abandoned.abandons} in a row)"
       )
 
       work
@@ -374,14 +379,18 @@ defmodule Minga.Parser.ParseSync do
 
   defp end_unit(work, _port, _owner), do: work
 
-  @spec quarantine_registration(t(), pid(), reference(), Minga.Buffer.ChangeLog.sequence()) ::
-          quarantine_result()
-  defp quarantine_registration(work, buffer_pid, generation, sequence) do
+  @spec hold_registration(
+          t(),
+          pid(),
+          reference(),
+          (BufferRegistration.t() -> BufferRegistration.t())
+        ) :: hold_result()
+  defp hold_registration(work, buffer_pid, generation, transition) do
     case BufferRegistry.fetch(work.buffers, buffer_pid) do
       {:ok, %BufferRegistration{generation: ^generation} = registration} ->
-        quarantined = BufferRegistration.quarantine(registration, sequence)
-        work = work |> put_registration(buffer_pid, quarantined) |> release_buffer(buffer_pid)
-        {:quarantined, buffer_pid, quarantined, work}
+        held = transition.(registration)
+        work = work |> put_registration(buffer_pid, held) |> release_buffer(buffer_pid)
+        {:held, buffer_pid, held, work}
 
       _gone_or_replaced ->
         :not_registered

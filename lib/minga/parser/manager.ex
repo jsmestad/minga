@@ -18,7 +18,7 @@ defmodule Minga.Parser.Manager do
 
   A parser that stops answering is detected by the stall timer of the unit at the head of that record (10 seconds by default). Its OS process is killed, not only its Port closed, because a parser stuck in grammar code never reads its closed stdin.
 
-  A failure on one buffer's work quarantines that buffer (`Minga.Parser.BufferRegistration`): it shows no highlights, the `*Messages*` buffer names it, and it is parsed again on its next edit. A failure on a snippet remembers the snippet so it is not highlighted again. Neither counts toward the restart limit. Every other failure does: after five within 30 seconds the manager stops retrying, notifies subscribers that highlighting is disabled, and says to run `:parser-restart`.
+  A failure on one buffer's parse quarantines that buffer (`Minga.Parser.BufferRegistration`): it shows no highlights, the `*Messages*` buffer names it, and it is parsed again on its next edit. A failure on a request for a buffer keeps its highlighting and refuses its requests. A failure on a snippet remembers the snippet so it is not highlighted again. Grammar loads and dynamic-grammar configuration are sent again to every restarted parser before buffers are parsed. Neither counts toward the restart limit. Every other failure does: after five within 30 seconds the manager stops retrying, notifies subscribers that highlighting is disabled, and says to run `:parser-restart`.
 
   The manager restarts the Port with exponential backoff (100ms, 200ms, 400ms, ..., capped at 5s). After a successful restart it replays `set_language` + `parse_buffer` for every registered buffer that is not quarantined.
 
@@ -81,7 +81,7 @@ defmodule Minga.Parser.Manager do
 
   @typedoc "How the parser failed."
   @type failure ::
-          {:exit, non_neg_integer()} | {:port_exit, term()} | :write_failed | :stalled
+          {:exit, non_neg_integer()} | {:port_exit, term()} | :stalled
 
   @typedoc "Synchronous syntax highlight result for a small source snippet."
   @type highlight_source_result ::
@@ -98,7 +98,8 @@ defmodule Minga.Parser.Manager do
             snippets: SnippetState.new(),
             subscribers: %{},
             events_registry: Events.default_registry(),
-            os_process: {OsProcess.System, nil}
+            os_process: {OsProcess.System, nil},
+            setup: []
 
   @type t :: %__MODULE__{
           port: PortState.t(),
@@ -106,8 +107,12 @@ defmodule Minga.Parser.Manager do
           snippets: SnippetState.t(),
           subscribers: %{pid() => reference()},
           events_registry: Events.registry(),
-          os_process: OsProcess.t()
+          os_process: OsProcess.t(),
+          setup: [{setup_key(), [binary()]}]
         }
+
+  @typedoc "Names parser setup that every parser process needs: a loaded grammar, or the dynamic-grammar defaults."
+  @type setup_key :: {:grammar, String.t()} | :dynamic_grammar
 
   # ── Client API ──
 
@@ -142,12 +147,14 @@ defmodule Minga.Parser.Manager do
   Sends the `load_grammar` protocol message and returns immediately.
   The parser responds asynchronously with a `grammar_loaded` event
   that is broadcast to subscribers.
+
+  The manager remembers the load and sends it again to every restarted parser, before any buffer is parsed, so buffers on the grammar keep highlighting across restarts. A load that kills the parser is forgotten.
   """
   @spec load_grammar(String.t(), String.t(), GenServer.server()) :: :ok
   def load_grammar(name, lib_path, server \\ __MODULE__)
       when is_binary(name) and is_binary(lib_path) do
     commands = [Protocol.encode_load_grammar(name, lib_path)]
-    send_commands(server, commands)
+    GenServer.cast(server, {:send_setup, {:grammar, name}, commands})
   end
 
   @doc """
@@ -334,7 +341,7 @@ defmodule Minga.Parser.Manager do
       when is_integer(depth) and depth >= 0 and depth <= 239,
       do: request_structural_nav(buffer_pid, row, col, Protocol.ancestor_action(depth), server)
 
-  @doc "Configures the parser's default dynamic-grammar language and queries."
+  @doc "Configures the parser's default dynamic-grammar language and queries; restarted parsers are configured again."
   @spec configure_dynamic_grammar(
           String.t(),
           String.t() | nil,
@@ -353,7 +360,7 @@ defmodule Minga.Parser.Manager do
       |> append_query(highlight_query, &Protocol.encode_set_highlight_query(0, &1))
       |> append_query(injection_query, &Protocol.encode_set_injection_query(0, &1))
 
-    send_commands(server, commands)
+    GenServer.cast(server, {:send_setup, :dynamic_grammar, commands})
   end
 
   @typedoc """
@@ -624,9 +631,14 @@ defmodule Minga.Parser.Manager do
         {:noreply, %{state | work: ParseSync.put_in_flight(state.work, in_flight)}}
 
       :closed ->
-        Minga.Log.warning(:port, "Parser: command write failed; scheduling restart")
-        {:noreply, handle_parser_failure(state, :write_failed)}
+        Minga.Log.warning(:port, "Parser: command write found the Port closed; awaiting its exit")
+        {:noreply, state}
     end
+  end
+
+  def handle_cast({:send_setup, key, commands}, state) do
+    state = %{state | setup: List.keystore(state.setup, key, 0, {key, commands})}
+    {:noreply, write_setup(state, key, commands)}
   end
 
   def handle_cast({:request_parse, buffer}, state) do
@@ -652,7 +664,7 @@ defmodule Minga.Parser.Manager do
   def handle_info({:buffer_sync_snapshot, %SyncSnapshot{} = snapshot}, state) do
     case ParseSync.handle_snapshot(state.work, state.port.handle, snapshot) do
       {:port_write_failed, work} ->
-        {:noreply, handle_parser_failure(%{state | work: work}, :write_failed)}
+        {:noreply, %{state | work: work}}
 
       %ParseSync{} = work ->
         {:noreply, %{state | work: work}}
@@ -670,8 +682,15 @@ defmodule Minga.Parser.Manager do
     do: {:noreply, handle_parser_failure(state, {:exit, status})}
 
   # A write to a parser that has just died fails the Port with an exit signal and no exit status.
+  # A write that finds the Port closed attributes nothing.
+  # The Port's exit status or exit signal is still in the mailbox, behind every answer the Port delivered.
+  # Only that message knows what was still unanswered.
   def handle_info({:EXIT, port, reason}, %{port: %{handle: port}} = state) when is_port(port),
     do: {:noreply, handle_parser_failure(state, {:port_exit, reason})}
+
+  # Trapping exits must not hide the death of a linked process, such as the events registry partition that holds
+  # the `:buffer_changed` subscription. The manager stops with that reason so its supervisor starts it afresh.
+  def handle_info({:EXIT, pid, reason}, state) when is_pid(pid), do: {:stop, reason, state}
 
   def handle_info({:parser_stalled, barrier_id}, state) do
     if InFlight.stalled?(state.work.in_flight, barrier_id),
@@ -772,7 +791,7 @@ defmodule Minga.Parser.Manager do
       )
 
     state = fail_pending(state)
-    work = state.work |> ParseSync.port_lost() |> ParseSync.release_quarantines()
+    work = state.work |> ParseSync.port_lost() |> ParseSync.release_holds()
     state = %{state | work: work}
 
     case PortLifecycle.manual_restart(nil, port_state.parser_path) do
@@ -809,6 +828,11 @@ defmodule Minga.Parser.Manager do
   # The editor then drops its old colors instead of keeping them frozen on a buffer nothing reparses.
   @spec finish_restart(t()) :: t()
   defp finish_restart(state) do
+    state =
+      Enum.reduce(state.setup, state, fn {key, commands}, state ->
+        write_setup(state, key, commands)
+      end)
+
     state = %{state | work: ParseSync.restart_pumps(state.work, state.port.handle)}
     broadcast(state.subscribers, {:minga_highlight, :parser_restarted})
 
@@ -819,12 +843,14 @@ defmodule Minga.Parser.Manager do
     state
   end
 
-  # The same empty result the parser sends for a buffer it cannot highlight: no spans, then the end of the parse.
+  # The same empty result the parser sends for a buffer it cannot highlight: no spans, no line records, then the end
+  # of the parse. An empty line tuple clears every line of a presentation that paints from line records.
   @spec show_unhighlighted(t(), pid(), BufferRegistration.t()) :: :ok
   defp show_unhighlighted(state, buffer, registration) do
     correlation = BufferRegistration.quarantine_correlation(registration)
     event = &{:minga_highlight, {:buffer_event, buffer, correlation, &1}}
     broadcast(state.subscribers, event.({:highlight_spans, []}))
+    broadcast(state.subscribers, event.({:highlight_line_spans, {}}))
     broadcast(state.subscribers, event.(:parse_complete))
   end
 
@@ -850,6 +876,22 @@ defmodule Minga.Parser.Manager do
   defp contain(state, :idle, _failure), do: schedule_restart(state)
   defp contain(state, {_barrier_id, :command}, _failure), do: schedule_restart(state)
 
+  # Setup that kills the parser is not sent to the next one, or every restart would die on it.
+  defp contain(state, {_barrier_id, {:setup, key}}, failure) do
+    text =
+      "Parser #{failure_verb(failure)} while #{setup_activity(key)}; it is not sent to the parser again."
+
+    Minga.Log.error(:port, text)
+
+    Events.broadcast(
+      :log_message,
+      %Events.LogMessageEvent{text: text, level: :warning},
+      state.events_registry
+    )
+
+    schedule_restart(%{state | setup: List.keydelete(state.setup, key, 0)})
+  end
+
   defp contain(state, {_barrier_id, {:snippet, {language, _hash} = key}}, failure) do
     Minga.Log.warning(
       :port,
@@ -861,9 +903,9 @@ defmodule Minga.Parser.Manager do
   end
 
   defp contain(state, {_barrier_id, owner}, failure) do
-    case ParseSync.quarantine(state.work, owner) do
-      {:quarantined, buffer, registration, work} ->
-        announce_quarantine(state, buffer, registration, owner, failure)
+    case ParseSync.hold(state.work, owner) do
+      {:held, buffer, registration, work} ->
+        announce_hold(state, buffer, registration, owner, failure)
         schedule_contained_restart(%{state | work: work})
 
       :not_registered ->
@@ -871,40 +913,66 @@ defmodule Minga.Parser.Manager do
     end
   end
 
-  @spec announce_quarantine(t(), pid(), BufferRegistration.t(), InFlight.owner(), failure()) ::
-          :ok
-  defp announce_quarantine(state, buffer, registration, owner, failure) do
+  @spec announce_hold(t(), pid(), BufferRegistration.t(), InFlight.owner(), failure()) :: :ok
+  defp announce_hold(state, buffer, registration, owner, failure) do
     name = registration.label || "a buffer"
-    text = quarantine_message(registration.phase, name, owner, failure)
 
     Minga.Log.warning(
       :port,
-      "Parser: quarantined #{inspect(buffer)} (#{name}) after #{inspect(failure)} on #{inspect(owner)}, " <>
+      "Parser: holding #{inspect(buffer)} (#{name}) after #{inspect(failure)} on #{inspect(owner)}, " <>
         "strike #{registration.strikes}"
     )
 
     Events.broadcast(
       :log_message,
-      %Events.LogMessageEvent{text: text, level: :warning},
+      %Events.LogMessageEvent{
+        text: hold_message(owner, registration, name, failure),
+        level: :warning
+      },
       state.events_registry
     )
   end
 
-  @spec quarantine_message(BufferRegistration.phase(), String.t(), InFlight.owner(), failure()) ::
+  @spec hold_message(InFlight.owner(), BufferRegistration.t(), String.t(), failure()) ::
           String.t()
-  defp quarantine_message({:quarantined, :until_restart}, name, _owner, failure) do
+  defp hold_message({:request, _buffer, _generation, _sequence}, _registration, name, failure) do
+    "Parser #{failure_verb(failure)} while answering a request for #{name}. " <>
+      "Its highlighting is kept, but indent, text objects and structural motions for this file are off " <>
+      "until you reopen it or run :parser-restart."
+  end
+
+  defp hold_message(
+         _parse,
+         %BufferRegistration{phase: {:quarantined, :until_restart}},
+         name,
+         failure
+       ) do
     "Parser #{failure_verb(failure)} #{BufferRegistration.max_strikes()} times in a row on #{name}. " <>
       "Highlighting stays off for this file until you reopen it or run :parser-restart."
   end
 
-  defp quarantine_message({:quarantined, _sequence}, name, owner, failure) do
-    "Parser #{failure_verb(failure)} while #{owner_activity(owner)} #{name}. " <>
+  defp hold_message(_parse, _registration, name, failure) do
+    "Parser #{failure_verb(failure)} while parsing #{name}. " <>
       "Highlighting is off for this file until its next edit; other files keep theirs."
   end
 
-  @spec owner_activity(InFlight.owner()) :: String.t()
-  defp owner_activity({:request, _buffer, _generation, _sequence}), do: "answering a request for"
-  defp owner_activity(_parse), do: "parsing"
+  @spec setup_activity(setup_key()) :: String.t()
+  defp setup_activity({:grammar, name}), do: "loading the grammar #{name}"
+  defp setup_activity(:dynamic_grammar), do: "configuring the dynamic grammar"
+
+  # A write that finds the Port closed waits for the Port's exit message, which attributes the failure.
+  @spec write_setup(t(), setup_key(), [binary()]) :: t()
+  defp write_setup(state, key, commands) do
+    case PortLifecycle.write_unit(
+           state.port.handle,
+           state.work.in_flight,
+           {:setup, key},
+           commands
+         ) do
+      {:ok, in_flight} -> %{state | work: ParseSync.put_in_flight(state.work, in_flight)}
+      :closed -> state
+    end
+  end
 
   @spec failure_verb(failure()) :: String.t()
   defp failure_verb(:stalled), do: "stopped answering"
@@ -912,7 +980,6 @@ defmodule Minga.Parser.Manager do
 
   @spec crash?(failure()) :: boolean()
   defp crash?({:exit, 0}), do: false
-  defp crash?(:write_failed), do: false
   defp crash?(_failure), do: true
 
   @spec log_failure(failure()) :: :ok
@@ -923,8 +990,6 @@ defmodule Minga.Parser.Manager do
 
   defp log_failure({:port_exit, reason}),
     do: Minga.Log.error(:port, "Parser Port failed: #{inspect(reason)}")
-
-  defp log_failure(:write_failed), do: Minga.Log.warning(:port, "Parser Port closed on write")
 
   defp log_failure(:stalled),
     do: Minga.Log.error(:port, "Parser stopped answering; killing it and restarting")
