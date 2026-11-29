@@ -344,15 +344,19 @@ defmodule Minga.LSP.ClientTest do
       buffer = self()
 
       Client.did_open(client, @uri, "elixir", buffer, snapshot("original", 42, 10))
-      assert Client.validate_document_version(client, @uri, 1, buffer, 42) == :ok
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 10) == :ok
 
-      assert Client.validate_document_version(client, @uri, 42, buffer, 42) ==
+      assert Client.validate_document_version(client, @uri, 42, buffer, 42, 10) ==
+               {:error, :version_mismatch}
+
+      # The revision names the text only together with its change sequence.
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 11) ==
                {:error, :version_mismatch}
 
       Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
-      assert Client.validate_document_version(client, @uri, 2, buffer, 45) == :ok
+      assert Client.validate_document_version(client, @uri, 2, buffer, 45, 11) == :ok
 
-      assert Client.validate_document_version(client, @uri, 1, buffer, 42) ==
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 10) ==
                {:error, :version_mismatch}
     end
 
@@ -366,12 +370,12 @@ defmodule Minga.LSP.ClientTest do
 
       # The undo returns the buffer to revision 42, at a later change sequence.
       Client.did_change(client, @uri, buffer, snapshot("original", 42, 12))
-      assert Client.validate_document_version(client, @uri, 3, buffer, 42) == :ok
+      assert Client.validate_document_version(client, @uri, 3, buffer, 42, 12) == :ok
 
       # Text read before the text the server holds is not sent again.
       Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
       Client.did_change(client, @uri, buffer, snapshot("original", 42, 12))
-      assert Client.validate_document_version(client, @uri, 3, buffer, 42) == :ok
+      assert Client.validate_document_version(client, @uri, 3, buffer, 42, 12) == :ok
 
       transcript = transcript(client)
       assert transcript["documents"][@uri]["text"] == "original"
@@ -404,7 +408,7 @@ defmodule Minga.LSP.ClientTest do
 
       transcript = transcript(client)
       assert transcript["documents"][@uri]["text"] == "abhello"
-      assert Client.validate_document_version(client, @uri, 2, buffer, revision) == :ok
+      assert Client.validate_document_version(client, @uri, 2, buffer, revision, sequence) == :ok
     end
 
     test "document request admission synchronizes and registers one exact context", %{
@@ -479,14 +483,14 @@ defmodule Minga.LSP.ClientTest do
       end)
 
       Client.did_open(client, @uri, "elixir", first_buffer, snapshot("first", 9, 9))
-      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9) == :ok
+      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9, 9) == :ok
 
       Client.did_close(client, @uri)
       Client.did_open(client, @uri, "elixir", second_buffer, snapshot("second", 3, 3))
 
-      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3) == :ok
+      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3, 3) == :ok
 
-      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9) ==
+      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9, 9) ==
                {:error, :version_mismatch}
     end
 
@@ -500,7 +504,7 @@ defmodule Minga.LSP.ClientTest do
       Client.did_open(client, @uri, "elixir", buffer, snapshot("second", 5, 5))
       Client.did_open(client, @uri, "elixir", buffer, snapshot("stale", 4, 4))
 
-      assert Client.validate_document_version(client, @uri, 2, buffer, 5) == :ok
+      assert Client.validate_document_version(client, @uri, 2, buffer, 5, 5) == :ok
       transcript = transcript(client)
 
       assert document_events(transcript, @uri) == [
@@ -525,7 +529,7 @@ defmodule Minga.LSP.ClientTest do
       Client.did_open(client, @uri, "elixir", first_buffer, snapshot("first", 9, 9))
       Client.did_open(client, @uri, "elixir", second_buffer, snapshot("second", 3, 3))
 
-      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3) == :ok
+      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3, 3) == :ok
       transcript = transcript(client)
 
       assert document_events(transcript, @uri) == [

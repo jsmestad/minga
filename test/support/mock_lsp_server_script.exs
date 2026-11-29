@@ -9,6 +9,7 @@
 # - Optional workspace/configuration request after initialized
 # - Optional unknown server request after initialized
 # - Publishes a diagnostic on didOpen (for testing)
+# - Optional semantic tokens: one `variable` token at the start of every non-empty line
 # - shutdown/exit lifecycle
 
 defmodule MockServer do
@@ -88,7 +89,7 @@ defmodule MockServer do
       }
     }
 
-    send_response(id, result)
+    send_response(id, with_semantic_tokens(result))
   end
 
   defp handle_message(%{"method" => "initialized"}) do
@@ -160,6 +161,32 @@ defmodule MockServer do
     IO.binwrite(:stdio, "Content-Length: 60000000\r\n\r\n")
   rescue
     ErlangError -> :ok
+  end
+
+  # One `variable` token of length 1 at the start of every non-empty line of the document's current text.
+  defp handle_message(%{
+         "method" => "textDocument/semanticTokens/full",
+         "id" => id,
+         "params" => params
+       }) do
+    uri = get_in(params, ["textDocument", "uri"])
+    document = Process.get(:documents, %{}) |> Map.fetch!(uri)
+
+    record_transcript("textDocument/semanticTokens/full", %{
+      "uri" => uri,
+      "documentVersion" => document["version"]
+    })
+
+    {data, _previous} =
+      document["text"]
+      |> String.split("\n")
+      |> Enum.with_index()
+      |> Enum.reject(fn {text, _line} -> text == "" end)
+      |> Enum.flat_map_reduce(0, fn {_text, line}, previous ->
+        {[line - previous, 0, 1, 0, 0], line}
+      end)
+
+    send_response(id, %{"data" => data})
   end
 
   defp handle_message(%{"method" => "mock/transcript", "id" => id}) do
@@ -326,6 +353,19 @@ defmodule MockServer do
 
   defp incremental_sync? do
     "--incremental-sync" in System.argv()
+  end
+
+  defp with_semantic_tokens(result) do
+    if "--semantic-tokens" in System.argv() do
+      provider = %{
+        "legend" => %{"tokenTypes" => ["variable"], "tokenModifiers" => []},
+        "full" => true
+      }
+
+      put_in(result, ["capabilities", "semanticTokensProvider"], provider)
+    else
+      result
+    end
   end
 
   defp report_cancellations? do

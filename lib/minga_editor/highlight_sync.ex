@@ -66,13 +66,24 @@ defmodule MingaEditor.HighlightSync do
     end
   end
 
-  @doc "Ensures parser presentation for a newly active buffer after an owner transition."
+  @doc """
+  Ensures parser presentation for a newly active buffer after an owner transition.
+
+  The transition can also show buffers that were hidden, in the active window or another one, for example on a tab switch. Each of them asks for the semantic tokens of the text its language server holds, if it kept a synced state it has not requested (`MingaEditor.SemanticTokenSync.buffers_shown/1`).
+  """
   @spec ensure_active_buffer_presentation(EditorState.t(), pid() | nil) :: EditorState.t()
-  def ensure_active_buffer_presentation(
-        %EditorState{workspace: %{buffers: %{active: active_buffer}}} = state,
-        old_buffer
-      )
-      when is_pid(active_buffer) and active_buffer != old_buffer do
+  def ensure_active_buffer_presentation(%EditorState{} = state, old_buffer) do
+    state
+    |> ensure_presentation(old_buffer)
+    |> SemanticTokenSync.buffers_shown()
+  end
+
+  @spec ensure_presentation(EditorState.t(), pid() | nil) :: EditorState.t()
+  defp ensure_presentation(
+         %EditorState{workspace: %{buffers: %{active: active_buffer}}} = state,
+         old_buffer
+       )
+       when is_pid(active_buffer) and active_buffer != old_buffer do
     state =
       if active_buffer_process?(active_buffer) do
         ensure_active_buffer_setup(state, active_buffer)
@@ -83,14 +94,14 @@ defmodule MingaEditor.HighlightSync do
     GuiSearchWorkflow.active_buffer_changed(state)
   end
 
-  def ensure_active_buffer_presentation(
-        %EditorState{workspace: %{buffers: %{active: active_buffer}}} = state,
-        old_buffer
-      )
-      when active_buffer != old_buffer,
-      do: GuiSearchWorkflow.active_buffer_changed(state)
+  defp ensure_presentation(
+         %EditorState{workspace: %{buffers: %{active: active_buffer}}} = state,
+         old_buffer
+       )
+       when active_buffer != old_buffer,
+       do: GuiSearchWorkflow.active_buffer_changed(state)
 
-  def ensure_active_buffer_presentation(%EditorState{} = state, _old_buffer), do: state
+  defp ensure_presentation(%EditorState{} = state, _old_buffer), do: state
 
   @spec ensure_active_buffer_setup(EditorState.t(), pid()) :: EditorState.t()
   defp ensure_active_buffer_setup(%EditorState{} = state, active_buffer) do
@@ -113,11 +124,8 @@ defmodule MingaEditor.HighlightSync do
   end
 
   @spec setup_active_buffer_presentation(EditorState.t()) :: EditorState.t()
-  defp setup_active_buffer_presentation(%EditorState{frontend: %{backend: :headless}} = state) do
-    state
-    |> setup_for_buffer()
-    |> SemanticTokenSync.request_tokens()
-  end
+  defp setup_active_buffer_presentation(%EditorState{frontend: %{backend: :headless}} = state),
+    do: setup_for_buffer(state)
 
   defp setup_active_buffer_presentation(%EditorState{} = state) do
     send(self(), :setup_highlight)

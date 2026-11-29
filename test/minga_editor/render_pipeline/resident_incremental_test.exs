@@ -3114,43 +3114,74 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   end
 
   describe "semantic tokens on a resident buffer (#4475)" do
-    # Delivers a semantic token response for the buffer's current text through the LSP event handler, as the
-    # language client does: tokens of length 4 at `{line, column}`, of type `variable` or `function`.
-    defp deliver_tokens(state, tokens) do
+    # Delivers a semantic token response for the buffer's current text through the LSP event handler.
+    # The tokens have length 4 at `{line, column}`, of type `variable` or `function`.
+    # A server sends tokens in document order, which the relative encoding needs.
+    defp deliver_tokens(state, tokens),
+      do: deliver_token_response(state, {:ok, %{"data" => token_data(tokens)}})
+
+    # Announces that the language server holds the buffer's current text, as the language client does.
+    # Then answers the request that follows with `result`.
+    # The buffer's process converts a usable answer, and the Editor, which this test process stands in for, installs it.
+    defp deliver_token_response(state, result) do
+      {state, ref} = announce_sync(state)
+      answer_request(state, ref, result)
+    end
+
+    # The language server's copy of the buffer advanced to its current text.
+    # The Editor requests tokens for it from the buffer's client, the test process.
+    # Returns the request's reference.
+    defp announce_sync(%{editor: editor} = state) do
+      buffer = editor.workspace.buffers.active
+      [client] = Minga.LSP.SyncServer.clients_for_buffer(buffer)
+      snapshot = BufferProcess.text_snapshot(buffer)
+
+      context = %Minga.LSP.DocumentContext{
+        client: client,
+        buffer: buffer,
+        uri: "file:///tmp/resident-semantic.ex",
+        buffer_revision: snapshot.version,
+        buffer_sequence: snapshot.sequence,
+        lsp_version: System.unique_integer([:positive]),
+        encoding: :utf16
+      }
+
+      synced = %Minga.LSP.DocumentSyncedEvent{
+        context: context,
+        semantic_token_legend: {["variable", "function"], []}
+      }
+
+      editor = MingaEditor.SemanticTokenSync.document_synced(editor, synced)
+      assert_receive {:"$gen_cast", {:semantic_tokens_request, ^context, _caller, ref}}
+      {%{state | editor: editor}, ref}
+    end
+
+    defp answer_request(%{editor: editor} = state, ref, result) do
+      {editor, _effects} =
+        MingaEditor.Handlers.LspEventHandler.handle(editor, {:lsp_response, ref, result})
+
+      %{state | editor: install_converted_tokens(editor, ref, result)}
+    end
+
+    # Encodes tokens of length 4 at `{line, column}`, of type `variable` or `function`, in document order.
+    defp token_data(tokens) do
       {data, _previous} =
-        Enum.flat_map_reduce(tokens, {0, 0}, fn {line, column, type},
-                                                {previous_line, previous_column} ->
+        Enum.flat_map_reduce(Enum.sort(tokens), {0, 0}, fn {line, column, type},
+                                                           {previous_line, previous_column} ->
           start = if line == previous_line, do: column - previous_column, else: column
           {[line - previous_line, start, 4, type, 0], {line, column}}
         end)
 
-      deliver_token_response(state, {:ok, %{"data" => data}})
+      data
     end
 
-    # Answers a token request for the buffer's current version with `result`, as the language client does.
-    defp deliver_token_response(%{editor: editor} = state, result) do
-      buffer = editor.workspace.buffers.active
-      [client] = Minga.LSP.SyncServer.clients_for_buffer(buffer)
-      ref = make_ref()
-
-      lsp =
-        MingaEditor.State.LSP.track_semantic_tokens_request(
-          editor.lsp,
-          ref,
-          client,
-          buffer,
-          BufferProcess.version(buffer),
-          :utf16,
-          {["variable", "function"], []}
-        )
-
-      response = {:lsp_response, ref, result}
-
-      {editor, _effects} =
-        MingaEditor.Handlers.LspEventHandler.handle(%{editor | lsp: lsp}, response)
-
-      %{state | editor: editor}
+    defp install_converted_tokens(editor, ref, {:ok, %{"data" => data}}) when is_list(data) do
+      assert_receive {:buffer_lines, {:semantic_tokens, ^ref}, _lines} = converted
+      {editor, _effects} = MingaEditor.Handlers.LspEventHandler.handle(editor, converted)
+      editor
     end
+
+    defp install_converted_tokens(editor, _ref, _nil_or_error), do: editor
 
     # Counts the candidate lines the restyles of `fun`'s frames hashed, and the full hydrations.
     defp count_candidates(fun) do
@@ -3287,6 +3318,52 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert hydrations == 0
       assert candidates == [1]
       assert Enum.map(model.row_delta.splices, & &1.start_index) == [101]
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    # The first row of #4483's temporal matrix, through the real pipeline.
+    # The frames between an edit and the token answer for the text after it keep the old tokens on their characters.
+    # The answer repaints only its rows.
+    test "an edit, its parse result, the server's sync and the token answer repaint only the edited row once" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      before = painted(state)
+
+      # A character typed before the token on line 100.
+      BufferProcess.move_to(buffer, {100, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+      {{edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert [%{start_index: 100, delete_count: 1}] = edit_frame.row_delta.splices
+
+      state = follow_edit(state, EditDelta.insertion(100 * @line_bytes, {100, 0}, "x", {100, 1}))
+      state = deliver_parse(state, [line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
+
+      # The server receives the change and the Editor asks it for the new text's tokens: no frame changes.
+      revisions = state.editor.lsp.semantic_token_revisions
+      {state, ref} = announce_sync(state)
+      assert state.editor.lsp.semantic_token_revisions == revisions
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
+
+      # Every row but the edited one still paints as it did before the edit, its tokens on the same characters.
+      throughout = painted(state)
+
+      for line <- Enum.to_list(0..299) -- [100],
+          do: assert(Enum.at(throughout, line) == Enum.at(before, line), "row #{line} changed")
+
+      # The answer moves the token on line 100 by the typed character, and repaints that row alone, once.
+      tokens = [{5, 0, 0}, {10, 2, 1}, {100, 5, 0}, {150, 0, 1}]
+      state = answer_request(state, ref, {:ok, %{"data" => token_data(tokens)}})
+      {{model, state}, candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert candidates == [1]
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [100]
+
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
 
       assert painted(state) ==
                Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})

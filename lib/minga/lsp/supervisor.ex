@@ -212,7 +212,7 @@ defmodule Minga.LSP.Supervisor do
     if ServerRegistry.available?(server_config) do
       client_opts =
         [server_config: server_config, root_path: root_path] ++
-          Keyword.take(opts, [:diagnostics])
+          Keyword.take(opts, [:diagnostics, :events_registry])
 
       child_spec = {Client, client_opts}
 

@@ -4,7 +4,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   `dispatch/2` applies parser state first, then actions in list order. Parser
   correlation is checked before mutation, so stale buffer versions are
-  dropped. Rendering, semantic-token requests, conceal updates, prettification,
+  dropped. Rendering, conceal updates, prettification,
   parser logs, and eviction timers all execute from the Editor process;
   `Process.send_after/3` therefore targets the process that receives the timer.
 
@@ -19,7 +19,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   alias Minga.Core.Face
   alias Minga.Parser.EventCorrelation
   alias MingaEditor.HighlightSync
-  alias MingaEditor.SemanticTokenSync
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Highlighting
   alias MingaEditor.State.Parser, as: ParserState
@@ -34,7 +33,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
           | {:render, pos_integer()}
           | {:log_message, String.t()}
           | {:log, atom(), :debug | :info | :warning | :error, String.t()}
-          | {:request_semantic_tokens, pid()}
           | {:conceal_spans, pid(), [map()]}
           | {:prettify_symbols, pid()}
           | {:evict_parser_trees_timer}
@@ -56,14 +54,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   # ── :setup_highlight ──────────────────────────────────────────────────────
 
-  def handle(state, :setup_highlight) do
-    new_state = HighlightSync.setup_for_buffer(state)
-
-    case new_state.workspace.buffers.active do
-      buffer when is_pid(buffer) -> {new_state, [{:request_semantic_tokens, buffer}]}
-      nil -> {new_state, []}
-    end
-  end
+  def handle(state, :setup_highlight), do: {HighlightSync.setup_for_buffer(state), []}
 
   # ── correlated buffer events ─────────────────────────────────────────────
 
@@ -224,9 +215,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     state
   end
 
-  defp apply_effect(state, {:request_semantic_tokens, buffer}),
-    do: SemanticTokenSync.request_tokens_for_buffer(state, buffer)
-
   defp apply_effect(state, {:conceal_spans, pid, spans}) do
     apply_conceal_spans(pid, spans)
     state
@@ -336,14 +324,13 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp apply_payload(state, pid, _correlation, payload),
     do: handle(state, {:minga_highlight, attach_buffer(payload, pid)})
 
-  # New spans ask for semantic tokens, and prettification of the active buffer.
+  # New spans ask for prettification of the active buffer.
+  # Semantic tokens are requested when the language server has the text (`MingaEditor.SemanticTokenSync`).
   @spec highlight_span_effects(EditorState.t(), pid()) :: [highlight_effect()]
   defp highlight_span_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid),
-    do: [{:request_semantic_tokens, pid}, {:prettify_symbols, pid}]
+    do: [{:prettify_symbols, pid}]
 
-  defp highlight_span_effects(%EditorState{} = state, pid) do
-    if buffer_visible_in_window?(state, pid), do: [{:request_semantic_tokens, pid}], else: []
-  end
+  defp highlight_span_effects(%EditorState{}, _pid), do: []
 
   # The frame a highlight change draws: for the active buffer, or one a window shows.
   @spec frame_effects(EditorState.t(), pid()) :: [highlight_effect()]

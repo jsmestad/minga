@@ -70,8 +70,11 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
       state = base_state()
+
+      # Setting up a buffer's highlighting does not ask for semantic tokens.
+      # The language server's synced document does (#4483).
       {_, setup_effects} = HighlightHandler.handle(state, :setup_highlight)
-      assert setup_effects == [{:request_semantic_tokens, active_buffer(state)}]
+      assert setup_effects == []
 
       {crashed, effects} =
         HighlightHandler.handle(base_state(), {:minga_highlight, :parser_crashed})
@@ -215,7 +218,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           {:highlight_line_spans, {""}}}}
 
       {accepted, effects} = HighlightHandler.handle(state, current_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
+      assert effects == [{:prettify_symbols, buffer}, :render]
       assert HighlightSync.get_highlight(accepted, buffer).parser_correlation.version == 1
     end
 
@@ -279,7 +282,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         )
 
       assert Highlight.has_line_spans?(HighlightSync.get_highlight(new_state, buf))
-      assert effects == [{:request_semantic_tokens, buf}, {:prettify_symbols, buf}, :render]
+      assert effects == [{:prettify_symbols, buf}, :render]
 
       spans = [%{start_byte: 0, end_byte: 5, replacement: ""}]
 
@@ -311,7 +314,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {visible_state, visible_parse} =
         visible_state |> with_highlight(visible_buf) |> correlated(visible_buf)
 
-      assert {_, [{:request_semantic_tokens, ^visible_buf}, :render]} =
+      assert {_, [:render]} =
                HighlightHandler.handle(
                  visible_state,
                  {:minga_highlight,
@@ -461,7 +464,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, {""}}}}
 
       {state, effects} = HighlightHandler.handle(state, span_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
+      assert effects == [{:prettify_symbols, buffer}, :render]
 
       assert %{parser_correlation: ^parse} = HighlightSync.get_highlight(state, buffer)
 
@@ -513,18 +516,15 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {state, line_effects} = HighlightHandler.handle(state, line_event)
       highlight = HighlightSync.get_highlight(state, buffer)
 
-      assert line_effects == [
-               {:request_semantic_tokens, buffer},
-               {:prettify_symbols, buffer},
-               :render
-             ]
+      # A parse result does not ask for semantic tokens: the language server's synced document does (#4483).
+      assert line_effects == [{:prettify_symbols, buffer}, :render]
 
       assert highlight.parser_correlation == parse
       assert Highlight.has_line_spans?(highlight)
       assert Highlight.matches?(highlight, parse.sequence)
 
       # The same line spans again are accepted, compared, and find nothing changed.
-      {again, [_semantic, _prettify, :render]} = HighlightHandler.handle(state, line_event)
+      {again, [_prettify, :render]} = HighlightHandler.handle(state, line_event)
       again = HighlightSync.get_highlight(again, buffer)
       assert Highlight.lines_changed_since(again, Highlight.cursor(highlight)) == []
     end

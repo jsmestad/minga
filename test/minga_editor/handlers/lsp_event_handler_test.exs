@@ -7,7 +7,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   # and exercise shell switching through the global shell registry.
   use ExUnit.Case, async: false
 
-  alias Minga.Test.HighlightFixture
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Editing.Completion
   alias MingaEditor.CompletionHandling
@@ -35,14 +34,12 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Feedback
   alias MingaEditor.SignatureHelp
-  alias MingaEditor.State.Highlighting
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Mouse
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.ModalOverlay.Completion, as: CompletionPayload
   alias MingaEditor.State.Windows
   alias MingaEditor.VimState
-  alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.Picker.CodeActionSource
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.Test.FakeShell
@@ -1663,197 +1660,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       assert Runtime.state(restored.shell_runtime).modal == :none
     end
 
-    test "tracked semantic token response updates LSP semantic layer and returns render_now" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-
-      state = put_parser_highlight(state, buffer, ["variable"], [])
-      ref = make_ref()
-      state = track_pending_request(state, ref, semantic_request(client, buffer))
-
-      {new_state, effects} =
-        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => [0, 0, 5, 0, 0]}}})
-
-      assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-      assert effects == [:render_now]
-
-      refute Highlight.has_line_spans?(
-               Map.fetch!(new_state.parser.highlighting.highlights, buffer)
-             )
-
-      layer = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
-      assert layer.names == {"@lsp.type.variable"}
-      assert {_version, sequence} = Minga.Buffer.sync_revision(buffer)
-      assert layer.sequence == sequence
-
-      semantic_layer = Minga.LSP.SemanticTokens.layer()
-
-      assert [%{start_col: 0, end_col: 5, capture_id: 0, layer: ^semantic_layer}] =
-               Minga.Language.Highlight.LineSpans.records(layer.store, 0)
-    end
-
-    test "stale semantic token responses are taken without accepting a layer" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-      state = put_parser_highlight(state, buffer, ["variable"], [])
-      parser_highlight = Map.fetch!(state.parser.highlighting.highlights, buffer)
-      ref = make_ref()
-      state = track_pending_request(state, ref, semantic_request(client, buffer))
-
-      :ok = BufferProcess.insert_text(buffer, "!")
-
-      {new_state, effects} =
-        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => [0, 0, 5, 0, 0]}}})
-
-      assert effects == [:render_now]
-      assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
-      assert Map.fetch!(new_state.parser.highlighting.highlights, buffer) == parser_highlight
-    end
-
-    test "semantic token response from superseded current client is ignored" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      replacement = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-      ref = make_ref()
-      state = track_pending_request(state, ref, semantic_request(client, buffer))
-      Minga.LSP.SyncServer.put_clients(buffer, [replacement, client])
-
-      {new_state, effects} =
-        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => [0, 0, 5, 0, 0]}}})
-
-      assert effects == [:render_now]
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
-    end
-
-    test "empty semantic token response at the requested revision clears the accepted layer" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-      state = seed_semantic_layer(state, buffer)
-      seeded_revision = Map.fetch!(state.lsp.semantic_token_revisions, buffer)
-      ref = make_ref()
-      state = track_pending_request(state, ref, semantic_request(client, buffer))
-
-      {new_state, effects} =
-        LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => []}}})
-
-      assert effects == [:render_now]
-      assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-      layer = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
-      refute MingaEditor.UI.Highlight.SemanticLayer.any_records?(layer)
-      refute Map.fetch!(new_state.lsp.semantic_token_revisions, buffer) == seeded_revision
-    end
-
-    test "empty semantic token responses for stale, dead, or superseded requests are ignored" do
-      invalidations = [
-        fn buffer, _client -> :ok = BufferProcess.insert_text(buffer, "!") end,
-        fn buffer, _client ->
-          monitor = Process.monitor(buffer)
-          Process.exit(buffer, :kill)
-          assert_receive {:DOWN, ^monitor, :process, ^buffer, :killed}
-        end,
-        fn buffer, client ->
-          Minga.LSP.SyncServer.put_clients(buffer, [start_fake_lsp_client(), client])
-        end
-      ]
-
-      for invalidate <- invalidations do
-        state = file_buffer_state("hello\n")
-        buffer = state.workspace.buffers.active
-        client = start_fake_lsp_client()
-        register_lsp_client(buffer, client)
-        state = seed_semantic_layer(state, buffer)
-        ref = make_ref()
-        state = track_pending_request(state, ref, semantic_request(client, buffer))
-        invalidate.(buffer, client)
-
-        {new_state, effects} =
-          LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => []}}})
-
-        assert effects == [:render_now]
-        assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-        assert new_state.lsp.semantic_tokens == state.lsp.semantic_tokens
-        assert new_state.lsp.semantic_token_revisions == state.lsp.semantic_token_revisions
-      end
-    end
-
-    test "a token request keeps the buffer's tokens while new ones are on their way" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-      state = seed_semantic_layer(state, buffer)
-
-      requested = MingaEditor.SemanticTokenSync.request_tokens_for_buffer(state, buffer)
-
-      assert_receive {:lsp_request, "textDocument/semanticTokens/full", _params, _caller, _ref}
-      assert requested.lsp.semantic_tokens == state.lsp.semantic_tokens
-    end
-
-    test "a token request that cannot be made drops the buffer's tokens" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      state = seed_semantic_layer(state, buffer)
-
-      requested = MingaEditor.SemanticTokenSync.request_tokens_for_buffer(state, buffer)
-
-      refute Map.has_key?(requested.lsp.semantic_tokens, buffer)
-      refute Map.has_key?(requested.lsp.semantic_token_revisions, buffer)
-    end
-
-    test "a response replaces the tokens line by line, stamping only the lines whose tokens changed" do
-      state = file_buffer_state("one\ntwo\nthree\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-
-      respond = fn state, data ->
-        ref = make_ref()
-        state = track_pending_request(state, ref, semantic_request(client, buffer))
-        response = {:lsp_response, ref, {:ok, %{"data" => data}}}
-        {state, _effects} = LspEventHandler.handle(state, response)
-        {state, Map.fetch!(state.lsp.semantic_tokens, buffer)}
-      end
-
-      {state, first} = respond.(state, [0, 0, 3, 0, 0, 1, 0, 3, 0, 0, 1, 0, 5, 0, 0])
-      {_state, second} = respond.(state, [0, 0, 3, 0, 0, 1, 1, 2, 0, 0, 1, 0, 5, 0, 0])
-
-      assert second.identity == first.identity
-      assert second.names == first.names
-
-      assert Minga.Language.Highlight.LineSpans.changed_since(
-               second.store,
-               Minga.Language.Highlight.LineSpans.revision(first.store)
-             ) == [1]
-    end
-
-    test "malformed semantic token response is ignored without crashing" do
-      state = file_buffer_state("hello\n")
-      buffer = state.workspace.buffers.active
-      client = start_fake_lsp_client()
-      register_lsp_client(buffer, client)
-
-      for data <- [[0, "bad", 5], [0, 0, -1, 0, 0]] do
-        ref = make_ref()
-        state = track_pending_request(state, ref, semantic_request(client, buffer))
-
-        {new_state, effects} =
-          LspEventHandler.handle(state, {:lsp_response, ref, {:ok, %{"data" => data}}})
-
-        assert effects == [:render_now]
-        assert LSPState.fetch_pending_request(new_state.lsp, ref) == :error
-        refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
-      end
-    end
-
     test "untracked completion response is ignored without trigger-local fallback" do
       state = buffer_state("hello\n")
       ref = make_ref()
@@ -2280,26 +2086,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   defp track_pending_request(
          state,
          ref,
-         {:semantic_tokens, client, buffer, version, encoding, legend}
-       ) do
-    %{
-      state
-      | lsp:
-          LSPState.track_semantic_tokens_request(
-            state.lsp,
-            ref,
-            client,
-            buffer,
-            version,
-            encoding,
-            legend
-          )
-    }
-  end
-
-  defp track_pending_request(
-         state,
-         ref,
          {:response, kind, client, buffer, version, tab_id, cursor}
        ) do
     %{
@@ -2364,43 +2150,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       state
       | lsp:
           LSPState.track_signature_help_request(state.lsp, ref, client, buffer, version, cursor)
-    }
-  end
-
-  defp semantic_request(client, buffer),
-    do:
-      {:semantic_tokens, client, buffer, Minga.Buffer.version(buffer), :utf16, {["variable"], []}}
-
-  defp seed_semantic_layer(state, buffer) do
-    {_version, sequence} = Minga.Buffer.sync_revision(buffer)
-
-    %{
-      state
-      | lsp:
-          LSPState.accept_semantic_tokens(
-            state.lsp,
-            buffer,
-            {"@lsp.type.variable"},
-            {Minga.Language.Highlight.LineSpans.line_record(0, 5, 0, 0, 2)},
-            sequence
-          )
-    }
-  end
-
-  defp put_parser_highlight(state, buffer, names, spans) do
-    %{
-      state
-      | parser:
-          MingaEditor.State.Parser.accept_highlighting(
-            state.parser,
-            Highlighting.put_highlight(
-              state.parser.highlighting,
-              buffer,
-              Highlight.new()
-              |> Highlight.put_names(names)
-              |> HighlightFixture.with_spans(spans, String.duplicate("x", 4_096))
-            )
-          )
     }
   end
 
@@ -2673,10 +2422,6 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
 
         fake_lsp_client_loop(parent, valid_wire_version)
 
-      {:"$gen_call", from, :semantic_token_legend} ->
-        GenServer.reply(from, {["variable"], []})
-        fake_lsp_client_loop(parent, valid_wire_version)
-
       {:"$gen_call", from, :encoding} ->
         GenServer.reply(from, :utf16)
         fake_lsp_client_loop(parent, valid_wire_version)
@@ -2697,7 +2442,8 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
         GenServer.reply(from, {:ok, ref, context})
         fake_lsp_client_loop(parent, valid_wire_version)
 
-      {:"$gen_call", from, {:validate_document_version, _uri, wire_version, _buffer, _revision}} ->
+      {:"$gen_call", from,
+       {:validate_document_version, _uri, wire_version, _buffer, _revision, _sequence}} ->
         result = if wire_version == valid_wire_version, do: :ok, else: {:error, :version_mismatch}
         GenServer.reply(from, result)
         fake_lsp_client_loop(parent, valid_wire_version)

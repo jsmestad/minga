@@ -403,30 +403,34 @@ defmodule Minga.LSP.SyncServer do
     snapshot = Buffer.text_snapshot(buffer_pid)
     language_id = to_string(filetype)
 
+    client_opts = [events_registry: state.events_registry]
+
     results =
       Enum.map(configs, fn config ->
         root = RootDetector.find_root(path, config.root_markers)
-        {config, root, LSPSupervisor.ensure_client(state.lsp_supervisor, config, root)}
+
+        {config, root,
+         LSPSupervisor.ensure_client(state.lsp_supervisor, config, root, client_opts)}
       end)
 
     state = track_missing_tools(state, results, buffer_pid)
 
     clients =
-      Enum.flat_map(results, fn
-        {config, root, {:ok, pid}} ->
-          Client.did_open(pid, uri, language_id, buffer_pid, snapshot)
-          [{pid, {config.name, root}}]
-
-        _ ->
-          []
-      end)
+      for {config, root, {:ok, pid}} <- results, do: {pid, {config.name, root}}
 
     case clients do
       [] ->
         state
 
       [_ | _] ->
+        # The clients are registered before they open the document.
+        # A client publishes each synced document.
+        # A subscriber looks up the buffer's clients when that event arrives.
         :ets.insert(state.table, {buffer_pid, Enum.map(clients, &elem(&1, 0))})
+
+        Enum.each(clients, fn {pid, _key} ->
+          Client.did_open(pid, uri, language_id, buffer_pid, snapshot)
+        end)
 
         state
         |> demonitor_clients_for_buffer(buffer_pid)
@@ -624,8 +628,9 @@ defmodule Minga.LSP.SyncServer do
         language_id = buffer_pid |> Buffer.filetype() |> to_string()
         snapshot = Buffer.text_snapshot(buffer_pid)
         uri = path_to_uri(path)
-        Client.did_open(replacement, uri, language_id, buffer_pid, snapshot)
+        # Registered before the open, which the replacement publishes as a synced document.
         :ets.insert(state.table, {buffer_pid, clients ++ [replacement]})
+        Client.did_open(replacement, uri, language_id, buffer_pid, snapshot)
         monitor_clients(state, buffer_pid, [{replacement, client_key}])
     end
   end

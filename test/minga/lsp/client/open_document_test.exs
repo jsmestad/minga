@@ -141,13 +141,14 @@ defmodule Minga.LSP.Client.OpenDocumentTest do
       refute OpenDocument.holds?(OpenDocument.open(@uri), self(), 4)
     end
 
-    test "a wire version validates only with the revision and buffer it was sent for" do
+    test "a wire version validates only with the revision, change sequence and buffer it was sent for" do
       doc = bound(4, 9)
 
-      assert OpenDocument.validate(doc, 1, self(), 9) == :ok
-      assert OpenDocument.validate(doc, 2, self(), 9) == {:error, :version_mismatch}
-      assert OpenDocument.validate(doc, 1, self(), 8) == {:error, :version_mismatch}
-      assert OpenDocument.validate(doc, 1, other_buffer(), 9) == {:error, :version_mismatch}
+      assert OpenDocument.validate(doc, 1, self(), 9, 4) == :ok
+      assert OpenDocument.validate(doc, 2, self(), 9, 4) == {:error, :version_mismatch}
+      assert OpenDocument.validate(doc, 1, self(), 8, 4) == {:error, :version_mismatch}
+      assert OpenDocument.validate(doc, 1, self(), 9, 5) == {:error, :version_mismatch}
+      assert OpenDocument.validate(doc, 1, other_buffer(), 9, 4) == {:error, :version_mismatch}
     end
   end
 

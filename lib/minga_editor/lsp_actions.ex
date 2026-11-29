@@ -25,6 +25,7 @@ defmodule MingaEditor.LspActions do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Core.Plural
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Commands
@@ -1880,9 +1881,7 @@ defmodule MingaEditor.LspActions do
         )
 
       pid ->
-        {_content, revision} = Buffer.content_with_version(pid)
-
-        case validate_target_version(context, document, pid, revision) do
+        case validate_target_version(context, document, pid, Buffer.text_snapshot(pid)) do
           :ok ->
             counts
 
@@ -1942,11 +1941,12 @@ defmodule MingaEditor.LspActions do
          label,
          context
        ) do
-    {_content, revision} = snapshot = Buffer.content_with_version(pid)
+    %TextSnapshot{content: content, version: revision} = text = Buffer.text_snapshot(pid)
     encoding = if context, do: context.encoding, else: :utf16
 
-    with :ok <- validate_target_version(context, document, pid, revision),
-         {:ok, _new_revision} <- BufferEdit.apply(pid, snapshot, document.edits, encoding, :lsp) do
+    with :ok <- validate_target_version(context, document, pid, text),
+         {:ok, _new_revision} <-
+           BufferEdit.apply(pid, {content, revision}, document.edits, encoding, :lsp) do
       {state, requested, file_count + 1, edit_count + Enum.count(document.edits), errors}
     else
       {:error, reason} ->
@@ -1981,27 +1981,28 @@ defmodule MingaEditor.LspActions do
     :exit, _ -> {:error, :stale_origin}
   end
 
+  # The server's version must name the text read here, by its revision and change sequence together.
   @spec validate_target_version(
           DocumentContext.t() | nil,
           WorkspaceEdit.Document.t(),
           pid(),
-          non_neg_integer()
+          TextSnapshot.t()
         ) :: :ok | {:error, atom()}
-  defp validate_target_version(_context, %WorkspaceEdit.Document{version: nil}, _pid, _revision),
+  defp validate_target_version(_context, %WorkspaceEdit.Document{version: nil}, _pid, _text),
     do: :ok
 
   defp validate_target_version(
          %DocumentContext{client: client},
          %WorkspaceEdit.Document{uri: uri, version: version},
          pid,
-         revision
+         %TextSnapshot{version: revision, sequence: sequence}
        ) do
-    Client.validate_document_version(client, uri, version, pid, revision)
+    Client.validate_document_version(client, uri, version, pid, revision, sequence)
   catch
     :exit, _ -> {:error, :client_unavailable}
   end
 
-  defp validate_target_version(nil, %WorkspaceEdit.Document{}, _pid, _revision),
+  defp validate_target_version(nil, %WorkspaceEdit.Document{}, _pid, _text),
     do: {:error, :unknown_document_version}
 
   @spec format_workspace_error(term()) :: String.t()

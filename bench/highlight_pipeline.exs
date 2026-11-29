@@ -774,9 +774,11 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     }
   end
 
-  # A fake language server answers semantic token requests with about four tokens per line. `semantic_response`
-  # measures a response that changes the tokens of two lines; `semantic_edit` measures the middle edit with tokens
-  # attached, while the server leaves the request the edit causes unanswered.
+  # A fake language server answers semantic token requests with about four tokens per line.
+  # `semantic_response` measures a response that changes the tokens of two lines.
+  # `semantic_edit` measures the middle edit with tokens attached.
+  # Tokens are requested only when a server announces the text it holds (#4483); this fake announces no edit.
+  # Its answer is unset during the edits anyway, so a request no announcement made would stay unanswered.
   defp measure(%{kind: :semantic} = scenario, env) do
     parent = self()
     server = spawn_link(fn -> semantic_server(parent, nil) end)
@@ -932,11 +934,26 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     }
   end
 
-  # Sets the fake server's answer, makes the Editor request tokens and waits until it handled the answer and
-  # rendered. Returns the events in arrival order.
+  # Sets the fake server's answer and announces that the server holds the buffer's current text.
+  # A language client sends that announcement after a notification.
+  # Waits until the Editor requested tokens, handled the answer, had the buffer convert it, installed it and rendered.
+  # Returns the events in arrival order.
   defp answer_tokens(env, server, data) do
     send(server, {:data, data})
-    :sys.replace_state(env.ctx.editor, &MingaEditor.SemanticTokenSync.request_tokens/1)
+    snapshot = BufferProcess.text_snapshot(env.ctx.buffer)
+
+    context = %Minga.LSP.DocumentContext{
+      client: server,
+      buffer: env.ctx.buffer,
+      uri: "file://" <> env.fixture.path,
+      buffer_revision: snapshot.version,
+      buffer_sequence: snapshot.sequence,
+      lsp_version: System.unique_integer([:positive]),
+      encoding: :utf16
+    }
+
+    synced = %Minga.LSP.DocumentSyncedEvent{context: context, semantic_token_legend: @semantic_legend}
+    send(env.ctx.editor, {:minga_event, :lsp_document_synced, synced})
 
     receive do
       {:semantic_answered, ^server} -> :ok
@@ -944,6 +961,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       @settle_timeout_ms -> raise "the fake language server was never asked for semantic tokens"
     end
 
+    # The Editor handles the answer and asks the buffer to convert it; the buffer sends the converted records back.
+    sync_editor(env.ctx.editor)
+    :sys.get_state(env.ctx.buffer)
     sync_editor(env.ctx.editor)
     events = Enum.reverse(collect_available([]))
 
@@ -960,16 +980,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       {:data, data} ->
         semantic_server(parent, data)
 
-      {:"$gen_call", from, :semantic_token_legend} ->
-        GenServer.reply(from, @semantic_legend)
-        semantic_server(parent, data)
-
-      {:"$gen_call", from, :encoding} ->
-        GenServer.reply(from, :utf16)
-        semantic_server(parent, data)
-
-      {:"$gen_cast", {:async_request, "textDocument/semanticTokens/full", _params, caller, ref}}
-      when data != nil ->
+      {:"$gen_cast", {:semantic_tokens_request, _context, caller, ref}} when data != nil ->
         send(caller, {:lsp_response, ref, {:ok, %{"data" => data}}})
         send(parent, {:semantic_answered, self()})
         semantic_server(parent, data)

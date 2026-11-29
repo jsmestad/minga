@@ -42,6 +42,7 @@ defmodule Minga.Events do
   | `:git_head_changed` | `GitHeadEvent` | `git_root, branch, head_oid`; a wakeup, not commit proof |
   | `:diagnostics_updated` | `DiagnosticsUpdatedEvent` | `uri: String.t(), source: atom()` |
   | `:lsp_status_changed` | `LspStatusEvent` | `name: atom(), status: atom(), uri: String.t() \| nil` |
+  | `:lsp_document_synced` | `Minga.LSP.DocumentSyncedEvent` | `context: DocumentContext.t(), semantic_token_legend`; a server's copy of a buffer's document advanced |
   | `:project_rebuilt` | `ProjectRebuiltEvent` | `root: String.t()` |
   | `:project_rebuild_failed` | `ProjectRebuildFailedEvent` | `root: String.t() \| nil, reason: String.t()` |
   | `:command_done`    | `CommandDoneEvent`    | `name: String.t(), exit_code: non_neg_integer()` |
@@ -393,6 +394,7 @@ defmodule Minga.Events do
           | :git_head_changed
           | :diagnostics_updated
           | :lsp_status_changed
+          | :lsp_document_synced
           | :tool_install_started
           | :tool_install_progress
           | :tool_install_complete
@@ -449,6 +451,7 @@ defmodule Minga.Events do
           | GitHeadEvent.t()
           | DiagnosticsUpdatedEvent.t()
           | LspStatusEvent.t()
+          | Minga.LSP.DocumentSyncedEvent.t()
           | SupervisorRestartedEvent.t()
           | LogMessageEvent.t()
           | ExtensionRestartRequiredEvent.t()
@@ -587,6 +590,7 @@ defmodule Minga.Events do
   @spec broadcast(:git_head_changed, GitHeadEvent.t()) :: :ok
   @spec broadcast(:diagnostics_updated, DiagnosticsUpdatedEvent.t()) :: :ok
   @spec broadcast(:lsp_status_changed, LspStatusEvent.t()) :: :ok
+  @spec broadcast(:lsp_document_synced, Minga.LSP.DocumentSyncedEvent.t()) :: :ok
   @spec broadcast(:supervisor_restarted, SupervisorRestartedEvent.t()) :: :ok
   @spec broadcast(:log_message, LogMessageEvent.t()) :: :ok
   @spec broadcast(:extension_restart_required, ExtensionRestartRequiredEvent.t()) :: :ok

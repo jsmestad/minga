@@ -248,6 +248,8 @@ defmodule MingaEditor.Handlers.FileEventHandler do
       | lsp: LSPState.follow_buffer_change(state.lsp, buffer, event.delta, event.sequence)
     }
 
+    state = MingaEditor.SemanticTokenSync.buffer_changed(state, buffer, event.sequence)
+
     case HighlightSync.fetch_highlight(state, buffer) do
       {:ok, highlight} ->
         moved = Highlight.apply_buffer_change(highlight, event.delta, event.sequence)
