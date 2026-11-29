@@ -54,7 +54,13 @@ defmodule Minga.Parser.EventRouter do
         {reply_request(work, request_id, indent_level), snippets}
 
       {:ok, {kind, request_id, result}}
-      when kind in [:textobject_result, :match_item_result, :node_info] ->
+      when kind in [
+             :textobject_result,
+             :textobject_target_result,
+             :document_symbols_result,
+             :match_item_result,
+             :node_info
+           ] ->
         {reply_request(work, request_id, result), snippets}
 
       {:ok, {:highlight_names, _buffer_id, _names} = event} ->
@@ -192,8 +198,6 @@ defmodule Minga.Parser.EventRouter do
   defp editor_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:conceal_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:fold_ranges, id, version, _}), do: {id, version}
-  defp editor_event_identity({:textobject_positions, id, version, _}), do: {id, version}
-  defp editor_event_identity({:document_symbols, id, version, _}), do: {id, version}
   defp editor_event_identity({:highlight_names, id, _}), do: {id, :unversioned}
   defp editor_event_identity({:injection_ranges, id, _}), do: {id, :unversioned}
   defp editor_event_identity(_event), do: :global
@@ -236,12 +240,6 @@ defmodule Minga.Parser.EventRouter do
   defp strip_editor_identity({:injection_ranges, _id, value}), do: {:injection_ranges, value}
   defp strip_editor_identity({:conceal_spans, _id, _version, value}), do: {:conceal_spans, value}
   defp strip_editor_identity({:fold_ranges, _id, _version, value}), do: {:fold_ranges, value}
-
-  defp strip_editor_identity({:textobject_positions, _id, _version, value}),
-    do: {:textobject_positions, value}
-
-  defp strip_editor_identity({:document_symbols, _id, _version, value}),
-    do: {:document_symbols, value}
 
   defp strip_editor_identity(event), do: event
 
@@ -332,8 +330,6 @@ defmodule Minga.Parser.EventRouter do
   defp event_buffer_id({:highlight_line_spans, id, _, _}), do: id
   defp event_buffer_id({:injection_ranges, id, _}), do: id
   defp event_buffer_id({:fold_ranges, id, _, _}), do: id
-  defp event_buffer_id({:textobject_positions, id, _, _}), do: id
-  defp event_buffer_id({:document_symbols, id, _, _}), do: id
   defp event_buffer_id({:conceal_spans, id, _, _}), do: id
   defp event_buffer_id(_event), do: nil
 

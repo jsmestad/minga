@@ -113,7 +113,9 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       close_buffer: 0x2D,
       request_match_item: 0x2E,
       request_structural_nav: 0x2F,
-      set_tags_query: 0x40
+      set_tags_query: 0x40,
+      request_textobject_target: 0x42,
+      request_document_symbols: 0x43
     )
   end
 
@@ -128,12 +130,12 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       fold_ranges: 0x36,
       indent_result: 0x37,
       textobject_result: 0x38,
-      textobject_positions: 0x39,
+      textobject_target_result: 0x39,
       conceal_spans: 0x3A,
       request_reparse: 0x3B,
       match_item_result: 0x3C,
       node_info: 0x3D,
-      document_symbols: 0x3E,
+      document_symbols_result: 0x3E,
       parse_complete: 0x3F,
       highlight_line_spans: 0x41
     )

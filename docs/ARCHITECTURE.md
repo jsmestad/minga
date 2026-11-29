@@ -744,7 +744,7 @@ sequenceDiagram
     Zig->>Parser: 0x30 highlight_spans
     Zig->>Parser: 0x41 highlight_line_spans (the same spans by line, not read by the editor yet)
     Parser->>Ed: spans + capture names
-    Zig->>Parser: 0x36 fold_ranges, 0x39 textobject_positions, 0x3E document_symbols
+    Zig->>Parser: 0x36 fold_ranges
     Zig->>Parser: 0x3F parse_complete
     Parser->>Ed: fold ranges, then parse complete
 
@@ -755,6 +755,8 @@ sequenceDiagram
     FM->>FE: render commands
     FE->>FE: decode model, render colored text
 ```
+
+A parse does not compute text object targets or document symbols. The structural motions (`]f`, `[t`, `]a` and the rest) and the symbol picker ask for them with `request_textobject_target` (0x42) and `request_document_symbols` (0x43) when the user presses the key. `Parser.Manager` holds each request until the parser has every edit made before it, so a motion pressed right after typing sees the edit ([#4477](https://github.com/jsmestad/minga/issues/4477)). The Editor waits for the answer, as it does for `vif` and `%`, so keys typed after the motion apply at the moved cursor.
 
 Bundled grammars are compiled into the Zig binary (`zig/build.zig`). Queries are embedded via `@embedFile`, compiled when a language is first used, and cached for the parser process lifetime. Production support binaries use Zig's `ReleaseSafe` mode, which keeps runtime safety checks without the Debug allocator overhead.
 

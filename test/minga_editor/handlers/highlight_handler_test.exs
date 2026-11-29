@@ -553,7 +553,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   end
 
   describe "window metadata" do
-    test "fold ranges and textobject positions update the active window and ignore invisible buffers" do
+    test "fold ranges update the active window and ignore invisible buffers" do
       state = base_state()
       buf = active_buffer(state)
 
@@ -565,16 +565,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       assert Enum.count(active_window(new_state).fold_ranges) == 2
 
-      positions = %{function: [{0, 5}]}
-
-      {new_state, []} =
-        HighlightHandler.handle(
-          new_state,
-          {:minga_highlight, {:textobject_positions, buf, positions}}
-        )
-
-      assert active_window(new_state).textobject_positions == positions
-
       {other_state, other_buf} = state_with_other_buffer(base_state())
 
       assert {^other_state, []} =
@@ -582,35 +572,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
                  other_state,
                  {:minga_highlight, {:fold_ranges, other_buf, [{0, 5}]}}
                )
-
-      assert {^other_state, []} =
-               HighlightHandler.handle(
-                 other_state,
-                 {:minga_highlight, {:textobject_positions, other_buf, %{}}}
-               )
-    end
-
-    test "document symbols update active and visible matching windows" do
-      state = base_state()
-      buf = active_buffer(state)
-      symbols = [%Minga.Language.Symbol{kind: :function, name: "run", range: {0, 0, 3, 3}}]
-
-      {new_state, []} =
-        HighlightHandler.handle(state, {:minga_highlight, {:document_symbols, buf, symbols}})
-
-      assert active_window(new_state).document_symbols == symbols
-
-      visible_state = state_with_visible_inactive_buffer_symbols(state)
-      fresh_symbols = [%Minga.Language.Symbol{kind: :function, name: "new", range: {0, 0, 0, 3}}]
-
-      {updated, []} =
-        HighlightHandler.handle(
-          visible_state,
-          {:minga_highlight, {:document_symbols, buf, fresh_symbols}}
-        )
-
-      assert Map.fetch!(updated.workspace.windows.map, 1).document_symbols == fresh_symbols
-      assert Map.fetch!(updated.workspace.windows.map, 2).document_symbols == []
     end
   end
 
@@ -676,47 +637,5 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       |> ParserState.report_status(:restarting)
 
     %{state | parser: parser}
-  end
-
-  defp state_with_visible_inactive_buffer_symbols(state) do
-    {:ok, other_buf} = Minga.Buffer.Process.start_link(content: "other")
-    stale_symbols = [%Minga.Language.Symbol{kind: :function, name: "old", range: {0, 0, 0, 3}}]
-
-    state =
-      then(state, fn state ->
-        %{
-          state
-          | workspace:
-              then(
-                state.workspace,
-                &MingaEditor.Session.State.set_windows(
-                  &1,
-                  MingaEditor.State.Windows.set_document_symbols_for_buffer(
-                    state.workspace.windows,
-                    state.workspace.buffers.active,
-                    stale_symbols
-                  )
-                )
-              )
-        }
-      end)
-
-    second_window = Window.new(2, other_buf, 24, 80)
-
-    workspace =
-      %{state.workspace | buffers: %{state.workspace.buffers | active: other_buf}}
-      |> then(fn ws ->
-        %{
-          ws
-          | windows: %{
-              ws.windows
-              | map: Map.put(ws.windows.map, 2, second_window),
-                active: 2,
-                next_id: 3
-            }
-        }
-      end)
-
-    %{state | workspace: workspace}
   end
 end

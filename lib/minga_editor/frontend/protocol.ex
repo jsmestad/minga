@@ -238,8 +238,10 @@ defmodule MingaEditor.Frontend.Protocol do
           | {:node_info, request_id :: non_neg_integer(), StructuralNavResult.t() | nil}
           | {:match_item_result, request_id :: non_neg_integer(),
              result :: {non_neg_integer(), non_neg_integer()} | nil}
-          | {:textobject_positions, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
-             %{atom() => [{non_neg_integer(), non_neg_integer()}]}}
+          | {:textobject_target_result, request_id :: non_neg_integer(),
+             target :: {non_neg_integer(), non_neg_integer()} | nil}
+          | {:document_symbols_result, request_id :: non_neg_integer(),
+             [Minga.Language.Symbol.t()]}
           | {:request_reparse, buffer_id :: non_neg_integer()}
           | {:log_message, level :: String.t(), text :: String.t()}
           | {:gui_action, ProtocolGUI.gui_action()}

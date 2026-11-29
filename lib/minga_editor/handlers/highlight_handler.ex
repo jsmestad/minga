@@ -126,20 +126,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     handle_fold_ranges(state, buffer_pid, ranges, :unversioned)
   end
 
-  # ── textobject_positions ─────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:textobject_positions, buffer_pid, positions}})
-      when is_pid(buffer_pid) do
-    handle_textobject_positions(state, buffer_pid, positions)
-  end
-
-  # ── document_symbols ─────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:document_symbols, buffer_pid, symbols}})
-      when is_pid(buffer_pid) do
-    handle_document_symbols(state, buffer_pid, symbols)
-  end
-
   # ── grammar_loaded ───────────────────────────────────────────────────────
 
   def handle(state, {tag, {:grammar_loaded, true, name}})
@@ -261,10 +247,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp attach_buffer({:conceal_spans, spans}, pid), do: {:conceal_spans, pid, spans}
   defp attach_buffer({:fold_ranges, ranges}, pid), do: {:fold_ranges, pid, ranges}
 
-  defp attach_buffer({:textobject_positions, positions}, pid),
-    do: {:textobject_positions, pid, positions}
-
-  defp attach_buffer({:document_symbols, symbols}, pid), do: {:document_symbols, pid, symbols}
   defp attach_buffer(payload, _pid), do: payload
 
   @spec handle_highlight_names(EditorState.t(), pid(), [String.t()]) ::
@@ -431,55 +413,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   defp put_fold_ranges(windows, id, ranges, sequence),
     do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges, sequence)
-
-  @spec handle_textobject_positions(EditorState.t(), pid(), map()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_textobject_positions(state, pid, positions)
-       when pid == state.workspace.buffers.active do
-    new_state =
-      case MingaEditor.Session.State.active_window_struct(state.workspace) do
-        nil ->
-          state
-
-        %Window{id: id} ->
-          %{
-            state
-            | workspace:
-                MingaEditor.Session.State.set_windows(
-                  state.workspace,
-                  MingaEditor.State.Windows.set_textobject_positions(
-                    state.workspace.windows,
-                    id,
-                    positions
-                  )
-                )
-          }
-      end
-
-    {new_state, []}
-  end
-
-  defp handle_textobject_positions(state, _pid, _positions), do: {state, []}
-
-  @spec handle_document_symbols(EditorState.t(), pid(), [Minga.Language.Symbol.t()]) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_document_symbols(state, pid, symbols) do
-    new_state =
-      %{
-        state
-        | workspace:
-            MingaEditor.Session.State.set_windows(
-              state.workspace,
-              MingaEditor.State.Windows.set_document_symbols_for_buffer(
-                state.workspace.windows,
-                pid,
-                symbols
-              )
-            )
-      }
-
-    {new_state, []}
-  end
 
   # The Buffer places the byte ranges against its own document in the same call, so the Editor never reads the
   # content: each span costs two line-index searches there instead of a split of the whole buffer here.

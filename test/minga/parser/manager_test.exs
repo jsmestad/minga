@@ -14,61 +14,80 @@ defmodule Minga.Parser.ManagerTest do
   alias Minga.Parser.Protocol
   alias Minga.Protocol.Opcodes
 
-  describe "document_symbols" do
-    test "parser publishes symbols from built-in tags query after parse" do
-      server = start_parser_manager()
-      content = "defmodule Foo do\n  def bar do\n    :ok\n  end\nend\n"
+  describe "request_document_symbols/2" do
+    test "returns no symbols without waiting when the parser port is unavailable" do
+      server = start_parser_manager(parser_path: "/missing/minga-parser")
 
-      :ok = Manager.subscribe(server)
-      buffer = setup_buffer(server, content)
-      _indent = Manager.request_indent(buffer, 1, server)
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:document_symbols, symbols}}},
-                     2_000
-
-      assert Enum.any?(symbols, &match?(%Minga.Language.Symbol{kind: :module, name: "Foo"}, &1))
-      assert Enum.any?(symbols, &match?(%Minga.Language.Symbol{kind: :function, name: "bar"}, &1))
+      buffer = start_supervised!({Minga.Buffer, content: "", filetype: :elixir})
+      assert Manager.request_document_symbols(buffer, server) == []
     end
 
-    test "parser publishes updated symbols after edit_buffer" do
+    test "answers the definitions of the built-in tags query, and the edited ones right after an edit" do
       server = start_parser_manager()
-      content = "defmodule Foo do\n  def foo do\n    :ok\n  end\nend\n"
 
-      :ok = Manager.subscribe(server)
-      buffer = setup_buffer(server, content)
+      buffer =
+        setup_buffer_ready(
+          server,
+          "elixir",
+          "defmodule Foo do\n  def foo do\n    :ok\n  end\nend\n"
+        )
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:document_symbols, initial_symbols}}},
-                     2_000
-
-      assert Enum.any?(
-               initial_symbols,
-               &match?(%Minga.Language.Symbol{kind: :function, name: "foo"}, &1)
-             )
+      symbols = kinds_and_names(Manager.request_document_symbols(buffer, server))
+      assert {:module, "Foo"} in symbols
+      assert {:function, "foo"} in symbols
 
       :ok = Minga.Buffer.apply_edit(buffer, 1, 6, 1, 8, "bar")
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:document_symbols, edited_symbols}}},
-                     2_000
+      edited = kinds_and_names(Manager.request_document_symbols(buffer, server))
+      assert {:function, "bar"} in edited
+      refute {:function, "foo"} in edited
+    end
+  end
 
-      assert Enum.any?(
-               edited_symbols,
-               &match?(%Minga.Language.Symbol{kind: :function, name: "bar"}, &1)
-             )
+  describe "request_textobject_target/7" do
+    @targets "defmodule Foo do\n  def a, do: 1\n\n  def b, do: 2\n\n  def c, do: 3\nend\n"
 
-      refute Enum.any?(
-               edited_symbols,
-               &match?(%Minga.Language.Symbol{kind: :function, name: "foo"}, &1)
-             )
+    test "returns nil without waiting when the parser port is unavailable" do
+      server = start_parser_manager(parser_path: "/missing/minga-parser")
+
+      buffer = start_supervised!({Minga.Buffer, content: "", filetype: :elixir})
+      assert Manager.request_textobject_target(buffer, 0, 0, :function, :next, 1, server) == nil
+    end
+
+    test "returns the counted next or previous target and nil past the last one" do
+      server = start_parser_manager()
+      buffer = setup_buffer_ready(server, "elixir", @targets)
+
+      assert Manager.request_textobject_target(buffer, 0, 0, :function, :next, 1, server) ==
+               {1, 2}
+
+      assert Manager.request_textobject_target(buffer, 0, 0, :function, :next, 2, server) ==
+               {3, 2}
+
+      assert Manager.request_textobject_target(buffer, 5, 2, :function, :next, 1, server) == nil
+
+      assert Manager.request_textobject_target(buffer, 5, 2, :function, :prev, 1, server) ==
+               {3, 2}
+
+      assert Manager.request_textobject_target(buffer, 3, 2, :class, :prev, 1, server) == {0, 0}
+    end
+
+    test "a request made right after an edit answers from the edited tree" do
+      server = start_parser_manager()
+      buffer = setup_buffer_ready(server, "elixir", @targets)
+
+      # The new definition sits between `a` and `b`; only a tree that has the edit names it.
+      :ok = Minga.Buffer.apply_edit(buffer, 2, 0, 2, 0, "  def new, do: 0")
+
+      assert Manager.request_textobject_target(buffer, 1, 2, :function, :next, 1, server) ==
+               {2, 2}
     end
   end
 
   # Highlights go first so they reach the screen early; parse_complete is the last message of every parse, so the
-  # editor has the parse's fold ranges, conceals and symbols when it learns the parse is done (#4314).
+  # editor has the parse's fold ranges and conceals when it learns the parse is done (#4314).
   describe "parse completion" do
-    test "a full parse sends spans first, then its fold ranges and symbols, and parse_complete last" do
+    test "a full parse sends spans first, then its fold ranges, and parse_complete last" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, "defmodule Foo do\n  def bar do\n    :ok\n  end\nend\n")
@@ -76,7 +95,6 @@ defmodule Minga.Parser.ManagerTest do
       kinds = parse_results(buffer)
       assert hd(kinds) in [:highlight_names, :highlight_spans]
       assert :fold_ranges in kinds
-      assert :document_symbols in kinds
 
       assert Enum.find_index(kinds, &(&1 == :highlight_spans)) <
                Enum.find_index(kinds, &(&1 == :fold_ranges))
@@ -94,7 +112,8 @@ defmodule Minga.Parser.ManagerTest do
 
       :ok = Minga.Buffer.apply_edit(buffer, 1, 6, 1, 8, "bar")
 
-      assert :fold_ranges in parse_results(buffer)
+      kinds = parse_results(buffer)
+      assert :fold_ranges in kinds
     end
 
     test "a parse's line spans reach subscribers with its spans' correlation and expand to them" do
@@ -553,6 +572,8 @@ defmodule Minga.Parser.ManagerTest do
       {name, text}
     end)
   end
+
+  defp kinds_and_names(symbols), do: Enum.map(symbols, &{&1.kind, &1.name})
 
   defp setup_buffer(server, content) do
     setup_buffer(server, "elixir", content)
