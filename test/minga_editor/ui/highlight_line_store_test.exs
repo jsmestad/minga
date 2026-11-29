@@ -398,6 +398,42 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.following(hl, 9, unavailable()) == hl
     end
 
+    test "a semantic layer that cannot be placed on the text is detached, so it never holds back the parser's restyles" do
+      synced = stored([1, 2, 3], 5)
+
+      # Behind with no edits to follow it through (its buffer's log was cleared), and ahead of the text.
+      for layer <- [semantic_stored([0, 1, 2], 3), semantic_stored([0, 1, 2], 6)] do
+        projected = Highlight.following(Highlight.with_semantic(synced, layer), 5, unavailable())
+
+        assert projected.semantic == nil
+        assert Highlight.matches?(projected, 5)
+        assert projected.syntax == synced.syntax
+
+        # The frame painted without the layer remembers no semantic identity, so attaching it compares every line.
+        attached =
+          Highlight.with_semantic(
+            synced,
+            SemanticLayer.install(layer, layer.names, layer.store.lines, 5)
+          )
+
+        assert Highlight.lines_changed_since(attached, Highlight.cursor(projected)) == :all
+      end
+    end
+
+    test "a semantic layer behind the text but projectable stays attached, and its frame waits for the buffer events" do
+      layer = semantic_stored([0, 1, 2], 4)
+
+      projected =
+        Highlight.following(
+          Highlight.with_semantic(stored([1, 2, 3], 5), layer),
+          5,
+          edits_from(%{5 => delta(0)})
+        )
+
+      assert projected.semantic.identity == layer.identity
+      refute Highlight.matches?(projected, 5)
+    end
+
     test "the semantic layer projects from its own sequence, whatever the parser's store has followed" do
       layer = semantic_stored([0, 1, 2], 3)
       hl = stored([nil, nil, nil], 5) |> Highlight.with_semantic(layer)

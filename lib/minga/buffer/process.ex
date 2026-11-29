@@ -1768,6 +1768,9 @@ defmodule Minga.Buffer.Process do
           broadcast_buffer_path_changed(state.file_path, new_state)
           defer_filetype_changed(state, new_state)
 
+          # The cleared change log's sequence reaches every subscriber that keeps one, as an unknown change.
+          defer_buffer_changed(new_state, nil, EditSource.unknown())
+
           {:reply, :ok, new_state}
         else
           {:reply, {:error, :binary_file}, state}
@@ -4523,6 +4526,11 @@ defmodule Minga.Buffer.Process do
   # Broadcasting inside handle_call would deadlock if any subscriber calls
   # back into this GenServer. The self-send pattern unblocks the caller
   # immediately; the broadcast happens after the reply.
+  #
+  # A replacement clears the change log, which advances its sequence without describing the change. Every
+  # advance of the sequence is published as a :buffer_changed, so each subscriber that keeps a sequence (the
+  # parser, the language server sync, the Editor's highlights and semantic tokens, GUI Find) follows it as an
+  # unknown change: one with no delta, numbered with the cleared log's sequence.
   @spec defer_content_replaced(BufState.t()) :: :ok
   @spec display_name_from_state(BufState.t()) :: String.t()
   defp display_name_from_state(%{name: name, read_only: ro}) when is_binary(name) do
@@ -4543,7 +4551,7 @@ defmodule Minga.Buffer.Process do
       {:deferred_broadcast, :content_replaced, %Events.BufferEvent{buffer: self(), path: path}}
     )
 
-    :ok
+    defer_buffer_changed(state, nil, EditSource.unknown())
   end
 
   @spec defer_filetype_changed(state(), state()) :: :ok

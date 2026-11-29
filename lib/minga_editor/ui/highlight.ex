@@ -276,7 +276,7 @@ defmodule MingaEditor.UI.Highlight do
 
   The buffer events that move the line store can reach the Editor after a frame of the edited text is built. Painting that frame from the store as it is would give the lines below an inserted or deleted line another line's records. `edits` returns the edits between two sequences, `(from, to]` in edit order, or `:unavailable`. When the store is behind `sequence`, the result's store is the one `apply_buffer_change/3` will produce from those edits. When they are unavailable, or the store is ahead, the result has no records at all and paints lines without syntax.
 
-  An attached semantic layer is projected the same way from its own sequence (`MingaEditor.UI.Highlight.SemanticLayer.following/3`).
+  An attached semantic layer is projected the same way from its own sequence (`MingaEditor.UI.Highlight.SemanticLayer.following/3`). A layer that cannot be placed on the text, because the edits since it are unavailable or it is ahead of the text, is detached for this frame: the frame paints the parser's records alone, and `matches?/2` then depends on the parser's store only. So a semantic layer that no edit or result brings forward can never hold back the parser's restyles, and no semantic record is ever painted on lines it was not converted or carried for. The detached frame's cursor has no semantic identity, so when the layer is attached again every line is compared.
 
   The result keeps this highlight's `syntax_sequence` and the layer's sequence, so `matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep.
   """
@@ -394,6 +394,8 @@ defmodule MingaEditor.UI.Highlight do
 
   @doc """
   Returns whether the highlight describes the text at buffer change `sequence`: the parser's line store, and an attached semantic layer, have followed every change up to it. With no store yet it does, because it paints nothing.
+
+  A semantic layer that is behind can only stay attached in a frame's highlight when `following/3` projected it through the edits since; that wait ends when the buffer events reach it. A layer that cannot be projected is detached by `following/3`, so it never defers the parser's restyles.
   """
   @spec matches?(t(), Minga.Buffer.ChangeLog.sequence()) :: boolean()
   def matches?(%__MODULE__{semantic: nil} = hl, sequence), do: syntax_matches?(hl, sequence)

@@ -335,6 +335,43 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       refute SemanticLayer.any_records?(Map.fetch!(new_state.lsp.semantic_tokens, buffer))
     end
 
+    test "an unknown change empties the highlight and the tokens at its sequence, so neither is left behind" do
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+      highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+
+      highlight =
+        Minga.Test.HighlightFixture.with_spans(
+          highlight,
+          [Minga.Language.Highlight.Span.new(0, 3, 0)],
+          "abc\ndef"
+        )
+
+      state = MingaEditor.HighlightSync.put_highlight(state, buffer, highlight)
+      layer = Map.fetch!(state.lsp.semantic_tokens, buffer)
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 4,
+            buffer: buffer,
+            source: :unknown,
+            delta: nil
+          }
+        })
+
+      emptied = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert emptied.sequence == 4
+      refute SemanticLayer.any_records?(emptied)
+      refute emptied.identity == layer.identity
+
+      moved = MingaEditor.HighlightSync.get_highlight(new_state, buffer)
+      assert MingaEditor.UI.Highlight.matches?(moved, 4)
+      refute MingaEditor.UI.Highlight.has_line_spans?(moved)
+    end
+
     test "semantic tokens follow an edit instead of being cleared" do
       {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
       state = base_state() |> seed_semantic_tokens(buffer)

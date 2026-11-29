@@ -21,13 +21,13 @@ defmodule MingaEditor.UI.Highlight.SemanticLayer do
   defstruct @enforce_keys
 
   @typedoc """
-  The layer's capture names, its line store, the buffer change sequence the store describes, an identity made when the store was created, and the number of results installed. A projection for painting (`following/3`) that cannot place the records has no identity.
+  The layer's capture names, its line store, the buffer change sequence the store describes, an identity made when the store was created, and the number of results installed.
   """
   @type t :: %__MODULE__{
           names: tuple(),
           store: LineSpans.t(),
           sequence: ChangeLog.sequence(),
-          identity: reference() | nil,
+          identity: reference(),
           result: pos_integer()
         }
 
@@ -88,22 +88,19 @@ defmodule MingaEditor.UI.Highlight.SemanticLayer do
   @doc """
   Returns the layer a frame of the text at buffer change `sequence` paints from, without changing this one, as `MingaEditor.UI.Highlight.following/3` does for the parser's store.
 
-  A layer behind `sequence` follows the edits `edits` returns. When they are unavailable, or the layer is ahead, the result has no records and no identity. The result keeps the layer's own sequence, so `matches?/2` still says it has not followed the edits.
+  A layer behind `sequence` follows the edits `edits` returns; the result keeps the layer's own sequence, so `matches?/2` still says it has not followed the edits. When the edits are unavailable, or the layer is ahead of the text, its records cannot be placed on the frame's lines, and the result is `nil`: the frame paints without semantic tokens.
   """
-  @spec following(t(), ChangeLog.sequence(), edits()) :: t()
+  @spec following(t(), ChangeLog.sequence(), edits()) :: t() | nil
   def following(%__MODULE__{sequence: sequence} = layer, sequence, _edits), do: layer
 
   def following(%__MODULE__{sequence: from} = layer, sequence, edits) when sequence > from do
     case edits.(from, sequence) do
       {:ok, deltas} -> %{layer | store: Enum.reduce(deltas, layer.store, &LineSpans.edit(&2, &1))}
-      :unavailable -> without_records(layer)
+      :unavailable -> nil
     end
   end
 
-  def following(%__MODULE__{} = layer, _sequence, _edits), do: without_records(layer)
-
-  @spec without_records(t()) :: t()
-  defp without_records(layer), do: %{layer | store: LineSpans.new(0), identity: nil}
+  def following(%__MODULE__{}, _sequence, _edits), do: nil
 
   @doc "Returns whether the layer describes the text at buffer change `sequence`."
   @spec matches?(t(), ChangeLog.sequence()) :: boolean()

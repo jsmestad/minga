@@ -17,6 +17,59 @@ defmodule Minga.Buffer.BufferChangedEventTest do
     :ok
   end
 
+  describe "a content replacement is an unknown change at the cleared log's sequence" do
+    # Every replacement clears the change log. Subscribers that keep a change sequence learn of it only from this event.
+    @tag :tmp_dir
+    test "every replacement broadcasts a change with no delta, numbered with the new sequence", %{
+      tmp_dir: dir
+    } do
+      path = Path.join(dir, "a.txt")
+      other = Path.join(dir, "b.txt")
+      File.write!(path, "one\ntwo")
+      File.write!(other, "three")
+
+      replacements = [
+        replace_generated_content: &BufferProcess.replace_generated_content(&1, "new"),
+        replace_content_with_decorations:
+          &BufferProcess.replace_content_with_decorations(&1, "new", fn decorations ->
+            decorations
+          end),
+        accept_saved_content: &BufferProcess.accept_saved_content(&1, "saved"),
+        reload: fn buf ->
+          File.write!(path, "on disk")
+          BufferProcess.reload(buf)
+        end,
+        open: &BufferProcess.open(&1, other)
+      ]
+
+      for {name, replace} <- replacements do
+        buf =
+          start_supervised!({BufferProcess, file_path: path, content: File.read!(path)}, id: name)
+
+        BufferProcess.move_to(buf, {0, 0})
+        BufferProcess.insert_char(buf, "x")
+
+        assert_receive {:minga_event, :buffer_changed,
+                        %BufferChangedEvent{buffer: ^buf, sequence: 1}}
+
+        :ok = replace.(buf)
+        {version, sequence} = BufferProcess.sync_revision(buf)
+        assert sequence == 2, "#{name} did not advance the change sequence"
+
+        assert_receive {:minga_event, :buffer_changed,
+                        %BufferChangedEvent{
+                          buffer: ^buf,
+                          delta: nil,
+                          source: :unknown,
+                          version: ^version,
+                          sequence: ^sequence
+                        }},
+                       1_000,
+                       "#{name} published no change for its new sequence"
+      end
+    end
+  end
+
   describe "insert_char broadcasts delta and source" do
     test "event carries insertion delta with :user source" do
       buf = start_supervised!({BufferProcess, content: "hello"})

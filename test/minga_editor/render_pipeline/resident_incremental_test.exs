@@ -2680,7 +2680,19 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   describe "semantic tokens on a resident buffer (#4475)" do
     # Delivers a semantic token response for the buffer's current text through the LSP event handler, as the
     # language client does: tokens of length 4 at `{line, column}`, of type `variable` or `function`.
-    defp deliver_tokens(%{editor: editor} = state, tokens) do
+    defp deliver_tokens(state, tokens) do
+      {data, _previous} =
+        Enum.flat_map_reduce(tokens, {0, 0}, fn {line, column, type},
+                                                {previous_line, previous_column} ->
+          start = if line == previous_line, do: column - previous_column, else: column
+          {[line - previous_line, start, 4, type, 0], {line, column}}
+        end)
+
+      deliver_token_response(state, {:ok, %{"data" => data}})
+    end
+
+    # Answers a token request for the buffer's current version with `result`, as the language client does.
+    defp deliver_token_response(%{editor: editor} = state, result) do
       buffer = editor.workspace.buffers.active
       [client] = Minga.LSP.SyncServer.clients_for_buffer(buffer)
       ref = make_ref()
@@ -2696,14 +2708,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           {["variable", "function"], []}
         )
 
-      {data, _previous} =
-        Enum.flat_map_reduce(tokens, {0, 0}, fn {line, column, type},
-                                                {previous_line, previous_column} ->
-          start = if line == previous_line, do: column - previous_column, else: column
-          {[line - previous_line, start, 4, type, 0], {line, column}}
-        end)
-
-      response = {:lsp_response, ref, {:ok, %{"data" => data}}}
+      response = {:lsp_response, ref, result}
 
       {editor, _effects} =
         MingaEditor.Handlers.LspEventHandler.handle(%{editor | lsp: lsp}, response)
@@ -2849,6 +2854,137 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert painted(state) ==
                Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    @semantic_tokens [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}]
+
+    # The buffer's own unknown change for a content replacement, delivered to the editor as the event bus does.
+    defp deliver_replacement_change(%{editor: editor} = state, buffer) do
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %BufferChangedEvent{buffer: ^buffer, delta: nil, sequence: ^sequence} =
+                        event}
+
+      {editor, _effects} = FileEventHandler.handle(editor, {:minga_event, :buffer_changed, event})
+      %{state | editor: editor}
+    end
+
+    # The semantic state with its buffer bound to a file of the same text, so a reload can replace it.
+    defp file_semantic_state do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      path =
+        Path.join(System.tmp_dir!(), "semantic-reload-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, BufferProcess.content(buffer))
+      on_exit(fn -> File.rm(path) end)
+      Minga.Events.subscribe(:buffer_changed)
+      :ok = BufferProcess.open(buffer, path)
+
+      state
+      |> deliver_replacement_change(buffer)
+      |> deliver_parse([line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      |> deliver_tokens(@semantic_tokens)
+      |> warm()
+      |> Map.put(:path, path)
+    end
+
+    @replacements %{
+      replace_generated_content: &BufferProcess.replace_generated_content/2,
+      replace_content_with_decorations: &__MODULE__.replace_with_decorations/2,
+      accept_saved_content: &BufferProcess.accept_saved_content/2,
+      reload: :reload
+    }
+
+    @doc false
+    def replace_with_decorations(buffer, text),
+      do: BufferProcess.replace_content_with_decorations(buffer, text, & &1)
+
+    defp replace_content(state, buffer, :reload, text) do
+      File.write!(state.path, text)
+      :ok = BufferProcess.reload(buffer)
+    end
+
+    defp replace_content(_state, buffer, replace, text), do: :ok = replace.(buffer, text)
+
+    defp answer(state, :result), do: deliver_tokens(state, [{60, 0, 1} | @semantic_tokens])
+    defp answer(state, :nil_result), do: deliver_token_response(state, {:ok, nil})
+    defp answer(state, :error), do: deliver_token_response(state, {:error, :content_modified})
+    defp answer(state, :never), do: state
+
+    for producer <- [
+          :replace_generated_content,
+          :replace_content_with_decorations,
+          :accept_saved_content,
+          :reload
+        ],
+        response <- [:result, :nil_result, :error, :never] do
+      test "after #{producer}, rows paint as a fresh frame once the parse result arrives, with the token answer #{response}" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+
+        # Line 60 changes: the old tokens and highlights describe the old text.
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, Map.fetch!(@replacements, unquote(producer)), text)
+
+        state = deliver_replacement_change(state, buffer)
+        {_replacement_frame, state} = build_frame(state)
+
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> answer(unquote(response))
+
+        {_model, state} = build_frame(state)
+        {_model, state} = build_frame(state)
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    test "a replacement the tokens never hear of still repaints the parser's result: the stale layer is left out" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      text =
+        BufferProcess.content(buffer)
+        |> String.split("\n")
+        |> List.replace_at(60, "changed text!")
+        |> Enum.join("\n")
+
+      :ok = BufferProcess.replace_generated_content(buffer, text)
+
+      # No buffer change reaches the editor: the parse result moves the parser's store, the layer stays behind.
+      {_replacement_frame, state} = build_frame(state)
+
+      state =
+        deliver_parse(state, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(60, 0, 7, 1)
+        ])
+
+      {_model, state} = build_frame(state)
+      {model, state} = build_frame(state)
+
+      assert model.row_delta.splices == []
+      rows = Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      assert painted(state) == rows
+      plain = Enum.at(rows, 20) |> elem(1)
+      refute Enum.at(rows, 60) |> elem(1) == plain
     end
 
     test "a buffer whose syntax the parser withdrew still paints and hydrates its tokens" do
