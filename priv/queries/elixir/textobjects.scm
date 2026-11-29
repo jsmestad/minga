@@ -3,6 +3,8 @@
    target: (identifier) @_keyword
    (arguments
      [
+       ; zero-arity function: the name has no parameter list
+       (identifier)
        (call
          (arguments (_)? @parameter.inside))
        ; function has a guard
@@ -17,6 +19,10 @@
          value: (_) @function.inside))?)?
    (do_block (_)* @function.inside)?)
  (#match? @_keyword "^(def|defdelegate|defguard|defguardp|defmacro|defmacrop|defn|defnp|defp)$")) @function.around
+
+; Arguments of any call, so a parameter can be selected outside a definition's head too
+(call
+  (arguments (_) @parameter.inside))
 
 (anonymous_function
   (stab_clause right: (body) @function.inside)) @function.around

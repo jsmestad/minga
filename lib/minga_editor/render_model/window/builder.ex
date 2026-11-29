@@ -645,6 +645,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     ResidentBuild.plan(RendererWindow.resident_build(window), %{
       compose_fp: composition_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
+      palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
       reset?: scroll.full_refresh,
       hydration_reason: RendererWindow.hydration_reason(window),
       edit_deltas: RendererWindow.pending_edit_deltas(window),
@@ -679,6 +680,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       line_count: snapshot.line_count,
       compose_fp: retain_ctx.compose_fp,
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
+      palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
+      line_hashes: fn ->
+        Minga.Telemetry.span([:minga, :render, :stage], %{stage: :restyle_hash}, fn ->
+          resident_line_hashes(lines, scroll.wrap_on, ctx, snapshot, retain_ctx)
+        end)
+      end,
       reset?: scroll.full_refresh,
       hydration_reason: Keyword.get(opts, :hydration_reason),
       keyframe?: Keyword.get(opts, :keyframe?, false),
@@ -982,6 +989,61 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec highlight_content_fingerprint(Highlight.t() | nil) :: integer() | nil
   defp highlight_content_fingerprint(nil), do: nil
   defp highlight_content_fingerprint(%Highlight{} = hl), do: Highlight.fingerprint(hl)
+
+  @spec highlight_palette_fingerprint(Highlight.t() | nil) :: integer() | nil
+  defp highlight_palette_fingerprint(nil), do: nil
+  defp highlight_palette_fingerprint(%Highlight{} = hl), do: Highlight.palette_fingerprint(hl)
+
+  # One hash per line of a complete source, without composing any row: the row input hash of an unwrapped line, or
+  # the wrap hash of a wrapped line. The resident build compares these with the hashes its stored rows were painted
+  # from.
+  @spec resident_line_hashes([String.t()], boolean(), Context.t(), map(), retain_ctx()) ::
+          [non_neg_integer()]
+  defp resident_line_hashes(lines, wrapped?, ctx, snapshot, retain_ctx) do
+    lines_with_offsets = build_lines_with_offsets(lines, snapshot.first_line_byte_offset)
+    content_width = if wrapped?, do: wrap_content_width(ctx, snapshot.options)
+
+    segments =
+      if ctx.highlight do
+        Highlight.styles_for_visible_lines(ctx.highlight, lines_with_offsets)
+      else
+        List.duplicate(nil, length(lines))
+      end
+
+    lines_with_offsets
+    |> Enum.zip(segments)
+    |> Enum.map(fn {{line_text, line_byte_offset}, hl_segments} ->
+      key = resident_line_key(content_width, line_text, hl_segments, ctx, line_byte_offset)
+      row_input_hash(retain_ctx, key)
+    end)
+  end
+
+  @spec resident_line_key(
+          pos_integer() | nil,
+          String.t(),
+          [Highlight.styled_segment()] | nil,
+          Context.t(),
+          non_neg_integer()
+        ) :: term()
+  defp resident_line_key(nil, line_text, hl_segments, ctx, line_byte_offset),
+    do: sequential_row_key(line_text, hl_segments, ctx, line_byte_offset)
+
+  defp resident_line_key(content_width, line_text, hl_segments, ctx, line_byte_offset),
+    do: wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset)
+
+  # What a sequential row is painted from. `compose_sequential_entry/7` and `resident_line_hashes/5` must agree.
+  #
+  # A TODO marker is painted only inside a comment, and which bytes are comments comes from the spans, not from
+  # the line's own segments. The markers in scope are therefore part of the key.
+  @spec sequential_row_key(
+          String.t(),
+          [Highlight.styled_segment()] | nil,
+          Context.t(),
+          non_neg_integer()
+        ) :: term()
+  defp sequential_row_key(line_text, hl_segments, ctx, line_byte_offset) do
+    {:seq, line_text, hl_segments, todo_matches_in_scope(line_text, ctx, line_byte_offset)}
+  end
 
   @spec resolve_retained_and_digest(map() | nil, [visual_row_entry()], retain_ctx()) ::
           {%{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}}, non_neg_integer(),
@@ -1474,7 +1536,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_or_reuse(
         retain_ctx,
         row_id,
-        {:seq, line_text, hl_segments},
+        sequential_row_key(line_text, hl_segments, ctx, line_byte_offset),
         font_registry,
         fn registry ->
           {composed_text, spans, registry} =
@@ -1562,14 +1624,19 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp build_wrapped_logical_line(params, font_registry) do
     %{
       line_text: line_text,
+      line_byte_offset: line_byte_offset,
       hl_segments: hl_segments,
       buf_line: buf_line,
       content_width: content_width,
+      ctx: ctx,
       retain_ctx: retain_ctx
     } = params
 
     wrap_line_hash =
-      row_input_hash(retain_ctx, {:wrap_line, line_text, hl_segments, content_width})
+      row_input_hash(
+        retain_ctx,
+        wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset)
+      )
 
     source_id = durable_source_id(retain_ctx, buf_line)
 
@@ -1577,6 +1644,23 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       {:reuse, entries} -> {entries, font_registry}
       :miss -> compose_wrapped_logical_line(params, wrap_line_hash, font_registry)
     end
+  end
+
+  # What a wrapped line is painted from. `build_wrapped_logical_line/2` and `resident_line_hashes/5` must agree.
+  #
+  # Wrap points depend on the content width, so it is part of the key. As in `sequential_row_key/4`, the TODO
+  # markers in scope are part of it too: which bytes are comments comes from the spans, not from the line's own
+  # segments.
+  @spec wrapped_line_key(
+          String.t(),
+          [Highlight.styled_segment()] | nil,
+          pos_integer(),
+          Context.t(),
+          non_neg_integer()
+        ) :: term()
+  defp wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset) do
+    {:wrap_line, line_text, hl_segments, content_width,
+     todo_matches_in_scope(line_text, ctx, line_byte_offset)}
   end
 
   @spec compose_wrapped_logical_line(map(), non_neg_integer(), FontRegistry.t()) ::
@@ -1815,6 +1899,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec wrap_options(Context.t(), map()) :: keyword()
   defp wrap_options(%Context{} = ctx, options),
     do: WrapLayout.options(ctx.content_w, ctx.width_oracle, options)
+
+  @spec wrap_content_width(Context.t(), map()) :: pos_integer()
+  defp wrap_content_width(%Context{} = ctx, options),
+    do: ctx |> wrap_options(options) |> Keyword.fetch!(:content_width)
 
   @spec trim_visual_entries([visual_row_entry()], non_neg_integer(), non_neg_integer()) :: [
           visual_row_entry()
@@ -2519,9 +2607,15 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         ]
   defp todo_highlight_ranges(line_text, buf_line, ctx, line_byte_offset) do
     line_text
+    |> todo_matches_in_scope(ctx, line_byte_offset)
+    |> Enum.map(&todo_highlight_range(&1, buf_line, ctx, line_text))
+  end
+
+  @spec todo_matches_in_scope(String.t(), Context.t(), non_neg_integer()) :: [HlTodo.match()]
+  defp todo_matches_in_scope(line_text, ctx, line_byte_offset) do
+    line_text
     |> HlTodo.scan_line()
     |> Enum.filter(&todo_match_in_scope?(&1, ctx, line_text, line_byte_offset))
-    |> Enum.map(&todo_highlight_range(&1, buf_line, ctx, line_text))
   end
 
   @spec todo_match_in_scope?(HlTodo.match(), Context.t(), String.t(), non_neg_integer()) ::

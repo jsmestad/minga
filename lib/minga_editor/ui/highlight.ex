@@ -186,6 +186,16 @@ defmodule MingaEditor.UI.Highlight do
     )
   end
 
+  @doc """
+  Returns a fingerprint of what turns capture names into faces: the theme and the face registry.
+
+  New spans change which text a face applies to, which rows can detect one by one. A new theme or registry changes
+  every styled row, and a row cannot detect that from its own text and spans.
+  """
+  @spec palette_fingerprint(t()) :: non_neg_integer()
+  def palette_fingerprint(%__MODULE__{theme: theme, face_registry: face_registry}),
+    do: :erlang.phash2({theme, face_registry})
+
   @doc "Stores capture names from a `highlight_names` event."
   @spec put_names(t(), [String.t()]) :: t()
   def put_names(%__MODULE__{} = hl, names) when is_list(names) do

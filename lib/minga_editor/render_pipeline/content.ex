@@ -152,6 +152,10 @@ defmodule MingaEditor.RenderPipeline.Content do
     prepare_resident_range(state, scroll, plan)
   end
 
+  defp prepare_planned_source(state, scroll, _ctx, {:restyle, _edit_splices} = plan) do
+    prepare_resident_range(state, scroll, plan)
+  end
+
   defp prepare_planned_source(
          state,
          %WindowScroll{wrap_on: true} = scroll,

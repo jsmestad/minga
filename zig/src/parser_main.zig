@@ -284,7 +284,7 @@ fn handleCommand(
             if (hl.fold_query != null) {
                 sendFoldResults(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
             }
-            if (hl.textobject_query != null) {
+            if (hl.textobjects != null) {
                 sendTextobjectPositions(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
             }
             sendDocumentSymbols(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
@@ -497,7 +497,7 @@ fn handleEditBuffer(
     if (hl.fold_query != null) {
         sendFoldResults(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
     }
-    if (hl.textobject_query != null) {
+    if (hl.textobjects != null) {
         sendTextobjectPositions(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
     }
     sendDocumentSymbols(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};

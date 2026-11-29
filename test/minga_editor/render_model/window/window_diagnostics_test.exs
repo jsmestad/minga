@@ -75,7 +75,7 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnosticsTest do
 
   test "the inline message selects by severity and then published order" do
     malformed = diagnostic(7, 1, "Malformed range")
-    warning = %{diagnostic(0, 6, "Earlier warning") | severity: :warning}
+    warning = %{diagnostic(5, 6, "Earlier warning") | severity: :warning}
     first = diagnostic(1, 6, "First error")
     second = diagnostic(4, 6, "Second error")
 
