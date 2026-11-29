@@ -232,7 +232,14 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
         |> Highlight.put_names(["keyword"])
         |> HighlightFixture.with_spans([Span.new(0, 5, 0)], "x = 12345")
 
-      semantic = {0, {"@lsp.type.variable"}, {Span.new(0, 5, 0, 0, 2)}}
+      semantic =
+        HighlightFixture.with_semantic(
+          %MingaEditor.State.LSP{},
+          buffer,
+          {"@lsp.type.variable"},
+          [Span.new(0, 5, 0)],
+          "x = 12345"
+        ).semantic_tokens[buffer]
 
       override =
         Highlight.new(%{"keyword" => [fg: 0xFF0000], "@lsp.type.variable" => [fg: 0x123456]}).face_registry
@@ -254,7 +261,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpersTest do
       ctx = ContentHelpers.window_highlight(state, window)
 
       assert [{"hello", face}] =
-               Highlight.styles_for_visible_lines(ctx, 0, [{"hello", 0}], nil) |> List.first()
+               Highlight.styles_for_visible_lines(ctx, 0, ["hello"], nil) |> List.first()
 
       assert face.fg == 0x123456
       assert state.intent.frame.highlighting.highlights[buffer] == parser

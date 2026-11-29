@@ -1,6 +1,7 @@
 defmodule Minga.LSP.SemanticTokensTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.LSP.SemanticTokens
 
   @token_types ["namespace", "type", "variable", "parameter", "function"]
@@ -106,119 +107,148 @@ defmodule Minga.LSP.SemanticTokensTest do
     end
   end
 
-  describe "to_spans/5" do
-    # Helper: line text lookup for ASCII test content
-    defp ascii_line_fn(lines) do
-      fn line_num -> Enum.at(lines, line_num, "") end
+  describe "pack/2 and line_spans/4" do
+    # Converts relative token data for `text` and returns each line's records as {start_col, end_col, name}.
+    defp convert(data, text, encoding, names \\ {}) do
+      tokens = SemanticTokens.decode(data, @token_types, @token_modifiers)
+      {names, packed} = SemanticTokens.pack(tokens, names)
+      lines = text |> String.split("\n") |> List.to_tuple()
+      line_at = fn index -> if index < tuple_size(lines), do: elem(lines, index) end
+
+      packed
+      |> SemanticTokens.line_spans(tuple_size(lines), line_at, encoding)
+      |> LineSpans.unpack()
+      |> Tuple.to_list()
+      |> Enum.map(fn line ->
+        for record <- LineSpans.records(line) do
+          assert {record.layer, record.pattern_index, record.width} ==
+                   {2, 0, record.end_col - record.start_col}
+
+          refute record.continued_above or record.continues_below
+          {record.start_col, record.end_col, elem(names, record.capture_id)}
+        end
+      end)
     end
 
-    test "converts tokens to highlight spans at layer 2" do
-      tokens = [
-        %{line: 0, start_char: 4, length: 3, type: "variable", modifiers: []}
-      ]
+    # {name, text, encoding, data, records per line}
+    @cases [
+      {"an ASCII token keeps its columns", "def foo bar", :utf16, [0, 4, 3, 2, 0],
+       [[{4, 7, "@lsp.type.variable"}]]},
+      {"a token with modifiers is one record with a composite name", "hello_world", :utf8,
+       [0, 0, 5, 4, 4], [[{0, 5, "@lsp.type.function+deprecated"}]]},
+      {"relative lines and columns place tokens on their lines", "first\nsecond\n    call(x)",
+       :utf16, [0, 0, 3, 2, 0, 2, 4, 4, 4, 0, 0, 5, 1, 3, 0],
+       [
+         [{0, 3, "@lsp.type.variable"}],
+         [],
+         [{4, 8, "@lsp.type.function"}, {9, 10, "@lsp.type.parameter"}]
+       ]},
+      {"UTF-16 columns over a two-byte character", "café", :utf16, [0, 3, 1, 2, 0],
+       [[{3, 5, "@lsp.type.variable"}]]},
+      {"UTF-16 columns over an astral character count two units", "a😀b", :utf16,
+       [0, 1, 2, 2, 0, 0, 2, 1, 2, 0],
+       [[{1, 5, "@lsp.type.variable"}, {5, 6, "@lsp.type.variable"}]]},
+      {"a UTF-16 column inside a surrogate pair walks to the line's end, so the token is empty",
+       "a😀b", :utf16, [0, 2, 1, 2, 0], [[{6, 6, "@lsp.type.variable"}]]},
+      {"UTF-32 columns count characters", "a😀b", :utf32, [0, 1, 1, 2, 0],
+       [[{1, 5, "@lsp.type.variable"}]]},
+      {"a token past its line's end is clipped to the line, in every encoding", "ab\ncd", :utf8,
+       [0, 1, 9, 2, 0, 1, 5, 1, 2, 0],
+       [[{1, 2, "@lsp.type.variable"}], [{2, 2, "@lsp.type.variable"}]]},
+      {"a UTF-16 token past its line's end is clipped too", "é\nx", :utf16, [0, 0, 7, 2, 0],
+       [[{0, 2, "@lsp.type.variable"}], []]},
+      {"a token on a line past the text is dropped", "ab", :utf16, [0, 0, 1, 2, 0, 3, 0, 1, 2, 0],
+       [[{0, 1, "@lsp.type.variable"}]]},
+      {"an empty result has no record on any line", "ab\ncd", :utf16, [], [[], []]},
+      {"overlapping tokens are kept in start order, equal starts in token order", "abcdef",
+       :utf16, [0, 2, 3, 4, 0, 0, 0, 2, 2, 0, 0, 0, 1, 3, 0],
+       [
+         [
+           {2, 5, "@lsp.type.function"},
+           {2, 4, "@lsp.type.variable"},
+           {2, 3, "@lsp.type.parameter"}
+         ]
+       ]},
+      {"an unknown type and unknown modifier bits", "abc", :utf16, [0, 0, 3, 9, 0b11000],
+       [[{0, 3, "@lsp.type.unknown"}]]}
+    ]
 
-      offsets = %{0 => 0}
-
-      name_to_id = fn
-        "@lsp.type.variable" -> 0
-        _ -> 99
+    for {name, text, encoding, data, expected} <- @cases do
+      test name do
+        assert convert(unquote(data), unquote(text), unquote(encoding)) ==
+                 unquote(Macro.escape(expected))
       end
-
-      spans =
-        SemanticTokens.to_spans(
-          tokens,
-          offsets,
-          name_to_id,
-          ascii_line_fn(["def foo bar"]),
-          :utf8
-        )
-
-      assert [span] = spans
-      assert span.start_byte == 4
-      assert span.end_byte == 7
-      assert span.capture_id == 0
-      assert span.layer == 2
     end
 
-    test "tokens with modifiers produce a single composite span" do
-      tokens = [
-        %{line: 0, start_char: 0, length: 5, type: "function", modifiers: ["deprecated"]}
-      ]
+    test "text that is not valid UTF-8 counts one column per byte instead of failing" do
+      assert convert([0, 1, 2, 2, 0], <<"a", 0xFF, "bc">>, :utf16) ==
+               [[{1, 3, "@lsp.type.variable"}]]
+    end
 
-      offsets = %{0 => 0}
+    test "a name keeps its id and new names are added at the end, so unchanged lines keep their bytes" do
+      tokens =
+        SemanticTokens.decode([0, 0, 1, 2, 0, 1, 0, 1, 4, 0], @token_types, @token_modifiers)
 
-      name_to_id = fn
-        "@lsp.type.function+deprecated" -> 0
-        _ -> 99
+      {names, packed} = SemanticTokens.pack(tokens, {"@lsp.type.function"})
+
+      assert names == {"@lsp.type.function", "@lsp.type.variable"}
+      assert <<0::32, 0::32, 1::32, 1::16, 1::32, 0::32, 1::32, 0::16>> == packed
+
+      {same, _packed} = SemanticTokens.pack(tokens, names)
+      assert same == names
+    end
+  end
+
+  describe "line_spans/4 columns" do
+    use ExUnitProperties
+
+    # An independent UTF-16 conversion: the UTF-8 length of the first `units` code units, the line's end past it, and
+    # the line's end for a column inside a surrogate pair.
+    defp utf16_byte(text, units) do
+      utf16 = :unicode.characters_to_binary(text, :utf8, :utf16)
+      prefix = binary_part(utf16, 0, min(2 * units, byte_size(utf16)))
+
+      case :unicode.characters_to_binary(prefix, :utf16, :utf8) do
+        bytes when is_binary(bytes) -> byte_size(bytes)
+        {:incomplete, _bytes, _rest} -> byte_size(text)
       end
-
-      spans =
-        SemanticTokens.to_spans(
-          tokens,
-          offsets,
-          name_to_id,
-          ascii_line_fn(["hello_world"]),
-          :utf8
-        )
-
-      # Single composite span, not separate type + modifier spans
-      assert Enum.count(spans) == 1
-      [span] = spans
-      assert span.capture_id == 0
-      assert span.layer == 2
     end
 
-    test "multi-line tokens use correct byte offsets" do
-      tokens = [
-        %{line: 0, start_char: 0, length: 3, type: "variable", modifiers: []},
-        %{line: 2, start_char: 4, length: 5, type: "function", modifiers: []}
-      ]
+    property "every token becomes the bytes of its UTF-16 columns, clipped to its line" do
+      line = map(list_of(member_of(["a", "é", "€", "😀", " "]), max_length: 10), &Enum.join/1)
 
-      # Line 0: byte 0, Line 1: byte 10, Line 2: byte 20
-      offsets = %{0 => 0, 1 => 10, 2 => 20}
+      check all(
+              lines <- list_of(line, min_length: 1, max_length: 5),
+              tokens <-
+                list_of(tuple({integer(0..6), integer(0..14), integer(0..14)}), max_length: 12)
+            ) do
+        text = Enum.join(lines, "\n")
 
-      name_to_id = fn
-        "@lsp.type.variable" -> 0
-        "@lsp.type.function" -> 1
-        _ -> 99
+        absolute =
+          tokens
+          |> Enum.map(fn {line, start, length} -> {line, start, length} end)
+          |> Enum.sort_by(fn {line, start, _length} -> {line, start} end)
+
+        {data, _prev} =
+          Enum.flat_map_reduce(absolute, {0, 0}, fn {line, start, length},
+                                                    {prev_line, prev_start} ->
+            delta_start = if line == prev_line, do: start - prev_start, else: start
+            {[line - prev_line, delta_start, length, 2, 0], {line, start}}
+          end)
+
+        expected =
+          lines
+          |> Enum.with_index()
+          |> Enum.map(fn {text, index} ->
+            for {^index, start, length} <- absolute do
+              start_col = utf16_byte(text, start)
+              {start_col, max(utf16_byte(text, start + length), start_col), "@lsp.type.variable"}
+            end
+            |> Enum.sort_by(&elem(&1, 0))
+          end)
+
+        assert convert(data, text, :utf16) == expected
       end
-
-      lines = ["first_line", "second_lin", "    function_call"]
-
-      spans =
-        SemanticTokens.to_spans(tokens, offsets, name_to_id, ascii_line_fn(lines), :utf8)
-
-      assert [s1, s2] = spans
-      assert {s1.start_byte, s1.end_byte} == {0, 3}
-      assert {s2.start_byte, s2.end_byte} == {24, 29}
-    end
-
-    test "handles UTF-16 encoding correctly with multi-byte characters" do
-      # Line: "café" — the é is 2 bytes in UTF-8 but 1 UTF-16 code unit
-      # If LSP says start_char=3 (UTF-16 units), that's the 'é' character
-      # which is at byte offset 3 in UTF-8 (c=1, a=1, f=1, é=2)
-      tokens = [
-        %{line: 0, start_char: 3, length: 1, type: "variable", modifiers: []}
-      ]
-
-      offsets = %{0 => 0}
-
-      name_to_id = fn _ -> 0 end
-
-      spans =
-        SemanticTokens.to_spans(
-          tokens,
-          offsets,
-          name_to_id,
-          ascii_line_fn(["café"]),
-          :utf16
-        )
-
-      assert [span] = spans
-      # UTF-16 char 3 = byte 3 (é starts at byte 3, is 2 bytes)
-      assert span.start_byte == 3
-      # UTF-16 char 4 = byte 5 (past the 2-byte é)
-      assert span.end_byte == 5
     end
   end
 

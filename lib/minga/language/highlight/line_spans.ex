@@ -617,6 +617,33 @@ defmodule Minga.Language.Highlight.LineSpans do
   def record_size, do: @record_size
 
   @doc """
+  Encodes the record of a span that starts and ends on one line, from `start_col` to `end_col`, so its width is `end_col - start_col` and no flag is set.
+
+  A producer other than the parser, such as the semantic token conversion, builds its lines from these. Raises `ArgumentError` when `end_col` is before `start_col` or a value does not fit its field.
+  """
+  @spec line_record(
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: binary()
+  def line_record(start_col, end_col, capture_id, pattern_index, layer)
+      when is_integer(start_col) and start_col >= 0 and is_integer(end_col) and
+             end_col >= start_col and end_col < @line_end and capture_id in 0..0xFFFF and
+             pattern_index in 0..0xFFFF and layer in 0..0xFFFF,
+      do:
+        <<start_col::32, end_col::32, end_col - start_col::32, capture_id::16, pattern_index::16,
+          layer::16, 0::8>>
+
+  def line_record(start_col, end_col, capture_id, pattern_index, layer),
+    do:
+      raise(
+        ArgumentError,
+        "not a one-line record: #{inspect({start_col, end_col, capture_id, pattern_index, layer})}"
+      )
+
+  @doc """
   Decodes one line's records, in order.
 
   Raises `ArgumentError` unless the binary is a whole number of records, which every line sliced by `Minga.Parser.Protocol` is.

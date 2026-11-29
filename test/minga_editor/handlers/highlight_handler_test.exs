@@ -521,7 +521,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       assert highlight.parser_correlation == parse
       assert Highlight.has_line_spans?(highlight)
-      assert Highlight.syntax_matches?(highlight, parse.sequence)
+      assert Highlight.matches?(highlight, parse.sequence)
 
       # The same line spans again are accepted, compared, and find nothing changed.
       {again, [_semantic, _prettify, :render]} = HighlightHandler.handle(state, line_event)
@@ -576,7 +576,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {state, effects} = HighlightHandler.handle(state, line_event)
 
       assert effects == []
-      assert Highlight.syntax_matches?(HighlightSync.get_highlight(state, hidden), 0)
+      assert Highlight.matches?(HighlightSync.get_highlight(state, hidden), 0)
     end
 
     test "a parse_complete from another registration generation is dropped" do
@@ -688,7 +688,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
         highlight = HighlightSync.get_highlight(state, buffer)
         refute Highlight.has_line_spans?(highlight)
-        assert [{"abc", _face}] = Highlight.styles_for_line(highlight, 0, "abc", 0, nil)
+        assert [{"abc", _face}] = Highlight.styles_for_line(highlight, 0, "abc", nil)
         assert Highlight.parse_settled?(highlight)
         assert :render in effects
       end
@@ -839,7 +839,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
     highlight = HighlightSync.get_highlight(state, buffer)
     assert Highlight.has_line_spans?(highlight)
-    assert Highlight.syntax_matches?(highlight, correlation.sequence)
+    assert Highlight.matches?(highlight, correlation.sequence)
     assert :render in effects
   end
 

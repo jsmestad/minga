@@ -35,24 +35,32 @@ defmodule Minga.LSP.SemanticTokens do
 
   ## Integration with highlight sweep
 
-  Decoded tokens become spans at layer 2 (above tree-sitter layer 0 and
-  injection layer 1). The existing `(layer DESC, width ASC, pattern_index DESC)`
-  priority ensures semantic tokens override tree-sitter when both cover the
-  same range, which is the correct behavior (the LSP server has deeper
-  semantic knowledge than the tree-sitter grammar).
+  Decoded tokens become per-line records in the format of `Minga.Language.Highlight.LineSpans`, at layer 2 (above tree-sitter layer 0 and injection layer 1), with pattern index 0. The existing `(layer DESC, width ASC, pattern_index DESC)` priority ensures semantic tokens override tree-sitter when both cover the same range, which is the correct behavior (the LSP server has deeper semantic knowledge than the tree-sitter grammar).
+
+  The conversion runs in two steps, so the text is read where it lives:
+
+    1. `pack/2`, in the process that holds the buffer's semantic layer: gives every token's capture name an id in the layer's name table, adding new names at its end, and packs the tokens into one binary.
+    2. `line_spans/4`, in the buffer's process (`Minga.Buffer.read_lines/3`): converts each token's character columns into byte columns of its line and returns the lines of records packed by `Minga.Language.Highlight.LineSpans.pack/1`.
+
+  The client does not advertise `multilineTokenSupport`, so a token describes one line: it is clipped to the end of its line, in every encoding. A token on a line past the end of the text is dropped. A token whose end column comes before its start, which a column inside a UTF-16 surrogate pair can cause, is zero-width.
   """
 
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.LSP.PositionEncoding
 
   @semantic_layer 2
+  @max_u32 0xFFFF_FFFF
+  @max_capture_id 0xFFFF
 
   alias Minga.LSP.SemanticToken
 
   @typedoc "A decoded semantic token with absolute position."
   @type token :: SemanticToken.t()
 
-  @typedoc "A highlight span compatible with the existing highlight sweep."
-  @type highlight_span :: Minga.Language.Highlight.Span.t()
+  @typedoc """
+  Tokens packed by `pack/2`, 14 bytes each in token order: `line:u32, start_char:u32, length:u32, capture_id:u16`. Values above the 32-bit range are clamped; positions and lengths that large already lie past any line.
+  """
+  @type packed :: binary()
 
   @doc """
   Decodes a delta-encoded semantic token array from LSP.
@@ -116,70 +124,122 @@ defmodule Minga.LSP.SemanticTokens do
   end
 
   @doc """
-  Converts decoded semantic tokens to highlight spans.
+  Gives each token's capture name an id in `names` and packs the tokens, in order, for `line_spans/4`.
 
-  ## Parameters
-
-  - `tokens` — decoded tokens from `decode/3`
-  - `line_byte_offsets` — maps line numbers to their starting byte offset
-    in the buffer (needed for absolute byte position calculation)
-  - `capture_name_to_id` — maps capture names (e.g., `"@lsp.type.variable"`)
-    to capture IDs in the Highlight struct's `capture_names` list
-  - `line_text_fn` — returns the text of a given line number (needed for
-    encoding conversion on non-ASCII lines)
-  - `encoding` — the negotiated LSP position encoding (`:utf8`, `:utf16`,
-    or `:utf32`). Defaults to `:utf16` per the LSP spec default.
-
-  All spans are assigned layer #{@semantic_layer} so they take priority
-  over tree-sitter spans in the highlight sweep.
+  A token's capture name is its `composite_capture_name/2`, such as `"@lsp.type.variable+readonly"`; the face registry composes the modifiers on top of the type's colors. A name already in `names` keeps its id, and a new name is added at the end, in the order the tokens first use it. So an id names the same capture in every result a layer takes, and a line whose tokens did not change keeps the same records. Returns the extended names and the packed tokens. A token that would need an id past 65535, which the record format cannot hold, is left out.
   """
-  @spec to_spans(
-          [token()],
-          %{non_neg_integer() => non_neg_integer()},
-          (String.t() -> non_neg_integer()),
-          (non_neg_integer() -> String.t()),
+  @spec pack([token()], tuple()) :: {tuple(), packed()}
+  def pack(tokens, names) when is_list(tokens) and is_tuple(names) do
+    ids = names |> Tuple.to_list() |> Enum.with_index() |> Map.new()
+
+    {chunks, {_ids, added, _next}} =
+      Enum.map_reduce(tokens, {ids, [], tuple_size(names)}, &pack_token/2)
+
+    {List.to_tuple(Tuple.to_list(names) ++ Enum.reverse(added)), IO.iodata_to_binary(chunks)}
+  end
+
+  @spec pack_token(token(), {map(), [String.t()], non_neg_integer()}) ::
+          {binary(), {map(), [String.t()], non_neg_integer()}}
+  defp pack_token(token, {ids, added, next} = acc) do
+    name = composite_capture_name(token.type, token.modifiers)
+
+    case ids do
+      %{^name => id} -> {packed_token(token, id), acc}
+      _new when next > @max_capture_id -> {<<>>, acc}
+      _new -> {packed_token(token, next), {Map.put(ids, name, next), [name | added], next + 1}}
+    end
+  end
+
+  @spec packed_token(token(), non_neg_integer()) :: binary()
+  defp packed_token(token, id),
+    do:
+      <<min(token.line, @max_u32)::32, min(token.start_char, @max_u32)::32,
+        min(token.length, @max_u32)::32, id::16>>
+
+  @doc """
+  Converts packed tokens into the semantic records of each of `line_count` lines, packed by `Minga.Language.Highlight.LineSpans.pack/1`.
+
+  `line_at` reads a line's text without its line break. Columns are converted from `encoding` to bytes of the line, and clipped to it. Each token becomes one record at layer #{@semantic_layer} with pattern index 0, so it takes priority over tree-sitter spans; a line's records are in start order, and tokens that start at the same byte keep their order. Tokens arrive sorted by line, which the relative encoding guarantees.
+  """
+  @spec line_spans(
+          packed(),
+          non_neg_integer(),
+          (non_neg_integer() -> String.t() | nil),
           PositionEncoding.encoding()
-        ) :: [highlight_span()]
-  def to_spans(tokens, line_byte_offsets, capture_name_to_id, line_text_fn, encoding \\ :utf16)
-      when is_list(tokens) and is_map(line_byte_offsets) and is_function(capture_name_to_id, 1) and
-             is_function(line_text_fn, 1) do
-    Enum.map(tokens, fn token ->
-      line_offset = Map.get(line_byte_offsets, token.line, 0)
-      line_text = line_text_fn.(token.line)
+        ) :: binary()
+  def line_spans(packed, line_count, line_at, encoding)
+      when is_binary(packed) and is_integer(line_count) and line_count >= 0 and
+             is_function(line_at, 1) do
+    body = lines_body(packed, 0, line_count, line_at, encoding, [])
+    IO.iodata_to_binary([<<line_count::32>> | body])
+  end
 
-      {_, start_byte_col} =
-        PositionEncoding.from_lsp(
-          %{"line" => token.line, "character" => token.start_char},
-          line_text,
-          encoding
-        )
+  # One entry per line: its record count and records. `packed` holds the tokens of this line and later ones.
+  @spec lines_body(
+          packed(),
+          non_neg_integer(),
+          non_neg_integer(),
+          (non_neg_integer() -> String.t() | nil),
+          PositionEncoding.encoding(),
+          iodata()
+        ) :: iodata()
+  defp lines_body(_packed, line, line_count, _line_at, _encoding, acc) when line == line_count,
+    do: Enum.reverse(acc)
 
-      {_, end_byte_col} =
-        PositionEncoding.from_lsp(
-          %{"line" => token.line, "character" => token.start_char + token.length},
-          line_text,
-          encoding
-        )
+  defp lines_body(<<line::32, _rest::binary>> = packed, line, line_count, line_at, encoding, acc) do
+    {tokens, rest} = take_line(packed, line, [])
+    records = line_records(tokens, line_at.(line) || "", encoding)
+    entry = [<<length(records)::32>> | records]
+    lines_body(rest, line + 1, line_count, line_at, encoding, [entry | acc])
+  end
 
-      start_byte = line_offset + start_byte_col
-      end_byte = line_offset + end_byte_col
+  defp lines_body(packed, line, line_count, line_at, encoding, acc),
+    do: lines_body(packed, line + 1, line_count, line_at, encoding, [<<0::32>> | acc])
 
-      # Build a composite capture name that encodes both the type and
-      # its modifiers, e.g., "@lsp.type.variable+deprecated+readonly".
-      # The Face.Registry resolves this via style_for_with_modifiers,
-      # composing modifier attributes on top of the type's colors.
-      capture_name = composite_capture_name(token.type, token.modifiers)
-      capture_id = capture_name_to_id.(capture_name)
+  @spec take_line(packed(), non_neg_integer(), [tuple()]) :: {[tuple()], packed()}
+  defp take_line(<<line::32, start::32, length::32, id::16, rest::binary>>, line, acc),
+    do: take_line(rest, line, [{start, length, id} | acc])
 
-      %Minga.Language.Highlight.Span{
-        start_byte: start_byte,
-        end_byte: end_byte,
-        capture_id: capture_id,
-        pattern_index: 0,
-        layer: @semantic_layer
-      }
+  defp take_line(rest, _line, acc), do: {Enum.reverse(acc), rest}
+
+  @spec line_records([tuple()], String.t(), PositionEncoding.encoding()) :: [binary()]
+  defp line_records(tokens, text, encoding) do
+    column = column_reader(text, encoding)
+
+    tokens
+    |> Enum.map(fn {start, length, id} ->
+      start_col = column.(start)
+      {start_col, max(column.(start + length), start_col), id}
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {start_col, end_col, id} ->
+      LineSpans.line_record(start_col, end_col, id, 0, @semantic_layer)
     end)
   end
+
+  # A character column to a byte column of the line, clipped to its end. An ASCII line, or text that is not valid
+  # UTF-8, counts one column per byte; any other line is walked as `Minga.LSP.PositionEncoding` does.
+  @spec column_reader(String.t(), PositionEncoding.encoding()) :: (non_neg_integer() ->
+                                                                     non_neg_integer())
+  defp column_reader(text, encoding) do
+    size = byte_size(text)
+
+    if encoding == :utf8 or ascii?(text) or not String.valid?(text) do
+      &min(&1, size)
+    else
+      fn character ->
+        {_line, col} =
+          PositionEncoding.from_lsp(%{"line" => 0, "character" => character}, text, encoding)
+
+        col
+      end
+    end
+  end
+
+  @spec ascii?(binary()) :: boolean()
+  defp ascii?(<<byte, rest::binary>>) when byte < 0x80, do: ascii?(rest)
+  defp ascii?(<<>>), do: true
+  defp ascii?(_text), do: false
 
   @doc """
   Builds a composite capture name from a token type and its modifiers.

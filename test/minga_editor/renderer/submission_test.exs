@@ -30,9 +30,13 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     editor = %{
       editor
       | lsp:
-          LSP.accept_semantic_tokens(editor.lsp, buffer, 1, ["@lsp.type.variable"], [
-            Span.new(5, 8, 0)
-          ])
+          HighlightFixture.with_semantic(
+            editor.lsp,
+            buffer,
+            {"@lsp.type.variable"},
+            [Span.new(5, 8, 0)],
+            "word word"
+          )
     }
 
     %{
@@ -80,7 +84,14 @@ defmodule MingaEditor.Renderer.SubmissionTest do
 
         editor = %{
           editor
-          | lsp: LSP.accept_semantic_tokens(editor.lsp, buffer, 1, ["@lsp.type.variable"], spans)
+          | lsp:
+              HighlightFixture.with_semantic(
+                editor.lsp,
+                buffer,
+                {"@lsp.type.variable"},
+                spans,
+                String.duplicate("x", count * 4)
+              )
         }
 
         intent = Intent.from_editor_state(editor)
@@ -144,9 +155,13 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     updated = %{
       editor
       | lsp:
-          LSP.accept_semantic_tokens(editor.lsp, buffer, 1, ["@lsp.type.function"], [
-            Span.new(1, 7, 0)
-          ])
+          HighlightFixture.with_semantic(
+            editor.lsp,
+            buffer,
+            {"@lsp.type.function"},
+            [Span.new(1, 7, 0)],
+            "word word"
+          )
     }
 
     {render, change} = submit(render, updated)

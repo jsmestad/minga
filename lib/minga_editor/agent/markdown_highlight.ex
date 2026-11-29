@@ -195,15 +195,12 @@ defmodule MingaEditor.Agent.MarkdownHighlight do
   # The snippet is the block's lines joined by newlines, so block line `n` is snippet line `n`.
   @spec highlighted_snippet_lines_to_runs([String.t()], Highlight.t(), map()) :: [styled_line()]
   defp highlighted_snippet_lines_to_runs(lines, highlight, theme_syntax) do
-    {runs, _next} =
-      Enum.map_reduce(lines, {0, 0}, fn line, {index, byte_offset} ->
-        segments = Highlight.styles_for_line(highlight, index, line, byte_offset, nil)
-
-        {highlighted_segments_to_runs(segments, line, theme_syntax),
-         {index + 1, byte_offset + byte_size(line) + 1}}
-      end)
-
-    runs
+    lines
+    |> Enum.with_index()
+    |> Enum.map(fn {line, index} ->
+      segments = Highlight.styles_for_line(highlight, index, line, nil)
+      highlighted_segments_to_runs(segments, line, theme_syntax)
+    end)
   end
 
   @spec highlighted_segments_to_runs([Highlight.styled_segment()], String.t(), map()) ::

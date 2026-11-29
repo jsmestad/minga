@@ -212,11 +212,9 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
       |> Highlight.put_snippet_lines(lines)
 
     {segment_map, highlighted?, _next} =
-      Enum.reduce(block.lines, {%{}, false, {0, 0}}, fn {line_idx, text},
-                                                        {acc, any?, {snippet_line, offset}} ->
-        segments = syntax_segments_for_line(highlight, snippet_line, text, offset, block.language)
-        next = {snippet_line + 1, offset + byte_size(text) + 1}
-        {Map.put(acc, line_idx, segments), any? or syntax_segments?(segments), next}
+      Enum.reduce(block.lines, {%{}, false, 0}, fn {line_idx, text}, {acc, any?, snippet_line} ->
+        segments = syntax_segments_for_line(highlight, snippet_line, text, block.language)
+        {Map.put(acc, line_idx, segments), any? or syntax_segments?(segments), snippet_line + 1}
       end)
 
     segment_map_result(segment_map, highlighted?)
@@ -226,16 +224,11 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
   defp segment_map_result(segment_map, true), do: {:ok, segment_map}
   defp segment_map_result(_segment_map, false), do: :skip
 
-  @spec syntax_segments_for_line(
-          Highlight.t(),
-          non_neg_integer(),
-          String.t(),
-          non_neg_integer(),
-          String.t()
-        ) :: [Markdown.segment()]
-  defp syntax_segments_for_line(highlight, line, text, line_start_byte, language) do
+  @spec syntax_segments_for_line(Highlight.t(), non_neg_integer(), String.t(), String.t()) ::
+          [Markdown.segment()]
+  defp syntax_segments_for_line(highlight, line, text, language) do
     highlight
-    |> Highlight.styles_for_line(line, text, line_start_byte, nil)
+    |> Highlight.styles_for_line(line, text, nil)
     |> Enum.map(&to_hover_segment(&1, language))
   end
 

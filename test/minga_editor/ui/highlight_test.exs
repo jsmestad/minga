@@ -5,7 +5,9 @@ defmodule Minga.HighlightTest do
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
   alias Minga.Test.HighlightFixture
+  alias Minga.Language.Highlight.LineSpans
   alias MingaEditor.UI.Highlight
+  alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.UI.Theme
 
   defp assert_segments(result, expected) do
@@ -43,8 +45,8 @@ defmodule Minga.HighlightTest do
     {text, indexes} = document(lines)
     stored = HighlightFixture.with_spans(hl, spans, text)
 
-    for {{line, offset}, index} <- Enum.zip(lines, indexes),
-        do: Highlight.styles_for_line(stored, index, line, offset, nil)
+    for {{line, _offset}, index} <- Enum.zip(lines, indexes),
+        do: Highlight.styles_for_line(stored, index, line, nil)
   end
 
   defp document(lines) do
@@ -77,10 +79,7 @@ defmodule Minga.HighlightTest do
           original,
           Highlight.new(%{"keyword" => [fg: 0x123456]}).face_registry
         ),
-        Highlight.compose_semantic_layer(
-          original,
-          {5, {"@lsp.type.variable"}, {Span.new(0, 3, 0, 0, 2)}}
-        ),
+        Highlight.with_semantic(original, semantic_layer([{0, 3, 0}])),
         correlated
       ]
 
@@ -97,7 +96,7 @@ defmodule Minga.HighlightTest do
       refute Highlight.fingerprint(accepted) == Highlight.fingerprint(correlated)
     end
 
-    test "every accepted result advances identity while repeated semantic composition stays stable" do
+    test "every accepted result advances identity, and attaching the same semantic layer again does not" do
       spans = [Span.new(0, 3, 0)]
       original = stored(highlight_with(capture_names: ["keyword"], spans: spans))
       rebuilt = stored(highlight_with(capture_names: ["keyword"], spans: spans))
@@ -108,27 +107,23 @@ defmodule Minga.HighlightTest do
                  Highlight.with_face_registry(original, original.face_registry)
                )
 
-      semantic = {5, {"@lsp.type.variable"}, {Span.new(0, 3, 0, 0, 2)}}
-      composed = Highlight.compose_semantic_layer(original, semantic)
+      layer = semantic_layer([{0, 3, 0}])
+      composed = Highlight.with_semantic(original, layer)
 
       assert Highlight.fingerprint(composed) ==
-               Highlight.fingerprint(Highlight.compose_semantic_layer(original, semantic))
+               Highlight.fingerprint(Highlight.with_semantic(original, layer))
+
+      # Every installed result is a new one, even with the same tokens; following an edit is not.
+      reinstalled = SemanticLayer.install(layer, layer.names, semantic_lines([{0, 3, 0}]), 0)
+
+      refute Highlight.fingerprint(composed) ==
+               Highlight.fingerprint(Highlight.with_semantic(original, reinstalled))
+
+      edit = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "x", {0, 1})
+      followed = SemanticLayer.apply_buffer_change(layer, edit, 1)
 
       assert Highlight.fingerprint(composed) ==
-               Highlight.fingerprint(
-                 Highlight.compose_semantic_layer(
-                   original,
-                   {6, elem(semantic, 1), elem(semantic, 2)}
-                 )
-               )
-
-      changed =
-        Highlight.compose_semantic_layer(
-          original,
-          {5, {"@lsp.type.variable"}, {Span.new(4, 7, 0, 0, 2)}}
-        )
-
-      refute Highlight.fingerprint(composed) == Highlight.fingerprint(changed)
+               Highlight.fingerprint(Highlight.with_semantic(original, followed))
     end
 
     test "fingerprint reductions do not grow with the document's span count" do
@@ -215,17 +210,13 @@ defmodule Minga.HighlightTest do
       assert Highlight.byte_offset_for_line(["café", "x"], 1) == 6
     end
 
-    test "semantic layer composition is pure and deduplicates capture names" do
+    test "a semantic layer paints over the parser's spans in its own names, and leaves the parser's alone" do
       parser =
         highlight_with(
           spans: [Span.new(0, 3, 0), Span.new(4, 9, 1), Span.new(100, 103, 0)],
           capture_names: ["keyword", "@lsp.type.variable"],
           theme: %{"keyword" => [fg: 0xFF0000], "@lsp.type.variable" => [fg: 0x00FF00]}
         )
-
-      semantic =
-        {0, {"@lsp.type.variable", "@lsp.type.function"},
-         {Span.new(0, 3, 0, 0, 2), Span.new(4, 7, 1, 0, 2), Span.new(10, 13, 1, 0, 2)}}
 
       {parser_hl, parser_spans} = parser
 
@@ -236,20 +227,28 @@ defmodule Minga.HighlightTest do
           "def name\n" <> String.duplicate(" ", 200)
         )
 
-      composed = Highlight.compose_semantic_layer(stored_parser, semantic)
+      # The tokens of 0..3, 4..7 and 10..13: the last is on the second line.
+      layer =
+        SemanticLayer.install(
+          nil,
+          {"@lsp.type.variable", "@lsp.type.function"},
+          {LineSpans.line_record(0, 3, 0, 0, 2) <> LineSpans.line_record(4, 7, 1, 0, 2),
+           LineSpans.line_record(1, 4, 1, 0, 2)},
+          0
+        )
 
-      assert composed.capture_names == {"keyword", "@lsp.type.variable", "@lsp.type.function"}
-      assert stored_parser.capture_names == {"keyword", "@lsp.type.variable"}
+      composed = Highlight.with_semantic(stored_parser, layer)
 
-      assert Highlight.captures_starting_on_line(composed, 0, 0, 8) == [
+      assert composed.capture_names == {"keyword", "@lsp.type.variable"}
+      assert composed.syntax == stored_parser.syntax
+
+      assert Highlight.captures_starting_on_line(composed, 0) == [
                {0, 3, "keyword"},
-               {0, 3, "@lsp.type.variable"},
-               {4, 5, "@lsp.type.variable"},
-               {4, 3, "@lsp.type.function"}
+               {4, 5, "@lsp.type.variable"}
              ]
 
       assert_segments(
-        Highlight.styles_for_line(composed, 0, "def name", 0, nil),
+        Highlight.styles_for_line(composed, 0, "def name", nil),
         [
           {"def", fg: 0x00FF00},
           {" ", []},
@@ -257,23 +256,23 @@ defmodule Minga.HighlightTest do
           {"e", fg: 0x00FF00}
         ]
       )
+
+      assert Highlight.with_semantic(composed, nil) == stored_parser
     end
 
-    test "repeated semantic capture names reuse IDs without changing parser name precedence" do
-      parser = Highlight.new() |> Highlight.put_names(["keyword", "variable", "variable"])
-      names = {"function", "variable", "function", "class", "variable"}
-      spans = for id <- 0..4, do: Span.new(id, id + 1, id)
+    test "a semantic record resolves its capture in the layer's names, whatever the parser's names are" do
+      parser = Highlight.new(%{"keyword" => [fg: 0xFF0000], "function" => [fg: 0x0000FF]})
+      parser = Highlight.put_names(parser, ["keyword", "function"])
+      layer = SemanticLayer.install(nil, {"function"}, {LineSpans.line_record(0, 2, 0, 0, 2)}, 0)
 
-      composed = Highlight.compose_semantic_layer(parser, {names, List.to_tuple(spans)})
-
-      assert composed.capture_names == {"keyword", "variable", "variable", "function", "class"}
-
-      assert composed |> Highlight.captures_starting_on_line(0, 0, 5) |> Enum.map(&elem(&1, 2)) ==
-               ["function", "variable", "function", "class", "variable"]
+      assert_segments(
+        Highlight.styles_for_line(Highlight.with_semantic(parser, layer), 0, "abc", nil),
+        [{"ab", fg: 0x0000FF}, {"c", []}]
+      )
     end
   end
 
-  describe "styles_for_line/5" do
+  describe "styles_for_line/4" do
     test "empty or non-overlapping input returns unstyled or empty segments" do
       assert_segments(styles({Highlight.new(), []}, "hello world", 0), [
         {"hello world", []}
@@ -662,4 +661,16 @@ defmodule Minga.HighlightTest do
   end
 
   defp joined_text(result), do: Enum.map_join(result, fn {text, _style} -> text end)
+
+  # A semantic layer of one line with records `{start_col, end_col, capture_id}` in the names `@lsp.type.variable`.
+  defp semantic_layer(records),
+    do: SemanticLayer.install(nil, {"@lsp.type.variable"}, semantic_lines(records), 0)
+
+  defp semantic_lines(records),
+    do:
+      {for(
+         {start_col, end_col, id} <- records,
+         into: <<>>,
+         do: LineSpans.line_record(start_col, end_col, id, 0, 2)
+       )}
 end

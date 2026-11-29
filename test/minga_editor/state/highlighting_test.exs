@@ -81,8 +81,8 @@ defmodule MingaEditor.State.HighlightingTest do
   test "semantic revisions follow accepted responses, clears, and buffer retirement" do
     alias MingaEditor.State.LSP
     buffer = self()
-    source = LSP.accept_semantic_tokens(%LSP{}, buffer, 1, ["@lsp.type.variable"], [])
-    replaced = LSP.accept_semantic_tokens(source, buffer, 1, ["@lsp.type.variable"], [])
+    source = LSP.accept_semantic_tokens(%LSP{}, buffer, {"@lsp.type.variable"}, {<<>>}, 0)
+    replaced = LSP.accept_semantic_tokens(source, buffer, {"@lsp.type.variable"}, {<<>>}, 0)
     refute source.semantic_token_revisions[buffer] == replaced.semantic_token_revisions[buffer]
     assert Map.keys(replaced.semantic_token_revisions) == Map.keys(replaced.semantic_tokens)
     assert LSP.clear_semantic_tokens(replaced, buffer).semantic_token_revisions == %{}

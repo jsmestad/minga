@@ -181,13 +181,13 @@ defmodule MingaEditor.UI.PrettifySymbols do
     {conceals, _next} =
       content
       |> String.split("\n")
-      |> Enum.reduce({[], {0, 0}}, fn line_text, {acc, {line, line_start}} ->
+      |> Enum.reduce({[], 0}, fn line_text, {acc, line} ->
         acc =
           hl
-          |> Highlight.captures_starting_on_line(line, line_start, byte_size(line_text))
+          |> Highlight.captures_starting_on_line(line)
           |> Enum.reduce(acc, &conceal_capture(&1, rule_index, line, line_text, &2))
 
-        {acc, {line + 1, line_start + byte_size(line_text) + 1}}
+        {acc, line + 1}
       end)
 
     conceals

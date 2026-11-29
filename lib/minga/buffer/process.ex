@@ -905,6 +905,23 @@ defmodule Minga.Buffer.Process do
           {non_neg_integer(), Minga.Buffer.ChangeLog.sequence()}
   def sync_revision(server), do: GenServer.call(server, :sync_revision)
 
+  @typedoc "Reads the text of a line, without its line break, or returns `nil` past the last line."
+  @type line_reader :: (non_neg_integer() -> String.t() | nil)
+
+  @doc """
+  Runs `fun` in the buffer process on the text at content version `version`, and returns its result with the change sequence of that text.
+
+  `fun` receives the line count and a reader of each line. A caller that needs a few columns of many lines converts them here instead of copying the whole text into its own process; only the result crosses back. Returns `:stale`, without running `fun`, when the buffer is at another version. `fun` runs inside the buffer's process, so it must not raise or block.
+  """
+  @spec read_lines(
+          GenServer.server(),
+          non_neg_integer(),
+          (non_neg_integer(), line_reader() -> result)
+        ) :: {:ok, result, Minga.Buffer.ChangeLog.sequence()} | :stale
+        when result: term()
+  def read_lines(server, version, fun) when is_integer(version) and is_function(fun, 2),
+    do: GenServer.call(server, {:read_lines, version, fun})
+
   @doc "Requests an atomic synchronization snapshot and replies asynchronously to `reply_to`."
   @spec request_sync_snapshot(
           GenServer.server(),
@@ -2866,6 +2883,19 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:sync_revision, _from, state) do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
+  end
+
+  # One split of the text gives every line as a sub-binary, so reading many lines costs one pass over the text.
+  def handle_call({:read_lines, version, fun}, _from, state) do
+    if BufState.version(state) == version do
+      lines =
+        state.document |> Document.content() |> :binary.split("\n", [:global]) |> List.to_tuple()
+
+      result = fun.(tuple_size(lines), &line_at(lines, &1))
+      {:reply, {:ok, result, ChangeLog.sequence(state.change_log)}, state}
+    else
+      {:reply, :stale, state}
+    end
   end
 
   def handle_call({:delete_range, _from_pos, _to_pos}, _from, %{read_only: true} = state) do
@@ -6960,4 +6990,9 @@ defmodule Minga.Buffer.Process do
   defp do_move_right(_col, _max_col, _doc, state) do
     {:reply, :at_boundary, state}
   end
+
+  # The line at `index` of a text split at its line breaks, or nil past the last line.
+  @spec line_at(tuple(), non_neg_integer()) :: String.t() | nil
+  defp line_at(lines, index) when index < tuple_size(lines), do: elem(lines, index)
+  defp line_at(_lines, _index), do: nil
 end

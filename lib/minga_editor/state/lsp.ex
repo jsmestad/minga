@@ -13,6 +13,7 @@ defmodule MingaEditor.State.LSP do
 
   alias MingaEditor.State.LSP.FormatOperation
   alias MingaEditor.State.LSP.PendingRequests
+  alias MingaEditor.UI.Highlight.SemanticLayer
 
   @type server_status :: :starting | :initializing | :ready | :crashed
   @type current_origin_response_kind ::
@@ -34,8 +35,7 @@ defmodule MingaEditor.State.LSP do
           | :code_lens_resolve
   @type pending_request :: PendingRequests.request()
   @type workspace_generation :: PendingRequests.workspace_generation()
-  @type semantic_layer ::
-          {buffer_version :: non_neg_integer(), capture_names :: tuple(), spans :: tuple()}
+  @type semantic_layer :: SemanticLayer.t()
   @type operation_request ::
           {:operation, :references | :rename, MingaEditor.State.Operation.id(),
            MingaEditor.State.Tab.id() | nil}
@@ -336,23 +336,54 @@ defmodule MingaEditor.State.LSP do
     )
   end
 
-  @spec accept_semantic_tokens(t(), pid(), non_neg_integer(), [String.t()], [
-          Minga.Language.Highlight.Span.t()
-        ]) :: t()
-  def accept_semantic_tokens(%__MODULE__{} = lsp, buffer, version, names, spans)
-      when is_pid(buffer) and is_integer(version) and version >= 0 and is_list(names) and
-             is_list(spans) do
-    %{
+  @doc """
+  Installs a buffer's accepted semantic token result: its capture names and the lines of records converted from the text at buffer change `sequence` (`MingaEditor.UI.Highlight.SemanticLayer.install/4`).
+  """
+  @spec accept_semantic_tokens(
+          t(),
+          pid(),
+          tuple(),
+          Minga.Language.Highlight.LineSpans.lines(),
+          Minga.Buffer.ChangeLog.sequence()
+        ) :: t()
+  def accept_semantic_tokens(%__MODULE__{} = lsp, buffer, names, lines, sequence)
+      when is_pid(buffer) and is_tuple(names) and is_tuple(lines) and is_integer(sequence) do
+    layer = SemanticLayer.install(Map.get(lsp.semantic_tokens, buffer), names, lines, sequence)
+    put_semantic_layer(lsp, buffer, layer)
+  end
+
+  @doc """
+  Carries a buffer's semantic tokens through one of its changes, so they stay on their characters until the next result (`MingaEditor.UI.Highlight.SemanticLayer.apply_buffer_change/3`). A buffer without tokens is left alone.
+  """
+  @spec follow_buffer_change(
+          t(),
+          pid(),
+          Minga.Buffer.EditDelta.t() | nil,
+          Minga.Buffer.ChangeLog.sequence()
+        ) :: t()
+  def follow_buffer_change(%__MODULE__{} = lsp, buffer, delta, sequence) when is_pid(buffer) do
+    case Map.fetch(lsp.semantic_tokens, buffer) do
+      # A change the layer already reflects leaves its sequence, and the layer, as they were.
+      {:ok, layer} ->
+        moved = SemanticLayer.apply_buffer_change(layer, delta, sequence)
+
+        if moved.sequence == layer.sequence,
+          do: lsp,
+          else: put_semantic_layer(lsp, buffer, moved)
+
+      :error ->
+        lsp
+    end
+  end
+
+  # A new revision for every change of the layer, so the renderer receives it.
+  @spec put_semantic_layer(t(), pid(), SemanticLayer.t()) :: t()
+  defp put_semantic_layer(lsp, buffer, layer),
+    do: %{
       lsp
-      | semantic_tokens:
-          Map.put(
-            lsp.semantic_tokens,
-            buffer,
-            {version, List.to_tuple(names), List.to_tuple(spans)}
-          ),
+      | semantic_tokens: Map.put(lsp.semantic_tokens, buffer, layer),
         semantic_token_revisions: Map.put(lsp.semantic_token_revisions, buffer, make_ref())
     }
-  end
 
   @spec clear_semantic_tokens(t(), pid()) :: t()
   def clear_semantic_tokens(%__MODULE__{} = lsp, buffer) when is_pid(buffer),
