@@ -1116,6 +1116,8 @@ const grammars = [_]Grammar{
         \\A *modal* editor on the **BEAM**
         \\with `native` <kbd class="key">frontends</kbd>.
         \\
+        \\Inline <b>bold</b> and <i>em</i> HTML.
+        \\
         \\## Install
         \\
         \\1. Clone the [repository](https://example.com).
@@ -1143,10 +1145,28 @@ const grammars = [_]Grammar{
         \\
         \\</details>
         \\
+        \\<div>
+        \\<style>
+        \\p { color: red; }
+        \\</style>
+        \\</div>
+        \\
+        \\````markdown
+        \\Inner *text* <b>x</b>.
+        \\
+        \\```elixir
+        \\x = :ok
+        \\```
+        \\````
+        \\
+        \\```javascript
+        \\const view = html`<p>${x}</p><style>a { margin: 0; }</style>`;
+        \\```
+        \\
         ,
         .quotes = &.{ "`", "``", "```", "\"" },
         .comments = &.{ "<!--", "-->" },
-        .openers = &.{ "# ", "> ", "- ", "[", "(", "*", "**", "_", "<details>", "</details>", "<summary>" },
+        .openers = &.{ "# ", "> ", "- ", "[", "(", "*", "**", "_", "<details>", "</details>", "<summary>", "<b>", "<style>", "{" },
     },
     .{
         .name = "markdown_inline",
@@ -2760,6 +2780,58 @@ test "highlight equivalence: an injected tree with syntax errors is parsed again
     for (0..21) |_| try text.appendSlice(alloc, "set number\n");
     try text.appendSlice(alloc, "lua << EOF\n'print(\"total\")\nEOF\n");
     _ = try expectEditedLikeCold("vim", text.items, 0, 0, "set number\n");
+}
+
+test "highlight equivalence: a nested tree is kept when an edit reparses its parent but misses its own bytes (#4524)" {
+    // A layer's ranges are document offsets, and its parse reads only the bytes inside them, so a fresh parse of the parent that finds the same ranges again needs no new parse of the child.
+    // The layers: the fenced Markdown (depth 1), its paragraph's inline Markdown and its fenced Elixir (2), and the paragraph's HTML (3).
+    const source = "````markdown\nInner *text* <b>x</b>.\n\n```elixir\nx = :ok\n```\n````\n";
+    // Typing in the Elixir block: the fenced Markdown and the Elixir layer take the edit; the paragraph's inline layer and its HTML are kept.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 2, .parsed = 2 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, ":ok").?, 0, "y"),
+    );
+    // Typing in the paragraph's text before the tag: the inline layer is parsed again, and its HTML layer, which starts after the edit, is moved and kept, as is the Elixir layer.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 2, .parsed = 2 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, "text").?, 0, "y"),
+    );
+    // Typing inside the tag reparses the HTML layer too.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 1, .parsed = 3 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, "<b>").? + 1, 0, "y"),
+    );
+}
+
+test "highlight equivalence: a deleted parent region frees the trees of every layer inside it (#4524)" {
+    const alloc = std.testing.allocator;
+    const source = "Intro *x*.\n\n````markdown\nInner *text* <b>x</b>.\n\n```elixir\nx = :ok\n```\n````\n";
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try std.testing.expect(cold.setLanguage("markdown"));
+    {
+        var layers: InjectionLayers = .{};
+        defer layers.deinit();
+        try hl.parseFull(source, &layers);
+        var first = try hl.highlightWithInjections(&layers);
+        first.deinit();
+        // The intro, the fenced Markdown, its paragraph, that paragraph's HTML and the Elixir block.
+        try std.testing.expectEqual(@as(usize, 5), layers.count());
+        try std.testing.expectEqual(layers.count(), highlighter_mod.live_injected_trees);
+
+        // Deleting the fence and everything in it leaves the intro's layer alone.
+        const fence = std.mem.indexOf(u8, source, "````markdown").?;
+        var regions: usize = 0;
+        const edited = try expectMarkdownEditLikeCold(alloc, &hl, &layers, &cold, source, .{ .kind = .delete_delimiter, .start = fence, .old_end = source.len, .text = "" }, &regions);
+        defer alloc.free(edited);
+        try std.testing.expectEqual(@as(usize, 1), layers.count());
+        try std.testing.expectEqual(highlighter_mod.LayerWork{ .kept = 1 }, layers.last);
+        try std.testing.expectEqual(@as(usize, 1), highlighter_mod.live_injected_trees);
+    }
+    try std.testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
 }
 
 test "highlight equivalence: an HTML block split by Markdown content is one HTML document (#4509)" {

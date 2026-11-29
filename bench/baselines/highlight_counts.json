@@ -1,6 +1,6 @@
 {
   "command": "MIX_ENV=test mix run bench/highlight_pipeline.exs --profile ci --update-baseline",
-  "commit": "2e87add3d120d921b6153ea3fe7ddf2b1ce4cb5f",
+  "commit": "9cb485943712b25bb8194dee641fc3787d986ead",
   "counts": {
     "editor.elixir_200.nowrap.doc.full_hydrations": 0,
     "editor.elixir_200.nowrap.end.full_hydrations": 0,
@@ -120,6 +120,20 @@
     "editor.markdown_800.wrap.open_string.full_hydrations": 0,
     "editor.markdown_800.wrap.paragraph.full_hydrations": 0,
     "editor.markdown_800.wrap.start.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.end.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.middle.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.multiline.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.nested.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.open_string.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.paragraph.full_hydrations": 0,
+    "editor.markdown_nested_200.nowrap.start.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.end.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.middle.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.multiline.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.nested.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.open_string.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.paragraph.full_hydrations": 0,
+    "editor.markdown_nested_200.wrap.start.full_hydrations": 0,
     "parser.elixir_200.cold.injected_parses": 22,
     "parser.elixir_200.doc.injected_parses": 2,
     "parser.elixir_200.end.injected_parses": 0,
@@ -191,7 +205,15 @@
     "parser.markdown_800.multiline.injected_parses": 1,
     "parser.markdown_800.open_string.injected_parses": 1,
     "parser.markdown_800.paragraph.injected_parses": 1,
-    "parser.markdown_800.start.injected_parses": 1
+    "parser.markdown_800.start.injected_parses": 1,
+    "parser.markdown_nested_200.cold.injected_parses": 77,
+    "parser.markdown_nested_200.end.injected_parses": 1,
+    "parser.markdown_nested_200.middle.injected_parses": 1,
+    "parser.markdown_nested_200.multiline.injected_parses": 1,
+    "parser.markdown_nested_200.nested.injected_parses": 2,
+    "parser.markdown_nested_200.open_string.injected_parses": 1,
+    "parser.markdown_nested_200.paragraph.injected_parses": 1,
+    "parser.markdown_nested_200.start.injected_parses": 1
   },
   "fixtures": {
     "elixir_200": "9c7f99b7c1824021e366d28ed8c3c3558b6d3533df984d7852734b5c5fb5f62f",
@@ -202,7 +224,8 @@
     "go_800": "5fb344e36d8828682a33b2448f7c4d4b55981372995d77ca98d75b59179fcbbb",
     "markdown_200": "2f946c0fbb3aef51d2ae05a0e4bca95e501fe1e3fefda2f0593432777b0a2dbb",
     "markdown_7000": "a6b4ef6adbfaedf021448019fef83ba7467d8ab6c82654375985eaae0f47f98d",
-    "markdown_800": "143f98176ef2ea5d0c2f9ae3296e6bef8906fe093bc4690a238ad9c45f311f59"
+    "markdown_800": "143f98176ef2ea5d0c2f9ae3296e6bef8906fe093bc4690a238ad9c45f311f59",
+    "markdown_nested_200": "e0c76338e89c8b84183a41275a94439ea88ec5f7ed83912cde987e7eec09055a"
   },
   "schema": "minga.highlight_counts.baseline.v1",
   "ticket": 4472

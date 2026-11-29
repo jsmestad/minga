@@ -4451,6 +4451,98 @@ test "highlighter: at the nested-layer limit depth 1 stays whole and later neste
     // included, is moved and kept.
     try std.testing.expectEqual(LayerWork{ .kept = 5, .parsed = 1 }, layers.last);
 }
+
+/// How many injected layers in `layers` are in `language`. A combined layer counts once, however many ranges it has.
+fn countLayers(layers: *const InjectionLayers, language: []const u8) usize {
+    var count: usize = 0;
+    for (layers.layers.items) |layer| count += @intFromBool(std.mem.eql(u8, layer.language, language));
+    return count;
+}
+
+test "highlighter: HTML inside a Markdown paragraph is highlighted as HTML at depth 2, and is the language there" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    const source = "A paragraph with <b>bold</b> text.\n\nAnother with <i>one</i>.\n";
+    try hl.parse(source);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    var result = try hl.highlightWithInjections(&layers);
+    defer result.deinit();
+
+    // Each paragraph's inline tags are one HTML document, of that paragraph alone.
+    try std.testing.expectEqual(@as(usize, 4), layers.count());
+    try std.testing.expectEqual(@as(usize, 2), countLayers(&layers, "markdown_inline"));
+    try std.testing.expectEqual(@as(usize, 2), countLayers(&layers, "html"));
+    try std.testing.expectEqual(LayerWork{ .parsed = 4 }, layers.last);
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "b", 0, "tag"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "b", 22, "tag"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "i", std.mem.indexOf(u8, source, "<i>").?, "tag"));
+
+    // The deepest ranges come first, so the first range that contains a byte is the innermost language there.
+    try std.testing.expectEqualStrings("html", result.injection_ranges[0].language);
+    try std.testing.expectEqualStrings("markdown_inline", result.injection_ranges[result.injection_ranges.len - 1].language);
+    const tag: u32 = @intCast(std.mem.indexOf(u8, source, "<b>").?);
+    try std.testing.expectEqualStrings("html", hl.languageAt(result.injection_ranges, tag + 1).?);
+    try std.testing.expectEqualStrings("markdown_inline", hl.languageAt(result.injection_ranges, tag + 4).?);
+    try std.testing.expectEqualStrings("markdown", hl.languageAt(result.injection_ranges, @intCast(source.len - 1)).?);
+}
+
+test "highlighter: CSS in an HTML block's style element, and in an HTML template of fenced JavaScript, is highlighted at its depth" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    const source =
+        \\<div>
+        \\<style>
+        \\p { color: red; }
+        \\</style>
+        \\</div>
+        \\
+        \\```javascript
+        \\const view = html`<p>hi</p><style>a { margin: 0; }</style>`;
+        \\```
+        \\
+    ;
+    try hl.parse(source);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    var result = try hl.highlightWithInjections(&layers);
+    defer result.deinit();
+
+    // The HTML block (depth 1) and its CSS (2); the fenced JavaScript (1), its HTML template (2) and that template's CSS (3).
+    try std.testing.expectEqual(@as(usize, 5), layers.count());
+    try std.testing.expectEqual(@as(usize, 2), countLayers(&layers, "html"));
+    try std.testing.expectEqual(@as(usize, 2), countLayers(&layers, "css"));
+    try std.testing.expectEqual(@as(usize, 1), countLayers(&layers, "javascript"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "color", 0, "property"));
+    try std.testing.expectEqual(@as(?u16, 3), layerOfSpan(&result, source, "margin", 0, "property"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "p", std.mem.indexOf(u8, source, "html`").?, "tag"));
+    const css: u32 = @intCast(std.mem.indexOf(u8, source, "margin").?);
+    try std.testing.expectEqualStrings("css", hl.languageAt(result.injection_ranges, css).?);
+}
+
+test "highlighter: a fenced block inside a fenced Markdown block is highlighted in its own language" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    const source = "````markdown\nInner *text*.\n\n```elixir\nx = :ok\n```\n````\n";
+    try hl.parse(source);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    var result = try hl.highlightWithInjections(&layers);
+    defer result.deinit();
+
+    // The fenced Markdown at depth 1; its paragraph's inline Markdown and its fenced Elixir at depth 2.
+    try std.testing.expectEqual(@as(usize, 3), layers.count());
+    try std.testing.expectEqual(@as(usize, 1), countLayers(&layers, "markdown"));
+    try std.testing.expectEqual(@as(usize, 1), countLayers(&layers, "markdown_inline"));
+    try std.testing.expectEqual(@as(usize, 1), countLayers(&layers, "elixir"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "*text*", 0, "markup.italic"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, ":ok", 0, "string.special.symbol"));
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, ":ok").?)).?);
+}
+
 test "highlighter: an edit inside a multi-line string keeps one span for the string" {
     // The string span starts before the edited line and an escape span lies between them in start order.
     const elixir = "x = \"\"\"\na\\tb\nc\n\"\"\"\n";
