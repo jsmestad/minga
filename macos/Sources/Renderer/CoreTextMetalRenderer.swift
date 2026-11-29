@@ -293,8 +293,36 @@ final class CoreTextMetalRenderer {
     /// Generation of the last GPU-completed presentation whose candidate resources were promoted.
     private(set) var lastCompletedPresentationGeneration: UInt64 = 0
     private var lastDisplayedInteractionGeneration: UInt64 = 0
-    // Only GPU-terminal attempts with a still-outstanding compositor receipt.
-    private var displayWaitCancellations: [UInt64: @MainActor () -> Void] = [:]
+    private enum DisplayReceipt {
+        case reported(CFTimeInterval)
+        case expired
+        case invalidated
+    }
+
+    private struct DisplayReceiptWait {
+        enum State {
+            case scheduling(CFTimeInterval?)
+            case waiting(DispatchTime)
+        }
+
+        var state: State = .scheduling(nil)
+        let settle: @MainActor (DisplayReceipt) -> Void
+    }
+
+    // Match Metal's bounded drawable acquisition wait. This deadline retires an attempt, never accepts a display.
+    private static let displayReceiptTimeout: DispatchTimeInterval = .seconds(1)
+    private var displayReceipts: [UInt64: DisplayReceiptWait] = [:]
+    private var nextDisplayReceiptDeadline: DispatchTime?
+    private lazy var displayReceiptTimer: any DispatchSourceTimer = {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.expireDisplayReceipts(at: .now())
+            }
+        }
+        timer.activate()
+        return timer
+    }()
     private let bgPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
 
@@ -2107,52 +2135,49 @@ final class CoreTextMetalRenderer {
                 } else {
                     candidateTextLayout
                 }
-                var schedulingCompleted = false
-                var reportedTime: CFTimeInterval?
-                var settled = false
-                let recordsStartup = ProcessInfo.processInfo.environment["MINGA_STARTUP_TIMER"] == "1"
-                let receiveDisplay: NativeDisplayReceipt = { [weak self] timestamp in
-                    guard !settled else { return }
-                    guard schedulingCompleted else {
-                        reportedTime = timestamp
-                        return
-                    }
-                    settled = true
+                self.displayReceipts[generation] = DisplayReceiptWait { [weak self] receipt in
                     guard let self, surfaceIsCurrent(), self.configurationEpoch == candidateConfigurationEpoch,
                           generation > self.lastDisplayedInteractionGeneration else {
                         finish(.retired)
                         return
                     }
-                    guard timestamp > 0 else {
+                    switch receipt {
+                    case .reported(let timestamp) where timestamp > 0:
+                        self.lastDisplayedInteractionGeneration = generation
+                        if ProcessInfo.processInfo.environment["MINGA_STARTUP_TIMER"] == "1" {
+                            recordStartupPhase("drawable_presented", frameSequence: presentationFrame.frameSeq,
+                                               presentedTime: timestamp)
+                        }
+                        onInteractionPresented(presentedSnapshot, presentedTextLayout, candidateGeometry)
+                        finish(.retired)
+                        self.retireDisplayWaits(olderThan: generation)
+                    case .reported:
                         finish(.displayFailed)
-                        return
+                    case .expired:
+                        os_signpost(.event, log: renderLog, name: "DisplayReceiptExpired",
+                                    signpostID: renderSignpostID, "frame=%{public}u generation=%{public}llu",
+                                    presentationFrame.frameSeq, generation)
+                        finish(.displayFailed)
+                    case .invalidated:
+                        finish(.retired)
                     }
-                    self.lastDisplayedInteractionGeneration = generation
-                    if recordsStartup {
-                        recordStartupPhase("drawable_presented", frameSequence: presentationFrame.frameSeq,
-                                           presentedTime: timestamp)
-                    }
-                    onInteractionPresented(presentedSnapshot, presentedTextLayout, candidateGeometry)
-                    finish(.retired)
                 }
-                self.factories.observeDisplay(drawable, receiveDisplay)
+                self.factories.observeDisplay(drawable) { [weak self] timestamp in
+                    self?.receiveDisplayReceipt(timestamp, generation: generation)
+                }
 
                 displayScheduled = true
                 self.factories.schedulePresentation(scheduleBuffer, drawable) { [weak self] completed, status in
-                    guard !settled else { return }
                     guard let self, surfaceIsCurrent() else {
-                        settled = true
                         finish(.retired)
                         return
                     }
                     guard self.configurationEpoch == candidateConfigurationEpoch else {
                         discardSuperseded(self)
-                        settled = true
                         finish(.retired)
                         return
                     }
                     guard completed else {
-                        settled = true
                         self.recordNativeFailure(NativePresentationFailure(
                             phase: .completion, dimension: .presentationSchedule,
                             frameSequence: presentationInputSeq, reason: .completion
@@ -2182,16 +2207,9 @@ final class CoreTextMetalRenderer {
                     } else {
                         discardSuperseded(self)
                     }
-                    schedulingCompleted = true
-                    if let reportedTime {
-                        receiveDisplay(reportedTime)
-                    } else if surfaceIsCurrent(), self.configurationEpoch == candidateConfigurationEpoch {
-                        self.displayWaitCancellations[generation] = {
-                            settled = true
-                            finish(.retired)
-                        }
+                    if surfaceIsCurrent(), self.configurationEpoch == candidateConfigurationEpoch {
+                        self.waitForDisplayReceipt(generation)
                     } else {
-                        settled = true
                         finish(.retired)
                     }
                 }
@@ -2251,15 +2269,80 @@ final class CoreTextMetalRenderer {
 
     var inFlightPresentationCount: Int { presentationGeneration.inFlightCount }
 
-    func cancelPendingDisplayReceipts() {
-        while let (generation, cancel) = displayWaitCancellations.first {
-            displayWaitCancellations.removeValue(forKey: generation)
-            cancel()
+    private func receiveDisplayReceipt(_ timestamp: CFTimeInterval, generation: UInt64) {
+        switch displayReceipts[generation]?.state {
+        case .scheduling(nil):
+            displayReceipts[generation]?.state = .scheduling(timestamp)
+        case .waiting(let deadline):
+            settleDisplayReceipt(generation, as: .now() < deadline ? .reported(timestamp) : .expired)
+        case .scheduling, nil:
+            break
         }
     }
 
+    private func waitForDisplayReceipt(_ generation: UInt64) {
+        guard case .scheduling(let alreadyReported) = displayReceipts[generation]?.state else { return }
+        guard generation > lastDisplayedInteractionGeneration else {
+            settleDisplayReceipt(generation, as: .invalidated)
+            return
+        }
+        if let alreadyReported {
+            settleDisplayReceipt(generation, as: .reported(alreadyReported))
+        } else {
+            // Only GPU-terminal work can expire and release its reusable slot.
+            displayReceipts[generation]?.state = .waiting(.now() + Self.displayReceiptTimeout)
+            scheduleDisplayReceiptDeadline()
+        }
+    }
+
+    private func scheduleDisplayReceiptDeadline() {
+        var next: DispatchTime?
+        for receipt in displayReceipts.values {
+            guard case .waiting(let deadline) = receipt.state else { continue }
+            if next.map({ deadline < $0 }) ?? true { next = deadline }
+        }
+        guard next != nextDisplayReceiptDeadline else { return }
+        nextDisplayReceiptDeadline = next
+        displayReceiptTimer.schedule(deadline: next ?? .distantFuture)
+    }
+
+    func expireDisplayReceipts(at now: DispatchTime) {
+        // A one-shot dispatch timer can fire early. Keep the same deadline armed until it is due.
+        if let deadline = nextDisplayReceiptDeadline, now < deadline {
+            displayReceiptTimer.schedule(deadline: deadline)
+            return
+        }
+        while let generation = displayReceipts.first(where: {
+            guard case .waiting(let deadline) = $0.value.state else { return false }
+            return deadline <= now
+        })?.key {
+            settleDisplayReceipt(generation, as: .expired)
+        }
+    }
+
+    func cancelPendingDisplayReceipts() { retireDisplayWaits() }
+
+    private func retireDisplayWaits(olderThan generation: UInt64? = nil) {
+        while let waitingGeneration = displayReceipts.first(where: { entry in
+            guard case .waiting = entry.value.state else { return false }
+            return generation.map { entry.key < $0 } ?? true
+        })?.key {
+            settleDisplayReceipt(waitingGeneration, as: .invalidated)
+        }
+    }
+
+    private func takeDisplayReceipt(_ generation: UInt64) -> DisplayReceiptWait? {
+        let receipt = displayReceipts.removeValue(forKey: generation)
+        if let receipt, case .waiting = receipt.state { scheduleDisplayReceiptDeadline() }
+        return receipt
+    }
+
+    private func settleDisplayReceipt(_ generation: UInt64, as receipt: DisplayReceipt) {
+        takeDisplayReceipt(generation)?.settle(receipt)
+    }
+
     private func retirePresentationGeneration(_ generation: UInt64) {
-        displayWaitCancellations.removeValue(forKey: generation)
+        _ = takeDisplayReceipt(generation)
         let priorCount = presentationGeneration.inFlightCount
         presentationGeneration.retire(generation)
         notifyCapacityAvailableIfNeeded(priorCount: priorCount)

@@ -1024,7 +1024,7 @@ struct NativeRenderResourcesTests {
     @Test("a saturated native drawable pool does not block the main actor")
     @MainActor func saturatedDrawablePoolDoesNotBlockMainActor() async throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let renderer = try #require(CoreTextMetalRenderer())
+        let renderer = try #require(CoreTextMetalRenderer(device: device, factories: nativeTestFactories()))
         let layer = CAMetalLayer()
         layer.device = device
         layer.drawableSize = CGSize(width: 64, height: 64)

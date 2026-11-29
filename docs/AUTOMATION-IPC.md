@@ -30,6 +30,8 @@ The receipt separates three facts: `admitted` means the local service accepted t
 
 Terminal outcomes are explicit. `rejected` means the BEAM could not apply the request. `presentation_failed`, `hidden`, and `unavailable` distinguish failed rendering, a hidden surface, and a missing native prerequisite. `superseded` means a newer target replaced the requested target before it became ready. `timeout` and `cancelled` describe the wait rather than the editor action. `app_replaced`, `core_replaced`, `expired`, and `unknown` mean the supplied receipt identity cannot be observed in the current generation. Failed receipts include a machine-readable outcome and may include a human-readable `detail`. After admission, even timeout or transport failure output preserves the accepted receipt identity. A lost response can leave execution indeterminate, so look up the saved receipt before deciding whether to retry.
 
+The renderer also bounds a draw whose Metal work completed but whose display callback never arrived. It retires that attempt without changing the last visible layout. A retry of the same target still needs its own display receipt before it can report ready.
+
 Receipts are intentionally bounded. Minga accepts at most 64 active operations and 64 waiters, retains at most 128 terminal receipts for 60 seconds, and converts an operation that receives no native result within 30 seconds to `indeterminate`. Expired receipts retain no view or frame resources. The receipt includes `last_visible` when a newer attempted presentation fails, so callers can distinguish the failed target from the prior valid target, application revision, and frame.
 
 ## Inspect and navigate the native editor

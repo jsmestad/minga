@@ -1388,7 +1388,8 @@ struct ContentViewTests {
         anchorTop: UInt32,
         inputSeq: UInt32 = 0,
         cursorCol: UInt16 = 0,
-        presentationTarget: PresentationTarget? = nil
+        presentationTarget: PresentationTarget? = nil,
+        textPresentationID: UInt64? = nil
     ) throws -> CommittedEditorSnapshot {
         dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
         if frameSeq == 1 {
@@ -1396,6 +1397,9 @@ struct ContentViewTests {
         }
         dispatcher.dispatch(.guiWindowContent(data: try nativeInteractionContent(anchorTop: anchorTop, cursorCol: cursorCol)))
         if let presentationTarget { dispatcher.dispatch(.presentationTarget(presentationTarget)) }
+        if let textPresentationID {
+            dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: textPresentationID))
+        }
         dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: inputSeq))
         return try #require(dispatcher.committedEditorSnapshot)
     }
@@ -1578,6 +1582,102 @@ struct ContentViewTests {
         #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
     }
 
+    @Test("a missing display callback releases one retry and a late callback cannot publish", arguments: [false, true])
+    func missingDisplayReceiptSettlesOnce(retryExpires: Bool) async throws {
+        var displayCallbacks: [NativeDisplayReceipt] = []
+        var scheduled: [NativeCommandCompletion] = []
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false) { factories in
+            factories.observeDisplay = { _, display in displayCallbacks.append(display) }
+            factories.schedulePresentation = { _, _, complete in scheduled.append(complete) }
+        }
+        let renderer = fixture.view.coreTextRenderer
+        let dispatcher = fixture.dispatcher
+        var results: [NativeOperationResult] = []
+        var leaseStates: [TextPresentationState] = []
+        dispatcher.onOperationNativeResult = { results.append($0) }
+        dispatcher.textPresentationLeases.onState = { windowID, id, state in
+            if windowID == 1, id == 91 { leaseStates.append(state) }
+        }
+        dispatcher.dispatch(.presentationOperation(PresentationOperation(
+            operationID: 21, targetToken: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+        )))
+        _ = try commitScrollFrame(dispatcher, frameSeq: 1, anchorTop: 10,
+                                 presentationTarget: PresentationTarget(
+                                     token: 17, windowID: 1, applicationRevision: 1, focusRequired: false
+                                 ), textPresentationID: 91)
+
+        func submit() throws -> Int {
+            let gpu = fixture.completions.completions.count
+            let index = scheduled.count
+            fixture.view.draw(fixture.view.bounds)
+            try #require(fixture.completions.completions.count == gpu + 1)
+            fixture.completions.complete(gpu)
+            try #require(fixture.completions.completions.count == gpu + 2)
+            fixture.completions.complete(gpu + 1)
+            try #require(scheduled.count == index + 1 && displayCallbacks.count == index + 1)
+            return index
+        }
+
+        let first = try submit()
+        let second = try submit()
+        let silent = try submit()
+        for index in [first, second] {
+            scheduled[index](true, Int(MTLCommandBufferStatus.completed.rawValue))
+            displayCallbacks[index](0)
+        }
+        renderer.expireDisplayReceipts(at: .distantFuture)
+        #expect(renderer.inFlightPresentationCount == 1)
+        #expect(dispatcher.pendingPresentationFrame()?.frameSeq == 1)
+        #expect(results.isEmpty)
+
+        scheduled[silent](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        renderer.expireDisplayReceipts(at: DispatchTime(uptimeNanoseconds: 0))
+        #expect(renderer.inFlightPresentationCount == 1)
+        renderer.expireDisplayReceipts(at: .distantFuture)
+        #expect(dispatcher.visibleEditorSnapshot == nil)
+        #expect(results.isEmpty)
+        #expect(renderer.inFlightPresentationCount == 0)
+        #expect(dispatcher.pendingPresentationFrame()?.frameSeq == 1)
+
+        let retry = try submit()
+        scheduled[retry](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        displayCallbacks[silent](1)
+        #expect(dispatcher.visibleEditorSnapshot == nil)
+        #expect(leaseStates.isEmpty)
+        #expect(renderer.inFlightPresentationCount == 1)
+        if retryExpires {
+            renderer.expireDisplayReceipts(at: .distantFuture)
+            displayCallbacks[retry](1)
+            renderer.expireDisplayReceipts(at: .distantFuture)
+            #expect(results.map(\.outcome) == [.presentationFailed])
+            #expect(dispatcher.visibleEditorSnapshot == nil)
+        } else {
+            displayCallbacks[retry](1)
+            renderer.expireDisplayReceipts(at: .distantFuture)
+            #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 1)
+            #expect(leaseStates == [.active])
+            for _ in 0..<20 where results.isEmpty { await Task.yield() }
+            try #require(results.count == 1)
+            let ready = results[0]
+            #expect(ready.outcome == .ready && ready.operationID == 21)
+            #expect(ready.evidence.boundary == .metalDrawableCompleted && ready.evidence.frameSeq == 1)
+        }
+        #expect(renderer.inFlightPresentationCount == 0)
+
+        _ = try commitScrollFrame(dispatcher, frameSeq: 2, anchorTop: 11, textPresentationID: 92)
+        let older = try submit()
+        let replacement = try submit()
+        scheduled[replacement](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        displayCallbacks[replacement](2)
+        #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 2)
+        #expect(leaseStates == (retryExpires ? [.discarded] : [.active, .discarded]))
+        #expect(renderer.inFlightPresentationCount == 1)
+        scheduled[older](true, Int(MTLCommandBufferStatus.completed.rawValue))
+        #expect(renderer.inFlightPresentationCount == 0)
+        displayCallbacks[older](3)
+        #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 2)
+    }
+
     @Test("a deferred draw can display the exact frame after the earlier retry drops")
     func deferredDrawSettlesDroppedRetry() async throws {
         var scheduled: ReadbackDrawable?
@@ -1653,6 +1753,7 @@ struct ContentViewTests {
         #expect(fixture.view.inFlightNativePresentationCountForTesting == 1)
         fixture.window.contentView = nil
         #expect(fixture.view.inFlightNativePresentationCountForTesting == 0)
+        fixture.view.coreTextRenderer.expireDisplayReceipts(at: .distantFuture)
         drawable.show()
         #expect(fixture.dispatcher.visibleEditorSnapshot == nil)
     }
