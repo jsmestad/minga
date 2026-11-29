@@ -25,7 +25,7 @@
     │    No extensions installed.                                                                                  │
     │    Extensions add languages, tools and commands.                                                             │
     │                                                                                                              │
-    │  ▌ Open your config  SPC f p                                                                                 │
+    │  ▌ Open your config                                                                                 SPC f p  │
     │                                                                                                              │
     │                                                                                                              │
     │                                                                                                              │

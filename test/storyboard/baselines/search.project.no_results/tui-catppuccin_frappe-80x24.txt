@@ -18,9 +18,9 @@
     │    No results for “limit_lable”.                                     │
     │    Ignored and hidden files were skipped.                            │
     │                                                                      │
-    │  ▌ Search ignored files too  -- -u                                   │
-    │    Search hidden files too  --hidden                                 │
-    │    Search all files  -- -uu                                          │
+    │  ▌ Search ignored files too                                   -- -u  │
+    │    Search hidden files too                                 --hidden  │
+    │    Search all files                                          -- -uu  │
     │                                        ⌃J ⌃K move  ↩ run  esc close  │
     ╰──────────────────────────────────────────────────────────────────────╯
 

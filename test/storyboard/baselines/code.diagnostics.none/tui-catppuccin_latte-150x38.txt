@@ -24,8 +24,8 @@
       ~        │    No problems in this file.                                                                                         │
       ~        │    No language server checks this file.                                                                              │
       ~        │                                                                                                                      │
-      ~        │  ▌ Install a language server  SPC c l I                                                                              │
-      ~        │    Show what ran  SPC c l i                                                                                          │
+      ~        │  ▌ Install a language server                                                                              SPC c l I  │
+      ~        │    Show what ran                                                                                          SPC c l i  │
       ~        │                                                                                                                      │
       ~        │                                                                                                                      │
       ~        │                                                                                                                      │

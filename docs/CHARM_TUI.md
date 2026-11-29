@@ -45,6 +45,8 @@ The Charm renderer targets the Semantic UI path, not the legacy cell-grid path. 
 - file tree, including BEAM-gated zero-latency local selection preview for unmodified j/k and Up/Down
 - picker, picker preview, completion, and which-key overlays. The picker moves its local highlight only for keys whose BEAM offer permits a preview. A changed list revision drops the preview before it can activate a stale row. The TUI reports how many rows it draws (`picker_fit`), and the BEAM pages by that count.
 
+When an empty picker offers next steps, their shortcuts line up at the trailing edge. A long label shortens before its shortcut does. File paths in ordinary picker rows still follow their labels inline.
+
 It renders roughly 9 of the shared-chrome components today. Decoding and rendering the remaining components is tracked in #2100, and overall cross-frontend coverage is tracked in the Semantic UI inventory (#2113).
 
 Keyboard-local presentation follows the committed `gui_focus_owner`, not whichever overlay is visible. `Model.Update` resolves that single fact before preview navigation, preview activation, agent shortcuts, or transcript-key scrolling. Visibility still says whether candidates can be presented; it does not grant them keyboard ownership. Missing or invalid ownership disables local interception and leaves the key routed to the BEAM. A retained preview cannot capture Enter after another surface takes focus.
