@@ -181,12 +181,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
       end)
     end
 
-    defp keyframe_diagnostics(resident, diagnostics) do
+    defp keyframe_diagnostics(resident, diagnostics, overrides \\ []) do
       {_state, semantics} =
         ResidentSemanticState.build(
           nil,
-          input(resident, hydration_result(), Decorations.new(),
-            diagnostics_snapshot: {1, diagnostics}
+          input(
+            resident,
+            hydration_result(),
+            Decorations.new(),
+            [diagnostics_snapshot: {1, diagnostics}] ++ overrides
           )
         )
 
@@ -265,6 +268,56 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
 
       after_delta = frontend_diagnostics(held, delta, semantics.diagnostics)
       assert Enum.map(after_delta, & &1.start_row) == [1, 4]
+    end
+
+    test "a restyled wrapped line keeps its diagnostics on the frontend when it gains a row" do
+      # Line 1 wraps onto two rows, then onto three. Its diagnostic starts on its last row, which moves from rank 2
+      # to rank 3. The diagnostics on the lines after it move down by one row.
+      diagnostics = [diagnostic(1, 7), diagnostic(2, 2), diagnostic(3)]
+
+      before_rows =
+        List.flatten([
+          entry(0, "a"),
+          wrapped_entries(1, ["bbbb", "cccc"]),
+          wrapped_entries(2, ["dd", "ee"]),
+          entry(3, "f")
+        ])
+
+      first = resident_rows(before_rows, 4, 1)
+
+      {state, keyframe} =
+        ResidentSemanticState.build(
+          nil,
+          input(first, hydration_result(), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics},
+            wrapped?: true
+          )
+        )
+
+      {:replace, held} = keyframe.diagnostics
+      assert Enum.map(held, & &1.start_row) == [2, 4, 5]
+
+      rewrapped = wrapped_entries(1, ["bbb", "bcc", "cc"])
+
+      after_rows =
+        List.flatten([entry(0, "a"), rewrapped, wrapped_entries(2, ["dd", "ee"]), entry(3, "f")])
+
+      second = resident_rows(after_rows, 4, 2)
+      {:ok, delta} = RowDelta.new(6, 7, [RowSplice.new(1, 2, Enum.map(rewrapped, & &1.row))])
+
+      # The restyle replaces source line 1 in place, though its rows grow from two to three.
+      {_state, semantics} =
+        ResidentSemanticState.build(
+          state,
+          input(second, result(delta, rewrapped, [{1, 1, 1}]), Decorations.new(),
+            diagnostics_snapshot: {1, diagnostics},
+            wrapped?: true
+          )
+        )
+
+      after_delta = frontend_diagnostics(held, delta, semantics.diagnostics)
+      assert Enum.map(after_delta, & &1.start_row) == [3, 5, 6]
+      assert after_delta == keyframe_diagnostics(second, diagnostics, wrapped?: true)
     end
   end
 
@@ -379,9 +432,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
     )
   end
 
-  defp diagnostic(line) do
+  defp diagnostic(line, col \\ 0) do
     %Diagnostic{
-      range: %{start_line: line, start_col: 0, end_line: line, end_col: 1},
+      range: %{start_line: line, start_col: col, end_line: line, end_col: col + 1},
       severity: :warning,
       message: "warning"
     }
@@ -396,8 +449,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
         {splice.start_index, splice.delete_count, RowSplice.insert_count(splice)}
       end)
 
-    %{row_delta: delta, inserted_payloads: inserted_payloads, source_splices: source_splices}
+    result(delta, inserted_payloads, source_splices)
   end
+
+  # A wrapped line's source splice cannot be derived from its row splice, so wrapped cases pass it.
+  defp result(delta, inserted_payloads, source_splices),
+    do: %{row_delta: delta, inserted_payloads: inserted_payloads, source_splices: source_splices}
 
   defp empty_delta(count), do: row_delta(count, [])
 
@@ -437,6 +494,34 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticStateTest do
       composed_end_utf16: String.length(text),
       indent_width: 0,
       row_width: String.length(text)
+    }
+  end
+
+  # The rows of one source line wrapped at the given ASCII pieces, with row ids as `row/2` gives the first row.
+  defp wrapped_entries(line, pieces) do
+    whole = Enum.join(pieces)
+    source_map = SourceOffsetMap.new(whole, whole, Decorations.new(), line)
+
+    {rows, _end} =
+      pieces
+      |> Enum.with_index()
+      |> Enum.map_reduce(0, fn {piece, index}, first ->
+        last = first + byte_size(piece)
+        slice = SourceOffsetMap.slice(source_map, first, last, first, last)
+        {VisualRow.new(wrapped_row(line, piece, index), slice, first, last, 0), last}
+      end)
+
+    rows
+  end
+
+  defp wrapped_row(line, text, 0), do: row(line, text)
+
+  defp wrapped_row(line, text, index) do
+    %Row{
+      row(line, text)
+      | row_id: Row.stable_id(:wrap_continuation, line + 1, index),
+        row_type: :wrap_continuation,
+        visual_index: index
     }
   end
 
