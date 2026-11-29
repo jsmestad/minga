@@ -48,7 +48,9 @@ defmodule Minga.LSP.SemanticTokens do
   alias Minga.Language.Highlight.LineSpans
   alias Minga.LSP.PositionEncoding
 
-  @semantic_layer 2
+  # Above every tree-sitter layer: the parser numbers an embedded language's spans by their depth,
+  # up to its depth limit.
+  @semantic_layer 0xFFFF
   @max_u32 0xFFFF_FFFF
   @max_capture_id 0xFFFF
 
@@ -61,6 +63,12 @@ defmodule Minga.LSP.SemanticTokens do
   Tokens packed by `pack/2`, 14 bytes each in token order: `line:u32, start_char:u32, length:u32, capture_id:u16`. Values above the 32-bit range are clamped; positions and lengths that large already lie past any line.
   """
   @type packed :: binary()
+
+  @doc """
+  The layer of every semantic token record, #{@semantic_layer}: the highest a line record can carry, so a token takes priority over every tree-sitter span, at any depth of embedded language.
+  """
+  @spec layer() :: 0..0xFFFF
+  def layer, do: @semantic_layer
 
   @doc """
   Decodes a delta-encoded semantic token array from LSP.

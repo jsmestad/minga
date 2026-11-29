@@ -10,7 +10,7 @@ defmodule MingaEditor.UI.Highlight do
 
   ## The semantic layer
 
-  Semantic tokens from a language server are a second line store, a `MingaEditor.UI.Highlight.SemanticLayer` with its own capture names, which `MingaEditor.State.LSP` keeps per buffer. The renderer attaches it with `with_semantic/2`. The painters read a line's records from both stores, the parser's first, and resolve each record's capture name in the names of the store it came from. Semantic records are at layer 2, above every parser layer, so they win where they overlap. `cursor/1` and `lines_changed_since/2` cover both stores, so a token result that changes three lines makes three candidates. `scope_at/3` and `captures_starting_on_line/2` read the parser's records only.
+  Semantic tokens from a language server are a second line store, a `MingaEditor.UI.Highlight.SemanticLayer` with its own capture names, which `MingaEditor.State.LSP` keeps per buffer. The renderer attaches it with `with_semantic/2`. The painters read a line's records from both stores, the parser's first, and resolve each record's capture name in the names of the store it came from. Semantic records are at `Minga.LSP.SemanticTokens.layer/0`, above every parser layer at any depth of embedded language, so they win where they overlap. `cursor/1` and `lines_changed_since/2` cover both stores, so a token result that changes three lines makes three candidates. `scope_at/3` and `captures_starting_on_line/2` read the parser's records only.
   """
 
   alias Minga.Core.Face
@@ -472,7 +472,9 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns the tree-sitter scope at byte column `col` of buffer line `line`, from the line store.
 
-  Among the non-internal records that cover the column, a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
+  Among the records that cover the column, leaving out internal captures and Markdown's prose captures (`markup.*` other than `markup.raw`), a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
+
+  Prose captures describe text, not code, so the span they sit in decides: a heading or emphasis in an Elixir doc string is `:comment`, like the rest of the doc, while its inline code and fenced code are code. In a Markdown file nothing lies under them, and they stay `:code`.
 
   Only the parser's records are read, never semantic spans: the Editor's highlights, which every caller holds, have none.
 
@@ -498,9 +500,18 @@ defmodule MingaEditor.UI.Highlight do
   @spec scope_winner(placed(), t(), non_neg_integer(), placed() | nil) :: placed() | nil
   defp scope_winner({record, _index} = placed, hl, col, winner) do
     if covers?(record, col) and not internal_capture?(hl, record.capture_id) and
-         precedes?(record, winner),
+         not prose_capture?(hl, record.capture_id) and precedes?(record, winner),
        do: placed,
        else: winner
+  end
+
+  @spec prose_capture?(t(), capture()) :: boolean()
+  defp prose_capture?(hl, capture) do
+    case capture_name_at(hl, capture) do
+      "markup.raw" <> _ -> false
+      "markup." <> _ -> true
+      _ -> false
+    end
   end
 
   @spec covers?(Record.t(), non_neg_integer()) :: boolean()
@@ -790,8 +801,9 @@ defmodule MingaEditor.UI.Highlight do
   # Tree-sitter queries emit captures on both parent and child nodes. The
   # correct rendering is *innermost-wins*: a child node's capture overrides
   # its parent's capture for the child's byte range. The parent's style
-  # resumes after the child ends. Injection spans (layer > 0) always beat
-  # outer spans (layer 0) at the same position.
+  # resumes after the child ends. An injected language's spans (layer > 0,
+  # its depth of embedding) always beat the spans of the layers it is
+  # embedded in at the same position, and semantic tokens beat them all.
   #
   # Algorithm:
   #   1. Convert overlapping spans to boundary events (:open / :close)

@@ -15,17 +15,17 @@ defmodule MingaEditor.State.ExtensionSurfaces do
         }
 
   defstruct events_registry: Minga.EventBus,
-            sidebar_registry: MingaEditor.Extension.Sidebar,
+            sidebar_registry: nil,
             agent_semantic_ui_registry: MingaEditor.Agent.SemanticUI.Registry,
             extension_panel_registry: Minga.Extension.Panel,
             extension_overlay_registry: Minga.Extension.Overlay
 
-  @doc "Creates extension registry state for one editor instance."
+  @doc "Creates extension registry state. Without a sidebar registry, the state has no sidebars."
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
     %__MODULE__{
       events_registry: Keyword.get(opts, :events_registry, Minga.EventBus),
-      sidebar_registry: Keyword.get(opts, :sidebar_registry, MingaEditor.Extension.Sidebar),
+      sidebar_registry: Keyword.get(opts, :sidebar_registry),
       agent_semantic_ui_registry:
         Keyword.get(opts, :agent_semantic_ui_registry, MingaEditor.Agent.SemanticUI.Registry),
       extension_panel_registry:

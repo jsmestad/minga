@@ -290,11 +290,11 @@ defmodule Minga.Bench.HighlightPipeline do
 
   defp check_requests_counted!(record), do: record
 
-  # Positive control for the per-edit injected_parses budgets (#4487): a parse of a Markdown fixture from nothing
-  # parses every injected layer. If it counted none, a removed or renamed counter would read 0 on every edit and
-  # pass its budget, so the run stops instead.
-  defp check_injected_parses_counted!(%{"fixture" => "markdown_" <> _, "edit" => "cold"} = record) do
-    if record["counts"]["injected_parses"] == 0 do
+  # Positive control for the per-edit injected_parses budgets (#4487, #4524): a parse of a Markdown or Elixir
+  # fixture from nothing parses every injected layer. If it counted none, a removed or renamed counter would read 0
+  # on every edit and pass its budget, so the run stops instead.
+  defp check_injected_parses_counted!(%{"fixture" => fixture, "edit" => "cold"} = record) do
+    if injected_fixture?(fixture) and record["counts"]["injected_parses"] == 0 do
       raise "#{record["fixture"]}/cold: a parse from nothing counted no injected parses " <>
               "(#{inspect(record["counts"])}); the per-edit budgets would prove nothing"
     end
@@ -328,8 +328,11 @@ defmodule Minga.Bench.HighlightPipeline do
     * `parser.markdown_<size>.<edit>.injected_parses` for every Markdown edit: injected layers (one per
       paragraph, list item, heading and fenced block) parsed again (#4487). Each edit touches one layer, so it
       parses that one layer from nothing and keeps every other tree as it was: 1.
-    * `parser.markdown_<size>.cold.injected_parses`: the layers of a parse from nothing. It is the positive
-      control for the per-edit counts above.
+    * `parser.elixir_<size>.<edit>.injected_parses` for every Elixir edit (#4524): each doc string is a
+      Markdown layer with an inline Markdown layer per paragraph. An edit in code touches no doc string and
+      parses no layer: 0. The `doc` edit parses its doc string's Markdown and the paragraph's inline Markdown: 2.
+    * `parser.markdown_<size>.cold.injected_parses` and `parser.elixir_<size>.cold.injected_parses`: the layers
+      of a parse from nothing. They are the positive controls for the per-edit counts above.
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -376,7 +379,8 @@ defmodule Minga.Bench.HighlightPipeline do
       end
 
     injected =
-      for %{"fixture" => "markdown_" <> _ = fixture, "edit" => edit} = record <- parser_records,
+      for %{"fixture" => fixture, "edit" => edit} = record <- parser_records,
+          injected_fixture?(fixture),
           count <- injected_counts(edit),
           into: %{} do
         {"parser.#{fixture}.#{edit}.#{count}", record["counts"][count]}
@@ -399,6 +403,10 @@ defmodule Minga.Bench.HighlightPipeline do
   end
 
   defp injected_counts(_edit), do: ["injected_parses"]
+
+  defp injected_fixture?("markdown_" <> _), do: true
+  defp injected_fixture?("elixir_" <> _), do: true
+  defp injected_fixture?(_fixture), do: false
 
   defp write_baseline(result, options) do
     baseline = %{

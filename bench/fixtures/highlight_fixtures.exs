@@ -9,7 +9,8 @@ defmodule Minga.Bench.HighlightFixtures do
 
   Every edit runs the full highlight query. Three languages cover the three injection cases:
 
-    * `elixir` has an injection query, but these fixtures contain no `~H` or `~LVN` sigil, so it finds no region.
+    * `elixir` has an injection query whose regions here are the doc strings, one Markdown layer each with an
+      inline Markdown layer per paragraph (#4524). These fixtures contain no `~H` or `~LVN` sigil.
     * `markdown` has an injection query with active injections on every paragraph (`markdown_inline`) and on the
       fenced Elixir code blocks. Every edit highlights them all again, and reparses only the injected regions it
       touched (#4487).
@@ -31,6 +32,9 @@ defmodule Minga.Bench.HighlightFixtures do
       parser recovers from the stray quote within two lines, so the Elixir edit changes two lines.
     * `paragraph` (Markdown only): insert `x` before `has` in the middle unit's paragraph. The anchor edits all
       land in fenced Elixir; this one lands in a paragraph, whose inline Markdown is one injected region.
+    * `doc` (Elixir only): insert `x` before `Returns` in the middle unit's `@doc`. The anchor edits all land in
+      code outside every doc string, and parse no injected layer; this one lands in a doc string, and parses its
+      Markdown and its paragraph's inline Markdown.
 
   Each unit also has one line longer than 140 columns, so a 140-column window with wrapping on wraps it.
 
@@ -156,8 +160,17 @@ defmodule Minga.Bench.HighlightFixtures do
         col: first_operand(middle_line),
         text: string_opener(language)
       }
-    ] ++ paragraph_edit(language, lines, middle)
+    ] ++ paragraph_edit(language, lines, middle) ++ doc_edit(language, lines, middle)
   end
+
+  # The doc string of the unit whose anchor is `anchor`: the nearest line above it that holds "Returns the total".
+  defp doc_edit(:elixir, lines, anchor) do
+    line = Enum.find(anchor..0//-1, &String.contains?(Enum.at(lines, &1), "Returns the total"))
+    {col, _len} = :binary.match(Enum.at(lines, line), "Returns")
+    [%{name: "doc", line: line, col: col, text: "x"}]
+  end
+
+  defp doc_edit(_language, _lines, _anchor), do: []
 
   # The paragraph of the unit whose anchor is `anchor`: the nearest line above it that starts with "Paragraph ".
   defp paragraph_edit(:markdown, lines, anchor) do

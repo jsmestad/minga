@@ -12,6 +12,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.CompletionHandling
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.CompletionTrigger
+  alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.LspEventHandler
   alias MingaEditor.HoverPopup
@@ -28,6 +29,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.ExtensionSurfaces
   alias MingaEditor.State.LSP.FormatOperation
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Feedback
@@ -1496,7 +1498,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       register_lsp_client(state.workspace.buffers.active, start_fake_lsp_client())
       state = CodeHoverWorkflow.open_cursor(state)
       assert_receive {:lsp_request, "textDocument/hover", _, _, ref}
-      state = ShellWorkflow.switch(state, :fake)
+      state = switch_to_fake_shell(state)
 
       foreign_shell_state = Runtime.state(state.shell_runtime)
       message_store = state.render.message_store
@@ -1527,7 +1529,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           {:signature_help, self(), buffer, Minga.Buffer.version(buffer),
            Minga.Buffer.cursor(buffer)}
         )
-        |> ShellWorkflow.switch(:fake)
+        |> switch_to_fake_shell()
 
       foreign_shell_state = Runtime.state(state.shell_runtime)
       message_store = state.render.message_store
@@ -1567,7 +1569,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           ref,
           {:completion_result, :primary, self(), buffer, Minga.Buffer.version(buffer), 1, {0, 0}}
         )
-        |> ShellWorkflow.switch(:fake)
+        |> switch_to_fake_shell()
 
       foreign_shell_state = Runtime.state(state.shell_runtime)
 
@@ -1610,7 +1612,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
           ref,
           {:completion_resolve, self(), buffer, Minga.Buffer.version(buffer), 1, item}
         )
-        |> ShellWorkflow.switch(:fake)
+        |> switch_to_fake_shell()
 
       foreign_shell_state = Runtime.state(state.shell_runtime)
       response = {:ok, %{"label" => "resolved", "documentation" => "new"}}
@@ -1632,7 +1634,7 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       state =
         base_state()
         |> ModalWorkflow.transition({:completion, payload})
-        |> ShellWorkflow.switch(:fake)
+        |> switch_to_fake_shell()
 
       processed =
         Completion.new(
@@ -2187,6 +2189,13 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       "uri" => Minga.LSP.SyncServer.path_to_uri(Minga.Buffer.file_path(buffer)),
       "range" => %{"start" => %{"line" => line, "character" => col}}
     }
+  end
+
+  defp switch_to_fake_shell(state) do
+    table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
+    start_supervised!({Sidebar, name: table, notify: false})
+    extension_surfaces = ExtensionSurfaces.new(sidebar_registry: table)
+    ShellWorkflow.switch(%{state | extension_surfaces: extension_surfaces}, :fake)
   end
 
   defp base_state do

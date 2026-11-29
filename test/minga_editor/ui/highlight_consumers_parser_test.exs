@@ -146,6 +146,54 @@ defmodule MingaEditor.UI.HighlightConsumersParserTest do
     assert scope(md, markdown, {4, 0}) == :code
   end
 
+  test "an Elixir doc string is Markdown: inline code takes the Markdown face, prose keeps the documentation face",
+       %{server: server, theme: theme} do
+    source = """
+    defmodule Shop do
+      defmodule Cart do
+        @doc \"\"\"
+        # Totals
+
+        Sums the items with `Enum.sum/1`.
+
+        ```elixir
+        Cart.total(%{items: [1]}) == "one"
+        ```
+        \"\"\"
+        def total(cart), do: Enum.sum(cart.items)
+      end
+    end
+    """
+
+    {:ok, names, result} =
+      Manager.highlight_source("elixir", source, server: server, timeout: @timeout)
+
+    hl =
+      theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(names)
+      |> Highlight.put_snippet_lines(result)
+
+    lines = String.split(source, "\n")
+
+    fg_of = fn line, text ->
+      Enum.find_value(Highlight.styles_for_line(hl, line, Enum.at(lines, line), nil), fn {segment,
+                                                                                          face} ->
+        if segment == text, do: face.fg
+      end)
+    end
+
+    assert fg(theme, "markup.raw") != fg(theme, "comment.documentation")
+    assert fg_of.(5, "`Enum.sum/1`") == fg(theme, "markup.raw")
+    assert fg_of.(5, "    Sums the items with ") == fg(theme, "comment.documentation")
+
+    # A four-column heredoc indent is not a Markdown code block: the heading is a heading.
+    assert scope(hl, source, {3, 6}) == :comment
+    assert scope(hl, source, {5, 10}) == :comment
+    assert scope(hl, source, {5, 26}) == :code
+    assert scope(hl, source, {8, 34}) == :string
+  end
+
   test "prettify conceals the operators the parser captures, not the same text in a string", %{
     server: server
   } do

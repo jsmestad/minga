@@ -122,7 +122,7 @@ defmodule Minga.LSP.SemanticTokensTest do
       |> Enum.map(fn line ->
         for record <- LineSpans.records(line) do
           assert {record.layer, record.pattern_index, record.width} ==
-                   {2, 0, record.end_col - record.start_col}
+                   {SemanticTokens.layer(), 0, record.end_col - record.start_col}
 
           refute record.continued_above or record.continues_below
           {record.start_col, record.end_col, elem(names, record.capture_id)}

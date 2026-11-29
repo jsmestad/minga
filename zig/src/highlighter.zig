@@ -368,13 +368,28 @@ fn sameRange(a: c.TSRange, b: c.TSRange) bool {
         a.end_point.row == b.end_point.row and a.end_point.column == b.end_point.column;
 }
 
-/// One injection region a highlight found: its range, its registered language and the pattern that matched it.
+/// How many embedded levels a highlight builds below the document: a layer at this depth runs no injection query, so
+/// its own embedded languages stay uncolored. Elixir doc strings use four (Markdown, inline Markdown, a fenced Elixir
+/// block, and its own doc strings); the cap only stops a document that keeps embedding itself, such as Markdown in a
+/// fenced `markdown` block in a fenced `markdown` block, from recursing without bound.
+pub const max_injection_depth: u16 = 8;
+
+/// How many injection regions one highlight collects, at every depth together. A region is at most one layer, so this
+/// bounds the layers too. It is the limit of the `injection_ranges` message, whose count is 16 bits; regions past it
+/// are left out in the order the highlight finds them, which depends only on the source.
+pub const max_injection_regions: usize = std.math.maxInt(u16);
+
+/// One injection region a highlight found: `len` ranges from `first` of the highlight's region ranges, its registered
+/// language, the pattern that matched it and its depth below the document.
 const InjectionRegion = struct {
-    range: c.TSRange,
+    first: u32,
+    len: u32,
     language: []const u8,
     pattern: u32,
     /// Whether the pattern sets `injection.combined`.
     combined: bool,
+    /// 1 for a region of the document's own injection query, one more for each layer it is embedded in.
+    depth: u16,
 };
 
 /// One injected parse of a highlight: `len` ranges from `first` of the highlight's layer ranges, in one language.
@@ -387,23 +402,35 @@ const LayerSpec = struct {
 /// How a highlight got a layer's tree.
 const LayerOutcome = enum { kept, parsed };
 
-/// Groups regions into the parses of one highlight. A region of a pattern without `injection.combined` is its own
-/// layer, so a construct left open in one fenced block or paragraph cannot change how the next one parses. All
-/// regions of a combined pattern and language are one layer, with their ranges ordered by start and every range that
-/// starts inside the previous one dropped: tree-sitter rejects overlapping included ranges. A region equal to an
-/// uncombined region already taken, in the same language, is the same layer. The layers come out in the order of
-/// their first range, so equal sources produce equal layers in equal order.
-fn buildLayerSpecs(alloc: std.mem.Allocator, regions: []const InjectionRegion, ranges: *std.ArrayListUnmanaged(c.TSRange)) ![]LayerSpec {
+/// Groups the regions one host found into the parses of one highlight and appends them to `specs`. A region of a
+/// pattern without `injection.combined` is its own layer, so a construct left open in one fenced block or paragraph
+/// cannot change how the next one parses. All regions of a combined pattern and language in one host are one layer,
+/// with their ranges ordered by start and every range that starts inside the previous one dropped: tree-sitter rejects
+/// overlapping included ranges. Combining stops at the host, so an edit in one paragraph never touches the combined
+/// layer of another. A region equal to an uncombined region already taken, in the same language, is the same layer.
+/// The host's layers come out in the order of their first range, so equal sources produce equal layers in equal order.
+fn buildLayerSpecs(
+    alloc: std.mem.Allocator,
+    regions: []const InjectionRegion,
+    region_ranges: []const c.TSRange,
+    ranges: *std.ArrayListUnmanaged(c.TSRange),
+    specs: *std.ArrayListUnmanaged(LayerSpec),
+) !void {
     const order = try alloc.alloc(u32, regions.len);
     defer alloc.free(order);
     for (order, 0..) |*index, i| index.* = @intCast(i);
-    std.mem.sort(u32, order, regions, struct {
-        // By start; a range before the ranges it contains; then by language.
-        fn lessThan(all: []const InjectionRegion, a: u32, b: u32) bool {
-            const ra = all[a];
-            const rb = all[b];
-            if (ra.range.start_byte != rb.range.start_byte) return ra.range.start_byte < rb.range.start_byte;
-            if (ra.range.end_byte != rb.range.end_byte) return ra.range.end_byte > rb.range.end_byte;
+    const Context = struct { regions: []const InjectionRegion, ranges: []const c.TSRange };
+    std.mem.sort(u32, order, Context{ .regions = regions, .ranges = region_ranges }, struct {
+        // By start; a region before the regions it contains; then by language.
+        fn lessThan(ctx: Context, a: u32, b: u32) bool {
+            const ra = ctx.regions[a];
+            const rb = ctx.regions[b];
+            const a_start = ctx.ranges[ra.first].start_byte;
+            const b_start = ctx.ranges[rb.first].start_byte;
+            if (a_start != b_start) return a_start < b_start;
+            const a_end = ctx.ranges[ra.first + ra.len - 1].end_byte;
+            const b_end = ctx.ranges[rb.first + rb.len - 1].end_byte;
+            if (a_end != b_end) return a_end > b_end;
             return std.mem.lessThan(u8, ra.language, rb.language);
         }
     }.lessThan);
@@ -415,11 +442,11 @@ fn buildLayerSpecs(alloc: std.mem.Allocator, regions: []const InjectionRegion, r
         groups.deinit(alloc);
     }
 
-    var specs: std.ArrayListUnmanaged(LayerSpec) = .empty;
-    errdefer specs.deinit(alloc);
+    const first_spec = specs.items.len;
     var last_single: ?InjectionRegion = null;
     for (order) |index| {
         const region = regions[index];
+        const own = region_ranges[region.first..][0..region.len];
         if (region.combined) {
             const group = for (groups.items) |*group| {
                 if (group.pattern == region.pattern and std.mem.eql(u8, group.language, region.language)) break group;
@@ -427,36 +454,184 @@ fn buildLayerSpecs(alloc: std.mem.Allocator, regions: []const InjectionRegion, r
                 try groups.append(alloc, .{ .language = region.language, .pattern = region.pattern });
                 break :group &groups.items[groups.items.len - 1];
             };
-            if (group.ranges.items.len > 0 and region.range.start_byte < group.ranges.items[group.ranges.items.len - 1].end_byte) continue;
-            try group.ranges.append(alloc, region.range);
+            try group.ranges.appendSlice(alloc, own);
             continue;
         }
         if (last_single) |previous| {
-            if (std.mem.eql(u8, previous.language, region.language) and sameRange(previous.range, region.range)) continue;
+            if (std.mem.eql(u8, previous.language, region.language) and equalRanges(region_ranges[previous.first..][0..previous.len], own)) continue;
         }
         last_single = region;
-        try ranges.append(alloc, region.range);
-        try specs.append(alloc, .{ .language = region.language, .first = @intCast(ranges.items.len - 1), .len = 1 });
+        try specs.append(alloc, .{ .language = region.language, .first = @intCast(ranges.items.len), .len = region.len });
+        try ranges.appendSlice(alloc, own);
     }
-    for (groups.items) |group| {
-        try specs.append(alloc, .{ .language = group.language, .first = @intCast(ranges.items.len), .len = @intCast(group.ranges.items.len) });
-        try ranges.appendSlice(alloc, group.ranges.items);
+    for (groups.items) |*group| {
+        // The regions are in start order, but the ranges of one region may interleave with another's.
+        std.mem.sort(c.TSRange, group.ranges.items, {}, struct {
+            fn lessThan(_: void, a: c.TSRange, b: c.TSRange) bool {
+                if (a.start_byte != b.start_byte) return a.start_byte < b.start_byte;
+                return a.end_byte > b.end_byte;
+            }
+        }.lessThan);
+        const first: u32 = @intCast(ranges.items.len);
+        var end: u32 = 0;
+        for (group.ranges.items) |range| {
+            if (ranges.items.len > first and range.start_byte < end) continue;
+            try ranges.append(alloc, range);
+            end = range.end_byte;
+        }
+        try specs.append(alloc, .{ .language = group.language, .first = first, .len = @intCast(ranges.items.len - first) });
     }
 
     const all = ranges.items;
-    std.mem.sort(LayerSpec, specs.items, all, struct {
+    std.mem.sort(LayerSpec, specs.items[first_spec..], all, struct {
         fn lessThan(layer_ranges: []const c.TSRange, a: LayerSpec, b: LayerSpec) bool {
             return layer_ranges[a.first].start_byte < layer_ranges[b.first].start_byte;
         }
     }.lessThan);
-    return specs.toOwnedSlice(alloc);
 }
 
-fn withinRanges(ranges: []const c.TSRange, start: u32, end: u32) bool {
-    for (ranges) |range| {
-        if (start >= range.start_byte and end <= range.end_byte) return true;
+fn equalRanges(a: []const c.TSRange, b: []const c.TSRange) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| {
+        if (!sameRange(x, y)) return false;
     }
-    return false;
+    return true;
+}
+
+/// The index of the first of `ranges`, ordered and without overlap, that ends after `byte`; `ranges.len` if none does.
+fn firstRangeEndingAfter(ranges: []const c.TSRange, byte: u32) usize {
+    var low: usize = 0;
+    var high: usize = ranges.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
+        if (ranges[mid].end_byte <= byte) low = mid + 1 else high = mid;
+    }
+    return low;
+}
+
+/// Calls `emit` with each part of `range` that lies inside `limits` (ordered, without overlap), in order. Each part
+/// keeps the point of whichever of its two ranges it starts and ends with, so its points stay exact.
+fn clipRange(range: c.TSRange, limits: []const c.TSRange, context: anytype, comptime emit: fn (@TypeOf(context), c.TSRange) anyerror!void) !void {
+    var i = firstRangeEndingAfter(limits, range.start_byte);
+    while (i < limits.len and limits[i].start_byte < range.end_byte) : (i += 1) {
+        const limit = limits[i];
+        var part = range;
+        if (limit.start_byte > part.start_byte) {
+            part.start_byte = limit.start_byte;
+            part.start_point = limit.start_point;
+        }
+        if (limit.end_byte < part.end_byte) {
+            part.end_byte = limit.end_byte;
+            part.end_point = limit.end_point;
+        }
+        if (part.end_byte > part.start_byte) try emit(context, part);
+    }
+}
+
+/// Builds the included ranges of one region from the nodes its match captured as `@injection.content`, in order:
+/// one range per node, or with `dedent` one range per line, which leaves out each line's heredoc indentation. Every
+/// range is clipped to `host_ranges`, the ranges of the layer the region was found in (null for the document), so a
+/// region sees only the bytes its host parsed. Ranges that would overlap an earlier one, or are empty, are left out.
+const RegionRanges = struct {
+    alloc: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(c.TSRange),
+    first: usize,
+    host_ranges: ?[]const c.TSRange,
+
+    fn append(self: *RegionRanges, range: c.TSRange) !void {
+        if (self.host_ranges) |limits| return clipRange(range, limits, self, appendClipped);
+        return appendClipped(self, range);
+    }
+
+    fn appendClipped(self: *RegionRanges, range: c.TSRange) anyerror!void {
+        if (range.end_byte <= range.start_byte) return;
+        if (self.out.items.len > self.first and range.start_byte < self.out.items[self.out.items.len - 1].end_byte) return;
+        try self.out.append(self.alloc, range);
+    }
+};
+
+fn appendRegionRanges(
+    alloc: std.mem.Allocator,
+    out: *std.ArrayListUnmanaged(c.TSRange),
+    source: []const u8,
+    nodes: []const c.TSNode,
+    dedent: bool,
+    host_ranges: ?[]const c.TSRange,
+) !void {
+    var builder: RegionRanges = .{ .alloc = alloc, .out = out, .first = out.items.len, .host_ranges = host_ranges };
+    const indent = if (dedent) closingIndent(source, nodes[nodes.len - 1]) else 0;
+    for (nodes) |node| {
+        const whole: c.TSRange = .{
+            .start_byte = c.ts_node_start_byte(node),
+            .end_byte = c.ts_node_end_byte(node),
+            .start_point = c.ts_node_start_point(node),
+            .end_point = c.ts_node_end_point(node),
+        };
+        if (indent == 0 or whole.end_byte > source.len) {
+            try builder.append(whole);
+            continue;
+        }
+        // One range per line. A line that starts inside the node starts after up to `indent` bytes of its leading
+        // blanks; the line break stays at the end of its line, so the injected parser still sees line ends.
+        var start = whole.start_byte;
+        var point = whole.start_point;
+        if (start == 0 or source[start - 1] == '\n') {
+            const skip = leadingBlanks(source, start, whole.end_byte, indent);
+            start += skip;
+            point.column += skip;
+        }
+        var at = start;
+        while (std.mem.indexOfScalarPos(u8, source[0..whole.end_byte], at, '\n')) |newline| {
+            try builder.append(.{
+                .start_byte = start,
+                .end_byte = @intCast(newline + 1),
+                .start_point = point,
+                .end_point = .{ .row = point.row + 1, .column = 0 },
+            });
+            const line = newline + 1;
+            const skip = leadingBlanks(source, @intCast(line), whole.end_byte, indent);
+            start = @intCast(line + skip);
+            point = .{ .row = point.row + 1, .column = skip };
+            at = start;
+        }
+        try builder.append(.{ .start_byte = start, .end_byte = whole.end_byte, .start_point = point, .end_point = whole.end_point });
+    }
+}
+
+/// The indentation of a heredoc's closing delimiter, which Elixir strips from every line of its content: the blanks
+/// between the last line break of the content's last node and its end, when nothing else is there. 0 for content that
+/// does not end on a line of its own, such as a one-line string.
+fn closingIndent(source: []const u8, last: c.TSNode) u32 {
+    const start = c.ts_node_start_byte(last);
+    const end = c.ts_node_end_byte(last);
+    if (end > source.len or end <= start) return 0;
+    const newline = std.mem.lastIndexOfScalar(u8, source[start..end], '\n') orelse return 0;
+    const tail = source[start + newline + 1 .. end];
+    for (tail) |byte| {
+        if (byte != ' ' and byte != '\t') return 0;
+    }
+    return @intCast(tail.len);
+}
+
+/// How many of the at most `limit` bytes from `start` (and before `end`) are spaces or tabs, counted from `start`.
+fn leadingBlanks(source: []const u8, start: u32, end: u32, limit: u32) u32 {
+    var count: u32 = 0;
+    while (count < limit and start + count < end and (source[start + count] == ' ' or source[start + count] == '\t')) count += 1;
+    return count;
+}
+
+/// Appends `span` to `spans` clipped to `ranges`, the ordered ranges of the layer it came from: whole when one range
+/// holds it, as one part per range when it crosses the gaps between them, and not at all outside them. A layer's nodes
+/// can span the bytes between its ranges (the indentation a doc string leaves out, the Markdown between two parts of
+/// one HTML document), which are not the layer's text.
+fn appendLayerSpan(alloc: std.mem.Allocator, spans: *std.ArrayListUnmanaged(Span), ranges: []const c.TSRange, span: Span) !void {
+    var i = firstRangeEndingAfter(ranges, span.start_byte);
+    while (i < ranges.len and ranges[i].start_byte < span.end_byte) : (i += 1) {
+        var part = span;
+        part.start_byte = @max(span.start_byte, ranges[i].start_byte);
+        part.end_byte = @min(span.end_byte, ranges[i].end_byte);
+        if (part.end_byte > part.start_byte) try spans.append(alloc, part);
+    }
 }
 
 /// One injected language prepared for one highlight.
@@ -468,6 +643,9 @@ const InjectedLanguage = struct {
     /// The result's capture id of each capture of `query`.
     remap: []u16,
     predicates: ?predicates_mod.PredicateTable,
+    /// The language's own injection query and its predicates, which make each of its layers a host of the next depth.
+    injection_query: ?*c.TSQuery,
+    injection_predicates: ?predicates_mod.PredicateTable,
 };
 
 const InjectedLanguages = struct {
@@ -493,8 +671,8 @@ const InjectedLanguages = struct {
     }
 };
 
-/// Whether an injection query pattern sets `injection.combined`.
-fn injectionCombined(query: *c.TSQuery, pattern_index: u32) bool {
+/// Whether an injection query pattern sets the property `key` with `#set!`, such as `injection.combined`.
+fn injectionFlag(query: *c.TSQuery, pattern_index: u32, key: []const u8) bool {
     var step_count: u32 = 0;
     const steps = c.ts_query_predicates_for_pattern(query, pattern_index, &step_count);
     var i: u32 = 0;
@@ -504,11 +682,32 @@ fn injectionCombined(query: *c.TSQuery, pattern_index: u32) bool {
         const name = c.ts_query_string_value_for_id(query, steps[i].value_id, &len);
         if (!std.mem.eql(u8, name[0..len], "set!")) continue;
         var key_len: u32 = 0;
-        const key = c.ts_query_string_value_for_id(query, steps[i + 1].value_id, &key_len);
-        if (std.mem.eql(u8, key[0..key_len], "injection.combined")) return true;
+        const found = c.ts_query_string_value_for_id(query, steps[i + 1].value_id, &key_len);
+        if (std.mem.eql(u8, found[0..key_len], key)) return true;
     }
     return false;
 }
+
+/// The capture ids an injection query reports regions with, or null when it has no `@injection.content`.
+const InjectionCaptures = struct {
+    content: u32,
+    language: ?u32,
+
+    fn of(query: *c.TSQuery) ?InjectionCaptures {
+        const content = findCaptureId(query, "injection.content") orelse return null;
+        return .{ .content = content, .language = findCaptureId(query, "injection.language") };
+    }
+};
+
+/// A tree whose injection query a highlight runs: the document, or one injected layer.
+const InjectionHost = struct {
+    root: c.TSNode,
+    query: *c.TSQuery,
+    predicates: ?predicates_mod.PredicateTable,
+    /// The host layer's ranges in the highlight's layer ranges; `len` 0 for the document, which has no limits.
+    first: u32 = 0,
+    len: u32 = 0,
+};
 
 /// The injected layers of the previous highlight while a highlight decides which trees to carry forward. Every tree
 /// it does not carry is deleted by `deinit`, on every return path.
@@ -1921,224 +2120,149 @@ pub const Highlighter = struct {
             try name_list.append(alloc, name_ptr[0..length]);
         }
 
-        // ── Phase 2: Injection query ─────────────────────────────────────
-        const inj_cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
-        defer c.ts_query_cursor_delete(inj_cursor);
-        self.execQuery(.injections, inj_cursor, inj_query, root);
-        self.countCursor(.injections);
-
-        // Find capture indices for @injection.content and @injection.language
-        const inj_capture_count = c.ts_query_capture_count(inj_query);
-        var content_capture_id: ?u32 = null;
-        var language_capture_id: ?u32 = null;
-        for (0..inj_capture_count) |i| {
-            var length: u32 = 0;
-            const name_ptr = c.ts_query_capture_name_for_id(inj_query, @intCast(i), &length);
-            const name = name_ptr[0..length];
-            if (std.mem.eql(u8, name, "injection.content")) {
-                content_capture_id = @intCast(i);
-            } else if (std.mem.eql(u8, name, "injection.language")) {
-                language_capture_id = @intCast(i);
-            }
-        }
-
-        if (content_capture_id == null) {
-            // Injection query has no @injection.content — nothing to inject.
-            // Return plain highlight result.
-            sortSpans(spans.items);
-            self.last_highlight_span_count = spans.items.len;
-            self.last_highlight_conceal_count = conceals.items.len;
-            const names = try alloc.alloc([]const u8, name_list.items.len);
-            @memcpy(names, name_list.items);
-            return .{
-                .spans = try spans.toOwnedSlice(alloc),
-                .capture_names = names,
-                .conceal_spans = try conceals.toOwnedSlice(alloc),
-                .allocator = alloc,
-            };
-        }
-
-        // Collect injection regions: their range, language and the pattern that found them.
+        // ── Phase 2: Injected layers, one depth at a time ────────────────
+        // The document is the host of depth 1. Every layer of a depth whose language has an injection query is a host
+        // of the next depth, until a depth finds no region or reaches `max_injection_depth`. A depth is finished
+        // before the next starts, so the query cursors and the budget's query options are never in use twice.
         var regions: std.ArrayListUnmanaged(InjectionRegion) = .empty;
         defer regions.deinit(alloc);
-
-        var inj_match: c.TSQueryMatch = undefined;
-        while (c.ts_query_cursor_next_match(inj_cursor, &inj_match)) {
-            self.countMatch(.injections, &inj_match);
-            if (!self.injectionMatchAccepted(inj_match, source)) continue;
-            var content_node: ?c.TSNode = null;
-            var lang_from_capture: ?[]const u8 = null;
-
-            const caps = if (inj_match.captures == null) continue else inj_match.captures[0..inj_match.capture_count];
-            for (caps) |cap| {
-                if (cap.index == content_capture_id.?) {
-                    content_node = cap.node;
-                } else if (language_capture_id != null and cap.index == language_capture_id.?) {
-                    // Language name from captured node text (e.g. fenced code info string)
-                    const start = c.ts_node_start_byte(cap.node);
-                    const end = c.ts_node_end_byte(cap.node);
-                    if (end > start and end <= source.len) {
-                        lang_from_capture = source[start..end];
-                    }
-                }
-            }
-
-            const cnode = content_node orelse continue;
-
-            // Determine language: captured text takes priority, then #set! predicate
-            const raw_lang_name = lang_from_capture orelse
-                getInjectionLanguagePredicate(inj_query, inj_match.pattern_index) orelse
-                continue;
-
-            // Resolve short/alternate fence labels (e.g. "js", "c++") to the
-            // canonical grammar name before lookup, ASCII-lowercasing first so
-            // mixed-case labels (`JS`, `Bash`, `Rust`) resolve like the Elixir
-            // path does. Skip over-long labels and unknown grammars.
-            var lang_buf: [max_lang_label_len]u8 = undefined;
-            const canonical = canonicalLangNameLower(raw_lang_name, &lang_buf) orelse continue;
-
-            // Use the registered key slice (static, lives past `lang_buf`) so
-            // regions and query-cache keys reference a stable name.
-            const lang_name = self.languages.getKey(canonical) orelse continue;
-
-            try regions.append(alloc, .{
-                .range = .{
-                    .start_byte = c.ts_node_start_byte(cnode),
-                    .end_byte = c.ts_node_end_byte(cnode),
-                    .start_point = c.ts_node_start_point(cnode),
-                    .end_point = c.ts_node_end_point(cnode),
-                },
-                .language = lang_name,
-                .combined = injectionCombined(inj_query, inj_match.pattern_index),
-                .pattern = inj_match.pattern_index,
-            });
-        }
-
-        try self.queryStopped();
-        if (comptime work_counters_enabled) self.work.injection_regions += regions.items.len;
-
-        // ── Injection regions for language-at-position queries ──
-        // The result carries them to the buffer that owns this source; the highlighter keeps no copy.
-        const inj_ranges: []InjectionRange = if (regions.items.len > 0)
-            try alloc.alloc(InjectionRange, regions.items.len)
-        else
-            &.{};
-        errdefer if (inj_ranges.len > 0) alloc.free(inj_ranges);
-        for (regions.items, inj_ranges) |reg, *range| {
-            range.* = .{
-                .start_byte = reg.range.start_byte,
-                .end_byte = reg.range.end_byte,
-                .language = reg.language,
-            };
-        }
-
-        // ── Phase 3: Parse and highlight each injected layer ─────────────
+        var region_ranges: std.ArrayListUnmanaged(c.TSRange) = .empty;
+        defer region_ranges.deinit(alloc);
         var layer_ranges: std.ArrayListUnmanaged(c.TSRange) = .empty;
         defer layer_ranges.deinit(alloc);
-        const specs = try buildLayerSpecs(alloc, regions.items, &layer_ranges);
-        defer alloc.free(specs);
+        var specs: std.ArrayListUnmanaged(LayerSpec) = .empty;
+        defer specs.deinit(alloc);
+        var hosts: std.ArrayListUnmanaged(InjectionHost) = .empty;
+        defer hosts.deinit(alloc);
 
-        var languages = try self.resolveInjectedLanguages(alloc, specs, &name_list);
+        var languages: InjectedLanguages = .{};
         defer languages.deinit(alloc);
 
+        const inj_cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
+        defer c.ts_query_cursor_delete(inj_cursor);
         const hl_cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(hl_cursor);
 
-        // The trees of this highlight, in the order of their first range. They go to `injections` on success.
+        // The trees of this highlight. They go to `injections` on success, in the order of their first range.
         var next: std.ArrayListUnmanaged(InjectionLayer) = .empty;
         errdefer {
             for (next.items) |layer| deleteInjectedTree(layer.tree);
             next.deinit(alloc);
         }
         var layer_work: LayerWork = .{};
+        var layers_started: usize = 0;
 
-        for (specs, 0..) |spec, layer_index| {
-            // Every parse and query restarts tree-sitter's count to its next callback, so a document of many small
-            // layers (one per Markdown paragraph) could run them all without one. The loop checks every 16th layer:
-            // a clock read per layer of a large Markdown file costs more than the layers it would stop early.
-            if (layer_index % layers_per_budget_check == 0 and self.budget.active()) {
-                self.budget.stage = .injected_layers;
-                if (self.budget.check()) return error.BudgetExceeded;
-            }
-            const language = languages.find(spec.language) orelse continue;
-            const ranges = layer_ranges.items[spec.first..][0..spec.len];
-            try next.ensureUnusedCapacity(alloc, 1);
-
-            const kept: ?usize = if (previous.carried.len > 0) previous.keepable(language.ts_language, spec.language, ranges) else null;
-            const parse_started = if (comptime work_counters_enabled) workNanos() else {};
-            const outcome: LayerOutcome, const layer_tree: *c.TSTree = layer: {
-                if (kept) |index| {
-                    previous.carried[index] = true;
-                    break :layer .{ .kept, previous.layers.items[index].tree };
+        try hosts.append(alloc, .{ .root = root, .query = inj_query, .predicates = self.current_injection_predicates });
+        var depth: u16 = 1;
+        while (hosts.items.len > 0) : (depth += 1) {
+            specs.clearRetainingCapacity();
+            for (hosts.items, 0..) |host, host_index| {
+                // A small layer's injection query never reaches a progress callback, and a depth can have one host per
+                // Markdown paragraph, so this loop checks the budget every 16th host, as the layer loop does.
+                if (host_index % layers_per_budget_check == 0 and self.budget.active()) {
+                    self.budget.stage = .injections;
+                    if (self.budget.check()) return error.BudgetExceeded;
                 }
-                // buildLayerSpecs orders a layer's ranges without overlap, so tree-sitter accepts them. If it did not,
-                // the parser would keep the whole document as its range; skip the layer instead.
-                if (!c.ts_parser_set_included_ranges(language.parser, ranges.ptr, @intCast(ranges.len))) continue;
-                // Never an old tree: see `PreviousLayers`.
-                // A layer the budget stops ends the whole highlight: its result would lack the layer's spans.
-                const parsed = self.parseSource(.injected_parse, language.parser, null, source) catch |err| switch (err) {
-                    error.BudgetExceeded => return err,
-                    error.ParseFailed => continue,
+                const host_ranges: ?[]const c.TSRange = if (host.len == 0) null else layer_ranges.items[host.first..][0..host.len];
+                const first_region = regions.items.len;
+                try self.collectInjectionRegions(alloc, inj_cursor, host, host_ranges, source, depth, &regions, &region_ranges);
+                try buildLayerSpecs(alloc, regions.items[first_region..], region_ranges.items, &layer_ranges, &specs);
+            }
+            hosts.clearRetainingCapacity();
+            try self.resolveInjectedLanguages(alloc, specs.items, &name_list, &languages);
+
+            for (specs.items) |spec| {
+                // Every parse and query restarts tree-sitter's count to its next callback, so a document of many small
+                // layers (one per Markdown paragraph) could run them all without one. The loop checks every 16th layer,
+                // counted across depths: a clock read per layer of a large Markdown file costs more than the layers it
+                // would stop early.
+                if (layers_started % layers_per_budget_check == 0 and self.budget.active()) {
+                    self.budget.stage = .injected_layers;
+                    if (self.budget.check()) return error.BudgetExceeded;
+                }
+                layers_started += 1;
+                const language = languages.find(spec.language) orelse continue;
+                const ranges = layer_ranges.items[spec.first..][0..spec.len];
+                try next.ensureUnusedCapacity(alloc, 1);
+
+                const kept: ?usize = if (previous.carried.len > 0) previous.keepable(language.ts_language, spec.language, ranges) else null;
+                const parse_started = if (comptime work_counters_enabled) workNanos() else {};
+                const outcome: LayerOutcome, const layer_tree: *c.TSTree = layer: {
+                    if (kept) |index| {
+                        previous.carried[index] = true;
+                        break :layer .{ .kept, previous.layers.items[index].tree };
+                    }
+                    // buildLayerSpecs orders a layer's ranges without overlap, so tree-sitter accepts them. If it did
+                    // not, the parser would keep the whole document as its range; skip the layer instead.
+                    if (!c.ts_parser_set_included_ranges(language.parser, ranges.ptr, @intCast(ranges.len))) continue;
+                    // Never an old tree: see `PreviousLayers`.
+                    // A layer the budget stops ends the whole highlight: its result would lack the layer's spans.
+                    const parsed = self.parseSource(.injected_parse, language.parser, null, source) catch |err| switch (err) {
+                        error.BudgetExceeded => return err,
+                        error.ParseFailed => continue,
+                    };
+                    break :layer .{ .parsed, adoptInjectedTree(parsed) };
                 };
-                break :layer .{ .parsed, adoptInjectedTree(parsed) };
-            };
-            next.appendAssumeCapacity(.{
-                .language = spec.language,
-                .tree = layer_tree,
-                .bounds = .{
-                    .start_byte = ranges[0].start_byte,
-                    .start_point = ranges[0].start_point,
-                    .end_byte = ranges[ranges.len - 1].end_byte,
-                    .end_point = ranges[ranges.len - 1].end_point,
-                },
-                .range_count = @intCast(ranges.len),
-            });
-            switch (outcome) {
-                .kept => layer_work.kept += 1,
-                .parsed => layer_work.parsed += 1,
-            }
-
-            const query_started = if (comptime work_counters_enabled) workNanos() else {};
-            const language_work = if (comptime work_counters_enabled) self.recordInjectedLayer(spec.language, ranges.len, outcome, query_started - parse_started) else {};
-            defer if (comptime work_counters_enabled) {
-                const query_ns = workNanos() - query_started;
-                self.work.injected_query_ns += query_ns;
-                if (language_work) |slot| slot.query_ns += query_ns;
-            };
-
-            // Run the language's highlight query on the layer's tree.
-            self.execQuery(.injected_highlights, hl_cursor, language.query, c.ts_tree_root_node(layer_tree));
-            self.countCursor(.injected_highlights);
-
-            var hl_match: c.TSQueryMatch = undefined;
-            while (c.ts_query_cursor_next_match(hl_cursor, &hl_match)) {
-                self.countMatch(.injected_highlights, &hl_match);
-                if (language.predicates) |preds| {
-                    if (!preds.evaluate(hl_match, source)) continue;
+                next.appendAssumeCapacity(.{
+                    .language = spec.language,
+                    .tree = layer_tree,
+                    .bounds = .{
+                        .start_byte = ranges[0].start_byte,
+                        .start_point = ranges[0].start_point,
+                        .end_byte = ranges[ranges.len - 1].end_byte,
+                        .end_point = ranges[ranges.len - 1].end_point,
+                    },
+                    .range_count = @intCast(ranges.len),
+                });
+                switch (outcome) {
+                    .kept => layer_work.kept += 1,
+                    .parsed => layer_work.parsed += 1,
                 }
-                const caps = if (hl_match.captures == null) continue else hl_match.captures[0..hl_match.capture_count];
-                for (caps) |cap| {
-                    const start = c.ts_node_start_byte(cap.node);
-                    const end = c.ts_node_end_byte(cap.node);
-                    // Only include spans within the layer's ranges.
-                    if (!withinRanges(ranges, start, end)) continue;
 
-                    try spans.append(alloc, .{
-                        .start_byte = start,
-                        .end_byte = end,
-                        .capture_id = language.remap[cap.index],
-                        .pattern_index = @intCast(hl_match.pattern_index),
-                        .layer = 1,
+                try self.highlightLayer(alloc, hl_cursor, language, layer_tree, ranges, depth, source, &spans, parse_started, outcome);
+
+                if (depth < max_injection_depth) {
+                    if (language.injection_query) |layer_injections| try hosts.append(alloc, .{
+                        .root = c.ts_tree_root_node(layer_tree),
+                        .query = layer_injections,
+                        .predicates = language.injection_predicates,
+                        .first = spec.first,
+                        .len = spec.len,
                     });
                 }
             }
-            try self.queryStopped();
         }
 
-        // ── Phase 4: Sort and return ─────────────────────────────────────
-        // All spans (outer layer=0 + injection layer=1) are sent to the BEAM
-        // with full metadata. The BEAM-side innermost-wins sweep resolves
-        // overlaps using (layer DESC, width ASC, pattern_index DESC), and among
+        try self.queryStopped();
+        if (comptime work_counters_enabled) self.work.injection_regions += regions.items.len;
+
+        // ── Injection regions for language-at-position queries ──
+        // Innermost first: deeper regions before the regions they are embedded in, so the first region that holds a
+        // position names the innermost language there (`languageAt`, and comment toggling on the BEAM). The
+        // result carries them to the buffer that owns this source; the highlighter keeps no copy.
+        const inj_ranges: []InjectionRange = if (regions.items.len > 0)
+            try alloc.alloc(InjectionRange, regions.items.len)
+        else
+            &.{};
+        errdefer if (inj_ranges.len > 0) alloc.free(inj_ranges);
+        if (regions.items.len > 0) {
+            std.mem.sort(InjectionRegion, regions.items, {}, struct {
+                fn lessThan(_: void, a: InjectionRegion, b: InjectionRegion) bool {
+                    return a.depth > b.depth;
+                }
+            }.lessThan);
+        }
+        for (regions.items, inj_ranges) |reg, *range| {
+            range.* = .{
+                .start_byte = region_ranges.items[reg.first].start_byte,
+                .end_byte = region_ranges.items[reg.first + reg.len - 1].end_byte,
+                .language = reg.language,
+            };
+        }
+
+        // ── Phase 3: Sort and return ─────────────────────────────────────
+        // All spans (outer layer 0, and each injected layer at its depth) are sent to the BEAM with full metadata. The
+        // BEAM-side innermost-wins sweep resolves overlaps using (layer DESC, width ASC, pattern_index DESC), and among
         // spans equal in all three the first one wins.
         sortSpans(spans.items);
         self.last_highlight_span_count = spans.items.len;
@@ -2153,6 +2277,12 @@ pub const Highlighter = struct {
 
         // Nothing below fails: the trees go to the buffer, or are deleted when there is no buffer to keep them.
         if (injections) |inj| {
+            // The next highlight finds a kept tree by its first range, so the layers of every depth are in its order.
+            std.mem.sort(InjectionLayer, next.items, {}, struct {
+                fn lessThan(_: void, a: InjectionLayer, b: InjectionLayer) bool {
+                    return a.bounds.start_byte < b.bounds.start_byte;
+                }
+            }.lessThan);
             inj.install(alloc, next, layer_work);
         } else {
             for (next.items) |layer| deleteInjectedTree(layer.tree);
@@ -2166,6 +2296,134 @@ pub const Highlighter = struct {
             .injection_ranges = inj_ranges,
             .allocator = alloc,
         };
+    }
+
+    /// Runs one injection query over `host` and appends the regions it finds at `depth`, with their ranges. A match's
+    /// `@injection.content` nodes are one region, such as every piece of an Elixir string that escapes and
+    /// interpolations split. `injection.dedent` leaves out each line's heredoc indentation (see `appendRegionRanges`).
+    /// A region of a layer is clipped to that layer's ranges, so it holds only bytes its host parsed.
+    ///
+    /// `injection.include-children` is not read: a content node's whole range is injected, its children included.
+    fn collectInjectionRegions(
+        self: *Highlighter,
+        alloc: std.mem.Allocator,
+        cursor: *c.TSQueryCursor,
+        host: InjectionHost,
+        host_ranges: ?[]const c.TSRange,
+        source: []const u8,
+        depth: u16,
+        regions: *std.ArrayListUnmanaged(InjectionRegion),
+        region_ranges: *std.ArrayListUnmanaged(c.TSRange),
+    ) !void {
+        const captures = InjectionCaptures.of(host.query) orelse return;
+        self.execQuery(.injections, cursor, host.query, host.root);
+        self.countCursor(.injections);
+
+        var nodes: std.ArrayListUnmanaged(c.TSNode) = .empty;
+        defer nodes.deinit(alloc);
+        var match: c.TSQueryMatch = undefined;
+        while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.injections, &match);
+            if (host.predicates) |preds| {
+                if (!preds.evaluate(match, source)) continue;
+            }
+            nodes.clearRetainingCapacity();
+            var lang_from_capture: ?[]const u8 = null;
+            const caps = if (match.captures == null) continue else match.captures[0..match.capture_count];
+            for (caps) |cap| {
+                if (cap.index == captures.content) {
+                    try nodes.append(alloc, cap.node);
+                } else if (captures.language != null and cap.index == captures.language.?) {
+                    // Language name from captured node text (e.g. fenced code info string)
+                    const start = c.ts_node_start_byte(cap.node);
+                    const end = c.ts_node_end_byte(cap.node);
+                    if (end > start and end <= source.len) lang_from_capture = source[start..end];
+                }
+            }
+            if (nodes.items.len == 0) continue;
+
+            // Determine language: captured text takes priority, then #set! predicate
+            const raw_lang_name = lang_from_capture orelse
+                getInjectionLanguagePredicate(host.query, match.pattern_index) orelse
+                continue;
+
+            // Resolve short/alternate fence labels (e.g. "js", "c++") to the canonical grammar name before lookup,
+            // ASCII-lowercasing first so mixed-case labels (`JS`, `Bash`, `Rust`) resolve like the Elixir path does.
+            // Skip over-long labels and unknown grammars.
+            var lang_buf: [max_lang_label_len]u8 = undefined;
+            const canonical = canonicalLangNameLower(raw_lang_name, &lang_buf) orelse continue;
+
+            // Use the registered key slice (static, lives past `lang_buf`) so regions and query-cache keys reference
+            // a stable name.
+            const lang_name = self.languages.getKey(canonical) orelse continue;
+            if (regions.items.len == max_injection_regions) break;
+
+            // A quantified capture yields its nodes in document order; sort anyway, the ranges must be ordered.
+            std.mem.sort(c.TSNode, nodes.items, {}, struct {
+                fn lessThan(_: void, a: c.TSNode, b: c.TSNode) bool {
+                    return c.ts_node_start_byte(a) < c.ts_node_start_byte(b);
+                }
+            }.lessThan);
+            const first = region_ranges.items.len;
+            try appendRegionRanges(alloc, region_ranges, source, nodes.items, injectionFlag(host.query, match.pattern_index, "injection.dedent"), host_ranges);
+            const len = region_ranges.items.len - first;
+            if (len == 0) continue;
+            try regions.append(alloc, .{
+                .first = @intCast(first),
+                .len = @intCast(len),
+                .language = lang_name,
+                .pattern = match.pattern_index,
+                .combined = injectionFlag(host.query, match.pattern_index, "injection.combined"),
+                .depth = depth,
+            });
+        }
+        try self.queryStopped();
+    }
+
+    /// Runs `language`'s highlight query over one injected layer and appends its spans at `depth`, clipped to the
+    /// layer's `ranges`.
+    fn highlightLayer(
+        self: *Highlighter,
+        alloc: std.mem.Allocator,
+        cursor: *c.TSQueryCursor,
+        language: *const InjectedLanguage,
+        tree: *c.TSTree,
+        ranges: []const c.TSRange,
+        depth: u16,
+        source: []const u8,
+        spans: *std.ArrayListUnmanaged(Span),
+        parse_started: if (work_counters_enabled) u64 else void,
+        outcome: LayerOutcome,
+    ) !void {
+        const query_started = if (comptime work_counters_enabled) workNanos() else {};
+        const language_work = if (comptime work_counters_enabled) self.recordInjectedLayer(language.name, ranges.len, outcome, query_started - parse_started) else {};
+        defer if (comptime work_counters_enabled) {
+            const query_ns = workNanos() - query_started;
+            self.work.injected_query_ns += query_ns;
+            if (language_work) |slot| slot.query_ns += query_ns;
+        };
+
+        self.execQuery(.injected_highlights, cursor, language.query, c.ts_tree_root_node(tree));
+        self.countCursor(.injected_highlights);
+
+        var match: c.TSQueryMatch = undefined;
+        while (c.ts_query_cursor_next_match(cursor, &match)) {
+            self.countMatch(.injected_highlights, &match);
+            if (language.predicates) |preds| {
+                if (!preds.evaluate(match, source)) continue;
+            }
+            const caps = if (match.captures == null) continue else match.captures[0..match.capture_count];
+            for (caps) |cap| {
+                try appendLayerSpan(alloc, spans, ranges, .{
+                    .start_byte = c.ts_node_start_byte(cap.node),
+                    .end_byte = c.ts_node_end_byte(cap.node),
+                    .capture_id = language.remap[cap.index],
+                    .pattern_index = @intCast(match.pattern_index),
+                    .layer = depth,
+                });
+            }
+        }
+        try self.queryStopped();
     }
 
     /// The highlight query of an injected language, compiled from the embedded source on first use.
@@ -2191,14 +2449,38 @@ pub const Highlighter = struct {
         return null;
     }
 
-    /// Prepares every language the layers inject: its parser, highlight query, predicates and capture ids in the
-    /// result. Languages are resolved in name order, so the capture-name list depends on which languages are
-    /// injected, not on where they first appear. A language with no highlight query, or that a parser rejects, gets
-    /// no entry, and its layers are skipped.
-    fn resolveInjectedLanguages(self: *Highlighter, alloc: std.mem.Allocator, specs: []const LayerSpec, name_list: *std.ArrayListUnmanaged([]const u8)) !InjectedLanguages {
+    /// The injection query of an injected language: the one `setInjectionQuery` cached for it, or its embedded
+    /// source compiled on first use. Its predicates are cached beside it.
+    fn injectedInjectionQuery(self: *Highlighter, lang_name: []const u8, lang: *const c.TSLanguage) ?*c.TSQuery {
+        if (self.injection_query_cache.get(lang_name)) |cached| return cached;
+        inline for (builtin_grammars) |bg| {
+            if (std.mem.eql(u8, bg.name, lang_name)) {
+                if (bg.injection_query) |qs| {
+                    var err_off: u32 = 0;
+                    var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                    if (c.ts_query_new(lang, qs.ptr, @intCast(qs.len), &err_off, &err_type)) |compiled| {
+                        self.injection_query_cache.put(self.allocator, bg.name, compiled) catch {
+                            c.ts_query_delete(compiled);
+                            return null;
+                        };
+                        self.cacheInjectionPredicates(bg.name, compiled);
+                        return compiled;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /// Prepares every language of `specs` that `languages` does not hold yet: its parser, highlight query, predicates,
+    /// capture ids in the result and injection query. New languages are resolved in name order, so the capture-name
+    /// list depends on which languages each depth injects, not on where they first appear. A language with no
+    /// highlight query, or that a parser rejects, gets no entry, and its layers are skipped.
+    fn resolveInjectedLanguages(self: *Highlighter, alloc: std.mem.Allocator, specs: []const LayerSpec, name_list: *std.ArrayListUnmanaged([]const u8), languages: *InjectedLanguages) !void {
         var names: std.ArrayListUnmanaged([]const u8) = .empty;
         defer names.deinit(alloc);
         for (specs) |spec| {
+            if (languages.find(spec.language) != null) continue;
             for (names.items) |known| {
                 if (std.mem.eql(u8, known, spec.language)) break;
             } else try names.append(alloc, spec.language);
@@ -2209,8 +2491,6 @@ pub const Highlighter = struct {
             }
         }.lessThan);
 
-        var languages: InjectedLanguages = .{};
-        errdefer languages.deinit(alloc);
         for (names.items) |lang_name| {
             const lang = self.languages.get(lang_name) orelse continue;
             const hl_query = self.injectedHighlightQuery(lang_name, lang) orelse continue;
@@ -2240,6 +2520,8 @@ pub const Highlighter = struct {
                 }
             }
 
+            const layer_injections = self.injectedInjectionQuery(lang_name, lang);
+
             // One parser per injected language per highlight; creating one is cheap next to a parse.
             const parser = c.ts_parser_new() orelse return error.ParserCreateFailed;
             if (!c.ts_parser_set_language(parser, lang)) {
@@ -2253,14 +2535,15 @@ pub const Highlighter = struct {
                 .parser = parser,
                 .query = hl_query,
                 .remap = remap,
-                // A copy, so later insertions into the cache cannot invalidate it.
+                // Copies, so later insertions into the caches cannot invalidate them.
                 .predicates = self.predicate_cache.get(lang_name),
+                .injection_query = layer_injections,
+                .injection_predicates = if (layer_injections != null) self.injection_predicate_cache.get(lang_name) else null,
             }) catch |err| {
                 c.ts_parser_delete(parser);
                 return err;
             };
         }
-        return languages;
     }
 
     /// Benchmark-only: records one injected layer in its language's entry and returns the entry, if it fits.
@@ -2290,9 +2573,9 @@ pub const Highlighter = struct {
         return entry;
     }
 
-    /// Returns the language name at a given byte offset of the active buffer.
-    /// `injection_ranges` must be the ranges from that buffer's last highlight, which the buffer owns.
-    /// Checks those regions first; falls back to the current (outer) language.
+    /// Returns the language name at a given byte offset of the active buffer: the innermost embedded language there,
+    /// or the buffer's own language. `injection_ranges` must be the ranges from that buffer's last highlight, which
+    /// the buffer owns; a highlight lists them innermost first, so the first region that holds the offset wins.
     /// Returns null only if no language is set at all.
     pub fn languageAt(self: *const Highlighter, injection_ranges: []const InjectionRange, byte_offset: u32) ?[]const u8 {
         // Check injection regions (inner languages win over outer)
@@ -3889,6 +4172,127 @@ test "highlighter: languageAt does not report a sigil that is not injected" {
 
     try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, 8).?);
     try std.testing.expectEqualStrings("heex", hl.languageAt(result.injection_ranges, 20).?);
+}
+
+/// The layer of the span named `capture` that covers exactly `text` (its first occurrence at or after `from`), or
+/// null if there is none.
+fn layerOfSpan(result: *const HighlightResult, source: []const u8, text: []const u8, from: usize, capture: []const u8) ?u16 {
+    const start = std.mem.indexOfPos(u8, source, from, text) orelse return null;
+    for (result.spans) |span| {
+        if (span.start_byte == start and span.end_byte == start + text.len and std.mem.eql(u8, result.capture_names[span.capture_id], capture)) return span.layer;
+    }
+    return null;
+}
+
+/// Whether a span named `capture` at `layer` covers byte `at`.
+fn spanCovers(result: *const HighlightResult, at: usize, layer: u16, capture: []const u8) bool {
+    for (result.spans) |span| {
+        if (span.layer == layer and span.start_byte <= at and at < span.end_byte and std.mem.eql(u8, result.capture_names[span.capture_id], capture)) return true;
+    }
+    return false;
+}
+
+const nested_doc_source =
+    \\defmodule A do
+    \\  defmodule B do
+    \\    @doc """
+    \\    # Title
+    \\
+    \\    Text with `code` and \" escape.
+    \\
+    \\    ```elixir
+    \\    x = "s"
+    \\    ```
+    \\    """
+    \\    def f, do: 1
+    \\  end
+    \\end
+    \\
+;
+
+test "highlighter: an Elixir doc string is Markdown, with its inline Markdown and fenced code, in a nested module too" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    const source = nested_doc_source;
+    try hl.parse(source);
+    var result = try hl.highlightWithInjections(null);
+    defer result.deinit();
+
+    const doc = std.mem.indexOf(u8, source, "@doc").?;
+    // Depth 1 is Markdown, 2 its inline Markdown and the fenced block's Elixir, 3 nothing here.
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "`code`", doc, "markup.raw"));
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "\"s\"", doc, "string"));
+    try std.testing.expect(spanCovers(&result, std.mem.indexOf(u8, source, "# Title").?, 1, "markup.heading.1"));
+    // The heredoc's four columns of indentation are not Markdown's: no line of the doc is an indented code block.
+    const text = std.mem.indexOf(u8, source, "Text with").?;
+    try std.testing.expect(!spanCovers(&result, text, 1, "markup.raw.block"));
+    // The escape splits the string's content; the part after it is still in the same Markdown paragraph.
+    try std.testing.expect(!spanCovers(&result, std.mem.indexOf(u8, source, " escape.").?, 1, "markup.raw.block"));
+    // Text Markdown does not color keeps the documentation color.
+    try std.testing.expect(spanCovers(&result, text, 0, "comment.documentation"));
+    for (result.spans) |span| {
+        if (span.layer > 0 and span.start_byte <= text and text < span.end_byte) {
+            try std.testing.expect(std.mem.startsWith(u8, result.capture_names[span.capture_id], "_"));
+        }
+    }
+    // The indentation between the doc's lines belongs to no Markdown span.
+    const indent = std.mem.indexOf(u8, source, "\n    Text").? + 1;
+    for (result.spans) |span| {
+        if (span.layer > 0) try std.testing.expect(!(span.start_byte <= indent and indent < span.end_byte));
+    }
+
+    // The language at a position is the innermost one there.
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "x = ").?)).?);
+    try std.testing.expectEqualStrings("markdown_inline", hl.languageAt(result.injection_ranges, @intCast(text)).?);
+    try std.testing.expectEqualStrings("markdown", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "```elixir").?)).?);
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "def f").?)).?);
+}
+
+test "highlighter: an embedded language's embedded languages are highlighted, below the layer that holds them" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    // The file's Markdown is layer 0, its inline Markdown 1 and an HTML tag in that 2.
+    const source = "A <b class=\"x\">bold</b> word.\n\n```elixir\n@doc \"Has `code`.\"\ndef f, do: 1\n```\n";
+    try hl.parse(source);
+    var result = try hl.highlightWithInjections(null);
+    defer result.deinit();
+
+    try std.testing.expectEqual(@as(?u16, 2), layerOfSpan(&result, source, "b", 0, "tag"));
+    // Fenced Elixir at depth 1, its doc string's Markdown at 2 and that Markdown's inline code at 3.
+    try std.testing.expectEqual(@as(?u16, 3), layerOfSpan(&result, source, "`code`", 0, "markup.raw"));
+    try std.testing.expectEqualStrings("markdown_inline", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "`code`").?)).?);
+    try std.testing.expectEqualStrings("html", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "class").?)).?);
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "def f").?)).?);
+}
+
+test "highlighter: no layer is built deeper than the depth limit" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    // Every fence opens a longer one inside it, each a Markdown layer one level deeper, ten levels in all.
+    var source: std.ArrayListUnmanaged(u8) = .empty;
+    defer source.deinit(std.testing.allocator);
+    const levels = max_injection_depth + 2;
+    for (0..levels) |level| {
+        try source.appendNTimes(std.testing.allocator, '`', 3 + levels - level);
+        try source.appendSlice(std.testing.allocator, "markdown\n");
+    }
+    try source.appendSlice(std.testing.allocator, "*deep*\n");
+    for (0..levels) |level| {
+        try source.appendNTimes(std.testing.allocator, '`', 4 + level);
+        try source.append(std.testing.allocator, '\n');
+    }
+    try hl.parse(source.items);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    var result = try hl.highlightWithInjections(&layers);
+    defer result.deinit();
+
+    var deepest: u16 = 0;
+    for (result.spans) |span| deepest = @max(deepest, span.layer);
+    try std.testing.expectEqual(max_injection_depth, deepest);
 }
 
 test "highlighter: an edit inside a multi-line string keeps one span for the string" {

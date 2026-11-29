@@ -2447,6 +2447,7 @@ defmodule MingaEditor.Renderer.ServerTest do
     shell_entry = MingaEditor.Shell.Registry.get(:traditional)
 
     shell_runtime = ShellRuntime.new(shell_entry, %MingaEditor.Shell.Traditional.State{})
+    extension_surfaces = MingaEditor.State.ExtensionSurfaces.new()
 
     %FrameIntent{
       port_manager: nil,
@@ -2458,8 +2459,8 @@ defmodule MingaEditor.Renderer.ServerTest do
       shell_state: ShellRuntime.state(shell_runtime),
       message_store: MingaEditor.UI.Panel.MessageStore.new(),
       notifications: [],
-      sidebar_registry: MingaEditor.Extension.Sidebar.default_table(),
-      extension_surfaces: MingaEditor.State.ExtensionSurfaces.new(),
+      sidebar_registry: extension_surfaces.sidebar_registry,
+      extension_surfaces: extension_surfaces,
       face_override_registries: %{},
       editing_model: :vim,
       keymap_server: Minga.Keymap.Active,
@@ -2489,9 +2490,12 @@ defmodule MingaEditor.Renderer.ServerTest do
   end
 
   defp build_sync_shell_state(renderer_pid) do
-    :tui
-    |> build_editor_state(renderer_pid)
-    |> MingaEditor.Shell.Workflow.switch(:fake)
+    table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
+    start_supervised!({MingaEditor.Extension.Sidebar, name: table})
+    state = build_editor_state(:tui, renderer_pid)
+    extension_surfaces = MingaEditor.State.ExtensionSurfaces.new(sidebar_registry: table)
+
+    MingaEditor.Shell.Workflow.switch(%{state | extension_surfaces: extension_surfaces}, :fake)
   end
 
   defp build_editor_state(backend, renderer_pid, content \\ "test") do
