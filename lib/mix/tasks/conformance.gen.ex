@@ -173,6 +173,7 @@ defmodule Mix.Tasks.Conformance.Gen do
       accessibility_mapping(),
       production_render_boundaries(),
       drag_selection_active_offset(),
+      folded_resident_pointer_and_scroll_bounds(),
       hml_after_scroll_report(),
       scroll_seq_strictly_newer_discard(),
       same_top_jump_discards(),
@@ -832,6 +833,59 @@ defmodule Mix.Tasks.Conformance.Gen do
           "expect" => %{
             # anchor_top + clamp(pointer_row + row_offset, 0, height-1)
             "normalized_buffer_line" => 40 + pointer_row + row_offset
+          }
+        }
+      ]
+    )
+  end
+
+  @spec folded_resident_pointer_and_scroll_bounds() :: transcript()
+  defp folded_resident_pointer_and_scroll_bounds do
+    # Lines 0 to 9, a closed fold over lines 10 to 30, then lines 31 to 49: 50 lines in 30 rows.
+    rows =
+      Enum.map(0..9, &source_row(&1, &1, "line #{&1}")) ++
+        [fold_row(10, "def run do ··· folded", 21)] ++
+        Enum.map(31..49, &source_row(&1, &1, "line #{&1}"))
+
+    win = resident_window(rows, 50, full_refresh: true, top: 5, content_height: 10)
+
+    row_offset = 4
+
+    transcript(
+      "folded_resident_pointer_and_scroll_bounds",
+      "input",
+      %{swift: true, go: true},
+      "An unwrapped resident store with a closed fold has fewer rows than lines, so local scrolling works in rows: the committed anchor line 5 is rank 5, the last top a local scroll may reach is the row count minus the viewport rows, and a pointer row is resolved through the local offset to a rank and then to that row's source line.",
+      [
+        frame(
+          @op_window_content,
+          "resident keyframe anchored at line 5, with lines 10 to 30 folded",
+          WindowEncoder.encode_window_content(win),
+          %{
+            "store_present" => true,
+            "anchor" => anchor(win),
+            "scroll_bounds" => %{"anchor_rank" => 5, "max_top_rank" => length(rows) - 10}
+          }
+        ),
+        inject_offset(1, row_offset, 0),
+        %{
+          "kind" => "pointer",
+          "window_id" => 1,
+          "pointer_row" => 1,
+          "pointer_col" => 3,
+          "expect" => %{
+            # Rank 5 + 4 + 1 = 10, the fold header, which reports the fold's first line.
+            "normalized_buffer_line" => 10
+          }
+        },
+        %{
+          "kind" => "pointer",
+          "window_id" => 1,
+          "pointer_row" => 3,
+          "pointer_col" => 3,
+          "expect" => %{
+            # Rank 12 is the second row after the fold: line 32, not line 12.
+            "normalized_buffer_line" => 32
           }
         }
       ]
@@ -1779,7 +1833,10 @@ defmodule Mix.Tasks.Conformance.Gen do
   @spec resident_window([Row.t()], non_neg_integer(), keyword()) :: RW.t()
   defp resident_window(rows, total_lines, opts) do
     win =
-      window([window_id: 1, rows: rows, top: 0, epoch: 1] ++ Keyword.take(opts, [:full_refresh]))
+      window(
+        [window_id: 1, rows: rows, epoch: 1, top: Keyword.get(opts, :top, 0)] ++
+          Keyword.take(opts, [:full_refresh, :content_height])
+      )
 
     viewport = %{
       win.geometry.viewport
