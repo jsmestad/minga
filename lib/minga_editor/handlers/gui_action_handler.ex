@@ -718,7 +718,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
         MingaEditor.Mouse.scroll_review_to_line(state, window, max(line, 0))
 
       {:window, window} ->
-        viewport = Viewport.put_top(window.viewport, max(line, 0))
+        viewport = Viewport.put_top(window.viewport, scroll_target_top(window, max(line, 0)))
         updated = scroll_to_line_commit(window, viewport)
 
         windows =
@@ -1550,6 +1550,18 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   # `record_scroll_event/3`; without one there is nothing to detach from, so only the
   # echo mark is recorded.
   @spec scroll_to_line_commit(Window.t(), Viewport.t()) :: Window.t()
+  # A frontend names a source line. An unwrapped pane's top counts rows, and a closed fold shows one row for all
+  # the lines it covers, so the line becomes the row that shows it. A wrapped pane's top is a line already.
+  @spec scroll_target_top(Window.t(), non_neg_integer()) :: non_neg_integer()
+  defp scroll_target_top(%Window{content: {:buffer, buf}, fold_map: fold_map}, line)
+       when is_pid(buf) do
+    if MingaEditor.FoldMap.empty?(fold_map) or Buffer.get_option(buf, :wrap) == true,
+      do: line,
+      else: MingaEditor.FoldMap.buffer_to_visible(fold_map, line)
+  end
+
+  defp scroll_target_top(%Window{}, line), do: line
+
   defp scroll_to_line_commit(%Window{content: {:buffer, buf}} = window, new_vp)
        when is_pid(buf) do
     now = System.monotonic_time(:millisecond)

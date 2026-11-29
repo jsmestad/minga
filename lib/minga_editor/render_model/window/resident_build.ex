@@ -96,17 +96,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           reuse(prev, inputs.font_registry)
 
         {:splices, source_splices} ->
-          splice(prev, inputs, source_splices, :splices)
+          edits = EditDelta.line_splices(inputs.edit_deltas)
+          lines = line_splices(source_splices, edits, prev, inputs)
+          splice(prev, inputs, source_splices, lines, :splices)
 
         {:restyle, edit_splices} ->
           candidates = inputs.candidate_hashes.(prev.highlight_cursor)
-
-          source_splices =
-            prev.store
-            |> restyle_splices(edit_splices, candidates)
-            |> with_fold_changes(prev.folds, folds(inputs))
-
-          splice(prev, inputs, source_splices, :restyle)
+          restyled = restyle_splices(prev.store, edit_splices, candidates)
+          source_splices = with_fold_changes(restyled, prev.folds, folds(inputs))
+          lines = line_splices(source_splices, restyled, prev, inputs)
+          splice(prev, inputs, source_splices, lines, :restyle)
       end
 
     {state, result} =
@@ -412,7 +411,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }}
   end
 
-  defp splice(prev, inputs, source_splices, operation) do
+  # What the frame did to each source line, for consumers that follow lines. With no fold before or after, that is
+  # the row splices themselves.
+  defp line_splices(source_splices, edits, prev, inputs) do
+    case {prev.folds, folds(inputs)} do
+      {[], []} -> source_splices
+      _folds -> FoldSplices.line_splices(source_splices, edits)
+    end
+  end
+
+  defp splice(prev, inputs, source_splices, line_splices, operation) do
     # Splices address the store before the edits; the lines they insert are read at their current positions.
     inserted_ranges = EditDelta.inserted_line_ranges(source_splices)
 
@@ -471,7 +479,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
        payloads: inserted_payloads,
        inserted_payloads: inserted_payloads,
        row_delta: row_delta,
-       source_splices: source_splices,
+       source_splices: line_splices,
        digest: ResidentStore.digest(store),
        retained_rows: retained_of(inserted_payloads),
        rasterized: rasterized_of(inserted_payloads),

@@ -593,6 +593,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     cursor_col =
       snapshot
       |> cursor_source_text(cursor_line, wrap_on)
+      |> folded_cursor_text(snapshot, window, folded? and full_residence?, cursor_line)
       |> Unicode.display_col(cursor_byte_col)
 
     # Horizontal scroll (disabled when wrapping).
@@ -1635,6 +1636,37 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
          _wrap
        ),
        do: cursor_line_text(lines, cursor_line, first_line)
+
+  # A frame with no edit fetches as many lines as the pane has rows, from its first line. With a closed fold on
+  # screen the cursor's line can be past that range though its row is in view. Its text is then read from the
+  # store's row for the line, which is current on a frame with no edit.
+  @spec folded_cursor_text(
+          String.t(),
+          RenderSnapshot.t(),
+          Window.t(),
+          boolean(),
+          non_neg_integer()
+        ) ::
+          String.t()
+  defp folded_cursor_text(text, _snapshot, _window, false, _cursor_line), do: text
+
+  defp folded_cursor_text(
+         text,
+         %RenderSnapshot{first_line: first, lines: lines},
+         window,
+         true,
+         cursor_line
+       ) do
+    in_slice? = cursor_line >= first and cursor_line < first + length(lines)
+
+    with false <- in_slice? or text != "",
+         %ResidentBuild{store: store} <- Window.resident_build(window),
+         {:ok, row} <- ResidentStore.source_row(store, cursor_line) do
+      row.source_text
+    else
+      _ -> text
+    end
+  end
 
   @spec cursor_line_text([String.t()], non_neg_integer(), non_neg_integer()) :: String.t()
   defp cursor_line_text(lines, cursor_line, first_line) do

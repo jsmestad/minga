@@ -45,6 +45,46 @@ defmodule MingaEditor.RenderModel.Window.FoldSplices do
     |> Enum.map(&to_splice(&1, edit_splices))
   end
 
+  @doc """
+  Splits merged splices back into what happened to each source line.
+
+  `merge/3` grows an edit that touches a fold into one splice over the whole fold, which is right for rows: the
+  fold's header must be rebuilt. A consumer that follows source lines, such as the diagnostic index, needs more:
+  in that run only the lines of `edit_splices` were replaced, and the others kept their text and only need to be
+  placed again. Each merged splice becomes its edits, with an in-place splice (as many lines in as out) for every
+  stretch between them.
+
+  A line the edits did not touch is therefore never reported as removed.
+  """
+  @spec line_splices([splice()], [splice()]) :: [splice()]
+  def line_splices(merged, edit_splices) do
+    Enum.flat_map(merged, fn {first, delete_count, _insert_count} ->
+      past = first + delete_count
+
+      inside =
+        Enum.filter(edit_splices, fn {start, edit_delete, _} ->
+          start >= first and start + edit_delete <= past
+        end)
+
+      {splices, cursor} =
+        Enum.reduce(inside, {[], first}, fn {start, edit_delete, _} = edit, {acc, cursor} ->
+          {[edit | in_place(cursor, start, acc)], start + edit_delete}
+        end)
+
+      cursor |> in_place(past, splices) |> Enum.reverse() |> join_shared_starts()
+    end)
+  end
+
+  defp in_place(from, to, acc) when to > from, do: [{from, to - from, to - from} | acc]
+  defp in_place(_from, _to, acc), do: acc
+
+  # Two splices cannot start on the same line. An edit that removes no line is joined to the stretch after it.
+  defp join_shared_starts([{start, 0, inserted}, {start, count, count} | rest]),
+    do: join_shared_starts([{start, count, count + inserted} | rest])
+
+  defp join_shared_starts([splice | rest]), do: [splice | join_shared_starts(rest)]
+  defp join_shared_starts([]), do: []
+
   # A new fold keeps its old group when it maps back onto an old fold of the same length. A fold whose inside
   # gained or lost lines maps back to a run of a different length, so its header is rebuilt with the new count.
   @spec kept_spans([fold()], [span()]) :: MapSet.t(span())

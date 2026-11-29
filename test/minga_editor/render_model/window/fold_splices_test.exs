@@ -156,6 +156,69 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
     end
   end
 
+  describe "line_splices/2" do
+    test "an edit that reaches a fold is reported as the edit, and the fold's other lines as placed again" do
+      # `dd` on line 9 joins it with line 10, the first line of a fold over lines 10 to 20.
+      merged = FoldSplices.merge([{9, 2, 1}], [{10, 20}], [{9, 19}])
+      assert merged == [{9, 12, 11}]
+
+      assert FoldSplices.line_splices(merged, [{9, 2, 1}]) == [{9, 2, 1}, {11, 10, 10}]
+    end
+
+    test "a fold that only closes or opens removes no line" do
+      merged = FoldSplices.merge([], [], [{10, 30}])
+      assert FoldSplices.line_splices(merged, []) == [{10, 21, 21}]
+    end
+
+    test "an edit in the middle of a fold keeps the lines on both sides of it" do
+      merged = FoldSplices.merge([{15, 1, 3}], [{10, 20}], [{10, 22}])
+      assert merged == [{10, 11, 13}]
+
+      assert FoldSplices.line_splices(merged, [{15, 1, 3}]) == [
+               {10, 5, 5},
+               {15, 1, 3},
+               {16, 5, 5}
+             ]
+    end
+
+    test "splices that touch no fold are returned as they are" do
+      assert FoldSplices.line_splices([{3, 1, 2}, {40, 2, 2}], [{3, 1, 2}, {40, 2, 2}]) == [
+               {3, 1, 2},
+               {40, 2, 2}
+             ]
+    end
+
+    property "the line splices add and remove the same lines as the merged ones, and name every edit" do
+      check all(
+              line_count <- integer(1..40),
+              old_folds <- folds_gen(line_count),
+              generated <- edits_gen(line_count),
+              # A buffer edit always replaces at least the line it starts on.
+              edits = Enum.filter(generated, fn {_start, removed, _added} -> removed > 0 end),
+              new_lines = apply_edits(Enum.to_list(0..(line_count - 1)), edits, 1000),
+              new_folds <- folds_gen(length(new_lines)),
+              max_runs: 300
+            ) do
+        merged = FoldSplices.merge(edits, old_folds, new_folds)
+        lines = FoldSplices.line_splices(merged, edits)
+
+        net = fn splices ->
+          Enum.sum_by(splices, fn {_start, removed, added} -> added - removed end)
+        end
+
+        assert net.(lines) == net.(merged)
+        assert Enum.sum_by(lines, &elem(&1, 1)) == Enum.sum_by(merged, &elem(&1, 1))
+
+        # Every other splice puts as many lines back as it takes, so it removes none.
+        for {_start, removed, added} = splice <- lines, splice not in edits do
+          assert removed == added
+        end
+
+        assert Enum.all?(edits, &(&1 in lines))
+      end
+    end
+  end
+
   describe "merge/3" do
     test "no edit and no fold change is no splice" do
       assert FoldSplices.merge([], [{3, 9}], [{3, 9}]) == []

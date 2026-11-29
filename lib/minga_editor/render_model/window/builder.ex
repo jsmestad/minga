@@ -3382,7 +3382,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec viewport_summary(WindowScroll.t(), non_neg_integer(), term()) :: RenderViewport.t()
   defp viewport_summary(%WindowScroll{} = scroll, text_width, mode) do
     %RenderViewport{
-      top: scroll.viewport.top,
+      top: published_top(scroll),
       left: scroll.viewport.left,
       rows: Viewport.content_rows(scroll.viewport),
       cols: text_width,
@@ -3391,6 +3391,15 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       total_visual_rows: total_visual_rows(scroll, mode)
     }
   end
+
+  # The top a frontend is told is a source line. A windowed pane that reads a display map keeps its own top as a
+  # count of visible lines, so it publishes the first source line it shows. Every other pane's top is already a
+  # line: a resident pane's was converted from its rank, and a wrapped pane names a line.
+  @spec published_top(WindowScroll.t()) :: non_neg_integer()
+  defp published_top(%WindowScroll{wrap_on: false, visible_line_map: [{line, _kind} | _]}),
+    do: line
+
+  defp published_top(%WindowScroll{} = scroll), do: scroll.viewport.top
 
   defp presentation_offset(%WindowScroll{visible_line_map: %DisplayMap{}}), do: 0
   defp presentation_offset(scroll), do: scroll.viewport.visual_row_offset

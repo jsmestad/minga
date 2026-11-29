@@ -16,8 +16,8 @@ defmodule MingaEditor.FoldedResidenceTest do
 
   # An unwrapped 60-line buffer with lines 10 to 30 folded. The keys after the fold give the pane a second
   # frame, which is the one that makes it resident.
-  defp start_folded do
-    ctx = start_editor(Enum.map_join(0..(@lines - 1), "\n", &"line #{&1}"), height: 24)
+  defp start_folded(lines \\ @lines) do
+    ctx = start_editor(Enum.map_join(0..(lines - 1), "\n", &"line #{&1}"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
     BufferProcess.set_option(buffer, :wrap, false)
     send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
@@ -126,6 +126,40 @@ defmodule MingaEditor.FoldedResidenceTest do
     refute Enum.any?(screen_rows(ctx), &(&1 =~ "added inside"))
     # Row 0 is the tab bar, which now marks the buffer as changed.
     assert Enum.slice(screen_rows(ctx), 1, header - 1) == Enum.slice(before, 1, header - 1)
+  end
+
+  test "the caret sits in the right column on a line below the fold" do
+    ctx = start_folded()
+
+    send_keys_sync(ctx, "5j4l")
+    {_row, near_col} = screen_cursor(ctx)
+
+    # Line 35 is in view, but it is past the lines a frame with no edit reads when a fold is on screen.
+    send_keys_sync(ctx, "5jj4j")
+    assert buffer_cursor(ctx) == {35, 4}
+    {row, far_col} = screen_cursor(ctx)
+
+    assert screen_row(ctx, row) =~ "line 35"
+    assert far_col == near_col
+  end
+
+  test "scrolling to a line below the fold shows that line on top, and repeating the committed top does not move" do
+    # Long enough that line 40 can be the top row.
+    ctx = start_folded(100)
+    window = Windows.active_struct(editor_state(ctx).workspace.windows)
+
+    send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 40})
+    assert screen_row(ctx, 1) =~ ~r/line 40\b/
+    assert frontend_window(ctx).geometry.viewport.top == 40
+
+    # The frontend is told a source line, so sending that line back names the same row.
+    send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 40})
+    assert screen_row(ctx, 1) =~ ~r/line 40\b/
+
+    # A line inside the fold shows the fold's header on top.
+    send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 20})
+    assert screen_row(ctx, 1) =~ "line 10 ··· 20 lines"
+    assert frontend_window(ctx).geometry.viewport.top == 10
   end
 
   test "opening the fold shows its lines, and closing it again hides them" do
