@@ -29,7 +29,7 @@ func (m Model) overlayLayer() *lipgloss.Layer {
 	// renderers pad their output to the requested height with blank rows at the
 	// BOTTOM; the string-built renderers emit no padding. Trimming here makes the
 	// compositing uniform: every footer overlay is exactly its content tall (#2281).
-	if winner.surfaceID != surfaceIDAgentHelp {
+	if winner.surfaceID != surfaceIDAgentHelp && winner.surfaceID != surfaceIDHoverPopup {
 		lines = trimTrailingBlankLines(lines)
 	}
 	// Cap the content to the band height so it can never paint outside the BEAM
@@ -232,10 +232,13 @@ func (m Model) surfaceRectOnGrid(surfaceID uint16, grid uiRect) (uiRect, bool) {
 
 func (m Model) renderHover(hover protocol.HoverPopup) []string {
 	rect, _ := m.surfaceScreenRect(surfaceIDHoverPopup)
-	limit := min(rect.Height, m.maxOverlayHeight())
+	limit := rect.Height
 	action, _ := m.hoverAction()
 	if action.Actions {
 		return m.renderCodeHover(hover, action, rect)
+	}
+	if hover.Focused && limit == 1 && len(hover.Lines) > 0 {
+		return []string{m.renderHoverLine(hover.Lines[min(int(hover.ScrollOffset), len(hover.Lines)-1)], m.panelStyle().Width(0), rect.Width, action.Offer, 0)}
 	}
 	hasFooter := limit > 1 && action.Offer != 0 && action.OpenLabel != ""
 	bodyLimit := limit - 1
@@ -243,7 +246,11 @@ func (m Model) renderHover(hover protocol.HoverPopup) []string {
 		bodyLimit--
 	}
 	style := m.panelStyle().Width(0)
-	title := xansi.Truncate(fmt.Sprintf("Hover %d:%d", hover.AnchorRow+1, hover.AnchorCol+1), rect.Width, "")
+	title := fmt.Sprintf("Hover %d:%d", hover.AnchorRow+1, hover.AnchorCol+1)
+	if hover.Focused {
+		title = "j/k scroll · q close"
+	}
+	title = xansi.Truncate(title, rect.Width, "")
 	lines := make([]string, 0, max(limit, 1))
 	lines = append(lines, style.Width(rect.Width).Bold(true).Render(title))
 	offset := min(int(hover.ScrollOffset), len(hover.Lines))
@@ -366,11 +373,37 @@ func (m Model) renderSignature(sig protocol.SignatureHelp, width, height int) []
 	active := sig.Signatures[min(int(sig.ActiveSignature), len(sig.Signatures)-1)]
 	activeIndex := int(sig.ActiveParameter)
 	hasActive := activeIndex < len(active.Parameters)
+	activePrefix := fmt.Sprintf("%d > ", activeIndex+1)
+	const detailsHint = "PgDn details"
+	withDetailsHint := func(label string) string {
+		hint := detailsHint
+		if displayWidth(label+gap(spaceSM)+hint) > width {
+			hint = "PgDn"
+		}
+		suffix := gap(spaceSM) + hint
+		return xansi.Truncate(label, max(0, width-displayWidth(suffix)), "") + suffix
+	}
+	docOverflows := func(text string, available int) bool {
+		line, _, multiline := strings.Cut(text, "\n")
+		return multiline || displayWidth(line) > available
+	}
+	showDetails := active.Doc != "" && (height < 2 || (hasActive && height < 3) || docOverflows(active.Doc, width))
+	if hasActive {
+		param := active.Parameters[activeIndex]
+		label, _, _ := strings.Cut(param.Label, "\n")
+		showDetails = showDetails || (param.Doc != "" && docOverflows(param.Doc, width-displayWidth(activePrefix+label+gap(spaceXL))))
+	}
 	parameterLine := func(i int) string {
 		param := active.Parameters[i]
-		label := param.Label
+		label, _, _ := strings.Cut(param.Label, "\n")
 		if i == activeIndex {
-			label = "> " + label
+			label = activePrefix + label
+			if showDetails {
+				if height == 1 {
+					return renderLine(style, withDetailsHint(label))
+				}
+				return renderLine(style, label)
+			}
 		}
 		return renderLine(style, label+gap(spaceXL)+param.Doc)
 	}
@@ -379,8 +412,17 @@ func (m Model) renderSignature(sig protocol.SignatureHelp, width, height int) []
 	}
 
 	lines := make([]string, 0, min(height, len(active.Parameters)+2))
-	lines = append(lines, renderLine(style.Bold(true).Foreground(m.palette().Accent()), active.Label))
-	if active.Doc != "" && height-len(lines) > 0 && (!hasActive || height-len(lines) > 1) {
+	header, _, _ := strings.Cut(active.Label, "\n")
+	if count := len(sig.Signatures); count > 1 {
+		header = fmt.Sprintf("%d/%d %s", min(int(sig.ActiveSignature)+1, count), count, header)
+	}
+	if showDetails && (height == 1 || (height == 2 && hasActive)) {
+		header = withDetailsHint(header)
+	}
+	lines = append(lines, renderLine(style.Bold(true).Foreground(m.palette().Accent()), header))
+	if showDetails && (!hasActive || height > 2) && height > 1 {
+		lines = append(lines, renderLine(style, detailsHint))
+	} else if active.Doc != "" && height-len(lines) > 0 && (!hasActive || height-len(lines) > 1) {
 		lines = append(lines, renderLine(style, active.Doc))
 	}
 

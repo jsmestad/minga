@@ -83,6 +83,8 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/EditorChrome/StatusBarState.swift: @ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "VoiceOver announcement callback that tests replace, not rendered state",
         "Sources/Views/Overlays/CompletionState.swift: @ObservationIgnored private let localPresentationStore: LocalPresentationStore": "stable local presentation dependency; owned preview fields remain observed",
         "Sources/Views/Overlays/HoverPopupState.swift: @ObservationIgnored private weak var pointerSurface: NSView?": "discardable hit-test geometry handle; hover content remains observed",
+        "Sources/Views/Overlays/HoverPopupState.swift: @ObservationIgnored private weak var scrollingDocument: NSView?": "discardable native scroll hit target; hover content remains observed",
+        "Sources/Views/Overlays/HoverPopupState.swift: @ObservationIgnored private var scrollingOfferID: UInt64?": "identity of the mounted scroll target, not rendered state",
         "Sources/Views/Overlays/PickerState.swift: @ObservationIgnored private let localPresentationStore: LocalPresentationStore": "stable local presentation dependency; owned preview fields remain observed",
         "Sources/Views/Shared/GUIState.swift: @ObservationIgnored private let themeBacking = GUIThemeBacking()": "stable dependency reference; backing fields are observed",
         "Sources/Views/Shared/GUIState.swift: @ObservationIgnored private let windowContentBacking: GUIWindowContentBacking": "stable dependency reference; backing fields are observed",

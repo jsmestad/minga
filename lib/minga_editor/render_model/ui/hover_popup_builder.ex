@@ -39,14 +39,13 @@ defmodule MingaEditor.RenderModel.UI.HoverPopupBuilder do
   @spec presentation(EditorHoverPopup.t(), MingaEditor.RenderPipeline.FrameIntent.t()) ::
           {[Line.t()], non_neg_integer()}
   defp presentation(
-         %EditorHoverPopup{code_source: source} = popup,
+         %EditorHoverPopup{terminal: %Terminal{} = terminal} = popup,
          %{capabilities: %{frontend_type: :tui}, terminal_viewport: %{rows: rows, cols: cols}}
-       )
-       when source != nil do
+       ) do
     page =
       case Presenter.terminal_box(popup, {rows, cols}) do
         {_y, _x, _width, height} ->
-          Terminal.page(popup.terminal, {popup.scroll_offset, popup.terminal_scroll_byte}, height)
+          Terminal.page(terminal, {popup.scroll_offset, popup.terminal_scroll_byte}, height)
 
         nil ->
           []

@@ -11,6 +11,7 @@ defmodule MingaEditor.Input.SignatureHelpTest do
 
   @ctrl MingaEditor.Input.mod_ctrl()
   @escape 27
+  @page_down 57_363
 
   @sample_response %{
     "signatures" => [
@@ -66,6 +67,49 @@ defmodule MingaEditor.Input.SignatureHelpTest do
 
       assert {:passthrough, ^state} =
                SigHelpInput.handle_key(state, ?j, MingaEditor.Input.mod_alt())
+    end
+
+    test "Page Down reads the active overload and parameter without editing the buffer" do
+      response = %{
+        "activeSignature" => 1,
+        "activeParameter" => 0,
+        "signatures" => [
+          %{"label" => "foo(x)", "documentation" => "Wrong overload"},
+          %{
+            "label" => "foo(a, b)",
+            "activeParameter" => 1,
+            "documentation" => "Current overload",
+            "parameters" => [
+              %{"label" => "a", "documentation" => "Wrong argument"},
+              %{"label" => "b", "documentation" => "Current argument"}
+            ]
+          }
+        ]
+      }
+
+      state = SignatureHelpWorkflow.show(base_state(), SigHelp.from_response(response, 2, 3))
+      buffer = state.workspace.buffers.active
+      caret = Minga.Buffer.cursor(buffer)
+      assert {:handled, opened} = SigHelpInput.handle_key(state, @page_down, 0)
+      assert opened.shell_runtime.state.signature_help == nil
+      popup = opened.shell_runtime.state.hover_popup
+      assert %MingaEditor.HoverPopup{focused: true} = popup
+      assert MingaEditor.HoverPopup.copy_text(popup) == "Current argument\n\nCurrent overload"
+      assert {:handled, closed} = MingaEditor.Input.Hover.handle_key(opened, ?q, 0)
+      assert closed.shell_runtime.state.hover_popup == nil
+      assert Minga.Buffer.cursor(buffer) == caret
+    end
+
+    test "Page Down passes through when no signature documentation is available" do
+      state = state_with_sig_help()
+      assert {:passthrough, ^state} = SigHelpInput.handle_key(state, @page_down, 0)
+    end
+
+    test "moving the caret dismisses the previous argument offer without swallowing the key" do
+      state = state_with_sig_help()
+      assert {:passthrough, moved} = SigHelpInput.handle_key(state, 57_350, 0)
+      assert moved.shell_runtime.state.signature_help == nil
+      assert {:passthrough, ^moved} = SigHelpInput.handle_key(moved, @page_down, 0)
     end
 
     test "Escape dismisses" do

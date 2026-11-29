@@ -1,8 +1,7 @@
 /// Native SwiftUI signature help overlay for LSP signature help.
 ///
-/// Shows the active function signature with the current parameter
-/// highlighted. Supports cycling through overloaded signatures. `EditorOverlayHost`
-/// owns anchor placement, viewport clipping, and z-order.
+/// Shows the active argument and the current overload. `EditorOverlayHost`
+/// owns anchor placement and z-order.
 
 import SwiftUI
 import MingaProtocol
@@ -19,30 +18,31 @@ public struct SignatureHelpOverlay: View {
     private let maxWidth: CGFloat = 600
 
     public var body: some View {
-        if let content = state.content, !content.signatures.isEmpty {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                signatureLabel(content)
-
-                if let paramDoc = activeParameterDoc(content), !paramDoc.isEmpty {
-                    Divider()
-                        .background(theme.popupBorder.opacity(0.3))
-
-                    Text(paramDoc)
-                        .font(Typography.font(.body))
-                        .foregroundStyle(theme.popupFg.opacity(0.75))
-                        .lineLimit(4)
+        if let content = state.content, content.signatures.indices.contains(content.activeSignature) {
+            let signature = content.signatures[content.activeSignature]
+            let parameter = signature.parameters.indices.contains(content.activeParameter)
+                ? signature.parameters[content.activeParameter] : nil
+            let hasDetails = !(parameter?.documentation ?? "").isEmpty || !signature.documentation.isEmpty
+            ViewThatFits(in: .vertical) {
+                card(content, signature: signature, parameter: parameter, compact: false)
+                card(content, signature: signature, parameter: parameter, compact: true)
+                HStack(spacing: Spacing.sm) {
+                    if let parameter {
+                        argumentLabel(parameter, index: content.activeParameter)
+                    } else {
+                        Text(signature.label).lineLimit(1)
+                    }
+                    if hasDetails {
+                        detailsHint
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
-
-                if content.signatures.count > 1 {
-                    Text("\(content.activeSignature + 1)/\(content.signatures.count)")
-                        .font(Typography.font(.caption, design: .monospaced))
-                        .foregroundStyle(theme.popupFg.opacity(0.4))
-                }
+                .fixedSize(horizontal: false, vertical: true)
+                Color.clear.frame(width: 0, height: 0)
             }
             .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.md)
             .frame(maxWidth: maxWidth)
-            .fixedSize(horizontal: false, vertical: true)
+            .clipped()
             .background(
                 RoundedRectangle(cornerRadius: Radius.lg)
                     .fill(theme.popupBg)
@@ -56,48 +56,56 @@ public struct SignatureHelpOverlay: View {
         }
     }
 
-    /// The active signature, or nil if the index is out of bounds.
-    private func activeSignatureInfo(_ content: SignatureHelpContent) -> SignatureInfo? {
-        guard content.activeSignature < content.signatures.count else { return nil }
-        return content.signatures[content.activeSignature]
-    }
-
-    /// Documentation for the active parameter, if available.
-    private func activeParameterDoc(_ content: SignatureHelpContent) -> String? {
-        guard let sig = activeSignatureInfo(content),
-              content.activeParameter < sig.parameters.count else { return nil }
-        let doc = sig.parameters[content.activeParameter].documentation
-        return doc.isEmpty ? nil : doc
-    }
-
-    @ViewBuilder
-    private func signatureLabel(_ content: SignatureHelpContent) -> some View {
-        if let sig = activeSignatureInfo(content) {
-            highlightedSignature(sig, content: content)
+    private func card(_ content: SignatureHelpContent, signature: SignatureInfo, parameter: SignatureParameter?, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            if let parameter {
+                argumentLabel(parameter, index: content.activeParameter)
+            }
+            Text(signature.label)
                 .font(Typography.font(.body, design: .monospaced))
+                .foregroundStyle(theme.popupFg)
+                .lineLimit(compact ? 1 : nil)
+            if content.signatures.count > 1 {
+                Text("\(content.activeSignature + 1)/\(content.signatures.count)")
+                    .font(Typography.font(.caption, design: .monospaced))
+                    .foregroundStyle(theme.popupFg)
+            }
+            if compact {
+                if !(parameter?.documentation ?? "").isEmpty || !signature.documentation.isEmpty {
+                    detailsHint
+                }
+            } else {
+                if let parameter, !parameter.documentation.isEmpty {
+                    documentation(parameter.documentation)
+                }
+                if !signature.documentation.isEmpty {
+                    documentation(signature.documentation)
+                }
+            }
         }
+        .padding(.vertical, Spacing.md)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Renders the signature label with the active parameter highlighted.
-    @ViewBuilder
-    private func highlightedSignature(_ sig: SignatureInfo, content: SignatureHelpContent) -> some View {
-        let label = sig.label
-        let activeParam = content.activeParameter < sig.parameters.count
-            ? sig.parameters[content.activeParameter]
-            : nil
+    private func argumentLabel(_ parameter: SignatureParameter, index: Int) -> some View {
+        let ordinal = "Argument \(index + 1)"
+        return Text(parameter.label.isEmpty ? ordinal : "\(ordinal) · \(parameter.label)")
+            .font(Typography.font(.body, weight: .semibold, design: .monospaced))
+            .foregroundStyle(theme.accent)
+            .lineLimit(1)
+    }
 
-        if let param = activeParam, let range = label.range(of: param.label) {
-            let before = String(label[label.startIndex..<range.lowerBound])
-            let active = String(label[range])
-            let after = String(label[range.upperBound..<label.endIndex])
+    private var detailsHint: some View {
+        Text("PgDn details")
+            .font(Typography.font(.caption))
+            .foregroundStyle(theme.popupFg)
+    }
 
-            (Text(before).foregroundStyle(theme.popupFg.opacity(0.8))
-             + Text(active).foregroundStyle(theme.accent).bold()
-             + Text(after).foregroundStyle(theme.popupFg.opacity(0.8)))
-        } else {
-            Text(label)
-                .foregroundStyle(theme.popupFg.opacity(0.8))
-        }
+    private func documentation(_ text: String) -> some View {
+        Text(text)
+            .font(Typography.font(.body))
+            .foregroundStyle(theme.popupFg)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
