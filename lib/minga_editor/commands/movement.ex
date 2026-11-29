@@ -1260,8 +1260,11 @@ defmodule MingaEditor.Commands.Movement do
     {row, rows} = viewport_rows(state, line, total_lines)
 
     case scroll.(viewport, row, rows) do
-      {scrolled, ^row} -> {scrolled, cursor}
-      {scrolled, pushed} -> {scrolled, {FoldMap.visible_to_buffer(folds, pushed), col}}
+      {scrolled, ^row} ->
+        {scrolled, cursor}
+
+      {scrolled, pushed} ->
+        {scrolled, {FoldMap.visible_to_buffer(folds, min(pushed, max(rows - 1, 0))), col}}
     end
   end
 

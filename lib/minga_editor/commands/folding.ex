@@ -111,7 +111,7 @@ defmodule MingaEditor.Commands.Folding do
   @doc """
   Toggles the fold at a specific buffer line in the given window.
 
-  The cursor and active window are left unchanged; the window id comes from the GUI gutter that was clicked.
+  The window id comes from the gutter that was clicked, and the active window is left unchanged. The cursor moves only when the clicked window is the active one and the fold closes over it: it goes to the fold's first line.
   """
   @spec execute_at_line(state(), Window.id(), non_neg_integer()) :: state()
   def execute_at_line(state, window_id, buffer_line) do

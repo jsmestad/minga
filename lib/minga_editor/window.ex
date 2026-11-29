@@ -446,8 +446,8 @@ defmodule MingaEditor.Window do
   # Installs a changed fold map and keeps the same line on top.
   #
   # The viewport's top counts visible lines, so a fold that opens or closes above it changes which line that count
-  # names. The line is found through the old folds and placed through the new ones. A top line the change hides
-  # becomes the first line of its fold.
+  # names. The line is found through the old folds and placed through the new ones, and the row inside it (a wrapped
+  # row, or a decoration row above it) is kept. A top line the change hides becomes the first row of its fold.
   #
   # The stored cursor leaves a hidden line the same way. An inactive window is drawn from it. The active window's
   # cursor is the buffer's, and the fold commands move that one.
@@ -458,10 +458,15 @@ defmodule MingaEditor.Window do
     top_line = FoldMap.visible_to_buffer(old, viewport.top)
     top = FoldMap.buffer_to_visible(new, top_line)
 
+    viewport =
+      if FoldMap.shown_line(new, top_line) == top_line,
+        do: Viewport.renumber_top(viewport, top),
+        else: Viewport.put_top(viewport, top)
+
     %{
       window
       | fold_map: new,
-        viewport: Viewport.put_top(viewport, top),
+        viewport: viewport,
         cursor: {FoldMap.shown_line(new, line), col}
     }
   end
@@ -561,12 +566,6 @@ defmodule MingaEditor.Window do
   @doc "Unfolds any folds that contain the given lines (used by search auto-unfold)."
   @spec unfold_containing(t(), [non_neg_integer()]) :: t()
   def unfold_containing(%__MODULE__{fold_map: fm} = window, lines) do
-    new_fm = FoldMap.unfold_containing(fm, lines)
-
-    if new_fm == fm do
-      window
-    else
-      %{window | fold_map: new_fm}
-    end
+    refold(window, FoldMap.unfold_containing(fm, lines))
   end
 end

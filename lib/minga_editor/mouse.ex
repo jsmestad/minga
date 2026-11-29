@@ -1816,8 +1816,7 @@ defmodule MingaEditor.Mouse do
         MingaEditor.dispatch_command(state, command)
 
       {:window_fold, win_id, line} ->
-        windows = Windows.toggle_fold(state.workspace.windows, win_id, line)
-        %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+        MingaEditor.Commands.Folding.execute_at_line(state, win_id, line)
 
       {:decoration_fold, buf, fold_id} ->
         toggle_decoration_fold(buf, fold_id)

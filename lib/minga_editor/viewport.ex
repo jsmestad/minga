@@ -111,6 +111,15 @@ defmodule MingaEditor.Viewport do
   end
 
   @doc """
+  Renumbers the top line and keeps the row inside it.
+
+  For a change that moves the top line's number without moving the line, such as a fold that opens or closes above it.
+  """
+  @spec renumber_top(t(), non_neg_integer()) :: t()
+  def renumber_top(%__MODULE__{} = vp, top) when is_integer(top) and top >= 0,
+    do: %{vp | top: top}
+
+  @doc """
   Number of rows reserved for the footer (modeline + minibuffer).
   """
   @spec footer_rows() :: pos_integer()

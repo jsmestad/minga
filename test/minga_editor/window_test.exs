@@ -269,12 +269,39 @@ defmodule MingaEditor.WindowTest do
         assert changed.fold_map != window.fold_map
         assert top_line(changed) == 25
       end
+
+      test "#{name} keeps the row inside the top line" do
+        operation = unquote(Macro.escape(operation))
+
+        wrapped = scrolled_to(25, unquote(closed))
+
+        wrapped = %{
+          wrapped
+          | viewport: Viewport.put_top_visual(wrapped.viewport, wrapped.viewport.top, 2, 4)
+        }
+
+        assert change(wrapped, operation).viewport.visual_row_offset == 2
+
+        decorated = scrolled_to(25, unquote(closed))
+        top = decorated.viewport.top
+
+        decorated = %{
+          decorated
+          | viewport: Viewport.put_top_mixed(decorated.viewport, top, {:above, 1}, 1)
+        }
+
+        changed = change(decorated, operation).viewport
+        assert {changed.mixed_row_anchor, changed.visual_row_offset} == {{:above, 1}, 1}
+      end
     end
 
     test "a top line that a closing fold hides becomes the fold's first line" do
-      window = scrolled_to(15) |> Window.fold_at(10)
+      window = scrolled_to(15)
+      window = %{window | viewport: Viewport.put_top_visual(window.viewport, 15, 2, 4)}
+      window = Window.fold_at(window, 10)
 
       assert top_line(window) == 10
+      assert window.viewport.visual_row_offset == 0
     end
 
     test "a fold change that changes nothing returns the same window" do

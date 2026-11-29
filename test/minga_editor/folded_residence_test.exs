@@ -250,4 +250,24 @@ defmodule MingaEditor.FoldedResidenceTest do
       assert buffer_cursor(ctx) == {0, 0}
     end
   end
+
+  test "a fold closed below the view of a wrapped window leaves the screen as it is" do
+    long = String.duplicate("w", 300)
+    ctx = start_editor(Enum.join([long | Enum.map(1..59, &"line #{&1}")], "\n"), height: 24)
+    buffer = editor_state(ctx).workspace.buffers.active
+    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+
+    # Scroll one row, so the top of the pane is the second row of the wrapped first line.
+    send_keys_sync(ctx, ":13<CR><C-e>")
+    # The gutter shows distances from the cursor, which moves, so only the text is compared.
+    text = fn rows -> Enum.map(Enum.slice(rows, 1, 8), &String.replace(&1, ~r/^\s*\d+ /, "")) end
+    before = text.(screen_rows(ctx))
+    assert hd(before) =~ ~r/^w+\s*$/
+    assert Enum.any?(before, &(&1 =~ ~r/^line 1\s*$/))
+
+    send_keys_sync(ctx, "zc")
+
+    assert buffer_cursor(ctx) == {10, 0}
+    assert text.(screen_rows(ctx)) == before
+  end
 end
