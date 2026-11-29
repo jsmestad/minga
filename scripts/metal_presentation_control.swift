@@ -36,15 +36,16 @@ final class Control: NSObject, NSApplicationDelegate, MTKViewDelegate {
         self.window = window
         view.delegate = self
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        report("CONTROL device=\(device.name) frame=\(window.frame) screen=\(String(describing: window.screen?.frame))")
+        let screen = String(describing: window.screen?.frame)
+        report("CONTROL device=\(device.name) pid=\(getpid()) frame=\(window.frame) screen=\(screen)")
+        report("CONTROL activation-ready pid=\(getpid())")
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.finish() }
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard attempt == .waiting, let window, window.isVisible, window.isKeyWindow,
+        guard attempt == .waiting, NSApp.isActive, let window, window.isVisible, window.isKeyWindow,
               window.occlusionState.contains(.visible) else { return }
         attempt = .acquiring
         view.isPaused = true
@@ -71,7 +72,8 @@ final class Control: NSObject, NSApplicationDelegate, MTKViewDelegate {
             }
         }
         let uptime = ProcessInfo.processInfo.systemUptime
-        report("CONTROL submit drawable=\(drawable.drawableID) key=true visible=true active=\(NSApp.isActive) uptime=\(uptime)")
+        report("CONTROL submit pid=\(getpid()) drawable=\(drawable.drawableID) key=true visible=true active=true")
+        report("CONTROL submit-uptime=\(uptime)")
         command.present(drawable)
         command.commit()
     }
@@ -91,9 +93,14 @@ final class Control: NSObject, NSApplicationDelegate, MTKViewDelegate {
         report("CONTROL result=\(attempt.rawValue) gpu=\(gpu) main-presentation=\(presentation)")
         let key = window?.isKeyWindow == true
         let visible = window?.isVisible == true
-        report("CONTROL window key=\(key) visible=\(visible) active=\(NSApp.isActive)")
+        report("CONTROL window pid=\(getpid()) key=\(key) visible=\(visible) active=\(NSApp.isActive)")
         exit(0)
     }
+}
+
+// LaunchServices may create a second process when it cannot find the original. Only the watchdog's exact child may draw.
+guard CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--supervised-metal-control" else {
+    exit(0)
 }
 
 let app = NSApplication.shared

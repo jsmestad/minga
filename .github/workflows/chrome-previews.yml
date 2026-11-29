@@ -170,16 +170,52 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET=15.0 swiftc -swift-version 6 -warnings-as-errors \
             after/scripts/metal_presentation_control.swift -o "$executable"
           # Own the app as a child so a stall in AppKit or Metal cannot leave it running during capture.
-          python3 - "$executable" <<'PY' 2>&1 | tee "$log_dir/metal-control.log"
+          python3 - "$executable" "$app" <<'PY' 2>&1 | tee "$log_dir/metal-control.log"
+          import os
+          import selectors
           import subprocess
           import sys
+          import time
 
-          try:
-              child = subprocess.run([sys.argv[1]], timeout=10, check=False)
-              print(f"CONTROL process_exit={child.returncode}")
-          except subprocess.TimeoutExpired:
-              # subprocess.run has killed and reaped the exact child.
-              print("CONTROL result=watchdog-timeout")
+          with subprocess.Popen(
+              [sys.argv[1], "--supervised-metal-control"],
+              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+          ) as child, selectors.DefaultSelector() as selector:
+              print(f"CONTROL expected_pid={child.pid}", flush=True)
+              marker = f"CONTROL activation-ready pid={child.pid}\n".encode()
+              tail = b""
+              opener = None
+              deadline = time.monotonic() + 10
+              selector.register(child.stdout, selectors.EVENT_READ)
+              try:
+                  while True:
+                      delay = deadline - time.monotonic()
+                      if delay <= 0 or not selector.select(delay):
+                          raise subprocess.TimeoutExpired(child.args, 10)
+                      data = os.read(child.stdout.fileno(), 4096)
+                      if not data:
+                          break
+                      sys.stdout.buffer.write(data)
+                      sys.stdout.buffer.flush()
+                      if opener is None:
+                          observed = tail + data
+                          if marker in observed:
+                              opener = subprocess.Popen(
+                                  ["/usr/bin/open", "-a", sys.argv[2]],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              )
+                              print(f"CONTROL activation=open-start target-pid={child.pid} opener-pid={opener.pid}", flush=True)
+                          tail = observed[-len(marker):]
+                  child.wait(timeout=max(0, deadline - time.monotonic()))
+              except subprocess.TimeoutExpired:
+                  print("CONTROL result=watchdog-timeout", flush=True)
+              finally:
+                  for proc, label in ((opener, "activation-exit"), (child, "process_exit")):
+                      if proc is None:
+                          continue
+                      if proc.poll() is None:
+                          proc.kill()
+                      print(f"CONTROL {label}={proc.wait()}", flush=True)
           PY
           grep '^CONTROL result=' "$log_dir/metal-control.log"
 
