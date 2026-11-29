@@ -22,6 +22,60 @@ defmodule MingaEditor.State.PickerTest do
 
       reordered = PickerState.update_picker(state, Picker.new([second, first], title: "Choose"))
       assert {:ok, 0, ^second} = PickerState.resolve_item_activation(reordered, generation, 2)
+      refute reordered.activation_offer.list_revision == state.activation_offer.list_revision
+    end
+
+    test "the list revision changes for membership and window changes, not selection" do
+      items = for id <- 1..102, do: %Item{id: id, label: Integer.to_string(id)}
+      picker = Picker.new(items, title: "All results", results: :all)
+
+      state =
+        %PickerState{picker: picker, query_generation: 7}
+        |> PickerState.refresh_activation_offer()
+
+      moved = PickerState.update_picker(state, Picker.select_index(picker, 1))
+      assert moved.activation_offer.list_revision == state.activation_offer.list_revision
+
+      later_window = PickerState.update_picker(moved, Picker.select_index(picker, 100))
+      refute later_window.activation_offer.list_revision == moved.activation_offer.list_revision
+
+      [first, second | _] = items
+      one = PickerState.update_picker(state, Picker.new([first], title: "One"))
+      two = PickerState.update_picker(one, Picker.new([first, second], title: "Two"))
+      removed = PickerState.update_picker(two, Picker.new([first], title: "One"))
+      refute two.activation_offer.list_revision == one.activation_offer.list_revision
+      refute removed.activation_offer.list_revision == two.activation_offer.list_revision
+    end
+
+    test "losing the wrap boundary invalidates a preview even if the offered rows stay the same" do
+      items = for id <- 1..101, do: %Item{id: id, label: Integer.to_string(id)}
+
+      state =
+        %PickerState{
+          picker: Picker.new(Enum.take(items, 100), title: "All results", results: :all),
+          query_generation: 7
+        }
+        |> PickerState.refresh_activation_offer()
+
+      grown =
+        PickerState.update_picker(state, Picker.new(items, title: "All results", results: :all))
+
+      assert grown.activation_offer.items == state.activation_offer.items
+      refute grown.activation_offer.list_revision == state.activation_offer.list_revision
+    end
+
+    test "the bounded offer follows the selection when Up wraps beyond its first window" do
+      items = for id <- 1..101, do: %Item{id: id, label: Integer.to_string(id)}
+      picker = Picker.new(items, title: "Choose")
+
+      state =
+        %PickerState{picker: picker, query_generation: 7}
+        |> PickerState.refresh_activation_offer()
+
+      wrapped = PickerState.update_picker(state, Picker.move_up(picker))
+      assert [{id, 100, %Item{id: 101} = item}] = wrapped.activation_offer.items
+      assert {:ok, 100, ^item} = PickerState.resolve_item_activation(wrapped, 7, id)
+      refute wrapped.activation_offer.list_revision == state.activation_offer.list_revision
     end
 
     test "offers at most the rendered result window" do

@@ -1796,6 +1796,249 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
   end
 
+  describe "new highlight spans on a wrapped resident buffer (#4473)" do
+    # 140 bytes wrap onto three rows at the fixture's content width, with room for ten typed bytes before a line
+    # gains a row. Word breaks are off, so every line of the same length wraps onto the same rows.
+    @wrapped String.duplicate("w", 140)
+    @wrapped_bytes byte_size(@wrapped) + 1
+
+    defp wrapped_span(line, first, last, capture),
+      do:
+        HighlightSpan.new(
+          line * @wrapped_bytes + first,
+          line * @wrapped_bytes + last,
+          capture
+        )
+
+    # A warm 300-line wrapped resident buffer that already shows spans on lines 10 and 40, and the number of rows
+    # each of its lines wraps onto.
+    defp wrapped_highlighted_state(lines \\ List.duplicate(@wrapped, 300), spans \\ nil) do
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+      buffer = editor.workspace.buffers.active
+      assert {:ok, true} = BufferProcess.set_option(buffer, :wrap, true)
+      assert {:ok, false} = BufferProcess.set_option(buffer, :linebreak, false)
+      {_model, state} = build_frame(editor)
+      spans = spans || [wrapped_span(10, 0, 8, 0), wrapped_span(40, 0, 8, 0)]
+      state = state |> install_spans(1, spans) |> warm()
+      {model, state} = build_frame(state)
+      assert {:resident, row_count} = model.row_store_mode
+      rows_per_line = div(row_count, 300)
+      assert rows_per_line >= 2 and row_count == rows_per_line * 300
+      {state, rows_per_line}
+    end
+
+    defp wrapped_store(state) do
+      window = Map.fetch!(state.renderer.resident_windows, state.editor.workspace.windows.active)
+      window.render_cache.resident_build.store
+    end
+
+    defp splice_shape(splice),
+      do: {splice.start_index, splice.delete_count, length(splice.insert_rows)}
+
+    defp row_identity(rows), do: Enum.map(rows, &{&1.row_id, &1.text, &1.spans})
+
+    test "only the rows of lines whose highlights changed are sent, in place, and nothing hydrates" do
+      {state, k} = wrapped_highlighted_state()
+      base_rows = fresh_resident_frame(state.editor).rows
+
+      # Line 10 keeps its span, line 40 loses it, and line 200 gains one.
+      state = install_spans(state, 2, [wrapped_span(10, 0, 8, 0), wrapped_span(200, 9, 13, 1)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert Enum.map(model.row_delta.splices, &splice_shape/1) == [
+               {40 * k, k, k},
+               {200 * k, k, k}
+             ]
+
+      assert {model.row_delta.base_row_count, model.row_delta.result_row_count} ==
+               {300 * k, 300 * k}
+
+      # In place: each replaced row keeps its identity and takes its new spans.
+      for splice <- model.row_delta.splices do
+        replaced = Enum.slice(base_rows, splice.start_index, splice.delete_count)
+        assert Enum.map(splice.insert_rows, & &1.row_id) == Enum.map(replaced, & &1.row_id)
+        refute Enum.map(splice.insert_rows, & &1.spans) == Enum.map(replaced, & &1.spans)
+      end
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+      assert row_identity(apply_row_update(base_rows, model)) == row_identity(fresh.rows)
+    end
+
+    test "the same spans arriving again send no rows" do
+      {state, _k} = wrapped_highlighted_state()
+      state = install_spans(state, 2, [wrapped_span(10, 0, 8, 0), wrapped_span(40, 0, 8, 0)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "lines that gain and lose a wrap row are replaced by their new rows, and later rows keep their identity" do
+      {state, k} = wrapped_highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+      base_rows = fresh_resident_frame(state.editor).rows
+      base_store = wrapped_store(state)
+
+      # Line 5 grows by 60 bytes and line 7 shrinks by 60, so the bytes after line 7 do not move. The new spans move
+      # line 40's capture and leave line 10's alone.
+      BufferProcess.move_to(buffer, {5, 0})
+      BufferProcess.insert_text(buffer, String.duplicate("g", 60))
+      BufferProcess.delete_range(buffer, {7, 0}, {7, 59})
+      assert [200, _, 80] = buffer |> BufferProcess.lines(5, 3) |> Enum.map(&byte_size/1)
+      state = install_spans(state, 2, [wrapped_span(10, 0, 8, 0), wrapped_span(40, 4, 12, 0)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [
+               {start_5, ^k, grown},
+               {start_7, ^k, shrunk},
+               {start_40, ^k, ^k}
+             ] = Enum.map(model.row_delta.splices, &splice_shape/1)
+
+      assert {start_5, start_7, start_40} == {5 * k, 7 * k, 40 * k}
+      assert grown > k and shrunk < k
+      assert model.row_delta.result_row_count == 300 * k + grown + shrunk - 2 * k
+
+      # Every row after the changed lines is the stored entry it was, at its shifted rank.
+      shift = grown + shrunk - 2 * k
+      store = wrapped_store(state)
+
+      for rank <- [8 * k, 40 * k - 1, 40 * k + k, 300 * k - 1] do
+        assert ResidentStore.entry_at(base_store, rank) ==
+                 ResidentStore.entry_at(store, rank + shift)
+      end
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+      assert row_identity(apply_row_update(base_rows, model)) == row_identity(fresh.rows)
+    end
+
+    test "an edit and its new spans in one frame share one row delta" do
+      {state, k} = wrapped_highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      BufferProcess.move_to(buffer, {5, 0})
+      BufferProcess.insert_text(buffer, "x")
+
+      # The edit moved every later byte by one; the new spans are in the new text's offsets.
+      state =
+        install_spans(state, 2, [
+          wrapped_span(10, 1, 9, 0),
+          wrapped_span(200, 10, 14, 1)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert Enum.map(model.row_delta.splices, &splice_shape/1) ==
+               [{5 * k, k, k}, {40 * k, k, k}, {200 * k, k, k}]
+
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "ten typed characters, each followed by its parse result, never hydrate" do
+      {state, k} = wrapped_highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      {{model, state}, hydrations} =
+        count_hydrations(fn ->
+          1..10
+          |> Enum.reduce(state, &type_and_parse_wrapped(&1, &2, buffer, k))
+          |> build_frame()
+        end)
+
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "a TODO marker outside the new comment spans loses its face" do
+      todo = "# TODO " <> String.duplicate("m", byte_size(@wrapped) - 7)
+      lines = List.replace_at(List.duplicate(@wrapped, 300), 3, todo)
+
+      # With no spans every marker is in scope. Once spans exist, a marker is painted only inside a comment.
+      {state, k} = wrapped_highlighted_state(lines, [])
+      state = install_spans(state, 2, [wrapped_span(200, 0, 8, 1)])
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [3 * k, 200 * k]
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "a new wrap width hydrates, even when new spans arrive in the same frame" do
+      {state, k} = wrapped_highlighted_state()
+      state = install_spans(state, 2, [wrapped_span(200, 0, 8, 1)])
+      editor = EditorState.resize_frontend(state.editor, MingaEditor.Viewport.new(12, 90))
+
+      # Residence may be re-measured after a resize, so the frames that follow it are counted too.
+      {{model, state}, hydrations} =
+        count_hydrations(fn ->
+          {_model, state} = build_frame(%{state | editor: editor})
+          build_frame(state)
+        end)
+
+      assert hydrations >= 1
+      assert {:resident, row_count} = model.row_store_mode
+      assert row_count < 300 * k
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "turning wrapping off hydrates, even when new spans arrive in the same frame" do
+      {state, _k} = wrapped_highlighted_state()
+
+      assert {:ok, false} =
+               BufferProcess.set_option(state.editor.workspace.buffers.active, :wrap, false)
+
+      state = install_spans(state, 2, [wrapped_span(200, 0, 8, 1)])
+
+      {{model, state}, hydrations} =
+        count_hydrations(fn ->
+          {_model, state} = build_frame(state)
+          build_frame(state)
+        end)
+
+      assert hydrations >= 1
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+  end
+
+  # One keystroke on line 5 of a wrapped buffer, then its parse result delivered through the highlight handler.
+  defp type_and_parse_wrapped(typed, state, buffer, k) do
+    BufferProcess.move_to(buffer, {5, 0})
+    BufferProcess.insert_text(buffer, "x")
+    {_model, state} = build_frame(state)
+
+    # `typed` bytes now precede these lines. The capture also moves along its line each time, so every result
+    # paints both lines differently from the one before.
+    first = typed + rem(typed, 3) + 1
+
+    spans = [
+      HighlightSpan.new(10 * @wrapped_bytes + first, 10 * @wrapped_bytes + first + 6, 0),
+      HighlightSpan.new(40 * @wrapped_bytes + first, 40 * @wrapped_bytes + first + 6, 0)
+    ]
+
+    {editor, _effects} =
+      MingaEditor.Handlers.HighlightHandler.handle(
+        state.editor,
+        {:minga_highlight, {:highlight_spans, buffer, spans}}
+      )
+
+    {model, state} = build_frame(%{state | editor: editor})
+
+    # The spans were installed and painted: the rows of both highlighted lines are replaced in place.
+    assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) ==
+             [{10 * k, k}, {40 * k, k}]
+
+    state
+  end
+
   describe "AC 3: row insertion and deletion" do
     test "inserting a line off-screen grows the resident set and moves the digest without dropping or duplicating a row" do
       state = warm(resident_state(300))

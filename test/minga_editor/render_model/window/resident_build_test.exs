@@ -23,7 +23,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         compose_fp: 1,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
-        restyle?: true,
         line_hashes: fn -> flunk("hydration must not compare rows") end,
         reset?: false,
         hydration_reason: nil,
@@ -209,6 +208,39 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
                name
       end
     end
+
+    test "compares a wrapped line once, by the hash on the row that starts it" do
+      # Lines 1 and 3 wrap onto three and two rows. Their first rows carry only the wrap hash, and their
+      # continuation rows carry hashes of their own that must not be read as lines.
+      store =
+        [
+          painted(0, 10),
+          wrapped(1, 11, ["b1", "b2", "b3"]),
+          painted(2, 12),
+          wrapped(3, 13, ["d1", "d2"]),
+          painted(4, 14)
+        ]
+        |> List.flatten()
+        |> Enum.map(&ResidentBuild.store_entry/1)
+        |> ResidentStore.from_entries()
+
+      # Each case: the frame's edit splices, the current hashes, the expected splices.
+      cases = [
+        {"identical lines need nothing", [], [10, 11, 12, 13, 14], []},
+        {"a line after a wrapped line is addressed by its source line", [], [10, 11, 99, 13, 14],
+         [{2, 1, 1}]},
+        {"a changed wrapped line is one in-place line splice", [], [10, 99, 12, 13, 14],
+         [{1, 1, 1}]},
+        {"changed neighbours across wrapped lines share one splice", [], [10, 99, 98, 97, 14],
+         [{1, 3, 3}]},
+        {"an edit of a wrapped line keeps its splice and later lines map past it", [{1, 1, 2}],
+         [10, 0, 0, 12, 99, 14], [{1, 1, 2}, {3, 1, 1}]}
+      ]
+
+      for {name, edits, current, expected} <- cases do
+        assert ResidentBuild.restyle_splices(store, edits, current) == expected, name
+      end
+    end
   end
 
   describe "new highlight spans" do
@@ -231,7 +263,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
 
     test "hydrate when rows cannot be compared one by one", %{base: base} do
       for overrides <- [
-            %{highlight_fp: 2, restyle?: false},
             %{highlight_fp: 2, palette_fp: fn -> 7 end},
             %{highlight_fp: 2, compose_fp: 2},
             %{highlight_fp: 2, reset?: true}
@@ -317,6 +348,29 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
                {2, 1, 2}
     end
 
+    test "a restyled wrapped line that wraps onto more rows is replaced by all of its new rows" do
+      original = [wrapped(0, 10, ["a"]), wrapped(1, 11, ["bb", "cc"]), wrapped(2, 12, ["d"])]
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, 3, original, %{highlight_fp: 1})
+      rewrapped = wrapped(1, 99, ["b", "bc", "c"])
+
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, 3, [rewrapped], %{
+          highlight_fp: 2,
+          line_hashes: fn -> [10, 99, 12] end
+        })
+
+      # The source splice replaces one line with one line; the rows it stands for grow from two to three.
+      assert result.source_splices == [{1, 1, 1}]
+      assert %{base_row_count: 4, result_row_count: 5, splices: [splice]} = result.row_delta
+
+      assert {splice.start_index, splice.delete_count, RowSplice.insert_count(splice)} ==
+               {1, 2, 3}
+
+      assert ResidentStore.entry_at(base.store, 0) == ResidentStore.entry_at(updated.store, 0)
+      assert ResidentStore.entry_at(base.store, 3) == ResidentStore.entry_at(updated.store, 4)
+      assert ResidentStore.line_count(updated.store) == 3
+    end
+
     test "a palette is hashed only when the highlight fingerprint changed", %{base: base} do
       unchanged = %{
         highlight_fp: 1,
@@ -349,7 +403,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         compose_fp: 1,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
-        restyle?: true,
         reset?: false,
         hydration_reason: nil,
         edit_deltas: deltas,
@@ -373,7 +426,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           compose_fp: 1,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
-          restyle?: true,
           line_hashes: fn -> flunk("only a restyle plan compares rows") end,
           reset?: false,
           hydration_reason: nil,
@@ -397,6 +449,19 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   defp painted(line, input_hash, text \\ nil) do
     [entry] = group(line, line + 1, [text || "line #{line}"])
     [VisualRow.with_retention(entry, input_hash, false)]
+  end
+
+  # A wrapped group for `line` whose first row carries only `wrap_line_hash`. The builder also stamps that hash as every
+  # row's input hash; this fixture is stricter, and gives continuation rows a different hash, so a comparison that
+  # read the wrong field or read continuations as lines would misalign.
+  defp wrapped(line, wrap_line_hash, texts) do
+    [first | continuations] = group(line, line + 1, texts)
+    first = VisualRow.with_wrap_line_hash(first, wrap_line_hash)
+
+    [
+      first
+      | Enum.map(continuations, &VisualRow.with_retention(&1, wrap_line_hash + 1_000, false))
+    ]
   end
 
   defp painted_store(hashes) do

@@ -1095,16 +1095,15 @@ public enum Wire {
         }
     }
 
-    /// One key the BEAM's picker keymap scope resolves to one-row movement.
-    ///
-    /// `codepoint` and `modifiers` are the key press values the BEAM resolves, so the local selection preview moves only for the exact key the frontend sends.
-    public struct PickerMovementKey: Sendable, Equatable {
+    /// One key bound in the picker's active scope, with its allowed local preview.
+    public struct PickerKey: Sendable, Equatable {
         public let codepoint: UInt32
         public let modifiers: UInt8
-        /// Rows the highlighted row moves: 1 down, -1 up.
+        /// Rows to preview before the BEAM answers: 1 down, -1 up or 0 for no movement.
         public let delta: Int
 
-        public init(codepoint: UInt32, modifiers: UInt8, delta: Int) {
+        /// Creates the key identity and its allowed local row movement.
+        public init(codepoint: UInt32, modifiers: UInt8, delta: Int = 0) {
             self.codepoint = codepoint
             self.modifiers = modifiers
             self.delta = delta

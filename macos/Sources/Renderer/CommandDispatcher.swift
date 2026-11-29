@@ -685,6 +685,7 @@ final class CommandDispatcher {
             self.transactionBuilder = nil
             let publishInterval = frameTransactionSignposter.beginInterval("FramePublish", id: .exclusive, "frame=\(frameSeq, privacy: .public)")
             publish(transaction, clearsResync: clearsResync)
+            guiState.pickerState.acknowledgeNavigation(inputSequence: inputSeq)
             frameTransactionSignposter.endInterval("FramePublish", publishInterval)
             openPresentationTarget = nil
         }
@@ -1102,9 +1103,8 @@ final class CommandDispatcher {
     /// Moves the local picker highlight for a key press that is also sent to the BEAM.
     /// It moves only for a key the BEAM listed as picker movement, so the preview cannot disagree with the picker keymap scope: every other key edits the query or runs another command there.
     @discardableResult
-    func previewPickerNavigation(codepoint: UInt32, modifiers: UInt8) -> Bool {
-        guard let delta = guiState.pickerState.movementDelta(codepoint: codepoint, modifiers: modifiers) else { return false }
-        return guiState.pickerState.previewNavigation(delta: delta)
+    func previewPickerNavigation(codepoint: UInt32, modifiers: UInt8, sequence: UInt32) -> Bool {
+        guiState.pickerState.previewNavigation(codepoint: codepoint, modifiers: modifiers, sequence: sequence)
     }
 
     /// Install one domain command into the presented FrameState/GUIState and
@@ -1297,9 +1297,9 @@ final class CommandDispatcher {
                 effects.append(.application(.needsYouCountChanged(update.needsYouCount)))
             }
 
-        case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let empty, let listKeys, let movementKeys, let hints):
+        case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
             if visible {
-                guiState.pickerState.update(visible: true, selectedIndex: selectedIndex, filteredCount: filteredCount, totalCount: totalCount, markedCount: markedCount, title: title, query: query, hasPreview: hasPreview, rawItems: items, modePrefix: modePrefix, loadStatus: loadStatus, queryGeneration: queryGeneration, acknowledgedQueryEditSeq: acknowledgedQueryEditSeq, activationGeneration: activationGeneration, empty: empty, listKeys: listKeys, movementKeys: movementKeys, hints: hints)
+                guiState.pickerState.update(visible: true, selectedIndex: selectedIndex, filteredCount: filteredCount, totalCount: totalCount, markedCount: markedCount, title: title, query: query, hasPreview: hasPreview, rawItems: items, modePrefix: modePrefix, loadStatus: loadStatus, queryGeneration: queryGeneration, acknowledgedQueryEditSeq: acknowledgedQueryEditSeq, activationGeneration: activationGeneration, listRevision: listRevision, empty: empty, listKeys: listKeys, keys: keys, enterSelects: enterSelects, hints: hints)
             } else {
                 guiState.pickerState.hide()
             }

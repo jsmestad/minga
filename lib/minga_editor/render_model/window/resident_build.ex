@@ -37,7 +37,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   What a frame does to the store.
 
   `{:restyle, edit_splices}` is the plan for new highlight spans: the frame's own edit splices (possibly none), to
-  which `run/2` adds a one-line splice for every other line whose row was painted from different styled segments.
+  which `run/2` adds a one-line splice for every other line whose rows were painted from different styled segments.
+  A wrapped line is compared as one line, so its splice replaces all of its rows.
   """
   @type plan ::
           :reuse
@@ -56,7 +57,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:compose_fp) => integer(),
           required(:highlight_fp) => integer() | nil,
           required(:palette_fp) => (-> integer() | nil),
-          required(:restyle?) => boolean(),
           required(:line_hashes) => (-> [non_neg_integer()]),
           required(:reset?) => boolean(),
           required(:hydration_reason) => atom() | nil,
@@ -131,8 +131,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   defp transition(nil, _), do: :hydrate
 
-  # New highlight spans alone do not rebuild the document: rows are compared one by one and only the rows painted
-  # from different segments are replaced. A new theme or face registry repaints every row, so it hydrates. The
+  # New highlight spans alone do not rebuild the document: lines are compared one by one and only the rows of lines
+  # painted from different segments are replaced. A new theme or face registry repaints every row, so it hydrates. The
   # palette is part of the highlight fingerprint, so it is only hashed when that fingerprint changed.
   defp transition(prev, inputs) do
     cond do
@@ -150,8 +150,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     end
   end
 
-  defp restyle_transition(_prev, %{restyle?: false}), do: :hydrate
-
   defp restyle_transition(prev, inputs) do
     case delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count) do
       :reuse -> {:restyle, []}
@@ -163,14 +161,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @doc """
   Returns the splices that bring the store up to date with new highlight spans.
 
-  `edit_splices` are the frame's own edits, addressed in the store before them. `line_hashes` holds the row input
-  hash of every current line, in order. A line outside the edits whose stored row was painted from a different
-  hash is restyled in place, and neighbouring restyled lines share one splice. The result is ascending and
-  disjoint.
+  `edit_splices` are the frame's own edits, addressed in the store before them. `line_hashes` holds one hash per
+  current line, in order: the row input hash of an unwrapped line, or the wrap hash of a wrapped line. A line
+  outside the edits whose stored rows were painted from a different hash is restyled in place, and neighbouring
+  restyled lines share one splice. The result is ascending and disjoint.
 
   A restyled run is never joined to an edit's splice, even when the two touch. An in-place splice replaces as
   many lines as it removes, so consumers that follow source lines (the diagnostic index, and the frontends that
   apply the row splices to their retained diagnostics) re-project those lines instead of treating them as deleted.
+  A wrapped line's splice still replaces as many source lines as it removes, even when the line now wraps onto a
+  different number of rows.
 
   The comparison is by row, not by span: a stored hash is exactly what that row was painted from, so rows painted
   from spans that an earlier edit left misaligned are repainted without any mapping between old and new offsets.
@@ -185,15 +185,19 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     |> Enum.reverse()
   end
 
-  # One hash per source line: the hash of the row that starts the line. Rows that continue a line carry none.
+  # One hash per source line, read from the row that starts the line. Wrap continuations stand for no source line,
+  # so they add none. The first row of a wrapped line carries the hash of the whole line it was wrapped from.
   defp stored_line_hashes(store) do
     for %{source_lines: 1, payload: payload} <- ResidentStore.entries(store) do
-      stored_input_hash(payload)
+      stored_line_hash(payload)
     end
   end
 
-  defp stored_input_hash(%VisualRow{input_hash: input_hash}), do: input_hash
-  defp stored_input_hash(_payload), do: nil
+  defp stored_line_hash(%VisualRow{wrap_line_hash: wrap_line_hash}) when wrap_line_hash != nil,
+    do: wrap_line_hash
+
+  defp stored_line_hash(%VisualRow{input_hash: input_hash}), do: input_hash
+  defp stored_line_hash(_payload), do: nil
 
   # Walks stored and current lines together. Returns splices in descending order.
   defp changed_lines(stored, current, line, [], acc),

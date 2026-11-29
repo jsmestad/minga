@@ -181,7 +181,6 @@ nonisolated public enum FrontendActionComposition {
     public static func outbound(_ action: PickerOverlay.Action) -> OutboundAction {
         switch action {
         case .queryChanged(let generation, let editSequence, let text): .pickerQueryChanged(generation: generation, editSequence: editSequence, text: text)
-        case .keyPress(let codepoint, let modifiers, let sequence): .keyPress(codepoint: codepoint, modifiers: modifiers, sequence: sequence)
         case .activateItem(let generation, let activationID): .semanticItemActivate(surface: .picker, intent: 1, generation: generation, itemID: activationID.bigEndianData)
         case .openActMenu(let generation, let activationID): .actMenuTarget(.picker(generation: generation, activationID: activationID))
         case .fitChanged(let generation, let rows): .pickerFit(generation: generation, rows: rows)

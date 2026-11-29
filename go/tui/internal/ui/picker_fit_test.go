@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"testing"
@@ -214,10 +215,10 @@ func TestPickerPlainLettersNeverMoveThePreview(t *testing.T) {
 }
 
 func TestPickerPreviewMovesOnlyForTheKeysTheBEAMLists(t *testing.T) {
-	ctrlN := protocol.PickerMovementKey{Codepoint: 'n', Modifiers: protocol.ModCtrl, Delta: 1}
+	ctrlN := generated.PickerKey{Codepoint: 'n', Modifiers: protocol.ModCtrl, Preview: generated.PickerKeyPreviewNext}
 	for _, tc := range []struct {
 		name  string
-		keys  []protocol.PickerMovementKey
+		keys  []generated.PickerKey
 		key   tea.KeyPressMsg
 		index int
 	}{
@@ -225,8 +226,8 @@ func TestPickerPreviewMovesOnlyForTheKeysTheBEAMLists(t *testing.T) {
 		{"default ⌃K moves up", defaultPickerMovementKeys(), ctrlKey('k'), 1},
 		{"default ↓ moves down", defaultPickerMovementKeys(), tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}), 3},
 		{"default ↑ moves up", defaultPickerMovementKeys(), tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}), 1},
-		{"a rebound ⌃N moves down", []protocol.PickerMovementKey{ctrlN}, ctrlKey('n'), 3},
-		{"⌃J the user unbound stays put", []protocol.PickerMovementKey{ctrlN}, ctrlKey('j'), 2},
+		{"a rebound ⌃N moves down", []generated.PickerKey{ctrlN}, ctrlKey('n'), 3},
+		{"⌃J the user unbound stays put", []generated.PickerKey{ctrlN}, ctrlKey('j'), 2},
 		{"⇧↓ is another key and stays put", defaultPickerMovementKeys(), tea.KeyPressMsg(tea.Key{Code: tea.KeyDown, Mod: tea.ModShift}), 2},
 		{"⌃N the BEAM did not list stays put", defaultPickerMovementKeys(), ctrlKey('n'), 2},
 		{"no listed keys previews nothing", nil, tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}), 2},
@@ -234,7 +235,7 @@ func TestPickerPreviewMovesOnlyForTheKeysTheBEAMLists(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			model, _ := fitPicker(t, 120, 40, 5, 7)
 			payload := pickerChrome(5, 2)
-			payload.Picker.MovementKeys = tc.keys
+			payload.Picker.Keys = tc.keys
 			model.chrome[generated.OPGuiPicker] = payload
 
 			updated, _ := model.Update(tc.key)
@@ -294,6 +295,82 @@ func TestPickerPreviewWrapsAtTheEndsOnlyWhenItHoldsTheWholeList(t *testing.T) {
 	}
 }
 
+func TestPickerReturnWaitsForSelectionAfterLeavingTheOfferedWindow(t *testing.T) {
+	model, out := fitPicker(t, 120, 40, 100, 7)
+	payload := pickerChrome(100, 98)
+	payload.Picker.Filtered = 101
+	payload.Picker.EnterSelects = true
+	model.chrome[generated.OPGuiPicker] = payload
+	drainOutboundPackets(out)
+
+	press := func(key tea.KeyPressMsg) []byte {
+		t.Helper()
+		updated, _ := model.Update(key)
+		model = updated.(Model)
+		for _, packet := range drainOutboundPackets(out) {
+			if _, _, ok := protocol.KeyPressIdentity(packet); ok {
+				return packet
+			}
+		}
+		t.Fatal("key targeted an old row rather than reaching the BEAM")
+		return nil
+	}
+	selection := protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+		Opcode:          generated.OPGuiPickerSelection,
+		PickerSelection: protocol.PickerSelection{Generation: payload.Picker.Generation, SelectedID: payload.Picker.Items[99].ActivationID},
+	}}
+	applySelection := func(input []byte) {
+		commands := frame(selection)
+		commands[0].FrameSeq = model.lastCommittedSeq + 1
+		commands[len(commands)-1].FrameSeq = commands[0].FrameSeq
+		commands[len(commands)-1].InputSeq = binary.BigEndian.Uint32(input[6:10])
+		model = applyTo(t, model, commands...)
+	}
+
+	first := press(ctrlKey('j'))
+	second := press(ctrlKey('j'))
+	applySelection(first)
+	press(ctrlKey('k'))
+	applySelection(second)
+
+	if got := model.effectivePickerIndex(model.chrome[generated.OPGuiPicker].Picker); got != 99 {
+		t.Fatalf("an older receipt armed another local prediction: index = %d", got)
+	}
+	if codepoint, mods, ok := protocol.KeyPressIdentity(press(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))); !ok || codepoint != 13 || mods != 0 {
+		t.Fatal("Return did not reach the BEAM as an unmodified key")
+	}
+}
+
+func TestPickerReturnDoesNotActivateAnOldRowAfterPagingOrPaste(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input tea.Msg
+	}{
+		{"PageDown", tea.KeyPressMsg(tea.Key{Code: tea.KeyPgDown})},
+		{"paste", tea.PasteMsg{Content: "different query"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model, out := fitPicker(t, 120, 40, 12, 7)
+			payload := pickerChrome(12, 0)
+			payload.Picker.EnterSelects = true
+			payload.Picker.Keys = append(payload.Picker.Keys, generated.PickerKey{Codepoint: uint32(pageDown), Preview: generated.PickerKeyPreviewNone})
+			model.chrome[generated.OPGuiPicker] = payload
+			for _, input := range []tea.Msg{tc.input, ctrlKey('j'), tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter})} {
+				updated, _ := model.Update(input)
+				model = updated.(Model)
+			}
+
+			packets := drainOutboundPackets(out)
+			for _, packet := range packets {
+				if codepoint, modifiers, ok := protocol.KeyPressIdentity(packet); ok && codepoint == 13 && modifiers == 0 {
+					return
+				}
+			}
+			t.Fatal("Return sent an activation ID before the BEAM could process the preceding picker inputs")
+		})
+	}
+}
+
 func TestPickerPreviewDoesNotOutliveTheFrameThatOpensTheActMenu(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -326,23 +403,30 @@ func TestPickerPreviewDoesNotOutliveTheFrameThatOpensTheActMenu(t *testing.T) {
 	}
 }
 
-func TestPickerDecodesTheKeysItCanPreview(t *testing.T) {
-	header := []byte{1, 0, 0, 0, 0, 0, 0, 0}
-	keys := []byte{2, 0, 0, 0, 'j', protocol.ModCtrl, 1, 0, 0, 0xE0, 0x08, 0, 2}
-	payload := []byte{generated.OPGuiPicker, 3, 0x01, 0, byte(len(header))}
+func TestPickerDecodesTheKeyOfferAndListRevision(t *testing.T) {
+	header := []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 42}
+	keys := []byte{0, 0, 0, 3, 0, 0, 0, 'j', protocol.ModCtrl, 1, 0, 0, 0xE0, 0x08, 0, 2, 0, 0, 0, 27, 0, 0}
+	payload := []byte{generated.OPGuiPicker, 3, 0x01, 0, 0, 0, byte(len(header))}
 	payload = append(payload, header...)
-	payload = append(payload, 0x08, 0, byte(len(keys)))
+	payload = append(payload, 0x08, 0, 0, 0, byte(len(keys)))
 	payload = append(payload, keys...)
-	payload = append(payload, 0x09, 0, 1, 1)
+	payload = append(payload, 0x09, 0, 0, 0, 1, 1)
 
 	command, err := protocol.DecodeCommand(payload)
 	if err != nil {
 		t.Fatalf("decode = %v", err)
 	}
-	want := []protocol.PickerMovementKey{{Codepoint: 'j', Modifiers: protocol.ModCtrl, Delta: 1}, {Codepoint: 57352, Modifiers: 0, Delta: -1}}
-	got := command.Chrome.Picker.MovementKeys
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("movement keys = %+v, want %+v", got, want)
+	want := []generated.PickerKey{
+		{Codepoint: 'j', Modifiers: protocol.ModCtrl, Preview: generated.PickerKeyPreviewNext},
+		{Codepoint: 57352, Preview: generated.PickerKeyPreviewPrevious},
+		{Codepoint: 27, Preview: generated.PickerKeyPreviewNone},
+	}
+	got := command.Chrome.Picker.Keys
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("keys = %+v, want %+v", got, want)
+	}
+	if command.Chrome.Picker.ListRevision != 42 {
+		t.Fatalf("offer list revision = %d, want 42", command.Chrome.Picker.ListRevision)
 	}
 	if !command.Chrome.Picker.EnterSelects {
 		t.Fatal("plain Enter should activate the preview when the BEAM permits it")

@@ -145,7 +145,7 @@ struct DecoderTruncatedGUIChromeTests {
         var data = Data([OP_GUI_PICKER])
         data.append(1) // section_count = 1
         data.append(0x01) // section_id
-        // Missing section_len (needs 2 bytes)
+        // Missing section_len (needs 4 bytes).
 
         #expect(throws: ProtocolDecodeError.self) {
             try decodeCommand(data: data, offset: 0)

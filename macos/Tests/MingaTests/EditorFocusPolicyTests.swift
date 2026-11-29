@@ -452,7 +452,7 @@ struct EditorFocusPolicyTests {
                 case .pickerQuery:
                     PickerQueryField(
                         authoritativeText: text, generation: 1, acknowledgedEditSequence: 0,
-                        placeholder: "Query", style: style, sendAction: { _ in }
+                        placeholder: "Query", style: style, binds: { _ in false }, sendAction: { _ in }
                     )
                 case .searchQuery:
                     SearchQueryField(searchState: searchState, style: style, sendAction: { _ in })

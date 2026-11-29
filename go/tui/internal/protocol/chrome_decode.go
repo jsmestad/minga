@@ -22,7 +22,11 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 	case generated.OPGuiWhichKey:
 		chrome.Which, chrome.Summary, chrome.Bytes = decodeWhichKey(payload)
 	case generated.OPGuiPicker:
-		chrome.Picker, chrome.Summary, chrome.Bytes = decodePicker(payload)
+		var err error
+		chrome.Picker, chrome.Summary, chrome.Bytes, err = decodePicker(payload)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
 	case generated.OPGuiActMenu:
 		size := payloadLen32Size(payload)
 		if size == 0 {

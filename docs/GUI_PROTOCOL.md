@@ -440,26 +440,27 @@ Fuzzy finder / command palette state. Uses sectioned envelope: `opcode(1) + sect
 
 | Section ID | Name | Content |
 |-----------|------|--------|
-| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, marked_count, activation_generation |
+| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, marked_count, activation_generation, list_revision |
 | 0x02 | Query | query string, native editing generation, acknowledged native edit sequence |
 | 0x03 | Items | item_count + items (positional per item) |
 | 0x04 | Reserved | Picker actions now use `gui_act_menu` (wire version 60). |
 | 0x05 | ModePrefix | mode prefix string |
 | 0x06 | LoadStatus | ready, loading, or an error message |
 | 0x07 | Empty | the empty-state header (an `empty_list`), list_keys and the footer's key hints, present only while the picker offers next steps instead of results |
-| 0x08 | MovementKeys | the keys that move the highlighted row by one |
+| 0x08 | Keys | resolved single-key commands and the local preview each permits |
+| 0x09 | EnterSelection | permission for plain Enter to activate the locally previewed row |
 
 ```
 When visible:
   opcode(1) + section_count(1) + sections...
 
 Each section:
-  section_id(1) + payload_len(2) + payload(payload_len)
+  section_id(1) + payload_len(4) + payload(payload_len)
 
 Header section 0x01 payload:
   visible(1) + selected_index(2) + filtered_count(2) + total_count(2)
   + has_preview(1) + title_len(2) + title(title_len) + marked_count(2)
-  + activation_generation(4)
+  + activation_generation(4) + list_revision(4)
 
 Query section 0x02 payload:
   query_len(2) + query(query_len) + generation(4) + acknowledged_edit_seq(4)
@@ -488,13 +489,13 @@ empty_list (shared by every surface that shows an empty state):
   + selected(1) + action_count(1) + actions...
   Per action: id_len(1) + id + key_len(2) + key + label_len(2) + label
 
-MovementKeys section 0x08 payload (protocol_version 46):
-  key_count(1) + keys...
-  Per key: codepoint(4) + modifiers(1) + movement(1: 1 next, 2 previous)
+Keys section 0x08 payload (protocol_version 63):
+  key_count(4) + keys...
+  Per key: codepoint(4) + modifiers(1) + preview(1: 0 none, 1 next, 2 previous)
 
 EnterSelection section 0x09 payload (protocol_version 54):
   selects(1: 1 when unmodified Enter resolves to picker_select, otherwise 0)
-  A frontend may activate the locally previewed row with unmodified Enter only when this flag is set, the picker has no pending key sequence, and the act menu is closed.
+  A frontend may activate a local preview with unmodified Enter only when this flag is set, the picker owns keyboard input, and the preview still resolves inside the offered window. For input that the frontend cannot predict, such as paging or a move beyond that window, forward raw keys until a committed frame's `input_seq` acknowledges the latest forwarded key. An older selection frame cannot resume local activation. A native query edit also waits for its query acknowledgment; terminal paste has no sequence, so use the next accepted key's receipt.
 
 icon_color is a 24-bit RGB value for the item's icon.
 flags bits:
@@ -517,7 +518,9 @@ mode prefix badges show switched picker sources like command, buffer, or project
 The empty section says what happened when nothing matches (docs/design/anatomy.md, "Empty state"): the title (with the state glyph if there is one) and one muted why line, drawn on the row labels' leading edge above the items. Its items are then the source's next steps ("Search ignored files too", annotation "-- -u"), selected, moved, run and clicked like any row; frontends draw no file icon on them. A picker sends an empty_list with no actions because its next steps are items. list_keys is 1 when the picker has nothing to filter: it takes no text, the BEAM moves keyboard focus to the editor view, frontends hide the query field, and plain keys go to the BEAM. With list_keys 0 the field stays live. The footer draws `hints` in order, each as "keys word" ("j k move", "↩ run", "q close" in a list; "⌃J ⌃K move", "↩ run", "esc close" in a prompt with the default keys). The BEAM resolves them from the live picker keymap, so a rebind shows; frontends hold no key literals.
 An empty_list action's id is the registered command it runs; a surface that draws actions sends a click as the `execute_command` gui_action (0x16) with that id. `selected` is the preselected action.
 
-movement keys are the single keys the `:picker` keymap scope resolves to `picker_next` and `picker_prev`, user overrides included. A picker that takes text resolves them in the scope's insert state; a picker with nothing to filter (`list_keys`) resolves them in its normal state, so plain `j` and `k` are listed there and nowhere else. Each is the `key_press` codepoint and modifiers the BEAM resolves. A frontend may move its local selection preview only for a key press that matches a listed key exactly; every other key edits the query or runs another command on the BEAM. A frontend never keeps its own list of picker keys, and a picker without this section previews no key. Movement values a frontend does not know move nothing. The BEAM wraps a one-row move at the ends of the list. A preview wraps with it only when the frontend holds the whole list: `empty` is present, or it holds `filtered_count` rows. The BEAM offers at most a window of a long list, so at the edge of a partial window the preview stays where it is until the frame arrives. A preview does not outlive a frame whose action menu is open: the menu owns the list keys, so a key pressed before that frame arrived moved the menu.
+The `keys` section lists every resolved single-key command in the active `:picker` scope, including user overrides. A text picker uses the insert scope and keeps ordinary text, system editing shortcuts and IME composition with the native query field. A list-only picker uses the normal scope, so `j` and `k` can move there. Each entry is the exact codepoint and modifiers from `key_press`. Its preview byte controls only the local highlight, not the command; an unknown value means no preview. A one-row move wraps only when the frontend holds the whole list.
+
+`list_revision` changes when the offered rows are added, removed, reordered, or shown in a different result window. It also changes when matching rows outside the window appear or disappear and make local wrapping start or stop. It does not change when only selection moves within the window. Keep a local preview only under its original generation and list revision. Plain Enter may activate that exact preview only while the picker still has keyboard ownership and its Enter permission is set.
 
 Native frontends may optimistically edit the query with a platform text control so caret movement, selection, paste, cut, copy, undo, and IME composition remain local and immediate. Query semantics remain BEAM-owned. The frontend sends each complete field value with the current `generation` and a monotonically increasing edit sequence. The BEAM echoes the accepted sequence as `acknowledged_edit_seq`; the frontend must not replace a newer unacknowledged local value with an older echo. A new generation replaces all pending local edits.
 
