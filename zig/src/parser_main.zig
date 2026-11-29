@@ -272,6 +272,7 @@ fn handleCommand(
                 return;
             }
 
+            hl.useHighlightCacheFor(pb.buffer_id);
             hl.parse(bs.source.items) catch |err| {
                 std.log.err("parse_buffer: parse failed for buffer {d}: {}", .{ pb.buffer_id, err });
                 saveTreeToBuffer(hl, bs);
@@ -478,6 +479,8 @@ fn handleEditBuffer(
         sendEmptyHighlightSpans(decoded.buffer_id, decoded.version, stdout, alloc) catch {};
         return;
     }
+
+    hl.useHighlightCacheFor(decoded.buffer_id);
 
     // Incremental parse using the patched source.
     hl.parseIncremental(decoded.edits, bs.source.items) catch {

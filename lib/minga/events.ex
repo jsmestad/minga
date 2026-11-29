@@ -128,8 +128,9 @@ defmodule Minga.Events do
 
     Carries the edit delta, source identity, and monotonic change sequence so subscribers can detect and coalesce synchronization work without calling back to the buffer.
 
-    When `delta` is `nil`, the edit was a bulk operation (undo, redo,
-    content replacement) and subscribers should fall back to full sync.
+    When `delta` is `nil`, the change was not described (a content replacement, a batch, or an undo or redo too
+    large to describe) and subscribers should fall back to full sync. One operation can publish several events,
+    one per delta, in sequence order and at the same version.
     """
 
     @enforce_keys [:buffer, :source, :sequence]

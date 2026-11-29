@@ -73,6 +73,26 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnosticsTest do
     assert WindowDiagnostics.cursor_message(current, 4) == nil
   end
 
+  test "the inline message selects by severity and then published order" do
+    malformed = diagnostic(7, 1, "Malformed range")
+    warning = %{diagnostic(0, 6, "Earlier warning") | severity: :warning}
+    first = diagnostic(1, 6, "First error")
+    second = diagnostic(4, 6, "Second error")
+
+    assert WindowDiagnostics.cursor_message(view([malformed, warning, first, second]), 5) ==
+             "First error"
+
+    assert WindowDiagnostics.cursor_message(view([malformed, warning, second, first]), 5) ==
+             "Second error"
+  end
+
+  test "a blank winning message does not expose a less severe diagnostic" do
+    warning = %{diagnostic(0, 2, "Earlier warning") | severity: :warning}
+    error = diagnostic(1, 2, " \t\rIgnored second line")
+
+    assert WindowDiagnostics.cursor_message(view([warning, error]), 1) == nil
+  end
+
   test "an oversized diagnostic stays on one line and ends on a valid UTF-8 boundary" do
     entry = %{diagnostic(1, 1, String.duplicate("é", 2_100) <> "\nextra") | source: "Expert"}
 

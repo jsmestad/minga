@@ -61,7 +61,7 @@ public struct HoverPopupOverlay: View {
                     let document = popupContent(content)
                     document.fixedSize(horizontal: false, vertical: true)
                     ScrollView(.vertical, showsIndicators: showsScrollIndicators(content)) {
-                        document
+                        popupContent(content, scrollState: state)
                     }
                     .mask {
                         // The document's bottom inset keeps its last line fully visible at the end of the scroll.
@@ -112,8 +112,8 @@ public struct HoverPopupOverlay: View {
         }
     }
 
-    private func popupContent(_ content: HoverPopupContent) -> some View {
-        HoverSelectableDocument(content: content, theme: theme, maximumWidth: max(1, maxWidth - 2 * Spacing.lg), sendAction: sendAction)
+    private func popupContent(_ content: HoverPopupContent, scrollState: HoverPopupState? = nil) -> some View {
+        HoverSelectableDocument(content: content, theme: theme, maximumWidth: max(1, maxWidth - 2 * Spacing.lg), sendAction: sendAction, scrollState: scrollState)
             .padding(.horizontal, Spacing.lg)
             .padding(.vertical, Spacing.md)
     }
@@ -158,6 +158,7 @@ struct HoverSelectableDocument: NSViewRepresentable {
     let theme: ThemeColors
     let maximumWidth: CGFloat
     let sendAction: ViewActionHandler<HoverPopupOverlay.Action>?
+    var scrollState: HoverPopupState? = nil
 
     @Environment(\.editorFocusPolicy) private var focusPolicy
 
@@ -188,6 +189,7 @@ struct HoverSelectableDocument: NSViewRepresentable {
         let document = document(foreground: foreground)
         view.fillsAvailableWidth = document.hasRule
         view.install(document.text, offerID: content.offer?.id, selectedLink: document.selectedLink)
+        scrollState?.registerScrollingDocument(view, offerID: content.offer?.id)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: HoverDocumentTextView, context: Context) -> CGSize? {

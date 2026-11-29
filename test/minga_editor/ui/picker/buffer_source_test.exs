@@ -184,6 +184,19 @@ defmodule MingaEditor.UI.Picker.BufferSourceTest do
       assert String.length(description) == 40
     end
 
+    test "preview caps the raw line before trimming and truncates the result by grapheme" do
+      grapheme = "e\u0301"
+
+      content =
+        String.duplicate(" ", 200) <>
+          "decoy\n" <>
+          String.duplicate("\u3000", 159) <> String.duplicate(grapheme, 41)
+
+      buf = start_buffer(content: content, buffer_name: "Untitled-1")
+      assert [%Item{description: description}] = BufferSource.candidates(fake_state([buf]))
+      assert description == String.duplicate(grapheme, 40)
+    end
+
     test "still excludes unlisted buffers" do
       buf = start_buffer(content: "", buffer_name: "hidden", unlisted: true)
 

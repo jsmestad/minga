@@ -161,10 +161,14 @@ defmodule MingaEditor.ProjectSessionTest do
     wait_until(editor, &match?([_, _], &1.workspace.buffers.list), max_attempts: 100)
 
     send_keys_sync(editor, "ix<Esc>")
+    dirty_buffer = editor_state(editor).workspace.buffers.active
+    dirty_text = Minga.Buffer.content(dirty_buffer)
+
     state = start_fresh(editor)
-    assert [buffer] = MingaEditor.Handlers.BufferRegistry.buffer_inventory(state)
-    assert Minga.Buffer.file_path(buffer) == ctx.lib_b
-    assert Minga.Buffer.dirty?(buffer)
+    assert [^dirty_buffer] = MingaEditor.Handlers.BufferRegistry.buffer_inventory(state)
+    assert Minga.Buffer.file_path(dirty_buffer) == ctx.lib_b
+    assert Minga.Buffer.dirty?(dirty_buffer)
+    assert Minga.Buffer.content(dirty_buffer) == dirty_text
 
     assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(state) ==
              "Kept 1 unsaved file open"

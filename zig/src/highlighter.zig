@@ -88,6 +88,8 @@ pub const Highlighter = struct {
     cached_highlight_spans: []Span = &.{},
     cached_has_active_injections: bool = false,
     has_changed_range: bool = false,
+    /// Buffer whose spans `cached_highlight_spans` holds. One highlighter serves every buffer.
+    highlight_cache_buffer_id: ?u32 = null,
     changed_old_start_byte: u32 = 0,
     changed_old_end_byte: u32 = 0,
     changed_new_start_byte: u32 = 0,
@@ -999,10 +1001,22 @@ pub const Highlighter = struct {
             return self.parse(new_source);
         };
 
-        c.ts_tree_delete(old_tree);
-        self.tree = new_tree;
         self.current_source = new_source;
         self.setChangedRangeForEdits(edits, new_source);
+        // Must run before the old tree is deleted: it compares the two trees.
+        if (self.has_changed_range and !syntaxChangeStaysWithin(old_tree, new_tree, self.changed_new_start_byte, self.changed_new_end_byte)) {
+            self.has_changed_range = false;
+        }
+
+        c.ts_tree_delete(old_tree);
+        self.tree = new_tree;
+    }
+
+    /// Call before parsing a buffer. The span cache holds one buffer's spans, so it is dropped when the buffer changes;
+    /// the next highlight of that buffer then runs the full query and fills the cache again.
+    pub fn useHighlightCacheFor(self: *Highlighter, buffer_id: u32) void {
+        if (self.highlight_cache_buffer_id != buffer_id) self.clearHighlightCache();
+        self.highlight_cache_buffer_id = buffer_id;
     }
 
     fn clearHighlightCache(self: *Highlighter) void {
@@ -1579,20 +1593,19 @@ pub const Highlighter = struct {
             }
         }
 
+        // The query above returned every span that touches the edited line, so every cached span that touches the
+        // old line is replaced. That includes a span that starts far before the line and encloses it, such as a
+        // multi-line string: it is not next to the line in start order, so each cached span is tested on its own.
         const cached = self.cached_highlight_spans;
-        var remove_start = lowerBoundSpanStart(cached, old_start_byte);
-        while (remove_start > 0 and cached[remove_start - 1].end_byte > old_start_byte) : (remove_start -= 1) {}
-        var remove_end = remove_start;
-        while (remove_end < cached.len and cached[remove_end].start_byte < old_end_byte) : (remove_end += 1) {}
-
         var merged: std.ArrayListUnmanaged(Span) = .empty;
         errdefer merged.deinit(alloc);
-        const merged_len = cached.len - (remove_end - remove_start) + changed_spans.items.len;
-        try merged.ensureTotalCapacity(alloc, merged_len);
-        try merged.appendSlice(alloc, cached[0..remove_start]);
-        try merged.appendSlice(alloc, changed_spans.items);
-        for (cached[remove_end..]) |span| {
-            merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
+        try merged.ensureTotalCapacity(alloc, cached.len + changed_spans.items.len);
+        for (cached) |span| {
+            if (span.end_byte < old_start_byte) merged.appendAssumeCapacity(span);
+        }
+        merged.appendSliceAssumeCapacity(changed_spans.items);
+        for (cached) |span| {
+            if (span.start_byte > old_end_byte) merged.appendAssumeCapacity(shiftSpan(span, self.changed_byte_delta));
         }
         if (!spansAreSorted(merged.items)) std.mem.sortUnstable(Span, merged.items, {}, spanLessThan);
         self.last_highlight_span_count = merged.items.len;
@@ -1676,6 +1689,25 @@ pub const Highlighter = struct {
         try self.languages.put(self.allocator, owned, lang);
     }
 };
+
+/// Returns whether every syntactic difference between the two trees lies inside `[start_byte, end_byte]` of the new source.
+///
+/// An edit on one line can change the structure of later lines: an opening quote or comment delimiter turns the
+/// text after it into a string or a comment. Cached highlight spans outside the edited line are then stale, so the
+/// caller must run the full query instead of the changed-line query. `old_tree` must already carry the edit.
+fn syntaxChangeStaysWithin(old_tree: *c.TSTree, new_tree: *c.TSTree, start_byte: u32, end_byte: u32) bool {
+    var count: u32 = 0;
+    const ranges = c.ts_tree_get_changed_ranges(old_tree, new_tree, &count);
+    defer if (ranges != null) std.c.free(ranges);
+    if (count == 0) return true;
+    // A null result with a nonzero count would mean the comparison failed; treat it as a change everywhere.
+    if (ranges == null) return false;
+
+    for (ranges[0..count]) |range| {
+        if (range.start_byte < start_byte or range.end_byte > end_byte) return false;
+    }
+    return true;
+}
 
 /// Returns whether this tree-sitter runtime can parse with a grammar of the given ABI version.
 fn languageAbiSupported(abi: u32) bool {
@@ -3060,6 +3092,177 @@ test "highlighter: injection query loaded for markdown" {
     // Switch back: injection query restored from cache
     try std.testing.expect(hl.setLanguage("markdown"));
     try std.testing.expect(hl.injection_query != null);
+}
+
+/// Highlights `source` with `text` inserted at the start of `row`, once through an incremental edit of a highlighted
+/// buffer and once through a cold parse of the edited bytes, and expects the same spans from both.
+fn expectIncrementalHighlightMatchesColdParse(language: []const u8, source: []const u8, row: u32, text: []const u8, shortcut: enum { changed_line_query, full_query }) !void {
+    const alloc = std.testing.allocator;
+
+    var start: usize = 0;
+    var line: u32 = 0;
+    while (line < row) : (line += 1) start = std.mem.indexOfScalarPos(u8, source, start, '\n').? + 1;
+
+    const edited = try std.mem.concat(alloc, u8, &.{ source[0..start], text, source[start..] });
+    defer alloc.free(edited);
+
+    var incremental = try Highlighter.init(alloc);
+    defer incremental.deinit();
+    try std.testing.expect(incremental.setLanguage(language));
+    try incremental.parse(source);
+    var before = try incremental.highlightWithInjections();
+    before.deinit();
+
+    const edit = protocol.EditDelta{
+        .start_byte = @intCast(start),
+        .old_end_byte = @intCast(start),
+        .new_end_byte = @intCast(start + text.len),
+        .start_row = row,
+        .start_col = 0,
+        .old_end_row = row,
+        .old_end_col = 0,
+        .new_end_row = row,
+        .new_end_col = @intCast(text.len),
+        .inserted_text = text,
+    };
+    try incremental.parseIncremental(&.{edit}, edited);
+    try std.testing.expectEqual(shortcut == .changed_line_query, incremental.has_changed_range);
+    var after = try incremental.highlightWithInjections();
+    defer after.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage(language));
+    try cold.parse(edited);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
+}
+
+test "highlighter: an edit that changes later lines highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\  def h(z), do: "s"
+        \\end
+        \\
+    ;
+    const swift =
+        \\struct A {
+        \\    let x = 1
+        \\    let y = "s"
+        \\    func f() -> Int { return x } /* done */
+        \\}
+        \\
+    ;
+
+    // An opening quote or comment delimiter turns the following lines into a string or a comment.
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "\"", .full_query);
+    // tree-sitter confines these two Swift edits to their line, so the changed-line query still applies.
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "\"", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("swift", swift, 1, "/* ", .changed_line_query);
+}
+
+test "highlighter: an edit confined to its line highlights like a cold parse" {
+    const elixir =
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\  def g(y), do: y
+        \\end
+        \\
+    ;
+
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, " ", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "x", .changed_line_query);
+}
+
+test "highlighter: an edit inside a multi-line string keeps one span for the string" {
+    // The string span starts before the edited line and an escape span lies between them in start order.
+    const elixir = "x = \"\"\"\na\\tb\nc\n\"\"\"\n";
+    const heredoc = "defmodule A do\n  @doc \"\"\"\n  Hello \\t x\n  more\n  \"\"\"\n  def f, do: 1\nend\n";
+    const rust = "fn f() {\n    let s = \"a\\tb\n    c\n    d\";\n}\n";
+
+    try expectIncrementalHighlightMatchesColdParse("elixir", elixir, 2, "d", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("elixir", heredoc, 3, "d", .changed_line_query);
+    try expectIncrementalHighlightMatchesColdParse("rust", rust, 2, "d", .changed_line_query);
+}
+
+test "highlighter: the span cache of one buffer is not merged into another buffer of the same language" {
+    const alloc = std.testing.allocator;
+    const first = "defmodule A do\n  def f(x), do: x + 1\nend\n";
+    const first_edited = "defmodule A do\ny  def f(x), do: x + 1\nend\n";
+    const second = "x = 1\n";
+
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+
+    // The parser process keeps one tree per buffer and installs it before each command.
+    hl.useHighlightCacheFor(1);
+    try hl.parse(first);
+    var first_result = try hl.highlightWithInjections();
+    first_result.deinit();
+    const first_tree = hl.tree.?;
+    hl.tree = null;
+
+    hl.useHighlightCacheFor(2);
+    try hl.parse(second);
+    var second_result = try hl.highlightWithInjections();
+    second_result.deinit();
+    c.ts_tree_delete(hl.tree.?);
+
+    hl.tree = first_tree;
+    hl.current_source = first;
+    hl.useHighlightCacheFor(1);
+    const edit = protocol.EditDelta{
+        .start_byte = 15,
+        .old_end_byte = 15,
+        .new_end_byte = 16,
+        .start_row = 1,
+        .start_col = 0,
+        .old_end_row = 1,
+        .old_end_col = 0,
+        .new_end_row = 1,
+        .new_end_col = 1,
+        .inserted_text = "y",
+    };
+    try hl.parseIncremental(&.{edit}, first_edited);
+    var after = try hl.highlightWithInjections();
+    defer after.deinit();
+
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(cold.setLanguage("elixir"));
+    try cold.parse(first_edited);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    try std.testing.expectEqualSlices(Span, expected.spans, after.spans);
+}
+
+test "highlighter: deeply nested markdown block quotes parse without overrunning the scanner state" {
+    const alloc = std.testing.allocator;
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+
+    // The scanner saves one entry per open block into a 1,024-byte buffer, which holds 254 block quotes.
+    for ([_]usize{ 254, 255, 256, 4000 }) |depth| {
+        var source: std.ArrayListUnmanaged(u8) = .empty;
+        defer source.deinit(alloc);
+        for (0..depth) |_| try source.appendSlice(alloc, "> ");
+        try source.appendSlice(alloc, "x\n");
+
+        try hl.parse(source.items);
+        try std.testing.expect(hl.tree != null);
+    }
+
+    try hl.parse("# Title\n\n> quote\n\ntext\n");
+    var result = try hl.highlightWithInjections();
+    defer result.deinit();
+    try std.testing.expect(result.spans.len > 0);
 }
 
 test "highlighter: highlightWithInjections falls back for non-injection language" {

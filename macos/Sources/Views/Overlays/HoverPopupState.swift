@@ -65,6 +65,40 @@ public final class HoverPopupState {
 
     // This is a weak reference to the measured native surface, not protocol state.
     @ObservationIgnored private weak var pointerSurface: NSView?
+    @ObservationIgnored private weak var scrollingDocument: NSView?
+    @ObservationIgnored private var scrollingOfferID: UInt64?
+
+    @MainActor
+    func registerScrollingDocument(_ document: NSView, offerID: UInt64?) {
+        scrollingDocument = document
+        scrollingOfferID = offerID
+    }
+
+    /// Moves the viewport shared with the wheel without changing the committed hover.
+    @MainActor
+    public func scrollFocusedDocument(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard content?.focused == true, content?.offer?.id == scrollingOfferID, let window,
+              let scroll = scrollingDocument?.enclosingScrollView, scroll.window === window,
+              !scroll.isHiddenOrHasHiddenAncestor, let document = scroll.documentView else { return false }
+
+        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        let clip = scroll.contentView
+        let line = max(1, scroll.verticalLineScroll)
+        let step: CGFloat
+        switch (event.charactersIgnoringModifiers, modifiers) {
+        case ("j", []): step = line
+        case ("k", []): step = -line
+        case ("d", .control): step = max(line, clip.bounds.height / 2)
+        case ("u", .control): step = -max(line, clip.bounds.height / 2)
+        default: return false
+        }
+
+        var bounds = clip.bounds
+        bounds.origin.y += document.isFlipped ? step : -step
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
+        return true
+    }
 
     @MainActor
     func registerPointerSurface(_ view: NSView) {

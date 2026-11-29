@@ -1786,6 +1786,12 @@ final class EditorNSView: MTKView {
             return
         }
 
+        if !imeComposition.hasMarkedText,
+           focusPolicy.focusOwnerState.decodedOwner?.retainsNativeHoverSelection == true,
+           dispatcher.guiState.hoverPopupState.scrollFocusedDocument(event, in: window) {
+            return
+        }
+
         if !ownsActMenu { dispatcher.previewAgentHelpNavigation(event, in: window) }
 
         // Special keys outside composition bypass IME.

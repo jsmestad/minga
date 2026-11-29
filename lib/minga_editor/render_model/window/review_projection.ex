@@ -196,28 +196,37 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjection do
     lines =
       review
       |> DiffReview.to_display_lines()
-      |> Enum.map(&{label_conflict_header(&1, fork_conflict?), line_source(&1.source, lineages)})
+      |> Enum.map(fn line ->
+        line = label_conflict_header(line, fork_conflict?)
+        source = line_source(line.source, lineages)
+        {line, source, cached_fragments(old_lines, source, line)}
+      end)
 
-    # Only lines the cache cannot reuse need syntax, so an unchanged review skips the highlight pass.
+    # Syntax follows the current display source; retained fragments follow the lineage key.
     syntax =
       ReviewSyntax.segments(
         layout,
         review,
         baseline,
-        for({line, source} <- lines, not cached?(old_lines, source, line), do: line)
+        for({line, _source, :miss} <- lines, do: line)
       )
 
     result =
-      Enum.reduce_while(lines, {:ok, initial}, fn {line, source}, {:ok, context} ->
-        segments = Map.get(syntax, line.source)
+      Enum.reduce_while(lines, {:ok, initial}, fn
+        {line, source, :miss}, {:ok, context} ->
+          segments = Map.get(syntax, line.source)
+          allocator = elem(context, 2)
 
-        case project_line(line, source, segments, old_lines, layout, elem(context, 2), scope) do
-          {:ok, fragments, updated_allocator} ->
-            {:cont, {:ok, append_line(context, line, source, fragments, updated_allocator)}}
+          case compose_line(line.kind, line.text, segments, source, layout, allocator, scope) do
+            {:ok, fragments, updated_allocator} ->
+              {:cont, {:ok, append_line(context, line, source, fragments, updated_allocator)}}
 
-          :reset_required ->
-            {:halt, :reset_required}
-        end
+            :reset_required ->
+              {:halt, :reset_required}
+          end
+
+        {line, source, fragments}, {:ok, context} ->
+          {:cont, {:ok, append_line(context, line, source, fragments, elem(context, 2))}}
       end)
 
     finish(
@@ -294,31 +303,11 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjection do
   defp line_source({:added, index, offset}, lineages),
     do: {:added, Map.fetch!(lineages, index), offset}
 
-  @spec cached?(line_cache(), term(), DisplayLine.t()) :: boolean()
-  defp cached?(old_lines, source, %DisplayLine{kind: kind, text: text}),
-    do: match?({^kind, ^text, _fragments}, Map.get(old_lines, source))
-
-  @spec project_line(
-          DisplayLine.t(),
-          term(),
-          [Highlight.styled_segment()] | nil,
-          line_cache(),
-          ReviewLayout.t(),
-          RowSlotAllocator.t(),
-          RowSlotAllocator.scope()
-        ) :: {:ok, [fragment()], RowSlotAllocator.t()} | :reset_required
-  defp project_line(
-         %DisplayLine{kind: kind, text: text},
-         source,
-         segments,
-         old_lines,
-         layout,
-         allocator,
-         scope
-       ) do
+  @spec cached_fragments(line_cache(), term(), DisplayLine.t()) :: [fragment()] | :miss
+  defp cached_fragments(old_lines, source, %DisplayLine{kind: kind, text: text}) do
     case Map.get(old_lines, source) do
-      {^kind, ^text, fragments} -> {:ok, fragments, allocator}
-      _changed -> compose_line(kind, text, segments, source, layout, allocator, scope)
+      {^kind, ^text, fragments} -> fragments
+      _changed -> :miss
     end
   end
 

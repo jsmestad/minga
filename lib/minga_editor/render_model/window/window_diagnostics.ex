@@ -69,29 +69,40 @@ defmodule MingaEditor.RenderModel.Window.WindowDiagnostics do
     |> Enum.map(fn {_position, diagnostic} -> diagnostic end)
   end
 
-  @doc "Returns the most severe one-line diagnostic message for a source line."
+  @doc "Returns the most severe one-line diagnostic message, breaking ties by published order."
   @spec cursor_message(t(), non_neg_integer()) :: String.t() | nil
-  def cursor_message(%__MODULE__{} = diagnostics, line) do
-    diagnostics
-    |> visible(line, line)
-    |> Enum.reduce(nil, fn %Diagnostic{range: range} = candidate, best ->
+  def cursor_message(%__MODULE__{index: index}, line) do
+    index
+    |> IntervalTree.query_lines(line, line)
+    |> Enum.reduce(nil, fn %{value: {_position, %Diagnostic{range: range}} = entry}, best ->
       touches_line? =
         range.start_line <= line and
           (line < range.end_line or
              (line == range.end_line and (line == range.start_line or range.end_col > 0)))
 
-      if touches_line? and
-           (is_nil(best) or Diagnostic.compare_severity(candidate.severity, best.severity) == :lt),
-         do: candidate,
-         else: best
+      if touches_line?, do: prefer_cursor_diagnostic(entry, best), else: best
     end)
     |> format_cursor_message()
   end
 
-  @spec format_cursor_message(Diagnostic.t() | nil) :: String.t() | nil
+  @typep indexed_diagnostic :: {non_neg_integer(), Diagnostic.t()}
+
+  @spec prefer_cursor_diagnostic(indexed_diagnostic(), indexed_diagnostic() | nil) ::
+          indexed_diagnostic()
+  defp prefer_cursor_diagnostic(entry, nil), do: entry
+
+  defp prefer_cursor_diagnostic({position, candidate} = entry, {best_position, incumbent} = best) do
+    case Diagnostic.compare_severity(candidate.severity, incumbent.severity) do
+      :lt -> entry
+      :eq when position < best_position -> entry
+      _ -> best
+    end
+  end
+
+  @spec format_cursor_message(indexed_diagnostic() | nil) :: String.t() | nil
   defp format_cursor_message(nil), do: nil
 
-  defp format_cursor_message(%Diagnostic{source: source, message: message}) do
+  defp format_cursor_message({_position, %Diagnostic{source: source, message: message}}) do
     [first | _] = String.split(message, ["\r", "\n"], parts: 2)
     text = first |> String.replace(~r/\p{Cc}/u, " ") |> String.trim()
 

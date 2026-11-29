@@ -135,12 +135,54 @@ defmodule MingaEditor.State.OperationFeedbackTest do
       assert retained.status == :pending
     end
 
-    feedback = OperationFeedback.finish(feedback, first.id, :success, "One done")
+    assert {:ok, feedback} = OperationFeedback.queued(feedback, first.id, "Queued", 1, 1)
+    assert {:ok, feedback} = OperationFeedback.report_progress(feedback, first.id, 1, 2)
+    feedback = OperationFeedback.running(feedback, first.id, "Running")
+
+    assert OperationFeedback.size(feedback) == 3
+
+    assert {:ok, %{status: :running, progress: %OperationProgress{current: 1}}} =
+             OperationFeedback.fetch(feedback, first.id)
+
+    feedback = OperationFeedback.finish(feedback, third.id, :success, "Three done")
 
     assert OperationFeedback.size(feedback) == 2
-    assert OperationFeedback.fetch(feedback, first.id) == :error
-    assert {:ok, _second} = OperationFeedback.fetch(feedback, second.id)
-    assert {:ok, _third} = OperationFeedback.fetch(feedback, third.id)
+    assert OperationFeedback.fetch(feedback, third.id) == :error
+    assert {:ok, _first} = OperationFeedback.fetch(feedback, first.id)
+    assert {:ok, ^second} = OperationFeedback.fetch(feedback, second.id)
+
+    feedback = OperationFeedback.finish(feedback, first.id, :success, "One done")
+    assert {:ok, %{status: :success}} = OperationFeedback.fetch(feedback, first.id)
+  end
+
+  test "replacement stales every active identity for the resource before evicting the oldest" do
+    feedback = OperationFeedback.new(3)
+
+    {feedback, first} =
+      OperationFeedback.start(feedback, :git_stage, "repo", "Stage", replace?: false)
+
+    {feedback, second} =
+      OperationFeedback.start(feedback, :git_unstage, "repo", "Unstage", replace?: false)
+
+    {feedback, third} =
+      OperationFeedback.start(feedback, :git_discard, "repo", "Discard", replace?: false)
+
+    {feedback, last} =
+      OperationFeedback.start(feedback, :git_commit, "repo", "Commit", replace?: false)
+
+    {feedback, other} =
+      OperationFeedback.start(feedback, :lsp_rename, "file", "Rename", replace?: false)
+
+    {feedback, replacement} =
+      OperationFeedback.start(feedback, :git_commit, "repo", "New commit")
+
+    for id <- [first.id, second.id, third.id] do
+      assert OperationFeedback.fetch(feedback, id) == :error
+    end
+
+    assert {:ok, %{status: :stale}} = OperationFeedback.fetch(feedback, last.id)
+    assert {:ok, ^other} = OperationFeedback.fetch(feedback, other.id)
+    assert OperationFeedback.selected(feedback) == replacement
   end
 
   test "dismissal removes exactly one retained identity" do
@@ -179,6 +221,32 @@ defmodule MingaEditor.State.OperationFeedbackTest do
     feedback = OperationFeedback.finish(feedback, operation.id, :success, "Done")
     refute OperationFeedback.selected(feedback).cancelable?
     assert OperationFeedback.selected(feedback).queue == nil
+  end
+
+  test "late queue and progress validate ranges without reviving terminal or missing identities" do
+    {feedback, terminal} =
+      OperationFeedback.start(OperationFeedback.new(), :git_commit, "repo", "Commit")
+
+    feedback = OperationFeedback.finish(feedback, terminal.id, :success, "Done")
+
+    {feedback, dismissed} =
+      OperationFeedback.start(feedback, :git_stage, "repo", "Stage", replace?: false)
+
+    feedback = OperationFeedback.dismiss(feedback, dismissed.id)
+
+    for id <- [terminal.id, dismissed.id] do
+      assert {:error, :invalid_queue_range} =
+               OperationFeedback.queued(feedback, id, "Late", 2, 1)
+
+      assert {:error, :invalid_progress_range} =
+               OperationFeedback.report_progress(feedback, id, 2, 1)
+
+      assert {:ok, ^feedback} = OperationFeedback.queued(feedback, id, "Late", 1, 1)
+      assert {:ok, ^feedback} = OperationFeedback.report_progress(feedback, id, 1, 1)
+    end
+
+    assert OperationFeedback.running(feedback, dismissed.id, "Late") == feedback
+    assert OperationFeedback.finish(feedback, dismissed.id, :error, "Late") == feedback
   end
 
   test "all semantic statuses are representable" do

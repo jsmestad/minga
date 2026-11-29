@@ -59,14 +59,8 @@ defmodule MingaEditor.UI.WhichKey do
   """
   @spec format_bindings([{Bindings.key(), String.t() | atom(), Binding.kind()}]) :: [binding()]
   def format_bindings(children) when is_list(children) do
-    Enum.map(children, fn {{codepoint, modifiers} = key, label, kind} ->
-      %Binding{
-        key: format_key(key),
-        codepoint: codepoint,
-        modifiers: modifiers,
-        description: format_label(label, kind),
-        kind: kind
-      }
+    Enum.map(children, fn {key, label, kind} ->
+      format_binding(key, label, kind, nil)
     end)
   end
 
@@ -77,9 +71,10 @@ defmodule MingaEditor.UI.WhichKey do
   @spec bindings_from_node(Bindings.node_t()) :: [binding()]
   def bindings_from_node(node) do
     node
-    |> Bindings.children()
-    |> format_bindings()
-    |> Enum.map(&with_command(&1, node))
+    |> Bindings.map_children(fn
+      key, label, :group -> format_binding(key, label, :group, nil)
+      key, label, {:command, command} -> format_binding(key, label, :command, command)
+    end)
     |> Enum.sort_by(&sort_key/1)
     |> Enum.uniq_by(&same_action/1)
   end
@@ -105,15 +100,22 @@ defmodule MingaEditor.UI.WhichKey do
     if String.downcase(key) == key, do: String.upcase(key), else: String.downcase(key)
   end
 
-  @spec with_command(binding(), Bindings.node_t()) :: binding()
-  defp with_command(%Binding{kind: :command, codepoint: cp, modifiers: mods} = binding, node) do
-    case Bindings.lookup(node, {cp, mods}) do
-      {:command, command} -> %{binding | command: command}
-      _other -> binding
-    end
+  @spec format_binding(
+          Bindings.key(),
+          String.t() | atom(),
+          Binding.kind(),
+          atom() | tuple() | nil
+        ) :: binding()
+  defp format_binding({codepoint, modifiers} = key, label, kind, command) do
+    %Binding{
+      key: format_key(key),
+      codepoint: codepoint,
+      modifiers: modifiers,
+      description: format_label(label, kind),
+      kind: kind,
+      command: command
+    }
   end
-
-  defp with_command(binding, _node), do: binding
 
   # ── Private ───────────────────────────────────────────────────────────────────
 

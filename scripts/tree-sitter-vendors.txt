@@ -5,8 +5,8 @@ grammar|heex|the-mikedavis/tree-sitter-heex|v0.2.1|-|src|queries
 grammar|json|tree-sitter/tree-sitter-json|v0.24.8|-|src|queries
 grammar|yaml|tree-sitter-grammars/tree-sitter-yaml|v0.7.2|c|src|queries
 grammar|toml|tree-sitter/tree-sitter-toml|v0.5.1|c|src|queries
-grammar|markdown|tree-sitter-grammars/tree-sitter-markdown|v0.5.3|c|tree-sitter-markdown/src|tree-sitter-markdown/queries
-grammar|markdown_inline|tree-sitter-grammars/tree-sitter-markdown|v0.5.3|c|tree-sitter-markdown-inline/src|tree-sitter-markdown-inline/queries
+grammar|markdown|tree-sitter-grammars/tree-sitter-markdown|v0.5.4|c|tree-sitter-markdown/src|tree-sitter-markdown/queries
+grammar|markdown_inline|tree-sitter-grammars/tree-sitter-markdown|v0.5.4|c|tree-sitter-markdown-inline/src|tree-sitter-markdown-inline/queries
 grammar|ruby|tree-sitter/tree-sitter-ruby|v0.23.1|c|src|queries
 grammar|javascript|tree-sitter/tree-sitter-javascript|v0.25.0|c|src|queries
 grammar|typescript|tree-sitter/tree-sitter-typescript|v0.23.2|c|typescript/src|queries

@@ -218,7 +218,8 @@ defmodule MingaEditor.Handlers.FileEventHandler do
 
   # Folds are stored as line numbers, so an edit that adds or removes lines has to move them. A frame follows
   # for any writer: the frame the user's own command drew may have been built before this event arrived.
-  # A bulk change (undo, redo, a replaced document) carries no delta; its folds wait for the next parse.
+  # A change with no delta (a replaced document, a batch, an undo too large to describe) moves nothing; its folds
+  # wait for the next parse.
   @spec move_folds(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           {EditorState.t(), boolean()}
   defp move_folds(state, %Minga.Events.BufferChangedEvent{} = event) do

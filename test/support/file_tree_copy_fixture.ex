@@ -36,8 +36,7 @@ defmodule Minga.Test.FileTreeCopyFixture do
   @spec take_copy(EffectScheduler.server(), :completed | :failed) :: Outcome.t()
   def take_copy(scheduler, status) do
     assert_receive {:effect_result, ^scheduler,
-                    %Outcome{request: %{handler: Copy}, value: {^status, _}} = outcome},
-                   2_000
+                    %Outcome{request: %{handler: Copy}, value: {^status, _}} = outcome}
 
     assert :ok = EffectScheduler.claim(scheduler, outcome)
     outcome
