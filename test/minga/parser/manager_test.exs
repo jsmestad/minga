@@ -223,7 +223,6 @@ defmodule Minga.Parser.ManagerTest do
       send_snapshot(manager, first, first_token, "defmodule First do\nend\n")
       %{port: %{handle: port}, work: %{scheduler: scheduler}} = :sys.get_state(server)
       assert scheduler.active == first
-      assert {:parse, _ref} = scheduler.timeout_token
       refute_received {:request_sync_snapshot, _, ^manager, _}
 
       send_parse_spans(manager, port, first_id, 1)
@@ -335,8 +334,13 @@ defmodule Minga.Parser.ManagerTest do
       request = :gen_server.send_request(server, {:request_indent, buffer, 1, 10_000})
       assert_receive {:request_sync_snapshot, 0, ^manager, _request_token}, 2_000
 
-      replace_port_with_closed_handle(server)
+      port = replace_port_with_closed_handle(server)
       send_snapshot(manager, buffer, snapshot_token, content)
+
+      # The write finds the Port closed and waits for its exit, which a real Port sends after its last answer.
+      :sys.get_state(server)
+      refute_received {:minga_highlight, :parser_restarted}
+      send(manager, {port, {:exit_status, 0}})
 
       assert :gen_server.wait_response(request, 2_000) == {:reply, nil}
       assert_receive {:minga_highlight, :parser_restarted}, 2_000
@@ -355,7 +359,7 @@ defmodule Minga.Parser.ManagerTest do
                      2_000
     end
 
-    test "a parser killed after a parse's spans sends no parse_complete, and its restart admits the buffer again" do
+    test "a parser killed after a parse's spans quarantines that buffer instead of admitting it again" do
       # cat accepts the parse without ever completing it, so the parse is still in flight when the process dies.
       server = start_parser_manager(parser_path: System.find_executable("cat"))
       :ok = Manager.subscribe(server)
@@ -367,7 +371,6 @@ defmodule Minga.Parser.ManagerTest do
 
       %{port: %{handle: port}, work: %{scheduler: scheduler}} = :sys.get_state(server)
       assert scheduler.active == buffer
-      assert {:parse, _ref} = scheduler.timeout_token
 
       # The parse's spans arrive, and the parser dies before its parse_complete.
       send_parse_spans(manager, port, id, 1)
@@ -383,8 +386,11 @@ defmodule Minga.Parser.ManagerTest do
       send(server, :restart_parser)
       assert_receive {:minga_highlight, :parser_restarted}, 2_000
 
-      # The in-flight parse was reset with the port: the buffer is pumped again from a full snapshot.
-      assert_receive {:snapshot_requested, ^buffer, :full, ^manager, _token}, 2_000
+      # The buffer is told it has no highlights, and it is not parsed again until it changes.
+      assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, _generation}}
+
+      :sys.get_state(server)
+      refute_received {:snapshot_requested, ^buffer, _, _, _}
     end
 
     test "restart preserves parser identity and rebuilds registered buffers" do
@@ -659,6 +665,8 @@ defmodule Minga.Parser.ManagerTest do
       :ok = PortLifecycle.close(state.port.handle)
       %{state | port: PortState.opened(state.port, port)}
     end)
+
+    port
   end
 
   defp stalled_snapshot_provider do

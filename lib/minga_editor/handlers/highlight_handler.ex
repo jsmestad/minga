@@ -84,6 +84,20 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end
   end
 
+  # ── syntax_unavailable ───────────────────────────────────────────────────
+
+  # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
+  def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
+      when is_pid(buffer_pid) do
+    with {:ok, highlight} <- HighlightSync.fetch_highlight(state, buffer_pid),
+         {:ok, cleared} <- Highlight.clear_syntax(highlight, generation) do
+      state = HighlightSync.put_highlight(state, buffer_pid, cleared)
+      {state, frame_effects(state, buffer_pid)}
+    else
+      _unknown_or_foreign -> {state, []}
+    end
+  end
+
   # ── highlight_names ──────────────────────────────────────────────────────
 
   def handle(state, {:minga_highlight, {:highlight_names, buffer_pid, names}})

@@ -33,6 +33,11 @@ config :logger, level: :warning
 # Tests that need real git (git integration tests) override this in setup.
 config :minga, git_module: Minga.Git.Stub
 
+# A parser manager that stops a stalled parser reports the kill instead of spawning `kill`.
+# Async tests therefore never spawn it.
+# Tests that must really kill a parser select Minga.Parser.OsProcess.System with the :os_process option.
+config :minga, parser_os_process: Minga.Test.ParserOsProcessStub
+
 # Agent overlays link installed JavaScript packages instead of cloning them
 # with the minga-clone-tree helper, so async tests never spawn it. Clone tests
 # pick a cloner explicitly.
