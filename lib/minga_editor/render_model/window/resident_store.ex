@@ -126,6 +126,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
     end
   end
 
+  @doc """
+  Returns the rank of the row that carries a source line's count: the line's own row, or the row that stands for it
+  and the lines after it, such as a closed fold's header. Zero-line rows are never returned, including rows before
+  the first line's row. Returns nil at and past the last source line.
+  """
+  @spec count_row_rank(t(), non_neg_integer()) :: non_neg_integer() | nil
+  def count_row_rank(%__MODULE__{root: root}, line) when is_integer(line) and line >= 0 do
+    if line < tree_lines(root), do: select_start(root, line, &local_rank_header/1)
+  end
+
   @doc "Returns the first rank and row count of the group a source line starts. A line with no rows of its own has no extent."
   @spec line_extent(t(), non_neg_integer()) :: {non_neg_integer(), pos_integer()} | nil
   def line_extent(%__MODULE__{root: root, size: size}, line) when line >= 0 do
