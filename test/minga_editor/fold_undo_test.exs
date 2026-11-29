@@ -8,7 +8,10 @@ defmodule MingaEditor.FoldUndoTest do
   alias MingaEditor.FoldMap
   alias MingaEditor.State.Windows
 
+  # The buffer publishes a change after it replies, and the editor moves folds when that event arrives. Reading the
+  # buffer first waits for the publish; reading the editor state then waits for the editor to handle it.
   defp closed_folds(ctx) do
+    _content = buffer_content(ctx)
     window = Windows.active_struct(editor_state(ctx).workspace.windows)
     Enum.map(FoldMap.folds(window.fold_map), &{&1.start_line, &1.end_line})
   end
