@@ -331,6 +331,22 @@ defmodule Minga.Test.HeadlessPort do
     end
   end
 
+  @doc """
+  Drops a frame waiter registered with `prepare_await/2` and discards a frame it already received.
+
+  Use it when the caller stops waiting, so a later frame does not arrive in its mailbox unasked.
+  """
+  @spec cancel_await(GenServer.server(), reference()) :: :ok
+  def cancel_await(server, ref) do
+    :ok = GenServer.call(server, {:cancel_wait_for_frame, ref})
+
+    receive do
+      {:frame_ready, ^ref, _snapshot} -> :ok
+    after
+      0 -> :ok
+    end
+  end
+
   @doc "Resets the screen to blank state."
   @spec reset(GenServer.server()) :: :ok
   def reset(server) do
@@ -487,6 +503,11 @@ defmodule Minga.Test.HeadlessPort do
 
   def handle_call({:wait_for_frame, pid, ref, input_seq}, _from, state) do
     {:reply, :ok, %{state | waiters: [{pid, ref, input_seq} | state.waiters]}}
+  end
+
+  def handle_call({:cancel_wait_for_frame, ref}, _from, state) do
+    waiters = Enum.reject(state.waiters, fn {_pid, waiting, _input_seq} -> waiting == ref end)
+    {:reply, :ok, %{state | waiters: waiters}}
   end
 
   def handle_call({:send_commands, commands}, _from, state) do

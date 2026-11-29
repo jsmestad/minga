@@ -16,6 +16,10 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
   # A swap that an editor with OS pid 4242 left behind.
   @dead_editor 4242
 
+  # How long a release may wait for a buffer that answers. It is a failure bound only: a buffer that can answer
+  # does so at once. A suspended buffer cannot answer at all, so those calls use 0 and take no time.
+  @answers 30_000
+
   setup %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "notes.txt")
     File.write!(path, "saved text")
@@ -242,7 +246,7 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
       :sys.suspend(foreign)
 
       try do
-        assert :ok = Buffer.release_swaps(ctx.swap_dir, 50)
+        assert :ok = Buffer.release_swaps(ctx.swap_dir, @answers)
       after
         :sys.resume(foreign)
       end
@@ -253,7 +257,7 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
       :sys.suspend(local)
 
       try do
-        assert :ok = Buffer.release_swaps(ctx.swap_dir, 50)
+        assert :ok = Buffer.release_swaps(ctx.swap_dir, @answers)
       after
         :sys.resume(local)
       end
@@ -269,7 +273,7 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
       :sys.suspend(local)
 
       try do
-        assert {:error, [{ctx.path, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 50)
+        assert {:error, [{ctx.path, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 0)
       after
         :sys.resume(local)
       end
@@ -278,8 +282,8 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
       :sys.suspend(local)
 
       try do
-        assert {:error, [{moved, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 50)
-        assert :ok = Buffer.release_swaps(foreign_dir, 50)
+        assert {:error, [{moved, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 0)
+        assert :ok = Buffer.release_swaps(foreign_dir, @answers)
       after
         :sys.resume(local)
       end
@@ -302,9 +306,9 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
 
       try do
         assert {:timeout, _call} =
-                 catch_exit(BufferProcess.release_swap(buffer, ctx.swap_dir, 50))
+                 catch_exit(BufferProcess.release_swap(buffer, ctx.swap_dir, 0))
 
-        assert {:error, [{ctx.path, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 50)
+        assert {:error, [{ctx.path, :timeout}]} == Buffer.release_swaps(ctx.swap_dir, 0)
       after
         :sys.resume(buffer)
       end
@@ -338,7 +342,7 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
   defp crash(buffer) do
     monitor = Process.monitor(buffer)
     send(buffer, :message_no_callback_handles)
-    assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}, 2_000
+    assert_receive {:DOWN, ^monitor, :process, ^buffer, _reason}
   end
 
   # Writes the swap a crashed editor would have left for the file.
@@ -357,7 +361,7 @@ defmodule Minga.Buffer.SwapRecoveryAdoptionTest do
     case :sys.get_state(buffer).swap.active do
       {_snapshot, worker, _monitor} ->
         monitor = Process.monitor(worker)
-        assert_receive {:DOWN, ^monitor, :process, ^worker, _reason}, 2_000
+        assert_receive {:DOWN, ^monitor, :process, ^worker, _reason}
         :sys.get_state(buffer)
 
       nil ->

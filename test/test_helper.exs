@@ -69,7 +69,9 @@ overlay_clone_exclude =
 # `mix test --include perf`.
 ExUnit.start(
   capture_log: true,
-  assert_receive_timeout: 1_000,
+  # A receive deadline only detects a failed test. A passing test returns as soon as its message arrives, so a
+  # long deadline costs nothing, and a short one fails a correct test on a busy machine.
+  assert_receive_timeout: 30_000,
   exclude:
     [:pi, :distributed, :perf] ++
       swift_exclude ++ macos_ipc_exclude ++ apple_inference_exclude ++ overlay_clone_exclude
