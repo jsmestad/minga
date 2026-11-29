@@ -40,7 +40,7 @@ defmodule Minga.LSP.Client do
 
   ## Synced documents
 
-  After each notification that changes the server's copy of a document bound to a buffer (a `didOpen`, including the flush of an open queued until the server was ready, and every `didChange`), the client publishes `:lsp_document_synced` through its events registry (the `:events_registry` start option). The payload, `Minga.LSP.DocumentSyncedEvent`, carries the `Minga.LSP.DocumentContext` of the text the server now holds and the server's semantic token legend, so a subscriber needs no call to the client to act on it. `request_semantic_tokens/1` takes that context and sends the request only while the server still holds that text (`Minga.LSP.Client.OpenDocument.holds?/3`); otherwise it answers `{:error, :stale_document}` without sending anything.
+  After each notification that changes the server's copy of a document bound to a buffer (a `didOpen`, including the flush of an open queued until the server was ready, and every `didChange`), the client publishes `:lsp_document_synced` through its events registry (the `:events_registry` start option). The payload, `Minga.LSP.DocumentSyncedEvent`, carries the `Minga.LSP.DocumentContext` of the text the server now holds and the server's semantic token legend, so a subscriber needs no call to the client to act on it. `announce_document/2` publishes the event again, without sending anything, for a subscriber that started after the server received the text. `request_semantic_tokens/1` takes that context and sends the request only while the server still holds that text (`Minga.LSP.Client.OpenDocument.holds?/3`); otherwise it answers `{:error, :stale_document}` without sending anything.
   """
 
   use GenServer, restart: :transient
@@ -159,6 +159,16 @@ defmodule Minga.LSP.Client do
   def did_change(server, uri, buffer, %TextSnapshot{} = snapshot)
       when is_binary(uri) and is_pid(buffer) do
     GenServer.cast(server, {:did_change, uri, buffer, snapshot})
+  end
+
+  @doc """
+  Publishes `:lsp_document_synced` again for the document the server holds for `buffer`, without sending anything to the server.
+
+  A subscriber that started after the server received the text, such as a restarted Editor, learns of that text this way. Nothing is published when the server holds no document for `buffer` or the client is not ready; a document queued until the server is ready is published when the client opens it.
+  """
+  @spec announce_document(GenServer.server(), pid()) :: :ok
+  def announce_document(server, buffer) when is_pid(buffer) do
+    GenServer.cast(server, {:announce_document, buffer})
   end
 
   @doc "Notifies the server that a document was saved."
@@ -640,6 +650,15 @@ defmodule Minga.LSP.Client do
 
   def handle_cast({:semantic_tokens_request, _context, caller, ref}, state) do
     send(caller, {:lsp_response, ref, {:error, :client_not_ready}})
+    {:noreply, state}
+  end
+
+  def handle_cast({:announce_document, buffer}, %{status: :ready} = state) do
+    state.open_documents
+    |> Map.values()
+    |> Enum.filter(&match?(%OpenDocument{buffer: ^buffer}, &1))
+    |> Enum.each(&broadcast_document_synced(state, &1))
+
     {:noreply, state}
   end
 

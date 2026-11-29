@@ -101,6 +101,35 @@ defmodule Minga.LSP.ClientDocumentSyncedTest do
       refute_received {:minga_event, :lsp_document_synced, _event}
     end
 
+    test "announcing a buffer's document publishes it once more, with the text the server holds, and sends nothing",
+         %{client: client, events: events} do
+      await_ready(client)
+      buffer = self()
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("one\n", 7, 3))
+      Client.did_change(client, @uri, buffer, snapshot("two\n", 8, 4))
+      assert_synced(client, 3, 1, 7)
+      assert_synced(client, 4, 2, 8)
+
+      Client.announce_document(client, buffer)
+      assert_synced(client, 4, 2, 8)
+
+      # A buffer the server holds no document for is announced by nothing.
+      Client.announce_document(client, spawn(fn -> :ok end))
+      :sys.get_state(client)
+      refute_received {:minga_event, :lsp_document_synced, _event}
+
+      assert document_events(transcript(client), @uri) == [
+               {"textDocument/didOpen", 1},
+               {"textDocument/didChange", 2}
+             ]
+
+      # A client that is not ready announces nothing; its queued open is published when the server is ready.
+      late = start_client(events, true, :announce_late_client)
+      Client.announce_document(late, buffer)
+      refute Client.status(late) == :ready
+      refute_received {:minga_event, :lsp_document_synced, _event}
+    end
+
     @tag semantic_tokens: false
     test "a server without semantic tokens publishes no legend", %{client: client} do
       await_ready(client)

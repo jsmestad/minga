@@ -915,6 +915,9 @@ defmodule MingaEditor do
     StartupTimer.report()
 
     new_state = setup_highlight_or_defer(new_state)
+
+    # A restarted Editor knows no document its language servers hold; the shown buffers ask for them again.
+    new_state = SemanticTokenSync.buffers_shown(new_state)
     new_state = Startup.ensure_session_started(new_state)
 
     {:noreply, new_state}

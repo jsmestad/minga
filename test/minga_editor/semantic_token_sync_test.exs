@@ -5,8 +5,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
   These tests drive the Editor's handlers as the Editor process does: `:lsp_document_synced` through `EventDispatcher`, answers and conversions through `LspEventHandler`, buffer changes through `FileEventHandler`. A fake client process stands in for `Minga.LSP.Client` and reports every message it receives. The buffer publishes its changes on a private registry, so the test decides when the Editor sees each change.
   """
 
-  # async: false because the buffer's clients are registered in the singleton LSP SyncServer ETS table.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.TextSnapshot
@@ -31,11 +30,14 @@ defmodule MingaEditor.SemanticTokenSyncTest do
   @legend {["variable", "function"], []}
   @timeout 1_000
 
+  # Each test registers its buffers' clients in a private table, which the Editor state names.
   setup do
-    events = :"semantic_sync_events_#{System.unique_integer([:positive])}"
+    id = System.unique_integer([:positive])
+    events = :"semantic_sync_events_#{id}"
     start_supervised!(Events.child_spec(name: events))
     Events.subscribe(:buffer_changed, events)
-    %{events: events}
+    table = :ets.new(:"semantic_sync_table_#{id}", [:named_table, :public, :set])
+    %{events: events, table: table}
   end
 
   describe "requesting tokens" do
@@ -60,7 +62,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
          ctx do
       {state, shown, _client} = shown_buffer(ctx, "shown\n")
       hidden = start_buffer(ctx, "hidden\n")
-      client = start_client(hidden)
+      client = start_client(ctx, hidden)
 
       state = synced(state, client, hidden)
       refute_received {:client, ^client, _message}
@@ -79,7 +81,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
          ctx do
       {state, shown, _client} = shown_buffer(ctx, "shown\n")
       hidden = start_buffer(ctx, "hidden\n")
-      client = start_client(hidden)
+      client = start_client(ctx, hidden)
 
       state = synced(state, client, hidden)
       refute_received {:client, ^client, _message}
@@ -101,10 +103,42 @@ defmodule MingaEditor.SemanticTokenSyncTest do
       assert is_reference(ref)
     end
 
+    test "an Editor that starts while the client holds a shown buffer's text gets its tokens without an edit",
+         ctx do
+      # A restarted Editor's fresh LSP state records no synced state, and the client sends no change for text it holds.
+      {state, buffer, client} = shown_buffer(ctx, "one\n")
+
+      # Its start asks the buffer's primary client to announce the document again, and requests nothing yet.
+      state = SemanticTokenSync.buffers_shown(state)
+      assert_receive {:client, ^client, {:announce_document, ^buffer}}
+      refute_received {:client, ^client, _message}
+
+      # The client announces the text it holds, as `Minga.LSP.Client.announce_document/2` does.
+      state = synced(state, client, buffer)
+      {_context, ref} = assert_requested(client)
+      {state, []} = LspEventHandler.handle(state, response(ref, [0, 0, 3, 0, 0]))
+      {state, [:render_now]} = converted(state, ref)
+      assert records(state, buffer, 0) == [{0, 3, 0}]
+
+      # With a synced state recorded, showing the buffer again asks for nothing.
+      _state = SemanticTokenSync.buffers_shown(state)
+      refute_received {:client, ^client, _message}
+    end
+
+    test "a shown buffer without a language client asks no one", ctx do
+      {state, _buffer, _client} = shown_buffer(ctx, "one\n")
+      plain = start_buffer(ctx, "plain\n")
+      state = activate(state, plain)
+
+      assert SemanticTokenSync.buffers_shown(state).lsp == state.lsp
+      assert_receive {:client, _client, {:announce_document, _shown}}
+      refute_received {:client, _client, _message}
+    end
+
     test "another client of the buffer does not supply its tokens", ctx do
       {state, buffer, client} = shown_buffer(ctx, "one\n")
-      secondary = start_client(buffer, :secondary)
-      SyncServer.put_clients(buffer, [client, secondary])
+      secondary = start_client(ctx, buffer, :secondary)
+      SyncServer.put_clients(buffer, [client, secondary], ctx.table)
 
       state = synced(state, secondary, buffer)
       refute_received {:client, ^secondary, _message}
@@ -114,7 +148,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
     test "requests and answers never call the language client or the buffer synchronously", ctx do
       {state, _buffer, _client} = shown_buffer(ctx, "unused\n")
       buffer = start_fake_buffer(["alpha beta", "gamma"])
-      client = start_client(buffer)
+      client = start_client(ctx, buffer)
       state = activate(state, buffer)
 
       state = synced(state, client, buffer, sequence: 4)
@@ -360,7 +394,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
       state = exit_client(state, old)
       refute Map.has_key?(state.lsp.semantic_tokens, buffer)
 
-      new = start_client(buffer, :replacement)
+      new = start_client(ctx, buffer, :replacement)
       state = synced(state, new, buffer)
       {_context, ref} = assert_requested(new)
 
@@ -376,7 +410,7 @@ defmodule MingaEditor.SemanticTokenSyncTest do
       state = synced(state, old, buffer)
       {_context, late} = assert_requested(old)
 
-      new = start_client(buffer, :replacement)
+      new = start_client(ctx, buffer, :replacement)
       state = synced(state, new, buffer)
       assert_receive {:client, ^old, {:cancel_request, ^late}}
       {_context, ref} = assert_requested(new)
@@ -405,10 +439,11 @@ defmodule MingaEditor.SemanticTokenSyncTest do
   # A buffer shown in the only window, with a fake language client as its primary client.
   defp shown_buffer(ctx, content) do
     buffer = start_buffer(ctx, content)
-    client = start_client(buffer)
+    client = start_client(ctx, buffer)
 
     state = %EditorState{
       frontend: %MingaEditor.State.Frontend{port_manager: self()},
+      lsp: LSPState.new(sync_table: ctx.table),
       workspace: %MingaEditor.Session.State{
         editing: VimState.new(),
         buffers: %Buffers{active: buffer, list: [buffer], active_index: 0},
@@ -442,22 +477,13 @@ defmodule MingaEditor.SemanticTokenSyncTest do
   end
 
   # A fake `Minga.LSP.Client`: it reports every cast it receives, and any call, which nothing here may make.
-  defp start_client(buffer, id \\ :client) do
+  defp start_client(ctx, buffer, id \\ :client) do
     parent = self()
 
     client =
       start_supervised!({Task, fn -> client_loop(parent) end}, id: {:fake_client, id, make_ref()})
 
-    SyncServer.put_clients(buffer, [client])
-
-    on_exit(fn ->
-      try do
-        SyncServer.remove_buffer(buffer)
-      rescue
-        ArgumentError -> :ok
-      end
-    end)
-
+    SyncServer.put_clients(buffer, [client], ctx.table)
     client
   end
 

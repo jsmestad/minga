@@ -4,7 +4,7 @@ defmodule MingaEditor.SemanticTokenSync do
 
   ## When tokens are requested
 
-  `Minga.LSP.Client` publishes `:lsp_document_synced` each time a server's copy of a buffer's document advances: the first open, an open queued until the server was ready, the open a replacement client sends after a restart, and every change. The event names the text the server now holds by buffer change sequence, and carries the server's token legend. `document_synced/2` records it for the buffer's primary client (`MingaEditor.State.LSP.SemanticRequests`) and, for a buffer a window shows, requests tokens for exactly that text (`Minga.LSP.Client.request_semantic_tokens/1`). The client sends the request only while the server still holds that text, so a request never reaches a server that has moved on. A hidden buffer keeps its latest synced state and requests it when a window shows it again (`buffers_shown/1`, called when the active buffer, window or tab changes). A newer synced state supersedes a request still waiting: the client cancels it with `$/cancelRequest`.
+  `Minga.LSP.Client` publishes `:lsp_document_synced` each time a server's copy of a buffer's document advances: the first open, an open queued until the server was ready, the open a replacement client sends after a restart, and every change. The event names the text the server now holds by buffer change sequence, and carries the server's token legend. `document_synced/2` records it for the buffer's primary client (`MingaEditor.State.LSP.SemanticRequests`) and, for a buffer a window shows, requests tokens for exactly that text (`Minga.LSP.Client.request_semantic_tokens/1`). The client sends the request only while the server still holds that text, so a request never reaches a server that has moved on. A hidden buffer keeps its latest synced state and requests it when a window shows it again (`buffers_shown/1`, called when the Editor starts and when the active buffer, window or tab changes). A shown buffer with no synced state recorded, as after an Editor restart while its language clients stayed up, asks its primary client to announce the document it holds again (`Minga.LSP.Client.announce_document/2`). A newer synced state supersedes a request still waiting: the client cancels it with `$/cancelRequest`.
 
   ## Which answer is painted
 
@@ -41,7 +41,7 @@ defmodule MingaEditor.SemanticTokenSync do
         %EditorState{} = state,
         %DocumentSyncedEvent{context: %DocumentContext{} = context, semantic_token_legend: legend}
       ) do
-    if primary_client?(context.buffer, context.client) do
+    if primary_client?(state.lsp, context.buffer, context.client) do
       state
       |> install_superseding(LSPState.semantic_synced(state.lsp, context, legend))
       |> monitor_client(context.client)
@@ -68,7 +68,7 @@ defmodule MingaEditor.SemanticTokenSync do
   @doc """
   Requests the latest synced state of every buffer the active window or another window shows, where one is due.
 
-  Called when what the windows show may have changed, so a buffer that was hidden gets the tokens of the text its server already holds, without an edit.
+  Called when the Editor starts and when what the windows show may have changed, so a buffer gets the tokens of the text its server already holds, without an edit. A shown buffer with no synced state recorded, such as every buffer of an Editor that restarted while its language clients stayed up, asks its primary client to announce the document again (`Minga.LSP.Client.announce_document/2`); the announcement requests its tokens.
   """
   @spec buffers_shown(EditorState.t()) :: EditorState.t()
   def buffers_shown(%EditorState{} = state) do
@@ -78,7 +78,7 @@ defmodule MingaEditor.SemanticTokenSync do
     [state.workspace.buffers.active | window_buffers]
     |> Enum.filter(&is_pid/1)
     |> Enum.uniq()
-    |> Enum.reduce(state, &buffer_shown(&2, &1))
+    |> Enum.reduce(state, &show_buffer(&2, &1))
   end
 
   @doc """
@@ -215,6 +215,26 @@ defmodule MingaEditor.SemanticTokenSync do
     end
   end
 
+  @spec show_buffer(EditorState.t(), pid()) :: EditorState.t()
+  defp show_buffer(state, buffer) do
+    if LSPState.semantic_synced?(state.lsp, buffer) do
+      buffer_shown(state, buffer)
+    else
+      announce(state, buffer)
+    end
+  end
+
+  # The buffer's primary client publishes the document it holds for the buffer again, if it holds one.
+  @spec announce(EditorState.t(), pid()) :: EditorState.t()
+  defp announce(state, buffer) do
+    case SyncServer.clients_for_buffer(buffer, state.lsp.sync_table) do
+      [client | _] -> Client.announce_document(client, buffer)
+      [] -> :ok
+    end
+
+    state
+  end
+
   @spec request_if_shown(EditorState.t(), pid()) :: EditorState.t()
   defp request_if_shown(state, buffer) do
     if shown?(state, buffer), do: buffer_shown(state, buffer), else: state
@@ -243,9 +263,9 @@ defmodule MingaEditor.SemanticTokenSync do
   defp cancel_request({:cancel, client, ref}), do: Client.cancel_request(client, ref)
   defp cancel_request(:none), do: :ok
 
-  @spec primary_client?(pid(), pid()) :: boolean()
-  defp primary_client?(buffer, client),
-    do: match?([^client | _], SyncServer.clients_for_buffer(buffer))
+  @spec primary_client?(LSPState.t(), pid(), pid()) :: boolean()
+  defp primary_client?(lsp, buffer, client),
+    do: match?([^client | _], SyncServer.clients_for_buffer(buffer, lsp.sync_table))
 
   @spec shown?(EditorState.t(), pid()) :: boolean()
   defp shown?(%EditorState{workspace: %{buffers: %{active: buffer}}}, buffer), do: true

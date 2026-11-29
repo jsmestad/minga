@@ -147,4 +147,10 @@ defmodule MingaEditor.State.LSP.SemanticRequestsTest do
     assert SemanticRequests.buffers_of_client(requests, ctx.client) == [ctx.buffer]
     assert SemanticRequests.buffers_of_client(requests, other_client) == [other_buffer]
   end
+
+  test "the Editor's LSP state reads the production sync table unless given another" do
+    assert MingaEditor.State.LSP.new().sync_table == Minga.LSP.SyncServer.registry_table()
+    assert %MingaEditor.State.LSP{}.sync_table == Minga.LSP.SyncServer.registry_table()
+    assert MingaEditor.State.LSP.new(sync_table: :private_table).sync_table == :private_table
+  end
 end

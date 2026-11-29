@@ -55,6 +55,7 @@ defmodule MingaEditor.State.LSP do
           semantic_token_revisions: %{pid() => reference()},
           semantic_requests: SemanticRequests.t(),
           semantic_clients: %{pid() => reference()},
+          sync_table: atom(),
           highlight_debounce_timer: reference() | nil,
           inlay_hint_debounce_timer: reference() | nil,
           last_inlay_viewport_top: non_neg_integer() | nil
@@ -71,9 +72,21 @@ defmodule MingaEditor.State.LSP do
             semantic_token_revisions: %{},
             semantic_requests: %SemanticRequests{},
             semantic_clients: %{},
+            sync_table: Minga.LSP.SyncServer.Registry,
             highlight_debounce_timer: nil,
             inlay_hint_debounce_timer: nil,
             last_inlay_viewport_top: nil
+
+  @doc """
+  Returns empty LSP state.
+
+  `sync_table` names the `Minga.LSP.SyncServer` table the Editor reads a buffer's language clients from (`Minga.LSP.SyncServer.clients_for_buffer/2`). It defaults to the production table, `Minga.LSP.SyncServer.registry_table/0`; a test passes a private one.
+  """
+  @spec new(keyword()) :: t()
+  def new(opts \\ []) when is_list(opts),
+    do: %__MODULE__{
+      sync_table: Keyword.get(opts, :sync_table, Minga.LSP.SyncServer.Registry)
+    }
 
   # ── Status tracking ──────────────────────────────────────────────────────
 
@@ -331,6 +344,11 @@ defmodule MingaEditor.State.LSP do
     {requests, cancel} = SemanticRequests.synced(lsp.semantic_requests, context, legend)
     {%{lsp | semantic_requests: requests}, cancel}
   end
+
+  @doc "Returns whether a language server's synced state of the buffer's document is recorded."
+  @spec semantic_synced?(t(), pid()) :: boolean()
+  def semantic_synced?(%__MODULE__{} = lsp, buffer),
+    do: SemanticRequests.tracked?(lsp.semantic_requests, buffer)
 
   @doc "Returns the synced state to request for a buffer, when one is due."
   @spec semantic_due(t(), pid()) :: {:ok, Minga.LSP.DocumentContext.t()} | :not_due

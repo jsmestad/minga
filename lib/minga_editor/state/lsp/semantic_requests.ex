@@ -171,6 +171,10 @@ defmodule MingaEditor.State.LSP.SemanticRequests do
     end
   end
 
+  @doc "Returns whether a buffer has a synced state recorded."
+  @spec tracked?(t(), pid()) :: boolean()
+  def tracked?(%__MODULE__{} = requests, buffer), do: Map.has_key?(requests.buffers, buffer)
+
   @doc "Returns the buffers whose latest synced state came from `client`."
   @spec buffers_of_client(t(), pid()) :: [pid()]
   def buffers_of_client(%__MODULE__{} = requests, client),
