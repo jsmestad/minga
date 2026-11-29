@@ -2131,6 +2131,24 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert stored_rows(state) == fresh_rows(state)
     end
 
+    test "replacing the text with the same text keeps every row's colors" do
+      state = lettered_state(false)
+      buffer = state.editor.workspace.buffers.active
+      before = stored_rows(state)
+
+      # A format on save of text that was already formatted.
+      version = BufferProcess.version(buffer)
+      content = BufferProcess.content(buffer)
+
+      assert {:ok, ^version} =
+               BufferProcess.replace_content_if_version(buffer, version, content, :user)
+
+      {{_model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert stored_rows(state) == before
+      assert Enum.any?(before, fn {_text, spans} -> Enum.any?(spans, &(&1.fg != nil)) end)
+    end
+
     # Edits at {1, 2}, each with the lines it leaves changed in the new text.
     @windowed_edits [
       {"a new line", {1, 2, 1, 2, "\n\n"}, 1..3},

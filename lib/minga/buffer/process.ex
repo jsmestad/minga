@@ -4649,7 +4649,7 @@ defmodule Minga.Buffer.Process do
   # Records an agent's whole-content replacement as one undo entry with one patch per changed
   # region, so each change keeps its author and step. The document, cursor, decorations, dirty
   # state, version and change event match `replace_content_preserving_cursor_state/3`, and an
-  # unchanged replacement still records one empty patch, as that path does.
+  # unchanged replacement is no edit, as on that path.
   @spec replace_content_by_changes(
           state(),
           String.t(),
@@ -4669,13 +4669,17 @@ defmodule Minga.Buffer.Process do
       |> Document.new()
       |> Document.move_to(Document.cursor(state.document))
 
-    patches = replacement_patches(state.document, new_document, geometry)
+    if unchanged_replacement?(state, new_document) do
+      keep_unchanged_content(state, new_document)
+    else
+      patches = replacement_patches(state.document, new_document, geometry)
 
-    state
-    |> record_replacement(new_document, source, patches, origins, geometry)
-    |> mark_dirty()
-    |> Map.put(:decorations, Decorations.new())
-    |> record_installed(state.document, EditSource.from_undo_source(source))
+      state
+      |> record_replacement(new_document, source, patches, origins, geometry)
+      |> mark_dirty()
+      |> Map.put(:decorations, Decorations.new())
+      |> record_installed(state.document, EditSource.from_undo_source(source))
+    end
   end
 
   @spec record_replacement(
@@ -4752,9 +4756,24 @@ defmodule Minga.Buffer.Process do
 
   @spec replace_content_document_state(state(), Document.t(), BufState.edit_source()) :: state()
   defp replace_content_document_state(state, new_document, source) do
-    event_source = EditSource.from_undo_source(source)
-    apply_operation(state, {:full, new_document}, event_source, {:force_full, source, :clear})
+    if unchanged_replacement?(state, new_document) do
+      keep_unchanged_content(state, new_document)
+    else
+      event_source = EditSource.from_undo_source(source)
+      apply_operation(state, {:full, new_document}, event_source, {:force_full, source, :clear})
+    end
   end
+
+  # A replacement with the text the buffer already holds is no edit: no undo entry, no new version, no dirty mark
+  # and no change for consumers, so the parser, the renderer and language servers keep what they have. Only the
+  # cursor moves where the replacement would have put it.
+  @spec unchanged_replacement?(state(), Document.t()) :: boolean()
+  defp unchanged_replacement?(state, new_document),
+    do: Document.content(state.document) == Document.content(new_document)
+
+  @spec keep_unchanged_content(state(), Document.t()) :: state()
+  defp keep_unchanged_content(state, new_document),
+    do: %{state | document: Document.move_to(state.document, Document.cursor(new_document))}
 
   @spec record_operation(state(), Operation.result(), EditSource.t()) :: state()
   defp record_operation(state, :unchanged, _event_source), do: state
@@ -5368,12 +5387,14 @@ defmodule Minga.Buffer.Process do
 
   # An undo, a redo, a batch, a find and replace or a content replacement installs a whole document. Its consumers
   # are told the edits that lead there, so the parser, the renderer, decorations and a window's folds follow it as
-  # they follow typing. A change too large to describe, or one that changed no byte, resets them as before.
+  # they follow typing. A change too large to describe resets them. One that changed no byte tells them nothing:
+  # there is nothing to follow, and an unknown change would make them start over.
   @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
   defp record_installed(state, previous, source) do
     case DocumentChange.describe(previous, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
-      _unchanged_or_too_large -> clear_edits(state, source)
+      :unchanged -> state
+      :too_large -> clear_edits(state, source)
     end
   end
 

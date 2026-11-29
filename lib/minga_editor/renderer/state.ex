@@ -244,6 +244,11 @@ defmodule MingaEditor.Renderer.State do
           )
     }
 
+  @doc "Keeps the edit histories of the buffers the renderer observes and drops the rest."
+  @spec retain_edit_histories(t(), [pid()]) :: t()
+  def retain_edit_histories(%__MODULE__{} = state, buffers) when is_list(buffers),
+    do: %{state | edit_histories: Map.take(state.edit_histories, buffers)}
+
   @doc "Prepares derived highlights from this attempt's immutable sources."
   @spec prepare_highlights(t(), Intent.t()) :: {t(), HighlightCache.highlights()}
   def prepare_highlights(%__MODULE__{} = state, %Intent{} = intent) do
@@ -564,7 +569,8 @@ defmodule MingaEditor.Renderer.State do
          | resident_windows: windows,
            observed_buffers: observed_buffers,
            text_presentations: TextPresentations.drop_buffer(state.text_presentations, buffer),
-           highlight_cache: HighlightCache.drop_buffer(state.highlight_cache, buffer)
+           highlight_cache: HighlightCache.drop_buffer(state.highlight_cache, buffer),
+           edit_histories: Map.delete(state.edit_histories, buffer)
        }, true}
     else
       {state, false}

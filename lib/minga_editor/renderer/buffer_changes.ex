@@ -24,7 +24,7 @@ defmodule MingaEditor.Renderer.BufferChanges do
   def prepare(%State{} = state, %Intent{} = intent) do
     state = State.reconcile_windows(state, intent)
     versions = ObservedBuffers.monitored_versions(state.observed_buffers, intent.buffer_versions)
-    state = consume_buffers(state, versions)
+    state = state |> consume_buffers(versions) |> State.retain_edit_histories(Map.keys(versions))
     {state, highlights} = State.prepare_highlights(state, intent)
     {state, materialize(state, intent, highlights)}
   end

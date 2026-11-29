@@ -516,6 +516,35 @@ defmodule Minga.Buffer.BufferChangedEventTest do
       assert noted_lines(buf) == []
     end
 
+    test "a replacement with the text the buffer holds is no edit" do
+      buf = start_supervised!({BufferProcess, content: "one\ntwo"})
+      BufferProcess.move_to(buf, {0, 3})
+      BufferProcess.insert_char(buf, "!")
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buf}}
+      %{change_sequence: sequence} = BufferProcess.renderer_consume(buf)
+      assert {:ok, [_insert]} = BufferProcess.consume_edit_deltas(buf, :lsp)
+      version = BufferProcess.version(buf)
+
+      # A formatter that finds nothing to change, and a whole-text replacement with the same text.
+      assert {:ok, ^version} =
+               BufferProcess.replace_content_if_version(buf, version, "one!\ntwo", :user)
+
+      assert :ok = BufferProcess.replace_content(buf, "one!\ntwo", :lsp)
+
+      refute_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buf}}, 100
+
+      assert %{changes: {:ok, []}, change_sequence: ^sequence} =
+               BufferProcess.renderer_consume(buf)
+
+      assert {:ok, []} = BufferProcess.consume_edit_deltas(buf, :lsp)
+      assert BufferProcess.changes_since(buf, sequence) == {:ok, sequence, []}
+      assert BufferProcess.version(buf) == version
+
+      # The undo history holds only the real edit.
+      assert :ok = BufferProcess.undo(buf)
+      assert BufferProcess.content(buf) == "one\ntwo"
+    end
+
     test "a replacement too large to describe resets its consumers" do
       buf = start_supervised!({BufferProcess, content: "old"})
       BufferProcess.replace_content(buf, String.duplicate("x", 300_000), :lsp)
