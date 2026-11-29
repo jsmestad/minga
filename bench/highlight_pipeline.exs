@@ -247,12 +247,20 @@ defmodule Minga.Bench.HighlightPipeline do
         {output, 0} ->
           output
           |> String.split("\n", trim: true)
-          |> Enum.map(&(&1 |> JSON.decode!() |> Map.put("fixture", fixture.name) |> check_requests_counted!()))
+          |> Enum.map(&parser_record(&1, fixture))
 
         {output, status} ->
           raise "highlight-bench failed on #{fixture.name} (#{status}):\n#{output}"
       end
     end)
+  end
+
+  defp parser_record(line, fixture) do
+    line
+    |> JSON.decode!()
+    |> Map.put("fixture", fixture.name)
+    |> check_requests_counted!()
+    |> check_injected_parses_counted!()
   end
 
   # Positive control for the per-edit zeros: on the gated fixture the target request finds a function and both
@@ -273,6 +281,20 @@ defmodule Minga.Bench.HighlightPipeline do
 
   defp check_requests_counted!(record), do: record
 
+  # Positive control for the per-edit injected_cold_parses zeros (#4487): a parse of a Markdown fixture from
+  # nothing parses every injected layer cold. If it counted none, a removed or renamed counter would make every
+  # gated zero pass, so the run stops instead.
+  defp check_injected_parses_counted!(%{"fixture" => "markdown_" <> _, "edit" => "cold"} = record) do
+    if record["counts"]["injected_cold_parses"] == 0 do
+      raise "#{record["fixture"]}/cold: a parse from nothing counted no cold injected parses " <>
+              "(#{inspect(record["counts"])}); the per-edit zeros would prove nothing"
+    end
+
+    record
+  end
+
+  defp check_injected_parses_counted!(record), do: record
+
   # ── Gated counts ─────────────────────────────────────────────────────────────
 
   @doc """
@@ -292,6 +314,12 @@ defmodule Minga.Bench.HighlightPipeline do
       `.requests.document_symbols.captures`: the same queries' work when the editor asks for a target or for
       symbols. These are the positive control for the zeros above: if the counters stopped seeing the queries,
       these would read 0 too, and the gate fails a count that is 0 where the baseline is not.
+    * `parser.markdown_<size>.<edit>.injected_parses` and `.injected_cold_parses` for every Markdown edit:
+      injected layers (one per paragraph, list item, heading and fenced block) parsed again, and of those the ones
+      parsed with no old tree (#4487). Each edit touches one layer, so it reparses that one layer with its
+      previous tree and keeps every other tree as it was: 1 and 0.
+    * `parser.markdown_<size>.cold.injected_cold_parses`: the layers of a parse from nothing, every one cold. It
+      is the positive control for the zeros above.
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -337,6 +365,13 @@ defmodule Minga.Bench.HighlightPipeline do
          record["counts"]["requests"][request]["captures"]}
       end
 
+    injected =
+      for %{"fixture" => "markdown_" <> _ = fixture, "edit" => edit} = record <- parser_records,
+          count <- injected_counts(edit),
+          into: %{} do
+        {"parser.#{fixture}.#{edit}.#{count}", record["counts"][count]}
+      end
+
     unstable =
       for record <- parser_records ++ editor_records, record["stable"] == false do
         "#{record["fixture"]}/#{record["edit"]}/#{record["wrap"] || "parser"}"
@@ -350,7 +385,11 @@ defmodule Minga.Bench.HighlightPipeline do
     |> Map.merge(candidates)
     |> Map.merge(parser)
     |> Map.merge(requests)
+    |> Map.merge(injected)
   end
+
+  defp injected_counts("cold"), do: ["injected_cold_parses"]
+  defp injected_counts(_edit), do: ["injected_parses", "injected_cold_parses"]
 
   defp write_baseline(result, options) do
     baseline = %{
@@ -402,6 +441,8 @@ defmodule Minga.Bench.HighlightPipeline do
         "  #{pad(r["fixture"], 14)} #{pad(r["edit"], 11)} " <>
           "hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
+          "injected parses=#{c["injected_parses"]} (cold #{c["injected_cold_parses"]}, " <>
+          "kept #{c["injected_layers_kept"]}) " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
           "requested positions=#{c["requests"]["textobject_target"]["captures"]} " <>
           "requested symbols=#{c["requests"]["document_symbols"]["captures"]} " <>
@@ -449,7 +490,7 @@ defmodule Minga.Bench.HighlightPipeline do
       IO.puts("METRIC highlight_count_#{metric_name(name)}=#{value}")
     end
 
-    for r <- result["parser"], r["edit"] in ["cold", "middle", "open_string"] do
+    for r <- result["parser"], r["edit"] in ["cold", "middle", "open_string", "paragraph"] do
       prefix = "highlight_parser_#{r["fixture"]}_#{r["edit"]}"
       IO.puts("METRIC #{prefix}_total_us_min=#{r["time_us"]["total"]["min"]}")
       IO.puts("METRIC #{prefix}_total_us_median=#{r["time_us"]["total"]["median"]}")
@@ -458,6 +499,7 @@ defmodule Minga.Bench.HighlightPipeline do
     for r <- result["editor"] do
       prefix = "highlight_editor_#{r["fixture"]}_#{r["wrap"]}_#{r["edit"]}"
       IO.puts("METRIC #{prefix}_key_settled_ms_median=#{r["time_ms"]["key_settled"]["median"]}")
+
       IO.puts(
         "METRIC #{prefix}_restyle_candidates_ms_median=#{r["time_ms"]["restyle_candidates"]["median"]}"
       )
