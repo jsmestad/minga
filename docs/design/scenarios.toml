@@ -1773,6 +1773,7 @@ list = true
 empty_state = "files.switcher.no_match"
 exits = [
   { key = "↩", click = "row", to = "edit.plain" },
+  { key = "⌃. E", click = "right-click a row, then Export to a buffer", to = "files.file_list", note = "export the current matches" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
 
@@ -2271,7 +2272,6 @@ exits = [
   { key = "n", click = "Reject", to = "edit.plain", note = "the last pending change is decided; Reject is never preselected" },
   { key = "l", click = "Copy file:line link", to = "minga.review.in_file" },
   { key = "a", click = "Ask Minga about this", to = "minga.inline_ask" },
-  { key = "E", click = "Export to a buffer", to = "files.file_list", note = "in pickers: export the matches" },
   { key = "typing", click = "click the filter field, then type", to = "minga.act_menu.filtered" },
   { key = "esc", click = "click outside", to = "minga.review.in_file" },
 ]
@@ -2338,4 +2338,5 @@ exits = [
   { key = "g.", click = "right-click", to = "minga.act_menu", note = "acts on the row or the selection" },
   { key = "↩", click = "a row", to = "edit.plain" },
   { key = "q", click = "close", to = "edit.plain" },
+  { key = "esc", click = "close", to = "edit.plain" },
 ]

@@ -29,7 +29,10 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
   alias MingaEditor.StatusBar.Data, as: StatusBarData
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.UI.Prompt.NewTask
+
+  @mod_ctrl MingaEditor.Input.mod_ctrl()
 
   @default_content """
   defmodule Storyboard do
@@ -97,7 +100,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:diagnostics` publishes diagnostic records for the fixture file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
 
-  `:file_picker_inventory` supplies a list of project-relative file paths and starts at the ready Find File prompt. The picker itself still fetches and filters through the live editor.
+  `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
   """
@@ -455,7 +458,7 @@ defmodule Minga.Test.Storyboard.Session do
       message: "expected the file-list fixture inventory to be installed"
     )
 
-    press(session, "1 SPC SPC")
+    session
   end
 
   @doc """
@@ -852,7 +855,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   Between keys, wait for a focused file-tree scan to settle before navigating its rows.
   The final key may still leave a scan in flight.
-  Review effects settle after each press, before another key or frame observation.
+  Review and picker match effects settle after each press, before another key or frame observation.
   """
   @spec press(t(), String.t() | [Keys.step()]) :: t()
   def press(%__MODULE__{} = session, notation) when is_binary(notation) do
@@ -867,8 +870,8 @@ defmodule Minga.Test.Storyboard.Session do
         await_file_tree_scan!(ctx, state)
         state = step(ctx, key_step)
 
-        if review_pending?(state) do
-          await_review_operation!(ctx)
+        if action_pending?(state) do
+          await_action!(ctx)
         else
           state
         end
@@ -881,20 +884,21 @@ defmodule Minga.Test.Storyboard.Session do
     session
   end
 
-  @spec await_review_operation!(EditorCase.editor_ctx()) :: map()
-  defp await_review_operation!(ctx) do
+  @spec await_action!(EditorCase.editor_ctx()) :: map()
+  defp await_action!(ctx) do
     EditorCase.wait_until(
       ctx,
-      &(not review_pending?(&1)),
+      &(not action_pending?(&1)),
       max_attempts: 500,
-      message: "expected the review operation to settle"
+      message: "expected the storyboard action to settle"
     )
   end
 
-  @spec review_pending?(MingaEditor.State.t()) :: boolean()
-  defp review_pending?(%{effect_scheduler: scheduler}) do
+  @spec action_pending?(MingaEditor.State.t()) :: boolean()
+  defp action_pending?(%{effect_scheduler: scheduler}) do
     EffectScheduler.active?(scheduler, TaskReviewWorkflow) or
-      EffectScheduler.active?(scheduler, ActMenuReviewDiff)
+      EffectScheduler.active?(scheduler, ActMenuReviewDiff) or
+      EffectScheduler.active?(scheduler, MatchEffect)
   end
 
   @spec await_drawer_task_turn!(EditorCase.editor_ctx(), String.t()) :: map()
@@ -1287,6 +1291,11 @@ defmodule Minga.Test.Storyboard.Session do
 
     state = EditorCase.send_key_sync(ctx, 13, 0)
     if goal == "", do: state, else: await_drawer_task_turn!(ctx, goal)
+  end
+
+  defp step(ctx, {:key, ?., @mod_ctrl}) do
+    await_picker_fetch!(ctx)
+    EditorCase.send_key_sync(ctx, ?., @mod_ctrl)
   end
 
   defp step(ctx, {:key, codepoint, mods}), do: EditorCase.send_key_sync(ctx, codepoint, mods)

@@ -36,7 +36,8 @@ defmodule MingaEditor.FocusOwnerTest do
     subagent_peek: :agent,
     queue: :queue,
     git_status: :git_status,
-    task_review: :editor
+    task_review: :editor,
+    result_list: :editor
   }
 
   # Every current modal has a producing workflow below. A future tag with no

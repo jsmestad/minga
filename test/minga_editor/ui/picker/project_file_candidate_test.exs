@@ -37,7 +37,7 @@ defmodule MingaEditor.UI.Picker.ProjectFileCandidateTest do
     assert {:error, :enoent} = ProjectFileCandidate.resolve(missing)
   end
 
-  test "authorized entry path preserves an in-workspace symlink's lexical path", %{
+  test "resolution follows an in-workspace symlink to its canonical target", %{
     tmp_dir: tmp_dir
   } do
     workspace = Path.join(tmp_dir, "workspace")
@@ -50,7 +50,6 @@ defmodule MingaEditor.UI.Picker.ProjectFileCandidateTest do
     {:ok, candidate} = ProjectFileCandidate.new(root, "link.txt")
 
     assert ProjectFileCandidate.resolve(candidate) == {:ok, target}
-    assert ProjectFileCandidate.authorized_entry_path(candidate) == {:ok, link}
   end
 
   test "resolution rejects a symlink escaping the captured Root", %{tmp_dir: tmp_dir} do

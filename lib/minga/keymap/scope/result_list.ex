@@ -14,6 +14,7 @@ defmodule Minga.Keymap.Scope.ResultList do
     Bindings.new()
     |> Bindings.bind(~k(RET), :result_list_visit, "Open result")
     |> Bindings.bind(~k(q), :result_list_close, "Close result list")
+    |> Bindings.bind(~k(ESC), :result_list_close, "Close result list")
   end
 
   def keymap(_mode, _context), do: Bindings.new()
@@ -25,5 +26,5 @@ defmodule Minga.Keymap.Scope.ResultList do
   @impl true
   @spec help_groups(atom()) :: [Scope.help_group()]
   def help_groups(_focus),
-    do: [{"Result List", [{"↩", "Open result"}, {"q", "Close result list"}]}]
+    do: [{"Result List", [{"↩", "Open result"}, {"q / esc", "Close result list"}]}]
 end
