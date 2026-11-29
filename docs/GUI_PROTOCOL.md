@@ -1836,7 +1836,9 @@ A final resident store must satisfy all of the following, or the frame is reject
 
 These are checks on the final store. A splice does not have to be aligned to a group boundary; the BEAM aligns its splices, and a frontend judges only the store that results. A fold opening or closing is an ordinary A2 splice: it never changes the row-store mode.
 
-A2 splices and A9 layers use visual ranks, while sparse gutter overrides use source lines. The viewport's logical top selects the group's first rank, and `anchor_visual_row_offset` advances within that full group. Clamp local movement to `max(total_visual_rows - viewport_rows, 0)`. Elastic presentation must not add pending row motion beyond that bound.
+A2 splices and A9 layers use visual ranks, while sparse gutter overrides use source lines. The viewport's logical top selects the group's first rank, and `anchor_visual_row_offset` advances within that full group.
+
+Every local presentation quantity in a resident store is a count of visual rows, never of source lines: the committed anchor's position (its rank), a pending local scroll offset, scroll bounds, the scrollbar's extent, and the row a pointer hits. The two differ as soon as a row stands for several lines or for none. A frontend converts the committed anchor to a rank through its store, keeps a pending local offset relative to that rank across commits, and reports a pointer's line as the line of the row at the resulting rank. Under the wrapped flag, clamp local movement to `max(total_visual_rows - viewport_rows, 0)`; elastic presentation must not add pending row motion beyond that bound. Under the unwrapped flag a local scroll may bring the last row to the top, so its bound is at most `max(total_visual_rows - 1, 0)`.
 
 ## Resident Semantics (0xA9)
 

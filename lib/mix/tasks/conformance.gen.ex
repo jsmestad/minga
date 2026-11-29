@@ -849,6 +849,9 @@ defmodule Mix.Tasks.Conformance.Gen do
 
     win = resident_window(rows, 50, full_refresh: true, top: 5, content_height: 10)
 
+    # The same store anchored below the fold, where a row's rank and its line differ: line 35 is rank 15.
+    below = resident_window(rows, 50, full_refresh: true, top: 35, content_height: 10)
+
     row_offset = 4
 
     transcript(
@@ -887,6 +890,26 @@ defmodule Mix.Tasks.Conformance.Gen do
           "expect" => %{
             # Rank 12 is the second row after the fold: line 32, not line 12.
             "normalized_buffer_line" => 32
+          }
+        },
+        frame(
+          @op_window_content,
+          "the same store anchored at line 35, below the fold",
+          WindowEncoder.encode_window_content(below),
+          %{
+            "store_present" => true,
+            "anchor" => anchor(below),
+            "scroll_bounds" => %{"anchor_rank" => 15, "max_top_rank" => length(rows) - 1}
+          }
+        ),
+        %{
+          "kind" => "pointer",
+          "window_id" => 1,
+          "pointer_row" => 2,
+          "pointer_col" => 3,
+          "expect" => %{
+            # No local offset: rank 15 + 2 = 17, which is line 37.
+            "normalized_buffer_line" => 37
           }
         }
       ]
