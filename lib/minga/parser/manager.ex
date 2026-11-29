@@ -95,7 +95,7 @@ defmodule Minga.Parser.Manager do
 
   defstruct port: nil,
             work: %ParseSync{},
-            snippets: SnippetState.new(),
+            snippets: nil,
             subscribers: %{},
             events_registry: Events.default_registry(),
             os_process: {OsProcess.System, nil},
@@ -500,6 +500,7 @@ defmodule Minga.Parser.Manager do
     state = %__MODULE__{
       port: PortState.new(parser_path),
       work: ParseSync.new(Keyword.get(opts, :stall_timeout_ms, 10_000)),
+      snippets: SnippetState.new(),
       events_registry: events_registry,
       os_process: Keyword.get_lazy(opts, :os_process, &OsProcess.configured/0)
     }
