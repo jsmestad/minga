@@ -115,17 +115,15 @@ defmodule MingaEditor.Renderer.Composition do
   @spec whitespace_untouched?([styled_segment()], boolean()) :: boolean()
   defp whitespace_untouched?(segments, show_invisible) do
     Enum.all?(segments, fn {text, _face} -> Unicode.printable_ascii?(text) end) and
-      not (show_invisible and ends_with_space?(segments))
+      not (show_invisible == true and ends_with_space?(segments))
   end
 
   @spec ends_with_space?([styled_segment()]) :: boolean()
   defp ends_with_space?(segments) do
-    segments
-    |> Enum.reverse()
-    |> Enum.find_value(false, fn
-      {"", _face} -> nil
+    case segments |> Enum.reverse() |> Enum.find(fn {text, _face} -> text != "" end) do
       {text, _face} -> :binary.last(text) == ?\s
-    end)
+      nil -> false
+    end
   end
 
   @spec present_whitespace_by_grapheme(

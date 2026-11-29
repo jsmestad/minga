@@ -17,6 +17,8 @@ defmodule Minga.Core.UnicodeWidthTest do
 
   alias Minga.Core.Unicode
 
+  doctest Minga.Core.Unicode, only: [printable_ascii?: 1]
+
   describe "ASCII" do
     property "a string's width is the sum of its graphemes' widths, for plain text and for mixed text" do
       piece =
