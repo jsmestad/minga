@@ -15,8 +15,8 @@ git main  ahead 2   │ 1▾   defmodule Storyboard do
    push.            │ 6    end
                     │ 7
    P Push to remote │      ~
-   l Pull from…     │      ~
-   f Fetch from…    │      ~
+   l Pull updates   │      ~
+   f Fetch updates  │      ~
                     │      ~
                     │      ~
                     │      ~
