@@ -1,11 +1,14 @@
 defmodule MingaEditor.Renderer.HighlightCacheTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Language.Highlight.Span
   alias MingaEditor.RenderPipeline.{ContentHelpers, Input, Intent, TestHelpers}
   alias MingaEditor.Renderer.{BufferChanges, HighlightCache, State, Submission}
   alias MingaEditor.State.{Highlighting, LSP, Parser}
   alias MingaEditor.UI.{Highlight, Theme}
+
+  @text String.duplicate("x", 64)
 
   setup do
     editor = TestHelpers.base_state(filetype: :text)
@@ -14,7 +17,7 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
     syntax =
       Highlight.new()
       |> Highlight.put_names(["keyword"])
-      |> Highlight.put_spans(1, [Span.new(0, 3, 0)])
+      |> HighlightFixture.with_spans([Span.new(0, 3, 0)], @text)
 
     editor = put_syntax(editor, buffer, syntax)
 
@@ -38,7 +41,9 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
         spans = for i <- 0..(count - 1), do: Span.new(i * 4, i * 4 + 3, 0)
 
         syntax =
-          Highlight.new() |> Highlight.put_names(["keyword"]) |> Highlight.put_spans(1, spans)
+          Highlight.new()
+          |> Highlight.put_names(["keyword"])
+          |> HighlightFixture.with_spans(spans, String.duplicate("x", count * 4))
 
         editor = put_syntax(editor, buffer, syntax)
 
@@ -49,7 +54,7 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
 
         intent = Intent.from_editor_state(editor)
         {cache, prepared} = HighlightCache.prepare(HighlightCache.new(), intent)
-        assert tuple_size(prepared[buffer].spans) == count * 2
+        assert Highlight.has_line_spans?(prepared[buffer])
         :erlang.garbage_collect()
         {:reductions, before_count} = Process.info(self(), :reductions)
         {same_cache, same_prepared} = HighlightCache.prepare(cache, intent)
@@ -85,9 +90,12 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
     syntax: syntax
   } do
     {cache, original} = HighlightCache.prepare(HighlightCache.new(), intent)
-    changed = put_syntax(editor, buffer, Highlight.put_spans(syntax, 1, [Span.new(8, 10, 0)]))
+
+    changed =
+      put_syntax(editor, buffer, HighlightFixture.with_spans(syntax, [Span.new(8, 10, 0)], @text))
+
     {cache, prepared} = HighlightCache.prepare(cache, Intent.from_editor_state(changed))
-    refute prepared[buffer].spans == original[buffer].spans
+    refute prepared[buffer] == original[buffer]
 
     changed = %{
       changed
@@ -99,7 +107,8 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
 
     {_cache, replaced} = HighlightCache.prepare(cache, Intent.from_editor_state(changed))
     assert replaced[buffer].capture_names == {"keyword", "@lsp.type.function"}
-    assert Enum.map(Tuple.to_list(replaced[buffer].spans), & &1.start_byte) == [8, 11]
+    starts = Highlight.captures_starting_on_line(replaced[buffer], 0, 0, byte_size(@text))
+    assert Enum.map(starts, &elem(&1, 0)) == [8, 11]
   end
 
   test "source clearing leaves only the remaining layer, then no highlights", %{
@@ -228,7 +237,7 @@ defmodule MingaEditor.Renderer.HighlightCacheTest do
     latest = Intent.from_editor_state(editor)
     {state, latest, _admission} = State.receive_submission(state, Submission.full(latest))
     {state, current} = BufferChanges.prepare(state, latest)
-    refute current.composed_highlights[buffer].spans == old.composed_highlights[buffer].spans
+    refute current.composed_highlights[buffer] == old.composed_highlights[buffer]
     {state, retried} = BufferChanges.prepare(state, first)
     assert retried.composed_highlights[buffer] == old.composed_highlights[buffer]
     assert state.semantic_tokens == latest.frame.semantic_tokens

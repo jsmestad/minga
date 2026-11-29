@@ -892,12 +892,12 @@ defmodule Minga.Parser.ManagerQuarantineTest do
     port
   end
 
-  # Answers the admitted parse the way the parser does: its spans, its parse_complete, then its barrier.
+  # Answers the admitted parse the way the parser does: its line spans, its parse_complete, then its barrier.
   defp complete_parse(server, buffer, opts \\ []) do
     %{port: %{handle: port}, work: work} = :sys.get_state(server)
     {_barrier, {:parse, ^buffer, _generation, version, _sequence}} = InFlight.head(work.in_flight)
     id = Manager.buffer_id(buffer, server)
-    send(server, {port, {:data, <<Opcodes.highlight_spans(), id::32, version::32, 0::32>>}})
+    send(server, {port, {:data, <<Opcodes.highlight_line_spans(), id::32, version::32, 0::32>>}})
     send(server, {port, {:data, <<Opcodes.parse_complete(), id::32, version::32>>}})
     if Keyword.get(opts, :answer_barrier, true), do: answer_barrier(server)
     assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}}

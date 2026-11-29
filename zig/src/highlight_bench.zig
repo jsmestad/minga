@@ -258,8 +258,7 @@ const Requests = struct {
 /// counts zero.
 const Bytes = struct {
     names: u64 = 0,
-    spans: u64 = 0,
-    /// highlight_line_spans (#4475): the same spans grouped by line, sent right after `spans`.
+    /// highlight_line_spans (#4475): the result's spans grouped by line, the one highlight message of a parse.
     line_spans: u64 = 0,
     conceal: u64 = 0,
     injections: u64 = 0,
@@ -267,7 +266,7 @@ const Bytes = struct {
     parse_complete: u64 = 0,
 
     fn total(self: Bytes) u64 {
-        return self.names + self.spans + self.line_spans + self.conceal + self.injections + self.folds + self.parse_complete;
+        return self.names + self.line_spans + self.conceal + self.injections + self.folds + self.parse_complete;
     }
 };
 
@@ -306,9 +305,6 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     const names = try protocol.encodeHighlightNames(alloc, 1, result.capture_names);
     alloc.free(names);
     counts.bytes.names = names.len + frame_prefix;
-    const spans = try protocol.encodeHighlightSpans(alloc, 1, 1, result.spans);
-    alloc.free(spans);
-    counts.bytes.spans = spans.len + frame_prefix;
     if (result.conceal_spans.len > 0) {
         const conceal = try protocol.encodeConcealSpans(alloc, 1, 1, result.conceal_spans);
         alloc.free(conceal);
@@ -514,8 +510,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds,
     });
     const b = counts.bytes;
-    try out.print("\"bytes\":{{\"names\":{d},\"spans\":{d},\"line_spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"parse_complete\":{d},\"total\":{d}}},", .{
-        b.names, b.spans, b.line_spans, b.conceal, b.injections, b.folds, b.parse_complete, b.total(),
+    try out.print("\"bytes\":{{\"names\":{d},\"line_spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"parse_complete\":{d},\"total\":{d}}},", .{
+        b.names, b.line_spans, b.conceal, b.injections, b.folds, b.parse_complete, b.total(),
     });
     const r = counts.requests;
     try out.print("\"requests\":{{\"textobject_target\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d},\"found\":{},\"bytes\":{d}}},", .{

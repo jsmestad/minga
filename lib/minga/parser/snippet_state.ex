@@ -5,7 +5,7 @@ defmodule Minga.Parser.SnippetState do
   It also remembers the snippets the parser died or stalled on, keyed by grammar and source, so the editor asking for the same hover or review block again gets `:unavailable` at once instead of killing the parser again. The set keeps the newest `@max_struck` keys and survives parser restarts.
   """
 
-  alias Minga.Language.Highlight.Span
+  alias Minga.Language.Highlight.LineSpans
 
   @snippet_buffer_id_start 4_000_000_000
   @max_struck 64
@@ -16,9 +16,14 @@ defmodule Minga.Parser.SnippetState do
   @type pending_highlight :: %{
           from: GenServer.from(),
           names: [String.t()] | nil,
-          spans: [Span.t()] | nil,
+          lines: LineSpans.lines() | nil,
           timer_ref: reference()
         }
+
+  @typedoc """
+  What a snippet highlight request replies: the capture names and the per-line records of the snippet, or why there are none.
+  """
+  @type result :: {:ok, [String.t()], LineSpans.lines()} | :unsupported | :timeout | :unavailable
 
   @enforce_keys [:struck, :struck_order]
   defstruct [:struck, :struck_order, next_buffer_id: @snippet_buffer_id_start, pending: %{}]

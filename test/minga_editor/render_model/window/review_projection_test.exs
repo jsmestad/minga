@@ -1,6 +1,8 @@
 defmodule MingaEditor.RenderModel.Window.ReviewProjectionTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Language.Highlight.LineSpans
+  alias Minga.Test.LineSpansEncoder
   alias Minga.Core.WidthOracle.Monospace
   alias Minga.Language.Highlight.Span, as: HighlightSpan
   alias Minga.RenderModel.Window.ContentDigest
@@ -9,7 +11,6 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjectionTest do
   alias Minga.RenderModel.Window.RowSlotAllocator
   alias Minga.RenderModel.Window.Span
   alias MingaEditor.Agent.DiffReview
-  alias MingaEditor.Agent.ReviewHighlights
   alias MingaEditor.Agent.View.Preview
   alias MingaEditor.RenderModel.Window.ReviewLayout
   alias MingaEditor.RenderModel.Window.ReviewProjection
@@ -343,7 +344,11 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjectionTest do
       symbol_fg = Keyword.fetch!(theme.syntax["string.special.symbol"], :fg)
       after_text = "\tx = :new"
       preview = Preview.set_diff(Preview.new(), DiffReview.new("a.ex", "x", after_text))
-      syntax = %{new: {{"elixir", "new"}, ["string.special.symbol"], pack([{5, 9, 0}])}}
+
+      syntax = %{
+        new: {{"elixir", "new"}, ["string.special.symbol"], pack([{5, 9, 0}], after_text)}
+      }
+
       layout = ReviewLayout.new(8, %Monospace{}, theme, 4, syntax)
       {:ok, projection, _allocator, nil} = project(nil, preview, RowSlotAllocator.new(), layout)
 
@@ -377,13 +382,16 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjectionTest do
 
   defp ready(side, spans) do
     names = ["string.special.symbol", "number"]
-    {{"elixir", Atom.to_string(side)}, names, pack(spans)}
+    text = if side == :old, do: @before_text, else: @after_text
+    {{"elixir", Atom.to_string(side)}, names, pack(spans, text)}
   end
 
-  defp pack(spans) do
+  # The packed line records of one side's parse, as `MingaEditor.Agent.ReviewHighlights.pack_result/1` stores them.
+  defp pack(spans, text) do
     spans
     |> Enum.map(fn {start, stop, capture} -> HighlightSpan.new(start, stop, capture) end)
-    |> ReviewHighlights.pack_spans()
+    |> LineSpansEncoder.encode(text)
+    |> LineSpans.pack()
   end
 
   defp row_with_text(projection, text), do: Enum.find(projection.rows, &(&1.text == text))

@@ -758,7 +758,7 @@ defmodule MingaEditor.State.TabSwitchTest do
       live_highlight =
         Highlighting.set_highlights(%Highlighting{}, %{
           buf1 => hl_data,
-          buf2 => Highlight.put_spans(hl_data, 5, [])
+          buf2 => Minga.Test.HighlightFixture.with_spans(hl_data, [], "", 5)
         })
 
       stale_highlight = Highlighting.set_highlights(%Highlighting{}, %{buf2 => Highlight.new()})

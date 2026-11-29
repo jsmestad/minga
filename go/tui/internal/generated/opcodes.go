@@ -73,7 +73,6 @@ const (
 	OPSetBudget               byte = 0x44
 
 	// Parser Responses
-	OPHighlightSpans         byte = 0x30
 	OPHighlightNames         byte = 0x31
 	OPGrammarLoaded          byte = 0x32
 	OPLanguageAtResponse     byte = 0x33

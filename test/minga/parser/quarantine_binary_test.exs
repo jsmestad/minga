@@ -72,10 +72,7 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
     for good <- [good_json, good_toml] do
       assert_receive {:minga_highlight,
-                      {:buffer_event, ^good, correlation, {:highlight_spans, [_ | _]}}}
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^good, ^correlation, {:highlight_line_spans, lines}}}
+                      {:buffer_event, ^good, _correlation, {:highlight_line_spans, lines}}}
 
       assert records?(lines)
     end
@@ -87,13 +84,9 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     :ok = Minga.Buffer.apply_edit(bad, 1, 0, 1, 1, "")
 
     assert_receive {:minga_highlight,
-                    {:buffer_event, ^bad, %EventCorrelation{version: version} = correlation,
-                     {:highlight_spans, [_ | _]}}}
+                    {:buffer_event, ^bad, %EventCorrelation{version: version},
+                     {:highlight_line_spans, lines}}}
                    when version > 0
-
-    # The editor paints from the line records, which come with the same correlation as the spans.
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^bad, ^correlation, {:highlight_line_spans, lines}}}
 
     assert records?(lines)
 

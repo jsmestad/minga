@@ -739,7 +739,7 @@ fn sendHighlightCompletion(
 
     sendHighlightResults(&result, bs.source.items, buffer_id, version, stdout, alloc) catch |err| {
         std.log.err("highlight results failed for buffer {d}: {}", .{ buffer_id, err });
-        try sendEmptyHighlightSpans(bs.source.items, buffer_id, version, stdout, alloc);
+        try sendEmptyLineSpans(bs.source.items, buffer_id, version, stdout, alloc);
     };
     try sendInjectionRanges(bs, buffer_id, stdout, alloc);
 }
@@ -754,7 +754,7 @@ fn sendEmptyHighlight(
     alloc: std.mem.Allocator,
 ) !void {
     bs.discardInjections(alloc);
-    try sendEmptyHighlightSpans(bs.source.items, buffer_id, version, stdout, alloc);
+    try sendEmptyLineSpans(bs.source.items, buffer_id, version, stdout, alloc);
     try sendInjectionRanges(bs, buffer_id, stdout, alloc);
 }
 
@@ -783,27 +783,24 @@ fn sendParseComplete(buffer_id: u32, version: u32, stdout: *std.Io.Writer) void 
     stdout.flush() catch {};
 }
 
-/// Sends an empty highlight response for a parse that produced no highlights: no spans, and every line of `source`
-/// with no line spans.
-fn sendEmptyHighlightSpans(
+/// Sends an empty highlight response for a parse that produced no highlights: every line of `source` with no
+/// records.
+fn sendEmptyLineSpans(
     source: []const u8,
     buffer_id: u32,
     version: u32,
     stdout: *std.Io.Writer,
     alloc: std.mem.Allocator,
 ) !void {
-    const spans_buf = try protocol.encodeHighlightSpans(alloc, buffer_id, version, &.{});
-    defer alloc.free(spans_buf);
     const line_spans_buf = try protocol.encodeHighlightLineSpans(alloc, buffer_id, version, source, &.{});
     defer alloc.free(line_spans_buf);
-    try protocol.writeMessage(stdout, spans_buf);
     try protocol.writeMessage(stdout, line_spans_buf);
     try stdout.flush();
 }
 
-/// Send highlight results (names, spans, line spans, conceal spans) to stdout. `source` is the text the spans index.
-/// The line spans are encoded before anything is written, so a failure to encode them sends no spans either and the
-/// caller's empty response is the only highlight of the parse.
+/// Send highlight results (names, line spans, conceal spans) to stdout. `source` is the text the spans index.
+/// The line spans are encoded before anything is written, so a failure to encode them sends nothing and the caller's
+/// empty response is the only highlight of the parse.
 fn sendHighlightResults(
     result: *const highlighter_mod.HighlightResult,
     source: []const u8,
@@ -819,10 +816,6 @@ fn sendHighlightResults(
     defer alloc.free(names_buf);
     try protocol.writeMessage(stdout, names_buf);
 
-    const spans_buf = try protocol.encodeHighlightSpans(alloc, buffer_id, version, result.spans);
-    defer alloc.free(spans_buf);
-    try protocol.writeMessage(stdout, spans_buf);
-    // Slice 1 of #4475: the same spans grouped by line. The editor does not read them yet.
     try protocol.writeMessage(stdout, line_spans_buf);
 
     if (result.conceal_spans.len > 0) {
@@ -1326,7 +1319,8 @@ fn expectInjectedTreesOwnedByBuffers(p: *TestParser) !void {
     try testing.expectEqual(held, highlighter_mod.live_injected_trees);
 }
 
-/// The spans the last operation sent for `buffer_id` must equal a cold parse of `source` in a separate highlighter.
+/// The highlight the last operation sent for `buffer_id` must describe a cold parse of `source` in a separate
+/// highlighter. A highlight builds its capture names from the source alone, so equal sources number them alike.
 fn expectSentSpansLikeColdParse(p: *TestParser, buffer_id: u32, source: []const u8) !void {
     var cold = try highlighter_mod.Highlighter.init(testing.allocator);
     defer cold.deinit();
@@ -1337,22 +1331,12 @@ fn expectSentSpansLikeColdParse(p: *TestParser, buffer_id: u32, source: []const 
 
     var messages = MessageIterator{ .bytes = p.out.written() };
     while (messages.next()) |payload| {
-        if (payload[0] != protocol.OP_HIGHLIGHT_SPANS) continue;
+        if (payload[0] != protocol.OP_HIGHLIGHT_LINE_SPANS) continue;
         try testing.expectEqual(buffer_id, std.mem.readInt(u32, payload[1..5], .big));
-        const spans = try decodeSpans(payload);
-        defer testing.allocator.free(spans);
-        try testing.expectEqual(expected.spans.len, spans.len);
-        for (expected.spans, spans) |e, a| {
-            try testing.expectEqual(e.start_byte, a.start_byte);
-            try testing.expectEqual(e.end_byte, a.end_byte);
-            try testing.expectEqual(e.pattern_index, a.pattern_index);
-            try testing.expectEqual(e.layer, a.layer);
-            // A highlight builds its capture names from the source alone, so equal sources number them alike.
-            try testing.expectEqual(e.capture_id, a.capture_id);
-        }
+        try line_spans_test.expectFrameMatchesSpans(testing.allocator, payload, source, expected.spans);
         return;
     }
-    return error.NoSpans;
+    return error.NoLineSpans;
 }
 
 test "parser: two Markdown buffers edited alternately each keep their own injected trees" {
@@ -1451,70 +1435,54 @@ test "parser: injected trees are freed on close, language change, full parse, lo
     try testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
 }
 
-// ── highlight_line_spans next to highlight_spans (#4475) ─────────────────────
+// ── highlight_line_spans, the one highlight message of a parse (#4475) ───────
 
 const line_spans_test = @import("line_spans_test.zig");
 
-/// The spans of a highlight_spans payload. Caller owns the result.
-fn decodeSpans(payload: []const u8) ![]protocol.Span {
-    const count = std.mem.readInt(u32, payload[9..13], .big);
-    try testing.expectEqual(@as(usize, 13) + @as(usize, count) * 14, payload.len);
-    const spans = try testing.allocator.alloc(protocol.Span, count);
-    for (spans, 0..) |*decoded, i| {
-        const bytes = payload[13 + i * 14 ..][0..14];
-        decoded.* = .{
-            .start_byte = std.mem.readInt(u32, bytes[0..4], .big),
-            .end_byte = std.mem.readInt(u32, bytes[4..8], .big),
-            .capture_id = std.mem.readInt(u16, bytes[8..10], .big),
-            .pattern_index = std.mem.readInt(u16, bytes[10..12], .big),
-            .layer = std.mem.readInt(u16, bytes[12..14], .big),
-        };
-    }
-    return spans;
-}
-
-/// Fails unless the last operation sent exactly one highlight_spans for the buffer, immediately followed by its
-/// highlight_line_spans with the same buffer and version, which expands to the same spans over `source`. Returns
-/// the number of spans.
-fn expectLineSpansFollowSpans(p: *TestParser, buffer_id: u32, version: u32, source: []const u8) !usize {
+/// Fails unless the last operation sent exactly one highlight_line_spans for the buffer, with its version, and that
+/// frame describes `spans` over `source`. Returns the number of spans.
+fn expectOneLineSpans(p: *TestParser, buffer_id: u32, version: u32, source: []const u8, spans: []const protocol.Span) !usize {
     var messages = MessageIterator{ .bytes = p.out.written() };
-    var found: ?usize = null;
+    var found = false;
     while (messages.next()) |payload| {
-        // Every line frame directly follows a spans frame, and the branch below reads it with that frame.
-        if (payload[0] == protocol.OP_HIGHLIGHT_LINE_SPANS) return error.LineSpansWithoutSpans;
-        if (payload[0] != protocol.OP_HIGHLIGHT_SPANS) continue;
-        try testing.expect(found == null);
+        if (payload[0] != protocol.OP_HIGHLIGHT_LINE_SPANS) continue;
+        try testing.expect(!found);
         try testing.expectEqual(buffer_id, std.mem.readInt(u32, payload[1..5], .big));
         try testing.expectEqual(version, std.mem.readInt(u32, payload[5..9], .big));
-        const spans = try decodeSpans(payload);
-        defer testing.allocator.free(spans);
-
-        const line_frame = messages.next() orelse return error.NoLineSpans;
-        try testing.expectEqual(protocol.OP_HIGHLIGHT_LINE_SPANS, line_frame[0]);
-        try testing.expectEqual(buffer_id, std.mem.readInt(u32, line_frame[1..5], .big));
-        try testing.expectEqual(version, std.mem.readInt(u32, line_frame[5..9], .big));
-        try line_spans_test.expectFrameMatchesSpans(testing.allocator, line_frame, source, spans);
-        found = spans.len;
+        try line_spans_test.expectFrameMatchesSpans(testing.allocator, payload, source, spans);
+        found = true;
     }
-    return found orelse error.NoSpans;
+    if (!found) return error.NoLineSpans;
+    return spans.len;
 }
 
-test "parser: a parse and an edit send their spans grouped by line right after the spans" {
+/// Highlights the buffer's current tree again, in memory, for the spans its last parse should have sent.
+fn highlightAgain(p: *TestParser, buffer_id: u32) !highlighter_mod.HighlightResult {
+    const bs = p.buffers.getPtr(buffer_id) orelse return error.NoBuffer;
+    try testing.expect(activateBuffer(&p.hl, bs));
+    return p.hl.highlightWithInjections(null);
+}
+
+test "parser: a parse and an edit each send one highlight_line_spans, matching the spans in memory" {
     var p = try TestParser.init();
     defer p.deinit();
     const source = "defmodule Foo do\n  @doc \"\"\"\n  Docs\n  \"\"\"\n  def bar, do: :ok\nend\n";
 
     try p.open(1, "elixir", source);
-    try testing.expect(try expectLineSpansFollowSpans(&p, 1, 1, source) > 0);
+    var opened = try highlightAgain(&p, 1);
+    defer opened.deinit();
+    try testing.expect(try expectOneLineSpans(&p, 1, 1, source, opened.spans) > 0);
 
     const start: u32 = @intCast(std.mem.indexOf(u8, source, "Docs").?);
     try p.edit(1, source, start, "Docs", "More\ndocs");
     const edited = try std.mem.concat(testing.allocator, u8, &.{ source[0..start], "More\ndocs", source[start + 4 ..] });
     defer testing.allocator.free(edited);
-    try testing.expect(try expectLineSpansFollowSpans(&p, 1, 2, edited) > 0);
+    var after_edit = try highlightAgain(&p, 1);
+    defer after_edit.deinit();
+    try testing.expect(try expectOneLineSpans(&p, 1, 2, edited, after_edit.spans) > 0);
 }
 
-test "parser: a parse that highlights nothing sends every line of the source with no line spans" {
+test "parser: a parse that highlights nothing sends every line of the source with no records" {
     var p = try TestParser.init();
     defer p.deinit();
     const source = "a\nb\n\nc";
@@ -1525,7 +1493,7 @@ test "parser: a parse that highlights nothing sends every line of the source wit
     try bs.setSource(testing.allocator, source);
     p.out.clearRetainingCapacity();
     try sendEmptyHighlight(&bs, 3, 1, &p.out.writer, testing.allocator);
-    try testing.expectEqual(@as(usize, 0), try expectLineSpansFollowSpans(&p, 3, 1, source));
+    try testing.expectEqual(@as(usize, 0), try expectOneLineSpans(&p, 3, 1, source, &.{}));
 }
 
 // ── Text-object targets and document symbols on request (#4477) ──────────────

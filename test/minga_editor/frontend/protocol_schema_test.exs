@@ -122,7 +122,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
 
   test "parser response opcodes match schema", %{schema: schema} do
     assert_opcodes(schema, "parser_responses",
-      highlight_spans: 0x30,
       highlight_names: 0x31,
       grammar_loaded: 0x32,
       language_at_response: 0x33,

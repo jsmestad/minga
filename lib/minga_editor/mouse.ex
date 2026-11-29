@@ -1116,19 +1116,16 @@ defmodule MingaEditor.Mouse do
 
   # True when the tree-sitter scope at the position is code (not a comment or
   # string). When no highlight data exists yet (parser still loading, or a plain
-  # buffer) the scope degrades to `:code`, matching `Highlight.scope_at/2`.
+  # buffer) the scope degrades to `:code`, as `Highlight.scope_at/3` does.
   @spec navigable_scope?(state(), pid(), non_neg_integer(), non_neg_integer()) :: boolean()
   defp navigable_scope?(state, buf, line, col) do
     case Map.fetch(state.parser.highlighting.highlights, buf) do
       {:ok, %Highlight{} = hl} ->
-        offset = Buffer.byte_offset_for_line(buf, line) + col
-        Highlight.scope_at(hl, offset) == :code
+        Highlight.scope_at(hl, {line, col}, nil) == :code
 
       :error ->
         true
     end
-  catch
-    :exit, _ -> true
   end
 
   # Free pointer motion drives hover tracking. When a hover popup is open and the

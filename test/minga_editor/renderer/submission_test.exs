@@ -1,6 +1,7 @@
 defmodule MingaEditor.Renderer.SubmissionTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
   alias MingaEditor.RenderPipeline.Intent
@@ -22,7 +23,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     highlight =
       Highlight.new()
       |> Highlight.put_names(["keyword"])
-      |> Highlight.put_spans(1, [Span.new(0, 4, 0)])
+      |> HighlightFixture.with_spans([Span.new(0, 4, 0)], "word word")
 
     editor = put_highlight(editor, buffer, highlight)
 
@@ -71,7 +72,9 @@ defmodule MingaEditor.Renderer.SubmissionTest do
         spans = Enum.map(0..(count - 1), &Span.new(&1 * 4, &1 * 4 + 3, 0))
 
         highlight =
-          Highlight.new() |> Highlight.put_names(["keyword"]) |> Highlight.put_spans(1, spans)
+          Highlight.new()
+          |> Highlight.put_names(["keyword"])
+          |> HighlightFixture.with_spans(spans, String.duplicate("x", count * 4))
 
         editor = put_highlight(editor, buffer, highlight)
 
@@ -118,7 +121,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
         Registry.from_syntax(%{"keyword" => [fg: 0x123456]})
       ),
       Highlight.correlate(highlight, correlation),
-      Highlight.put_spans(highlight, 1, [Span.new(1, 5, 0)])
+      HighlightFixture.with_spans(highlight, [Span.new(1, 5, 0)], "word word")
     ]
 
     for changed <- changes do
@@ -395,7 +398,9 @@ defmodule MingaEditor.Renderer.SubmissionTest do
       put_highlight(
         editor,
         buffer,
-        Highlight.new() |> Highlight.put_names(["keyword"]) |> Highlight.put_spans(1, spans)
+        Highlight.new()
+        |> Highlight.put_names(["keyword"])
+        |> HighlightFixture.with_spans(spans, String.duplicate("x", 160_000))
       )
 
     renderer = start_renderer()
@@ -432,20 +437,21 @@ defmodule MingaEditor.Renderer.SubmissionTest do
            }) == []
   end
 
-  test "a buffer change without a parse result sends the highlight without its absolute spans", %{
-    editor: editor,
-    buffer: buffer,
-    render: render
-  } do
+  test "a buffer change and a parse result each send the line store, nothing that grows with the span count",
+       %{
+         editor: editor,
+         buffer: buffer,
+         render: render
+       } do
     text = Enum.map_join(0..999, "\n", fn _ -> "word word" end)
     spans = for line <- 0..999, col <- 0..8, do: Span.new(line * 10 + col, line * 10 + col + 1, 0)
     lines = spans |> Minga.Test.LineSpansEncoder.encode(text) |> as_port_slices()
+    correlation = EventCorrelation.new(make_ref(), 1, 0)
 
     parsed =
       Highlight.new()
       |> Highlight.put_names(["keyword"])
-      |> Highlight.put_spans(1, spans)
-      |> Highlight.put_line_spans(EventCorrelation.new(make_ref(), 1, 0), lines)
+      |> Highlight.put_line_spans(correlation, lines)
 
     editor = put_highlight(editor, buffer, parsed)
     {render, first} = submit(render, editor)
@@ -453,7 +459,6 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     {receiver, _intent, _admission} =
       RendererState.receive_submission(RendererState.new([]), first)
 
-    # The edit splices the line store; the absolute spans are the ones the renderer already holds.
     edited =
       Highlight.apply_buffer_change(
         parsed,
@@ -463,17 +468,21 @@ defmodule MingaEditor.Renderer.SubmissionTest do
 
     edited_editor = put_highlight(editor, buffer, edited)
     {render, after_edit} = submit(render, edited_editor)
-
-    assert :erts_debug.flat_size(after_edit) * 4 < :erts_debug.flat_size(first)
     {receiver, restored, _admission} = RendererState.receive_submission(receiver, after_edit)
     assert Map.fetch!(restored.frame.highlighting.highlights, buffer) == edited
 
-    # New absolute spans travel again.
-    reparsed = Highlight.put_spans(edited, 2, spans)
+    reparsed =
+      Highlight.put_line_spans(edited, %{correlation | sequence: 1}, as_port_slices(lines))
+
     {_render, after_parse} = submit(render, put_highlight(editor, buffer, reparsed))
-    assert :erts_debug.flat_size(after_parse) > :erts_debug.flat_size(after_edit) * 4
     {_receiver, restored, _admission} = RendererState.receive_submission(receiver, after_parse)
     assert Map.fetch!(restored.frame.highlighting.highlights, buffer) == reparsed
+
+    # 9,000 spans on 1,000 lines: the store is one reference and one stamp per line, so both submissions are about
+    # the same size, a few words per line.
+    assert :erts_debug.flat_size(after_parse) < :erts_debug.flat_size(after_edit) * 2
+    assert :erts_debug.flat_size(after_edit) < :erts_debug.flat_size(after_parse) * 2
+    assert :erts_debug.flat_size(reparsed) < 30 * tuple_size(lines) + 2_000
   end
 
   # The parser's line binaries are slices of one message, which another process receives as references.
@@ -488,16 +497,6 @@ defmodule MingaEditor.Renderer.SubmissionTest do
       end)
 
     List.to_tuple(slices)
-  end
-
-  test "spans are restored only from a held highlight of the same span identity" do
-    spans = [Span.new(0, 4, 0)]
-    held = Highlight.new() |> Highlight.put_spans(1, spans)
-    other = Highlight.put_spans(held, 2, spans)
-
-    assert Highlight.attach_spans(Highlight.detach_spans(held), held) == held
-    refute Highlight.has_spans?(Highlight.attach_spans(Highlight.detach_spans(held), other))
-    refute Highlight.has_spans?(Highlight.attach_spans(Highlight.detach_spans(held), nil))
   end
 
   @spec collect_boundary([atom()], map(), map(), {pid(), pid()}) :: :ok

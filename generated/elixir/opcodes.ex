@@ -132,8 +132,6 @@ defmodule Minga.Protocol.Opcodes do
   def set_budget, do: 0x44
 
   # Parser Responses
-  @spec highlight_spans() :: non_neg_integer()
-  def highlight_spans, do: 0x30
   @spec highlight_names() :: non_neg_integer()
   def highlight_names, do: 0x31
   @spec grammar_loaded() :: non_neg_integer()

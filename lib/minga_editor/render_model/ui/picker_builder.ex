@@ -358,7 +358,8 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
         {{line, offset}, offset + byte_size(line) + 1}
       end)
 
-    styled_lines = MingaEditor.UI.Highlight.styles_for_visible_lines(highlight, line_tuples)
+    styled_lines =
+      MingaEditor.UI.Highlight.styles_for_visible_lines(highlight, 0, line_tuples, nil)
 
     Enum.map(styled_lines, fn segments ->
       Enum.map(segments, fn {text, face} ->

@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   @moduledoc """
   The lines a renderer compares after a parse result are enough (#4475).
 
-  A model of the editor and its renderer runs random edits, buffer events and parse results in random order, as the matrix in #4456 allows: results for older text, results that arrive before the buffer change they read, frames drawn before a buffer change reaches the highlight, and hydrations at any point. The model keeps the rows the renderer shows and restyles them the way `MingaEditor.RenderModel.Window.ResidentBuild` does: only when the highlight changed and describes the frame's text, comparing the candidate lines `MingaEditor.UI.Highlight.lines_changed_since/2` reports. At every restyle the rows the candidates rebuild must be exactly the rows a compare of every line would rebuild. Once everything has arrived, every row must equal the absolute painter's segments for the final spans.
+  A model of the editor and its renderer runs random edits, buffer events and parse results in random order, as the matrix in #4456 allows: results for older text, results that arrive before the buffer change they read, frames drawn before a buffer change reaches the highlight, and hydrations at any point. The model keeps the rows the renderer shows and restyles them the way `MingaEditor.RenderModel.Window.ResidentBuild` does: only when the highlight changed and describes the frame's text, comparing the candidate lines `MingaEditor.UI.Highlight.lines_changed_since/2` reports. At every restyle the rows the candidates rebuild must be exactly the rows a compare of every line would rebuild. Once everything has arrived, every row must equal a naive painter's colors for the final spans (`Minga.Test.AbsoluteHighlightOracle`).
   """
 
   use ExUnit.Case, async: true
@@ -11,6 +11,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   alias Minga.Buffer.EditDelta
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
+  alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
 
@@ -337,11 +338,15 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
       assert model.rows == paint_all(model.hl, model.text)
 
-      absolute = Highlight.put_spans(model.hl, 1, final)
-
       for {{line, offset}, index} <- Enum.with_index(lines_with_offsets(model.text)) do
-        assert Highlight.styles_for_line(model.hl, index, line, offset, nil) ==
-                 Highlight.styles_for_line(absolute, line, offset)
+        assert Oracle.merge(Highlight.styles_for_line(model.hl, index, line, offset, nil)) ==
+                 Oracle.styles_for_line(
+                   final,
+                   model.hl.capture_names,
+                   model.hl.face_registry,
+                   line,
+                   offset
+                 )
       end
     end
   end

@@ -91,7 +91,6 @@ pub const OP_REQUEST_DOCUMENT_SYMBOLS = opcodes.OP_REQUEST_DOCUMENT_SYMBOLS;
 pub const OP_SET_BUDGET = opcodes.OP_SET_BUDGET;
 
 // Parser Responses
-pub const OP_HIGHLIGHT_SPANS = opcodes.OP_HIGHLIGHT_SPANS;
 pub const OP_HIGHLIGHT_NAMES = opcodes.OP_HIGHLIGHT_NAMES;
 pub const OP_GRAMMAR_LOADED = opcodes.OP_GRAMMAR_LOADED;
 pub const OP_LANGUAGE_AT_RESPONSE = opcodes.OP_LANGUAGE_AT_RESPONSE;
@@ -761,31 +760,6 @@ pub fn writeMessage(writer: anytype, payload: []const u8) !void {
 }
 
 // ── Encoding: highlight responses (Zig → BEAM) ──
-
-/// Encodes highlight_spans: opcode(1) + buffer_id(4) + version(4) + count(4) + spans(count * 14)
-/// Each span: start_byte:u32, end_byte:u32, capture_id:u16, pattern_index:u16, layer:u16
-pub fn encodeHighlightSpans(allocator: std.mem.Allocator, buffer_id: u32, version: u32, spans: []const Span) ![]u8 {
-    const header_size = 1 + 4 + 4 + 4; // opcode + buffer_id + version + count
-    const span_size = 14; // 4 + 4 + 2 + 2 + 2
-    const total = header_size + spans.len * span_size;
-    const buf = try allocator.alloc(u8, total);
-
-    buf[0] = OP_HIGHLIGHT_SPANS;
-    std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
-    std.mem.writeInt(u32, buf[5..9], version, .big);
-    std.mem.writeInt(u32, buf[9..13], @intCast(spans.len), .big);
-
-    for (spans, 0..) |span, i| {
-        const off = header_size + i * span_size;
-        std.mem.writeInt(u32, buf[off..][0..4], span.start_byte, .big);
-        std.mem.writeInt(u32, buf[off + 4 ..][0..4], span.end_byte, .big);
-        std.mem.writeInt(u16, buf[off + 8 ..][0..2], span.capture_id, .big);
-        std.mem.writeInt(u16, buf[off + 10 ..][0..2], span.pattern_index, .big);
-        std.mem.writeInt(u16, buf[off + 12 ..][0..2], span.layer, .big);
-    }
-
-    return buf;
-}
 
 /// Bytes of one highlight_line_spans record: start_col:u32, end_col:u32, width:u32, capture_id:u16,
 /// pattern_index:u16, layer:u16, flags:u8.
@@ -3837,32 +3811,6 @@ test "commandSize: close_buffer" {
 test "commandSize: load_grammar" {
     const data = [_]u8{ OP_LOAD_GRAMMAR, 0x00, 0x03 } ++ "lua".* ++ [_]u8{ 0x00, 0x04 } ++ "path".*;
     try std.testing.expectEqual(@as(usize, 12), commandSize(&data));
-}
-
-test "encodeHighlightSpans round-trip" {
-    const spans = [_]Span{
-        .{ .start_byte = 0, .end_byte = 9, .capture_id = 0, .pattern_index = 5, .layer = 0 },
-        .{ .start_byte = 10, .end_byte = 15, .capture_id = 1, .pattern_index = 3, .layer = 1 },
-    };
-    const buf = try encodeHighlightSpans(std.testing.allocator, 5, 42, &spans);
-    defer std.testing.allocator.free(buf);
-
-    try std.testing.expectEqual(OP_HIGHLIGHT_SPANS, buf[0]);
-    try std.testing.expectEqual(@as(u32, 5), std.mem.readInt(u32, buf[1..5], .big)); // buffer_id
-    try std.testing.expectEqual(@as(u32, 42), std.mem.readInt(u32, buf[5..9], .big)); // version
-    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, buf[9..13], .big)); // count
-    // First span (14 bytes each)
-    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, buf[13..17], .big)); // start
-    try std.testing.expectEqual(@as(u32, 9), std.mem.readInt(u32, buf[17..21], .big)); // end
-    try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, buf[21..23], .big)); // capture_id
-    try std.testing.expectEqual(@as(u16, 5), std.mem.readInt(u16, buf[23..25], .big)); // pattern_index
-    try std.testing.expectEqual(@as(u16, 0), std.mem.readInt(u16, buf[25..27], .big)); // layer
-    // Second span
-    try std.testing.expectEqual(@as(u32, 10), std.mem.readInt(u32, buf[27..31], .big)); // start
-    try std.testing.expectEqual(@as(u32, 15), std.mem.readInt(u32, buf[31..35], .big)); // end
-    try std.testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, buf[35..37], .big)); // capture_id
-    try std.testing.expectEqual(@as(u16, 3), std.mem.readInt(u16, buf[37..39], .big)); // pattern_index
-    try std.testing.expectEqual(@as(u16, 1), std.mem.readInt(u16, buf[39..41], .big)); // layer
 }
 
 test "encodeHighlightLineSpans byte layout: header, per-line counts and one 19-byte record" {

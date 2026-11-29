@@ -444,7 +444,7 @@ defmodule Minga.Bench.HighlightPipeline do
           "requested positions=#{c["requests"]["textobject_target"]["captures"]} " <>
           "requested symbols=#{c["requests"]["document_symbols"]["captures"]} " <>
           "folds=#{w["folds"]["captures"]} spans=#{c["spans"]} bytes=#{c["bytes"]["total"]} " <>
-          "(spans #{c["bytes"]["spans"]}, line_spans #{c["bytes"]["line_spans"]}) " <>
+          "(line_spans #{c["bytes"]["line_spans"]}) " <>
           "| parse #{time(t["parse"])} highlights #{time(t["highlights"])} " <>
           "encode #{time(t["encode_highlights"])} line_spans #{time(t["encode_line_spans"])} " <>
           "(injected parse #{time(t["injected_parse"])}) folds #{time(t["folds"])} " <>
@@ -975,7 +975,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
     spans_at =
       Enum.find_value(events, fn
-        {:parser_event, :highlight_spans, at} -> at
+        {:parser_event, :highlight_line_spans, at} -> at
         _other -> nil
       end)
 
