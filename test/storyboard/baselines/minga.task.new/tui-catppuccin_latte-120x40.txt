@@ -42,7 +42,7 @@
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-╰ j/k move  ↩ open  c new task  x stop  q close ───────────────────────────────────────────────────────────────────────╯
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
   NORMAL  storyboard.ex                                                                                      Elixir 1:1
 New task › fix                                                                            [Submit Enter] [Cancel Escape]
 ## styles (row start-end fg bg attrs)
@@ -125,10 +125,10 @@ New task › fix                                                                
 21 0-119 #5c5f77 #eff1f5 -
 22 0-119 #5c5f77 #eff1f5 -
 23 0-119 #5c5f77 #eff1f5 -
-24 0-0 #1e66f5 #ccd0da -
+24 0-0 #7c7f93 #ccd0da -
 24 1-15 #8c8fa1 #ccd0da -
 24 16-27 #4c4f69 #ccd0da bold
-24 28-98 #1e66f5 #ccd0da -
+24 28-98 #7c7f93 #ccd0da -
 24 99-99 #8c8fa1 #ccd0da -
 24 100-102 #7c7f93 #ccd0da -
 24 103-104 #8c8fa1 #ccd0da -
@@ -138,16 +138,16 @@ New task › fix                                                                
 24 113-114 #8c8fa1 #ccd0da -
 24 115-117 #388e25 #ccd0da -
 24 118-118 #8c8fa1 #ccd0da -
-24 119-119 #1e66f5 #ccd0da -
-25 0-0 #1e66f5 #ccd0da -
-25 1-1 #7c7f93 #acb0be -
-25 2-2 #4c4f69 #acb0be -
-25 3-3 #7c7f93 #acb0be -
-25 4-101 #4c4f69 #acb0be -
-25 102-102 #4c4f69 #acb0be bold
-25 103-118 #4c4f69 #acb0be -
-25 119-119 #1e66f5 #ccd0da -
-26 0-0 #1e66f5 #ccd0da -
+24 119-119 #7c7f93 #ccd0da -
+25 0-0 #7c7f93 #ccd0da -
+25 1-1 #7c7f93 #e6e9ef -
+25 2-2 #4c4f69 #e6e9ef -
+25 3-3 #7c7f93 #e6e9ef -
+25 4-101 #4c4f69 #e6e9ef -
+25 102-102 #4c4f69 #e6e9ef bold
+25 103-118 #4c4f69 #e6e9ef -
+25 119-119 #7c7f93 #ccd0da -
+26 0-0 #7c7f93 #ccd0da -
 26 1-2 #4c4f69 #ccd0da -
 26 3-3 #7c7f93 #ccd0da -
 26 4-29 #4c4f69 #ccd0da -
@@ -157,8 +157,8 @@ New task › fix                                                                
 26 104-114 #4c4f69 #ccd0da -
 26 115-117 #8c8fa1 #ccd0da -
 26 118-118 #4c4f69 #ccd0da -
-26 119-119 #1e66f5 #ccd0da -
-27 0-0 #1e66f5 #ccd0da -
+26 119-119 #7c7f93 #ccd0da -
+27 0-0 #7c7f93 #ccd0da -
 27 1-2 #4c4f69 #ccd0da -
 27 3-3 #a80f2f #ccd0da -
 27 4-32 #4c4f69 #ccd0da -
@@ -168,8 +168,8 @@ New task › fix                                                                
 27 106-114 #4c4f69 #ccd0da -
 27 115-117 #8c8fa1 #ccd0da -
 27 118-118 #4c4f69 #ccd0da -
-27 119-119 #1e66f5 #ccd0da -
-28 0-0 #1e66f5 #ccd0da -
+27 119-119 #7c7f93 #ccd0da -
+28 0-0 #7c7f93 #ccd0da -
 28 1-2 #4c4f69 #ccd0da -
 28 3-3 #388e25 #ccd0da -
 28 4-41 #4c4f69 #ccd0da -
@@ -179,44 +179,32 @@ New task › fix                                                                
 28 106-114 #4c4f69 #ccd0da -
 28 115-117 #8c8fa1 #ccd0da -
 28 118-118 #4c4f69 #ccd0da -
-28 119-119 #1e66f5 #ccd0da -
-29 0-0 #1e66f5 #ccd0da -
+28 119-119 #7c7f93 #ccd0da -
+29 0-0 #7c7f93 #ccd0da -
 29 1-118 #4c4f69 #ccd0da -
-29 119-119 #1e66f5 #ccd0da -
-30 0-0 #1e66f5 #ccd0da -
+29 119-119 #7c7f93 #ccd0da -
+30 0-0 #7c7f93 #ccd0da -
 30 1-118 #4c4f69 #ccd0da -
-30 119-119 #1e66f5 #ccd0da -
-31 0-0 #1e66f5 #ccd0da -
+30 119-119 #7c7f93 #ccd0da -
+31 0-0 #7c7f93 #ccd0da -
 31 1-118 #4c4f69 #ccd0da -
-31 119-119 #1e66f5 #ccd0da -
-32 0-0 #1e66f5 #ccd0da -
+31 119-119 #7c7f93 #ccd0da -
+32 0-0 #7c7f93 #ccd0da -
 32 1-118 #4c4f69 #ccd0da -
-32 119-119 #1e66f5 #ccd0da -
-33 0-0 #1e66f5 #ccd0da -
+32 119-119 #7c7f93 #ccd0da -
+33 0-0 #7c7f93 #ccd0da -
 33 1-118 #4c4f69 #ccd0da -
-33 119-119 #1e66f5 #ccd0da -
-34 0-0 #1e66f5 #ccd0da -
+33 119-119 #7c7f93 #ccd0da -
+34 0-0 #7c7f93 #ccd0da -
 34 1-118 #4c4f69 #ccd0da -
-34 119-119 #1e66f5 #ccd0da -
-35 0-0 #1e66f5 #ccd0da -
+34 119-119 #7c7f93 #ccd0da -
+35 0-0 #7c7f93 #ccd0da -
 35 1-118 #4c4f69 #ccd0da -
-35 119-119 #1e66f5 #ccd0da -
-36 0-0 #1e66f5 #ccd0da -
+35 119-119 #7c7f93 #ccd0da -
+36 0-0 #7c7f93 #ccd0da -
 36 1-118 #4c4f69 #ccd0da -
-36 119-119 #1e66f5 #ccd0da -
-37 0-0 #1e66f5 #ccd0da -
-37 1-1 #4c4f69 #ccd0da -
-37 2-4 #1e66f5 #ccd0da -
-37 5-11 #4c4f69 #ccd0da -
-37 12-12 #1e66f5 #ccd0da -
-37 13-19 #4c4f69 #ccd0da -
-37 20-20 #1e66f5 #ccd0da -
-37 21-31 #4c4f69 #ccd0da -
-37 32-32 #1e66f5 #ccd0da -
-37 33-39 #4c4f69 #ccd0da -
-37 40-40 #1e66f5 #ccd0da -
-37 41-47 #4c4f69 #ccd0da -
-37 48-119 #1e66f5 #ccd0da -
+36 119-119 #7c7f93 #ccd0da -
+37 0-119 #7c7f93 #ccd0da -
 38 0-0 #8c8fa1 #e6e9ef -
 38 1-1 #4c4f69 #1650c0 -
 38 2-7 #eff1f5 #1650c0 bold

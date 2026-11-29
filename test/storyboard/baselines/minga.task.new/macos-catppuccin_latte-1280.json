@@ -188,61 +188,6 @@
    "text": "1"
   },
   {
-   "baseline": 495.5,
-   "frame": [
-    1012,
-    485,
-    54,
-    14
-   ],
-   "part": "drawer.hint",
-   "text": "j/k move"
-  },
-  {
-   "baseline": 495.5,
-   "frame": [
-    1074,
-    485,
-    38,
-    14
-   ],
-   "part": "drawer.hint",
-   "text": "\u21a9 open"
-  },
-  {
-   "baseline": 495.5,
-   "frame": [
-    1120,
-    485,
-    58,
-    14
-   ],
-   "part": "drawer.hint",
-   "text": "c new task"
-  },
-  {
-   "baseline": 495.5,
-   "frame": [
-    1186,
-    485,
-    35,
-    14
-   ],
-   "part": "drawer.hint",
-   "text": "x stop"
-  },
-  {
-   "baseline": 495.5,
-   "frame": [
-    1229,
-    485,
-    39,
-    14
-   ],
-   "part": "drawer.hint",
-   "text": "q close"
-  },
-  {
    "frame": [
     44,
     510,
