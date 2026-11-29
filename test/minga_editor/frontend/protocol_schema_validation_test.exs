@@ -505,7 +505,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(%Picker{visible?: true, items: [item]})
 
-      items_payload = extract_section_payload(sections_binary, section_count, 0x03)
+      items_payload = extract_section_payload(sections_binary, section_count, 0x03, 32)
 
       # count(u16), then one picker_item: icon_color(u24) + flags(u8) +
       # label(string16) + description(string16) + annotation(string16) +
@@ -534,7 +534,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(%Picker{visible?: true, items: [item]})
 
-      items_payload = extract_section_payload(sections_binary, section_count, 0x03)
+      items_payload = extract_section_payload(sections_binary, section_count, 0x03, 32)
 
       # count(1), icon_color(0), flags(10), label "x", empty desc/ann, 0 positions, status chip with
       # tone error (3), then the section group.
@@ -562,7 +562,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(%Picker{visible?: true, items: [item]})
 
-      actual_ids = extract_section_ids(sections_binary, section_count)
+      actual_ids = extract_section_ids(sections_binary, section_count, 32)
 
       for id <- actual_ids do
         assert MapSet.member?(schema_ids, id),
@@ -582,6 +582,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         total_count: 100,
         marked_count: 3,
         activation_generation: 19,
+        list_revision: 42,
         has_preview?: true,
         items: []
       }
@@ -589,12 +590,12 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(model)
 
-      header = extract_section_payload(sections_binary, section_count, 0x01)
+      header = extract_section_payload(sections_binary, section_count, 0x01, 32)
 
       # visible(u8=1), selected_index(u16), filtered_count(u16), total_count(u16),
-      # has_preview(u8), title(string16), marked_count(u16), activation_generation(u32).
+      # has_preview(u8), title(string16), marked_count(u16), activation_generation(u32), list_revision(u32).
       assert header ==
-               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 3::16, 19::32>>
+               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 3::16, 19::32, 42::32>>
     end
 
     test "query section encodes text and native edit correlation" do
@@ -609,7 +610,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(model)
 
-      assert extract_section_payload(sections_binary, section_count, 0x02) ==
+      assert extract_section_payload(sections_binary, section_count, 0x02, 32) ==
                <<2::16, "hi", 7::32, 11::32>>
     end
 
@@ -621,7 +622,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
           items: []
         })
 
-      assert extract_section_payload(sections_binary, section_count, 0x06) ==
+      assert extract_section_payload(sections_binary, section_count, 0x06, 32) ==
                <<2::8, 4::16, "boom">>
     end
 
@@ -629,7 +630,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       <<_opcode, section_count::8, sections_binary::binary>> =
         PickerEncoder.encode_command(%Picker{visible?: true, load_status: :ready, items: []})
 
-      assert extract_section_payload(sections_binary, section_count, 0x06) == <<0::8>>
+      assert extract_section_payload(sections_binary, section_count, 0x06, 32) == <<0::8>>
     end
   end
 
@@ -652,40 +653,44 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
     Map.fetch!(@type_sizes, type)
   end
 
-  @spec extract_section_payload(binary(), non_neg_integer(), non_neg_integer()) :: binary()
-  defp extract_section_payload(binary, section_count, target_id) do
-    do_extract_section_payload(binary, section_count, target_id)
+  @spec extract_section_payload(binary(), non_neg_integer(), non_neg_integer(), 16 | 32) ::
+          binary()
+  defp extract_section_payload(binary, section_count, target_id, length_bits \\ 16) do
+    do_extract_section_payload(binary, section_count, target_id, length_bits)
   end
 
-  defp do_extract_section_payload(_binary, 0, target_id) do
+  defp do_extract_section_payload(_binary, 0, target_id, _length_bits) do
     raise "section 0x#{Integer.to_string(target_id, 16)} not found"
   end
 
   defp do_extract_section_payload(
-         <<section_id::8, payload_len::16, payload::binary-size(payload_len), rest::binary>>,
+         binary,
          remaining,
-         target_id
+         target_id,
+         length_bits
        ) do
+    <<section_id::8, payload_len::size(^length_bits), payload::binary-size(payload_len),
+      rest::binary>> = binary
+
     if section_id == target_id do
       payload
     else
-      do_extract_section_payload(rest, remaining - 1, target_id)
+      do_extract_section_payload(rest, remaining - 1, target_id, length_bits)
     end
   end
 
-  @spec extract_section_ids(binary(), non_neg_integer()) :: [non_neg_integer()]
-  defp extract_section_ids(binary, section_count) do
-    do_extract_section_ids(binary, section_count, [])
+  @spec extract_section_ids(binary(), non_neg_integer(), 16 | 32) :: [non_neg_integer()]
+  defp extract_section_ids(binary, section_count, length_bits \\ 16) do
+    do_extract_section_ids(binary, section_count, [], length_bits)
   end
 
-  defp do_extract_section_ids(_binary, 0, acc), do: Enum.reverse(acc)
+  defp do_extract_section_ids(_binary, 0, acc, _length_bits), do: Enum.reverse(acc)
 
-  defp do_extract_section_ids(
-         <<section_id::8, payload_len::16, _payload::binary-size(payload_len), rest::binary>>,
-         remaining,
-         acc
-       ) do
-    do_extract_section_ids(rest, remaining - 1, [section_id | acc])
+  defp do_extract_section_ids(binary, remaining, acc, length_bits) do
+    <<section_id::8, payload_len::size(^length_bits), _payload::binary-size(payload_len),
+      rest::binary>> = binary
+
+    do_extract_section_ids(rest, remaining - 1, [section_id | acc], length_bits)
   end
 
   @spec window_sections(binary()) :: {non_neg_integer(), binary()}

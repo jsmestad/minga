@@ -346,7 +346,7 @@ defmodule MingaEditor.ProjectHomeTest do
     editor = open_home(ctx, agent_session_manager: self())
     send_keys_sync(editor, "<Space>aSn")
     assert editor_state(editor).workspace.keymap_scope == :agent
-    assert_receive {:"$gen_call", from, {:start_session, _opts}}, 5_000
+    assert_receive {:"$gen_call", from, {:start_session, _opts}}
 
     send_keys_sync(editor, "<Esc><Esc><Esc>")
     assert showing_home?(editor)

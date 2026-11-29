@@ -944,6 +944,19 @@ defmodule Minga.Buffer do
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
 
+  @doc """
+  Apply a batch of decoration changes atomically, placing them by document byte offsets.
+
+  The function also receives a resolver from a byte offset to `{line, grapheme_column}`, evaluated against the
+  buffer's own document, so the caller never reads the content.
+  """
+  @spec batch_decorations_by_byte(
+          t(),
+          (Minga.Core.Decorations.t(), BufferProcess.byte_position_resolver() ->
+             Minga.Core.Decorations.t())
+        ) :: :ok
+  defdelegate batch_decorations_by_byte(server, fun), to: BufferProcess
+
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok
   defdelegate replace_content_with_decorations(server, content, decoration_fn, opts \\ []),

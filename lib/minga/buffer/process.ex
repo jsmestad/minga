@@ -499,9 +499,9 @@ defmodule Minga.Buffer.Process do
 
   @file_io_call_timeout 30_000
 
-  # The change log and its consumers keep a described edit's inserted text. Past this size a restore resets them:
+  # The change log and its consumers keep a described edit's inserted text. Past this size a change resets them:
   # a full resync then costs less than following an edit that replaces most of a large file.
-  @max_described_restore_bytes 262_144
+  @max_described_bytes 262_144
 
   @doc "Saves the buffer content to the associated file."
   @spec save(GenServer.server()) :: :ok | {:error, term()}
@@ -1529,6 +1529,25 @@ defmodule Minga.Buffer.Process do
   @spec batch_decorations(GenServer.server(), (Decorations.t() -> Decorations.t())) :: :ok
   def batch_decorations(server, fun) when is_function(fun, 1) do
     GenServer.call(server, {:batch_decorations, fun})
+  end
+
+  @typedoc "Maps a document byte offset to `{line, grapheme_column}` in the document a decoration batch applies to."
+  @type byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
+
+  @doc """
+  Executes a batch of decoration operations placed by document byte offsets.
+
+  The function receives the decorations and a resolver from a byte offset to `{line, grapheme_column}` in the
+  document the decorations belong to, so a caller with byte ranges does not read the document to place them. Each
+  resolution costs a line-index search and a walk of one line's prefix. An offset past the end of the document
+  resolves to column 0 of the final line.
+  """
+  @spec batch_decorations_by_byte(
+          GenServer.server(),
+          (Decorations.t(), byte_position_resolver() -> Decorations.t())
+        ) :: :ok
+  def batch_decorations_by_byte(server, fun) when is_function(fun, 2) do
+    GenServer.call(server, {:batch_decorations_by_byte, fun})
   end
 
   @doc """
@@ -3075,6 +3094,13 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, %{state | decorations: decs}}
   end
 
+  def handle_call({:batch_decorations_by_byte, fun}, _from, state) do
+    document = state.document
+    resolve = &grapheme_position_at_byte(document, &1)
+    decs = Decorations.batch(state.decorations, &fun.(&1, resolve))
+    {:reply, :ok, %{state | decorations: decs}}
+  end
+
   def handle_call({:replace_content_with_decorations, content, decoration_fn, opts}, _from, state) do
     new_doc = Document.new(content)
 
@@ -3238,6 +3264,19 @@ defmodule Minga.Buffer.Process do
     if Cursor.caret_boundary?(line_text, column),
       do: {:ok, {line, column}},
       else: {:error, :column_not_boundary}
+  end
+
+  # Gives the result `Minga.Core.Unicode.position_at_byte_offset/2` gives over the document's lines, without
+  # splitting the document: an offset past the end lands on column 0 of the final line.
+  @spec grapheme_position_at_byte(Document.t(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp grapheme_position_at_byte(document, byte_offset) do
+    if byte_offset > Document.content_byte_size(document) do
+      {Document.line_count(document) - 1, 0}
+    else
+      {line, byte_column} = Document.offset_to_position(document, byte_offset)
+      {line, Unicode.grapheme_col(Lines.fetch(document, line) || "", byte_column)}
+    end
   end
 
   @spec prepare_save_intent(state(), String.t(), boolean()) ::
@@ -4635,8 +4674,8 @@ defmodule Minga.Buffer.Process do
     state
     |> record_replacement(new_document, source, patches, origins, geometry)
     |> mark_dirty()
-    |> clear_edits(EditSource.from_undo_source(source))
     |> Map.put(:decorations, Decorations.new())
+    |> record_installed(state.document, EditSource.from_undo_source(source))
   end
 
   @spec record_replacement(
@@ -4802,11 +4841,12 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_force_full(new_buf, undo_source)
     |> mark_dirty()
-    |> clear_edits(source)
     # Reset decorations so search highlights, diagnostics, and agent
     # decorations don't stay anchored to text that no longer exists, matching
-    # replace_generated_content and accept_saved_content.
+    # replace_generated_content and accept_saved_content. They are reset before
+    # the change is recorded, so recording it has nothing to move.
     |> Map.put(:decorations, Decorations.new())
+    |> record_installed(state.document, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:full, undo_source, :clear}) do
@@ -5326,12 +5366,12 @@ defmodule Minga.Buffer.Process do
     |> record_installed(state.document, EditSource.from_undo_source(restore.source))
   end
 
-  # An undo, a redo, a batch or a find and replace installs a whole document. Its consumers are told the edits that
-  # lead there, so the parser, the renderer, decorations and a window's folds follow it as they follow typing. A
-  # change too large to describe, or one that changed no byte, resets them as before.
+  # An undo, a redo, a batch, a find and replace or a content replacement installs a whole document. Its consumers
+  # are told the edits that lead there, so the parser, the renderer, decorations and a window's folds follow it as
+  # they follow typing. A change too large to describe, or one that changed no byte, resets them as before.
   @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
   defp record_installed(state, previous, source) do
-    case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
+    case DocumentChange.describe(previous, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
       _unchanged_or_too_large -> clear_edits(state, source)
     end
@@ -6407,8 +6447,8 @@ defmodule Minga.Buffer.Process do
   end
 
   # Clear pending edits to force HighlightSync into full content sync.
-  # Used for operations that publish no description of their change (full content replacement), and for an undo,
-  # a redo or a batch too large to describe.
+  # Used for operations that publish no description of their change (a swap takeover, a committed snapshot, a
+  # review decision), and for any other change too large to describe.
   @spec clear_edits(state(), EditSource.t()) :: state()
   defp clear_edits(state, source) do
     state = %{

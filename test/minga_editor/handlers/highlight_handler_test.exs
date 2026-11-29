@@ -288,6 +288,49 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
   end
 
+  describe "conceal spans" do
+    test "a parse result places conceals without the Editor reading the buffer, at the positions it used to" do
+      content = "héllo wörld\n\n  ünïcode → line\nlast"
+      buf = start_supervised!({Minga.Buffer.Process, content: content}, id: :conceal_buffer)
+      state = with_highlight(base_state(), buf)
+      size = byte_size(content)
+      second_line = byte_size("héllo wörld\n\n")
+
+      spans = [
+        %{start_byte: 1, end_byte: 3, replacement: "e"},
+        %{start_byte: 7, end_byte: 13, replacement: ""},
+        %{start_byte: second_line + 2, end_byte: second_line + 9, replacement: "u"},
+        %{start_byte: size - 2, end_byte: size, replacement: "·"},
+        %{start_byte: size + 3, end_byte: size + 5, replacement: "x"}
+      ]
+
+      calls =
+        trace_buffer_calls(buf, fn ->
+          HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, buf, spans}})
+        end)
+
+      refute :content in calls
+      assert [{:batch_decorations_by_byte, _fun}] = calls
+
+      lines = String.split(content, "\n")
+
+      expected =
+        Enum.map(spans, fn span ->
+          {Minga.Core.Unicode.position_at_byte_offset(lines, span.start_byte),
+           Minga.Core.Unicode.position_at_byte_offset(lines, span.end_byte),
+           if(span.replacement == "", do: nil, else: span.replacement)}
+        end)
+
+      placed =
+        Enum.map(Buffer.decorations(buf).conceal_ranges, fn conceal ->
+          assert conceal.group == :ts_conceal
+          {conceal.start_pos, conceal.end_pos, conceal.replacement}
+        end)
+
+      assert Enum.sort(placed) == Enum.sort(expected)
+    end
+  end
+
   describe "fold ranges (#4314)" do
     test "fold ranges for a shown buffer schedule a frame, so the gutter draws them without a key press" do
       state = base_state()
@@ -530,6 +573,32 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   end
 
   defp active_buffer(state), do: state.workspace.buffers.active
+
+  # Returns the calls the buffer process received while `fun` ran.
+  defp trace_buffer_calls(buffer, fun) do
+    :erlang.trace(buffer, true, [:receive, {:tracer, self()}])
+
+    try do
+      fun.()
+      delivery_ref = :erlang.trace_delivered(buffer)
+      assert_receive {:trace_delivered, ^buffer, ^delivery_ref}
+      drain_buffer_calls(buffer, [])
+    after
+      :erlang.trace(buffer, false, [:receive])
+    end
+  end
+
+  defp drain_buffer_calls(buffer, acc) do
+    receive do
+      {:trace, ^buffer, :receive, {:"$gen_call", _from, message}} ->
+        drain_buffer_calls(buffer, [message | acc])
+
+      {:trace, ^buffer, :receive, _message} ->
+        drain_buffer_calls(buffer, acc)
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
 
   defp active_window(state),
     do: Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)

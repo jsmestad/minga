@@ -214,17 +214,12 @@ defmodule MingaEditor.State.Picker do
     )
   end
 
-  @doc """
-  Returns the single keys that run `command` for this picker.
-
-  The keys resolve in the same scope, vim state and context as `resolve_key/3`, so what a frontend is told about a key cannot disagree with what the key does.
-  """
-  @spec keys_for_command(t(), atom(), Minga.Keymap.server()) :: [Minga.Keymap.Bindings.key()]
-  def keys_for_command(%__MODULE__{} = picker_state, command, keymap_server) do
-    Minga.Keymap.Scope.keys_for_command(
+  @doc "Returns the single-key commands in the same picker scope and state used by `resolve_key/3`."
+  @spec single_key_bindings(t(), Minga.Keymap.server()) :: [{Minga.Keymap.Bindings.key(), atom()}]
+  def single_key_bindings(%__MODULE__{} = picker_state, keymap_server) do
+    Minga.Keymap.Scope.single_key_bindings(
       @keymap_scope,
       keymap_vim_state(picker_state),
-      command,
       keymap_context(picker_state, keymap_server)
     )
   end

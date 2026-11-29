@@ -2924,7 +2924,7 @@ func TestCompletionKeepsAvailableRowsClickableInShortTerminals(t *testing.T) {
 				}}, commitFrame(1))
 			drainOutboundPackets(out)
 
-			model.localPresentation.setIdentityPreview(presentationCompletion, completion.Generation, "delta")
+			model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: completion.Generation, itemID: "delta"})
 			lines := strings.Split(renderedBody(model), "\n")
 			const itemTop = 2 // Grid row 1 plus the title header.
 			for index, item := range completion.Items[len(completion.Items)-itemRows:] {
@@ -3926,7 +3926,7 @@ func TestCompletionLocalPreviewEnterActivatesExactIdentity(t *testing.T) {
 	out := make(chan []byte, 2)
 	model := New(30, 10, out)
 	model.chrome[generated.OPGuiCompletion] = completionChrome(3, 0)
-	model.localPresentation.setIdentityPreview(presentationCompletion, 7, "completion-2")
+	model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "completion-2"})
 	model.applyMutation(focusOwnerCommand(0, 9))
 
 	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
@@ -4015,7 +4015,7 @@ func TestCompletionEffectiveIndexUsesPreviewWhenSet(t *testing.T) {
 		t.Fatalf("effective index with no preview should be committed, got %d", got)
 	}
 
-	model.localPresentation.setIdentityPreview(presentationCompletion, 7, "c")
+	model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "c"})
 	if got := model.effectiveCompletionIndex(completion); got != 2 {
 		t.Fatalf("effective index with preview should be preview index, got %d", got)
 	}
@@ -4023,7 +4023,7 @@ func TestCompletionEffectiveIndexUsesPreviewWhenSet(t *testing.T) {
 
 func TestCompletionReconcileRetainsPreviewAcrossSameGenerationReorder(t *testing.T) {
 	model := New(30, 10, nil)
-	model.localPresentation.setIdentityPreview(presentationCompletion, 7, "completion-2")
+	model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "completion-2"})
 	payload := completionChrome(3, 1)
 	payload.Complete.Items[0], payload.Complete.Items[2] = payload.Complete.Items[2], payload.Complete.Items[0]
 
@@ -4042,7 +4042,7 @@ func TestCompletionTwoIndexRenderingSplit(t *testing.T) {
 	model.themeApplied = true
 	items := []protocol.CompletionItem{{ID: "foo", Kind: 1, Label: "foo"}, {ID: "bar", Kind: 1, Label: "bar"}, {ID: "baz", Kind: 1, Label: "baz"}}
 	model.chrome[generated.OPGuiCompletion] = protocol.ChromePayload{Opcode: generated.OPGuiCompletion, Complete: protocol.Completion{Visible: true, Generation: 7, Selected: 0, SelectedID: "foo", Items: items, Documentation: "foo docs"}}
-	model.localPresentation.setIdentityPreview(presentationCompletion, 7, "baz")
+	model.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: 7, itemID: "baz"})
 
 	lines := model.renderCompletion(model.chrome[generated.OPGuiCompletion].Complete, 80, 6)
 
@@ -4061,16 +4061,16 @@ func pickerChrome(items int, selected uint16) protocol.ChromePayload {
 	if int(selected) < len(pItems) {
 		selectedID = pItems[selected].ActivationID
 	}
-	return protocol.ChromePayload{Opcode: generated.OPGuiPicker, Picker: protocol.Picker{Visible: true, Generation: 7, Selected: selected, SelectedID: selectedID, Filtered: uint16(items), Total: uint16(items), Items: pItems, MovementKeys: defaultPickerMovementKeys()}}
+	return protocol.ChromePayload{Opcode: generated.OPGuiPicker, Picker: protocol.Picker{Visible: true, Generation: 7, Selected: selected, SelectedID: selectedID, Filtered: uint16(items), Total: uint16(items), Items: pItems, Keys: defaultPickerMovementKeys()}}
 }
 
 // defaultPickerMovementKeys is the movement table the BEAM sends for an unmodified picker keymap scope: ⌃J and ↓ move down, ⌃K and ↑ move up.
-func defaultPickerMovementKeys() []protocol.PickerMovementKey {
-	return []protocol.PickerMovementKey{
-		{Codepoint: 'j', Modifiers: protocol.ModCtrl, Delta: 1},
-		{Codepoint: uint32(arrowDown), Modifiers: 0, Delta: 1},
-		{Codepoint: 'k', Modifiers: protocol.ModCtrl, Delta: -1},
-		{Codepoint: uint32(arrowUp), Modifiers: 0, Delta: -1},
+func defaultPickerMovementKeys() []generated.PickerKey {
+	return []generated.PickerKey{
+		{Codepoint: 'j', Modifiers: protocol.ModCtrl, Preview: generated.PickerKeyPreviewNext},
+		{Codepoint: uint32(arrowDown), Preview: generated.PickerKeyPreviewNext},
+		{Codepoint: 'k', Modifiers: protocol.ModCtrl, Preview: generated.PickerKeyPreviewPrevious},
+		{Codepoint: uint32(arrowUp), Preview: generated.PickerKeyPreviewPrevious},
 	}
 }
 
@@ -4151,24 +4151,44 @@ func TestPickerEffectiveIndexUsesPreviewWhenSet(t *testing.T) {
 		t.Fatalf("effective index with no preview should be committed, got %d", got)
 	}
 
-	model.localPresentation.setIdentityPreview(presentationPicker, 7, "3")
+	model.localPresentation.setIdentityPreview(presentationPicker, presentationIdentity{generation: 7, itemID: "3"})
 	if got := model.effectivePickerIndex(picker); got != 2 {
 		t.Fatalf("effective index with preview should be preview index, got %d", got)
 	}
 }
 
-func TestPickerReconcileRetainsPreviewAcrossSameGenerationReorder(t *testing.T) {
-	model := New(30, 10, nil)
-	model.localPresentation.setIdentityPreview(presentationPicker, 7, "3")
-	payload := pickerChrome(3, 1)
-	payload.Picker.Items[0], payload.Picker.Items[2] = payload.Picker.Items[2], payload.Picker.Items[0]
-
-	_ = model.applyCommands(frame(
-		protocol.Command{Kind: protocol.CommandChrome, Chrome: payload},
-	))
-
-	if got := model.effectivePickerIndex(model.chrome[generated.OPGuiPicker].Picker); got != 0 {
-		t.Fatalf("same-generation reorder should retain preview by ID at index 0, got %d", got)
+func TestPickerPreviewSurvivesOnlyTheSameOfferedList(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		revision uint32
+		items    []uint32
+		want     int
+	}{
+		{"unchanged", 4, []uint32{1, 2, 3}, 2},
+		{"added", 5, []uint32{1, 2, 3, 4}, 1},
+		{"removed", 5, []uint32{2, 3}, 0},
+		{"reordered", 5, []uint32{3, 2, 1}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model, _ := fitPicker(t, 120, 40, 3, 7)
+			initial := pickerChrome(3, 1)
+			initial.Picker.ListRevision = 4
+			model.chrome[generated.OPGuiPicker] = initial
+			updated, _ := model.Update(ctrlKey('j'))
+			model = updated.(Model)
+			payload := pickerChrome(len(tc.items), 0)
+			payload.Picker.ListRevision = tc.revision
+			for i, id := range tc.items {
+				payload.Picker.Items[i].ActivationID = id
+				if id == 2 {
+					payload.Picker.Selected, payload.Picker.SelectedID = uint16(i), id
+				}
+			}
+			model = applyTo(t, model, frame(protocol.Command{Kind: protocol.CommandChrome, Chrome: payload})...)
+			if got := model.effectivePickerIndex(model.chrome[generated.OPGuiPicker].Picker); got != tc.want {
+				t.Fatalf("highlight after %s list = %d, want %d", tc.name, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -165,16 +165,28 @@ public final class PickerState {
     public var empty: Wire.EmptyList? = nil
     /// True while the picker has nothing to filter: it takes no text, so the query field steps aside and the editor view's keys (j and k move, q closes) reach the picker.
     public var listKeys: Bool = false
-    /// The keys the BEAM's picker keymap scope resolves to one-row movement. The local selection preview moves only for these keys.
-    public var movementKeys: [Wire.PickerMovementKey] = []
+    /// Single-key commands the BEAM resolved in this picker's active scope.
+    public private(set) var keys: [Wire.PickerKey] = []
+    /// Identity of the currently offered row order within `activationGeneration`.
+    public private(set) var listRevision: UInt32 = 0
+    private var enterSelects = false
+    private var pendingNavigationInput: UInt32?
+    private var pendingQueryEdit: UInt32?
     /// The footer's key hints of an empty picker, resolved by the BEAM from the live keymap.
     public var hints: [Wire.KeyHint] = []
 
-    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, markedCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, movementKeys: [Wire.PickerMovementKey] = [], hints: [Wire.KeyHint] = []) {
+    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, markedCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = []) {
+        if !visible { pendingNavigationInput = nil }
+        if !visible || queryGeneration != self.queryGeneration ||
+           pendingQueryEdit.map({ acknowledgedQueryEditSeq >= $0 }) == true {
+            pendingQueryEdit = nil
+        }
         self.visible = visible
         self.empty = empty
         self.listKeys = listKeys
-        self.movementKeys = movementKeys
+        self.keys = keys
+        self.listRevision = listRevision
+        self.enterSelects = enterSelects
         self.hints = hints
         self.filteredCount = Int(filteredCount)
         self.totalCount = Int(totalCount)
@@ -210,7 +222,7 @@ public final class PickerState {
         self.selectedIndex = min(Int(selectedIndex), max(nextItems.count - 1, 0))
         let selectedActivationID = nextItems[safe: self.selectedIndex]?.activation.activationID ?? 0
         let retainedIDs = Set(nextItems.map { String($0.activation.activationID) })
-        let effectiveID = localPresentationStore.reconcile(surface: .picker, generation: activationGeneration, committedItemID: String(selectedActivationID), retainedItemIDs: retainedIDs, visible: visible)
+        let effectiveID = localPresentationStore.reconcile(surface: .picker, generation: activationGeneration, listRevision: listRevision, committedItemID: String(selectedActivationID), retainedItemIDs: retainedIDs, visible: visible)
         self.previewSelectedIndex = nextItems.firstIndex(where: { String($0.activation.activationID) == effectiveID }).flatMap { $0 == self.selectedIndex ? nil : $0 }
     }
 
@@ -223,7 +235,7 @@ public final class PickerState {
         if let committedIndex = items.firstIndex(where: { $0.activation.activationID == selectedItemID }) {
             selectedIndex = committedIndex
             let retainedIDs = Set(items.map { String($0.activation.activationID) })
-            let effectiveID = localPresentationStore.reconcile(surface: .picker, generation: generation, committedItemID: String(selectedItemID), retainedItemIDs: retainedIDs)
+            let effectiveID = localPresentationStore.reconcile(surface: .picker, generation: generation, listRevision: listRevision, committedItemID: String(selectedItemID), retainedItemIDs: retainedIDs)
             previewSelectedIndex = items.firstIndex(where: { String($0.activation.activationID) == effectiveID }).flatMap { $0 == committedIndex ? nil : $0 }
         } else {
             localPresentationStore.discard(.picker)
@@ -235,6 +247,13 @@ public final class PickerState {
     public func discardNavigationPreview() {
         localPresentationStore.discard(.picker)
         previewSelectedIndex = nil
+    }
+
+    /// A local text edit can change the offered rows before the next key reaches the BEAM.
+    func noteQueryEdit(generation: UInt32, sequence: UInt32) {
+        guard generation == queryGeneration else { return }
+        pendingQueryEdit = sequence
+        discardNavigationPreview()
     }
 
     public func updatePreview(lines: [Wire.PickerPreviewLine]) {
@@ -257,28 +276,60 @@ public final class PickerState {
         self.previewLines = []
     }
 
-    /// Returns the rows a key press moves the highlighted row, or nil when the BEAM did not list that exact key as picker movement.
-    public func movementDelta(codepoint: UInt32, modifiers: UInt8) -> Int? {
-        movementKeys.first { $0.codepoint == codepoint && $0.modifiers == modifiers }?.delta
+    /// Whether the BEAM resolved this exact key to a picker command.
+    func binds(_ key: KeyPressIdentity) -> Bool {
+        keys.contains { $0.codepoint == key.codepoint && $0.modifiers == key.modifiers }
     }
 
-    public func previewNavigation(delta: Int) -> Bool {
-        guard visible, !items.isEmpty else { return false }
-        let current = previewSelectedIndex ?? selectedIndex
-        let next = previewTarget(from: current, delta: delta)
+    /// Applies an allowed preview; all other input leaves prediction to the BEAM until acknowledged.
+    @discardableResult
+    public func previewNavigation(codepoint: UInt32, modifiers: UInt8, sequence: UInt32) -> Bool {
+        guard visible else { return false }
+        if pendingNavigationInput != nil || pendingQueryEdit != nil {
+            pendingNavigationInput = sequence
+            return false
+        }
+        guard !items.isEmpty,
+              let key = keys.first(where: { $0.codepoint == codepoint && $0.modifiers == modifiers }), key.delta != 0 else {
+            pendingNavigationInput = sequence
+            discardNavigationPreview()
+            return false
+        }
+        let current = effectiveSelectedIndex
+        guard let next = previewTarget(from: current, delta: key.delta) else {
+            // Keep the last visible highlight, but Return must follow the BEAM past this window.
+            pendingNavigationInput = sequence
+            return false
+        }
         guard next != current else { return false }
-        localPresentationStore.setPreview(LocalPresentationIdentity(generation: activationGeneration, itemID: String(items[next].activation.activationID)), for: .picker)
+        localPresentationStore.setPreview(LocalPresentationIdentity(generation: activationGeneration, listRevision: listRevision, itemID: String(items[next].activation.activationID)), for: .picker)
         previewSelectedIndex = next
         return true
     }
 
-    /// The row a move of `delta` rows from `current` lands on, or `current` when there is nothing to preview.
-    ///
-    /// The BEAM wraps a one-row move at the ends of the list, so the preview wraps with it, but only when the rows held are the whole list. At the edge of a partial window the row the BEAM moves to is not here, so the highlight stays until the frame arrives.
-    private func previewTarget(from current: Int, delta: Int) -> Int {
+    /// Resumes prediction only after the committed frame includes every key sent while waiting.
+    public func acknowledgeNavigation(inputSequence: UInt32) {
+        guard let pendingNavigationInput,
+              inputSequence != 0, Int32(bitPattern: inputSequence &- pendingNavigationInput) >= 0 else { return }
+        self.pendingNavigationInput = nil
+        discardNavigationPreview()
+    }
+
+    /// Returns the currently previewed row when plain Enter is authorized to activate it.
+    public func previewActivation(codepoint: UInt32, modifiers: UInt8) -> PickerActivationIdentity? {
+        guard visible, pendingNavigationInput == nil, pendingQueryEdit == nil, enterSelects, modePrefix.isEmpty, codepoint == 13, modifiers == 0,
+              let preview = localPresentationStore.preview(for: .picker),
+              preview.generation == activationGeneration, preview.listRevision == listRevision,
+              let index = previewSelectedIndex, let item = items[safe: index],
+              item.activation.isAvailable else { return nil }
+        return item.activation
+    }
+
+    /// Returns nil when the BEAM moves beyond the window this frontend holds.
+    private func previewTarget(from current: Int, delta: Int) -> Int? {
         let next = current + delta
         if items.indices.contains(next) { return next }
-        guard abs(delta) == 1, holdsWholeList else { return min(max(next, 0), items.count - 1) }
+        guard holdsWholeList else { return nil }
         return next < 0 ? items.count - 1 : 0
     }
 
@@ -303,7 +354,11 @@ public final class PickerState {
         listKeys = false
         hints = []
         loadStatus = .ready
-        movementKeys = []
+        keys = []
+        listRevision = 0
+        enterSelects = false
+        pendingNavigationInput = nil
+        pendingQueryEdit = nil
     }
 }
 

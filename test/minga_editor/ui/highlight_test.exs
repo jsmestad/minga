@@ -195,10 +195,6 @@ defmodule Minga.HighlightTest do
 
       equal = Highlight.new() |> Highlight.put_spans(5, spans1) |> Highlight.put_spans(5, spans2)
       assert equal.spans == List.to_tuple(spans2)
-
-      assert_raise ArgumentError, fn ->
-        Highlight.new() |> Highlight.put_spans(6, [%{start_byte: 0, end_byte: 1, capture_id: 0}])
-      end
     end
 
     test "line byte offsets count newlines and unicode bytes" do

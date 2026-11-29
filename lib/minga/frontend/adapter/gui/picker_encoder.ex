@@ -17,7 +17,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
   @section_picker_mode_prefix 0x05
   @section_picker_load_status 0x06
   @section_picker_empty 0x07
-  @section_picker_movement_keys 0x08
+  @section_picker_keys 0x08
   @section_picker_enter_selection 0x09
 
   @spec encode(Picker.t(), Caches.t()) :: {binary() | nil, Caches.t()}
@@ -73,13 +73,13 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
         model.load_status,
         model.empty,
         model.list_keys?,
-        model.movement_keys,
+        model.keys,
         model.enter_selects?,
         model.hints
       })
 
     preview = :erlang.phash2(model.preview_lines)
-    {:open, structural, model.selected_item_id, preview}
+    {:open, {model.list_revision, structural}, model.selected_item_id, preview}
   end
 
   @spec encode_selection_command(Picker.t()) :: binary()
@@ -111,12 +111,12 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
     |> Writer.new()
     |> Writer.append(<<@op_gui_picker>>)
     |> Writer.uint8(:section_count, if(model.empty, do: 8, else: 7))
-    |> Writer.section16(
+    |> section(
       :picker_header,
       @section_picker_header,
       Encode.encode_gui_picker_header(to_wire_header(model))
     )
-    |> Writer.section16(
+    |> section(
       :picker_query,
       @section_picker_query,
       Encode.encode_gui_picker_query(%{
@@ -125,28 +125,28 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
         acknowledged_edit_seq: model.acknowledged_query_edit_seq
       })
     )
-    |> Writer.section16(
+    |> section(
       :picker_items,
       @section_picker_items,
       Encode.encode_gui_picker_items(model.items)
     )
-    |> Writer.section16(
+    |> section(
       :picker_mode_prefix,
       @section_picker_mode_prefix,
       Encode.encode_gui_picker_mode_prefix(%{text: model.mode_prefix})
     )
-    |> Writer.section16(
+    |> section(
       :picker_load_status,
       @section_picker_load_status,
       Encode.encode_gui_picker_load_status(to_wire_load_status(model.load_status))
     )
     |> encode_empty_section(model)
-    |> Writer.section16(
-      :picker_movement_keys,
-      @section_picker_movement_keys,
-      Encode.encode_gui_picker_movement_keys(model.movement_keys)
+    |> section(
+      :picker_keys,
+      @section_picker_keys,
+      Encode.encode_gui_picker_keys(model.keys)
     )
-    |> Writer.section16(
+    |> section(
       :picker_enter_selection,
       @section_picker_enter_selection,
       Encode.encode_gui_picker_enter_selection(%{
@@ -156,11 +156,18 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
     |> Writer.finish()
   end
 
+  @spec section(Writer.t(), atom(), byte(), iodata()) :: Writer.t()
+  defp section(writer, field, id, payload) do
+    writer
+    |> Writer.uint8(:section_id, id)
+    |> Writer.payload32(field, payload)
+  end
+
   @spec encode_empty_section(Writer.t(), Picker.t()) :: Writer.t()
   defp encode_empty_section(writer, %Picker{empty: nil}), do: writer
 
   defp encode_empty_section(writer, %Picker{empty: %EmptyList{} = empty} = model) do
-    Writer.section16(
+    section(
       writer,
       :picker_empty,
       @section_picker_empty,
@@ -182,7 +189,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
       has_preview: if(model.has_preview?, do: 1, else: 0),
       title: model.title,
       marked_count: model.marked_count,
-      activation_generation: model.activation_generation
+      activation_generation: model.activation_generation,
+      list_revision: model.list_revision
     }
   end
 

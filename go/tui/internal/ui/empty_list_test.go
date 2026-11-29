@@ -217,9 +217,9 @@ func TestAnEmptyPickerListRespectsTheReturnBindingWithALocalPreview(t *testing.T
 				Empty:        &generated.EmptyList{Title: "No projects yet."},
 				ListKeys:     true,
 				EnterSelects: selects,
-				MovementKeys: []protocol.PickerMovementKey{
-					{Codepoint: 'j', Modifiers: 0, Delta: 1},
-					{Codepoint: 'k', Modifiers: 0, Delta: -1},
+				Keys: []generated.PickerKey{
+					{Codepoint: 'j', Preview: generated.PickerKeyPreviewNext},
+					{Codepoint: 'k', Preview: generated.PickerKeyPreviewPrevious},
 				},
 			}}
 			model.chrome[generated.OPGuiPicker] = payload

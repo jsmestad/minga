@@ -4,7 +4,7 @@
 //!
 //! With a fixture, a language and an edit script (#4472) it replays the parser's `edit_buffer` work for every edit
 //! (incremental parse, highlights with injections, folds, text-object positions, symbols, and the encoding of each
-//! message) and prints one JSON object per edit and mode on stdout. Counts are deterministic: every measured edit is
+//! message) and prints one JSON object per edit on stdout. Counts are deterministic: every measured edit is
 //! applied to the same text and reverted afterwards, and the benchmark checks that each iteration counted the same
 //! work. Times are information only.
 //!
@@ -51,12 +51,8 @@ const usage =
     \\usage: highlight-bench [--fixture PATH --language NAME --edits PATH] [options]
     \\  --iterations N   measured repetitions of every edit (default 20)
     \\  --warmup N       unmeasured repetitions first (default 3)
-    \\  --mode MODE      shortcut, full or both (default both); full clears the changed-line shortcut before
-    \\                   highlighting, so every edit runs the full highlight query
     \\  --edit NAME      run only this edit (repeatable); `cold` is a full parse of the unedited fixture
 ;
-
-const Mode = enum { shortcut, full };
 
 const Options = struct {
     fixture: []const u8 = "",
@@ -64,8 +60,6 @@ const Options = struct {
     edits: []const u8 = "",
     iterations: usize = 20,
     warmup: usize = 3,
-    shortcut: bool = true,
-    full: bool = true,
     only: [16][]const u8 = undefined,
     only_count: usize = 0,
 
@@ -96,10 +90,6 @@ fn parseOptions(args: []const [:0]const u8) !Options {
             options.iterations = try std.fmt.parseInt(usize, value, 10);
         } else if (std.mem.eql(u8, flag, "--warmup")) {
             options.warmup = try std.fmt.parseInt(usize, value, 10);
-        } else if (std.mem.eql(u8, flag, "--mode")) {
-            options.shortcut = std.mem.eql(u8, value, "shortcut") or std.mem.eql(u8, value, "both");
-            options.full = std.mem.eql(u8, value, "full") or std.mem.eql(u8, value, "both");
-            if (!options.shortcut and !options.full) return error.UnknownMode;
         } else if (std.mem.eql(u8, flag, "--edit")) {
             if (options.only_count == options.only.len) return error.TooManyEdits;
             options.only[options.only_count] = value;
@@ -221,13 +211,10 @@ fn applyDelta(alloc: std.mem.Allocator, source: *std.ArrayListUnmanaged(u8), del
 /// Deterministic work of one parse: query-cursor work per query, results produced, and bytes the parser writes.
 const Counts = struct {
     work: [std.meta.fields(WorkQuery).len]highlighter_mod.QueryWork = undefined,
-    changed_range_eligible: bool = false,
-    shortcut_taken: bool = false,
     injection_regions: u64 = 0,
     injected_parses: u64 = 0,
     /// Regions per injected language, in parse order; the names are in `Sample.injected_languages`.
     injected_language_regions: [8]u64 = [_]u64{0} ** 8,
-    merge_cached_spans: u64 = 0,
     spans: u64 = 0,
     conceal_spans: u64 = 0,
     injection_ranges: u64 = 0,
@@ -254,7 +241,7 @@ const Bytes = struct {
     }
 };
 
-const Stage = enum { parse, changed_range_check, highlights, injected_parse, injected_query, encode_highlights, folds, textobjects, symbols, total };
+const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, folds, textobjects, symbols, total };
 const stage_count = std.meta.fields(Stage).len;
 
 const Sample = struct {
@@ -268,7 +255,7 @@ const frame_prefix = 4;
 
 /// Runs what `handleEditBuffer` in parser_main.zig runs after the source is patched. `edits` is null for a cold
 /// parse of the current source.
-fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edits: ?[]const protocol.EditDelta, mode: Mode) !Sample {
+fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edits: ?[]const protocol.EditDelta) !Sample {
     var counts = Counts{};
     var ns = [_]u64{0} ** stage_count;
     hl.resetWork();
@@ -276,8 +263,6 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     const started = nanos();
     if (edits) |deltas| try hl.parseIncremental(deltas, source) else try hl.parse(source);
     const parsed = nanos();
-    counts.changed_range_eligible = hl.has_changed_range;
-    if (mode == .full) hl.has_changed_range = false;
 
     var result = try hl.highlightWithInjections();
     defer result.deinit();
@@ -333,17 +318,14 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
 
     const work: Work = hl.work;
     for (std.enums.values(WorkQuery), 0..) |query, i| counts.work[i] = work.queries.get(query);
-    counts.shortcut_taken = work.changed_range_shortcut;
     counts.injection_regions = work.injection_regions;
     counts.injected_parses = work.injected_parses;
     for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| counts.injected_language_regions[i] = entry.regions;
-    counts.merge_cached_spans = work.merge_cached_spans;
     counts.spans = result.spans.len;
     counts.conceal_spans = result.conceal_spans.len;
     counts.injection_ranges = hl.injection_ranges.len;
 
     ns[@intFromEnum(Stage.parse)] = parsed - started;
-    ns[@intFromEnum(Stage.changed_range_check)] = work.changed_range_check_ns;
     ns[@intFromEnum(Stage.highlights)] = highlighted - parsed;
     ns[@intFromEnum(Stage.injected_parse)] = work.injected_parse_ns;
     ns[@intFromEnum(Stage.injected_query)] = work.injected_query_ns;
@@ -372,24 +354,13 @@ fn runFixture(alloc: std.mem.Allocator, io: std.Io, options: Options, out: *std.
     const name = std.fs.path.stem(options.fixture);
 
     if (options.wants("cold")) {
-        inline for (.{ Mode.shortcut, Mode.full }) |mode| {
-            if (modeWanted(options, mode)) try measureCold(alloc, options, fixture, name, line_count, mode, out);
-        }
+        try measureCold(alloc, options, fixture, name, line_count, out);
     }
 
     for (edits) |edit| {
         if (!options.wants(edit.name)) continue;
-        inline for (.{ Mode.shortcut, Mode.full }) |mode| {
-            if (modeWanted(options, mode)) try measureEdit(alloc, options, fixture, name, line_count, edit, mode, out);
-        }
+        try measureEdit(alloc, options, fixture, name, line_count, edit, out);
     }
-}
-
-fn modeWanted(options: Options, mode: Mode) bool {
-    return switch (mode) {
-        .shortcut => options.shortcut,
-        .full => options.full,
-    };
 }
 
 fn newHighlighter(alloc: std.mem.Allocator, language: []const u8) !Highlighter {
@@ -400,21 +371,21 @@ fn newHighlighter(alloc: std.mem.Allocator, language: []const u8) !Highlighter {
 }
 
 /// A full parse and every query of the unedited fixture, as `parse_buffer` runs them.
-fn measureCold(alloc: std.mem.Allocator, options: Options, fixture: []const u8, name: []const u8, line_count: usize, mode: Mode, out: *std.Io.Writer) !void {
+fn measureCold(alloc: std.mem.Allocator, options: Options, fixture: []const u8, name: []const u8, line_count: usize, out: *std.Io.Writer) !void {
     const samples = try alloc.alloc(Sample, options.iterations);
     defer alloc.free(samples);
 
     var hl = try newHighlighter(alloc, options.language);
     defer hl.deinit();
 
-    for (0..options.warmup) |_| _ = try runParse(&hl, alloc, fixture, null, mode);
-    for (samples) |*sample| sample.* = try runParse(&hl, alloc, fixture, null, mode);
-    try report(out, options, name, line_count, fixture.len, "cold", mode, samples);
+    for (0..options.warmup) |_| _ = try runParse(&hl, alloc, fixture, null);
+    for (samples) |*sample| sample.* = try runParse(&hl, alloc, fixture, null);
+    try report(out, options, name, line_count, fixture.len, "cold", samples);
 }
 
 /// Applies the edit, measures the parse, then reverts it (unmeasured), so every iteration starts from the same
 /// text and the same span cache.
-fn measureEdit(alloc: std.mem.Allocator, options: Options, fixture: []const u8, name: []const u8, line_count: usize, edit: ScriptEdit, mode: Mode, out: *std.Io.Writer) !void {
+fn measureEdit(alloc: std.mem.Allocator, options: Options, fixture: []const u8, name: []const u8, line_count: usize, edit: ScriptEdit, out: *std.Io.Writer) !void {
     const samples = try alloc.alloc(Sample, options.iterations);
     defer alloc.free(samples);
 
@@ -424,40 +395,38 @@ fn measureEdit(alloc: std.mem.Allocator, options: Options, fixture: []const u8, 
     var source: std.ArrayListUnmanaged(u8) = .empty;
     defer source.deinit(alloc);
     try source.appendSlice(alloc, fixture);
-    _ = try runParse(&hl, alloc, source.items, null, .shortcut);
+    _ = try runParse(&hl, alloc, source.items, null);
 
     for (0..options.warmup + options.iterations) |i| {
         try applyDelta(alloc, &source, edit.insert);
-        const sample = try runParse(&hl, alloc, source.items, &.{edit.insert}, mode);
+        const sample = try runParse(&hl, alloc, source.items, &.{edit.insert});
         if (i >= options.warmup) samples[i - options.warmup] = sample;
 
         try applyDelta(alloc, &source, edit.revert);
-        _ = try runParse(&hl, alloc, source.items, &.{edit.revert}, mode);
+        _ = try runParse(&hl, alloc, source.items, &.{edit.revert});
     }
     if (!std.mem.eql(u8, source.items, fixture)) return error.RevertDidNotRestoreFixture;
-    try report(out, options, name, line_count, fixture.len, edit.name, mode, samples);
+    try report(out, options, name, line_count, fixture.len, edit.name, samples);
 }
 
 // ── Output ─────────────────────────────────────────────────────────────────
 
-fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: usize, byte_count: usize, edit: []const u8, mode: Mode, samples: []Sample) !void {
+fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: usize, byte_count: usize, edit: []const u8, samples: []Sample) !void {
     const counts = samples[0].counts;
     var stable = true;
     for (samples[1..]) |sample| {
         if (!std.meta.eql(sample.counts, counts)) stable = false;
     }
 
-    try out.print("{{\"fixture\":\"{s}\",\"language\":\"{s}\",\"lines\":{d},\"bytes\":{d},\"edit\":\"{s}\",\"mode\":\"{s}\",\"iterations\":{d},\"stable\":{},\"counts\":{{\"work\":{{", .{
-        name, options.language, line_count, byte_count, edit, @tagName(mode), samples.len, stable,
+    try out.print("{{\"fixture\":\"{s}\",\"language\":\"{s}\",\"lines\":{d},\"bytes\":{d},\"edit\":\"{s}\",\"iterations\":{d},\"stable\":{},\"counts\":{{\"work\":{{", .{
+        name, options.language, line_count, byte_count, edit, samples.len, stable,
     });
     for (std.enums.values(WorkQuery), 0..) |query, i| {
         const work = counts.work[i];
         const separator = if (i + 1 == counts.work.len) "" else ",";
         try out.print("\"{s}\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d}}}{s}", .{ @tagName(query), work.cursors, work.matches, work.captures, separator });
     }
-    try out.print("}},\"changed_range_eligible\":{},\"shortcut_taken\":{},\"injection_regions\":{d},\"injected_parses\":{d},\"merge_cached_spans\":{d},", .{
-        counts.changed_range_eligible, counts.shortcut_taken, counts.injection_regions, counts.injected_parses, counts.merge_cached_spans,
-    });
+    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},", .{ counts.injection_regions, counts.injected_parses });
     try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},\"textobject_entries\":{d},\"symbols\":{d},", .{
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds, counts.textobject_entries, counts.symbols,
     });

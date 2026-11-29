@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct PickerQueryKeyCommand: Equatable {
-    let codepoint: UInt32
-    let modifiers: UInt8
-}
-
 enum PickerQueryKeyRouting {
     /// Readline edits the native field performs itself, so the local caret stays authoritative while you type.
     enum LineEdit: Equatable {
@@ -13,62 +8,39 @@ enum PickerQueryKeyRouting {
         case deleteToLineStart
     }
 
-    /// Forwards the picker keymap scope's chords (`Minga.Keymap.PromptKeys`): ⌃J / ⌃K move, ⌃V opens a split, ⌃. opens the act menu.
-    /// Text-editing chords (⌃A, ⌃E, ⌃H, ⌃W, ⌃U) stay with the field.
-    static func controlBinding(characters: String?, modifiers: NSEvent.ModifierFlags) -> PickerQueryKeyCommand? {
-        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
+    enum Route: Equatable {
+        case forward(KeyPressIdentity)
+        case lineEdit(LineEdit)
+        case ignore
+        case native
+    }
 
-        guard flags.contains(.control), !flags.contains(.command), !flags.contains(.option),
-              let character = characters?.lowercased()
-        else { return nil }
-
-        switch character {
-        case "j", "k", "v", ".":
-            return PickerQueryKeyCommand(codepoint: character.unicodeScalars.first?.value ?? 0, modifiers: 0x02)
-        default:
-            return nil
+    /// Keeps writing in Cocoa, and forwards only the BEAM's resolved picker commands.
+    static func route(key: KeyPressIdentity?, selector: String, fieldIsEmpty: Bool, binds: (KeyPressIdentity) -> Bool) -> Route {
+        if let key, key.modifiers == 0x02 {
+            switch key.codepoint {
+            case 119: return .lineEdit(.deleteWordBackward)
+            case 117: return .lineEdit(.deleteToLineStart)
+            case 97, 101, 104: return .native // Preserve Control-A, Control-E and Control-H in the text editor.
+            default: break
+            }
         }
-    }
 
-    /// Returns the readline edit for ⌃W or ⌃U, which Cocoa's field editor does not bind by default.
-    static func lineEdit(characters: String?, modifiers: NSEvent.ModifierFlags) -> LineEdit? {
-        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
+        // AppKit's Command-. is the platform Escape alias, not a separate picker binding.
+        let candidate = key ?? (selector == "cancelOperation:" ? KeyPressIdentity(codepoint: 27, modifiers: 0) : nil)
+        if let candidate, binds(candidate) { return .forward(candidate) }
 
-        guard flags.contains(.control), !flags.contains(.command), !flags.contains(.option) else { return nil }
-
-        switch characters?.lowercased() {
-        case "w": return .deleteWordBackward
-        case "u": return .deleteToLineStart
-        default: return nil
+        // Empty Backspace leaves a source prefix or directory at the BEAM; a nonempty query edits locally.
+        if selector == "deleteBackward:", fieldIsEmpty, candidate?.modifiers == 0 {
+            return .forward(KeyPressIdentity(codepoint: 127, modifiers: 0))
         }
-    }
 
-    /// Cocoa maps ⌃N and ⌃P to moveDown: and moveUp:. Pickers retired those chords for ⌃J / ⌃K, so they must not move the list.
-    static func isRetiredListChord(_ selectorName: String, modifiers: NSEvent.ModifierFlags) -> Bool {
-        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
-        return flags.contains(.control) && (selectorName == "moveDown:" || selectorName == "moveUp:")
-    }
-
-    static func selectorBinding(_ selectorName: String, fieldIsEmpty: Bool) -> PickerQueryKeyCommand? {
-        switch selectorName {
-        case "moveUp:":
-            return PickerQueryKeyCommand(codepoint: 57_352, modifiers: 0)
-        case "moveDown:":
-            return PickerQueryKeyCommand(codepoint: 57_353, modifiers: 0)
-        case "pageUp:", "scrollPageUp:":
-            return PickerQueryKeyCommand(codepoint: 57_362, modifiers: 0)
-        case "pageDown:", "scrollPageDown:":
-            return PickerQueryKeyCommand(codepoint: 57_363, modifiers: 0)
-        case "insertNewline:", "insertNewlineIgnoringFieldEditor:":
-            return PickerQueryKeyCommand(codepoint: 13, modifiers: 0)
-        case "insertTab:", "insertTabIgnoringFieldEditor:":
-            return PickerQueryKeyCommand(codepoint: 9, modifiers: 0)
-        case "cancelOperation:":
-            return PickerQueryKeyCommand(codepoint: 27, modifiers: 0)
-        case "deleteBackward:" where fieldIsEmpty:
-            return PickerQueryKeyCommand(codepoint: 127, modifiers: 0)
+        switch selector {
+        case "insertNewline:", "insertNewlineIgnoringFieldEditor:", "insertLineBreak:",
+             "insertTab:", "insertTabIgnoringFieldEditor:", "insertBacktab:", "cancelOperation:":
+            return .ignore
         default:
-            return nil
+            return .native
         }
     }
 }
@@ -78,7 +50,7 @@ struct PickerQueryField: NSViewRepresentable {
     @Environment(\.editorFocusPolicy) private var focusPolicy
     enum Action: Equatable, Sendable {
         case queryChanged(generation: UInt32, editSequence: UInt32, text: String)
-        case keyPress(codepoint: UInt32, modifiers: UInt8, sequence: UInt32)
+        case keyPress(codepoint: UInt32, modifiers: UInt8)
     }
 
     let authoritativeText: String
@@ -86,10 +58,11 @@ struct PickerQueryField: NSViewRepresentable {
     let acknowledgedEditSequence: UInt32
     let placeholder: String
     let style: InlineEditFieldStyle
+    let binds: (KeyPressIdentity) -> Bool
     let sendAction: ViewActionHandler<Action>?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(sendAction: sendAction, style: style)
+        Coordinator(sendAction: sendAction, style: style, binds: binds)
     }
 
     func makeNSView(context: Context) -> PickerNSTextField {
@@ -115,6 +88,7 @@ struct PickerQueryField: NSViewRepresentable {
     func updateNSView(_ field: PickerNSTextField, context: Context) {
         context.coordinator.sendAction = sendAction
         context.coordinator.style = style
+        context.coordinator.binds = binds
         field.isEditable = sendAction != nil
         field.placeholderString = placeholder
         context.coordinator.apply(style: style, to: field)
@@ -132,13 +106,16 @@ struct PickerQueryField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var sendAction: ViewActionHandler<Action>?
         var style: InlineEditFieldStyle
+        var binds: (KeyPressIdentity) -> Bool
         var reconciler = PickerQueryReconciler()
         weak var focusPolicy: (any EditorFocusControlling)?
         private var applyingAuthoritativeText = false
+        private var consumedKeyTimestamp: TimeInterval?
 
-        init(sendAction: ViewActionHandler<Action>?, style: InlineEditFieldStyle) {
+        init(sendAction: ViewActionHandler<Action>?, style: InlineEditFieldStyle, binds: @escaping (KeyPressIdentity) -> Bool = { _ in false }) {
             self.sendAction = sendAction
             self.style = style
+            self.binds = binds
         }
 
         func reconcileFocusPolicy(_ policy: (any EditorFocusControlling)?, field: NSTextField) {
@@ -211,34 +188,35 @@ struct PickerQueryField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if let event = NSApp.currentEvent,
-               let command = PickerQueryKeyRouting.controlBinding(characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
-            {
-                sendAction?(.keyPress(codepoint: command.codepoint, modifiers: command.modifiers, sequence: 0))
+            guard !textView.hasMarkedText() else { return false }
+
+            let event = NSApp.currentEvent
+            let timestamp = event?.type == .keyDown ? event?.timestamp : nil
+            // A single key event can ask Cocoa to run several selectors.
+            if let timestamp, timestamp == consumedKeyTimestamp { return true }
+
+            switch PickerQueryKeyRouting.route(
+                key: event.flatMap(KeyPressIdentity.command(from:)),
+                selector: NSStringFromSelector(commandSelector),
+                fieldIsEmpty: textView.string.isEmpty,
+                binds: binds
+            ) {
+            case .forward(let key):
+                consumedKeyTimestamp = timestamp
+                sendAction?(.keyPress(codepoint: key.codepoint, modifiers: key.modifiers))
                 return true
-            }
-
-            if let event = NSApp.currentEvent,
-               let edit = PickerQueryKeyRouting.lineEdit(characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
-            {
-                switch edit {
-                case .deleteWordBackward: textView.deleteWordBackward(nil)
-                case .deleteToLineStart: textView.deleteToBeginningOfLine(nil)
-                }
+            case .lineEdit(.deleteWordBackward):
+                textView.deleteWordBackward(nil)
                 return true
-            }
-
-            let selectorName = NSStringFromSelector(commandSelector)
-
-            if let event = NSApp.currentEvent,
-               PickerQueryKeyRouting.isRetiredListChord(selectorName, modifiers: event.modifierFlags)
-            {
+            case .lineEdit(.deleteToLineStart):
+                textView.deleteToBeginningOfLine(nil)
                 return true
+            case .ignore:
+                consumedKeyTimestamp = timestamp
+                return true
+            case .native:
+                return false
             }
-
-            guard let command = PickerQueryKeyRouting.selectorBinding(selectorName, fieldIsEmpty: textView.string.isEmpty) else { return false }
-            sendAction?(.keyPress(codepoint: command.codepoint, modifiers: command.modifiers, sequence: 0))
-            return true
         }
 
     }
