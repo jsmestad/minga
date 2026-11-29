@@ -34,8 +34,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias MingaEditor.FoldMap
   alias MingaEditor.HoverPopup
   alias MingaEditor.Layout
-  alias MingaEditor.RenderModel.Window.FoldLayout
   alias MingaEditor.RenderModel.Window.ResidentStore
+  alias MingaEditor.RenderModel.Window.RowLayout
   alias MingaEditor.RenderModel.Window.SourceOffsetMap
   alias MingaEditor.RenderPipeline.Scroll.WindowScroll
   alias MingaEditor.RenderPipeline.ContentHelpers
@@ -656,18 +656,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       reset?: scroll.full_refresh,
       hydration_reason: RendererWindow.hydration_reason(window),
       edit_deltas: RendererWindow.pending_edit_deltas(window),
-      folds: scroll |> resident_fold_layout() |> FoldLayout.folds(),
+      folds: scroll |> resident_fold_layout() |> RowLayout.folds(),
       line_count: scroll.snapshot.line_count
     })
   end
 
   # The closed folds a resident store is laid out with. A wrapped window with folds is never resident, so only an
-  # unwrapped window has a layout.
-  @spec resident_fold_layout(WindowScroll.t()) :: FoldLayout.t()
-  defp resident_fold_layout(%WindowScroll{wrap_on: false, window: window}),
-    do: FoldLayout.new(window.fold_map)
+  # unwrapped window has a layout. Only the window's own folds are admitted, so the layout reads no decoration.
+  @spec resident_fold_layout(WindowScroll.t()) :: RowLayout.t()
+  defp resident_fold_layout(%WindowScroll{wrap_on: false, window: window, snapshot: snapshot}),
+    do: RowLayout.new(window.fold_map, Decorations.new(), snapshot.line_count)
 
-  defp resident_fold_layout(%WindowScroll{}), do: FoldLayout.none()
+  defp resident_fold_layout(%WindowScroll{}), do: RowLayout.none()
 
   # Hydration and splices compose with the same wrapped or sequential line
   # path. Presentation only reads the resulting viewport-sized context.
@@ -696,7 +696,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     inputs = %{
       source: resident_source(first_line, lines, snapshot.line_count, scroll.extra_sources),
       line_count: snapshot.line_count,
-      folds: FoldLayout.folds(fold_layout),
+      folds: RowLayout.folds(fold_layout),
       compose_fp: retain_ctx.compose_fp,
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
@@ -928,7 +928,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          retain_ctx,
          registry
        ) do
-    if FoldLayout.empty?(fold_layout) do
+    if RowLayout.uniform?(fold_layout) do
       build_visual_entries(lines, first_line, nil, wrapped?, ctx, snapshot, retain_ctx, registry)
     else
       last_line = first_line + length(lines) - 1
@@ -953,7 +953,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec build_dirty_entries(
           MapSet.t(non_neg_integer()),
           [Minga.Buffer.RenderSnapshot.extra_range()],
-          {wrapped? :: boolean(), FoldLayout.t()},
+          {wrapped? :: boolean(), RowLayout.t()},
           Context.t(),
           map(),
           retain_ctx(),
@@ -976,7 +976,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       in_range = Enum.filter(dirty, &(&1 >= first_line and &1 <= last_line))
 
       # A line a closed fold hides has no rows, so it is never composed or styled.
-      {hidden, shown} = Enum.split_with(in_range, &(FoldLayout.role(fold_layout, &1) == :hidden))
+      {hidden, shown} = Enum.split_with(in_range, &(RowLayout.role(fold_layout, &1) == :hidden))
       {groups, registry} = acc
       acc = {Enum.reduce(hidden, groups, &Map.put(&2, &1, [])), registry}
 
@@ -1015,7 +1015,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           line_text,
           Map.get(masked, local_index),
           line_byte_offset,
-          {wrap_opts, FoldLayout.role(fold_layout, absolute_index)},
+          {wrap_opts, RowLayout.role(fold_layout, absolute_index)},
           ctx,
           retain_ctx,
           registry
@@ -3546,7 +3546,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   # A closed fold's first line shows the closed-fold control, as its row does in a windowed pane.
-  @spec resident_gutter_kind(FoldLayout.role()) :: :normal | {:fold_start, pos_integer()}
+  @spec resident_gutter_kind(RowLayout.role()) :: :normal | {:fold_start, pos_integer()}
   defp resident_gutter_kind({:header, hidden}), do: {:fold_start, hidden}
   defp resident_gutter_kind(_role), do: :normal
 
@@ -3563,7 +3563,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     fold_start_lines = MapSet.new(fold_ranges, & &1.start_line)
     fold_end_by_start = Map.new(fold_ranges, &{&1.start_line, &1.end_line})
     fold_layout = resident_fold_layout(scroll)
-    closed_fold_lines = for {first, _last} <- FoldLayout.folds(fold_layout), do: first
+    closed_fold_lines = for {first, _last} <- RowLayout.folds(fold_layout), do: first
 
     # Normal rows have no sign by default; only semantic exceptions need stored entries.
     annotation_lines =
@@ -3583,7 +3583,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       |> Enum.sort()
       |> Enum.map(fn line ->
         resolve_gutter_entry(
-          {line, resident_gutter_kind(FoldLayout.role(fold_layout, line))},
+          {line, resident_gutter_kind(RowLayout.role(fold_layout, line))},
           fold_start_lines,
           fold_end_by_start,
           ctx,
