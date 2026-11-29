@@ -34,8 +34,8 @@ defmodule Minga.Parser.InFlight do
           | {:setup, term()}
           | :command
 
-  @enforce_keys [:stall_timeout_ms]
-  defstruct units: :queue.new(), next_id: 1, watchdog: nil, stall_timeout_ms: nil
+  @enforce_keys [:units, :stall_timeout_ms]
+  defstruct [:units, :stall_timeout_ms, next_id: 1, watchdog: nil]
 
   @doc false
   @spec at_id(t(), barrier_id()) :: t()
@@ -52,7 +52,7 @@ defmodule Minga.Parser.InFlight do
   @spec new(pos_integer()) :: t()
   def new(stall_timeout_ms \\ @default_stall_timeout_ms)
       when is_integer(stall_timeout_ms) and stall_timeout_ms > 0 do
-    %__MODULE__{stall_timeout_ms: stall_timeout_ms}
+    %__MODULE__{units: :queue.new(), stall_timeout_ms: stall_timeout_ms}
   end
 
   @doc "Returns an empty record for a new parser process, keeping the stall timeout."

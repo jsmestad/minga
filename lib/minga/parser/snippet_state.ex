@@ -20,10 +20,8 @@ defmodule Minga.Parser.SnippetState do
           timer_ref: reference()
         }
 
-  defstruct next_buffer_id: @snippet_buffer_id_start,
-            pending: %{},
-            struck: MapSet.new(),
-            struck_order: :queue.new()
+  @enforce_keys [:struck, :struck_order]
+  defstruct [:struck, :struck_order, next_buffer_id: @snippet_buffer_id_start, pending: %{}]
 
   @type t :: %__MODULE__{
           next_buffer_id: non_neg_integer(),
@@ -34,7 +32,7 @@ defmodule Minga.Parser.SnippetState do
 
   @doc "Constructs empty snippet request state."
   @spec new() :: t()
-  def new, do: %__MODULE__{}
+  def new, do: %__MODULE__{struck: MapSet.new(), struck_order: :queue.new()}
 
   @doc "Returns the parser buffer ID allocated by the next request."
   @spec next_buffer_id(t()) :: non_neg_integer()
