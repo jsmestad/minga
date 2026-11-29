@@ -768,7 +768,16 @@ fn sendEmptyHighlight(
 fn sendInjectionRanges(bs: *BufferState, buffer_id: u32, stdout: *std.Io.Writer, alloc: std.mem.Allocator) !void {
     if (bs.injection_ranges.len == 0 and !bs.injection_ranges_reported) return;
 
-    const inj_buf = try protocol.encodeInjectionRanges(alloc, buffer_id, bs.injection_ranges);
+    const inj_buf = protocol.encodeInjectionRanges(alloc, buffer_id, bs.injection_ranges) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        // Ranges that do not fit one frame are dropped, and the BEAM is sent an empty list, so its copy never
+        // describes another text: the language at a position falls back to the buffer's own.
+        error.FrameTooLarge => {
+            std.log.err("injection ranges of buffer {d} do not fit one frame: {d} ranges", .{ buffer_id, bs.injection_ranges.len });
+            bs.replaceInjectionRanges(alloc, &.{});
+            return sendInjectionRanges(bs, buffer_id, stdout, alloc);
+        },
+    };
     defer alloc.free(inj_buf);
     try protocol.writeMessage(stdout, inj_buf);
     try stdout.flush();
@@ -1149,13 +1158,13 @@ const TestParser = struct {
     }
 
     /// The number of ranges in the injection_ranges message the last operation sent for a buffer, or null if none.
-    fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u16 {
-        var count: ?u16 = null;
+    fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u32 {
+        var count: ?u32 = null;
         var messages = MessageIterator{ .bytes = self.out.written() };
         while (messages.next()) |payload| {
             if (payload[0] != protocol.OP_INJECTION_RANGES) continue;
             if (std.mem.readInt(u32, payload[1..5], .big) != buffer_id) continue;
-            count = std.mem.readInt(u16, payload[5..7], .big);
+            count = std.mem.readInt(u32, payload[5..9], .big);
         }
         return count;
     }
@@ -1240,12 +1249,12 @@ test "parser: a buffer of another language reports its own language, not an earl
     const json = "{\"key\": \"value\", \"other\": [1, 2, 3]}\n";
 
     try p.open(1, "markdown", fenced_markdown);
-    try testing.expectEqual(@as(?u16, 1), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 1), p.sentInjectionRangeCount(1));
 
     try p.open(2, "json", json);
     // JSON has no injection query, so its highlight takes the path without injections.
     try testing.expect(p.hl.injection_query == null);
-    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(2));
+    try testing.expectEqual(@as(?u32, null), p.sentInjectionRangeCount(2));
     try testing.expectEqual(@as(usize, 0), p.buffers.get(2).?.injection_ranges.len);
     try testing.expectEqualStrings("json", try p.languageAt(2, offset));
     try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
@@ -1262,12 +1271,12 @@ test "parser: an edit that removes a code block's language makes its old offsets
     const info_string: u32 = @intCast(std.mem.indexOf(u8, fenced_markdown, "elixir").?);
     try p.edit(1, fenced_markdown, info_string, "elixir", "");
     // The BEAM holds the ranges it was sent last, so the edit sends the empty list that replaces them.
-    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 0), p.sentInjectionRangeCount(1));
     try testing.expectEqualStrings("markdown", try p.languageAt(1, offset));
 
     // An empty list is sent once; later highlights without injections send nothing.
     try p.edit(1, "\n\n```\nx = 1\n```\n", 0, "", " ");
-    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, null), p.sentInjectionRangeCount(1));
 }
 
 test "parser: a buffer that changes language drops the injection ranges of its old language" {
@@ -1281,7 +1290,7 @@ test "parser: a buffer that changes language drops the injection ranges of its o
     try testing.expectEqualStrings("json", try p.languageAt(1, offset));
 
     try p.open(1, "json", fenced_markdown);
-    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 0), p.sentInjectionRangeCount(1));
 }
 
 test "parser: closing a buffer frees its injection ranges and keeps the other buffer's" {

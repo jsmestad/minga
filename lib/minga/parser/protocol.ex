@@ -344,8 +344,11 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:language_at_response, request_id, name}}
   end
 
-  def decode_event(<<@op_injection_ranges, buffer_id::32, count::16, rest::binary>>) do
-    {:ok, {:injection_ranges, buffer_id, decode_injection_ranges(rest, count, [])}}
+  def decode_event(<<@op_injection_ranges, buffer_id::32, count::32, rest::binary>>) do
+    case decode_injection_ranges(rest, count, []) do
+      {:ok, ranges} -> {:ok, {:injection_ranges, buffer_id, ranges}}
+      :error -> {:error, :malformed}
+    end
   end
 
   def decode_event(<<@op_fold_ranges, buffer_id::32, version::32, count::32, rest::binary>>) do
@@ -510,8 +513,8 @@ defmodule Minga.Parser.Protocol do
   defp decode_document_symbols(_data, _remaining, _acc), do: :error
 
   @spec decode_injection_ranges(binary(), non_neg_integer(), [InjectionRange.t()]) ::
-          [InjectionRange.t()]
-  defp decode_injection_ranges(_rest, 0, acc), do: Enum.reverse(acc)
+          {:ok, [InjectionRange.t()]} | :error
+  defp decode_injection_ranges(<<>>, 0, acc), do: {:ok, Enum.reverse(acc)}
 
   defp decode_injection_ranges(
          <<start_byte::32, end_byte::32, name_len::16, name::binary-size(name_len),
@@ -527,6 +530,8 @@ defmodule Minga.Parser.Protocol do
 
     decode_injection_ranges(rest, remaining - 1, [range | acc])
   end
+
+  defp decode_injection_ranges(_data, _remaining, _acc), do: :error
 
   @spec symbol_kind_to_atom(non_neg_integer()) :: Symbol.kind()
   defp symbol_kind_to_atom(@symbol_function), do: :function

@@ -351,13 +351,14 @@ pub const Span = struct {
     end_byte: u32,
     capture_id: u16,
     pattern_index: u16,
-    /// Priority layer: 0 = outer language, 1+ = injection depth.
+    /// Priority layer: 0 = outer language, 1+ = injection depth, at most `highlighter.max_injection_depth`.
     /// Higher layers win when spans overlap at the same byte position.
     /// Serialized in the port protocol as u16.
     layer: u16 = 0,
 };
 
-/// An injection language region: a byte range mapped to a language name.
+/// An injection language region: a byte range mapped to a language name. A highlight lists its regions deepest
+/// first, so the first one that contains a byte is the innermost language there.
 pub const InjectionRange = struct {
     start_byte: u32,
     end_byte: u32,
@@ -752,7 +753,7 @@ pub fn encodePasteEvent(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
 /// Writes a length-prefixed message to the writer.
 /// Adds a 4-byte big-endian length header before the payload.
 pub fn writeMessage(writer: anytype, payload: []const u8) !void {
-    const len: u32 = @intCast(payload.len);
+    const len = try fieldValue(u32, payload.len);
     var len_buf: [4]u8 = undefined;
     std.mem.writeInt(u32, &len_buf, len, .big);
     try writer.writeAll(&len_buf);
@@ -943,24 +944,26 @@ pub fn encodeConcealSpans(
     buffer_id: u32,
     version: u32,
     spans: []const @import("highlighter.zig").ConcealSpan,
-) ![]u8 {
+) (EncodeError || std.mem.Allocator.Error)![]u8 {
     const header_size = 1 + 4 + 4 + 4; // opcode + buffer_id + version + count
     var total: usize = header_size;
     for (spans) |span| {
         total += 4 + 4 + 2 + span.replacement.len; // start + end + rep_len + rep
     }
 
+    _ = try fieldValue(u32, total);
     const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
     buf[0] = OP_CONCEAL_SPANS;
     std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
     std.mem.writeInt(u32, buf[5..9], version, .big);
-    std.mem.writeInt(u32, buf[9..13], @intCast(spans.len), .big);
+    std.mem.writeInt(u32, buf[9..13], try fieldValue(u32, spans.len), .big);
 
     var off: usize = header_size;
     for (spans) |span| {
         std.mem.writeInt(u32, buf[off..][0..4], span.start_byte, .big);
         std.mem.writeInt(u32, buf[off + 4 ..][0..4], span.end_byte, .big);
-        std.mem.writeInt(u16, buf[off + 8 ..][0..2], @intCast(span.replacement.len), .big);
+        std.mem.writeInt(u16, buf[off + 8 ..][0..2], try fieldValue(u16, span.replacement.len), .big);
         @memcpy(buf[off + 10 .. off + 10 + span.replacement.len], span.replacement);
         off += 10 + span.replacement.len;
     }
@@ -968,21 +971,24 @@ pub fn encodeConcealSpans(
     return buf;
 }
 
-/// Encodes highlight_names: opcode(1) + buffer_id(4) + count(2) + (name_len:2 + name) for each
-pub fn encodeHighlightNames(allocator: std.mem.Allocator, buffer_id: u32, names: []const []const u8) ![]u8 {
+/// Encodes highlight_names: opcode(1) + buffer_id(4) + count(2) + (name_len:2 + name) for each.
+/// A record's `capture_id` is a u16, so a result never has more than 65,536 names; one that would is an error here.
+pub fn encodeHighlightNames(allocator: std.mem.Allocator, buffer_id: u32, names: []const []const u8) (EncodeError || std.mem.Allocator.Error)![]u8 {
     var total: usize = 1 + 4 + 2; // opcode + buffer_id + count
     for (names) |name| {
         total += 2 + name.len;
     }
+    _ = try fieldValue(u32, total);
 
     const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
     buf[0] = OP_HIGHLIGHT_NAMES;
     std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
-    std.mem.writeInt(u16, buf[5..7], @intCast(names.len), .big);
+    std.mem.writeInt(u16, buf[5..7], try fieldValue(u16, names.len), .big);
 
     var off: usize = 7;
     for (names) |name| {
-        std.mem.writeInt(u16, buf[off..][0..2], @intCast(name.len), .big);
+        std.mem.writeInt(u16, buf[off..][0..2], try fieldValue(u16, name.len), .big);
         @memcpy(buf[off + 2 .. off + 2 + name.len], name);
         off += 2 + name.len;
     }
@@ -992,22 +998,25 @@ pub fn encodeHighlightNames(allocator: std.mem.Allocator, buffer_id: u32, names:
 
 /// Encodes document_symbols_result, the answer to request_document_symbols: opcode(1) + request_id(4) + count(4) + entries.
 /// Each entry: kind(1) + name_len(2) + name + start_row(4) + start_col(4) + end_row(4) + end_col(4).
-pub fn encodeDocumentSymbolsResult(allocator: std.mem.Allocator, request_id: u32, symbols: []const DocumentSymbol) ![]u8 {
+pub fn encodeDocumentSymbolsResult(allocator: std.mem.Allocator, request_id: u32, symbols: []const DocumentSymbol) (EncodeError || std.mem.Allocator.Error)![]u8 {
     const header_size = 1 + 4 + 4;
     var total: usize = header_size;
     for (symbols) |symbol| {
         total += 1 + 2 + @min(symbol.name.len, std.math.maxInt(u16)) + 4 + 4 + 4 + 4;
     }
 
+    _ = try fieldValue(u32, total);
     const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
     buf[0] = OP_DOCUMENT_SYMBOLS_RESULT;
     std.mem.writeInt(u32, buf[1..5], request_id, .big);
-    std.mem.writeInt(u32, buf[5..9], @intCast(symbols.len), .big);
+    std.mem.writeInt(u32, buf[5..9], try fieldValue(u32, symbols.len), .big);
 
     var off: usize = header_size;
     for (symbols) |symbol| {
-        const name_len: u16 = @intCast(@min(symbol.name.len, std.math.maxInt(u16)));
-        const name_len_usize: usize = @intCast(name_len);
+        // Names longer than the field are cut to it, as before.
+        const name_len_usize: usize = @min(symbol.name.len, std.math.maxInt(u16));
+        const name_len: u16 = @truncate(name_len_usize);
         buf[off] = symbol.kind;
         std.mem.writeInt(u16, buf[off + 1 ..][0..2], name_len, .big);
         @memcpy(buf[off + 3 .. off + 3 + name_len_usize], symbol.name[0..name_len_usize]);
@@ -1034,9 +1043,10 @@ pub fn encodeEmptyDocumentSymbolsResult(buf: *[9]u8, request_id: u32) usize {
 pub fn encodeGrammarLoaded(buf: []u8, success: bool, name: []const u8) !usize {
     const total = 4 + name.len;
     if (buf.len < total) return error.Malformed;
+    const name_len = fieldValue(u16, name.len) catch return error.Malformed;
     buf[0] = OP_GRAMMAR_LOADED;
     buf[1] = if (success) 1 else 0;
-    std.mem.writeInt(u16, buf[2..4], @intCast(name.len), .big);
+    std.mem.writeInt(u16, buf[2..4], name_len, .big);
     @memcpy(buf[4 .. 4 + name.len], name);
     return total;
 }
@@ -1061,7 +1071,7 @@ pub fn encodeLogMessage(buf: []u8, level: u8, msg: []const u8) !usize {
     if (buf.len < total) return error.Malformed;
     buf[0] = OP_LOG_MESSAGE;
     buf[1] = level;
-    std.mem.writeInt(u16, buf[2..4], @intCast(msg_len), .big);
+    std.mem.writeInt(u16, buf[2..4], @truncate(msg_len), .big); // `msg_len` is at most the field's maximum
     @memcpy(buf[4 .. 4 + msg_len], msg[0..msg_len]);
     return total;
 }
@@ -1961,31 +1971,50 @@ pub fn encodeLanguageAtResponse(buf: []u8, request_id: u32, language: ?[]const u
     const name = language orelse "";
     const total = 7 + name.len;
     if (buf.len < total) return error.Malformed;
+    const name_len = fieldValue(u16, name.len) catch return error.Malformed;
     buf[0] = OP_LANGUAGE_AT_RESPONSE;
     std.mem.writeInt(u32, buf[1..5], request_id, .big);
-    std.mem.writeInt(u16, buf[5..7], @intCast(name.len), .big);
+    std.mem.writeInt(u16, buf[5..7], name_len, .big);
     if (name.len > 0) {
         @memcpy(buf[7 .. 7 + name.len], name);
     }
     return total;
 }
 
-/// Encodes injection_ranges: opcode(1) + count(2) + (start_byte:4, end_byte:4, name_len:2, name) for each
-pub fn encodeInjectionRanges(allocator: std.mem.Allocator, buffer_id: u32, ranges: []const InjectionRange) ![]u8 {
-    var total: usize = 1 + 4 + 2; // opcode + buffer_id + count
+/// Why a response cannot be encoded: a count or a length does not fit its field, or the frame does not fit the
+/// 4-byte length prefix. The handler that gets it sends a smaller, correct answer instead (or none), never a frame
+/// with a wrapped count.
+pub const EncodeError = error{FrameTooLarge};
+
+/// `value` as a `T`, or `error.FrameTooLarge` when it does not fit: the conversion for every count and length a
+/// response writes, so input that outgrows a field is an error and never a panic.
+pub fn fieldValue(comptime T: type, value: usize) EncodeError!T {
+    return std.math.cast(T, value) orelse error.FrameTooLarge;
+}
+
+/// Bytes of the fixed part of injection_ranges: opcode(1) + buffer_id(4) + count(4).
+pub const injection_ranges_header_size = 1 + 4 + 4;
+
+/// Encodes injection_ranges: opcode(1) + buffer_id(4) + count(4) + (start_byte:4, end_byte:4, name_len:2, name) for
+/// each. The count is a u32: nested regions are all reported, and a Markdown file of 22,000 paragraphs with an inline
+/// HTML tag each has 66,000.
+pub fn encodeInjectionRanges(allocator: std.mem.Allocator, buffer_id: u32, ranges: []const InjectionRange) (EncodeError || std.mem.Allocator.Error)![]u8 {
+    var total: usize = injection_ranges_header_size;
     for (ranges) |r| {
         total += 4 + 4 + 2 + r.language.len;
     }
+    _ = try fieldValue(u32, total);
     const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
     buf[0] = OP_INJECTION_RANGES;
     std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
-    std.mem.writeInt(u16, buf[5..7], @intCast(ranges.len), .big);
+    std.mem.writeInt(u32, buf[5..9], try fieldValue(u32, ranges.len), .big);
 
-    var off: usize = 7;
+    var off: usize = injection_ranges_header_size;
     for (ranges) |r| {
         std.mem.writeInt(u32, buf[off..][0..4], r.start_byte, .big);
         std.mem.writeInt(u32, buf[off + 4 ..][0..4], r.end_byte, .big);
-        std.mem.writeInt(u16, buf[off + 8 ..][0..2], @intCast(r.language.len), .big);
+        std.mem.writeInt(u16, buf[off + 8 ..][0..2], try fieldValue(u16, r.language.len), .big);
         @memcpy(buf[off + 10 .. off + 10 + r.language.len], r.language);
         off += 10 + r.language.len;
     }
@@ -2000,16 +2029,18 @@ pub const FoldRange = struct {
 };
 
 /// Encodes fold_ranges: opcode(1) + buffer_id(4) + version(4) + count(4) + (start_line:4, end_line:4) for each
-pub fn encodeFoldRanges(allocator: std.mem.Allocator, buffer_id: u32, version: u32, ranges: []const FoldRange) ![]u8 {
+pub fn encodeFoldRanges(allocator: std.mem.Allocator, buffer_id: u32, version: u32, ranges: []const FoldRange) (EncodeError || std.mem.Allocator.Error)![]u8 {
     const header_size = 1 + 4 + 4 + 4; // opcode + buffer_id + version + count
     const range_size = 8; // start_line:4 + end_line:4
     const total = header_size + ranges.len * range_size;
+    _ = try fieldValue(u32, total);
     const buf = try allocator.alloc(u8, total);
+    errdefer allocator.free(buf);
 
     buf[0] = OP_FOLD_RANGES;
     std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
     std.mem.writeInt(u32, buf[5..9], version, .big);
-    std.mem.writeInt(u32, buf[9..13], @intCast(ranges.len), .big);
+    std.mem.writeInt(u32, buf[9..13], try fieldValue(u32, ranges.len), .big);
 
     for (ranges, 0..) |r, i| {
         const off = header_size + i * range_size;
@@ -2109,7 +2140,7 @@ pub fn encodeNodeInfo(buf: *[280]u8, request_id: u32, result: ?StructuralNavResu
         std.mem.writeInt(u32, buf[10..14], r.start_col, .big);
         std.mem.writeInt(u32, buf[14..18], r.end_row, .big);
         std.mem.writeInt(u32, buf[18..22], r.end_col, .big);
-        std.mem.writeInt(u16, buf[22..24], @intCast(type_len), .big);
+        std.mem.writeInt(u16, buf[22..24], @truncate(type_len), .big); // `type_len` is at most 255
         @memcpy(buf[24 .. 24 + type_len], r.type_name[0..type_len]);
         return 24 + type_len;
     } else {
@@ -3844,6 +3875,68 @@ test "encode boundaries: highlight_line_spans frame sizes at zero, at the u32 fr
     try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(@as(usize, max) + 1, 0));
     try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(1, std.math.maxInt(usize)));
     try std.testing.expectError(error.FrameTooLarge, lineSpansFrameSize(std.math.maxInt(usize), std.math.maxInt(usize)));
+}
+
+test "encode boundaries: every count and length field converts at its maximum and fails one past it" {
+    try std.testing.expectEqual(@as(u16, std.math.maxInt(u16)), try fieldValue(u16, std.math.maxInt(u16)));
+    try std.testing.expectError(error.FrameTooLarge, fieldValue(u16, @as(usize, std.math.maxInt(u16)) + 1));
+    try std.testing.expectEqual(@as(u32, std.math.maxInt(u32)), try fieldValue(u32, std.math.maxInt(u32)));
+    try std.testing.expectError(error.FrameTooLarge, fieldValue(u32, @as(usize, std.math.maxInt(u32)) + 1));
+}
+
+test "encode boundaries: injection_ranges counts past the old u16 field, and a name past its u16 length fails" {
+    const alloc = std.testing.allocator;
+    // One more range than a u16 counts: a Markdown file with 22,000 paragraphs of inline HTML reports 66,000.
+    const count: usize = @as(usize, std.math.maxInt(u16)) + 1;
+    const ranges = try alloc.alloc(InjectionRange, count);
+    defer alloc.free(ranges);
+    for (ranges, 0..) |*range, i| range.* = .{ .start_byte = @intCast(i), .end_byte = @intCast(i + 1), .language = "html" };
+    const frame = try encodeInjectionRanges(alloc, 7, ranges);
+    defer alloc.free(frame);
+    try std.testing.expectEqual(OP_INJECTION_RANGES, frame[0]);
+    try std.testing.expectEqual(@as(u32, 7), std.mem.readInt(u32, frame[1..5], .big));
+    try std.testing.expectEqual(@as(u32, @intCast(count)), std.mem.readInt(u32, frame[5..9], .big));
+    try std.testing.expectEqual(injection_ranges_header_size + count * (10 + "html".len), frame.len);
+    const last = frame[frame.len - (10 + "html".len) ..];
+    try std.testing.expectEqual(@as(u32, @intCast(count - 1)), std.mem.readInt(u32, last[0..4], .big));
+    try std.testing.expectEqualStrings("html", last[10..]);
+
+    const longest = try alloc.alloc(u8, std.math.maxInt(u16) + 1);
+    defer alloc.free(longest);
+    @memset(longest, 'a');
+    const at_max = try encodeInjectionRanges(alloc, 7, &.{.{ .start_byte = 0, .end_byte = 1, .language = longest[0..std.math.maxInt(u16)] }});
+    alloc.free(at_max);
+    try std.testing.expectError(error.FrameTooLarge, encodeInjectionRanges(alloc, 7, &.{.{ .start_byte = 0, .end_byte = 1, .language = longest }}));
+}
+
+test "encode boundaries: highlight_names, conceal_spans, grammar_loaded and language_at_response at their u16 limits" {
+    const alloc = std.testing.allocator;
+    const longest = try alloc.alloc(u8, std.math.maxInt(u16) + 1);
+    defer alloc.free(longest);
+    @memset(longest, 'a');
+    const at_max = longest[0..std.math.maxInt(u16)];
+
+    // highlight_names: a name at the length limit encodes, one past it fails; so does the count.
+    alloc.free(try encodeHighlightNames(alloc, 1, &.{at_max}));
+    try std.testing.expectError(error.FrameTooLarge, encodeHighlightNames(alloc, 1, &.{longest}));
+    const names = try alloc.alloc([]const u8, std.math.maxInt(u16) + 1);
+    defer alloc.free(names);
+    @memset(names, "n");
+    alloc.free(try encodeHighlightNames(alloc, 1, names[0..std.math.maxInt(u16)]));
+    try std.testing.expectError(error.FrameTooLarge, encodeHighlightNames(alloc, 1, names));
+
+    // conceal_spans: a replacement at the length limit encodes, one past it fails.
+    const ConcealSpan = @import("highlighter.zig").ConcealSpan;
+    alloc.free(try encodeConcealSpans(alloc, 1, 1, &[_]ConcealSpan{.{ .start_byte = 0, .end_byte = 1, .replacement = at_max }}));
+    try std.testing.expectError(error.FrameTooLarge, encodeConcealSpans(alloc, 1, 1, &[_]ConcealSpan{.{ .start_byte = 0, .end_byte = 1, .replacement = longest }}));
+
+    // grammar_loaded and language_at_response write into a caller's buffer: a name past the field is rejected.
+    const buf = try alloc.alloc(u8, longest.len + 16);
+    defer alloc.free(buf);
+    _ = try encodeGrammarLoaded(buf, true, at_max);
+    try std.testing.expectError(error.Malformed, encodeGrammarLoaded(buf, true, longest));
+    _ = try encodeLanguageAtResponse(buf, 1, at_max);
+    try std.testing.expectError(error.Malformed, encodeLanguageAtResponse(buf, 1, longest));
 }
 
 test "encode boundaries: highlight_line_spans rejects spans it cannot group by line" {
