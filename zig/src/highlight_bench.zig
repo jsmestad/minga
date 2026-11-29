@@ -218,18 +218,17 @@ fn applyDelta(alloc: std.mem.Allocator, source: *std.ArrayListUnmanaged(u8), del
 const Counts = struct {
     work: [@typeInfo(WorkQuery).@"enum".field_names.len]highlighter_mod.QueryWork = undefined,
     injection_regions: u64 = 0,
-    /// Injected layers parsed, with or without the layer's previous tree; of those, the ones parsed with no old
-    /// tree; and the layers kept from the previous highlight without a parse.
+    /// Injected layers parsed (always from nothing), and the layers kept from the previous highlight without a parse.
     injected_parses: u64 = 0,
-    injected_cold_parses: u64 = 0,
     injected_layers_kept: u64 = 0,
-    /// Injected trees the buffer holds after the parse.
+    /// Injected trees the buffer holds after the parse, and of those the ones with a syntax error, which the next
+    /// highlight parses again even if no edit touches them.
     injected_layers: u64 = 0,
-    /// Regions, layers, parses and cold parses per injected language, in the order the languages were first
-    /// highlighted; the names are in `Sample.injected_languages`.
+    injected_layers_with_errors: u64 = 0,
+    /// Regions and parses per injected language, in the order the languages were first highlighted; the names are in
+    /// `Sample.injected_languages`.
     injected_language_regions: [8]u64 = @splat(0),
     injected_language_parses: [8]u64 = @splat(0),
-    injected_language_cold_parses: [8]u64 = @splat(0),
     spans: u64 = 0,
     conceal_spans: u64 = 0,
     injection_ranges: u64 = 0,
@@ -333,13 +332,14 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     for (std.enums.values(WorkQuery), 0..) |query, i| counts.work[i] = work.queries.get(query);
     counts.injection_regions = work.injection_regions;
     counts.injected_parses = work.injected_parses;
-    counts.injected_cold_parses = work.injected_cold_parses;
     counts.injected_layers_kept = work.injected_layers_kept;
     counts.injected_layers = injections.count();
+    for (injections.layers.items) |layer| {
+        if (highlighter_mod.c.ts_node_has_error(highlighter_mod.c.ts_tree_root_node(layer.tree))) counts.injected_layers_with_errors += 1;
+    }
     for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| {
         counts.injected_language_regions[i] = entry.regions;
         counts.injected_language_parses[i] = entry.parses;
-        counts.injected_language_cold_parses[i] = entry.cold_parses;
     }
     counts.spans = result.spans.len;
     counts.conceal_spans = result.conceal_spans.len;
@@ -481,8 +481,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         const separator = if (i + 1 == counts.work.len) "" else ",";
         try out.print("\"{s}\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d}}}{s}", .{ @tagName(query), work.cursors, work.matches, work.captures, separator });
     }
-    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},\"injected_cold_parses\":{d},\"injected_layers_kept\":{d},\"injected_layers\":{d},", .{
-        counts.injection_regions, counts.injected_parses, counts.injected_cold_parses, counts.injected_layers_kept, counts.injected_layers,
+    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},\"injected_layers_kept\":{d},\"injected_layers\":{d},\"injected_layers_with_errors\":{d},", .{
+        counts.injection_regions, counts.injected_parses, counts.injected_layers_kept, counts.injected_layers, counts.injected_layers_with_errors,
     });
     try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},", .{
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds,
@@ -517,8 +517,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         for (samples, 0..) |sample, i| values[i] = if (l < sample.injected_language_count) sample.injected_languages[l].query_ns else 0;
         std.mem.sortUnstable(u64, values, {}, std.sort.asc(u64));
         const separator = if (l + 1 == first.injected_language_count) "" else ",";
-        try out.print("{{\"language\":\"{s}\",\"regions\":{d},\"parses\":{d},\"cold_parses\":{d},\"parse_us\":{{\"min\":{d:.1},\"median\":{d:.1}}},\"query_us\":{{\"min\":{d:.1},\"median\":{d:.1}}}}}{s}", .{
-            entry.language, entry.regions, first.counts.injected_language_parses[l], first.counts.injected_language_cold_parses[l], micros(parse_min), micros(parse_median), micros(values[0]), micros(values[values.len / 2]), separator,
+        try out.print("{{\"language\":\"{s}\",\"regions\":{d},\"parses\":{d},\"parse_us\":{{\"min\":{d:.1},\"median\":{d:.1}}},\"query_us\":{{\"min\":{d:.1},\"median\":{d:.1}}}}}{s}", .{
+            entry.language, entry.regions, first.counts.injected_language_parses[l], micros(parse_min), micros(parse_median), micros(values[0]), micros(values[values.len / 2]), separator,
         });
     }
     try out.print("]}}\n", .{});
