@@ -345,6 +345,16 @@ func (s residentRows) lineGroupStart(line int) int {
 	return rank
 }
 
+// groupLine returns the first source line of the group that holds a line, so a line hidden in a closed fold resolves to the fold's own line.
+// A windowed store, or a line at or past lineCount, returns the line unchanged.
+func (s residentRows) groupLine(line int) int {
+	if !s.complete() || line < 0 || line >= s.lineCount() {
+		return line
+	}
+	_, first, _ := s.lineRow(line)
+	return first
+}
+
 // anchorRank translates the committed logical top and its visual-row offset to an absolute rank without borrowing rows from the next group.
 func (s residentRows) anchorRank(scroll protocol.ScrollPresentation) (int, bool) {
 	line, offset := int(scroll.AnchorTop), int(scroll.AnchorVisualRowOffset)

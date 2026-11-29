@@ -154,7 +154,7 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	}
 
 	sourceStart := m.presentationSourceStart(window, height)
-	width, _, _ = windowRowComposition(window, width, height, sourceStart)
+	width, _, _ = m.windowRowComposition(window, width, height, sourceStart)
 	gutterWidth := gutterRenderWidth(gutter)
 	contentWidth := windowTextWidth(width, gutter)
 	textStart := placement.col + gutterWidth

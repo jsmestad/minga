@@ -249,7 +249,12 @@ func (m Model) normalizePresentationMouse(row int, col int) (int, int) {
 	if !ok || !scroll.keysMatch(window.Scroll) {
 		return row, col
 	}
-	normalizedRow := clampInt(row+scroll.rowOffset, placement.row, placement.row+placement.height-1)
+	rowOffset := scroll.rowOffset
+	if bounds, ok := m.unwrappedResidentScroll(window); ok {
+		// Use the offset the pane paints with, which a commit may have clamped to the current store.
+		rowOffset = bounds.top(rowOffset) - bounds.anchor
+	}
+	normalizedRow := clampInt(row+rowOffset, placement.row, placement.row+placement.height-1)
 	normalizedBodyCol := clampInt(bodyCol+m.presentationColumnOffset(scroll.colOffset), placement.col, placement.col+placement.width-1)
 	return normalizedRow, normalizedBodyCol + leftChrome
 }
