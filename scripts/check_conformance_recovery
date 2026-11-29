@@ -25,6 +25,10 @@ SOURCE = "lib/minga_editor/renderer/recovery_decision.ex"
 OLD = "generation: lease.generation + 1,"
 NEW = "generation: lease.generation + 2,"
 TARGET = "retryable_base_sequence"
+REQUIRED_RECOVERY_CASES = {
+    TARGET, "window_reference_miss", "resident_pane_close", "stale_epoch_after_recovery",
+    "resize_between_frames", "reattach_after_dropped_ack", "wheel_during_commit_then_click",
+}
 CAPTURE_MARKER = "MINGA_RECOVERY_CAPTURE="
 GENERATION_ASSERTION = TARGET + " step 2: last_committed.generation"
 WIRE_FIELDS = ("payload_base64", "after_commands_base64", "command_sizes")
@@ -359,8 +363,10 @@ def main():
         shutil.copytree(ROOT / "test/conformance/corpus", baseline_dir)
         index = json.loads((baseline_dir / "index.json").read_text())
         recovery_entries = [entry for entry in index["transcripts"] if entry["category"] == "recovery"]
-        if len(recovery_entries) != 6:
-            raise RuntimeError("Expected all six real recovery scenarios")
+        recovery_names = {entry["name"] for entry in recovery_entries}
+        missing = REQUIRED_RECOVERY_CASES - recovery_names
+        if missing or len(recovery_names) != len(recovery_entries):
+            raise RuntimeError(f"Expected each required recovery scenario once; missing: {sorted(missing)}")
         baseline = {entry["name"]: json.loads((baseline_dir / entry["file"]).read_text())
                     for entry in recovery_entries}
         target_entry = next(entry for entry in recovery_entries if entry["name"] == TARGET)
@@ -480,8 +486,8 @@ def main():
             "increment_budget_seconds": 30,
             "comparison": "same runner, same compiled suite, index selection excludes/includes recovery"}
         save()
-        if added_cases != 6 or reported_delta != 6:
-            raise RuntimeError("Native paired controls did not execute exactly six additional recovery cases")
+        if added_cases != len(recovery_entries) or reported_delta != len(recovery_entries):
+            raise RuntimeError("Native paired controls did not execute every indexed recovery scenario exactly once")
         if after_seconds - before_seconds >= 30:
             raise RuntimeError("Generic-corpus increment exceeds the 30-second acceptance budget")
         native = native_run(output, "native-mutant", original, mutant_dir, evidence["commands"], named_only=True)

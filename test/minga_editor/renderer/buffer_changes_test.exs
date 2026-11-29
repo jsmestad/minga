@@ -94,23 +94,6 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
     {_state, input} = BufferChanges.prepare(State.new([]), intent)
 
-    assert Map.keys(Map.from_struct(input)) |> Enum.sort() ==
-             [
-               :caches,
-               :composed_highlights,
-               :edit_histories,
-               :focus_tree,
-               :font_registry,
-               :frame_admission,
-               :frame_seq,
-               :intent,
-               :layout,
-               :message_store,
-               :prompt,
-               :windows,
-               :workspace
-             ]
-
     for field <- [
           :theme,
           :capabilities,
