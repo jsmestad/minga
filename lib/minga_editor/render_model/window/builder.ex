@@ -645,6 +645,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     ResidentBuild.plan(RendererWindow.resident_build(window), %{
       compose_fp: composition_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
+      palette_fp: highlight_palette_fingerprint(ctx.highlight),
+      restyle?: not scroll.wrap_on,
       reset?: scroll.full_refresh,
       hydration_reason: RendererWindow.hydration_reason(window),
       edit_deltas: RendererWindow.pending_edit_deltas(window),
@@ -679,6 +681,14 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       line_count: snapshot.line_count,
       compose_fp: retain_ctx.compose_fp,
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
+      palette_fp: highlight_palette_fingerprint(ctx.highlight),
+      # A wrapped line is several rows keyed by its wrap hash; this slice compares one row per line.
+      restyle?: not scroll.wrap_on,
+      line_hashes: fn ->
+        Minga.Telemetry.span([:minga, :render, :stage], %{stage: :restyle_hash}, fn ->
+          sequential_line_hashes(lines, snapshot.first_line_byte_offset, ctx, retain_ctx)
+        end)
+      end,
       reset?: scroll.full_refresh,
       hydration_reason: Keyword.get(opts, :hydration_reason),
       keyframe?: Keyword.get(opts, :keyframe?, false),
@@ -982,6 +992,36 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec highlight_content_fingerprint(Highlight.t() | nil) :: integer() | nil
   defp highlight_content_fingerprint(nil), do: nil
   defp highlight_content_fingerprint(%Highlight{} = hl), do: Highlight.fingerprint(hl)
+
+  @spec highlight_palette_fingerprint(Highlight.t() | nil) :: integer() | nil
+  defp highlight_palette_fingerprint(nil), do: nil
+  defp highlight_palette_fingerprint(%Highlight{} = hl), do: Highlight.palette_fingerprint(hl)
+
+  # The row input hash of every line of a complete sequential source, without composing any row. The resident
+  # build compares these with the hashes its stored rows were painted from.
+  @spec sequential_line_hashes([String.t()], non_neg_integer(), Context.t(), retain_ctx()) ::
+          [non_neg_integer()]
+  defp sequential_line_hashes(lines, first_byte_off, ctx, retain_ctx) do
+    segments =
+      if ctx.highlight do
+        Highlight.styles_for_visible_lines(
+          ctx.highlight,
+          build_lines_with_offsets(lines, first_byte_off)
+        )
+      else
+        List.duplicate(nil, length(lines))
+      end
+
+    lines
+    |> Enum.zip(segments)
+    |> Enum.map(fn {line_text, hl_segments} ->
+      row_input_hash(retain_ctx, sequential_row_key(line_text, hl_segments))
+    end)
+  end
+
+  # What a sequential row is painted from. `compose_sequential_entry/7` and `sequential_line_hashes/4` must agree.
+  @spec sequential_row_key(String.t(), [Highlight.styled_segment()] | nil) :: term()
+  defp sequential_row_key(line_text, hl_segments), do: {:seq, line_text, hl_segments}
 
   @spec resolve_retained_and_digest(map() | nil, [visual_row_entry()], retain_ctx()) ::
           {%{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}}, non_neg_integer(),
@@ -1474,7 +1514,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_or_reuse(
         retain_ctx,
         row_id,
-        {:seq, line_text, hl_segments},
+        sequential_row_key(line_text, hl_segments),
         font_registry,
         fn registry ->
           {composed_text, spans, registry} =

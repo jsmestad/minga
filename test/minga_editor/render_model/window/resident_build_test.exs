@@ -22,6 +22,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         line_count: 300,
         compose_fp: 1,
         highlight_fp: nil,
+        palette_fp: nil,
+        restyle?: true,
+        line_hashes: fn -> flunk("hydration must not compare rows") end,
         reset?: false,
         hydration_reason: nil,
         keyframe?: false,
@@ -174,44 +177,198 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     end
   end
 
+  describe "restyle_splices/3" do
+    test "turns each line painted from different segments into a splice, joined to its neighbours" do
+      # Each case: stored hashes, the frame's edit splices, the current hashes, the expected splices.
+      cases = [
+        {"identical rows need nothing", [1, 2, 3], [], [1, 2, 3], []},
+        {"each changed line is its own splice", [1, 2, 3, 4, 5], [], [1, 9, 3, 4, 8],
+         [{1, 1, 1}, {4, 1, 1}]},
+        {"changed neighbours join", [1, 2, 3, 4], [], [1, 9, 8, 4], [{1, 2, 2}]},
+        {"an edit keeps its splice and later lines map past it", [1, 2, 3, 4, 5], [{2, 1, 3}],
+         [1, 2, 0, 0, 0, 4, 9], [{2, 1, 3}, {4, 1, 1}]},
+        {"a changed line before an insertion joins it", [1, 2, 3], [{2, 0, 2}], [1, 9, 0, 0, 3],
+         [{1, 1, 3}]},
+        {"a changed line after an insertion joins it", [1, 2, 3], [{2, 0, 1}], [1, 2, 0, 9],
+         [{2, 1, 2}]},
+        {"a deletion at the end of the store", [1, 2, 3, 4, 5, 6], [{4, 2, 0}], [1, 2, 3, 9],
+         [{3, 3, 1}]},
+        {"two edits with changed lines between and after", [1, 2, 3, 4, 5, 6],
+         [{0, 1, 1}, {3, 1, 2}], [0, 2, 9, 0, 0, 5, 8], [{0, 1, 1}, {2, 2, 3}, {5, 1, 1}]},
+        {"a row with no recorded hash is repainted", [1, nil, 3], [], [1, 2, 3], [{1, 1, 1}]}
+      ]
+
+      for {name, stored, edits, current, expected} <- cases do
+        assert ResidentBuild.restyle_splices(painted_store(stored), edits, current) == expected,
+               name
+      end
+    end
+  end
+
+  describe "new highlight spans" do
+    setup do
+      original = for line <- 0..5, do: painted(line, 100 + line)
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, 6, original, %{highlight_fp: 1})
+      %{base: base}
+    end
+
+    test "plan to restyle rows instead of hydrating", %{base: base} do
+      assert ResidentBuild.plan(base, plan_inputs([], 6, %{highlight_fp: 2})) == {:restyle, []}
+    end
+
+    test "arriving in the same frame as an edit keep the edit's splices", %{base: base} do
+      deltas = [line_delta(1, 1, 3)]
+
+      assert ResidentBuild.plan(base, plan_inputs(deltas, 8, %{highlight_fp: 2})) ==
+               {:restyle, [{1, 1, 3}]}
+    end
+
+    test "hydrate when rows cannot be compared one by one", %{base: base} do
+      for overrides <- [
+            %{highlight_fp: 2, restyle?: false},
+            %{highlight_fp: 2, palette_fp: 7},
+            %{highlight_fp: 2, compose_fp: 2},
+            %{highlight_fp: 2, reset?: true}
+          ] do
+        assert {:hydrate, _reason} = ResidentBuild.plan(base, plan_inputs([], 6, overrides))
+      end
+
+      assert {:hydrate, _reason} =
+               ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 3)], 6, %{highlight_fp: 2}))
+    end
+
+    test "replace only the rows painted from different segments", %{base: base} do
+      repainted = painted(2, 999, "line 2 restyled")
+
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, 6, [repainted], %{
+          highlight_fp: 2,
+          build_all: fn _ -> flunk("a restyle must not rebuild the document") end,
+          line_hashes: fn -> [100, 101, 999, 103, 104, 105] end
+        })
+
+      assert %{base_row_count: 6, result_row_count: 6, splices: [splice]} = result.row_delta
+
+      assert {splice.start_index, splice.delete_count, RowSplice.insert_count(splice)} ==
+               {2, 1, 1}
+
+      assert result.inserted_payloads == repainted
+      assert updated.highlight_fp == 2
+
+      for kept <- [0, 1, 3, 4, 5] do
+        assert ResidentStore.entry_at(base.store, kept) ==
+                 ResidentStore.entry_at(updated.store, kept)
+      end
+    end
+
+    test "that paint every row the same send nothing and are not compared again", %{base: base} do
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, 6, [], %{
+          highlight_fp: 2,
+          line_hashes: fn -> [100, 101, 102, 103, 104, 105] end
+        })
+
+      assert %{base_row_count: 6, result_row_count: 6, splices: []} = result.row_delta
+      assert result.inserted_payloads == []
+      assert ResidentStore.digest(updated.store) == ResidentStore.digest(base.store)
+      assert ResidentBuild.plan(updated, plan_inputs([], 6, %{highlight_fp: 2})) == :reuse
+    end
+
+    test "restyle and splice an edit in one row delta", %{base: base} do
+      # Line 1 becomes two lines, and stored line 4 (now line 5) is painted differently.
+      inserted = [painted(1, 201), painted(2, 202), painted(5, 999)]
+
+      {updated, result, _} =
+        run_groups(base, {:restyle, [{1, 1, 2}]}, 7, inserted, %{
+          highlight_fp: 2,
+          line_hashes: fn -> [100, 201, 202, 102, 103, 999, 105] end
+        })
+
+      assert result.source_splices == [{1, 1, 2}, {4, 1, 1}]
+      assert %{base_row_count: 6, result_row_count: 7, splices: [_, _]} = result.row_delta
+      assert ResidentStore.line_count(updated.store) == 7
+      assert ResidentStore.entry_at(base.store, 5) == ResidentStore.entry_at(updated.store, 6)
+    end
+
+    test "reject a source that is not the whole document", %{base: base} do
+      assert_raise ArgumentError,
+                   "resident restyle requires a complete source from line zero",
+                   fn ->
+                     ResidentBuild.run(base, %{
+                       source: {:ranges, [{2, ["one line"]}]},
+                       plan: {:restyle, []},
+                       keyframe?: false
+                     })
+                   end
+    end
+  end
+
   defp line_delta(start, old_end, new_end) do
     Minga.Buffer.EditDelta.replacement(0, 0, {start, 0}, {old_end, 0}, "", {new_end, 0})
   end
 
-  defp plan_inputs(deltas, line_count) do
-    %{
-      compose_fp: 1,
-      highlight_fp: nil,
-      reset?: false,
-      hydration_reason: nil,
-      edit_deltas: deltas,
-      line_count: line_count
-    }
+  defp plan_inputs(deltas, line_count, overrides \\ %{}) do
+    Map.merge(
+      %{
+        compose_fp: 1,
+        highlight_fp: nil,
+        palette_fp: nil,
+        restyle?: true,
+        reset?: false,
+        hydration_reason: nil,
+        edit_deltas: deltas,
+        line_count: line_count
+      },
+      overrides
+    )
   end
 
-  defp run_groups(previous, plan, count, groups) do
+  defp run_groups(previous, plan, count, groups, overrides \\ %{}) do
     payloads = List.flatten(groups)
     source = {:complete, List.duplicate("", count)}
 
-    ResidentBuild.run(previous, %{
-      source: source,
-      plan: plan,
-      line_count: count,
-      compose_fp: 1,
-      highlight_fp: nil,
-      reset?: false,
-      hydration_reason: nil,
-      retained_rows: %{},
-      edit_deltas: [],
-      keyframe?: false,
-      font_registry: FontRegistry.new(),
-      build_all: fn registry -> {payloads, registry} end,
-      build_dirty: fn dirty, registry ->
-        by_line = Map.new(groups, fn [entry | _] = rows -> {entry.buf_line, rows} end)
-        assert dirty == MapSet.new(Map.keys(by_line))
-        {by_line, registry}
-      end
-    })
+    ResidentBuild.run(
+      previous,
+      Map.merge(
+        %{
+          source: source,
+          plan: plan,
+          line_count: count,
+          compose_fp: 1,
+          highlight_fp: nil,
+          palette_fp: nil,
+          restyle?: true,
+          line_hashes: fn -> flunk("only a restyle plan compares rows") end,
+          reset?: false,
+          hydration_reason: nil,
+          retained_rows: %{},
+          edit_deltas: [],
+          keyframe?: false,
+          font_registry: FontRegistry.new(),
+          build_all: fn registry -> {payloads, registry} end,
+          build_dirty: fn dirty, registry ->
+            by_line = Map.new(groups, fn [entry | _] = rows -> {entry.buf_line, rows} end)
+            assert dirty == MapSet.new(Map.keys(by_line))
+            {by_line, registry}
+          end
+        },
+        overrides
+      )
+    )
+  end
+
+  # A one-row group for `line` whose row was painted from `input_hash`.
+  defp painted(line, input_hash, text \\ nil) do
+    [entry] = group(line, line + 1, [text || "line #{line}"])
+    [VisualRow.with_retention(entry, input_hash, false)]
+  end
+
+  defp painted_store(hashes) do
+    hashes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {hash, line} -> painted(line, hash) end)
+    |> Enum.map(&ResidentBuild.store_entry/1)
+    |> ResidentStore.from_entries()
   end
 
   defp group(line, source_id, texts) do

@@ -15,12 +15,14 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           store: ResidentStore.t(),
           compose_fp: integer() | nil,
           highlight_fp: integer() | nil,
+          palette_fp: integer() | nil,
           line_count: non_neg_integer(),
           revision: pos_integer()
         }
   defstruct store: %ResidentStore{},
             compose_fp: nil,
             highlight_fp: nil,
+            palette_fp: nil,
             line_count: 0,
             revision: 1
 
@@ -31,7 +33,17 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   """
   @type source_splice :: EditDelta.line_splice()
 
-  @type plan :: :reuse | {:hydrate, atom()} | {:splices, [source_splice()]}
+  @typedoc """
+  What a frame does to the store.
+
+  `{:restyle, edit_splices}` is the plan for new highlight spans: the frame's own edit splices (possibly none), to
+  which `run/2` adds a one-line splice for every other line whose row was painted from different styled segments.
+  """
+  @type plan ::
+          :reuse
+          | {:hydrate, atom()}
+          | {:splices, [source_splice()]}
+          | {:restyle, [source_splice()]}
 
   @typedoc "Fetched source text: the whole document, or the line ranges the plan's splices insert."
   @type source ::
@@ -43,6 +55,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:line_count) => non_neg_integer(),
           required(:compose_fp) => integer(),
           required(:highlight_fp) => integer() | nil,
+          required(:palette_fp) => integer() | nil,
+          required(:restyle?) => boolean(),
+          required(:line_hashes) => (-> [non_neg_integer()]),
           required(:reset?) => boolean(),
           required(:hydration_reason) => atom() | nil,
           required(:keyframe?) => boolean(),
@@ -67,7 +82,11 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           reuse(prev, inputs.font_registry)
 
         {:splices, source_splices} ->
-          splice(prev, inputs, source_splices)
+          splice(prev, inputs, source_splices, :splices)
+
+        {:restyle, edit_splices} ->
+          source_splices = restyle_splices(prev.store, edit_splices, inputs.line_hashes.())
+          splice(prev, inputs, source_splices, :restyle)
       end
 
     {state, result} =
@@ -79,6 +98,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @spec validate_source!(source(), plan()) :: :ok
   defp validate_source!(_source, {:hydrate, _reason}), do: :ok
   defp validate_source!(_source, :reuse), do: :ok
+
+  # Restyling compares every line, so it needs the whole document, as hydration does.
+  defp validate_source!({:complete, _lines}, {:restyle, _edit_splices}), do: :ok
+
+  defp validate_source!(_source, {:restyle, _edit_splices}),
+    do: raise(ArgumentError, "resident restyle requires a complete source from line zero")
 
   defp validate_source!({:complete, lines}, plan),
     do: validate_source!({:ranges, [{0, lines}]}, plan)
@@ -106,14 +131,107 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
 
   defp transition(nil, _), do: :hydrate
 
+  # New highlight spans alone do not rebuild the document: rows are compared one by one and only the rows painted
+  # from different segments are replaced. A new theme or face registry repaints every row, so it hydrates.
   defp transition(prev, inputs) do
-    if inputs.reset? or prev.compose_fp != inputs.compose_fp or
-         prev.highlight_fp != inputs.highlight_fp do
-      :hydrate
-    else
-      delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
+    cond do
+      inputs.reset? or prev.compose_fp != inputs.compose_fp or
+          prev.palette_fp != inputs.palette_fp ->
+        :hydrate
+
+      prev.highlight_fp != inputs.highlight_fp ->
+        restyle_transition(prev, inputs)
+
+      true ->
+        delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count)
     end
   end
+
+  defp restyle_transition(_prev, %{restyle?: false}), do: :hydrate
+
+  defp restyle_transition(prev, inputs) do
+    case delta_transition(inputs.edit_deltas, prev.line_count, inputs.line_count) do
+      :reuse -> {:restyle, []}
+      {:splices, edit_splices} -> {:restyle, edit_splices}
+      :hydrate -> :hydrate
+    end
+  end
+
+  @doc """
+  Returns the splices that bring the store up to date with new highlight spans.
+
+  `edit_splices` are the frame's own edits, addressed in the store before them. `line_hashes` holds the row input
+  hash of every current line, in order. A line outside the edits whose stored row was painted from a different
+  hash gets a one-line splice. Splices that touch are merged, so the result is ascending and disjoint.
+
+  The comparison is by row, not by span: a stored hash is exactly what that row was painted from, so rows painted
+  from spans that an earlier edit left misaligned are repainted without any mapping between old and new offsets.
+  """
+  @spec restyle_splices(ResidentStore.t(), [source_splice()], [non_neg_integer()]) ::
+          [source_splice()]
+  def restyle_splices(%ResidentStore{} = store, edit_splices, line_hashes)
+      when is_list(edit_splices) and is_list(line_hashes) do
+    store
+    |> stored_line_hashes()
+    |> changed_lines(line_hashes, 0, edit_splices, [])
+    |> merge_touching([])
+  end
+
+  # One hash per source line: the hash of the row that starts the line. Rows that continue a line carry none.
+  defp stored_line_hashes(store) do
+    for %{source_lines: 1, payload: payload} <- ResidentStore.entries(store) do
+      stored_input_hash(payload)
+    end
+  end
+
+  defp stored_input_hash(%VisualRow{input_hash: input_hash}), do: input_hash
+  defp stored_input_hash(_payload), do: nil
+
+  # Walks stored and current lines together. Returns splices in descending order.
+  defp changed_lines(stored, current, line, [], acc),
+    do: mismatched_lines(stored, current, line, acc)
+
+  defp changed_lines(
+         stored,
+         current,
+         line,
+         [{start, delete_count, insert_count} = edit | edits],
+         acc
+       ) do
+    {stored_before, stored_rest} = Enum.split(stored, start - line)
+    {current_before, current_rest} = Enum.split(current, start - line)
+    acc = mismatched_lines(stored_before, current_before, line, acc)
+
+    changed_lines(
+      Enum.drop(stored_rest, delete_count),
+      Enum.drop(current_rest, insert_count),
+      start + delete_count,
+      edits,
+      [edit | acc]
+    )
+  end
+
+  defp mismatched_lines([hash | stored], [hash | current], line, acc) when hash != nil,
+    do: mismatched_lines(stored, current, line + 1, acc)
+
+  defp mismatched_lines([_stored | stored], [_current | current], line, acc),
+    do: mismatched_lines(stored, current, line + 1, [{line, 1, 1} | acc])
+
+  defp mismatched_lines(_stored, _current, _line, acc), do: acc
+
+  # Takes splices in descending order and returns them ascending, with touching neighbours joined.
+  defp merge_touching([], merged), do: merged
+
+  defp merge_touching([{start, delete_count, insert_count} | earlier], [
+         {next_start, next_delete, next_insert} | later
+       ])
+       when start + delete_count == next_start do
+    merge_touching(earlier, [
+      {start, delete_count + next_delete, insert_count + next_insert} | later
+    ])
+  end
+
+  defp merge_touching([splice | earlier], merged), do: merge_touching(earlier, [splice | merged])
 
   defp delta_transition([], count, count), do: :reuse
   defp delta_transition([], _, _), do: :hydrate
@@ -151,6 +269,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
       store: store,
       compose_fp: inputs.compose_fp,
       highlight_fp: inputs.highlight_fp,
+      palette_fp: inputs.palette_fp,
       line_count: inputs.line_count,
       revision: if(prev == nil, do: 1, else: prev.revision + 1)
     }
@@ -207,7 +326,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
      }}
   end
 
-  defp splice(prev, inputs, source_splices) do
+  defp splice(prev, inputs, source_splices, operation) do
     # Splices address the store before the edits; the lines they insert are read at their current positions.
     inserted_ranges = EditDelta.inserted_line_ranges(source_splices)
 
@@ -257,7 +376,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
       )
 
     inserted_payloads = Enum.reverse(payloads)
-    Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: :splices})
+    Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: operation})
 
     state = %{
       prev
