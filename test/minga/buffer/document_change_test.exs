@@ -21,6 +21,9 @@ defmodule Minga.Buffer.DocumentChangeTest do
       binary_part(text, delta.old_end_byte, byte_size(text) - delta.old_end_byte)
   end
 
+  defp removed_text(text, %EditDelta{} = delta),
+    do: binary_part(text, delta.start_byte, delta.old_end_byte - delta.start_byte)
+
   defp positions(%EditDelta{} = delta),
     do: {delta.start_position, delta.old_end_position, delta.new_end_position}
 
@@ -92,30 +95,51 @@ defmodule Minga.Buffer.DocumentChangeTest do
       assert positions(removed) == {{1, 0}, {5_001, 0}, {1, 0}}
     end
 
-    test "a rewrite of more lines than the split allows, or in more regions than are worth describing, is too large" do
-      old = Enum.map_join(1..1_200, &"line #{&1}\n")
-      rewritten = Enum.map_join(1..1_200, &"LINE #{&1}\n")
-      assert change(old, rewritten) == :too_large
+    test "a range that needs splitting is described up to the line bound and too large past it" do
+      alternate = fn count ->
+        old = Enum.map_join(1..count, &"line #{&1}\n")
 
-      # 65 changed lines, each separated from the next by an unchanged one.
-      few = Enum.map_join(1..130, &"line #{&1}\n")
+        new =
+          Enum.map_join(1..count, fn n ->
+            if rem(n, 2) == 1, do: "LINE #{n}\n", else: "line #{n}\n"
+          end)
 
-      scattered =
-        Enum.map_join(1..130, fn n ->
-          if rem(n, 2) == 1, do: "LINE #{n}\n", else: "line #{n}\n"
-        end)
+        {old, new}
+      end
 
-      assert change(few, scattered) == :too_large
-
-      # 64 changed lines are described.
-      within =
-        Enum.map_join(1..130, fn n ->
-          if rem(n, 2) == 1 and n < 128, do: "LINE #{n}\n", else: "line #{n}\n"
-        end)
-
-      assert {:ok, deltas} = change(few, within)
+      # 127 lines on each side: every other line changed, 64 regions.
+      {old, new} = alternate.(127)
+      assert {:ok, deltas} = change(old, new)
       assert Enum.count(deltas) == 64
-      assert replay(few, deltas) == within
+      assert replay(old, deltas) == new
+
+      {old, new} = alternate.(131)
+      assert change(old, new) == :too_large
+      assert change(new, old) == :too_large
+    end
+
+    property "a change and its reverse are exact inverses, and agree on what is too large" do
+      # Few distinct lines, so a line diff has many ways to pair them and could pair differently each way.
+      line = StreamData.member_of(["end\n", "}\n", "\n", "a\n", "b\n", "do\n"])
+      text = StreamData.map(StreamData.list_of(line, max_length: 40), &Enum.join/1)
+
+      check all(one <- text, other <- text, max_runs: 500) do
+        case {change(one, other), change(other, one)} do
+          {:unchanged, :unchanged} ->
+            assert one == other
+
+          {{:ok, there}, {:ok, back}} ->
+            assert replay(one, there) == other
+            assert replay(other, back) == one
+
+            # Region for region, what one direction removes the other inserts.
+            assert Enum.map(there, &{removed_text(one, &1), &1.inserted_text}) ==
+                     Enum.map(back, &{&1.inserted_text, removed_text(other, &1)})
+
+          {:too_large, :too_large} ->
+            :ok
+        end
+      end
     end
 
     property "replaying the deltas on the old text gives the new text, with positions that match their byte offsets" do

@@ -8,7 +8,11 @@ defmodule Minga.Buffer.DocumentChange do
 
   ## Bounds
 
-  Describing a change is only worth it while it is cheaper for consumers than a full resync, and the split itself must not stall the buffer. A change is `:too_large` when the replaced or inserted text is over the caller's byte limit, when a range that needs splitting holds more than 2,000 lines on both sides together, or when it splits into more than 64 regions: each region is one change event and one pass over the buffer's decorations.
+  Describing a change is only worth it while it is cheaper for consumers than a full resync, and the split itself must not stall the buffer. A change is `:too_large` when the replaced or inserted text is over the caller's byte limit, or when a range that needs splitting holds more than 256 lines on both sides together. That also bounds the regions, each of which is one change event and one pass over the buffer's decorations, to 64.
+
+  ## A change and its reverse
+
+  The regions of `describe(a, b, n)` and `describe(b, a, n)` are exact inverses, and the two calls make the same `:too_large` decision. A line diff can pair repeated lines differently in each direction, so the regions are always computed in one canonical direction and inverted when the change runs the other way. An undo therefore moves anchored things back along the path the edit moved them.
   """
 
   alias Minga.Buffer.Document
@@ -16,9 +20,10 @@ defmodule Minga.Buffer.DocumentChange do
   alias Minga.Buffer.Position
   alias Minga.Buffer.UndoPatch
 
-  # A line diff of this many lines costs a few milliseconds; its cost grows faster than its size.
-  @max_split_lines 2_000
-  @max_regions 64
+  # The cost of a line diff grows with the square of its size on a reordered range: about a second for 1,000
+  # reversed lines, and a few milliseconds at this size. A region needs a changed line and an unchanged one after
+  # it on each side, so this many lines hold at most 64 regions.
+  @max_split_lines 256
 
   @doc """
   Returns the deltas that turn `old` into `new`, in the order to apply them: the one nearest the end of the document first.
@@ -75,28 +80,37 @@ defmodule Minga.Buffer.DocumentChange do
         :too_large
 
       true ->
-        removed
-        |> Document.new()
-        |> UndoPatch.changes(Document.new(inserted))
-        |> region_deltas(old, first)
+        {:ok, Enum.map(regions(removed, inserted), &region_delta(&1, old, first))}
     end
   end
 
-  @spec region_deltas([UndoPatch.t()], Document.t(), non_neg_integer()) ::
-          {:ok, [EditDelta.t(), ...]} | :too_large
-  defp region_deltas(patches, old, first) do
-    case Enum.split(patches, @max_regions) do
-      {regions, []} ->
-        {:ok,
-         Enum.reduce(regions, [], fn patch, later ->
-           {offset, removed, inserted} = UndoPatch.change(patch)
-           [delta(old, first + offset, removed, inserted) | later]
-         end)}
-
-      {_regions, [_ | _]} ->
-        :too_large
-    end
+  # The regions that turn `removed` into `inserted`, as `{offset in removed, removed bytes, inserted bytes}`, the
+  # one nearest the end first. They are computed from the smaller fragment to the larger in term order, and
+  # inverted when that is not the direction asked for, so both directions agree.
+  @spec regions(binary(), binary()) :: [{non_neg_integer(), binary(), binary()}, ...]
+  defp regions(removed, inserted) when removed <= inserted do
+    removed
+    |> Document.new()
+    |> UndoPatch.changes(Document.new(inserted))
+    |> Enum.reduce([], fn patch, later -> [UndoPatch.change(patch) | later] end)
   end
+
+  defp regions(removed, inserted) do
+    {inverted, _shift} =
+      inserted
+      |> regions(removed)
+      |> Enum.reverse()
+      |> Enum.reduce({[], 0}, fn {offset, there, here}, {later, shift} ->
+        {[{offset + shift, here, there} | later], shift + byte_size(here) - byte_size(there)}
+      end)
+
+    inverted
+  end
+
+  @spec region_delta({non_neg_integer(), binary(), binary()}, Document.t(), non_neg_integer()) ::
+          EditDelta.t()
+  defp region_delta({offset, removed, inserted}, old, first),
+    do: delta(old, first + offset, removed, inserted)
 
   @spec line_breaks(binary()) :: non_neg_integer()
   defp line_breaks(text), do: length(:binary.matches(text, "\n"))
