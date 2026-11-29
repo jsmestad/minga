@@ -499,9 +499,9 @@ defmodule Minga.Buffer.Process do
 
   @file_io_call_timeout 30_000
 
-  # The change log and its consumers keep a described edit's inserted text. Past this size a restore resets them:
+  # The change log and its consumers keep a described edit's inserted text. Past this size a change resets them:
   # a full resync then costs less than following an edit that replaces most of a large file.
-  @max_described_restore_bytes 262_144
+  @max_described_bytes 262_144
 
   @doc "Saves the buffer content to the associated file."
   @spec save(GenServer.server()) :: :ok | {:error, term()}
@@ -5332,7 +5332,7 @@ defmodule Minga.Buffer.Process do
   # they follow typing. A change too large to describe, or one that changed no byte, resets them as before.
   @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
   defp record_installed(state, previous, source) do
-    case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
+    case DocumentChange.describe(previous, state.document, @max_described_bytes) do
       {:ok, deltas} -> record_described(state, deltas, source)
       _unchanged_or_too_large -> clear_edits(state, source)
     end
@@ -6408,8 +6408,8 @@ defmodule Minga.Buffer.Process do
   end
 
   # Clear pending edits to force HighlightSync into full content sync.
-  # Used for operations that publish no description of their change (recovery, a committed snapshot, a review
-  # decision), and for any other change too large to describe.
+  # Used for operations that publish no description of their change (a swap takeover, a committed snapshot, a
+  # review decision), and for any other change too large to describe.
   @spec clear_edits(state(), EditSource.t()) :: state()
   defp clear_edits(state, source) do
     state = %{

@@ -68,7 +68,8 @@ defmodule MingaEditor.FoldUndoTest do
       |> List.replace_at(2, "line 2,\n  continued")
       |> Enum.join("\n")
 
-    assert :ok = Minga.Buffer.replace_content(buffer, replaced)
+    # A formatter's replacement arrives with a language-server source, not as the user's own edit.
+    assert :ok = Minga.Buffer.replace_content(buffer, replaced, :lsp)
     assert closed_folds(ctx) == [{11, 16}]
   end
 end

@@ -13,8 +13,7 @@ defmodule Minga.Buffer.DocumentChange do
   - its described text, replaced or inserted, is over the caller's byte limit: consumers keep inserted text;
   - more than 256 lines must be deleted or inserted to make it (a changed line counts twice). The line diff stops as soon as it passes that count, so its cost follows how much changed and not how far apart the changes are;
   - it has more than 64 regions: each region is one change event and one pass over the buffer's decorations;
-  - the text between its first and its last changed byte is over 2 MiB and needs splitting: finding the regions reads
-    every line in between, about 10 ms per 20,000 lines.
+  - the text between its first and its last changed byte is over 2 MiB and needs splitting: finding the regions reads every line in between, about 10 ms per 20,000 lines.
 
   ## A change and its reverse
 
