@@ -1686,7 +1686,9 @@ defmodule MingaEditor.Handlers.LspEventHandlerTest do
       assert {_version, sequence} = Minga.Buffer.sync_revision(buffer)
       assert layer.sequence == sequence
 
-      assert [%{start_col: 0, end_col: 5, capture_id: 0, layer: 2}] =
+      semantic_layer = Minga.LSP.SemanticTokens.layer()
+
+      assert [%{start_col: 0, end_col: 5, capture_id: 0, layer: ^semantic_layer}] =
                Minga.Language.Highlight.LineSpans.records(layer.store, 0)
     end
 
