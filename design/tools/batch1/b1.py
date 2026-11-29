@@ -255,7 +255,7 @@ for y in range(18):
 tmode(g,18,parts=[(" *minga-review* ",G.TXT,"#30313a","b"),(" ● Minga done ",G.GREEN,"#25262c")],right=" 3:1 ")
 write("Batch1_minga_review_all_decided.dc.html",board("Batch 1: review, all decided",("After the last y or n","the one-time Passt.; kept lines keep a thin strand"),mac,"",tterm(g,"TUI","review buffer with the summary; the file shows kept strands"),
  [("q","edit.plain"),("↩","minga.conversation (reply to Minga)")],
- "Passt. appears once here (and in the background notification), never again for this task."))
+ "Passt. appears once here for this task. Minga does not post a desktop notification."))
 
 # ===== 5. confirms
 def confirm_mac(q,sub,w=684):
