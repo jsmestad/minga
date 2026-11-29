@@ -84,6 +84,27 @@ pub fn decodeFrame(alloc: std.mem.Allocator, frame: []const u8) !Frame {
     };
 }
 
+/// The record bytes of every line of a highlight_line_spans frame, without the line's count. Each slice points into
+/// `frame`; the caller owns only the outer slice. Expects a frame that `decodeFrame` accepts.
+pub fn lineRecordBytes(alloc: std.mem.Allocator, frame: []const u8) ![][]const u8 {
+    if (frame.len < header_size or frame[0] != protocol.OP_HIGHLIGHT_LINE_SPANS) return error.BadFrame;
+    const line_count = std.mem.readInt(u32, frame[9..13], .big);
+    const lines = try alloc.alloc([]const u8, line_count);
+    errdefer alloc.free(lines);
+
+    var off: usize = header_size;
+    for (lines) |*line| {
+        if (frame.len - off < 4) return error.BadFrame;
+        const count = std.mem.readInt(u32, frame[off..][0..4], .big);
+        off += 4;
+        if ((frame.len - off) / record_size < count) return error.BadFrame;
+        line.* = frame[off..][0 .. count * record_size];
+        off += count * record_size;
+    }
+    if (off != frame.len) return error.BadFrame;
+    return lines;
+}
+
 /// Line starts of `source` as the editor counts lines: one line more than there are `\n` bytes.
 fn lineStarts(alloc: std.mem.Allocator, source: []const u8) ![]usize {
     var starts: std.ArrayListUnmanaged(usize) = .empty;
