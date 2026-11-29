@@ -295,6 +295,46 @@ defmodule MingaEditor.WindowTest do
       end
     end
 
+    # The scroll sequence a frontend sees after the frame that follows `window`, settled first on `before`.
+    defp scroll_seq_after(before, window) do
+      alias MingaEditor.Renderer.WindowCache
+
+      settle = fn cache, settled ->
+        WindowCache.settle_scroll_seq(
+          cache,
+          Viewport.scroll_anchor(settled.viewport),
+          settled.scroll_echo_anchor,
+          Window.authoritative_scroll_seq(settled)
+        )
+      end
+
+      %WindowCache{} |> settle.(before) |> settle.(window) |> WindowCache.scroll_seq()
+    end
+
+    for {name, closed, operation} <- changes do
+      test "#{name} does not advance the scroll sequence, so a frontend keeps its scroll gesture" do
+        window = scrolled_to(25, unquote(closed))
+        changed = change(window, unquote(Macro.escape(operation)))
+
+        assert scroll_seq_after(window, changed) == scroll_seq_after(window, window)
+      end
+    end
+
+    test "a fold that closes over the top line advances the scroll sequence" do
+      window = scrolled_to(15)
+      changed = Window.fold_at(window, 10)
+
+      assert scroll_seq_after(window, changed) == scroll_seq_after(window, window) + 1
+    end
+
+    test "a later jump still advances the scroll sequence after a fold change above the top" do
+      window = scrolled_to(25)
+      changed = Window.fold_at(window, 10)
+      jumped = %{changed | viewport: Viewport.put_top(changed.viewport, 3)}
+
+      assert scroll_seq_after(changed, jumped) == scroll_seq_after(changed, changed) + 1
+    end
+
     test "a top line that a closing fold hides becomes the fold's first line" do
       window = scrolled_to(15)
       window = %{window | viewport: Viewport.put_top_visual(window.viewport, 15, 2, 4)}

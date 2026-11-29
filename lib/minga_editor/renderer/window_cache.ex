@@ -869,7 +869,7 @@ defmodule MingaEditor.Renderer.WindowCache do
     a search hit already on screen), which the top comparison below cannot see.
 
   * **Anchor comparison:** `anchor` differs from both the previous committed anchor
-    (`scroll_seq_last_anchor`) and the frontend-reported `echo_anchor`. A move to
+    (`scroll_seq_last_anchor`) and the `echo_anchor` (a frontend-reported scroll, or a fold change that kept the top line). A move to
     the echoed anchor is the frontend's own report reflected
     back (a wheel/trackpad free scroll, always viewport-only), so it does not
     advance the sequence. The first settle after a fresh cache (nil baseline) does
