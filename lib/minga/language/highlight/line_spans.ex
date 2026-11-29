@@ -122,7 +122,7 @@ defmodule Minga.Language.Highlight.LineSpans do
   @doc """
   Follows a buffer edit given as ascending, disjoint line splices that address the lines before it (`Minga.Buffer.EditDelta.line_splices/1`).
 
-  Each splice's `delete_count` lines become `insert_count` lines. The first new line keeps the records of the first line it replaced, as a stale stand-in until the next result; the others have no records. Every new line is stamped with the new revision. A splice that reaches past the stored lines replaces only the lines there are.
+  Each splice's `delete_count` lines become `insert_count` lines. The first new line keeps the records of the first line it replaced, as a stale stand-in until the next result; each other new line carries one continuation record for every span that continues below the line above it. Every new line is stamped with the new revision. A splice that reaches past the stored lines replaces only the lines there are.
   """
   @spec splice(t(), [EditDelta.line_splice()]) :: t()
   def splice(%__MODULE__{} = store, []), do: store
