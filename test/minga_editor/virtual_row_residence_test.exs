@@ -27,25 +27,24 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     buffer = editor_state(ctx).workspace.buffers.active
     BufferProcess.set_option(buffer, :wrap, false)
 
-    for spec <- specs do
-      case spec do
-        {:fold, first, last} ->
-          :ok =
-            BufferProcess.batch_decorations(buffer, fn decs ->
-              {_id, decs} = Decorations.add_fold_region(decs, first, last, closed: true)
-              decs
-            end)
-
-        {placement, line, text} ->
-          BufferProcess.add_virtual_text(buffer, {line, 0},
-            segments: [{text, Face.new()}],
-            placement: placement
-          )
-      end
-    end
-
+    Enum.each(specs, &decorate(buffer, &1))
     send_keys_sync(ctx, "lhlh")
     ctx
+  end
+
+  defp decorate(buffer, {:fold, first, last}) do
+    :ok =
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, first, last, closed: true)
+        decs
+      end)
+  end
+
+  defp decorate(buffer, {placement, line, text}) do
+    BufferProcess.add_virtual_text(buffer, {line, 0},
+      segments: [{text, Face.new()}],
+      placement: placement
+    )
   end
 
   defp frontend_window(ctx) do
