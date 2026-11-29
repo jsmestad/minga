@@ -324,6 +324,10 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     install_spans(state, pid, updated)
   end
 
+  # Slice 2 of #4475 stores the line spans; until then they change nothing, not even the accepted correlation.
+  defp apply_correlated(state, _pid, _highlight, _correlation, {:highlight_line_spans, _lines}),
+    do: {state, []}
+
   defp apply_correlated(state, pid, _highlight, correlation, payload) do
     {state, effects} = apply_payload(state, pid, correlation, payload)
 

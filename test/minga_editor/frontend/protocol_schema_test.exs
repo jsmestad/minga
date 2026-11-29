@@ -134,7 +134,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       match_item_result: 0x3C,
       node_info: 0x3D,
       document_symbols: 0x3E,
-      parse_complete: 0x3F
+      parse_complete: 0x3F,
+      highlight_line_spans: 0x41
     )
   end
 

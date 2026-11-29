@@ -189,6 +189,7 @@ defmodule Minga.Parser.EventRouter do
           {non_neg_integer(), pos_integer() | :unversioned}
           | :global
   defp editor_event_identity({:highlight_spans, id, version, _}), do: {id, version}
+  defp editor_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:conceal_spans, id, version, _}), do: {id, version}
   defp editor_event_identity({:fold_ranges, id, version, _}), do: {id, version}
   defp editor_event_identity({:textobject_positions, id, version, _}), do: {id, version}
@@ -228,6 +229,9 @@ defmodule Minga.Parser.EventRouter do
 
   defp strip_editor_identity({:highlight_spans, _id, _version, value}),
     do: {:highlight_spans, value}
+
+  defp strip_editor_identity({:highlight_line_spans, _id, _version, value}),
+    do: {:highlight_line_spans, value}
 
   defp strip_editor_identity({:injection_ranges, _id, value}), do: {:injection_ranges, value}
   defp strip_editor_identity({:conceal_spans, _id, _version, value}), do: {:conceal_spans, value}
@@ -323,6 +327,9 @@ defmodule Minga.Parser.EventRouter do
   @spec event_buffer_id(term()) :: non_neg_integer() | nil
   defp event_buffer_id({:highlight_names, id, _}), do: id
   defp event_buffer_id({:highlight_spans, id, _, _}), do: id
+
+  # A snippet's line spans arrive after its names and spans completed it, so they take the late-snippet drop.
+  defp event_buffer_id({:highlight_line_spans, id, _, _}), do: id
   defp event_buffer_id({:injection_ranges, id, _}), do: id
   defp event_buffer_id({:fold_ranges, id, _, _}), do: id
   defp event_buffer_id({:textobject_positions, id, _, _}), do: id
