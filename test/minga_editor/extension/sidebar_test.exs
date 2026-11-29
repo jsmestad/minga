@@ -13,6 +13,17 @@ defmodule MingaEditor.Extension.SidebarTest do
     %{table: table}
   end
 
+  test "a hand-built editor state reads no sidebars and cannot register one without a table" do
+    state = %MingaEditor.State{workspace: %MingaEditor.Session.State{}}
+    table = Sidebar.table_for(state)
+
+    assert Sidebar.visible(table) == []
+
+    assert_raise ArgumentError, ~r/Pass sidebar_registry: table/, fn ->
+      Sidebar.register(table, {:extension, :alpha}, %{id: "outline", display_name: "Outline"})
+    end
+  end
+
   test "registers visible sidebars ordered by priority", %{table: table} do
     assert :ok =
              Sidebar.register(table, {:extension, :alpha}, %{
