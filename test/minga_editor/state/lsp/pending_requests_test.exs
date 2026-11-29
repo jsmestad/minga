@@ -567,6 +567,7 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
       buffer: buffer,
       uri: "file:///tmp/code-action.ex",
       buffer_revision: 0,
+      buffer_sequence: 0,
       lsp_version: 1,
       encoding: :utf16
     }

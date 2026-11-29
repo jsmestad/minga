@@ -50,6 +50,7 @@ defmodule MingaEditor.UI.Picker.LspCodeActionResolveEffectTest do
       buffer: buffer,
       uri: SyncServer.path_to_uri(path),
       buffer_revision: Minga.Buffer.version(buffer),
+      buffer_sequence: 0,
       lsp_version: 1,
       encoding: :utf16
     }
