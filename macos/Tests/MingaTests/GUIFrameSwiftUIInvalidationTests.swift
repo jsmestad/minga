@@ -956,6 +956,8 @@ struct GUIFrameSwiftUIInvalidationTests {
             ]),
             ("HoverPopupState", "Sources/Views/Overlays/HoverPopupState.swift", [
                 "@ObservationIgnored private weak var pointerSurface: NSView?",
+                "@ObservationIgnored private weak var scrollingDocument: NSView?",
+                "@ObservationIgnored private var scrollingOfferID: UInt64?",
             ]),
             ("SignatureHelpState", "Sources/Views/Overlays/SignatureHelpState.swift", []),
             ("MinibufferState", "Sources/Views/Overlays/MinibufferState.swift", []),
@@ -991,6 +993,8 @@ struct GUIFrameSwiftUIInvalidationTests {
             "@ObservationIgnored private var viewBuilders: [String: ViewBuilder] = [:]": "builder",
             "@ObservationIgnored private let localPresentationStore: LocalPresentationStore": "dependency",
             "@ObservationIgnored private weak var pointerSurface: NSView?": "dependency",
+            "@ObservationIgnored private weak var scrollingDocument: NSView?": "dependency",
+            "@ObservationIgnored private var scrollingOfferID: UInt64?": "cache",
             "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "callback",
         ]
         let allowedIgnoredReasons: Set<String> = ["task", "callback", "clock", "cache", "decoder", "builder", "dependency"]
