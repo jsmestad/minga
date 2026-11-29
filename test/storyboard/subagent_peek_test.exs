@@ -1,11 +1,13 @@
 defmodule Minga.Storyboard.SubagentPeekTest do
   use ExUnit.Case, async: true
 
+  alias Minga.RenderModel.UI.TasksDrawer
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Model
   alias Minga.Test.Storyboard.Registry
   alias Minga.Test.Storyboard.Session
+  alias Minga.Test.Storyboard.SubagentPeekProvider
 
   @tag :storyboard
   test "the displayed Started row opens the same child as stepping through its batch" do
@@ -14,6 +16,7 @@ defmodule Minga.Storyboard.SubagentPeekTest do
     model = Session.model(keyboard)
     Enum.each(entry.checks, fn check -> assert Check.run(check, model) == :ok end)
     assert Registry.classify(model) == entry.id
+    assert model.ui.subagent_peek.pane.elapsed == "0s"
     Session.stop(keyboard)
 
     pointer = Session.start(entry.start)
@@ -36,12 +39,33 @@ defmodule Minga.Storyboard.SubagentPeekTest do
   end
 
   @tag :storyboard
+  test "a real child report uses sampled elapsed time, not the runner's clock" do
+    for {started_at, elapsed_ms, label} <- [
+          {750, 400, "0s"},
+          {1_150, 400, "0s"},
+          {750, 1_400, "1s"}
+        ] do
+      clock = SubagentPeekProvider.task_clock(started_at, elapsed_ms)
+      session = Registry.drive("minga.subagent.peek", agent_task_clock: clock)
+
+      assert %{state: :done, elapsed: ^label, brief_open?: false, result: result} =
+               Session.model(session).ui.subagent_peek.pane
+
+      assert result =~ "unsupported comparisons"
+      Session.stop(session)
+    end
+  end
+
+  @tag :storyboard
   test "Tasks Inspect opens the selected second child and q restores the parent" do
     entry = Registry.fetch!("minga.tasks.child_selected")
-    keyboard = Registry.drive(entry)
+    keyboard = Registry.drive(entry, agent_task_clock: SubagentPeekProvider.task_clock(750))
     model = Session.model(keyboard)
     assert Registry.classify(model) == entry.id
     Enum.each(entry.checks, fn check -> assert Check.run(check, model) == :ok end)
+
+    assert %{title: "Fact-Check Auditor", age: "now"} =
+             TasksDrawer.selected(model.ui.tasks_drawer)
 
     keyboard |> Session.press("i") |> assert_second_child()
     Session.stop(keyboard)
