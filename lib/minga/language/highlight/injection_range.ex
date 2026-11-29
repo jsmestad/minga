@@ -7,6 +7,8 @@ defmodule Minga.Language.Highlight.InjectionRange do
   byte offsets to the injected language name. These flow from the parser Port
   through the protocol layer and are stored on editor state for comment
   toggling and other language-aware operations.
+
+  Regions nest: a Markdown buffer can embed HTML, whose `<style>` embeds CSS. The parser sends a buffer's ranges deepest first, and a nested range lies inside the range it is embedded in, so the first range in the list that contains an offset is the innermost language at that offset.
   """
 
   @typedoc "An injection range."

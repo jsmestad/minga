@@ -51,6 +51,10 @@ defmodule Minga.Editing.Comment do
   Resolves the comment prefix for a byte offset, accounting for tree-sitter
   injection regions (e.g., Elixir inside HEEx, JS inside HTML).
 
+  Regions nest (CSS inside HTML inside Markdown), and the innermost region at
+  the offset decides. `injection_ranges` must be in the parser's order, deepest
+  first, so the first range that contains the offset is the innermost one.
+
   The `token_for_lang` function is called with a language name atom and
   should return the comment token string (or nil for unknown languages).
   This lets the caller provide the lookup without this module depending on
@@ -121,6 +125,8 @@ defmodule Minga.Editing.Comment do
 
   # ── Private ────────────────────────────────────────────────────────────────
 
+  # The parser lists a buffer's injection ranges deepest first.
+  # A nested region lies inside the region it is embedded in, so the first range that contains the offset is innermost.
   @spec find_injection_language([injection_range()], non_neg_integer()) :: String.t() | nil
   defp find_injection_language(ranges, byte_offset) do
     case Enum.find(ranges, fn r ->

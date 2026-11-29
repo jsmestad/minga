@@ -79,6 +79,22 @@ defmodule Minga.Parser.LineSpansParserTest do
     end)
   end
 
+  test "HTML in a Markdown paragraph is captured on layer 2, inside the inline layer 1, cold and after an edit" do
+    text = "Intro with <b>bold</b> HTML.\n\nMore *text*.\n"
+
+    with_parser(fn port ->
+      assert {names, lines} = parse(port, 1, "markdown", text)
+      spans = expanded_spans(lines, text)
+      assert {"tag", "b", 2} in layered_captures(spans, names, text)
+      assert {"markup.italic", "*text*", 1} in layered_captures(spans, names, text)
+
+      {edited, delta} = replace(text, "More", "Much more")
+      assert {_names, edited_lines} = edit(port, 1, 2, delta)
+      edited_spans = expanded_spans(edited_lines, edited)
+      assert {"tag", "b", 2} in layered_captures(edited_spans, names, edited)
+    end)
+  end
+
   test "the parser counts lines as Document does" do
     with_parser(fn port ->
       for {text, buffer} <- Enum.with_index(["", "a", "a\n", "\n\n", "a\r\nb", "a\r\nb\r\n"], 10) do
@@ -94,6 +110,11 @@ defmodule Minga.Parser.LineSpansParserTest do
     assert {:ok, spans} = LineSpans.expand(lines, text)
     assert LineSpansEncoder.encode(spans, text) == lines
     spans
+  end
+
+  defp layered_captures(spans, names, text) do
+    names = List.to_tuple(names)
+    for span <- spans, do: {elem(names, span.capture_id), span_text(span, text), span.layer}
   end
 
   defp captures(spans, names, text) do
