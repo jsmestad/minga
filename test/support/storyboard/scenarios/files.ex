@@ -60,7 +60,16 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
           )
         ]
       ),
-      Entry.pending("files.file_list", 4054, "picker results exported to a buffer"),
+      Entry.built("files.file_list",
+        start: [file_picker_inventory: for(index <- 1..12, do: "lib/retry_#{index}.ex")],
+        reach: "retry ⌃. E",
+        recognize: &file_list?/1,
+        checks: [
+          Check.new("the export leaves the picker and focuses a real buffer", fn model ->
+            assert_focus(model, :editor)
+          end)
+        ]
+      ),
       Entry.built("files.project_find",
         reach: "1 SPC SPC",
         # Mode pill, then the Find file in project row.
@@ -72,5 +81,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
         recognize: &(Model.open?(&1, :picker) and &1.picker_title =~ ~r/find file/i)
       )
     ]
+  end
+
+  @spec file_list?(Model.t()) :: boolean()
+  defp file_list?(model) do
+    not Model.open?(model, :picker) and
+      Enum.any?(
+        Model.modeline_segments(model),
+        &(&1.id == :filename and &1.text == "*file-list* [RO]")
+      )
   end
 end

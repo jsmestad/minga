@@ -574,14 +574,13 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
   end
 
   describe "gui_picker variable sections match schema" do
-    test "header section encodes the full title/marked_count layout" do
+    test "header section encodes the title immediately before the activation identity" do
       model = %Picker{
         visible?: true,
         title: "Files",
         selected_index: 2,
         filtered_count: 10,
         total_count: 100,
-        marked_count: 3,
         activation_generation: 19,
         list_revision: 42,
         has_preview?: true,
@@ -594,9 +593,9 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
       header = extract_section_payload(sections_binary, section_count, 0x01, 32)
 
       # visible(u8=1), selected_index(u16), filtered_count(u16), total_count(u16),
-      # has_preview(u8), title(string16), marked_count(u16), activation_generation(u32), list_revision(u32).
+      # has_preview(u8), title(string16), activation_generation(u32), list_revision(u32).
       assert header ==
-               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 3::16, 19::32, 42::32>>
+               <<1::8, 2::16, 10::16, 100::16, 1::8, 5::16, "Files", 19::32, 42::32>>
     end
 
     test "query section encodes text and native edit correlation" do

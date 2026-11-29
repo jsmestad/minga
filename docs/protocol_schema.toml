@@ -104,7 +104,8 @@ version = "2.0.0"
 # protocol_version 62 moves the modeline diagnostic text to gui_gutter (0x7B), independently of retained rows and gutter overrides. gui_status_bar (0x76) retains only the diagnostic counts.
 # protocol_version 63 projects every single picker key with its local preview kind in section 0x08, adds the offered list revision to the picker header, and widens gui_picker section lengths and the key count to u32.
 # protocol_version 64 gives every resident row a source-line count: every full row carries source_lines(4) after content_hash, fixed by the row type except for a fold_start row. Both resident modes derive a row's source line from those counts.
-protocol_version = 64
+# protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
+protocol_version = 65
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1919,7 +1920,7 @@ values = [
   { name = "enum", value = 12 },
 ]
 
-# Local presentation for a picker key before the BEAM answers. This does not identify its command.
+# Local handling for a resolved picker key while its input is awaiting a committed frame.
 [[enums]]
 name = "picker_key_preview"
 repr = "u8"
@@ -1928,6 +1929,7 @@ values = [
   { name = "none", value = 0 },
   { name = "next", value = 1 },
   { name = "previous", value = 2 },
+  { name = "completion", value = 3 },
 ]
 
 # A picker item's status chip tone. none means the item has no chip; frontends
@@ -2239,7 +2241,7 @@ fields = [
 name = "picker_item"
 fields = [
   { name = "icon_color", type = "u24" },
-  # bit 1: marked (multi-select), bit 3: active (current value). Bits 0 and 2 are reserved and written as 0.
+  # Bit 3 marks the current value. Bits 0, 1 and 2 are reserved and written as 0.
   { name = "flags", type = "u8" },
   { name = "label", type = "string16" },
   { name = "description", type = "string16" },
@@ -3005,17 +3007,7 @@ element = "surface_placement"
 opcode = "gui_picker"
 id = 0x01
 name = "header"
-# picker_encoder.ex encode_picker/1: a constant marker byte (1), then the
-# counts, has_preview flag, title, and marked_count. The encoder writes
-# total_count as u16, not u32, and emits the title + marked_count tail.
-#
-# `title` and `marked_count` are the trailing tail the hand-written frontend
-# decoders read only `if psLen >= 10`. Marking them `optional = true` declares
-# that positional tolerance: a section decoder reads them only if its window has
-# room, otherwise they take their zero value (empty string / 0) and the tail
-# stops. This keeps the generated decoder as forward-compatible as the
-# hand-written one. The Elixir encoder always emits the full tail, so full-tail
-# goldens are unaffected; new short-section fixtures prove the tolerance.
+# Optional tail fields take their zero value when the section window ends early.
 fields = [
   { name = "visible", type = "u8" },
   { name = "selected_index", type = "u16" },
@@ -3023,7 +3015,6 @@ fields = [
   { name = "total_count", type = "u16" },
   { name = "has_preview", type = "u8" },
   { name = "title", type = "string16", optional = true },
-  { name = "marked_count", type = "u16", optional = true },
   { name = "activation_generation", type = "u32", optional = true },
   { name = "list_revision", type = "u32", optional = true },
 ]

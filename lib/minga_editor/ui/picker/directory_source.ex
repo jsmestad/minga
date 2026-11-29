@@ -10,7 +10,6 @@ defmodule MingaEditor.UI.Picker.DirectorySource do
 
   alias Minga.Language
   alias Minga.Language.Devicon
-  alias Minga.Project.Root
   alias MingaEditor.UI.Picker.FilesystemCandidate
   alias MingaEditor.UI.Picker.FilesystemContext
   alias MingaEditor.UI.Picker.FilesystemQuery
@@ -142,7 +141,7 @@ defmodule MingaEditor.UI.Picker.DirectorySource do
   @spec open(Item.t(), MingaEditor.State.t()) ::
           {:ok, MingaEditor.State.t()} | {:error, MingaEditor.State.t(), String.t()}
   def open(%Item{id: %FilesystemCandidate{kind: :file} = candidate}, state) do
-    case canonical_regular_file(candidate.path) do
+    case FilesystemCandidate.resolve_file(candidate) do
       {:ok, canonical_path} ->
         open_canonical_file(state, candidate.path, canonical_path)
 
@@ -169,20 +168,6 @@ defmodule MingaEditor.UI.Picker.DirectorySource do
         {:error, publish_open_error(state, message), message}
     end
   end
-
-  @spec canonical_regular_file(String.t()) :: {:ok, String.t()} | {:error, term()}
-  defp canonical_regular_file(path) do
-    with {:ok, canonical_path} <- Root.canonical_path(path),
-         {:ok, %File.Stat{type: type}} <- File.stat(canonical_path),
-         :ok <- require_regular_file(type) do
-      {:ok, canonical_path}
-    end
-  end
-
-  @spec require_regular_file(atom()) :: :ok | {:error, :eisdir | :not_regular}
-  defp require_regular_file(:regular), do: :ok
-  defp require_regular_file(:directory), do: {:error, :eisdir}
-  defp require_regular_file(_type), do: {:error, :not_regular}
 
   @impl true
   @spec on_cancel(MingaEditor.State.t()) :: MingaEditor.State.t()

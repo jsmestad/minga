@@ -128,6 +128,26 @@ defmodule MingaEditor.State.Windows do
     set_map(state, map)
   end
 
+  @doc "Retargets each pane showing a retired buffer without touching unrelated panes."
+  @spec retire_buffer(t(), pid(), pid() | nil) :: t()
+  def retire_buffer(%__MODULE__{map: windows} = state, buffer, replacement) when is_pid(buffer) do
+    map =
+      Enum.reduce(windows, windows, fn
+        {id, %Window{content: {:buffer, ^buffer}} = window}, acc ->
+          next =
+            if is_pid(replacement),
+              do: Window.show_buffer(window, replacement),
+              else: Window.show_empty_state(window)
+
+          Map.put(acc, id, next)
+
+        _entry, acc ->
+          acc
+      end)
+
+    set_map(state, map)
+  end
+
   @doc "Shows the given body in every existing Agent pane."
   @spec show_agent_body(t(), :chat | :review) :: t()
   def show_agent_body(%__MODULE__{map: windows} = state, body) do

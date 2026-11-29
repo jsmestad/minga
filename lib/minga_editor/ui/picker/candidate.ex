@@ -41,7 +41,7 @@ defmodule MingaEditor.UI.Picker.Candidate do
   @doc "Builds a single candidate from an item and its index."
   @spec from_item(Item.t(), non_neg_integer()) :: t()
   def from_item(%Item{} = item, index) do
-    norm_label = item.label |> String.downcase() |> strip_icon_prefix()
+    norm_label = item |> label_text() |> String.downcase()
 
     %__MODULE__{
       item: item,
@@ -52,10 +52,9 @@ defmodule MingaEditor.UI.Picker.Candidate do
     }
   end
 
-  # The label's first grapheme is a multi-byte icon glyph for file/buffer
-  # pickers; drop it (and its trailing space) so matching scores the real text.
-  @spec strip_icon_prefix(String.t()) :: String.t()
-  defp strip_icon_prefix(label) do
+  @doc "Returns the label text without the leading file or buffer icon."
+  @spec label_text(Item.t()) :: String.t()
+  def label_text(%Item{label: label}) do
     case String.next_grapheme(label) do
       {g, " " <> rest} when byte_size(g) > 1 -> rest
       _ -> label

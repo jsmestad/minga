@@ -6,6 +6,8 @@ defmodule MingaEditor.UI.Picker.FilesystemCandidate do
   cannot be selected after query or navigation replacement.
   """
 
+  alias Minga.Project.Root
+
   @enforce_keys [:query_identity, :parent_directory, :path, :kind]
   defstruct [:query_identity, :parent_directory, :path, :kind]
 
@@ -35,4 +37,19 @@ defmodule MingaEditor.UI.Picker.FilesystemCandidate do
   def rebind(%__MODULE__{} = candidate, query_identity) when is_reference(query_identity) do
     %{candidate | query_identity: query_identity}
   end
+
+  @doc "Resolves a captured file entry and rejects entries that no longer name a regular file."
+  @spec resolve_file(t()) :: {:ok, String.t()} | {:error, term()}
+  def resolve_file(%__MODULE__{kind: :file, path: path}) do
+    with {:ok, canonical_path} <- Root.canonical_path(path),
+         {:ok, %File.Stat{type: type}} <- File.stat(canonical_path) do
+      case type do
+        :regular -> {:ok, canonical_path}
+        :directory -> {:error, :eisdir}
+        _other -> {:error, :not_regular}
+      end
+    end
+  end
+
+  def resolve_file(%__MODULE__{kind: :directory}), do: {:error, :eisdir}
 end

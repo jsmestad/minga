@@ -449,7 +449,6 @@ defmodule Minga.Test.ProtocolGolden do
       selected_index: 2,
       filtered_count: 10,
       total_count: 100,
-      marked_count: 3,
       has_preview?: true,
       items: items,
       mode_prefix: "",
@@ -473,7 +472,6 @@ defmodule Minga.Test.ProtocolGolden do
           total_count: 100,
           has_preview: 1,
           title: "Files",
-          marked_count: 3,
           activation_generation: 0,
           list_revision: 42
         }
@@ -489,22 +487,16 @@ defmodule Minga.Test.ProtocolGolden do
           total_count: 100,
           has_preview: 0,
           title: "",
-          marked_count: 3,
           activation_generation: 0,
           list_revision: 42
         }
       },
-      # Short-section tolerance fixtures (ticket #2225). The Elixir encoder always
-      # emits the full header tail, so these payloads are hand-crafted to model a
-      # peer that emits a shorter header (an older or newer frontend). They prove
-      # the generated decoder reads the `optional` title/marked_count tail only
-      # when the section window has room, degrading absent fields to their zero
-      # value, exactly as the hand-written frontend decoders do.
+      # A generated decoder must not read an absent optional field past its section window.
       %{
-        name: "picker_header_short_no_marked_count",
+        name: "picker_header_short_no_identity",
         decoder: "GuiPickerHeader",
         # visible(1) selected(2) filtered(2) total(2) has_preview(1) title("Files")
-        # but no marked_count tail.
+        # The window ends before the activation generation and list revision.
         payload: <<1, 0, 2, 0, 10, 0, 100, 1, 0, 5, "Files">>,
         expected: %{
           visible: 1,
@@ -513,7 +505,6 @@ defmodule Minga.Test.ProtocolGolden do
           total_count: 100,
           has_preview: 1,
           title: "Files",
-          marked_count: 0,
           activation_generation: 0,
           list_revision: 0
         }
@@ -521,8 +512,7 @@ defmodule Minga.Test.ProtocolGolden do
       %{
         name: "picker_header_short_no_title",
         decoder: "GuiPickerHeader",
-        # Header truncated right after has_preview: both title and marked_count
-        # are absent and decode to their zero value.
+        # The window ends before the title and identity fields.
         payload: <<1, 0, 2, 0, 10, 0, 100, 1>>,
         expected: %{
           visible: 1,
@@ -531,7 +521,6 @@ defmodule Minga.Test.ProtocolGolden do
           total_count: 100,
           has_preview: 1,
           title: "",
-          marked_count: 0,
           activation_generation: 0,
           list_revision: 0
         }

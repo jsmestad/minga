@@ -24,6 +24,7 @@ defmodule MingaEditor.NativeIPC.Navigation do
   alias MingaEditor.State.Windows
   alias MingaEditor.TabWorkflow
   alias MingaEditor.UI.Picker.Item
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.Window
   alias MingaEditor.WindowFocus
 
@@ -49,6 +50,7 @@ defmodule MingaEditor.NativeIPC.Navigation do
           | :picker_not_open
           | :picker_replaced
           | :choice_not_found
+  @type apply_result :: :editor_visible_focused | :beam_applied | MatchEffect.t()
 
   @type continuation_cursor ::
           :first
@@ -176,7 +178,7 @@ defmodule MingaEditor.NativeIPC.Navigation do
 
   @doc "Validates and applies one semantic operation inside the serialized Editor owner."
   @spec apply(EditorState.t(), Identity.t(), NavigationCommand.t()) ::
-          {:ok, EditorState.t(), :editor_visible_focused | :beam_applied}
+          {:ok, EditorState.t(), apply_result()}
           | {:error, apply_failure()}
   def apply(%EditorState{} = state, %Identity{} = identity, %NavigationCommand{} = command) do
     with :ok <- validate_identity(command, identity) do
@@ -195,7 +197,7 @@ defmodule MingaEditor.NativeIPC.Navigation do
   end
 
   @spec apply_command(EditorState.t(), Identity.t(), NavigationCommand.t()) ::
-          {:ok, EditorState.t(), :editor_visible_focused | :beam_applied}
+          {:ok, EditorState.t(), apply_result()}
           | {:error, apply_failure()}
   defp apply_command(state, identity, %NavigationCommand{kind: :select_tab} = command) do
     with {:ok, _tab} <- exact_tab(state, identity, command) do
@@ -241,9 +243,12 @@ defmodule MingaEditor.NativeIPC.Navigation do
        ) do
     with {:ok, picker_state} <- current_picker(state),
          surface <- picker_surface(state),
-         :ok <- exact_picker(identity, command, picker_state, surface),
-         {:ok, next} <- activate_choice(state, command, picker_state, surface) do
-      {:ok, next, :beam_applied}
+         :ok <- exact_picker(identity, command, picker_state, surface) do
+      case activate_choice(state, command, picker_state, surface) do
+        {:ok, next} -> {:ok, next, :beam_applied}
+        {:pending, next, %MatchEffect{} = effect} -> {:ok, next, effect}
+        {:error, :choice_not_found} = error -> error
+      end
     end
   end
 
@@ -381,7 +386,7 @@ defmodule MingaEditor.NativeIPC.Navigation do
   end
 
   @spec activate_choice(EditorState.t(), NavigationCommand.t(), Picker.t(), picker_surface()) ::
-          {:ok, EditorState.t()} | {:error, :choice_not_found}
+          MingaEditor.PickerUI.action_result()
   defp activate_choice(
          state,
          %NavigationCommand{choice_kind: :item} = command,
@@ -677,7 +682,8 @@ defmodule MingaEditor.NativeIPC.Navigation do
   @spec picker_surface(EditorState.t()) :: picker_surface()
   defp picker_surface(state) do
     with menu when menu != nil <- ActMenuWorkflow.current(state),
-         {:picker, {_generation, _activation, _edit_seq, %Item{} = item}} <- ActMenu.source(menu) do
+         {:picker, {_generation, _activation, _edit_seq, %Item{} = item, _matches}} <-
+           ActMenu.source(menu) do
       {:menu, menu, ActMenu.model(menu), item}
     else
       _other -> :items

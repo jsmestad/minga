@@ -258,6 +258,16 @@ defmodule MingaEditor.Shell.Traditional do
   end
 
   defp do_on_buffer_added(
+         %ShellState{tab_bar: %TabBar{active_id: nil}} = shell_state,
+         _prev_workspace,
+         workspace,
+         %BufferMetadata{context: :preview}
+       ) do
+    # A preview from project home must not activate a parked file tab.
+    {shell_state, SessionState.activate_buffer(workspace, workspace.buffers)}
+  end
+
+  defp do_on_buffer_added(
          %ShellState{tab_bar: %TabBar{} = tb} = shell_state,
          prev_workspace,
          workspace,

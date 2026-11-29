@@ -49,8 +49,10 @@ defmodule MingaEditor do
   alias MingaEditor.NativeIPC.NavigationCommand
   alias MingaEditor.NativeIPC.NativePresentationObservation
   alias MingaEditor.NativeIPC.Server, as: NativeIPCServer
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.PresentationTarget
   alias MingaEditor.Frontend.Protocol, as: FrontendProtocol
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Renderer
   alias MingaEditor.SemanticTokenSync
   alias MingaEditor.Startup
@@ -658,22 +660,34 @@ defmodule MingaEditor do
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp handle_native_navigation(state, identity, command, receipt, receipt_server) do
     case NativeIPCNavigation.apply(state, identity, command) do
+      {:ok, next, %MatchEffect{} = effect} ->
+        case MatchEffect.start(next, effect, {receipt_server, receipt.operation_id}) do
+          :ok -> {:reply, :ok, Renderer.render_or_async(next)}
+          {:error, reason} -> reject_navigation_receipt(state, receipt, receipt_server, reason)
+        end
+
       {:ok, applied_state, postcondition} ->
         apply_navigation_receipt(applied_state, receipt, receipt_server, postcondition)
 
       {:error, reason} ->
-        :ok =
-          NativeIPCServer.finish_operation(
-            receipt_server,
-            receipt.operation_id,
-            :rejected,
-            nil,
-            nil,
-            Atom.to_string(reason)
-          )
-
-        {:reply, :ok, state}
+        reject_navigation_receipt(state, receipt, receipt_server, reason)
     end
+  end
+
+  @spec reject_navigation_receipt(state(), OperationReceipt.t(), GenServer.server(), atom()) ::
+          {:reply, :ok, state()}
+  defp reject_navigation_receipt(state, receipt, receipt_server, reason) do
+    :ok =
+      NativeIPCServer.finish_operation(
+        receipt_server,
+        receipt.operation_id,
+        :rejected,
+        nil,
+        nil,
+        Atom.to_string(reason)
+      )
+
+    {:reply, :ok, state}
   end
 
   @spec apply_navigation_receipt(
@@ -1028,7 +1042,9 @@ defmodule MingaEditor do
     state = Input.CUA.SpaceLeader.clear_held_space(state)
 
     target =
-      if event.event_type == :release do
+      if event.event_type == :release and
+           (MingaEditor.Mouse.TextEvent.targetless_release?(event) or
+              MingaEditor.ResultListWorkflow.focused(state) == nil) do
         nil
       else
         case MingaEditor.Renderer.TextInteractionIndex.Reader.resolve(reader, event) do
@@ -1623,6 +1639,13 @@ defmodule MingaEditor do
     apply_current_scheduler_result(state, scheduler, outcome)
   end
 
+  def handle_info({:result_list_open_next, id}, state) do
+    case ResultListWorkflow.continue_open(state, id) do
+      {:waiting, next} -> {:noreply, next}
+      {:finished, next} -> {:noreply, Renderer.render_or_async(next)}
+    end
+  end
+
   def handle_info({:composer_draft_due, owner, token}, state) do
     {:noreply, MingaEditor.Agent.DraftWorkflow.due(state, owner, token)}
   end
@@ -1675,18 +1698,16 @@ defmodule MingaEditor do
 
   @spec apply_current_scheduler_result(state(), pid(), Outcome.t()) :: {:noreply, state()}
   defp apply_current_scheduler_result(state, scheduler, outcome) do
-    if GenServer.whereis(state.effect_scheduler) == scheduler do
-      case EffectScheduler.claim(scheduler, outcome) do
-        :ok ->
-          {new_state, final_outcome} = apply_effect_outcome(state, outcome)
-          EffectScheduler.finalize(scheduler, final_outcome)
-          {:noreply, maybe_render_effect_outcome(new_state, final_outcome)}
+    with ^scheduler <- GenServer.whereis(state.effect_scheduler),
+         :ok <- EffectScheduler.claim(scheduler, outcome) do
+      {new_state, final_outcome} = apply_effect_outcome(state, outcome)
 
-        {:error, :not_pending} ->
-          {:noreply, state}
-      end
+      if Outcome.terminal?(final_outcome),
+        do: EffectScheduler.finalize(scheduler, final_outcome)
+
+      {:noreply, maybe_render_effect_outcome(new_state, final_outcome)}
     else
-      {:noreply, state}
+      _not_current -> {:noreply, state}
     end
   end
 

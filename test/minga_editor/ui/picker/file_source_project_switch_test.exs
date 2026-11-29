@@ -115,20 +115,15 @@ defmodule MingaEditor.UI.Picker.FileSourceProjectSwitchTest do
     assert File.read!(Path.join(project_a, "stale-delete.txt")) == "A:stale-delete.txt"
     assert File.read!(Path.join(project_b, "stale-delete.txt")) == "B:stale-delete.txt"
 
-    marked_items = [items_by_path["marked/one.txt"], items_by_path["marked/two.txt"]]
-    marked_state = open_marked_picker(rerooted_state, marked_items)
-    entered_state = PickerUI.handle_key(marked_state, 13, 0)
+    matches = [items_by_path["bulk/one.txt"], items_by_path["bulk/two.txt"]]
+    picker = open_match_picker(rerooted_state, matches)
+    menu = PickerUI.handle_key(picker, ?., MingaEditor.Input.mod_ctrl())
+    {:handled, attempted} = MingaEditor.Input.ActMenu.handle_key(menu, ?A, 0)
 
-    assert opened_paths(entered_state, rerooted_state) == []
-    assert Minga.Buffer.file_path(entered_state.workspace.buffers.active) == nil
+    assert opened_paths(attempted, rerooted_state) == []
 
-    bulk_items = [items_by_path["bulk/one.txt"], items_by_path["bulk/two.txt"]]
-    bulk_state = open_marked_picker(rerooted_state, bulk_items)
-    menu_state = PickerUI.handle_key(bulk_state, ?o, MingaEditor.Input.mod_ctrl())
-    bulk_opened_state = PickerUI.handle_key(menu_state, 13, 0)
-
-    assert opened_paths(bulk_opened_state, rerooted_state) == []
-    assert Minga.Buffer.file_path(bulk_opened_state.workspace.buffers.active) == nil
+    assert attempted.shell_runtime.state.notice.message ==
+             "The target changed. Open the act menu again."
 
     assert Project.frecency_scores() == %{}
 
@@ -271,21 +266,20 @@ defmodule MingaEditor.UI.Picker.FileSourceProjectSwitchTest do
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
   end
 
-  @spec open_marked_picker(MingaEditor.State.t(), [MingaEditor.UI.Picker.Item.t()]) ::
+  @spec open_match_picker(MingaEditor.State.t(), [MingaEditor.UI.Picker.Item.t()]) ::
           MingaEditor.State.t()
-  defp open_marked_picker(state, items) do
+  defp open_match_picker(state, items) do
     picker =
       items
       |> Picker.new(title: "Files")
-      |> Picker.toggle_mark()
-      |> Picker.move_down()
-      |> Picker.toggle_mark()
 
-    picker_state = %PickerState{
-      picker: picker,
-      source: FileSource,
-      restore: state.workspace.buffers.active_index
-    }
+    picker_state =
+      %PickerState{
+        picker: picker,
+        source: FileSource,
+        restore: state.workspace.buffers.active_index
+      }
+      |> PickerState.begin_query_session()
 
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
   end

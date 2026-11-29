@@ -440,7 +440,7 @@ Fuzzy finder / command palette state. Uses sectioned envelope: `opcode(1) + sect
 
 | Section ID | Name | Content |
 |-----------|------|--------|
-| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, marked_count, activation_generation, list_revision |
+| 0x01 | Header | visible, selected_index, filtered_count, total_count, has_preview, title, activation_generation, list_revision |
 | 0x02 | Query | query string, native editing generation, acknowledged native edit sequence |
 | 0x03 | Items | item_count + items (positional per item) |
 | 0x04 | Reserved | Picker actions now use `gui_act_menu` (wire version 60). |
@@ -459,7 +459,7 @@ Each section:
 
 Header section 0x01 payload:
   visible(1) + selected_index(2) + filtered_count(2) + total_count(2)
-  + has_preview(1) + title_len(2) + title(title_len) + marked_count(2)
+  + has_preview(1) + title_len(2) + title(title_len)
   + activation_generation(4) + list_revision(4)
 
 Query section 0x02 payload:
@@ -489,9 +489,10 @@ empty_list (shared by every surface that shows an empty state):
   + selected(1) + action_count(1) + actions...
   Per action: id_len(1) + id + key_len(2) + key + label_len(2) + label
 
-Keys section 0x08 payload (protocol_version 63):
+Keys section 0x08 payload (keys added in protocol_version 63, query completion in 65):
   key_count(4) + keys...
-  Per key: codepoint(4) + modifiers(1) + preview(1: 0 none, 1 next, 2 previous)
+  Per key: codepoint(4) + modifiers(1) + preview(1: 0 none, 1 next, 2 previous, 3 query completion)
+  A native query field defers subsequent keys after a completion key until its committed `input_seq` is acknowledged, then adopts the resulting query before replay. The frontend never computes the completion.
 
 EnterSelection section 0x09 payload (protocol_version 54):
   selects(1: 1 when unmodified Enter resolves to picker_select, otherwise 0)
@@ -500,7 +501,7 @@ EnterSelection section 0x09 payload (protocol_version 54):
 icon_color is a 24-bit RGB value for the item's icon.
 flags bits:
   bit 0: reserved, written as 0 (was two_line before protocol_version 41)
-  bit 1: marked (multi-select checkmark)
+  bit 1: reserved, written as 0 (was the multi-select mark)
   bit 2: reserved, written as 0 (was keep_description_start before protocol_version 41)
   bit 3: active (the item is the current value, such as the current model; frontends draw a current-value marker)
 annotation is a right-aligned string (e.g., keybinding "SPC f s", or "★ favorite" on a model row).
@@ -511,8 +512,7 @@ group is the section the item belongs to, such as a model's route ("ChatGPT"). I
 match_positions is a list of uint16 character indices for highlighting matched characters.
 has_preview indicates whether the picker source supports preview (triggers split layout).
 filtered_count and total_count enable "X/Y" display in the search field.
-marked_count is authoritative across the full picker item set, including marked items hidden by the current filter or item limit.
-The shared act menu owns source actions for a picker item. It captures that item's activation identity when it opens.
+The shared act menu owns actions for the exact offered item. For a source with bulk actions, the menu also captures the full filtered set. The count in the action label can exceed the retained navigation window.
 activation_generation and activation IDs form opaque source-owned identities. Retained semantic items keep their IDs across reorder and refilter within the same activation generation. Native frontends must return those values unchanged and must not derive authority from row positions, labels, paths, or source action names.
 mode prefix badges show switched picker sources like command, buffer, or project search.
 The empty section says what happened when nothing matches (docs/design/anatomy.md, "Empty state"): the title (with the state glyph if there is one) and one muted why line, drawn on the row labels' leading edge above the items. Its items are then the source's next steps ("Search ignored files too", annotation "-- -u"), selected, moved, run and clicked like any row; frontends draw no file icon on them. A picker sends an empty_list with no actions because its next steps are items. list_keys is 1 when the picker has nothing to filter: it takes no text, the BEAM moves keyboard focus to the editor view, frontends hide the query field, and plain keys go to the BEAM. With list_keys 0 the field stays live. The footer draws `hints` in order, each as "keys word" ("j k move", "↩ run", "q close" in a list; "⌃J ⌃K move", "↩ run", "esc close" in a prompt with the default keys). The BEAM resolves them from the live picker keymap, so a rebind shows; frontends hold no key literals.

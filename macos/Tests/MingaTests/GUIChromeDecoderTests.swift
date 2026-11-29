@@ -2154,7 +2154,6 @@ struct GUIPickerDecoderTests {
         appendU16(&header, 100) // totalCount
         header.append(1) // hasPreview
         appendString16(&header, "Find File") // title
-        appendU16(&header, 3) // markedCount
 
         // Section 0x02: Query
         var query = Data()
@@ -2178,7 +2177,7 @@ struct GUIPickerDecoderTests {
         appendString16(&items, "ChatGPT") // group
         // Item 2
         appendRGB(&items, 0x98, 0xBE, 0x65)
-        items.append(0x02) // marked
+        items.append(0) // not active
         appendString16(&items, "edit_delta.ex")
         appendString16(&items, "lib/minga/buffer/edit_delta.ex")
         appendString16(&items, "")
@@ -2215,7 +2214,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2223,7 +2222,6 @@ struct GUIPickerDecoderTests {
         #expect(selectedIndex == 0)
         #expect(filteredCount == 5)
         #expect(totalCount == 100)
-        #expect(markedCount == 3)
         #expect(title == "Find File")
         #expect(q == "edi")
         #expect(queryGeneration == 7)
@@ -2233,14 +2231,12 @@ struct GUIPickerDecoderTests {
         #expect(decodedItems.count == 2)
         #expect(decodedItems[0].label == "editor.ex")
         #expect(decodedItems[0].isActive == true)
-        #expect(decodedItems[0].isMarked == false)
         #expect(decodedItems[0].status == "Ready · 82%")
         #expect(decodedItems[0].statusTone == .warn)
         #expect(decodedItems[0].group == "ChatGPT")
         #expect(decodedItems[0].matchPositions == [0, 1])
         #expect(decodedItems[0].activationID == 23)
         #expect(decodedItems[1].label == "edit_delta.ex")
-        #expect(decodedItems[1].isMarked == true)
         #expect(decodedItems[1].isActive == false)
         #expect(decodedItems[1].status == "")
         #expect(decodedItems[1].statusTone == .absent)
@@ -2276,7 +2272,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, _, let hints) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, _, let hints) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2292,12 +2288,11 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == 2)
 
-        guard case .guiPicker(let visible, _, _, _, let markedCount, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == false)
         #expect(modePrefix.isEmpty)
-        #expect(markedCount == 0)
         #expect(items.isEmpty)
     }
 
@@ -2308,7 +2303,6 @@ struct GUIPickerDecoderTests {
         appendU16(&header, 0); appendU16(&header, 0); appendU16(&header, 0)
         header.append(0) // hasPreview
         appendString16(&header, "")
-        appendU16(&header, 0) // markedCount
 
         var query = Data()
         appendString16(&query, "")
@@ -2330,7 +2324,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, _, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, _, let keys, _, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, _, let keys, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == true)
@@ -2345,7 +2339,6 @@ struct GUIPickerDecoderTests {
         appendU16(&header, 0); appendU16(&header, 0); appendU16(&header, 0)
         header.append(0) // hasPreview
         appendU16(&header, 0) // Empty title.
-        appendU16(&header, 0) // Marked count.
         appendU32(&header, 7) // Activation generation.
         appendU32(&header, 42) // List revision.
 
@@ -2365,7 +2358,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let revision, _, _, let decodedKeys, let enterSelects, _) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, let revision, _, _, let decodedKeys, let enterSelects, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(revision == 42)
@@ -2391,7 +2384,7 @@ struct GUIPickerDecoderTests {
 
         let (command, size) = try decodeCommand(data: packet, offset: 0)
         #expect(size == packet.count)
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decoded, _, _) = command else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decoded, _, _) = command else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(decoded.count == Int(count))

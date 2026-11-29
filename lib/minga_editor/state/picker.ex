@@ -171,6 +171,12 @@ defmodule MingaEditor.State.Picker do
     |> refresh_activation_offer()
   end
 
+  @doc "Replaces native query input with a completion authored by the editor."
+  @spec complete_query(t(), Picker.t()) :: t()
+  def complete_query(%__MODULE__{} = ps, %Picker{} = picker) do
+    begin_query_session(%{ps | picker: picker})
+  end
+
   @doc """
   Returns the keymap context of this picker for the `:picker` scope.
 

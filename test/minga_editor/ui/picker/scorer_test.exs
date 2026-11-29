@@ -28,7 +28,8 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       cands = candidates(["config.exs", "xconfig.exs", "lib/config/runtime.exs", "readme.md"])
       segments = ["config"]
 
-      assert Scorer.top_k(cands, segments, Enum.count(cands)) == brute_force(cands, segments)
+      full = brute_force(cands, segments)
+      assert Scorer.top_k(cands, segments, Enum.count(cands)) == {full, length(full)}
     end
 
     test "bounded result is the prefix of the brute-force order" do
@@ -40,7 +41,7 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       full = brute_force(cands, segments)
 
       for k <- 1..length(cands) do
-        assert Scorer.top_k(cands, segments, k) == Enum.take(full, k)
+        assert Scorer.top_k(cands, segments, k) == {Enum.take(full, k), length(full)}
       end
     end
 
@@ -55,7 +56,8 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
           "config.exs"
         ])
 
-      [first, second, third] = Scorer.top_k(cands, ["config"], 3) |> Enum.map(& &1.item.label)
+      {result, 3} = Scorer.top_k(cands, ["config"], 3)
+      [first, second, third] = Enum.map(result, & &1.item.label)
 
       assert first == "config.exs"
       assert second == "xconfig.exs"
@@ -64,16 +66,15 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
 
     test "drops candidates that fail any segment (orderless)" do
       cands = candidates(["buffer-switch", "buffer-kill", "file-open"])
-      result = Scorer.top_k(cands, ["b", "sw"], 10) |> Enum.map(& &1.item.label)
-
-      assert result == ["buffer-switch"]
+      {result, 1} = Scorer.top_k(cands, ["b", "sw"], 10)
+      assert Enum.map(result, & &1.item.label) == ["buffer-switch"]
     end
 
     test "matches against the search field when the label does not match" do
       cands = [%Item{id: 1, label: "app.ex", search_text: "lib/deep/path/app.ex"}]
       cands = Candidate.from_items(cands)
 
-      assert Scorer.top_k(cands, ["deep"], 5) |> Enum.count() == 1
+      assert {[%Candidate{item: %Item{id: 1}}], 1} = Scorer.top_k(cands, ["deep"], 5)
     end
 
     test "fuzzy matches non-ASCII (multi-byte UTF-8) paths in order" do
@@ -81,9 +82,8 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
 
       # Query is lowercase and out of contiguous order, forcing the fuzzy path
       # (no prefix/substring hit). The accented codepoints must match by value.
-      result = Scorer.top_k(cands, ["cféü"], 5) |> Enum.map(& &1.item.label)
-
-      assert result == ["café/münchen/straße.txt"]
+      {result, 1} = Scorer.top_k(cands, ["cféü"], 5)
+      assert Enum.map(result, & &1.item.label) == ["café/münchen/straße.txt"]
     end
 
     test "fuzzy path rejects a non-ASCII candidate whose accented codepoints differ" do
@@ -92,7 +92,7 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       cands = candidates(["lib/schön/config.exs"])
 
       # "ü" never appears, so fuzzy must fail and the candidate is dropped.
-      assert Scorer.top_k(cands, ["xü"], 5) == []
+      assert Scorer.top_k(cands, ["xü"], 5) == {[], 0}
     end
 
     test "binary fuzzy walk agrees with the grapheme-list walk on Unicode inputs" do
@@ -122,7 +122,8 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
         refute String.starts_with?(haystack, needle)
         refute String.contains?(haystack, needle)
 
-        matched? = Scorer.top_k(candidates([haystack]), [needle], 1) != []
+        {_result, count} = Scorer.top_k(candidates([haystack]), [needle], 1)
+        matched? = count > 0
 
         assert matched? == grapheme_fuzzy.(haystack, needle),
                "binary walk disagreed with grapheme walk for #{inspect(haystack)} / #{inspect(needle)}"
@@ -155,7 +156,7 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       # (more matches, never fewer) and is conventional fuzzy-picker behavior.
       # Normalizing per keystroke would reintroduce the per-candidate allocation
       # this change exists to remove, so the lenient behavior is deliberate.
-      assert Scorer.top_k(cands, ["fet"], 5) |> Enum.map(& &1.item.label) == [nfd_label]
+      assert {[%Candidate{item: %Item{label: ^nfd_label}}], 1} = Scorer.top_k(cands, ["fet"], 5)
 
       # Prove this is a genuine divergence: the old grapheme-by-grapheme matcher
       # could NOT have matched "fet", because the base "e" is fused into the "é"
@@ -173,7 +174,7 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       cands = candidates(labels)
       segments = ["config"]
 
-      result = Scorer.top_k(cands, segments, 200)
+      {result, 10_000} = Scorer.top_k(cands, segments, 200)
 
       assert Enum.count(result) == 200
       assert result == Enum.take(brute_force(cands, segments), 200)
@@ -190,7 +191,8 @@ defmodule MingaEditor.UI.Picker.ScorerTest do
       cands = candidates(labels)
       segments = [query]
 
-      assert Scorer.top_k(cands, segments, k) == Enum.take(brute_force(cands, segments), k)
+      full = brute_force(cands, segments)
+      assert Scorer.top_k(cands, segments, k) == {Enum.take(full, k), length(full)}
     end
   end
 end

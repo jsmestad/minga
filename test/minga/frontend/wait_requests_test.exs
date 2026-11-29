@@ -3,6 +3,7 @@ defmodule Minga.Frontend.WaitRequestsTest do
 
   @moduletag :tmp_dir
 
+  alias Minga.Buffer
   alias Minga.Events
   alias Minga.Frontend.WaitRequestCompletion
   alias Minga.Frontend.WaitRequests
@@ -29,6 +30,22 @@ defmodule Minga.Frontend.WaitRequestsTest do
 
     assert_receive %WaitRequestCompletion{request_id: ^request_id, outcome: :accepted}
     send(buffer, :stop)
+  end
+
+  test "clean buffer retirement completes a waiting open before exit", ctx do
+    path = Path.join(ctx.tmp_dir, "waited.txt")
+    File.write!(path, "ready")
+    buffer = start_supervised!({Buffer, file_path: path, events_registry: ctx.registry})
+    request_id = request_id()
+    assert :ok = WaitRequests.register(buffer, path, request_id, self(), ctx.server)
+
+    :ok = Buffer.insert_text(buffer, "modified ")
+    assert {:error, :unsaved_changes} = Buffer.close_if_clean(buffer, ctx.server)
+    refute_received %WaitRequestCompletion{request_id: ^request_id}
+
+    :ok = Buffer.undo(buffer)
+    assert {:ok, ^path} = Buffer.close_if_clean(buffer, ctx.server)
+    assert_receive %WaitRequestCompletion{request_id: ^request_id, outcome: :accepted}
   end
 
   test "a save after retargeting does not complete the original target", ctx do
