@@ -4,6 +4,7 @@
 
 import AppKit
 import CoreText
+import ImageIO
 import ScreenCaptureKit
 import SwiftUI
 
@@ -392,7 +393,15 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let displayID = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        let scale = window.backingScaleFactor
+        let layer = PreviewRegistry.captureAppState?.editorNSView?.layer.map(ObjectIdentifier.init)
+        await Self.captureNativeDisplayProbe(windowID: windowID, displayID: displayID,
+                                             scale: window.backingScaleFactor, layer: layer, outputDir: outputDir)
+    }
+
+    // Older ScreenCaptureKit SDKs do not declare capture objects Sendable. Only window facts cross from AppKit.
+    private nonisolated static func captureNativeDisplayProbe(
+        windowID: CGWindowID, displayID: CGDirectDisplayID?, scale: CGFloat, layer: ObjectIdentifier?, outputDir: String
+    ) async {
         let directory = URL(fileURLWithPath: outputDir).appendingPathComponent("display-probe")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -401,7 +410,6 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
                 recordNativeDisplayProbe("window-not-shareable window=\(windowID)")
                 return
             }
-            let layer = PreviewRegistry.captureAppState?.editorNSView?.layer.map(ObjectIdentifier.init)
             recordNativeDisplayProbe("window=\(windowID) display=\(String(describing: displayID)) scale=\(scale) frame=\(owned.frame) editor_layer=\(String(describing: layer))")
             let windowFilter = SCContentFilter(desktopIndependentWindow: owned)
             let windowConfig = SCStreamConfiguration()
@@ -441,15 +449,21 @@ final class PreviewHostDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func saveProbeImage(_ filter: SCContentFilter, config: SCStreamConfiguration, to directory: URL, name: String) async {
+    private nonisolated static func saveProbeImage(_ filter: SCContentFilter, config: SCStreamConfiguration, to directory: URL, name: String) async {
         let started = mach_absolute_time()
         do {
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            let png = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil) else {
                 recordNativeDisplayProbe("sample-unencodable name=\(name)")
                 return
             }
-            try png.write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else {
+                recordNativeDisplayProbe("sample-unencodable name=\(name)")
+                return
+            }
+            try (png as Data).write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
             recordNativeDisplayProbe("sample name=\(name) started=\(started) size=\(image.width)x\(image.height)")
         } catch {
             recordNativeDisplayProbe("sample-failed name=\(name) error=\(error)")
