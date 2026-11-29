@@ -280,9 +280,9 @@ No changed files
 37 0-119 #1e66f5 #ccd0da bold
 38 0-119 #4c4f69 #ccd0da -
 39 0-0 #8c8fa1 #e6e9ef -
-39 1-1 #4c4f69 #1e66f5 -
-39 2-7 #eff1f5 #1e66f5 bold
-39 8-8 #4c4f69 #1e66f5 -
+39 1-1 #4c4f69 #1650c0 -
+39 2-7 #eff1f5 #1650c0 bold
+39 8-8 #4c4f69 #1650c0 -
 39 9-23 #4c4f69 #e6e9ef -
 39 24-38 #8839ef #e6e9ef -
 39 39-119 #4c4f69 #e6e9ef -

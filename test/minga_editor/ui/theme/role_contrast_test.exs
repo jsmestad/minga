@@ -77,6 +77,11 @@ defmodule MingaEditor.UI.Theme.RoleContrastTest do
     assert failures == [], Enum.join(failures, "\n")
   end
 
+  test "Latte Normal mode text reaches the text contrast target on its pill" do
+    {ink, fill} = Theme.CatppuccinLatte.theme().modeline.mode_colors.normal
+    assert contrast(ink, fill) >= Tokens.contrast_target(:text)
+  end
+
   test "Latte distinguishes the current line number on both editor backgrounds" do
     theme = Theme.CatppuccinLatte.theme()
     current = theme.gutter.current_fg

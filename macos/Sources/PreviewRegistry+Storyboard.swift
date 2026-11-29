@@ -581,7 +581,13 @@ enum StoryboardCapture {
         guard let pixels else { return [] }
         return parts.compactMap { part in
             var inkFrame = part.frame
-            if part.name == "hover.document" {
+            var singleInk = part.name == "actMenu.key" || part.name == "modeline.modeText"
+            if part.name == "modeline.modePill",
+               let label = parts.first(where: { $0.name == "modeline.modeText" && part.frame.contains($0.frame) }) {
+                // The pill has one text ink. Rounded edges and the overlapping menu shadow are not part of the label.
+                inkFrame = label.frame
+                singleInk = true
+            } else if part.name == "hover.document" {
                 // Native scrollbars can reserve more width than the text inset on hosted runners.
                 let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
                 inkFrame = inkFrame.insetBy(dx: Spacing.lg, dy: 2 * Spacing.pixel)
@@ -589,7 +595,7 @@ enum StoryboardCapture {
             }
             guard let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
                   let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
-                                             singleInk: part.name == "actMenu.key") else { return nil }
+                                             singleInk: singleInk) else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
         }
     }
