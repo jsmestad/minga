@@ -358,6 +358,7 @@ defmodule MingaEditor do
     events_registry = state.extension_surfaces.events_registry
     EventBus.subscribe(:diagnostics_updated, events_registry)
     EventBus.subscribe(:lsp_status_changed, events_registry)
+    EventBus.subscribe(:lsp_document_synced, events_registry)
     EventBus.subscribe(:file_watcher_ready, events_registry)
     EventBus.subscribe(:buffer_opened, events_registry)
     EventBus.subscribe(:buffer_closed, events_registry)
@@ -1362,6 +1363,11 @@ defmodule MingaEditor do
     {:noreply, LspEventHandler.dispatch(state, msg)}
   end
 
+  # A buffer's process converted a semantic token answer (`MingaEditor.SemanticTokenSync`).
+  def handle_info({:buffer_lines, {:semantic_tokens, _ref}, _result} = msg, state) do
+    {:noreply, LspEventHandler.dispatch(state, msg)}
+  end
+
   @lsp_format_timer_tags [:lsp_format_spinner, :lsp_format_cancellable, :lsp_format_timeout]
 
   def handle_info({tag, _ref} = msg, state) when tag in @lsp_format_timer_tags do
@@ -1754,10 +1760,8 @@ defmodule MingaEditor do
   # deterministic highlights without timer races. In normal mode, defer
   # via a self-send so the first paint isn't blocked.
   @spec setup_highlight_or_defer(state()) :: state()
-  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state) do
-    state = HighlightSync.setup_for_buffer(state)
-    SemanticTokenSync.request_tokens(state)
-  end
+  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state),
+    do: HighlightSync.setup_for_buffer(state)
 
   defp setup_highlight_or_defer(state) do
     send(self(), :setup_highlight)
@@ -1791,7 +1795,16 @@ defmodule MingaEditor do
         {:noreply, Renderer.render_or_async(state)}
 
       :unknown ->
-        {:noreply, state}
+        language_client_down(state, ref, pid)
+    end
+  end
+
+  # A language client that supplied semantic tokens exited: its tokens go with it.
+  @spec language_client_down(EditorState.t(), reference(), pid()) :: {:noreply, EditorState.t()}
+  defp language_client_down(state, ref, pid) do
+    case SemanticTokenSync.client_down(state, ref, pid) do
+      {:ok, state} -> {:noreply, schedule_render(state, 16)}
+      :unknown -> {:noreply, state}
     end
   end
 

@@ -110,7 +110,7 @@ defmodule MingaEditor.UI.Picker.LspCodeActionResolveEffectTest do
 
   defp fake_client_loop(parent) do
     receive do
-      {:"$gen_call", from, {:validate_document_version, _uri, 1, _buffer, _revision}} ->
+      {:"$gen_call", from, {:validate_document_version, _uri, 1, _buffer, _revision, _sequence}} ->
         GenServer.reply(from, :ok)
         fake_client_loop(parent)
 

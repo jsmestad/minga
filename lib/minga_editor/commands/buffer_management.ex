@@ -33,7 +33,6 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.HighlightSync
   alias MingaEditor.PickerUI
-  alias MingaEditor.SemanticTokenSync
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Frontend, as: FrontendState
@@ -3777,10 +3776,8 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   # In headless mode, apply highlight setup synchronously; otherwise defer.
   @spec setup_highlight_or_defer(state()) :: state()
-  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state) do
-    state = HighlightSync.setup_for_buffer(state)
-    SemanticTokenSync.request_tokens(state)
-  end
+  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state),
+    do: HighlightSync.setup_for_buffer(state)
 
   defp setup_highlight_or_defer(state) do
     send(self(), :setup_highlight)

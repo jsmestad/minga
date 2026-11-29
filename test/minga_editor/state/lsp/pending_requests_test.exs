@@ -507,45 +507,14 @@ defmodule MingaEditor.State.LSP.PendingRequestsTest do
     assert PendingRequests.fetch_format(pending, format.ref) == {:ok, format}
   end
 
-  test "hover and semantic token requests preserve identity exactly" do
+  test "hover requests preserve identity exactly" do
     hover_ref = make_ref()
-    semantic_ref = make_ref()
-    buffer = spawn_process()
     client = spawn_process()
-    legend = {["variable"], []}
 
     assert {:ok, pending} =
              PendingRequests.track_hover(PendingRequests.new(), hover_ref, client)
 
-    assert {:ok, pending} =
-             PendingRequests.track_semantic_tokens(
-               pending,
-               semantic_ref,
-               client,
-               buffer,
-               7,
-               :utf16,
-               legend
-             )
-
     assert PendingRequests.fetch(pending, hover_ref) == {:ok, {:hover, client}}
-
-    assert PendingRequests.fetch(pending, semantic_ref) ==
-             {:ok, {:semantic_tokens, client, buffer, 7, :utf16, legend}}
-
-    for {version, legend} <- [{-1, legend}, {7, :bad_legend}] do
-      assert_raise FunctionClauseError, fn ->
-        PendingRequests.track_semantic_tokens(
-          pending,
-          make_ref(),
-          client,
-          buffer,
-          version,
-          :utf16,
-          legend
-        )
-      end
-    end
   end
 
   defp operation(buffer, ref) do

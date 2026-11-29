@@ -14,6 +14,7 @@ defmodule Minga.LSP.DocumentSyncTest do
 
   alias Minga.Buffer.Document
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Config.Options
   alias Minga.Diagnostics
   alias Minga.Events
@@ -46,7 +47,10 @@ defmodule Minga.LSP.DocumentSyncTest do
     root = RootDetector.find_root(Path.join(dir, "probe.txt"), config.root_markers)
 
     {:ok, client} =
-      LSPSupervisor.ensure_client(lsp_supervisor, config, root, diagnostics: diagnostics)
+      LSPSupervisor.ensure_client(lsp_supervisor, config, root,
+        diagnostics: diagnostics,
+        events_registry: events
+      )
 
     await_ready(client)
     assert Client.sync_kind(client) == sync_kind
@@ -253,29 +257,132 @@ defmodule Minga.LSP.DocumentSyncTest do
     end
   end
 
+  describe "synced documents" do
+    @describetag sync_kind: :incremental
+
+    test "the open and each flushed change publish the text the server holds, for a registered client",
+         ctx do
+      Events.subscribe(:lsp_document_synced, ctx.sync.events)
+      doc = open_document(ctx, "base\n")
+      client = ctx.client
+      buffer = doc.buffer
+
+      assert_receive {:minga_event, :lsp_document_synced,
+                      %Minga.LSP.DocumentSyncedEvent{
+                        context: %{
+                          client: ^client,
+                          buffer: ^buffer,
+                          buffer_sequence: 0,
+                          lsp_version: 1
+                        }
+                      }},
+                     @response_timeout
+
+      assert SyncServer.clients_for_buffer(buffer, ctx.sync.table) == [client]
+
+      :ok = BufferProcess.insert_text(buffer, "x")
+      :ok = BufferProcess.break_undo_coalescing(buffer)
+      :ok = BufferProcess.insert_text(buffer, "y")
+      assert_synced(ctx, doc)
+
+      # Two changes flushed together are one notification and one event, for the text after both.
+      assert_receive {:minga_event, :lsp_document_synced,
+                      %Minga.LSP.DocumentSyncedEvent{
+                        context: %{buffer: ^buffer, buffer_sequence: 2, lsp_version: 2}
+                      }},
+                     @response_timeout
+
+      refute_received {:minga_event, :lsp_document_synced, _event}
+    end
+  end
+
+  describe "validating a server's document version" do
+    @describetag sync_kind: :incremental
+
+    # One replacement publishes two deltas that carry the same final buffer version.
+    # While only the first has reached the server, the server's text is not the buffer's.
+    # So a version the server reports must not validate against the buffer.
+    test "a server holding the text between two deltas of one operation does not validate", ctx do
+      capture = :"document_sync_capture_#{System.unique_integer([:positive])}"
+      start_supervised!(Events.child_spec(name: capture), id: :capture_events)
+      Events.subscribe(:buffer_changed, capture)
+      doc = open_document(ctx, "alpha\nbeta\ngamma\ndelta\nepsilon\n", events_registry: capture)
+
+      :ok = BufferProcess.replace_content(doc.buffer, "ALPHA\nbeta\ngamma\ndelta\nEPSILON\n")
+      [first, second] = receive_changes(doc.buffer, 2)
+      assert {first.sequence, second.sequence} == {1, 2}
+      assert first.version == second.version
+
+      send(ctx.sync.name, {:minga_event, :buffer_changed, first})
+      flush(ctx, doc)
+      assert server_text(ctx.client, doc.uri) == "alpha\nbeta\ngamma\ndelta\nEPSILON\n"
+
+      %TextSnapshot{version: revision, sequence: sequence} =
+        BufferProcess.text_snapshot(doc.buffer)
+
+      assert Client.validate_document_version(
+               ctx.client,
+               doc.uri,
+               2,
+               doc.buffer,
+               revision,
+               sequence
+             ) ==
+               {:error, :version_mismatch}
+
+      # Once the second delta reaches the server, the same version validates.
+      send(ctx.sync.name, {:minga_event, :buffer_changed, second})
+      flush(ctx, doc)
+
+      assert Client.validate_document_version(
+               ctx.client,
+               doc.uri,
+               3,
+               doc.buffer,
+               revision,
+               sequence
+             ) ==
+               :ok
+    end
+  end
+
   describe "random histories" do
     @describetag sync_kind: :incremental
-    property "an incremental server holds the buffer's text after every flush and request", ctx do
+    property "an incremental server holds the buffer's text after every request and at the end",
+             ctx do
       check_histories(ctx)
     end
   end
 
   describe "random histories with full sync" do
     @describetag sync_kind: :full
-    property "a full-sync server holds the buffer's text after every flush and request", ctx do
+    property "a full-sync server holds the buffer's text after every request and at the end",
+             ctx do
       check_histories(ctx)
     end
   end
 
+  # The buffer publishes on a registry the sync server does not read.
+  # The history decides when the sync server sees each change: in random chunks, late, and after requests.
+  # So requests race the changes they contain, as they do when the sync server is behind the buffer.
   defp check_histories(ctx) do
     check all(
-            steps <- list_of(step(), min_length: 4, max_length: 16),
+            steps <- list_of(step(), min_length: 4, max_length: 20),
             max_runs: 15,
             initial_size: 8
           ) do
-      doc = open_document(ctx, "alpha\nbeta\n")
-      Enum.each(steps, &run_step(ctx, doc, &1))
+      capture = :"document_sync_capture_#{System.unique_integer([:positive])}"
+      start_supervised!(Events.child_spec(name: capture), id: {:capture_events, capture})
+      Events.subscribe(:buffer_changed, capture)
+      doc = open_document(ctx, "alpha\nbeta\ngamma\n", events_registry: capture)
+
+      held = Enum.reduce(steps, [], &run_step(ctx, doc, &1, &2))
+      release(ctx, held ++ published(doc.buffer))
       assert_synced(ctx, doc)
+
+      assert [{"textDocument/didOpen", 1} | changes] = document_versions(ctx.client, doc.uri)
+      versions = Enum.map(changes, fn {"textDocument/didChange", version} -> version end)
+      assert versions == Enum.to_list(2..(length(versions) + 1)//1)
     end
   end
 
@@ -283,33 +390,82 @@ defmodule Minga.LSP.DocumentSyncTest do
     frequency([
       {3, tuple({constant(:insert), member_of(["x", "yz", "\n", "é", "😀"])})},
       {1, constant(:delete)},
+      {2, constant(:replace)},
       {2, constant(:break)},
       {3, constant(:undo)},
       {1, constant(:redo)},
-      {3, constant(:flush)},
+      {3, tuple({constant(:release), integer(0..4)})},
+      {2, constant(:flush)},
       {2, constant(:request)}
     ])
   end
 
-  defp run_step(_ctx, doc, {:insert, text}) do
-    :ok = BufferProcess.move_to(doc.buffer, {0, 0})
-    :ok = BufferProcess.insert_text(doc.buffer, text)
+  # Each step returns the changes the buffer published that the sync server has not seen yet, oldest first.
+  defp run_step(ctx, doc, {:release, count}, held) do
+    {released, held} = Enum.split(held ++ published(doc.buffer), count)
+    release(ctx, released)
+    held
+  end
+
+  defp run_step(ctx, doc, :flush, held) do
+    flush(ctx, doc)
+    held
+  end
+
+  defp run_step(ctx, doc, :request, held) do
+    held = held ++ published(doc.buffer)
+    assert_admitted(ctx, doc)
+    held
+  end
+
+  defp run_step(_ctx, doc, edit, held) do
+    edit(doc.buffer, edit)
+    held ++ published(doc.buffer)
+  end
+
+  defp edit(buffer, {:insert, text}) do
+    :ok = BufferProcess.move_to(buffer, {0, 0})
+    :ok = BufferProcess.insert_text(buffer, text)
   end
 
   # Positions are byte columns, so the step deletes the whole first character and keeps the text valid UTF-8.
-  defp run_step(_ctx, doc, :delete) do
-    case doc.buffer |> BufferProcess.content() |> String.first() do
+  defp edit(buffer, :delete) do
+    case buffer |> BufferProcess.content() |> String.first() do
       nil -> :ok
-      "\n" -> :ok = BufferProcess.delete_range(doc.buffer, {0, 0}, {1, 0})
-      first -> :ok = BufferProcess.delete_range(doc.buffer, {0, 0}, {0, byte_size(first)})
+      "\n" -> :ok = BufferProcess.delete_range(buffer, {0, 0}, {1, 0})
+      first -> :ok = BufferProcess.delete_range(buffer, {0, 0}, {0, byte_size(first)})
     end
   end
 
-  defp run_step(_ctx, doc, :break), do: :ok = BufferProcess.break_undo_coalescing(doc.buffer)
-  defp run_step(_ctx, doc, :undo), do: BufferProcess.undo(doc.buffer)
-  defp run_step(_ctx, doc, :redo), do: BufferProcess.redo(doc.buffer)
-  defp run_step(ctx, doc, :flush), do: assert_synced(ctx, doc)
-  defp run_step(ctx, doc, :request), do: assert_admitted(ctx, doc)
+  # A replacement that changes the first and the last line publishes one change per changed region.
+  defp edit(buffer, :replace) do
+    lines = buffer |> BufferProcess.content() |> String.split("\n")
+    replaced = lines |> List.update_at(0, &("R" <> &1)) |> List.update_at(-1, &(&1 <> "R"))
+    :ok = BufferProcess.replace_content(buffer, Enum.join(replaced, "\n"))
+  end
+
+  defp edit(buffer, :break), do: :ok = BufferProcess.break_undo_coalescing(buffer)
+  defp edit(buffer, :undo), do: BufferProcess.undo(buffer)
+  defp edit(buffer, :redo), do: BufferProcess.redo(buffer)
+
+  # The changes the buffer published so far and the test has not collected, oldest first.
+  defp published(buffer) do
+    :sys.get_state(buffer)
+    collect_published(buffer, [])
+  end
+
+  defp collect_published(buffer, acc) do
+    receive do
+      {:minga_event, :buffer_changed, %Events.BufferChangedEvent{buffer: ^buffer} = event} ->
+        collect_published(buffer, [event | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  defp release(ctx, events) do
+    Enum.each(events, &send(ctx.sync.name, {:minga_event, :buffer_changed, &1}))
+  end
 
   # ── Helpers ──────────────────────────────────────────────────────────────
 

@@ -17,6 +17,7 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
 
   alias Minga.Buffer
   alias Minga.Buffer.FileMutation
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Buffer.Persistence.SystemFileSystem
   alias Minga.LSP.BufferEdit
   alias Minga.LSP.Client
@@ -200,9 +201,9 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   defp live_buffer_baseline(document, target, client) do
     case open_buffer(target) do
       {:ok, pid} ->
-        {content, revision} = Buffer.content_with_version(pid)
+        %TextSnapshot{content: content} = text = Buffer.text_snapshot(pid)
 
-        case validate_version(document, client, pid, revision) do
+        case validate_version(document, client, pid, text) do
           :ok -> {:ok, content}
           {:error, reason} -> {:error, inspect(reason)}
         end
@@ -221,9 +222,7 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   defp validate_empty_file_edit(document, target, client) do
     case open_buffer(target) do
       {:ok, pid} ->
-        {_content, revision} = Buffer.content_with_version(pid)
-
-        case validate_version(document, client, pid, revision) do
+        case validate_version(document, client, pid, Buffer.text_snapshot(pid)) do
           :ok -> :ok
           {:error, reason} -> {:error, inspect(reason)}
         end
@@ -403,11 +402,17 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   defp apply_edits_to_open_buffer(document, target, client, encoding) do
     case open_buffer(target) do
       {:ok, pid} ->
-        {_content, revision} = snapshot = Buffer.content_with_version(pid)
+        %TextSnapshot{content: content, version: revision} = text = Buffer.text_snapshot(pid)
 
-        with :ok <- validate_version(document, client, pid, revision),
+        with :ok <- validate_version(document, client, pid, text),
              {:ok, _revision} <-
-               BufferEdit.apply(pid, snapshot, document.edits, encoding, target.edit_source) do
+               BufferEdit.apply(
+                 pid,
+                 {content, revision},
+                 document.edits,
+                 encoding,
+                 target.edit_source
+               ) do
           :ok
         else
           {:error, :read_only} -> {:error, "buffer is read-only"}
@@ -450,11 +455,19 @@ defmodule MingaAgent.Tools.WorkspaceEditApplier do
   @spec file_error(File.posix()) :: String.t()
   defp file_error(reason), do: reason |> :file.format_error() |> IO.chardata_to_string()
 
-  @spec validate_version(WorkspaceEdit.Document.t(), pid(), pid(), non_neg_integer()) ::
+  # The server's version must name the text read here, by its revision and change sequence together.
+  @spec validate_version(WorkspaceEdit.Document.t(), pid(), pid(), TextSnapshot.t()) ::
           :ok | {:error, atom()}
-  defp validate_version(%WorkspaceEdit.Document{version: nil}, _client, _pid, _revision), do: :ok
+  defp validate_version(%WorkspaceEdit.Document{version: nil}, _client, _pid, _text), do: :ok
 
-  defp validate_version(document, client, pid, revision) do
-    Client.validate_document_version(client, document.uri, document.version, pid, revision)
+  defp validate_version(document, client, pid, %TextSnapshot{} = text) do
+    Client.validate_document_version(
+      client,
+      document.uri,
+      document.version,
+      pid,
+      text.version,
+      text.sequence
+    )
   end
 end

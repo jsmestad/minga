@@ -40,7 +40,7 @@ defmodule Minga.LSP.SemanticTokens do
   The conversion runs in two steps, so the text is read where it lives:
 
     1. `pack/2`, in the process that holds the buffer's semantic layer: gives every token's capture name an id in the layer's name table, adding new names at its end, and packs the tokens into one binary.
-    2. `line_spans/4`, in the buffer's process (`Minga.Buffer.read_lines/3`): converts each token's character columns into byte columns of its line and returns the lines of records packed by `Minga.Language.Highlight.LineSpans.pack/1`.
+    2. `line_spans/4`, in the buffer's process (`Minga.Buffer.request_lines/5`): converts each token's character columns into byte columns of its line and returns the lines of records packed by `Minga.Language.Highlight.LineSpans.pack/1`.
 
   The client does not advertise `multilineTokenSupport`, so a token describes one line: it is clipped to the end of its line, in every encoding. A token on a line past the end of the text is dropped. A token whose end column comes before its start, which a column inside a UTF-16 surrogate pair can cause, is zero-width.
   """

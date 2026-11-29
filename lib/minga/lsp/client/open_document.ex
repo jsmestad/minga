@@ -158,18 +158,29 @@ defmodule Minga.LSP.Client.OpenDocument do
   def holds?(%__MODULE__{buffer: buffer, buffer_sequence: sequence}, buffer, sequence), do: true
   def holds?(%__MODULE__{}, _buffer, _sequence), do: false
 
-  @doc "Checks that a wire version a server reported names the server's copy of `buffer` at `buffer_revision`."
-  @spec validate(t(), non_neg_integer(), pid(), non_neg_integer()) ::
+  @doc """
+  Checks that a wire version a server reported names the server's copy of `buffer` at `buffer_revision` and change sequence `buffer_sequence`.
+
+  The sequence is what proves the text: one operation can publish several changes that all carry the operation's final buffer version, so between them the server holds a text that the version alone would name too.
+  """
+  @spec validate(t(), non_neg_integer(), pid(), non_neg_integer(), ChangeLog.sequence()) ::
           :ok | {:error, :version_mismatch}
   def validate(
-        %__MODULE__{version: version, buffer: buffer, buffer_revision: revision},
+        %__MODULE__{
+          version: version,
+          buffer: buffer,
+          buffer_revision: revision,
+          buffer_sequence: sequence
+        },
         version,
         buffer,
-        revision
+        revision,
+        sequence
       ),
       do: :ok
 
-  def validate(%__MODULE__{}, _version, _buffer, _revision), do: {:error, :version_mismatch}
+  def validate(%__MODULE__{}, _version, _buffer, _revision, _sequence),
+    do: {:error, :version_mismatch}
 
   @spec unsequenced(sequenced_change() | change()) :: change()
   defp unsequenced({_sequence, change}), do: change

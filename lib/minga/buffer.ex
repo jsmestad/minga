@@ -941,15 +941,11 @@ defmodule Minga.Buffer do
   defdelegate sync_revision(server), to: BufferProcess
 
   @doc """
-  Runs `fun` in the buffer process on the text at content version `version`: it receives the line count and a line reader, and only its result crosses back, with the text's change sequence. Returns `:stale` when the buffer is at another version.
+  Runs `fun` in the buffer process on the text at change sequence `sequence` without waiting for it: it receives the line count and a line reader, and only its result crosses back, as `{:buffer_lines, tag, {:ok, result} | :stale}` to `reply_to`. `:stale` means the buffer is at another sequence.
   """
-  @spec read_lines(
-          t(),
-          non_neg_integer(),
-          (non_neg_integer(), BufferProcess.line_reader() -> result)
-        ) :: {:ok, result, ChangeLog.sequence()} | :stale
-        when result: term()
-  defdelegate read_lines(server, version, fun), to: BufferProcess
+  @spec request_lines(t(), ChangeLog.sequence(), BufferProcess.lines_reader(), pid(), term()) ::
+          :ok
+  defdelegate request_lines(server, sequence, fun, reply_to, tag), to: BufferProcess
 
   @doc "Requests an atomic asynchronous parser synchronization snapshot."
   @spec request_sync_snapshot(t(), :full | ChangeLog.sequence(), pid(), reference()) :: :ok

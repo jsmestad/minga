@@ -912,19 +912,26 @@ defmodule Minga.Buffer.Process do
   @typedoc "Reads the text of a line, without its line break, or returns `nil` past the last line."
   @type line_reader :: (non_neg_integer() -> String.t() | nil)
 
-  @doc """
-  Runs `fun` in the buffer process on the text at content version `version`, and returns its result with the change sequence of that text.
+  @typedoc "Reads lines in the buffer process: receives the line count and a line reader, and returns what crosses back."
+  @type lines_reader :: (non_neg_integer(), line_reader() -> term())
 
-  `fun` receives the line count and a reader of each line. A caller that needs a few columns of many lines converts them here instead of copying the whole text into its own process; only the result crosses back. Returns `:stale`, without running `fun`, when the buffer is at another version. `fun` runs inside the buffer's process, so it must not raise or block.
+  @doc """
+  Runs `fun` in the buffer process on the text at change sequence `sequence`, and sends the result to `reply_to` as `{:buffer_lines, tag, {:ok, result}}`, or `{:buffer_lines, tag, :stale}` without running `fun` when the buffer is at another sequence.
+
+  `fun` receives the line count and a reader of each line. A caller that needs a few columns of many lines converts them here instead of copying the whole text into its own process, and does not wait for it: only the result crosses back, as a message. A change sequence never repeats, so a result names exactly one text; a change that left the text as it was still moves the sequence and makes the request stale. The reply is sent before any change the buffer publishes after it, so a subscriber to `:buffer_changed` receives it before the change that follows the text it describes. `fun` runs inside the buffer's process, so it must not raise or block.
   """
-  @spec read_lines(
+  @spec request_lines(
           GenServer.server(),
-          non_neg_integer(),
-          (non_neg_integer(), line_reader() -> result)
-        ) :: {:ok, result, Minga.Buffer.ChangeLog.sequence()} | :stale
-        when result: term()
-  def read_lines(server, version, fun) when is_integer(version) and is_function(fun, 2),
-    do: GenServer.call(server, {:read_lines, version, fun})
+          Minga.Buffer.ChangeLog.sequence(),
+          lines_reader(),
+          pid(),
+          term()
+        ) :: :ok
+  def request_lines(server, sequence, fun, reply_to, tag)
+      when is_integer(sequence) and sequence >= 0 and is_function(fun, 2) and is_pid(reply_to) do
+    send(server, {:request_lines, sequence, fun, reply_to, tag})
+    :ok
+  end
 
   @doc "Requests an atomic synchronization snapshot and replies asynchronously to `reply_to`."
   @spec request_sync_snapshot(
@@ -2908,19 +2915,6 @@ defmodule Minga.Buffer.Process do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
   end
 
-  # One split of the text gives every line as a sub-binary, so reading many lines costs one pass over the text.
-  def handle_call({:read_lines, version, fun}, _from, state) do
-    if BufState.version(state) == version do
-      lines =
-        state.document |> Document.content() |> :binary.split("\n", [:global]) |> List.to_tuple()
-
-      result = fun.(tuple_size(lines), &line_at(lines, &1))
-      {:reply, {:ok, result, ChangeLog.sequence(state.change_log)}, state}
-    else
-      {:reply, :stale, state}
-    end
-  end
-
   def handle_call({:delete_range, _from_pos, _to_pos}, _from, %{read_only: true} = state) do
     {:reply, {:error, :read_only}, state}
   end
@@ -3603,6 +3597,20 @@ defmodule Minga.Buffer.Process do
          changes: changes
        }}
     )
+
+    {:noreply, state}
+  end
+
+  # One split of the text gives every line as a sub-binary, so reading many lines costs one pass over the text.
+  def handle_info({:request_lines, sequence, fun, reply_to, tag}, state) do
+    if ChangeLog.sequence(state.change_log) == sequence do
+      lines =
+        state.document |> Document.content() |> :binary.split("\n", [:global]) |> List.to_tuple()
+
+      send(reply_to, {:buffer_lines, tag, {:ok, fun.(tuple_size(lines), &line_at(lines, &1))}})
+    else
+      send(reply_to, {:buffer_lines, tag, :stale})
+    end
 
     {:noreply, state}
   end
@@ -4901,10 +4909,9 @@ defmodule Minga.Buffer.Process do
     |> record_edit(delta, event_source)
   end
 
-  # A line shift is one undo step, but subscribers see one versioned delta per
-  # changed line: LSP sync drops a delta whose version is not newer than the
-  # one before it, so each delta advances the version exactly as a separate
-  # edit would.
+  # A line shift is one undo step, but subscribers see one delta per changed line.
+  # Each delta advances the version and the change sequence exactly as a separate edit of that line would.
+  # Subscribers order changes by sequence.
   @spec record_shift(state(), Document.t(), [EditDelta.t()], UndoPatch.t(), EditSource.t()) ::
           state()
   defp record_shift(state, new_doc, deltas, patch, source) do

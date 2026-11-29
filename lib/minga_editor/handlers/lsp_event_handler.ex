@@ -69,7 +69,15 @@ defmodule MingaEditor.Handlers.LspEventHandler do
         {dispatch_pending_response(request, state, result), [:render_now]}
 
       :error ->
-        {state, [:render_now]}
+        semantic_or_unknown_response(state, ref, result)
+    end
+  end
+
+  # Converted semantic tokens are what a frame shows; an answer still being converted, or dropped, shows nothing.
+  def handle(state, {:buffer_lines, {:semantic_tokens, ref}, result}) do
+    case SemanticTokenSync.handle_lines(state, ref, result) do
+      {:installed, state} -> {state, [:render_now]}
+      {:dropped, state} -> {state, []}
     end
   end
 
@@ -274,12 +282,14 @@ defmodule MingaEditor.Handlers.LspEventHandler do
        else: state
   end
 
-  defp dispatch_pending_response(
-         {:semantic_tokens, client, buffer, version, encoding, legend},
-         state,
-         result
-       ) do
-    SemanticTokenSync.handle_response(state, client, buffer, version, encoding, legend, result)
+  # A semantic token answer is converted before it changes what a frame shows, so it draws no frame yet.
+  @spec semantic_or_unknown_response(EditorState.t(), reference(), term()) ::
+          {EditorState.t(), [lsp_effect()]}
+  defp semantic_or_unknown_response(state, ref, result) do
+    case SemanticTokenSync.handle_response(state, ref, result) do
+      {:ok, state} -> {state, []}
+      :unknown -> {state, [:render_now]}
+    end
   end
 
   @spec continue_format_save(
