@@ -1531,6 +1531,25 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:batch_decorations, fun})
   end
 
+  @typedoc "Maps a document byte offset to `{line, grapheme_column}` in the document a decoration batch applies to."
+  @type byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
+
+  @doc """
+  Executes a batch of decoration operations placed by document byte offsets.
+
+  The function receives the decorations and a resolver from a byte offset to `{line, grapheme_column}` in the
+  document the decorations belong to, so a caller with byte ranges does not read the document to place them. Each
+  resolution costs a line-index search and a walk of one line's prefix. An offset past the end of the document
+  resolves to column 0 of the final line.
+  """
+  @spec batch_decorations_by_byte(
+          GenServer.server(),
+          (Decorations.t(), byte_position_resolver() -> Decorations.t())
+        ) :: :ok
+  def batch_decorations_by_byte(server, fun) when is_function(fun, 2) do
+    GenServer.call(server, {:batch_decorations_by_byte, fun})
+  end
+
   @doc """
   Atomically replaces buffer content and rebuilds decorations in a single GenServer call.
 
@@ -3075,6 +3094,13 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, %{state | decorations: decs}}
   end
 
+  def handle_call({:batch_decorations_by_byte, fun}, _from, state) do
+    document = state.document
+    resolve = &grapheme_position_at_byte(document, &1)
+    decs = Decorations.batch(state.decorations, &fun.(&1, resolve))
+    {:reply, :ok, %{state | decorations: decs}}
+  end
+
   def handle_call({:replace_content_with_decorations, content, decoration_fn, opts}, _from, state) do
     new_doc = Document.new(content)
 
@@ -3238,6 +3264,19 @@ defmodule Minga.Buffer.Process do
     if Cursor.caret_boundary?(line_text, column),
       do: {:ok, {line, column}},
       else: {:error, :column_not_boundary}
+  end
+
+  # Gives the result `Minga.Core.Unicode.position_at_byte_offset/2` gives over the document's lines, without
+  # splitting the document: an offset past the end lands on column 0 of the final line.
+  @spec grapheme_position_at_byte(Document.t(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp grapheme_position_at_byte(document, byte_offset) do
+    if byte_offset > Document.content_byte_size(document) do
+      {Document.line_count(document) - 1, 0}
+    else
+      {line, byte_column} = Document.offset_to_position(document, byte_offset)
+      {line, Unicode.grapheme_col(Lines.fetch(document, line) || "", byte_column)}
+    end
   end
 
   @spec prepare_save_intent(state(), String.t(), boolean()) ::

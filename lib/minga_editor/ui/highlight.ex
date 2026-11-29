@@ -5,6 +5,16 @@ defmodule MingaEditor.UI.Highlight do
   Holds the current highlight spans as a tuple of `Minga.Language.Highlight.Span`
   structs, plus capture names, version counter, and theme. Provides `styles_for_line/3`
   to split a line into styled segments for rendering.
+
+  ## Finding the spans at a position
+
+  The span tuple is sorted by start byte, but the end bytes are not ordered: a block comment or heredoc that starts
+  far above a position still covers it. Every span set therefore carries a small index of its long spans, those
+  wider than 128 bytes, with a running maximum of their end bytes. A lookup of the byte range `[a, b)` reads two
+  places. Short spans that reach `a` start after `a - 128`, so a binary search by start finds them. Long spans that
+  reach `a` start at or after the first long span whose running maximum end passes `a`. The lookup walks forward
+  from both points and merges the two in tuple order, so its work follows the spans near the range, not the spans
+  before it.
   """
 
   alias Minga.Core.Face
@@ -13,10 +23,21 @@ defmodule MingaEditor.UI.Highlight do
   alias MingaEditor.UI.Face.Registry, as: FaceRegistry
   alias MingaEditor.UI.Theme
 
-  @enforce_keys [:version, :spans, :span_identity, :capture_names, :theme, :face_registry]
+  @long_span_bytes 128
+
+  @enforce_keys [
+    :version,
+    :spans,
+    :span_index,
+    :span_identity,
+    :capture_names,
+    :theme,
+    :face_registry
+  ]
   defstruct [
     :version,
     :spans,
+    :span_index,
     :span_identity,
     :capture_names,
     :theme,
@@ -27,10 +48,14 @@ defmodule MingaEditor.UI.Highlight do
 
   @typep span_tuple :: tuple()
   @typep span_identity :: {:stored, reference()} | {:composed, non_neg_integer()}
+  # The tuple positions of the spans wider than @long_span_bytes, in tuple order, and the running maximum of their
+  # end bytes.
+  @typep span_index :: {long_positions :: tuple(), long_max_ends :: tuple()}
   @typedoc "Highlight state for a buffer."
   @type t :: %__MODULE__{
           version: non_neg_integer(),
           spans: span_tuple(),
+          span_index: span_index(),
           span_identity: span_identity(),
           capture_names: tuple(),
           theme: Theme.syntax(),
@@ -68,6 +93,7 @@ defmodule MingaEditor.UI.Highlight do
     %__MODULE__{
       version: 0,
       spans: {},
+      span_index: {{}, {}},
       span_identity: {:stored, make_ref()},
       capture_names: {},
       theme: syntax,
@@ -85,6 +111,7 @@ defmodule MingaEditor.UI.Highlight do
     %__MODULE__{
       version: 0,
       spans: {},
+      span_index: {{}, {}},
       span_identity: {:stored, make_ref()},
       capture_names: {},
       theme: theme.syntax,
@@ -207,6 +234,9 @@ defmodule MingaEditor.UI.Highlight do
 
   Only updates if the incoming version is >= the current version,
   preventing stale async results from overwriting newer ones.
+
+  The spans must be `Minga.Language.Highlight.Span` structs sorted by start byte, as the parser decoder produces
+  them. They are stored without another pass to check their type.
   """
   @spec put_spans(t(), non_neg_integer(), [Span.t()]) :: t()
   def put_spans(%__MODULE__{version: current} = hl, version, _spans)
@@ -215,12 +245,11 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   def put_spans(%__MODULE__{} = hl, version, spans) when is_list(spans) do
-    spans = spans |> validate_spans() |> List.to_tuple()
-
     %{
       hl
       | version: version,
-        spans: spans,
+        spans: List.to_tuple(spans),
+        span_index: index_spans(spans),
         span_identity: {:stored, make_ref()}
     }
   end
@@ -240,16 +269,49 @@ defmodule MingaEditor.UI.Highlight do
         %{span | capture_id: elem(semantic_to_merged_ids, id)}
       end)
 
-    spans =
-      List.to_tuple(Enum.sort_by(Tuple.to_list(hl.spans) ++ semantic_spans, & &1.start_byte))
+    sorted = Enum.sort_by(Tuple.to_list(hl.spans) ++ semantic_spans, & &1.start_byte)
+    spans = List.to_tuple(sorted)
 
     %{
       hl
       | capture_names: capture_names,
         spans: spans,
+        span_index: index_spans(sorted),
         span_identity: {:composed, :erlang.phash2(spans, 4_294_967_296)}
     }
   end
+
+  # One pass over the start-sorted spans that records the position of every long span and the running maximum of
+  # their end bytes.
+  @spec index_spans([Span.t()]) :: span_index()
+  defp index_spans(spans), do: index_long_spans(spans, 0, 0, [], [])
+
+  @spec index_long_spans(
+          [Span.t()],
+          non_neg_integer(),
+          non_neg_integer(),
+          [non_neg_integer()],
+          [non_neg_integer()]
+        ) :: span_index()
+  defp index_long_spans([], _position, _max_end, positions, max_ends),
+    do:
+      {positions |> :lists.reverse() |> List.to_tuple(),
+       max_ends |> :lists.reverse() |> List.to_tuple()}
+
+  defp index_long_spans(
+         [%{start_byte: start_byte, end_byte: end_byte} | rest],
+         position,
+         max_end,
+         positions,
+         max_ends
+       )
+       when end_byte - start_byte > @long_span_bytes do
+    max_end = max(max_end, end_byte)
+    index_long_spans(rest, position + 1, max_end, [position | positions], [max_end | max_ends])
+  end
+
+  defp index_long_spans([_short | rest], position, max_end, positions, max_ends),
+    do: index_long_spans(rest, position + 1, max_end, positions, max_ends)
 
   @spec merge_capture_names([String.t()], [String.t()]) :: {tuple(), tuple()}
   defp merge_capture_names(parser_names, semantic_names) do
@@ -303,10 +365,12 @@ defmodule MingaEditor.UI.Highlight do
     :code
   end
 
-  def scope_at(%__MODULE__{spans: spans} = hl, byte_offset, source_text)
+  def scope_at(%__MODULE__{} = hl, byte_offset, source_text)
       when is_integer(byte_offset) and byte_offset >= 0 do
-    spans
-    |> do_scope_at(tuple_size(spans), 0, byte_offset, hl, nil)
+    {containing, _read} = overlapping_spans(hl, byte_offset, byte_offset + 1)
+
+    containing
+    |> Enum.reduce(nil, &scope_winner(&1, hl, &2))
     |> classify_scope(hl, source_text, byte_offset)
   end
 
@@ -317,29 +381,8 @@ defmodule MingaEditor.UI.Highlight do
             pattern_index :: non_neg_integer(), capture_id :: non_neg_integer(),
             start_byte :: non_neg_integer(), end_byte :: non_neg_integer()}
 
-  @spec do_scope_at(
-          span_tuple(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          t(),
-          scope_candidate() | nil
-        ) :: scope_candidate() | nil
-  defp do_scope_at(_spans, count, index, _byte_offset, _hl, winner) when index >= count,
-    do: winner
-
-  defp do_scope_at(spans, count, index, byte_offset, hl, winner) do
-    span = elem(spans, index)
-
-    winner = maybe_scope_winner(span_contains?(span, byte_offset), span, hl, winner)
-    do_scope_at(spans, count, index + 1, byte_offset, hl, winner)
-  end
-
-  @spec maybe_scope_winner(boolean(), Span.t(), t(), scope_candidate() | nil) ::
-          scope_candidate() | nil
-  defp maybe_scope_winner(false, _span, _hl, winner), do: winner
-
-  defp maybe_scope_winner(true, span, hl, winner) do
+  @spec scope_winner(Span.t(), t(), scope_candidate() | nil) :: scope_candidate() | nil
+  defp scope_winner(span, hl, winner) do
     if internal_capture?(hl, span.capture_id) do
       winner
     else
@@ -347,10 +390,6 @@ defmodule MingaEditor.UI.Highlight do
       better_scope_candidate(scope_entry, winner)
     end
   end
-
-  @spec span_contains?(Span.t(), non_neg_integer()) :: boolean()
-  defp span_contains?(%Span{} = span, byte_offset),
-    do: span.start_byte <= byte_offset and span.end_byte > byte_offset
 
   @spec scope_entry(Span.t()) :: scope_candidate()
   defp scope_entry(span) do
@@ -487,12 +526,10 @@ defmodule MingaEditor.UI.Highlight do
     [{line_text, Face.new()}]
   end
 
-  def styles_for_line(%__MODULE__{spans: spans} = hl, line_text, line_start_byte, resolver)
+  def styles_for_line(%__MODULE__{} = hl, line_text, line_start_byte, resolver)
       when is_binary(line_text) and is_integer(line_start_byte) and line_start_byte >= 0 do
     line_end_byte = line_start_byte + byte_size(line_text)
-    span_count = tuple_size(spans)
-
-    overlapping = collect_overlapping(spans, span_count, 0, line_start_byte, line_end_byte, [])
+    {overlapping, _read} = overlapping_spans(hl, line_start_byte, line_end_byte)
 
     case overlapping do
       [] -> [{line_text, Face.new()}]
@@ -523,7 +560,8 @@ defmodule MingaEditor.UI.Highlight do
   def styles_for_visible_lines(%__MODULE__{spans: spans} = hl, lines, resolver)
       when is_list(lines) do
     span_count = tuple_size(spans)
-    {results_rev, _watermark} = batch_lines(lines, spans, span_count, hl, resolver, 0, [])
+    watermark = first_visible_watermark(hl, lines)
+    {results_rev, _watermark} = batch_lines(lines, spans, span_count, hl, resolver, watermark, [])
     Enum.reverse(results_rev)
   end
 
@@ -562,9 +600,10 @@ defmodule MingaEditor.UI.Highlight do
     span_count = tuple_size(spans)
 
     batch = {spans, span_count, hl, resolver, dirty_rows}
+    watermark = first_candidate_position(hl, first_byte_offset)
 
     {results_rev, _watermark, _offset, _index} =
-      batch_text_lines_masked(lines, batch, 0, first_byte_offset, 0, [])
+      batch_text_lines_masked(lines, batch, watermark, first_byte_offset, 0, [])
 
     Enum.reverse(results_rev)
   end
@@ -573,17 +612,48 @@ defmodule MingaEditor.UI.Highlight do
   @spec has_spans?(t()) :: boolean()
   def has_spans?(%__MODULE__{spans: spans}), do: tuple_size(spans) > 0
 
+  @doc """
+  Returns the spans that overlap the byte range `[first_byte, end_byte)`, in tuple order, with the number of spans
+  the lookup read to find them.
+
+  A span overlaps when it starts before `end_byte` and ends after `first_byte`, so an empty range returns the spans
+  that start before its position and end after it. The read count includes the binary-search probes. It is
+  returned so a caller or test can see that a lookup reads the spans near the range, not every span before it.
+  """
+  @spec overlapping_spans(t(), non_neg_integer(), non_neg_integer()) ::
+          {[Span.t()], read :: non_neg_integer()}
+  def overlapping_spans(
+        %__MODULE__{spans: spans, span_index: {long_positions, long_max_ends}},
+        first_byte,
+        end_byte
+      )
+      when is_integer(first_byte) and first_byte >= 0 and is_integer(end_byte) do
+    count = tuple_size(spans)
+
+    {short_from, short_probes} =
+      first_start_after(spans, first_byte - @long_span_bytes, 0, count, 0)
+
+    range = {first_byte, end_byte}
+    {short, short_read} = walk_short_spans(spans, count, short_from, range, [], 0)
+
+    {long_from, long_probes} =
+      first_max_end_after(long_max_ends, first_byte, 0, tuple_size(long_max_ends), 0)
+
+    {long, long_read} = walk_long_spans(spans, long_positions, long_from, range, [], 0)
+
+    {merge_by_position(short, long, []), short_probes + short_read + long_probes + long_read}
+  end
+
   @doc "Returns byte ranges within a line that are covered by comment captures."
   @spec comment_ranges_for_line(t(), String.t(), non_neg_integer()) :: [
           {non_neg_integer(), non_neg_integer()}
         ]
-  def comment_ranges_for_line(%__MODULE__{spans: spans} = hl, line_text, line_start_byte)
+  def comment_ranges_for_line(%__MODULE__{} = hl, line_text, line_start_byte)
       when is_binary(line_text) and is_integer(line_start_byte) and line_start_byte >= 0 do
     line_end_byte = line_start_byte + byte_size(line_text)
-    span_count = tuple_size(spans)
+    {overlapping, _read} = overlapping_spans(hl, line_start_byte, line_end_byte)
 
-    spans
-    |> collect_overlapping(span_count, 0, line_start_byte, line_end_byte, [])
+    overlapping
     |> Enum.filter(&comment_span?(hl, &1))
     |> Enum.map(&span_line_range(&1, line_start_byte, line_end_byte))
     |> Enum.reject(fn {start_byte, end_byte} -> end_byte <= start_byte end)
@@ -688,6 +758,157 @@ defmodule MingaEditor.UI.Highlight do
       idx
     end
   end
+
+  # A batch starts its watermark where the index says the first line's spans can begin. Every span before that
+  # position ends at or before the first line, so the watermark the batch reaches is the one a walk from 0 reaches.
+  @spec first_visible_watermark(t(), [{String.t(), non_neg_integer()}]) :: non_neg_integer()
+  defp first_visible_watermark(_hl, []), do: 0
+
+  defp first_visible_watermark(hl, [{_text, first_byte} | _rest]),
+    do: first_candidate_position(hl, first_byte)
+
+  @spec first_candidate_position(t(), non_neg_integer()) :: non_neg_integer()
+  defp first_candidate_position(
+         %__MODULE__{spans: spans, span_index: {long_positions, long_max_ends}},
+         first_byte
+       ) do
+    count = tuple_size(spans)
+    {short_from, _probes} = first_start_after(spans, first_byte - @long_span_bytes, 0, count, 0)
+
+    case first_max_end_after(long_max_ends, first_byte, 0, tuple_size(long_max_ends), 0) do
+      {long_from, _probes} when long_from < tuple_size(long_positions) ->
+        min(short_from, elem(long_positions, long_from))
+
+      _no_long_span_reaches ->
+        short_from
+    end
+  end
+
+  # ── Private: indexed lookup ──────────────────────────────────────────
+
+  @typep byte_range :: {first_byte :: non_neg_integer(), end_byte :: integer()}
+  @typep positioned_spans :: [{non_neg_integer(), Span.t()}]
+
+  # The first tuple position whose span starts after `threshold`, with the number of probes. A short span that
+  # starts at or before `first_byte - @long_span_bytes` ends at or before `first_byte`.
+  @spec first_start_after(
+          span_tuple(),
+          integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp first_start_after(_spans, _threshold, low, high, probes) when low >= high,
+    do: {low, probes}
+
+  defp first_start_after(spans, threshold, low, high, probes) do
+    middle = div(low + high, 2)
+
+    if elem(spans, middle).start_byte > threshold,
+      do: first_start_after(spans, threshold, low, middle, probes + 1),
+      else: first_start_after(spans, threshold, middle + 1, high, probes + 1)
+  end
+
+  # The first long-span entry whose running maximum end passes `first_byte`, with the number of probes. Every long
+  # span before it ends at or before `first_byte`.
+  @spec first_max_end_after(
+          tuple(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) ::
+          {non_neg_integer(), non_neg_integer()}
+  defp first_max_end_after(_max_ends, _first_byte, low, high, probes) when low >= high,
+    do: {low, probes}
+
+  defp first_max_end_after(max_ends, first_byte, low, high, probes) do
+    middle = div(low + high, 2)
+
+    if elem(max_ends, middle) > first_byte,
+      do: first_max_end_after(max_ends, first_byte, low, middle, probes + 1),
+      else: first_max_end_after(max_ends, first_byte, middle + 1, high, probes + 1)
+  end
+
+  # Walks the span tuple from `position` until a span starts at or after the range end. Long spans are skipped
+  # here because the long-span walk finds them.
+  @spec walk_short_spans(
+          span_tuple(),
+          non_neg_integer(),
+          non_neg_integer(),
+          byte_range(),
+          positioned_spans(),
+          non_neg_integer()
+        ) :: {positioned_spans(), non_neg_integer()}
+  defp walk_short_spans(_spans, count, position, _range, acc, read) when position >= count,
+    do: {:lists.reverse(acc), read}
+
+  defp walk_short_spans(spans, count, position, {first_byte, end_byte} = range, acc, read) do
+    case elem(spans, position) do
+      %{start_byte: start_byte} when start_byte >= end_byte ->
+        {:lists.reverse(acc), read + 1}
+
+      %{start_byte: start_byte, end_byte: span_end} = span
+      when span_end > first_byte and span_end - start_byte <= @long_span_bytes ->
+        walk_short_spans(spans, count, position + 1, range, [{position, span} | acc], read + 1)
+
+      _outside_or_long ->
+        walk_short_spans(spans, count, position + 1, range, acc, read + 1)
+    end
+  end
+
+  # Walks the long-span entries from `entry` until a long span starts at or after the range end.
+  @spec walk_long_spans(
+          span_tuple(),
+          tuple(),
+          non_neg_integer(),
+          byte_range(),
+          positioned_spans(),
+          non_neg_integer()
+        ) :: {positioned_spans(), non_neg_integer()}
+  defp walk_long_spans(spans, long_positions, entry, range, acc, read)
+       when entry < tuple_size(long_positions) do
+    {first_byte, end_byte} = range
+    position = elem(long_positions, entry)
+
+    case elem(spans, position) do
+      %{start_byte: start_byte} when start_byte >= end_byte ->
+        {:lists.reverse(acc), read + 1}
+
+      %{end_byte: span_end} = span when span_end > first_byte ->
+        walk_long_spans(
+          spans,
+          long_positions,
+          entry + 1,
+          range,
+          [{position, span} | acc],
+          read + 1
+        )
+
+      _ended_before ->
+        walk_long_spans(spans, long_positions, entry + 1, range, acc, read + 1)
+    end
+  end
+
+  defp walk_long_spans(_spans, _long_positions, _entry, _range, acc, read),
+    do: {:lists.reverse(acc), read}
+
+  # Merges two position-ordered lists into tuple order, so ties between equal spans resolve as a full scan does.
+  @spec merge_by_position(positioned_spans(), positioned_spans(), [Span.t()]) :: [Span.t()]
+  defp merge_by_position([], [], acc), do: :lists.reverse(acc)
+
+  defp merge_by_position([{_p, span} | rest], [], acc),
+    do: merge_by_position(rest, [], [span | acc])
+
+  defp merge_by_position([], [{_p, span} | rest], acc),
+    do: merge_by_position([], rest, [span | acc])
+
+  defp merge_by_position([{p, span} | rest], [{q, _} | _] = long, acc) when p < q,
+    do: merge_by_position(rest, long, [span | acc])
+
+  defp merge_by_position(short, [{_q, span} | rest], acc),
+    do: merge_by_position(short, rest, [span | acc])
 
   # ── Private: overlap collection ──────────────────────────────────────
 
@@ -906,16 +1127,6 @@ defmodule MingaEditor.UI.Highlight do
           FaceRegistry.style_for(hl.face_registry, name)
         end
     end
-  end
-
-  @spec validate_spans([Span.t()]) :: [Span.t()]
-  defp validate_spans(spans) do
-    Enum.each(spans, fn
-      %Span{} -> :ok
-      other -> raise ArgumentError, "expected highlight span struct, got: #{inspect(other)}"
-    end)
-
-    spans
   end
 
   @doc """

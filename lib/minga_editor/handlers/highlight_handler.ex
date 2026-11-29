@@ -17,7 +17,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   alias Minga.Buffer
   alias Minga.Core.Decorations
   alias Minga.Core.Face
-  alias Minga.Core.Unicode
   alias Minga.Parser.EventCorrelation
   alias MingaEditor.HighlightSync
   alias MingaEditor.SemanticTokenSync
@@ -477,25 +476,23 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     {new_state, []}
   end
 
+  # The Buffer places the byte ranges against its own document in the same call, so the Editor never reads the
+  # content: each span costs two line-index searches there instead of a split of the whole buffer here.
   @spec apply_conceal_spans(pid(), [map()]) :: :ok
   defp apply_conceal_spans(buf, spans) when is_pid(buf) do
-    content = Buffer.content(buf)
-    lines = String.split(content, "\n")
-
-    Buffer.batch_decorations(buf, fn decs ->
+    Buffer.batch_decorations_by_byte(buf, fn decs, position_at ->
       decs
       |> Decorations.remove_conceal_group(:ts_conceal)
-      |> add_conceal_spans(spans, lines)
+      |> add_conceal_spans(spans, position_at)
     end)
-
-    :ok
   end
 
-  @spec add_conceal_spans(Decorations.t(), [map()], [String.t()]) :: Decorations.t()
-  defp add_conceal_spans(decs, spans, lines) do
+  @spec add_conceal_spans(Decorations.t(), [map()], Buffer.Process.byte_position_resolver()) ::
+          Decorations.t()
+  defp add_conceal_spans(decs, spans, position_at) do
     Enum.reduce(spans, decs, fn span, acc ->
-      {start_line, start_col} = Unicode.position_at_byte_offset(lines, span.start_byte)
-      {end_line, end_col} = Unicode.position_at_byte_offset(lines, span.end_byte)
+      {start_line, start_col} = position_at.(span.start_byte)
+      {end_line, end_col} = position_at.(span.end_byte)
       replacement = if span.replacement == "", do: nil, else: span.replacement
 
       {_id, new_decs} =

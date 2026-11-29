@@ -2162,11 +2162,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp compose_mixed_spans({text, offset, _, _, _}, line, ctx, registry) do
-    hl =
-      if ctx.highlight do
-        [segments] = Highlight.styles_for_visible_lines(ctx.highlight, [{text, offset}])
-        segments
-      end
+    hl = if ctx.highlight, do: Highlight.styles_for_line(ctx.highlight, text, offset)
 
     {_styled_text, spans, registry} = compose_line(text, hl, ctx, line, offset, registry)
     {spans, registry}
