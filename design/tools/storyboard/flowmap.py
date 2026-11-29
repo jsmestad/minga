@@ -5,7 +5,7 @@ Writes StoryboardFlow.dc.html.
 
 Nodes are the designed scenarios plus every scenario their exits reach. Columns
 are the number of steps from plain editing. Edges carry the keys (and clicks)
-that take you there. Marks come from check.py:
+that take you there, including exits from visible existing-only scenarios into designed scenarios. Marks come from check.py:
   red border     dead end (no esc or q path home within 3 steps)
   amber border   no mouse path from cold start
   faded          unreachable from cold start by keys
@@ -81,8 +81,12 @@ def main():
         if sid in designed:
             continue
         for e in by_id[sid].get("exits", []):
-            if e["to"] in homes:
-                back_home.setdefault(sid, []).append(e.get("key") or e.get("click"))
+            to = e["to"]
+            label = e.get("key") or e.get("click") or "event"
+            if to in homes:
+                back_home.setdefault(sid, []).append(label)
+            elif by_id[sid]["status"] == "existing-only" and to in designed:
+                edges.setdefault((sid, to), []).append(label)
 
     home = "edit.plain" if "edit.plain" in by_id else designed[0]
     depth = {home: 0}

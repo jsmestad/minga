@@ -20,7 +20,7 @@ public struct PickerActivationIdentity: Equatable, Sendable {
 }
 
 public struct PickerItem: Identifiable {
-    public init(id: Int, activation: PickerActivationIdentity = PickerActivationIdentity(generation: 0, activationID: 0), iconColor: UInt32, label: String, description: String, annotation: String, matchPositions: [UInt16], isMarked: Bool, isActive: Bool = false, status: String = "", statusTone: Wire.PickerStatusTone = .absent, group: String = "") {
+    public init(id: Int, activation: PickerActivationIdentity = PickerActivationIdentity(generation: 0, activationID: 0), iconColor: UInt32, label: String, description: String, annotation: String, matchPositions: [UInt16], isActive: Bool = false, status: String = "", statusTone: Wire.PickerStatusTone = .absent, group: String = "") {
         self.id = id
         self.activation = activation
         self.iconColor = iconColor
@@ -28,7 +28,6 @@ public struct PickerItem: Identifiable {
         self.description = description
         self.annotation = annotation
         self.matchPositions = matchPositions
-        self.isMarked = isMarked
         self.isActive = isActive
         self.status = status
         self.statusTone = statusTone
@@ -41,7 +40,6 @@ public struct PickerItem: Identifiable {
     public let description: String
     public let annotation: String
     public let matchPositions: [UInt16]
-    public let isMarked: Bool
     /// The item is the current value, such as the current model.
     public let isActive: Bool
     /// BEAM-authored status chip text, such as a model row's readiness and plan usage. Rendered verbatim.
@@ -118,14 +116,13 @@ public struct PreviewSegment: Identifiable {
 
 @Observable
 public final class PickerState {
-    public init(visible: Bool = false, selectedIndex: Int = 0, previewSelectedIndex: Int? = nil, filteredCount: Int = 0, totalCount: Int = 0, markedCount: Int = 0, title: String = "", query: String = "", modePrefix: String = "", hasPreview: Bool = false, loadStatus: Wire.PickerLoadStatus = .ready, items: [PickerItem] = [], previewLines: [PreviewLine] = [], queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, localPresentationStore: LocalPresentationStore = LocalPresentationStore()) {
+    public init(visible: Bool = false, selectedIndex: Int = 0, previewSelectedIndex: Int? = nil, filteredCount: Int = 0, totalCount: Int = 0, title: String = "", query: String = "", modePrefix: String = "", hasPreview: Bool = false, loadStatus: Wire.PickerLoadStatus = .ready, items: [PickerItem] = [], previewLines: [PreviewLine] = [], queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, localPresentationStore: LocalPresentationStore = LocalPresentationStore()) {
         self.localPresentationStore = localPresentationStore
         self.visible = visible
         self.selectedIndex = selectedIndex
         self.previewSelectedIndex = previewSelectedIndex
         self.filteredCount = filteredCount
         self.totalCount = totalCount
-        self.markedCount = markedCount
         self.title = title
         self.query = query
         self.queryGeneration = queryGeneration
@@ -150,7 +147,6 @@ public final class PickerState {
     }
     public var filteredCount: Int = 0
     public var totalCount: Int = 0
-    public var markedCount: Int = 0
     public var title: String = ""
     public var query: String = ""
     public var queryGeneration: UInt32 = 0
@@ -172,11 +168,16 @@ public final class PickerState {
     private var enterSelects = false
     private var pendingNavigationInput: UInt32?
     private var pendingQueryEdit: UInt32?
+    private var completionInput: UInt32?
+    var awaitingQueryCompletion: Bool { completionInput != nil }
     /// The footer's key hints of an empty picker, resolved by the BEAM from the live keymap.
     public var hints: [Wire.KeyHint] = []
 
-    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, markedCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = []) {
-        if !visible { pendingNavigationInput = nil }
+    public func update(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, rawItems: [Wire.PickerItem], modePrefix: String = "", loadStatus: Wire.PickerLoadStatus = .ready, queryGeneration: UInt32 = 0, acknowledgedQueryEditSeq: UInt32 = 0, activationGeneration: UInt32 = 0, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = []) {
+        if !visible {
+            pendingNavigationInput = nil
+            completionInput = nil
+        }
         if !visible || queryGeneration != self.queryGeneration ||
            pendingQueryEdit.map({ acknowledgedQueryEditSeq >= $0 }) == true {
             pendingQueryEdit = nil
@@ -190,7 +191,6 @@ public final class PickerState {
         self.hints = hints
         self.filteredCount = Int(filteredCount)
         self.totalCount = Int(totalCount)
-        self.markedCount = Int(markedCount)
         self.title = title
         self.query = query
         self.queryGeneration = queryGeneration
@@ -210,7 +210,6 @@ public final class PickerState {
                 description: item.description,
                 annotation: item.annotation,
                 matchPositions: item.matchPositions,
-                isMarked: item.isMarked,
                 isActive: item.isActive,
                 status: item.status,
                 statusTone: item.statusTone,
@@ -285,12 +284,15 @@ public final class PickerState {
     @discardableResult
     public func previewNavigation(codepoint: UInt32, modifiers: UInt8, sequence: UInt32) -> Bool {
         guard visible else { return false }
+        let resolvedKey = keys.first { $0.codepoint == codepoint && $0.modifiers == modifiers }
+        if resolvedKey?.completesQuery == true {
+            completionInput = sequence
+        }
         if pendingNavigationInput != nil || pendingQueryEdit != nil {
             pendingNavigationInput = sequence
             return false
         }
-        guard !items.isEmpty,
-              let key = keys.first(where: { $0.codepoint == codepoint && $0.modifiers == modifiers }), key.delta != 0 else {
+        guard !items.isEmpty, let key = resolvedKey, key.delta != 0 else {
             pendingNavigationInput = sequence
             discardNavigationPreview()
             return false
@@ -309,6 +311,9 @@ public final class PickerState {
 
     /// Resumes prediction only after the committed frame includes every key sent while waiting.
     public func acknowledgeNavigation(inputSequence: UInt32) {
+        if let completionInput, inputSequence != 0, Int32(bitPattern: inputSequence &- completionInput) >= 0 {
+            self.completionInput = nil
+        }
         guard let pendingNavigationInput,
               inputSequence != 0, Int32(bitPattern: inputSequence &- pendingNavigationInput) >= 0 else { return }
         self.pendingNavigationInput = nil
@@ -341,7 +346,6 @@ public final class PickerState {
     public func hide() {
         localPresentationStore.discard(.picker)
         visible = false
-        markedCount = 0
         items = []
         previewLines = []
         previewSelectedIndex = nil
@@ -359,6 +363,7 @@ public final class PickerState {
         enterSelects = false
         pendingNavigationInput = nil
         pendingQueryEdit = nil
+        completionInput = nil
     }
 }
 

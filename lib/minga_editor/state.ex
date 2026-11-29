@@ -529,6 +529,11 @@ defmodule MingaEditor.State do
     %{state | workspace: workspace, shell_runtime: runtime}
   end
 
+  @doc "Keeps a buffer in the Editor inventory even when no tab owns it."
+  @spec retain_unplaced_file(t(), pid()) :: t()
+  def retain_unplaced_file(%__MODULE__{} = state, pid) when is_pid(pid),
+    do: %{state | buffer_lifecycle: BufferLifecycle.retain_file(state.buffer_lifecycle, pid)}
+
   @doc "Records the crash a monitored buffer announced before it exited."
   @spec record_buffer_crash(t(), Minga.Events.BufferCrashedEvent.t()) :: t()
   def record_buffer_crash(%__MODULE__{} = state, %Minga.Events.BufferCrashedEvent{} = crash),
@@ -553,14 +558,12 @@ defmodule MingaEditor.State do
   def remove_buffer(%__MODULE__{} = state, pid) when is_pid(pid) do
     parser = ParserState.retire_buffer(state.parser, pid)
     lifecycle = BufferLifecycle.retire_monitor(state.buffer_lifecycle, pid)
-    buffers = Buffers.remove(state.workspace.buffers, pid)
 
     workspace =
       state.workspace
-      |> SessionState.set_buffers(buffers)
+      |> SessionState.retire_buffer(pid)
       |> SessionState.retire_agent_prompt_buffer(pid)
       |> SessionState.retire_keep_input(pid)
-      |> SessionState.activate_buffer(buffers)
 
     runtime = ShellRuntime.retire_buffer(state.shell_runtime, pid)
     git = GitState.retire_buffer(state.git, pid)

@@ -150,7 +150,7 @@ defmodule MingaEditor.Window do
     %{window | content: Content.empty(), accessibility_generation: new_accessibility_generation()}
   end
 
-  @doc "Switches the window from the launchpad back to a buffer."
+  @doc "Shows a different buffer without retaining the previous buffer's folds."
   @spec show_buffer(t(), pid()) :: t()
   def show_buffer(%__MODULE__{content: {:buffer, buffer}} = window, buffer), do: window
 
@@ -159,6 +159,8 @@ defmodule MingaEditor.Window do
       window
       | content: Content.buffer(buffer),
         accessibility_generation: new_accessibility_generation(),
+        fold_map: FoldMap.new(),
+        fold_ranges: [],
         fold_sequence: 0
     }
   end

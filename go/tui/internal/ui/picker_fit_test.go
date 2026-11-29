@@ -404,7 +404,7 @@ func TestPickerPreviewDoesNotOutliveTheFrameThatOpensTheActMenu(t *testing.T) {
 }
 
 func TestPickerDecodesTheKeyOfferAndListRevision(t *testing.T) {
-	header := []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 42}
+	header := []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 42}
 	keys := []byte{0, 0, 0, 3, 0, 0, 0, 'j', protocol.ModCtrl, 1, 0, 0, 0xE0, 0x08, 0, 2, 0, 0, 0, 27, 0, 0}
 	payload := []byte{generated.OPGuiPicker, 3, 0x01, 0, 0, 0, byte(len(header))}
 	payload = append(payload, header...)

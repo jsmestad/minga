@@ -1561,18 +1561,18 @@ defmodule MingaEditor.Commands.BufferManagement do
           pid(),
           Tab.id() | nil
         ) :: state()
-  defp destroy_current_buffer(state, _buffers, _idx, bs, buf, replacement_id) do
+  defp destroy_current_buffer(state, _buffers, _idx, _bs, buf, replacement_id) do
     case Buffer.prepare_close(buf) do
       :ok ->
-        destroy_released_buffer(state, bs, buf, replacement_id)
+        destroy_released_buffer(state, buf, replacement_id)
 
       {:error, reason} ->
         NoticeWorkflow.publish(state, "Could not discard the buffer's swap: #{inspect(reason)}")
     end
   end
 
-  @spec destroy_released_buffer(state(), Buffers.t(), pid(), Tab.id() | nil) :: state()
-  defp destroy_released_buffer(state, bs, buf, replacement_id) do
+  @spec destroy_released_buffer(state(), pid(), Tab.id() | nil) :: state()
+  defp destroy_released_buffer(state, buf, replacement_id) do
     buf_name =
       try do
         Helpers.buffer_display_name(buf)
@@ -1598,19 +1598,14 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     Minga.Log.info(:editor, "Closed: #{buf_name}")
 
-    had_neighbor_tab? = has_neighbor_tab?(state)
-
     state = EditorState.remove_buffer(state, buf)
 
     case state.workspace.buffers.list do
-      [] ->
-        state = remove_current_tab(state, replacement_id)
+      [] when is_integer(replacement_id) ->
+        state |> remove_current_tab(replacement_id) |> restore_after_tab_close(replacement_id)
 
-        if replacement_id do
-          restore_after_tab_close(state, replacement_id)
-        else
-          restore_neighbor_tab_or_create_fallback(state, bs, had_neighbor_tab?)
-        end
+      [] ->
+        restore_after_last_buffer(state)
 
       _retained when is_integer(replacement_id) ->
         restore_after_tab_close(state, replacement_id)
@@ -3163,12 +3158,18 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   defp has_neighbor_tab?(_state), do: false
 
-  @spec restore_neighbor_tab_or_create_fallback(
-          state(),
-          MingaEditor.State.Buffers.t(),
-          boolean()
-        ) :: state()
-  defp restore_neighbor_tab_or_create_fallback(state, _old_buffers, true) do
+  @doc "Restores the next tab, or the project home, when the last active file buffer closes."
+  @spec restore_after_last_buffer(state()) :: state()
+  def restore_after_last_buffer(state) do
+    if has_neighbor_tab?(state) do
+      state |> remove_current_tab(nil) |> restore_remaining_tab()
+    else
+      EditorState.enter_empty_state(state)
+    end
+  end
+
+  @spec restore_remaining_tab(state()) :: state()
+  defp restore_remaining_tab(state) do
     state = restore_active_tab_context(state)
 
     case {state.workspace.buffers.active, Runtime.active_tab_kind(state.shell_runtime)} do
@@ -3183,10 +3184,6 @@ defmodule MingaEditor.Commands.BufferManagement do
           notify_shell?: false
         )
     end
-  end
-
-  defp restore_neighbor_tab_or_create_fallback(state, _old_buffers, false) do
-    EditorState.enter_empty_state(state)
   end
 
   @spec remove_current_tab(state(), Tab.id() | nil) :: state()

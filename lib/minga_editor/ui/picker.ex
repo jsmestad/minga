@@ -45,10 +45,10 @@ defmodule MingaEditor.UI.Picker do
             match_query: "",
             selected: 0,
             filtered: [],
+            match_count: 0,
             max_visible: 10,
             results: :bounded,
             title: "",
-            marked: %{},
             empty: nil
 
   alias Minga.Core.SelectionWindow
@@ -64,7 +64,7 @@ defmodule MingaEditor.UI.Picker do
   @typedoc "A picker item struct."
   @type item :: Item.t()
 
-  @typedoc "Picker state. The `marked` map uses item ids as keys (values are `true`)."
+  @typedoc "Picker state and its bounded navigation results."
   @type t :: %__MODULE__{
           items: [Item.t()],
           candidates: [Candidate.t()],
@@ -72,10 +72,10 @@ defmodule MingaEditor.UI.Picker do
           match_query: String.t(),
           selected: non_neg_integer(),
           filtered: [Item.t()],
+          match_count: non_neg_integer(),
           max_visible: pos_integer(),
           results: :bounded | :all,
           title: String.t(),
-          marked: %{optional(term()) => true},
           empty: Empty.t() | nil
         }
 
@@ -154,6 +154,19 @@ defmodule MingaEditor.UI.Picker do
   def filter_with_match_query(%__MODULE__{} = picker, query, match_query)
       when is_binary(query) and is_binary(match_query) do
     refilter(%{picker | query: query, match_query: match_query})
+  end
+
+  @doc "Completes the query with the selected suggestion, without activating it."
+  @spec complete(t(), String.t(), item()) :: t()
+  def complete(%__MODULE__{} = picker, text, %Item{} = item) when is_binary(text) do
+    %{
+      picker
+      | query: text,
+        match_query: text,
+        filtered: [%{item | match_positions: []}],
+        match_count: 1,
+        selected: 0
+    }
   end
 
   @doc "Offers a derived item without adding it to the searchable candidates."
@@ -290,57 +303,55 @@ defmodule MingaEditor.UI.Picker do
   @spec count(t()) :: non_neg_integer()
   def count(%__MODULE__{filtered: filtered}), do: length(filtered)
 
+  @doc "Returns how many candidates match, including those beyond the bounded list."
+  @spec match_count(t()) :: non_neg_integer()
+  def match_count(%__MODULE__{match_count: count}), do: count
+
+  @doc "Counts matches eligible for an explicit action without sorting or allocating the full result set."
+  @spec count_matching(t(), (item() -> boolean())) :: non_neg_integer()
+  def count_matching(%__MODULE__{match_count: 0}, _eligible?), do: 0
+
+  def count_matching(%__MODULE__{filtered: filtered, match_count: count} = picker, eligible?) do
+    if length(filtered) == count,
+      do: Enum.count(filtered, eligible?),
+      else: count_unbounded_matches(picker, eligible?)
+  end
+
+  @spec count_unbounded_matches(t(), (item() -> boolean())) :: non_neg_integer()
+  defp count_unbounded_matches(picker, eligible?) do
+    case split_query(picker.match_query) do
+      [] ->
+        Enum.count(picker.items, eligible?)
+
+      segments ->
+        Enum.count(picker.candidates, fn candidate ->
+          eligible?.(candidate.item) and Scorer.score_candidate(candidate, segments) > 0
+        end)
+    end
+  end
+
+  @doc """
+  Materializes an exact ordered snapshot for an explicit bulk action. The retained picker list stays bounded, and bulk results do not need highlight positions.
+  """
+  @spec all_matches(t()) :: [item()]
+  def all_matches(%__MODULE__{match_count: 0}), do: []
+
+  def all_matches(%__MODULE__{results: :all, filtered: filtered}), do: filtered
+
+  def all_matches(%__MODULE__{filtered: filtered, match_count: count} = picker) do
+    if length(filtered) == count do
+      filtered
+    else
+      case split_query(picker.match_query) do
+        [] -> keep_groups_together(picker.items)
+        segments -> all_scored_items(picker.candidates, segments)
+      end
+    end
+  end
+
   @doc "Returns the total number of items (unfiltered)."
   @spec total(t()) :: non_neg_integer()
   def total(%__MODULE__{items: items}), do: length(items)
-
-  @doc "Toggles the mark on the currently selected item (for multi-select)."
-  @spec toggle_mark(t()) :: t()
-  def toggle_mark(%__MODULE__{filtered: []} = picker), do: picker
-  # Next-step rows are not results, so they cannot be marked.
-  def toggle_mark(%__MODULE__{empty: %Empty{}} = picker), do: picker
-
-  def toggle_mark(%__MODULE__{marked: marked} = picker) do
-    case selected_item(picker) do
-      nil ->
-        picker
-
-      %Item{id: id} ->
-        new_marked =
-          if Map.has_key?(marked, id),
-            do: Map.delete(marked, id),
-            else: Map.put(marked, id, true)
-
-        %{picker | marked: new_marked}
-    end
-  end
-
-  @doc "Returns all marked items. If none are marked, returns the selected item in a list."
-  @spec marked_items(t()) :: [Item.t()]
-  def marked_items(%__MODULE__{marked: marked, items: items} = picker) do
-    if map_size(marked) == 0 do
-      case selected_item(picker) do
-        nil -> []
-        item -> [item]
-      end
-    else
-      Enum.filter(items, fn %Item{id: id} -> Map.has_key?(marked, id) end)
-    end
-  end
-
-  @doc "Returns true when the picker has explicit multi-select marks."
-  @spec has_marks?(t()) :: boolean()
-  def has_marks?(%__MODULE__{marked: marked}), do: map_size(marked) > 0
-
-  @doc "Returns the number of explicitly marked items."
-  @spec marked_count(t()) :: non_neg_integer()
-  def marked_count(%__MODULE__{marked: marked}), do: map_size(marked)
-
-  @doc "Returns whether an item is marked."
-  @spec marked?(t(), Item.t()) :: boolean()
-  def marked?(%__MODULE__{marked: marked}, %Item{id: id}) do
-    Map.has_key?(marked, id)
-  end
 
   # ── Fuzzy matching (public API for rendering) ────────────────────────────────
 
@@ -392,31 +403,26 @@ defmodule MingaEditor.UI.Picker do
   @spec filter_results(t()) :: t()
 
   defp filter_results(%__MODULE__{items: items, match_query: ""} = picker) do
-    filtered = picker |> unscored_results(items) |> keep_groups_together()
-    %{picker | filtered: filtered, selected: clamp_selection(picker.selected, length(filtered))}
+    unscored_results(picker, items)
   end
 
   defp filter_results(%__MODULE__{candidates: candidates, match_query: match_query} = picker) do
     case split_query(match_query) do
       [] ->
-        filtered = picker |> unscored_results(picker.items) |> keep_groups_together()
-
-        %{
-          picker
-          | filtered: filtered,
-            selected: clamp_selection(picker.selected, length(filtered))
-        }
+        unscored_results(picker, picker.items)
 
       segments ->
+        {scored, count} = scored_results(picker, candidates, segments)
+
         filtered =
-          picker
-          |> scored_results(candidates, segments)
+          scored
           |> Enum.map(&highlight_winner(&1, match_query))
           |> keep_groups_together()
 
         %{
           picker
           | filtered: filtered,
+            match_count: count,
             selected: clamp_selection(picker.selected, length(filtered))
         }
     end
@@ -454,20 +460,38 @@ defmodule MingaEditor.UI.Picker do
     %{item | match_positions: match_positions(label, query)}
   end
 
-  @spec unscored_results(t(), [Item.t()]) :: [Item.t()]
-  defp unscored_results(%__MODULE__{results: :all}, items) do
-    Enum.map(items, &%{&1 | match_positions: []})
+  @spec all_scored_items([Candidate.t()], [String.t()]) :: [item()]
+  defp all_scored_items(candidates, segments) do
+    candidates
+    |> Scorer.all_matches(segments)
+    |> Enum.map(& &1.item)
+    |> keep_groups_together()
   end
 
+  @spec unscored_results(t(), [Item.t()]) :: t()
   defp unscored_results(picker, items) do
-    items
-    |> Enum.take(result_limit(picker))
-    |> Enum.map(&%{&1 | match_positions: []})
+    filtered =
+      case picker.results do
+        :all -> items
+        :bounded -> Enum.take(items, result_limit(picker))
+      end
+      |> Enum.map(&%{&1 | match_positions: []})
+      |> keep_groups_together()
+
+    %{
+      picker
+      | filtered: filtered,
+        match_count: length(items),
+        selected: clamp_selection(picker.selected, length(filtered))
+    }
   end
 
-  @spec scored_results(t(), [Candidate.t()], [String.t()]) :: [Candidate.t()]
-  defp scored_results(%__MODULE__{results: :all}, candidates, segments),
-    do: Scorer.all_matches(candidates, segments)
+  @spec scored_results(t(), [Candidate.t()], [String.t()]) ::
+          {[Candidate.t()], non_neg_integer()}
+  defp scored_results(%__MODULE__{results: :all}, candidates, segments) do
+    scored = Scorer.all_matches(candidates, segments)
+    {scored, length(scored)}
+  end
 
   defp scored_results(picker, candidates, segments),
     do: Scorer.top_k(candidates, segments, result_limit(picker))

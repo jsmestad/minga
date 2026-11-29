@@ -58,6 +58,14 @@ defmodule Minga.Frontend.WaitRequests do
     call(server, {:close, buffer, path}, :ok)
   end
 
+  @doc "Reports a clean file close before the buffer's monitor DOWN; scratch buffers have no target."
+  @spec close_before_exit(String.t() | nil, GenServer.server()) :: :ok
+  def close_before_exit(nil, _server), do: :ok
+
+  def close_before_exit(path, server) when is_binary(path) do
+    GenServer.cast(server, {:close, self(), path})
+  end
+
   @doc "Completes all requests for a buffer as cancelled."
   @spec cancel(pid(), String.t(), GenServer.server()) :: :ok
   def cancel(buffer, reason, server \\ __MODULE__)
@@ -119,8 +127,7 @@ defmodule Minga.Frontend.WaitRequests do
   end
 
   def handle_call({:close, buffer, path}, _from, state) do
-    state = complete_matching(state, buffer, path, :accepted)
-    {:reply, :ok, complete_buffer(state, buffer, {:cancelled, "requested target was retargeted"})}
+    {:reply, :ok, complete_close(state, buffer, path)}
   end
 
   def handle_call({:cancel, buffer, reason}, _from, state) do
@@ -153,6 +160,18 @@ defmodule Minga.Frontend.WaitRequests do
   def handle_call({:await_acknowledgements, timeout}, from, state) do
     timer = Process.send_after(self(), {:ack_timeout, from}, timeout)
     {:noreply, State.drain_waiter_added(state, {from, timer})}
+  end
+
+  @impl true
+  @spec handle_cast({:close, pid(), String.t()}, State.t()) :: {:noreply, State.t()}
+  def handle_cast({:close, buffer, path}, state) do
+    {:noreply, complete_close(state, buffer, path)}
+  end
+
+  @spec complete_close(State.t(), pid(), String.t()) :: State.t()
+  defp complete_close(state, buffer, path) do
+    state = complete_matching(state, buffer, path, :accepted)
+    complete_buffer(state, buffer, {:cancelled, "requested target was retargeted"})
   end
 
   @impl true

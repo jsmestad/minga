@@ -35,9 +35,9 @@ defmodule Minga.Storyboard.RenderTest do
           session = Render.drive(@id, %{target | theme: theme})
           grid = Session.screen_text(session)
 
-          # The project home shows no code, so it has nothing to highlight.
-          assert Session.highlight_span_count(session) > 0 or not Session.file_open?(session),
-                 "#{@id} renders without syntax highlighting; storyboard frames must show real tree-sitter colours"
+          assert Session.highlight_span_count(session) > 0 or
+                   not Session.highlight_expected?(session),
+                 "#{@id} renders without syntax highlighting for a supported file type"
 
           if theme == first do
             assert_screen_snapshot(session.ctx, "#{@id}_#{@size}")
@@ -64,7 +64,7 @@ defmodule Minga.Storyboard.RenderTest do
       Render.drive("minga.conversation", target, ["esc esc SPC a v"], "conversation-header")
 
     refute Minga.Test.Storyboard.Model.open?(Session.model(session), :agent_chat)
-    assert length(Session.screen_text(session)) == 22
+    assert Enum.count(Session.screen_text(session)) == 22
     Session.stop(session)
   end
 

@@ -438,15 +438,15 @@ defmodule Minga.DoneGateTest do
     args = sys.argv[1:]
     action = Path(args[-1]).stem
     failed = action == "ordinary" and os.environ.get("SWIFT_EXIT", "0") != "0"
+    policy_functions = ["pickerBeforeKeyWindow","promptAfterNativeModal","inlineHierarchyRebuild","keyframeRestoresOwner","nativeFieldDefersOwner","dismantlingFieldAppliesPendingOwner","markedTextDefersOwner","localLeasesDeferLatestOwner","iconSearchMirrorFocusesNativeField","lifecycleAppliesOnlyDecodedOwner","inlineStemSelectionPrecedesTyping","productionInlineRebuildDoesNotCommit","productionFieldsRegisterAfterLateInjection","actMenuReclaimsAndReturnsQueryFocus","hoverSelectionHandsOffToFind","pendingPasteWaitsAcrossFocus"]
     if "summary" in args:
-        total = 15 if action == "focus-policy" else 2
+        total = len(policy_functions) if action == "focus-policy" else 2
         print(json.dumps({"totalTestCount":total,"passedTests":total-int(failed),"failedTests":int(failed),"result":"Failed" if failed else "Passed"}))
         sys.exit(0)
     def case(identifier, result="Passed"):
         return {"nodeType":"Test Case","nodeIdentifier":identifier,"result":result}
     if action == "focus-policy":
-        functions = ["pickerBeforeKeyWindow","promptAfterNativeModal","inlineHierarchyRebuild","keyframeRestoresOwner","nativeFieldDefersOwner","dismantlingFieldAppliesPendingOwner","markedTextDefersOwner","localLeasesDeferLatestOwner","iconSearchMirrorFocusesNativeField","lifecycleAppliesOnlyDecodedOwner","inlineStemSelectionPrecedesTyping","productionInlineRebuildDoesNotCommit","productionFieldsRegisterAfterLateInjection","actMenuReclaimsAndReturnsQueryFocus","hoverSelectionHandsOffToFind"]
-        node = {"nodeType":"Test Suite","nodeIdentifier":"EditorFocusPolicyTests","result":"Passed","children":[case(f"EditorFocusPolicyTests/{name}()") for name in functions]}
+        node = {"nodeType":"Test Suite","nodeIdentifier":"EditorFocusPolicyTests","result":"Passed","children":[case(f"EditorFocusPolicyTests/{name}()") for name in policy_functions]}
     elif action == "focus-replay":
         replay = case("FocusReplayWindowTests/replay(_:)")
         replay["children"] = [{"nodeType":"Arguments","name":name,"result":"Passed"} for name in ["picker_open_close","search_open_close","rename_confirm","rename_cancel","agent_toggle","reattach_keyframe","hover_and_empty"]]

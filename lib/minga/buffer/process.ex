@@ -620,6 +620,19 @@ defmodule Minga.Buffer.Process do
     :exit, reason -> {:error, reason}
   end
 
+  @doc "Stops a clean, nonpersistent buffer after releasing its swap in the same mailbox turn."
+  @spec close_if_clean(GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  @spec close_if_clean(GenServer.server(), GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  def close_if_clean(server, wait_tracker \\ Minga.Frontend.WaitRequests) do
+    deadline = swap_discard_deadline(@file_io_call_timeout)
+    GenServer.call(server, {:close_if_clean, deadline, wait_tracker}, @file_io_call_timeout)
+  catch
+    :exit, {:noproc, _call} -> :already_closed
+    :exit, reason -> {:error, reason}
+  end
+
   @doc "Atomically replaces content at `expected_version`, preserving the nearest valid cursor position."
   @spec replace_content_if_version(
           GenServer.server(),
@@ -672,6 +685,13 @@ defmodule Minga.Buffer.Process do
   @spec content_with_version(GenServer.server()) :: {String.t(), non_neg_integer()}
   def content_with_version(server) do
     GenServer.call(server, :content_with_version)
+  end
+
+  @doc "Returns the version if it still names the observed buffer content."
+  @spec version_for_content(GenServer.server(), binary(), non_neg_integer() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :stale}
+  def version_for_content(server, fingerprint, observed_version) do
+    GenServer.call(server, {:version_for_content, fingerprint, observed_version})
   end
 
   @doc "Returns path, text, cursor, and edit version in one buffer observation."
@@ -2262,6 +2282,29 @@ defmodule Minga.Buffer.Process do
   def handle_call({:prepare_close, deadline}, _from, state),
     do: release_discarded_swap(state, deadline)
 
+  def handle_call(
+        {:close_if_clean, _deadline, _wait_tracker},
+        _from,
+        %{persistent: true} = state
+      ),
+      do: {:reply, {:error, :persistent}, state}
+
+  def handle_call({:close_if_clean, deadline, wait_tracker}, _from, state) do
+    if BufState.dirty?(state) do
+      {:reply, {:error, :unsaved_changes}, state}
+    else
+      case release_discarded_swap(state, deadline) do
+        {:reply, :ok, released} ->
+          Minga.Frontend.WaitRequests.close_before_exit(state.file_path, wait_tracker)
+
+          {:stop, :normal, {:ok, state.file_path || :scratch}, released}
+
+        failure ->
+          failure
+      end
+    end
+  end
+
   def handle_call({:release_swap, swap_dir, deadline}, _from, state) do
     if SwapState.writes_into?(state.swap, swap_dir) do
       release_discarded_swap(state, deadline)
@@ -2370,6 +2413,19 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:content_with_version, _from, state) do
     {:reply, {Document.content(state.document), BufState.version(state)}, state}
+  end
+
+  def handle_call({:version_for_content, fingerprint, observed_version}, _from, state) do
+    version = BufState.version(state)
+
+    matches? =
+      case observed_version do
+        ^version -> true
+        nil -> current_fingerprint(state, version) == fingerprint
+        _changed -> false
+      end
+
+    {:reply, if(matches?, do: {:ok, version}, else: {:error, :stale}), state}
   end
 
   def handle_call(:file_observation, _from, state) do
@@ -3169,6 +3225,12 @@ defmodule Minga.Buffer.Process do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
+  end
+
+  @spec current_fingerprint(state(), non_neg_integer()) :: binary()
+  defp current_fingerprint(state, version) do
+    saved = if version == 0 and not BufState.dirty?(state), do: BufState.file_hash(state)
+    saved || Persistence.content_fingerprint(Document.content(state.document))
   end
 
   @spec resolve_byte_position(state(), non_neg_integer(), Document.position()) ::

@@ -34,6 +34,7 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.Popup
   alias MingaEditor.Input.Prompt
   alias MingaEditor.Input.Queue
+  alias MingaEditor.Input.ResultList
   alias MingaEditor.Input.Scoped
   alias MingaEditor.Input.Sidebar
   alias MingaEditor.Input.SignatureHelp
@@ -64,6 +65,7 @@ defmodule MingaEditor.Input do
     {TasksDrawer, 15},
     {SubagentPeek, 16},
     {TaskReview, 17},
+    {ResultList, 18},
     {ToolApproval, 20},
     {Queue, 35},
     {AgentPanel, 40},

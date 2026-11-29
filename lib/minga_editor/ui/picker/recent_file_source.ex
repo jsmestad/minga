@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.Picker.RecentFileSource do
   @moduledoc """
   Picker source for recently opened files in the current project.
 
-  Lists files from `Minga.Project.recent_files/0`, most recently opened first.
+  Lists recent files from the current workspace, most recently opened first.
   Selecting a file opens it (or switches to it if already in a buffer).
   """
 
@@ -11,6 +11,8 @@ defmodule MingaEditor.UI.Picker.RecentFileSource do
   alias Minga.Language
   alias MingaEditor.UI.Picker.Context
   alias MingaEditor.UI.Picker.Item
+  alias MingaEditor.UI.Picker.FileSource
+  alias MingaEditor.UI.Picker.ProjectFileCandidate
 
   alias Minga.Project
   alias Minga.Language.Devicon
@@ -30,54 +32,46 @@ defmodule MingaEditor.UI.Picker.RecentFileSource do
 
   @impl true
   @spec candidates(Context.t()) :: [Item.t()]
-  def candidates(_ctx) do
-    files = Project.recent_files()
+  def candidates(%Context{project_server: project}) do
+    case Project.recent_file_candidates(project) do
+      {root, activation_id, files} ->
+        for path <- files,
+            {:ok, candidate} <- [ProjectFileCandidate.new(root, path, activation_id)] do
+          filename = Path.basename(path)
+          dir = Path.dirname(path)
+          {icon, color} = filename |> Language.detect_filetype() |> Devicon.icon_and_color()
 
-    Enum.map(files, fn rel_path ->
-      filename = Path.basename(rel_path)
-      dir = Path.dirname(rel_path)
-      ft = Language.detect_filetype(filename)
-      {icon, color} = Devicon.icon_and_color(ft)
-      dir_display = if dir == ".", do: "", else: dir
+          %Item{
+            id: candidate,
+            label: "#{icon} #{filename}",
+            search_text: path,
+            description: if(dir == ".", do: "", else: dir),
+            icon_color: color
+          }
+        end
 
-      %Item{
-        id: rel_path,
-        label: "#{icon} #{filename}",
-        description: dir_display,
-        icon_color: color
-      }
-    end)
+      nil ->
+        []
+    end
   catch
-    :exit, _ -> []
+    :exit, _reason -> []
   end
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
-  def on_select(%Item{id: rel_path}, state) do
-    open_recent_file(project_root(), rel_path, state)
-  end
-
-  @spec open_recent_file(String.t() | nil, String.t(), term()) :: term()
-  defp open_recent_file(nil, _rel_path, state), do: state
-
-  defp open_recent_file(root, rel_path, state) do
-    abs_path = Path.join(root, rel_path)
-
-    case MingaEditor.Handlers.BufferRegistry.open_or_activate_path(state, abs_path) do
-      {:ok, new_state, _pid, _status} ->
-        new_state
-
-      {:error, reason} ->
-        Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
-        state
-    end
-  end
+  def on_select(item, state), do: FileSource.on_select(item, state)
 
   @impl true
+  @spec selection_disposition(Item.t(), GenServer.server()) :: Source.selection_disposition()
+  def selection_disposition(item, project), do: FileSource.selection_disposition(item, project)
+
+  @impl true
+  @spec actions(Item.t()) :: [Source.action_entry()]
+  def actions(item), do: FileSource.actions(item)
+
+  @impl true
+  @spec on_action(term(), Item.t(), term()) :: term()
+  def on_action(action, item, state), do: FileSource.on_action(action, item, state)
+  @impl true
   def on_cancel(state), do: Source.restore_or_keep(state)
-
-  # ── Private ─────────────────────────────────────────────────────────────────
-
-  @spec project_root() :: String.t() | nil
-  def project_root, do: Minga.Project.resolve_root()
 end

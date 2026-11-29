@@ -32,6 +32,8 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   alias MingaEditor.PickerUI
   alias MingaEditor.PromptUI
   alias MingaEditor.Renderer.TextInteractionIndex.Reader
+  alias MingaEditor.ResultListWorkflow
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ActMenu
@@ -281,7 +283,11 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
          %{version: version} = cursor <- Buffer.cursor_context(buffer) do
       point = CursorContext.position(cursor)
       source = {window, buffer, version, point}
-      present_file(state, anchor, source, cursor, file_selection(state, source))
+
+      case ResultListWorkflow.open_menu(state, anchor, source) do
+        :not_a_list -> present_file(state, anchor, source, cursor, file_selection(state, source))
+        next -> next
+      end
     else
       _outside -> state
     end
@@ -473,6 +479,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
   def choose(state, menu, {:picker, _} = action) do
     case choose_picker(state, menu, action) do
       {:ok, next} -> next
+      {:pending, next, effect} -> start_picker_match(next, effect)
       {:error, :choice_not_found} -> state |> replace(nil) |> stale()
     end
   end
@@ -484,9 +491,20 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
     :exit, _gone -> stale(state)
   end
 
-  @doc "Applies a picker action and reports if its original item or action is no longer offered."
-  @spec choose_picker(State.t(), ActMenu.t(), {:picker, :default | {:source, term()}}) ::
-          {:ok, State.t()} | {:error, :choice_not_found}
+  @spec start_picker_match(State.t(), MatchEffect.t()) :: State.t()
+  defp start_picker_match(state, effect) do
+    case MatchEffect.start(state, effect) do
+      :ok ->
+        state
+
+      {:error, :picker_action_unavailable} ->
+        NoticeWorkflow.publish(state, "Could not start the picker action")
+    end
+  end
+
+  @doc "Applies an exact picker choice or prepares its match effect for the caller to schedule."
+  @spec choose_picker(State.t(), ActMenu.t(), {:picker, PickerUI.menu_action()}) ::
+          PickerUI.action_result()
   def choose_picker(state, menu, {:picker, action}) do
     case ActMenu.source(menu) do
       {:picker, source} -> PickerUI.act_on_item(replace(state, nil), source, action)
@@ -508,6 +526,9 @@ defmodule MingaEditor.Shell.Traditional.ActMenuWorkflow do
 
   defp choose_source(state, {:task, row, _approval}, {:task, action}),
     do: TasksDrawerWorkflow.click(state, row, action)
+
+  defp choose_source(state, {:result_list, source}, {:result_list, action}),
+    do: ResultListWorkflow.choose(state, source, action)
 
   defp choose_source(
          %State{

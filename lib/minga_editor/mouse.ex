@@ -42,6 +42,7 @@ defmodule MingaEditor.Mouse do
   alias MingaEditor.Mouse.HitTest
   alias MingaEditor.Mouse.Target.Buffer, as: BufferTarget
   alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
@@ -88,8 +89,13 @@ defmodule MingaEditor.Mouse do
           MingaEditor.Renderer.TextPresentation.target() | nil
         ) ::
           state()
-  def handle_text_event(state, %TextEvent{button: :left, event_type: :release}, _target) do
-    handle(state, 0, 0, :left, 0, :release, 1)
+  def handle_text_event(
+        state,
+        %TextEvent{button: :left, event_type: :release, mods: mods},
+        target
+      ) do
+    released = handle(state, 0, 0, :left, 0, :release, 1)
+    visit_clicked_result(state, released, target, mods)
   end
 
   def handle_text_event(state, %TextEvent{event_type: :motion, anchor: {_, _}}, nil),
@@ -125,6 +131,32 @@ defmodule MingaEditor.Mouse do
 
   def handle_text_event(state, %TextEvent{} = event, %TextTarget{} = target),
     do: apply_text_event(state, event, target)
+
+  @spec visit_clicked_result(
+          state(),
+          state(),
+          MingaEditor.Renderer.TextPresentation.target() | nil,
+          non_neg_integer()
+        ) ::
+          state()
+  defp visit_clicked_result(pressed, released, %TextTarget{} = target, 0) do
+    %TextTarget{window_id: window, buffer: buffer, source_version: version} = target
+
+    with {^window, ^buffer, ^version, _list} <- ResultListWorkflow.focused(released),
+         {:active, {row, _}, ^window, ^buffer, ^version, 1} <-
+           MouseState.active_text_drag(pressed.workspace.mouse),
+         {:ok, {^row, _}} <- validate_target(target) do
+      if Minga.Editing.selecting?(released),
+        do: released,
+        else: ResultListWorkflow.visit_row(released, window, buffer, row)
+    else
+      _not_a_click -> released
+    end
+  catch
+    :exit, _reason -> released
+  end
+
+  defp visit_clicked_result(_pressed, released, _target, _mods), do: released
 
   @spec apply_text_event(state(), TextEvent.t(), TextTarget.t()) :: state()
 

@@ -92,6 +92,16 @@ defmodule MingaEditor.WindowTest do
 
     defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
 
+    test "showing a different buffer neither hides its rows nor offers the old fold ranges" do
+      %{content: {:buffer, original}} = window = folded_window()
+      assert Window.show_buffer(window, original) === window
+
+      replacement = spawn(fn -> :ok end)
+      switched = Window.show_buffer(window, replacement)
+      refute Window.has_folds?(switched)
+      assert Window.toggle_fold(switched, 10) === switched
+    end
+
     test "a closed fold stays closed when a line is added above it and the parser reports the moved range" do
       window =
         Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal)

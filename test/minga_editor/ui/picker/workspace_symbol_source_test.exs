@@ -103,6 +103,10 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSourceTest do
       pasted = PickerUI.append_query(settled, "o")
       assert_receive {:symbol_request, "fo", _caller, _ref}
 
+      # Until the server answers "fo", Foo belongs to the previous query. Do not advertise it for activation or export.
+      assert Picker.selected_item(picker_ui(pasted).picker) == nil
+      assert PickerUI.handle_key(pasted, ?., MingaEditor.Input.mod_ctrl()) == pasted
+
       deleted = PickerUI.handle_key(pasted, 127, 0)
       assert picker_ui(deleted).picker.query == "f"
       assert_receive {:symbol_request, "f", _caller, _ref}
@@ -153,7 +157,7 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSourceTest do
         }
       end)
 
-    item = %Item{id: {path, 1, 2}, label: "ActiveSymbol"}
+    item = %Item{id: {path, 1, 2}, label: "ActiveSymbol", meta: %{lsp_encoding: :utf8}}
     new_state = WorkspaceSymbolSource.on_select(item, state)
 
     assert new_state.workspace.buffers.active == buffer
@@ -183,6 +187,10 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSourceTest do
 
   defp fake_client_loop(test_pid) do
     receive do
+      {:"$gen_call", from, :encoding} ->
+        GenServer.reply(from, :utf8)
+        fake_client_loop(test_pid)
+
       {:"$gen_cast", {:async_request, "workspace/symbol", %{"query" => query}, caller, ref}} ->
         send(test_pid, {:symbol_request, query, caller, ref})
         fake_client_loop(test_pid)

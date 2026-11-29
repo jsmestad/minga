@@ -45,18 +45,6 @@ defmodule MingaEditor.Test.PickerCallbackProbe do
   def on_action(_action, _item, state), do: value(:on_action, state)
 
   @impl true
-  @spec on_bulk_select([MingaEditor.UI.Picker.item()], MingaEditor.State.t()) :: term()
-  def on_bulk_select(_items, state), do: value(:on_bulk_select, state)
-
-  @impl true
-  @spec bulk_actions([MingaEditor.UI.Picker.item()]) :: term()
-  def bulk_actions(_items), do: value(:bulk_actions, [])
-
-  @impl true
-  @spec on_bulk_action(term(), [MingaEditor.UI.Picker.item()], MingaEditor.State.t()) :: term()
-  def on_bulk_action(_action, _items, state), do: value(:on_bulk_action, state)
-
-  @impl true
   @spec layout() :: term()
   def layout, do: value(:layout, :bottom)
 

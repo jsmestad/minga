@@ -2,9 +2,9 @@ defmodule MingaEditor.Effect.Outcome do
   @moduledoc """
   Lifecycle or terminal outcome for an admitted slow effect.
 
-  `queued` and `running` are lifecycle feedback. `canceled`, `failed`, `stale`,
-  and `completed` are terminal. Domain handlers may reclassify a completed
-  worker result as stale while atomically applying it to current editor state.
+  `queued`, `running`, and `applying` are nonterminal. `canceled`, `failed`,
+  `stale`, and `completed` are terminal. Domain handlers can reject a worker
+  result or retain its claim while applying it across Editor mailbox turns.
   """
 
   alias MingaEditor.Effect.Request
@@ -16,6 +16,7 @@ defmodule MingaEditor.Effect.Outcome do
   @type value ::
           {:queued, OperationQueue.t()}
           | :running
+          | :applying
           | {:completed, term()}
           | {:failed, term()}
           | {:canceled, term()}
@@ -38,6 +39,10 @@ defmodule MingaEditor.Effect.Outcome do
   @doc "Builds a running lifecycle outcome."
   @spec running(Request.t()) :: t()
   def running(%Request{} = request), do: %__MODULE__{request: request, value: :running}
+
+  @doc "Keeps the claim until the Editor finishes applying the candidate."
+  @spec applying(t()) :: t()
+  def applying(%__MODULE__{} = outcome), do: %{outcome | value: :applying}
 
   @doc "Builds a completed terminal candidate."
   @spec completed(Request.t(), term()) :: t()
@@ -65,7 +70,7 @@ defmodule MingaEditor.Effect.Outcome do
 
   @doc "Returns whether the outcome is terminal."
   @spec terminal?(t()) :: boolean()
-  def terminal?(%__MODULE__{value: :running}), do: false
+  def terminal?(%__MODULE__{value: phase}) when phase in [:running, :applying], do: false
   def terminal?(%__MODULE__{value: {:queued, %OperationQueue{}}}), do: false
 
   def terminal?(%__MODULE__{value: {status, _payload}})

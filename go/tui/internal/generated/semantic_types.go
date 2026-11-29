@@ -136,9 +136,10 @@ const (
 type PickerKeyPreview uint8
 
 const (
-	PickerKeyPreviewNone     PickerKeyPreview = 0
-	PickerKeyPreviewNext     PickerKeyPreview = 1
-	PickerKeyPreviewPrevious PickerKeyPreview = 2
+	PickerKeyPreviewNone       PickerKeyPreview = 0
+	PickerKeyPreviewNext       PickerKeyPreview = 1
+	PickerKeyPreviewPrevious   PickerKeyPreview = 2
+	PickerKeyPreviewCompletion PickerKeyPreview = 3
 )
 
 // PickerStatusTone is a generated enum (repr u8).
@@ -822,7 +823,6 @@ type GuiPickerHeader struct {
 	TotalCount           uint16
 	HasPreview           uint8
 	Title                string
-	MarkedCount          uint16
 	ActivationGeneration uint32
 	ListRevision         uint32
 }
