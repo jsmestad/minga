@@ -104,8 +104,9 @@ defmodule Minga.Test.AbsoluteHighlightOracle do
     end)
   end
 
+  @doc "Returns the span whose capture decides a byte, by the precedence in the moduledoc, or `nil`."
   @spec winner([Span.t()], tuple(), non_neg_integer()) :: Span.t() | nil
-  defp winner(spans, names, byte) do
+  def winner(spans, names, byte) do
     spans
     |> Enum.filter(&(&1.start_byte <= byte and byte < &1.end_byte))
     |> Enum.reject(&String.starts_with?(name(names, &1.capture_id) || "", "_"))
@@ -121,6 +122,11 @@ defmodule Minga.Test.AbsoluteHighlightOracle do
 
   @spec rank(Span.t()) :: {non_neg_integer(), integer(), non_neg_integer()}
   defp rank(span), do: {span.layer, span.start_byte - span.end_byte, span.pattern_index}
+
+  @doc "Classifies the winning `span` by its capture name, reading a comment capture's text at its start in `source`."
+  @spec classify_span(Span.t() | nil, tuple(), String.t() | nil) :: :code | :string | :comment
+  def classify_span(nil, _names, _source), do: :code
+  def classify_span(span, names, source), do: classify(name(names, span.capture_id), source, span)
 
   @spec classify(String.t() | nil, String.t() | nil, Span.t()) :: :code | :string | :comment
   defp classify(name, _source, _span) when name in ["string", "string.escape", "string.regexp"],

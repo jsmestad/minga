@@ -85,19 +85,40 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       assert scope(text, [first, second], 9) == :comment
     end
 
-    test "a store one edit behind the text, whose continuation chain is broken, falls back to the capture" do
-      text = "/* a\nb */"
+    test "a broken continuation chain answers by the capture alone, without reading the start text" do
+      # Lines 1 and 2 of two comments were deleted: line 1 continues one comment whose line above continues none.
+      # A text check would read "value" and answer :code; with no start to read, the capture decides.
+      text = "value\n b */"
+      continued = <<0::32, 4::32, 30::32, 1::16, 0::16, 0::16, 1::8>>
 
       hl =
         Highlight.new()
         |> Highlight.put_names(@names)
-        |> HighlightFixture.with_spans([Span.new(0, byte_size(text), 1)], text, 1)
+        |> Highlight.put_line_spans(
+          Minga.Parser.EventCorrelation.new(make_ref(), 1, 0),
+          {<<>>, continued}
+        )
 
-      # A newline typed at the start inserts an empty line with no records between the comment's two lines.
-      newline = EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
-      edited = Highlight.apply_buffer_change(hl, newline, 2)
+      assert Highlight.scope_at(hl, {1, 1}, line_text(text)) == :comment
+    end
 
-      assert Highlight.scope_at(edited, {2, 1}, line_text("\n" <> text)) == :comment
+    test "after deleting lines, unequal counts of continuing records pair only an unambiguous span" do
+      # Line 0 continues a string and a comment; line 1 continues only the comment, as after a deletion.
+      string = <<2::32, 0xFFFF_FFFF::32, 40::32, 0::16, 0::16, 0::16, 2::8>>
+      comment = <<0::32, 0xFFFF_FFFF::32, 50::32, 1::16, 0::16, 0::16, 2::8>>
+      continued = <<0::32, 3::32, 50::32, 1::16, 0::16, 0::16, 1::8>>
+      text = "x \"\n  */"
+
+      hl =
+        Highlight.new()
+        |> Highlight.put_names(@names)
+        |> Highlight.put_line_spans(
+          Minga.Parser.EventCorrelation.new(make_ref(), 1, 0),
+          {comment <> string, continued}
+        )
+
+      # The comment is paired by its key and read from line 0, whose text there is no delimiter: code.
+      assert Highlight.scope_at(hl, {1, 1}, line_text(text)) == :code
     end
 
     test "does not treat string styling captures as string scope" do
@@ -121,6 +142,57 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       text = "/* a\nb */"
       assert scope(text, [Span.new(0, byte_size(text), 1)], 4) == :comment
       assert scope(text, [Span.new(0, 4, 1)], 4) == :code
+    end
+  end
+
+  describe "lines typed inside a span before its parse result" do
+    @heredoc ~s(@doc """\n  a\n"""\n)
+    @heredoc_string Span.new(5, 16, 0)
+
+    defp heredoc_highlight,
+      do:
+        Highlight.new()
+        |> Highlight.put_names(@names)
+        |> HighlightFixture.with_spans([@heredoc_string], @heredoc, 1)
+
+    test "o then a key inside a heredoc, with the result for o arriving late, is string" do
+      typed = ~s(@doc """\n  a\nx\n"""\n)
+
+      hl =
+        heredoc_highlight()
+        |> Highlight.apply_buffer_change(EditDelta.insertion(12, {1, 3}, "\n", {2, 0}), 2)
+        |> Highlight.apply_buffer_change(EditDelta.insertion(13, {2, 0}, "x", {2, 1}), 3)
+
+      # The parse of the text after o is behind the store, so it is dropped.
+      late =
+        HighlightFixture.with_spans(hl, [Span.new(5, 17, 0)], ~s(@doc """\n  a\n\n"""\n), 2)
+
+      assert late == hl
+      assert Highlight.scope_at(hl, {2, 0}, line_text(typed)) == :string
+      assert Highlight.scope_at(hl, {2, 1}, line_text(typed)) == :string
+    end
+
+    test "Enter at the end of a heredoc line before any result is string on the new line" do
+      hl =
+        Highlight.apply_buffer_change(
+          heredoc_highlight(),
+          EditDelta.insertion(12, {1, 3}, "\n", {2, 0}),
+          2
+        )
+
+      assert Highlight.scope_at(hl, {2, 0}, line_text(~s(@doc """\n  a\n\n"""\n))) == :string
+    end
+
+    test "o inside a C block comment is comment on the new line, read from the comment's start" do
+      text = "int x; /* a\n b */\n"
+
+      hl =
+        Highlight.new()
+        |> Highlight.put_names(@names)
+        |> HighlightFixture.with_spans([Span.new(7, 17, 1)], text, 1)
+        |> Highlight.apply_buffer_change(EditDelta.insertion(11, {0, 11}, "\n", {1, 0}), 2)
+
+      assert Highlight.scope_at(hl, {1, 0}, line_text("int x; /* a\n\n b */\n")) == :comment
     end
   end
 
@@ -168,6 +240,94 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       for byte <- 0..byte_size(text)//1 do
         assert scope_in(hl, text, byte, true) == Oracle.scope_at(spans, names, byte, text)
         assert scope_in(hl, text, byte, false) == Oracle.scope_at(spans, names, byte, nil)
+      end
+    end
+  end
+
+  # ── Edits before the parse result ────────────────────────────────────
+
+  defp edit_case_gen do
+    gen(
+      all(
+        {text, spans} <- case_gen(),
+        line <- integer(0..(length(String.split(text, "\n")) - 1)),
+        count <- integer(1..3)
+      ),
+      do: {text, spans, line, count}
+    )
+  end
+
+  defp line_end(text, line) do
+    lines = String.split(text, "\n")
+
+    {Enum.sum_by(Enum.take(lines, line + 1), &(byte_size(&1) + 1)) - 1,
+     byte_size(Enum.at(lines, line))}
+  end
+
+  # A span as the text after an insertion of `size` bytes at `at` places it.
+  defp shifted(%Span{} = span, at, size) do
+    if span.start_byte > at or (span.start_byte == at and span.end_byte == at),
+      do: %{span | start_byte: span.start_byte + size, end_byte: span.end_byte + size},
+      else: %{
+        span
+        | end_byte: if(span.end_byte > at, do: span.end_byte + size, else: span.end_byte)
+      }
+  end
+
+  property "lines inserted at the end of a line keep every old position's scope and take the scope of a span around them" do
+    names = List.to_tuple(@names)
+
+    check all({text, spans, line, count} <- edit_case_gen(), max_runs: 400) do
+      {at, col} = line_end(text, line)
+      inserted = String.duplicate("\nzz", count)
+      size = byte_size(inserted)
+
+      new_text =
+        binary_part(text, 0, at) <> inserted <> binary_part(text, at, byte_size(text) - at)
+
+      delta = EditDelta.insertion(at, {line, col}, inserted, {line + count, 2})
+      hl = text |> highlight(spans) |> Highlight.apply_buffer_change(delta, 1)
+
+      # Spans that go on past the end of the edited line, onto the lines below it.
+      around = Enum.filter(spans, &(&1.start_byte <= at and &1.end_byte > at + 1))
+
+      for byte <- 0..byte_size(new_text)//1 do
+        {old_byte, candidates} =
+          cond do
+            byte <= at -> {byte, spans}
+            byte > at + size -> {byte - size, spans}
+            true -> {at, around}
+          end
+
+        winner = Oracle.winner(candidates, names, old_byte)
+        expected = Oracle.classify_span(winner && shifted(winner, at, size), names, new_text)
+        assert scope_in(hl, new_text, byte, true) == expected, inspect({byte, old_byte})
+      end
+    end
+  end
+
+  property "after deleting whole lines, every old position keeps the scope its own records give" do
+    names = List.to_tuple(@names)
+
+    check all({text, spans, line, count} <- edit_case_gen(), max_runs: 400) do
+      lines = String.split(text, "\n")
+      last = min(line + count, length(lines) - 1)
+      {from, col} = line_end(text, line)
+      {to, last_col} = line_end(text, last)
+      new_text = binary_part(text, 0, from) <> binary_part(text, to, byte_size(text) - to)
+      delta = EditDelta.deletion(from, to, {line, col}, {last, last_col})
+      hl = text |> highlight(spans) |> Highlight.apply_buffer_change(delta, 1)
+
+      for byte <- 0..byte_size(new_text)//1, byte != from do
+        old_byte = if byte < from, do: byte, else: byte + (to - from)
+        winner = Oracle.winner(spans, names, old_byte)
+        by_name = Oracle.classify_span(winner, names, nil)
+        actual = scope_in(hl, new_text, byte, true)
+
+        # The winning record is the line's own, so its capture decides; only a comment's start text may differ.
+        if by_name == :comment and elem(names, winner.capture_id) == "comment",
+          do: assert(actual in [:comment, :code]),
+          else: assert(actual == by_name, inspect({byte, old_byte}))
       end
     end
   end

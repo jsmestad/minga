@@ -2,6 +2,7 @@ defmodule MingaEditor.Commands.EditingAutopairConfigTest do
   use ExUnit.Case, async: true
 
   alias Minga.Test.HighlightFixture
+  alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Config.Options
   alias Minga.Language.Highlight.Span
@@ -158,6 +159,58 @@ defmodule MingaEditor.Commands.EditingAutopairConfigTest do
 
       assert typed_open_paren(server, content, [outer, injected], {1, 1}) == "f(\"# a\n (b\") x"
       assert typed_open_paren(server, content, [outer, injected], {1, 4}) == "f(\"# a\n b\")() x"
+    end
+  end
+
+  describe "on a line typed inside a heredoc before its parse result" do
+    @moduledoc_text ~s(defmodule A do\n  @moduledoc """\n  Docs\n  """\nend\n)
+
+    # The heredoc runs from its opening quotes on line 1 to its closing quotes on line 3.
+    # The highlight is the result for the text before the edit; the edit opens a new line after "  Docs" and
+    # reaches the highlight as a buffer change, as typing does before the next result.
+    defp typed_in_heredoc(options_server, line_text) do
+      content = @moduledoc_text
+      {open, 3} = :binary.match(content, "\"\"\"")
+
+      heredoc =
+        Span.new(open, byte_size(~s(defmodule A do\n  @moduledoc """\n  Docs\n  """)), 0)
+
+      at = byte_size("defmodule A do\n  @moduledoc \"\"\"\n  Docs")
+
+      buffer =
+        start_supervised!(
+          {BufferProcess, content: content, filetype: :elixir, options_server: options_server},
+          id: make_ref()
+        )
+
+      BufferProcess.move_to(buffer, {2, 6})
+      :ok = BufferProcess.insert_text(buffer, "\n" <> line_text)
+      typed = EditDelta.insertion(at, {2, 6}, "\n" <> line_text, {3, byte_size(line_text)})
+
+      highlight =
+        Highlight.new()
+        |> Highlight.put_names(["string"])
+        |> HighlightFixture.with_spans([heredoc], content, 1)
+        |> Highlight.apply_buffer_change(typed, 2)
+
+      {buffer, command_state(buffer, highlight)}
+    end
+
+    test "an opening paren is typed alone", %{options_server: options_server} do
+      assert {:ok, true} = Options.set(options_server, :autopair, true)
+      {buffer, state} = typed_in_heredoc(options_server, "  ")
+
+      Editing.execute(state, {:insert_char, "("})
+      assert BufferProcess.lines(buffer, 3, 1) == ["  ("]
+    end
+
+    test "Enter after do inserts no end", %{options_server: options_server} do
+      assert {:ok, true} = Options.set(options_server, :autopair_block, true)
+      {buffer, state} = typed_in_heredoc(options_server, "  do")
+
+      Editing.execute(state, :insert_newline)
+      refute BufferProcess.content(buffer) =~ "end\n  \"\"\""
+      assert BufferProcess.lines(buffer, 4, 2) == ["  ", "  \"\"\""]
     end
   end
 end

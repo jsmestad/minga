@@ -87,8 +87,9 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   # ── syntax_unavailable ───────────────────────────────────────────────────
 
   # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
-  # Everything else the old parses produced goes with the syntax records: fold ranges, tree-sitter conceals and
-  # injected regions, so a plain-text buffer neither folds nor hides characters by a parse it no longer has.
+  # Everything else the old parses produced goes with the syntax records: fold ranges, tree-sitter and prettify
+  # conceals and injected regions, so a plain-text buffer neither folds nor hides characters by a parse it no longer
+  # has. The prettify effect clears its group because the highlight now has no span.
   def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
       when is_pid(buffer_pid) do
     with {:ok, highlight} <- HighlightSync.fetch_highlight(state, buffer_pid),
@@ -98,7 +99,8 @@ defmodule MingaEditor.Handlers.HighlightHandler do
         |> HighlightSync.put_highlight(buffer_pid, cleared)
         |> without_parse_results(buffer_pid)
 
-      {state, [{:conceal_spans, buffer_pid, []} | frame_effects(state, buffer_pid)]}
+      effects = [{:conceal_spans, buffer_pid, []}, {:prettify_symbols, buffer_pid}]
+      {state, effects ++ frame_effects(state, buffer_pid)}
     else
       _unknown_or_foreign -> {state, []}
     end

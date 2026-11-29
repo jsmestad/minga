@@ -98,6 +98,22 @@ defmodule MingaEditor.UI.PrettifySymbolsEffectTest do
     assert conceal_groups(buffer) == []
   end
 
+  test "an enabled schedule for a highlight with no spans clears the prettify conceals" do
+    state = base_state(content: "->", filetype: :elixir)
+    buffer = state.workspace.buffers.active
+
+    Config.set(:prettify_symbols, true)
+    :ok = apply_prettify(buffer, operator_highlight())
+    assert conceal_groups(buffer) == [:prettify_symbols]
+
+    # A buffer held out of parsing keeps its capture names and loses every record.
+    no_spans = Highlight.new() |> Highlight.put_names(["operator"])
+    state = MingaEditor.HighlightSync.put_highlight(state, buffer, no_spans)
+
+    assert ^state = PrettifySymbolsEffect.schedule(state, buffer)
+    assert conceal_groups(buffer) == []
+  end
+
   test "disabled cleanup cancels admitted work before clearing conceals" do
     task_supervisor = start_supervised!({Task.Supervisor, name: nil})
 

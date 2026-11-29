@@ -717,6 +717,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       # An empty conceal list replaces the buffer's tree-sitter conceal group with nothing.
       assert {:conceal_spans, buffer, []} in effects
+      assert {:prettify_symbols, buffer} in effects
       assert :render in effects
     end
 

@@ -3,6 +3,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   use ExUnit.Case, async: true
 
+  alias MingaEditor.UI.Face.Registry, as: FaceRegistry
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.EditDelta
@@ -1279,6 +1280,88 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     {presentation.anchor_top, presentation.visible_start_line, presentation.visible_end_line,
      presentation.overscan_start_line, presentation.overscan_end_line}
+  end
+
+  test "a line opened inside a multi-line string paints as string before its result, and as a fresh frame after" do
+    lines =
+      for index <- 0..299 do
+        cond do
+          index == 10 -> "x = \"\"\""
+          index in 11..19 -> "  text"
+          index == 20 -> "\"\"\""
+          true -> "ordinary line"
+        end
+      end
+
+    content = Enum.join(lines, "\n")
+    {open, 3} = :binary.match(content, "\"\"\"")
+    close = lines |> Enum.take(20) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+    editor = gui_state(content: content, rows: 30, cols: 60, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+
+    syntax =
+      editor.appearance.theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(["string"])
+      |> with_spans(buffer, 1, [HighlightSpan.new(open, close + 3, 0)])
+
+    highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
+    editor = %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
+    state = warm(editor)
+
+    # o on line 12, then x: the frame is drawn before the buffer change reaches the highlight and before any result.
+    at = lines |> Enum.take(13) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2)) |> Kernel.-(1)
+    assert :ok = BufferProcess.move_to(buffer, {12, 6})
+    assert :ok = BufferProcess.insert_text(buffer, "\nx")
+
+    typed =
+      {EditDelta.insertion(at, {12, 6}, "\nx", {13, 1}), BufferProcess.sync_revision(buffer)}
+
+    {model, state} = build_frame(state)
+
+    string_fg =
+      Highlight.from_theme(editor.appearance.theme).face_registry
+      |> FaceRegistry.style_for("string")
+      |> Map.fetch!(:fg)
+
+    new_row =
+      model.row_delta.splices |> Enum.flat_map(& &1.insert_rows) |> Enum.find(&(&1.text == "x"))
+
+    assert new_row, "the opened line was not sent"
+    assert Enum.any?(new_row.spans, &(&1.fg == string_fg and &1.start_col == 0))
+
+    # The buffer change arrives, then the result for the new text: the row equals a fresh frame's.
+    {delta, revision} = typed
+    state = follow_edit(state, delta, revision)
+
+    result =
+      state.editor.parser.highlighting.highlights
+      |> Map.fetch!(buffer)
+      |> with_spans(buffer, 2, [HighlightSpan.new(open, close + 3 + 2, 0)])
+
+    highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, result)
+
+    state =
+      put_in(state.editor.parser, Parser.accept_highlighting(state.editor.parser, highlighting))
+
+    {model, state} = build_frame(state)
+
+    # The result restyles the row only if its hash changed; either way the row the frontend holds is a fresh frame's.
+    shown =
+      case model.row_delta do
+        nil ->
+          Enum.at(model.rows, 13)
+
+        delta ->
+          delta.splices
+          |> Enum.flat_map(& &1.insert_rows)
+          |> Enum.find(new_row, &(&1.text == "x"))
+      end
+
+    fresh = state.editor |> fresh_resident_frame() |> Map.fetch!(:rows) |> Enum.at(13)
+    assert {shown.text, shown.spans} == {fresh.text, fresh.spans}
+    assert Enum.any?(fresh.spans, &(&1.fg == string_fg))
   end
 
   test "sparse edits preserve comment scope after clean multibyte source" do

@@ -406,8 +406,12 @@ graph LR
         RDY["0x03 Ready<br/>width::16, height::16, capabilities"]
         M["0x04 Mouse<br/>row, col, button, mods, type, clicks"]
         GA["0x07 GUI Action<br/>tab click, tree click, etc."]
-        HS["0x30 Highlight Spans<br/>version, count, [start, end, id]"]
+    end
+
+    subgraph ParserToBEAM["Parser → BEAM"]
         HN["0x31 Highlight Names<br/>count, [len, name]"]
+        HLS["0x41 Highlight Line Spans<br/>version, line_count, per line [count, records]"]
+        PC["0x3F Parse Complete<br/>buffer_id, version"]
     end
 
     subgraph BEAMToFrontend["BEAM → Frontend"]
@@ -420,6 +424,7 @@ graph LR
     end
 
     style FrontendToBEAM fill:#1a2e1a,stroke:#1e8449,color:#fff
+    style ParserToBEAM fill:#2e2a1a,stroke:#b9770e,color:#fff
     style BEAMToFrontend fill:#1a1a2e,stroke:#6c3483,color:#fff
 ```
 

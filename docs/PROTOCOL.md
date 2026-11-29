@@ -584,7 +584,7 @@ Total size: 3 + name_len bytes.
 
 ### `0x21` parse_buffer
 
-Parse buffer content and return highlight spans.
+Parse buffer content and return its highlights, grouped by line (`highlight_line_spans`).
 
 ```
 opcode:     u8  = 0x21

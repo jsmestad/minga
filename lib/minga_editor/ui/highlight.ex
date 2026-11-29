@@ -512,25 +512,30 @@ defmodule MingaEditor.UI.Highlight do
 
   Only the parser's records are read, never semantic spans: the Editor's highlights, which every caller holds, have none.
 
-  The store can be one edit behind the text. The walk then stops at a line whose records do not continue the span, and the capture's own name decides: `:comment`. Text slices are clamped to the lines `line_text` returns.
+  The store can be one edit behind the text. A line inserted inside a span carries a continuation record for it (`Minga.Language.Highlight.LineSpans.splice/2`), so the walk crosses inserted lines. A splice that deleted lines can leave two lines whose continuing records differ in number: the walk then follows only a record whose span no other record above could be. When it cannot follow the span to its start, the chain is broken and the capture's own name decides, without the start-text check: a `comment` capture is `:comment`. That is the safe answer for the editing features that ask, which then treat the position as text, not code. Text slices are clamped to the lines `line_text` returns.
   """
   @spec scope_at(t(), {non_neg_integer(), non_neg_integer()}, line_text() | nil) :: scope()
   def scope_at(%__MODULE__{syntax: %LineSpans{} = store} = hl, {line, col}, line_text)
       when is_integer(line) and line >= 0 and is_integer(col) and col >= 0 do
     store
     |> LineSpans.records(line)
+    |> Enum.with_index()
     |> Enum.reduce(nil, &scope_winner(&1, hl, col, &2))
     |> classify_scope(hl, store, line, line_text)
   end
 
   def scope_at(%__MODULE__{}, {_line, _col}, _line_text), do: :code
 
+  # A record with its position among the line's records. Two lines inserted inside the same spans hold identical
+  # records for different spans, so the walk up follows positions, not record values.
+  @typep placed :: {Record.t(), non_neg_integer()}
+
   # Only a record that covers the column can win, and a tie keeps the earlier record.
-  @spec scope_winner(Record.t(), t(), non_neg_integer(), Record.t() | nil) :: Record.t() | nil
-  defp scope_winner(record, hl, col, winner) do
+  @spec scope_winner(placed(), t(), non_neg_integer(), placed() | nil) :: placed() | nil
+  defp scope_winner({record, _index} = placed, hl, col, winner) do
     if covers?(record, col) and not internal_capture?(hl, record.capture_id) and
          precedes?(record, winner),
-       do: record,
+       do: placed,
        else: winner
   end
 
@@ -540,56 +545,73 @@ defmodule MingaEditor.UI.Highlight do
       (record.continued_above or record.start_col <= col) and
         (record.end_col == :line_end or col < record.end_col)
 
-  @spec precedes?(Record.t(), Record.t() | nil) :: boolean()
+  @spec precedes?(Record.t(), placed() | nil) :: boolean()
   defp precedes?(_record, nil), do: true
-  defp precedes?(record, winner), do: scope_rank(record) > scope_rank(winner)
+  defp precedes?(record, {winner, _index}), do: scope_rank(record) > scope_rank(winner)
 
   @spec scope_rank(Record.t()) :: {non_neg_integer(), integer(), non_neg_integer()}
   defp scope_rank(%Record{layer: layer, width: width, pattern_index: pattern_index}),
     do: {layer, -width, pattern_index}
 
-  @spec classify_scope(Record.t() | nil, t(), LineSpans.t(), non_neg_integer(), line_text() | nil) ::
+  @spec classify_scope(placed() | nil, t(), LineSpans.t(), non_neg_integer(), line_text() | nil) ::
           scope()
   defp classify_scope(nil, _hl, _store, _line, _line_text), do: :code
 
-  defp classify_scope(%Record{} = record, hl, store, line, line_text) do
+  defp classify_scope({%Record{} = record, index}, hl, store, line, line_text) do
     case capture_name_at(hl, record.capture_id) do
       name when name in ["string", "string.escape", "string.regexp"] -> :string
       "comment.documentation" <> _suffix -> :comment
       "comment" when is_nil(line_text) -> :comment
-      "comment" -> comment_scope(span_start(store, line, record), record.width, line_text)
+      "comment" -> comment_scope(span_start(store, line, index), record.width, line_text)
       _other -> :code
     end
   end
 
-  # The line and column where the span of `record` starts. The k-th record continued from above on a line belongs to
-  # the k-th record that continues below on the line above, because both lines keep their spans in start order.
-  @spec span_start(LineSpans.t(), non_neg_integer(), Record.t()) ::
+  # The line and column where the span of the record at `index` starts. The k-th record continued from above on a
+  # line belongs to the k-th record that continues below on the line above, because both lines keep their spans in
+  # start order.
+  @spec span_start(LineSpans.t(), non_neg_integer(), non_neg_integer()) ::
           {non_neg_integer(), non_neg_integer()} | :unknown
-  defp span_start(_store, line, %Record{continued_above: false} = record),
-    do: {line, record.start_col}
+  defp span_start(store, line, index) do
+    records = LineSpans.records(store, line)
+    record = Enum.at(records, index)
 
-  defp span_start(store, line, %Record{} = record) when line > 0 do
-    ordinal =
-      store
-      |> LineSpans.records(line)
-      |> Enum.filter(& &1.continued_above)
-      |> Enum.find_index(&(&1 == record))
+    cond do
+      not record.continued_above ->
+        {line, record.start_col}
 
-    above = store |> LineSpans.records(line - 1) |> Enum.filter(& &1.continues_below)
-
-    case Enum.at(above, ordinal) do
-      %Record{} = start_or_middle ->
-        if same_span?(start_or_middle, record),
-          do: span_start(store, line - 1, start_or_middle),
-          else: :unknown
-
-      nil ->
+      line == 0 ->
         :unknown
+
+      true ->
+        continued = for {%Record{continued_above: true}, at} <- Enum.with_index(records), do: at
+        ordinal = Enum.find_index(continued, &(&1 == index))
+        above = LineSpans.records(store, line - 1)
+        below = for {%Record{continues_below: true}, at} <- Enum.with_index(above), do: at
+
+        case partner(length(continued) == length(below), ordinal, below, above, record) do
+          nil -> :unknown
+          above_index -> span_start(store, line - 1, above_index)
+        end
     end
   end
 
-  defp span_start(_store, _line, _record), do: :unknown
+  # When both lines hold the same number of continuing records they pair by position, which the record order
+  # guarantees. A splice that deleted lines can leave the counts unequal; then only a record whose span no other
+  # record above could be is taken, and anything else is a broken chain.
+  @spec partner(boolean(), non_neg_integer(), [non_neg_integer()], [Record.t()], Record.t()) ::
+          non_neg_integer() | nil
+  defp partner(true, ordinal, below, above, record) do
+    at = Enum.at(below, ordinal)
+    if same_span?(Enum.at(above, at), record), do: at
+  end
+
+  defp partner(false, _ordinal, below, above, record) do
+    case Enum.filter(below, &same_span?(Enum.at(above, &1), record)) do
+      [only] -> only
+      _none_or_ambiguous -> nil
+    end
+  end
 
   @spec same_span?(Record.t(), Record.t()) :: boolean()
   defp same_span?(above, below),

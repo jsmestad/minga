@@ -31,7 +31,9 @@ defmodule Minga.Language.Highlight.LineSpans do
 
     * `replace/2` takes the next result for the same text and stamps only the lines whose bytes differ, plus every line past the shorter of the two line counts.
     * `reset/2` takes a result that cannot be compared line by line, and stamps every line.
-    * `splice/2` follows a buffer edit: the lines an edit replaced become new lines, the first of them keeping its old records as a stale stand-in until the next result, and every one of them stamped.
+    * `splice/2` follows a buffer edit: the lines an edit replaced become new lines, every one of them stamped. The first of them keeps its old records as a stale stand-in until the next result. Every other new line carries a continuation record for each span that continues below the line above it: the whole line, flagged continued above and continuing below, with the span's width, capture, pattern and layer, in the same order. So a line typed inside a string, heredoc or block comment paints and scopes as part of it until the result arrives, and the `continues_below` records of each line, in order, stay the `continued_above` records of the next line through the inserted lines.
+
+  The stand-in describes the whole replaced line, so a single-line span an Enter cut in two leaves its tail on the new line uncovered until the result. A splice that deletes lines can leave the line after it with `continued_above` records that the stand-in does not continue, or the reverse; readers that walk up a span treat a count mismatch as a broken chain.
 
   `changed_since/2` returns the lines stamped after a revision. It reads the stamp tuple once, so it costs one comparison per line and allocates only the lines it returns. The store keeps no history: a revision older than a line's stamp only means that line changed at some point since then.
 
@@ -46,6 +48,8 @@ defmodule Minga.Language.Highlight.LineSpans do
 
   @record_size 19
   @continued_above 0x01
+  @continues_below 0x02
+  @line_end 0xFFFF_FFFF
 
   @typedoc "One line's records, back to back, `record_size/0` bytes each."
   @type line :: binary()
@@ -214,7 +218,8 @@ defmodule Minga.Language.Highlight.LineSpans do
     at = min(start + shift, tuple_size(lines))
     delete_count = min(delete_count, tuple_size(lines) - at)
     removed = for index <- at..(at + delete_count - 1)//1, do: elem(lines, index)
-    inserted = inserted_lines(removed, insert_count)
+    above = if at > 0, do: elem(lines, at - 1), else: <<>>
+    inserted = inserted_lines(removed, above, insert_count)
 
     record_lines =
       store.record_lines - Enum.sum_by(removed, &record_line/1) +
@@ -236,14 +241,30 @@ defmodule Minga.Language.Highlight.LineSpans do
     {spliced, shift + insert_count - delete_count}
   end
 
-  # The first new line stands in with the records of the first line it replaced; the others have none.
-  @spec inserted_lines([line()], non_neg_integer()) :: [line()]
-  defp inserted_lines(_removed, 0), do: []
+  # The first new line stands in with the records of the first line it replaced. Every later new line continues the
+  # spans that go on below the line above it, so it holds the same continuation for each.
+  # With no replaced line, the line above the splice is the one the new lines continue.
+  @spec inserted_lines([line()], line(), non_neg_integer()) :: [line()]
+  defp inserted_lines(_removed, _above, 0), do: []
 
-  defp inserted_lines([stand_in | _rest], insert_count),
-    do: [stand_in | List.duplicate(<<>>, insert_count - 1)]
+  defp inserted_lines([stand_in | _rest], _above, insert_count),
+    do: [stand_in | List.duplicate(continuation(stand_in), insert_count - 1)]
 
-  defp inserted_lines([], insert_count), do: List.duplicate(<<>>, insert_count)
+  defp inserted_lines([], above, insert_count),
+    do: List.duplicate(continuation(above), insert_count)
+
+  # One record for each record of `line` that continues below, in order: the whole line, continued from above and
+  # continuing below, with the span's width, capture, pattern and layer.
+  @spec continuation(line()) :: line()
+  defp continuation(line) do
+    for <<_start::32, _end::32, width::32, capture_id::16, pattern_index::16, layer::16,
+          flags::8 <- line>>,
+        band(flags, @continues_below) != 0,
+        into: <<>>,
+        do:
+          <<0::32, @line_end::32, width::32, capture_id::16, pattern_index::16, layer::16,
+            bor(@continued_above, @continues_below)::8>>
+  end
 
   # A keystroke replaces one line with one line, which needs one element written instead of a rebuilt tuple.
   @spec replace_range(tuple(), non_neg_integer(), non_neg_integer(), list()) :: tuple()
