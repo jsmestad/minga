@@ -92,6 +92,35 @@ jobs:
           path: before
           ref: ${{ github.event.pull_request.base.sha || inputs.base_ref }}
 
+      - name: Fit the unchanged preview window in the hosted display
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/diag/spine-drawable-display-plane-4508' }}
+        run: |
+          set -o pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          mkdir -p "$RUNNER_TEMP/chrome-previews"
+          swift - <<'SWIFT' | tee "$RUNNER_TEMP/chrome-previews/display-fit.log"
+          import CoreGraphics
+          import Darwin
+
+          let display = CGMainDisplayID()
+          let original = CGDisplayBounds(display)
+          let modes = (CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode]) ?? []
+          print("Display \(display) initial bounds \(original)")
+          for mode in modes {
+              print("Available mode \(mode.width)×\(mode.height), pixels \(mode.pixelWidth)×\(mode.pixelHeight)")
+          }
+          if original.width >= 1280 && original.height >= 800 { exit(0) }
+          guard let fit = modes.filter({ $0.width >= 1280 && $0.height >= 800 })
+              .min(by: { $0.width * $0.height < $1.width * $1.height }) else {
+              print("No fitting mode; no presentation claims from this control")
+              exit(3)
+          }
+          let status = CGDisplaySetDisplayMode(display, fit, nil)
+          let actual = CGDisplayBounds(display)
+          print("Set display status \(status.rawValue), actual bounds \(actual)")
+          guard status == .success, actual.width >= 1280, actual.height >= 800 else { exit(4) }
+          SWIFT
+
       - uses: erlef/setup-beam@v1
         with:
           version-file: after/.tool-versions
