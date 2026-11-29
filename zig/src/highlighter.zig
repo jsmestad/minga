@@ -1272,8 +1272,7 @@ pub const Highlighter = struct {
             }
         }
 
-        // Sort by (start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC).
-        if (!spansAreSorted(spans.items)) std.mem.sortUnstable(Span, spans.items, {}, spanLessThan);
+        sortSpans(spans.items);
         self.last_highlight_span_count = spans.items.len;
         self.last_highlight_conceal_count = conceals.items.len;
 
@@ -1396,7 +1395,7 @@ pub const Highlighter = struct {
         if (content_capture_id == null) {
             // Injection query has no @injection.content — nothing to inject.
             // Return plain highlight result.
-            if (!spansAreSorted(spans.items)) std.mem.sortUnstable(Span, spans.items, {}, spanLessThan);
+            sortSpans(spans.items);
             self.last_highlight_span_count = spans.items.len;
             self.last_highlight_conceal_count = conceals.items.len;
             const names = try alloc.alloc([]const u8, name_list.items.len);
@@ -1647,8 +1646,9 @@ pub const Highlighter = struct {
         // ── Phase 4: Sort and return ─────────────────────────────────────
         // All spans (outer layer=0 + injection layer=1) are sent to the BEAM
         // with full metadata. The BEAM-side innermost-wins sweep resolves
-        // overlaps using (layer DESC, width ASC, pattern_index DESC).
-        if (!spansAreSorted(spans.items)) std.mem.sortUnstable(Span, spans.items, {}, spanLessThan);
+        // overlaps using (layer DESC, width ASC, pattern_index DESC), and among
+        // spans equal in all three the first one wins.
+        sortSpans(spans.items);
         self.last_highlight_span_count = spans.items.len;
         self.last_highlight_conceal_count = conceals.items.len;
 
@@ -2300,6 +2300,25 @@ fn findCaptureId(query: ?*c.TSQuery, target: []const u8) ?u32 {
     return null;
 }
 
+/// Puts collected spans in the order a highlight result promises: start_byte ASC, layer DESC, pattern_index DESC,
+/// end_byte ASC, and spans equal in all four keep the order the query cursor captured them in.
+///
+/// In the shipped queries, spans equal in all four come from one match of one pattern: either one node captured under
+/// several names, such as `(comment) @comment @spell` or Elixir's `doc` identifier as `@_identifier` and
+/// `@comment.documentation`, or a node and its only child with the same bytes, such as Clojure's `sym_lit` as
+/// `@keyword.function` and its `sym_name` as `@_keyword.function.name`. The cursor yields the captures of a match in
+/// the order of the pattern's steps, parent before child, and a step's names in the order the pattern lists them, so
+/// their order depends only on the query. The sort is stable for that reason: an unstable sort orders them by where
+/// they happen to land in the whole slice, which changes with distant edits and makes the editor see lines as changed
+/// that are not. The painter lets the first of equal records win, so this order also decides which of two visible
+/// names paints.
+///
+/// A stream that is already in order is left alone, which is exactly what the stable sort would produce.
+fn sortSpans(spans: []Span) void {
+    if (spansAreSorted(spans)) return;
+    std.mem.sort(Span, spans, {}, spanLessThan);
+}
+
 fn spansAreSorted(spans: []const Span) bool {
     if (spans.len < 2) return true;
     var i: usize = 1;
@@ -2310,7 +2329,8 @@ fn spansAreSorted(spans: []const Span) bool {
 }
 
 /// Comparator for highlight spans.
-/// Order: start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC.
+/// Order: start_byte ASC, layer DESC, pattern_index DESC, end_byte ASC; spans equal in all four compare equal, and
+/// `sortSpans` keeps their capture order.
 /// This ensures injection spans (higher layer) win over outer spans at the
 /// same byte position, and within a layer the most specific pattern wins.
 fn spanLessThan(_: void, a: Span, b: Span) bool {
@@ -3487,7 +3507,7 @@ test "highlighter: injection spans sort before outer spans at same position" {
     };
 
     var sorted: [2]Span = spans;
-    std.mem.sortUnstable(Span, &sorted, {}, spanLessThan);
+    sortSpans(&sorted);
 
     // Layer 1 should come first (higher layer wins)
     try std.testing.expectEqual(@as(u16, 1), sorted[0].layer);

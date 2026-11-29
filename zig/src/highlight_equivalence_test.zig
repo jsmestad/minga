@@ -13,6 +13,12 @@
 //!
 //! Every result, cold and incremental, is also encoded as highlight_line_spans (#4475) and must expand back to exactly
 //! its spans, with every line's records equal to a brute-force clipping of the spans (`line_spans_test.zig`).
+//!
+//! The editor finds the lines an edit changed by comparing each line's records with the previous result's records for
+//! the same line. A cold parse and an incremental parse that build the same tree query it alike, so they agree on span
+//! order even where the order is arbitrary; only two different texts can show that it is. So every incremental result
+//! is also compared with the previous result of its buffer: a line outside the edit whose text and whose records, as a
+//! set, are unchanged must carry byte-identical records.
 
 const std = @import("std");
 const highlighter_mod = @import("highlighter.zig");
@@ -105,6 +111,10 @@ const Stats = struct {
     known_failures_seen: [known_failures.len]bool = @splat(false),
     /// Results whose highlight_line_spans frame was checked against their spans.
     line_span_checks: usize = 0,
+    /// Lines outside an edit with unchanged text and unchanged records, compared byte for byte with the previous result.
+    unchanged_lines: usize = 0,
+    /// Those of `unchanged_lines` with two records that differ only in their capture, the order the sort must fix.
+    unchanged_tied_lines: usize = 0,
 };
 
 test "highlight equivalence: every grammar with a highlight query has a fixture" {
@@ -154,6 +164,9 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     try std.testing.expectEqual(stats.edits, stats.incremental_parses);
     // Every incremental result and every parse from nothing was checked as line spans.
     try std.testing.expect(stats.line_span_checks > stats.edits);
+    // Unchanged lines were compared with the previous result, including lines whose order only the tie-break decides.
+    try std.testing.expect(stats.unchanged_lines > 0);
+    try std.testing.expect(stats.unchanged_tied_lines > 0);
     for (stats.edits_by_kind, 0..) |count, kind| {
         if (count > 0) continue;
         std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @enumFromInt(kind)))});
@@ -194,7 +207,9 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
 
     var source = try alloc.dupe(u8, grammar.source);
     defer alloc.free(source);
-    try parseFromNothing(hl, source, stats);
+    // The highlight_line_spans frame of the buffer's latest result, which the editor compares the next result with.
+    var previous = try parseFromNothing(hl, source, stats);
+    defer alloc.free(previous);
 
     const edit_count = rng.intRangeAtMost(u64, min_edits_per_case, max_edits_per_case);
     for (0..edit_count) |edit_index| {
@@ -204,38 +219,164 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         try reparse(hl, source, edited, edit, stats);
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
-        try expectLineSpans(edited, incremental.spans, stats);
+        const frame = try expectLineSpans(edited, incremental.spans, stats);
 
         const before = source;
         source = edited;
         defer alloc.free(before);
 
         const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = case_index, .edit_index = edit_index, .edit = edit, .before = before, .buffer = null };
+        expectUnchangedLinesKeepRecords(alloc, before, previous, source, frame, edit, stats) catch |err| {
+            alloc.free(frame);
+            printFailure(failure, source);
+            return err;
+        };
+        alloc.free(previous);
+        previous = frame;
+
         switch (try compareWithColdParse(hl, &incremental, cold, source, failure, stats)) {
             .equal => {},
-            .known_failure => try parseFromNothing(hl, source, stats),
+            .known_failure => {
+                alloc.free(previous);
+                previous = try parseFromNothing(hl, source, stats);
+            },
         }
     }
 }
 
-/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight.
-fn parseFromNothing(hl: *Highlighter, source: []const u8, stats: *Stats) !void {
+/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight. Returns the
+/// result's highlight_line_spans frame, which the caller owns.
+fn parseFromNothing(hl: *Highlighter, source: []const u8, stats: *Stats) ![]u8 {
     try hl.parse(source);
     var result = try hl.highlightWithInjections();
     defer result.deinit();
-    try expectLineSpans(source, result.spans, stats);
+    return expectLineSpans(source, result.spans, stats);
 }
 
-/// The result's spans grouped by line must expand back to exactly the spans.
-fn expectLineSpans(source: []const u8, spans: []const Span, stats: *Stats) !void {
+/// The result's spans grouped by line must expand back to exactly the spans. Returns the frame, which the caller owns.
+fn expectLineSpans(source: []const u8, spans: []const Span, stats: *Stats) ![]u8 {
     stats.line_span_checks += 1;
-    try line_spans_test.expectLineSpansMatch(std.testing.allocator, source, spans);
+    const alloc = std.testing.allocator;
+    const frame = try protocol.encodeHighlightLineSpans(alloc, 1, 1, source, spans);
+    errdefer alloc.free(frame);
+    try line_spans_test.expectFrameMatchesSpans(alloc, frame, source, spans);
+    return frame;
+}
+
+/// Compares every line outside `edit` with the line it was before the edit, the way the editor finds changed lines.
+/// A line whose text and whose records, as a set, are unchanged must carry byte-identical records: otherwise the
+/// editor repaints it for nothing, and where two tied records name different faces the painter, which lets the first
+/// of equal records win, can change its color. `before_frame` and `after_frame` are highlight_line_spans frames of
+/// `before` and `after`, and `after` is `before` with `edit` applied.
+fn expectUnchangedLinesKeepRecords(alloc: std.mem.Allocator, before: []const u8, before_frame: []const u8, after: []const u8, after_frame: []const u8, edit: Edit, stats: *Stats) !void {
+    var old_frame = try line_spans_test.decodeFrame(alloc, before_frame);
+    defer old_frame.deinit(alloc);
+    var new_frame = try line_spans_test.decodeFrame(alloc, after_frame);
+    defer new_frame.deinit(alloc);
+    const old_bytes = try line_spans_test.lineRecordBytes(alloc, before_frame);
+    defer alloc.free(old_bytes);
+    const new_bytes = try line_spans_test.lineRecordBytes(alloc, after_frame);
+    defer alloc.free(new_bytes);
+
+    // Lines before the edit keep their index; lines after it shift by the number of lines the edit added.
+    const start_row = pointAt(before, edit.start).row;
+    const old_end_row = pointAt(before, edit.old_end).row;
+    const new_end_row = start_row + @as(u32, @intCast(std.mem.count(u8, edit.text, "\n")));
+
+    for (new_frame.lines, 0..) |records, line_index| {
+        const line: u32 = @intCast(line_index);
+        const old_line: u32 = if (line < start_row) line else if (line > new_end_row) line - new_end_row + old_end_row else continue;
+        if (!std.mem.eql(u8, lineText(before, old_line), lineText(after, line))) continue;
+        if (!try sameRecordSet(alloc, old_frame.lines[old_line], records)) continue;
+
+        stats.unchanged_lines += 1;
+        if (hasTiedRecords(records)) stats.unchanged_tied_lines += 1;
+        if (std.mem.eql(u8, old_bytes[old_line], new_bytes[line])) continue;
+
+        std.debug.print(
+            \\
+            \\an unchanged line carries its records in a different order than before the edit
+            \\  line {d} (line {d} before the edit): "{f}"
+            \\  records before: {any}
+            \\  records after:  {any}
+            \\
+        , .{ line, old_line, std.zig.fmtString(lineText(after, line)), old_frame.lines[old_line], records });
+        return error.UnchangedLineRecordsReordered;
+    }
+}
+
+fn lineText(source: []const u8, line: u32) []const u8 {
+    return source[lineStart(source, line)..lineEnd(source, line)];
+}
+
+/// Whether two lines carry the same records, ignoring their order.
+fn sameRecordSet(alloc: std.mem.Allocator, a: []const line_spans_test.Record, b: []const line_spans_test.Record) !bool {
+    if (a.len != b.len) return false;
+    const left = try alloc.dupe(line_spans_test.Record, a);
+    defer alloc.free(left);
+    const right = try alloc.dupe(line_spans_test.Record, b);
+    defer alloc.free(right);
+    std.mem.sortUnstable(line_spans_test.Record, left, {}, recordLessThan);
+    std.mem.sortUnstable(line_spans_test.Record, right, {}, recordLessThan);
+    for (left, right) |l, r| {
+        if (!std.meta.eql(l, r)) return false;
+    }
+    return true;
+}
+
+/// A total order on every field of a record, for comparing sets.
+fn recordLessThan(_: void, a: line_spans_test.Record, b: line_spans_test.Record) bool {
+    inline for (.{ "start_col", "end_col", "width", "capture_id", "pattern_index", "layer", "flags" }) |field| {
+        if (@field(a, field) != @field(b, field)) return @field(a, field) < @field(b, field);
+    }
+    return false;
+}
+
+/// Whether two records of a line cover the same bytes with the same layer and pattern but name different captures:
+/// the painter cannot rank them, so their order decides which one paints.
+fn hasTiedRecords(records: []const line_spans_test.Record) bool {
+    for (records, 0..) |a, i| {
+        for (records[i + 1 ..]) |b| {
+            if (a.start_col == b.start_col and a.end_col == b.end_col and a.width == b.width and a.layer == b.layer and
+                a.pattern_index == b.pattern_index and a.flags == b.flags and a.capture_id != b.capture_id) return true;
+        }
+    }
+    return false;
+}
+
+/// Prints how to replay a failing edit.
+fn printFailure(failure: Failure, source: []const u8) void {
+    std.debug.print(
+        \\  language: {s}
+        \\  seed: 0x{x} (case {d}{s}), edit {d}{s}
+        \\  edit: {s} at byte {d}, replaces {d} bytes with "{f}"
+        \\  source before the edit:
+        \\{s}
+        \\  source after the edit:
+        \\{s}
+        \\
+    , .{
+        failure.grammar.name,
+        failure.seed,
+        failure.case_index,
+        if (failure.buffer != null) ", two-buffer case" else "",
+        failure.edit_index,
+        if (failure.buffer) |id| (if (id == 1) " on buffer 1" else " on buffer 2") else "",
+        @tagName(failure.edit.kind),
+        failure.edit.start,
+        failure.edit.old_end - failure.edit.start,
+        std.zig.fmtString(failure.edit.text),
+        failure.before,
+        source,
+    });
 }
 
 const BufferSlot = struct {
     id: u32,
     source: []u8,
     tree: ?*c.TSTree = null,
+    /// The highlight_line_spans frame of the buffer's latest result.
+    frame: []const u8 = &.{},
 
     /// Installs this buffer in the highlighter the way the parser process does before every command.
     fn install(self: *BufferSlot, hl: *Highlighter) void {
@@ -267,11 +408,12 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
     defer for (&slots) |*slot| {
         if (slot.tree) |tree| c.ts_tree_delete(tree);
         alloc.free(slot.source);
+        alloc.free(slot.frame);
     };
 
     for (&slots) |*slot| {
         slot.install(hl);
-        try parseFromNothing(hl, slot.source, stats);
+        slot.frame = try parseFromNothing(hl, slot.source, stats);
         slot.save(hl);
     }
 
@@ -291,12 +433,23 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
 
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
-        try expectLineSpans(slot.source, incremental.spans, stats);
+        const frame = try expectLineSpans(slot.source, incremental.spans, stats);
 
         const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = cases_per_grammar, .edit_index = step, .edit = edit, .before = before, .buffer = slot.id };
+        expectUnchangedLinesKeepRecords(alloc, before, slot.frame, slot.source, frame, edit, stats) catch |err| {
+            alloc.free(frame);
+            printFailure(failure, slot.source);
+            return err;
+        };
+        alloc.free(slot.frame);
+        slot.frame = frame;
+
         switch (try compareWithColdParse(hl, &incremental, cold, slot.source, failure, stats)) {
             .equal => {},
-            .known_failure => try parseFromNothing(hl, slot.source, stats),
+            .known_failure => {
+                alloc.free(slot.frame);
+                slot.frame = try parseFromNothing(hl, slot.source, stats);
+            },
         }
     }
 }
@@ -626,6 +779,54 @@ fn pointAt(source: []const u8, byte: usize) Point {
     const prefix = source[0..byte];
     const line_start = if (std.mem.lastIndexOfScalar(u8, prefix, '\n')) |at| at + 1 else 0;
     return .{ .row = @intCast(std.mem.count(u8, prefix, "\n")), .column = @intCast(byte - line_start) };
+}
+
+test "highlight equivalence: captures tied on one node keep their order when an edit elsewhere changes the span count" {
+    // Elixir's documentation pattern captures the `doc` identifier twice, as `@_identifier` and as
+    // `@comment.documentation`: same node, same pattern, same layer. Only the sort's handling of that tie orders the
+    // two. Opening a string near the end of the file and closing it again changes the span count between results, as
+    // typing does, while every `@doc` line keeps its text and its records.
+    const alloc = std.testing.allocator;
+    var text: std.ArrayListUnmanaged(u8) = .empty;
+    defer text.deinit(alloc);
+    try text.appendSlice(alloc, "defmodule Docs do\n");
+    for (0..60) |i| try text.print(alloc, "  @doc \"\"\"\n  Returns {d}.\n  \"\"\"\n  def f{d}, do: {d}\n\n", .{ i, i, i });
+    const quote_at = text.items.len;
+    try text.appendSlice(alloc, "  def last, do: :ok\nend\n");
+    const original = text.items;
+
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    var stats: Stats = .{};
+    const cold_frame = try parseFromNothing(&hl, original, &stats);
+    defer alloc.free(cold_frame);
+
+    const open: Edit = .{ .kind = .insert_delimiter, .start = quote_at, .old_end = quote_at, .text = "\"" };
+    const opened = try applyEdit(alloc, original, open);
+    defer alloc.free(opened);
+    try reparse(&hl, original, opened, open, &stats);
+    var open_result = try hl.highlightWithInjections();
+    defer open_result.deinit();
+    const open_frame = try expectLineSpans(opened, open_result.spans, &stats);
+    defer alloc.free(open_frame);
+    try expectUnchangedLinesKeepRecords(alloc, original, cold_frame, opened, open_frame, open, &stats);
+
+    const close: Edit = .{ .kind = .delete_delimiter, .start = quote_at, .old_end = quote_at + 1, .text = "" };
+    const closed = try applyEdit(alloc, opened, close);
+    defer alloc.free(closed);
+    try reparse(&hl, opened, closed, close, &stats);
+    var closed_result = try hl.highlightWithInjections();
+    defer closed_result.deinit();
+    const closed_frame = try expectLineSpans(closed, closed_result.spans, &stats);
+    defer alloc.free(closed_frame);
+    try expectUnchangedLinesKeepRecords(alloc, opened, open_frame, closed, closed_frame, close, &stats);
+
+    // Back at the original text by the incremental route, the frame equals the cold parse's byte for byte.
+    try std.testing.expectEqualStrings(original, closed);
+    try std.testing.expectEqualSlices(u8, cold_frame, closed_frame);
+    // Every `@doc` line before the string was compared, both times, and carries the tie.
+    try std.testing.expect(stats.unchanged_tied_lines >= 2 * 60);
 }
 
 test "highlight equivalence: edit deltas carry the rows and columns of a line join" {
