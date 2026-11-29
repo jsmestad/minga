@@ -152,13 +152,21 @@ pub fn main(init: std.process.Init) !void {
 const BufferMap = std.AutoHashMapUnmanaged(u32, BufferState);
 
 /// Per-buffer state: keeps a mutable copy of the source, the parse tree,
-/// and the language name. Each buffer owns its tree independently so
-/// parsing buffer A never destroys buffer B's tree.
+/// the language name and the injection ranges. Each buffer owns its tree
+/// and ranges independently so parsing buffer A never destroys buffer B's
+/// tree or answers a language query for B with A's embedded languages.
 const BufferState = struct {
     source: std.ArrayListUnmanaged(u8) = .empty,
     /// Owned copy of the language name (allocated from `alloc`).
     language_name: ?[]u8 = null,
     tree: ?*c.TSTree = null,
+    /// Embedded-language regions from this buffer's last highlight, empty when it has none or its text changed
+    /// without a highlight. Owned here and freed with `alloc`, the allocator the highlighter allocated them with.
+    /// Each `language` is a registry key of the highlighter, which outlives every buffer.
+    injection_ranges: []highlighter_mod.InjectionRange = &.{},
+    /// Whether the last injection ranges sent to the BEAM for this buffer were non-empty. The BEAM keeps the last
+    /// ranges it received per buffer, so ranges that become empty must be sent once to replace them.
+    injection_ranges_reported: bool = false,
 
     /// Replace the entire source (used by parse_buffer).
     fn setSource(self: *BufferState, alloc: std.mem.Allocator, content: []const u8) !void {
@@ -186,15 +194,30 @@ const BufferState = struct {
     }
 
     /// Set the language name, taking an owned copy.
+    /// A different language drops the injection ranges, which described the text in the old language.
     fn setLanguageName(self: *BufferState, alloc: std.mem.Allocator, name: []const u8) !void {
+        const changed = if (self.language_name) |old| !std.mem.eql(u8, old, name) else true;
         const copy = try alloc.dupe(u8, name);
         if (self.language_name) |old| alloc.free(old);
         self.language_name = copy;
+        if (changed) self.clearInjectionRanges(alloc);
+    }
+
+    /// Takes ownership of `ranges`, the injection ranges of this buffer's latest highlight, and frees the previous ones.
+    fn replaceInjectionRanges(self: *BufferState, alloc: std.mem.Allocator, ranges: []highlighter_mod.InjectionRange) void {
+        if (self.injection_ranges.len > 0) alloc.free(self.injection_ranges);
+        self.injection_ranges = ranges;
+    }
+
+    /// Drops the injection ranges when the buffer's text or language changed and no highlight describes it.
+    fn clearInjectionRanges(self: *BufferState, alloc: std.mem.Allocator) void {
+        self.replaceInjectionRanges(alloc, &.{});
     }
 
     fn deinit(self: *BufferState, alloc: std.mem.Allocator) void {
         if (self.tree) |t| c.ts_tree_delete(t);
         if (self.language_name) |name| alloc.free(name);
+        self.clearInjectionRanges(alloc);
         self.source.deinit(alloc);
     }
 };
@@ -265,25 +288,25 @@ fn handleCommand(
             defer sendParseComplete(pb.buffer_id, pb.version, stdout);
             bs.setSource(alloc, pb.source) catch |err| {
                 std.log.err("parse_buffer: source update failed for buffer {d}: {}", .{ pb.buffer_id, err });
-                sendEmptyHighlightSpans(pb.buffer_id, pb.version, stdout, alloc) catch {};
+                sendEmptyHighlight(bs, pb.buffer_id, pb.version, stdout, alloc) catch {};
                 return;
             };
 
             // Activate this buffer (sets language, installs its tree).
             if (!activateBuffer(hl, bs)) {
                 std.log.err("parse_buffer: activation failed for buffer {d}", .{pb.buffer_id});
-                sendEmptyHighlightSpans(pb.buffer_id, pb.version, stdout, alloc) catch {};
+                sendEmptyHighlight(bs, pb.buffer_id, pb.version, stdout, alloc) catch {};
                 return;
             }
 
             hl.parse(bs.source.items) catch |err| {
                 std.log.err("parse_buffer: parse failed for buffer {d}: {}", .{ pb.buffer_id, err });
                 saveTreeToBuffer(hl, bs);
-                sendEmptyHighlightSpans(pb.buffer_id, pb.version, stdout, alloc) catch {};
+                sendEmptyHighlight(bs, pb.buffer_id, pb.version, stdout, alloc) catch {};
                 return;
             };
 
-            sendHighlightCompletion(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
+            sendHighlightCompletion(hl, bs, pb.buffer_id, pb.version, stdout, alloc) catch {};
             if (hl.fold_query != null) {
                 sendFoldResults(hl, pb.buffer_id, pb.version, stdout, alloc) catch {};
             }
@@ -420,7 +443,7 @@ fn handleCommand(
                     try sendLanguageAtResponse(stdout, q.request_id, null);
                     return;
                 }
-                const lang = hl.languageAt(q.byte_offset);
+                const lang = hl.languageAt(bs.injection_ranges, q.byte_offset);
                 saveTreeToBuffer(hl, bs);
                 try sendLanguageAtResponse(stdout, q.request_id, lang);
             } else {
@@ -462,6 +485,7 @@ fn handleEditBuffer(
                 bs.tree = null;
             }
             bs.source.clearRetainingCapacity();
+            bs.clearInjectionRanges(alloc);
             std.log.warn("edit_buffer: stale deltas for buffer {d}, requesting full reparse", .{decoded.buffer_id});
 
             // Tell the BEAM to resend the full buffer content.
@@ -479,7 +503,7 @@ fn handleEditBuffer(
     // Activate this buffer (sets language, installs its tree for incremental parsing).
     if (!activateBuffer(hl, bs)) {
         std.log.err("edit_buffer: activation failed for buffer {d}", .{decoded.buffer_id});
-        sendEmptyHighlightSpans(decoded.buffer_id, decoded.version, stdout, alloc) catch {};
+        sendEmptyHighlight(bs, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
         return;
     }
 
@@ -489,12 +513,12 @@ fn handleEditBuffer(
         hl.parse(bs.source.items) catch |err| {
             std.log.err("edit_buffer: incremental and full parse failed for buffer {d}: {}", .{ decoded.buffer_id, err });
             saveTreeToBuffer(hl, bs);
-            sendEmptyHighlightSpans(decoded.buffer_id, decoded.version, stdout, alloc) catch {};
+            sendEmptyHighlight(bs, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
             return;
         };
     };
 
-    sendHighlightCompletion(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
+    sendHighlightCompletion(hl, bs, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
     if (hl.fold_query != null) {
         sendFoldResults(hl, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
     }
@@ -507,7 +531,7 @@ fn handleEditBuffer(
     saveTreeToBuffer(hl, bs);
 }
 
-/// Handle a close_buffer command: free the buffer's state and tree.
+/// Handle a close_buffer command: free the buffer's state, tree and injection ranges.
 fn handleCloseBuffer(
     data: []const u8,
     alloc: std.mem.Allocator,
@@ -518,7 +542,7 @@ fn handleCloseBuffer(
 
     if (buffers.fetchRemove(buffer_id)) |kv| {
         var bs = kv.value;
-        // BufferState.deinit frees the tree (if any) and source.
+        // BufferState.deinit frees the tree (if any), injection ranges and source.
         bs.deinit(alloc);
     }
 }
@@ -604,21 +628,55 @@ fn sendFoldResults(
 }
 
 /// Sends highlight results when configured, or an empty completion when highlighting is unavailable.
+/// The highlighted buffer `bs` takes the injection ranges of the result, or none when nothing was highlighted.
 fn sendHighlightCompletion(
     hl: *highlighter_mod.Highlighter,
+    bs: *BufferState,
     buffer_id: u32,
     version: u32,
     stdout: *std.Io.Writer,
     alloc: std.mem.Allocator,
 ) !void {
-    if (hl.query != null) {
-        sendHighlightResults(hl, buffer_id, version, stdout, alloc) catch |err| {
-            std.log.err("highlight generation failed for buffer {d}: {}", .{ buffer_id, err });
-            try sendEmptyHighlightSpans(buffer_id, version, stdout, alloc);
-        };
-    } else {
+    if (hl.query == null) return sendEmptyHighlight(bs, buffer_id, version, stdout, alloc);
+
+    var result = hl.highlightWithInjections() catch |err| {
+        std.log.err("highlight generation failed for buffer {d}: {}", .{ buffer_id, err });
+        return sendEmptyHighlight(bs, buffer_id, version, stdout, alloc);
+    };
+    defer result.deinit();
+    bs.replaceInjectionRanges(alloc, result.takeInjectionRanges());
+
+    sendHighlightResults(&result, buffer_id, version, stdout, alloc) catch |err| {
+        std.log.err("highlight results failed for buffer {d}: {}", .{ buffer_id, err });
         try sendEmptyHighlightSpans(buffer_id, version, stdout, alloc);
-    }
+    };
+    try sendInjectionRanges(bs, buffer_id, stdout, alloc);
+}
+
+/// Sends an empty highlight for a buffer whose text was not highlighted, and drops the buffer's injection ranges,
+/// which no longer describe its text.
+fn sendEmptyHighlight(
+    bs: *BufferState,
+    buffer_id: u32,
+    version: u32,
+    stdout: *std.Io.Writer,
+    alloc: std.mem.Allocator,
+) !void {
+    bs.clearInjectionRanges(alloc);
+    try sendEmptyHighlightSpans(buffer_id, version, stdout, alloc);
+    try sendInjectionRanges(bs, buffer_id, stdout, alloc);
+}
+
+/// Sends the buffer's injection ranges when it has some, or an empty list once when its ranges became empty, so
+/// the BEAM's copy for this buffer always matches the buffer's latest highlight.
+fn sendInjectionRanges(bs: *BufferState, buffer_id: u32, stdout: *std.Io.Writer, alloc: std.mem.Allocator) !void {
+    if (bs.injection_ranges.len == 0 and !bs.injection_ranges_reported) return;
+
+    const inj_buf = try protocol.encodeInjectionRanges(alloc, buffer_id, bs.injection_ranges);
+    defer alloc.free(inj_buf);
+    try protocol.writeMessage(stdout, inj_buf);
+    try stdout.flush();
+    bs.injection_ranges_reported = bs.injection_ranges.len > 0;
 }
 
 /// Sends the last message of a parse. Highlights go first so they reach the screen as early as possible; folds,
@@ -646,17 +704,14 @@ fn sendEmptyHighlightSpans(
     try stdout.flush();
 }
 
-/// Send highlight results (names, spans, conceal spans, injection ranges) to stdout.
+/// Send highlight results (names, spans, conceal spans) to stdout.
 fn sendHighlightResults(
-    hl: *highlighter_mod.Highlighter,
+    result: *const highlighter_mod.HighlightResult,
     buffer_id: u32,
     version: u32,
     stdout: *std.Io.Writer,
     alloc: std.mem.Allocator,
 ) !void {
-    var result = try hl.highlightWithInjections();
-    defer result.deinit();
-
     const names_buf = try protocol.encodeHighlightNames(alloc, buffer_id, result.capture_names);
     defer alloc.free(names_buf);
     try protocol.writeMessage(stdout, names_buf);
@@ -669,12 +724,6 @@ fn sendHighlightResults(
         const conceal_buf = try protocol.encodeConcealSpans(alloc, buffer_id, version, result.conceal_spans);
         defer alloc.free(conceal_buf);
         try protocol.writeMessage(stdout, conceal_buf);
-    }
-
-    if (hl.injection_ranges.len > 0) {
-        const inj_buf = try protocol.encodeInjectionRanges(alloc, buffer_id, hl.injection_ranges);
-        defer alloc.free(inj_buf);
-        try protocol.writeMessage(stdout, inj_buf);
     }
 
     try stdout.flush();
@@ -839,6 +888,217 @@ test "applyEdits: returns StaleEdit when old_end_byte exceeds source length" {
 
     try testing.expectError(error.StaleEdit, bs.applyEdits(testing.allocator, &edits));
     try testing.expectEqualStrings("hello world", bs.source.items);
+}
+
+// ── Per-buffer injection range tests ──────────────────────────────────────────
+
+/// Drives the command handlers the way `main` does, with one highlighter for every buffer, and records what they send.
+const TestParser = struct {
+    hl: highlighter_mod.Highlighter,
+    buffers: BufferMap = .{},
+    out: std.Io.Writer.Allocating,
+
+    fn init() !TestParser {
+        return .{
+            .hl = try highlighter_mod.Highlighter.init(testing.allocator),
+            .out = std.Io.Writer.Allocating.init(testing.allocator),
+        };
+    }
+
+    /// Frees the buffers before the highlighter, in the order `main` does.
+    fn deinit(self: *TestParser) void {
+        var it = self.buffers.iterator();
+        while (it.next()) |entry| entry.value_ptr.deinit(testing.allocator);
+        self.buffers.deinit(testing.allocator);
+        self.out.deinit();
+        self.hl.deinit();
+    }
+
+    fn command(self: *TestParser, cmd: protocol.RenderCommand) !void {
+        try handleCommand(&self.hl, cmd, &self.out.writer, testing.allocator, &self.buffers);
+    }
+
+    /// Sends set_language and parse_buffer for a buffer, as the editor does when it opens a file.
+    fn open(self: *TestParser, buffer_id: u32, language: []const u8, source: []const u8) !void {
+        self.out.clearRetainingCapacity();
+        try self.command(.{ .set_language = .{ .buffer_id = buffer_id, .name = language } });
+        try self.command(.{ .parse_buffer = .{ .buffer_id = buffer_id, .version = 1, .source = source } });
+    }
+
+    /// Sends one edit_buffer delta that replaces `old_text` at `start_byte` of `source` with `new_text`.
+    fn edit(self: *TestParser, buffer_id: u32, source: []const u8, start_byte: u32, old_text: []const u8, new_text: []const u8) !void {
+        const old_end_byte: u32 = start_byte + @as(u32, @intCast(old_text.len));
+        try testing.expectEqualStrings(old_text, source[start_byte..old_end_byte]);
+        const start = pointAt(source, start_byte);
+        const old_end = pointAt(source, old_end_byte);
+        const new_end = pointAt(new_text, @intCast(new_text.len));
+        const new_end_row = start[0] + new_end[0];
+        const new_end_col = if (new_end[0] == 0) start[1] + new_end[1] else new_end[1];
+
+        // buffer_id, version, delta count, then one delta: bytes, points and the inserted text.
+        var data: std.ArrayListUnmanaged(u8) = .empty;
+        defer data.deinit(testing.allocator);
+        try appendBig(u32, &data, buffer_id);
+        try appendBig(u32, &data, 2);
+        try appendBig(u16, &data, 1);
+        const delta = [_]u32{
+            start_byte,
+            old_end_byte,
+            start_byte + @as(u32, @intCast(new_text.len)),
+            start[0],
+            start[1],
+            old_end[0],
+            old_end[1],
+            new_end_row,
+            new_end_col,
+            @intCast(new_text.len),
+        };
+        for (delta) |field| try appendBig(u32, &data, field);
+        try data.appendSlice(testing.allocator, new_text);
+
+        self.out.clearRetainingCapacity();
+        try handleEditBuffer(&self.hl, data.items, &self.out.writer, testing.allocator, &self.buffers);
+    }
+
+    /// Asks for the language at a byte offset of a buffer and returns the answer, valid until the next command.
+    fn languageAt(self: *TestParser, buffer_id: u32, byte_offset: u32) ![]const u8 {
+        self.out.clearRetainingCapacity();
+        try self.command(.{ .query_language_at = .{ .buffer_id = buffer_id, .request_id = 7, .byte_offset = byte_offset } });
+        var messages = MessageIterator{ .bytes = self.out.written() };
+        while (messages.next()) |payload| {
+            if (payload[0] != protocol.OP_LANGUAGE_AT_RESPONSE) continue;
+            const name_len = std.mem.readInt(u16, payload[5..7], .big);
+            return payload[7 .. 7 + name_len];
+        }
+        return error.NoLanguageAtResponse;
+    }
+
+    /// The number of ranges in the injection_ranges message the last operation sent for a buffer, or null if none.
+    fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u16 {
+        var count: ?u16 = null;
+        var messages = MessageIterator{ .bytes = self.out.written() };
+        while (messages.next()) |payload| {
+            if (payload[0] != protocol.OP_INJECTION_RANGES) continue;
+            if (std.mem.readInt(u32, payload[1..5], .big) != buffer_id) continue;
+            count = std.mem.readInt(u16, payload[5..7], .big);
+        }
+        return count;
+    }
+};
+
+/// Walks the length-prefixed messages a handler wrote.
+const MessageIterator = struct {
+    bytes: []const u8,
+    offset: usize = 0,
+
+    fn next(self: *MessageIterator) ?[]const u8 {
+        if (self.offset + 4 > self.bytes.len) return null;
+        const len = std.mem.readInt(u32, self.bytes[self.offset..][0..4], .big);
+        const payload = self.bytes[self.offset + 4 .. self.offset + 4 + len];
+        self.offset += 4 + len;
+        return payload;
+    }
+};
+
+fn appendBig(comptime T: type, data: *std.ArrayListUnmanaged(u8), value: T) !void {
+    var bytes: [@sizeOf(T)]u8 = undefined;
+    std.mem.writeInt(T, &bytes, value, .big);
+    try data.appendSlice(testing.allocator, &bytes);
+}
+
+/// Row and byte column of a byte offset, as tree-sitter counts them.
+fn pointAt(source: []const u8, byte_offset: u32) [2]u32 {
+    const before = source[0..byte_offset];
+    const row: u32 = @intCast(std.mem.count(u8, before, "\n"));
+    const line_start = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |i| i + 1 else 0;
+    return .{ row, @intCast(before.len - line_start) };
+}
+
+/// No heading or paragraph, so the code block is the only injected region.
+const fenced_markdown = "\n\n```elixir\nx = 1\n```\n";
+/// Blank lines cover the offsets of `fenced_markdown`'s code block, so no region is injected there.
+const plain_markdown = "# B\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nEnd.\n";
+
+fn fenceContentOffset() u32 {
+    return @intCast(std.mem.indexOf(u8, fenced_markdown, "x = 1").?);
+}
+
+test "parser: a markdown buffer does not report the code block of another markdown buffer" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+
+    try p.open(2, "markdown", plain_markdown);
+    try testing.expectEqualStrings("markdown", try p.languageAt(2, offset));
+
+    try p.open(1, "markdown", fenced_markdown);
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
+    try testing.expectEqualStrings("markdown", try p.languageAt(2, offset));
+}
+
+test "parser: a buffer of another language reports its own language, not an earlier buffer's code block" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+    const json = "{\"key\": \"value\", \"other\": [1, 2, 3]}\n";
+
+    try p.open(1, "markdown", fenced_markdown);
+    try testing.expectEqual(@as(?u16, 1), p.sentInjectionRangeCount(1));
+
+    try p.open(2, "json", json);
+    // JSON has no injection query, so its highlight takes the path without injections.
+    try testing.expect(p.hl.injection_query == null);
+    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(2));
+    try testing.expectEqual(@as(usize, 0), p.buffers.get(2).?.injection_ranges.len);
+    try testing.expectEqualStrings("json", try p.languageAt(2, offset));
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
+}
+
+test "parser: an edit that removes a code block's language makes its old offsets report markdown" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+
+    try p.open(1, "markdown", fenced_markdown);
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
+
+    const info_string: u32 = @intCast(std.mem.indexOf(u8, fenced_markdown, "elixir").?);
+    try p.edit(1, fenced_markdown, info_string, "elixir", "");
+    // The BEAM holds the ranges it was sent last, so the edit sends the empty list that replaces them.
+    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+    try testing.expectEqualStrings("markdown", try p.languageAt(1, offset));
+
+    // An empty list is sent once; later highlights without injections send nothing.
+    try p.edit(1, "\n\n```\nx = 1\n```\n", 0, "", " ");
+    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(1));
+}
+
+test "parser: a buffer that changes language drops the injection ranges of its old language" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+
+    try p.open(1, "markdown", fenced_markdown);
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "json" } });
+    try testing.expectEqual(@as(usize, 0), p.buffers.get(1).?.injection_ranges.len);
+    try testing.expectEqualStrings("json", try p.languageAt(1, offset));
+
+    try p.open(1, "json", fenced_markdown);
+    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+}
+
+test "parser: closing a buffer frees its injection ranges and keeps the other buffer's" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const offset = fenceContentOffset();
+
+    try p.open(1, "markdown", fenced_markdown);
+    try p.open(2, "markdown", fenced_markdown);
+    var id: [4]u8 = undefined;
+    std.mem.writeInt(u32, &id, 1, .big);
+    handleCloseBuffer(&id, testing.allocator, &p.buffers);
+
+    try testing.expectEqualStrings("elixir", try p.languageAt(2, offset));
 }
 
 // Pull in tests from imported modules for the parser test step.

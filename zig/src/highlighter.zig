@@ -27,12 +27,27 @@ pub const HighlightResult = struct {
     spans: []Span,
     capture_names: [][]const u8,
     conceal_spans: []ConcealSpan,
+    /// Embedded-language regions of the highlighted source, empty when the language injects nothing.
+    /// Each entry's `language` is a key of the highlighter's language registry, so it lives as long as the highlighter.
+    /// The result owns the slice until `takeInjectionRanges` hands it to the buffer that was highlighted.
+    injection_ranges: []InjectionRange = &.{},
     allocator: std.mem.Allocator,
 
+    /// Frees the spans, capture names, conceal spans and any injection ranges not taken.
     pub fn deinit(self: *HighlightResult) void {
         self.allocator.free(self.spans);
         self.allocator.free(self.capture_names);
         self.allocator.free(self.conceal_spans);
+        if (self.injection_ranges.len > 0) self.allocator.free(self.injection_ranges);
+        self.injection_ranges = &.{};
+    }
+
+    /// Transfers the injection ranges to the caller, who frees them with this result's allocator.
+    /// The result keeps an empty slice, so `deinit` does not free them again.
+    pub fn takeInjectionRanges(self: *HighlightResult) []InjectionRange {
+        const ranges = self.injection_ranges;
+        self.injection_ranges = &.{};
+        return ranges;
     }
 };
 
@@ -91,11 +106,6 @@ pub const Highlighter = struct {
     last_highlight_span_count: usize = 0,
     last_highlight_conceal_count: usize = 0,
     allocator: std.mem.Allocator,
-
-    /// After `highlightWithInjections`, holds the injection language regions.
-    /// Callers can read this to determine which language is at a given byte offset.
-    /// Owned by the Highlighter; freed on the next call to `highlightWithInjections`.
-    injection_ranges: []InjectionRange = &.{},
 
     /// Register compiled-in grammars; compile queries on first use.
     pub fn init(allocator: std.mem.Allocator) !Highlighter {
@@ -181,9 +191,6 @@ pub const Highlighter = struct {
         }
         self.tags_query_cache.deinit(self.allocator);
 
-        if (self.injection_ranges.len > 0) {
-            self.allocator.free(self.injection_ranges);
-        }
         if (self.tree) |t| c.ts_tree_delete(t);
         c.ts_parser_delete(self.parser);
         self.languages.deinit(self.allocator);
@@ -1317,23 +1324,19 @@ pub const Highlighter = struct {
             });
         }
 
-        // ── Expose injection regions for language-at-position queries ──
-        // Free previous injection ranges, then save current ones.
-        if (self.injection_ranges.len > 0) {
-            alloc.free(self.injection_ranges);
-        }
-        if (regions.items.len > 0) {
-            const inj_ranges = try alloc.alloc(InjectionRange, regions.items.len);
-            for (regions.items, 0..) |reg, i| {
-                inj_ranges[i] = .{
-                    .start_byte = reg.start_byte,
-                    .end_byte = reg.end_byte,
-                    .language = reg.language,
-                };
-            }
-            self.injection_ranges = inj_ranges;
-        } else {
-            self.injection_ranges = &.{};
+        // ── Injection regions for language-at-position queries ──
+        // The result carries them to the buffer that owns this source; the highlighter keeps no copy.
+        const inj_ranges: []InjectionRange = if (regions.items.len > 0)
+            try alloc.alloc(InjectionRange, regions.items.len)
+        else
+            &.{};
+        errdefer if (inj_ranges.len > 0) alloc.free(inj_ranges);
+        for (regions.items, inj_ranges) |reg, *range| {
+            range.* = .{
+                .start_byte = reg.start_byte,
+                .end_byte = reg.end_byte,
+                .language = reg.language,
+            };
         }
 
         // ── Phase 3: Highlight injected regions ──────────────────────────
@@ -1500,16 +1503,18 @@ pub const Highlighter = struct {
             .spans = try spans.toOwnedSlice(alloc),
             .capture_names = names,
             .conceal_spans = try conceals.toOwnedSlice(alloc),
+            .injection_ranges = inj_ranges,
             .allocator = alloc,
         };
     }
 
-    /// Returns the language name at a given byte offset.
-    /// Checks injection regions first; falls back to the current (outer) language.
+    /// Returns the language name at a given byte offset of the active buffer.
+    /// `injection_ranges` must be the ranges from that buffer's last highlight, which the buffer owns.
+    /// Checks those regions first; falls back to the current (outer) language.
     /// Returns null only if no language is set at all.
-    pub fn languageAt(self: *const Highlighter, byte_offset: u32) ?[]const u8 {
+    pub fn languageAt(self: *const Highlighter, injection_ranges: []const InjectionRange, byte_offset: u32) ?[]const u8 {
         // Check injection regions (inner languages win over outer)
-        for (self.injection_ranges) |range| {
+        for (injection_ranges) |range| {
             if (byte_offset >= range.start_byte and byte_offset < range.end_byte) {
                 return range.language;
             }
@@ -2697,7 +2702,7 @@ test "highlighter: requests at the largest row and column answer without a resul
     try std.testing.expect(hl.findMatchingItem(max, max) == null);
     try std.testing.expect(hl.structuralNav(max, max, .parent) == null);
     try std.testing.expect(hl.findTextobject(max, max, "function.outer") == null);
-    try std.testing.expectEqualStrings("elixir", hl.languageAt(max).?);
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(&.{}, max).?);
 }
 
 test "highlighter: structural nav returns null when no target exists" {
@@ -3047,8 +3052,8 @@ fn expectInjectedLanguages(language: []const u8, source: []const u8, expected: [
     var result = try hl.highlightWithInjections();
     defer result.deinit();
 
-    try std.testing.expectEqual(expected.len, hl.injection_ranges.len);
-    for (expected, hl.injection_ranges) |name, range| try std.testing.expectEqualStrings(name, range.language);
+    try std.testing.expectEqual(expected.len, result.injection_ranges.len);
+    for (expected, result.injection_ranges) |name, range| try std.testing.expectEqualStrings(name, range.language);
 }
 
 test "highlighter: injection query predicates choose which regions are injected" {
@@ -3069,7 +3074,7 @@ test "highlighter: a markdown fence still injects the language its info string n
     var result = try hl.highlightWithInjections();
     defer result.deinit();
 
-    try std.testing.expectEqualStrings("json", hl.languageAt(@intCast(std.mem.indexOf(u8, source, "{}").?)).?);
+    try std.testing.expectEqualStrings("json", hl.languageAt(result.injection_ranges, @intCast(std.mem.indexOf(u8, source, "{}").?)).?);
 }
 
 test "highlighter: languageAt does not report a sigil that is not injected" {
@@ -3080,8 +3085,8 @@ test "highlighter: languageAt does not report a sigil that is not injected" {
     var result = try hl.highlightWithInjections();
     defer result.deinit();
 
-    try std.testing.expectEqualStrings("elixir", hl.languageAt(8).?);
-    try std.testing.expectEqualStrings("heex", hl.languageAt(20).?);
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(result.injection_ranges, 8).?);
+    try std.testing.expectEqualStrings("heex", hl.languageAt(result.injection_ranges, 20).?);
 }
 
 test "highlighter: an edit inside a multi-line string keeps one span for the string" {

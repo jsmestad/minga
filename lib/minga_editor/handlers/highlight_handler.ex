@@ -22,6 +22,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   alias MingaEditor.SemanticTokenSync
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Highlighting
+  alias MingaEditor.State.Parser, as: ParserState
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.PrettifySymbolsEffect
   alias MingaEditor.Window
@@ -167,7 +168,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   # ── parser_crashed ───────────────────────────────────────────────────────
 
   def handle(state, {:minga_highlight, :parser_crashed}) do
-    {%{state | parser: MingaEditor.State.Parser.report_status(state.parser, :restarting)}, []}
+    {%{state | parser: ParserState.report_status(state.parser, :restarting)}, []}
   end
 
   # ── parser_restarted ─────────────────────────────────────────────────────
@@ -181,7 +182,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   def handle(state, {:minga_highlight, :parser_gave_up}) do
     new_state = %{
       state
-      | parser: MingaEditor.State.Parser.report_status(state.parser, :unavailable)
+      | parser: ParserState.report_status(state.parser, :unavailable)
     }
 
     {new_state,
@@ -298,7 +299,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
       %{
         state
         | parser:
-            MingaEditor.State.Parser.accept_injection_ranges(
+            ParserState.accept_injection_ranges(
               state.parser,
               (&Map.put(&1, pid, ranges)).(state.parser.injection_ranges)
             )
@@ -520,11 +521,17 @@ defmodule MingaEditor.Handlers.HighlightHandler do
       end)
 
     highlighting = Highlighting.set_highlights(state.parser.highlighting, reset_highlights)
-    parser = MingaEditor.State.Parser.accept_highlighting(state.parser, highlighting)
+
+    # The new parser reports a buffer's injected regions again when it has any, and an empty list only after it
+    # reported some. Regions kept from the old parser would never be cleared for a buffer that now has none.
+    parser =
+      state.parser
+      |> ParserState.accept_highlighting(highlighting)
+      |> ParserState.accept_injection_ranges(%{})
 
     state = %{
       state
-      | parser: MingaEditor.State.Parser.report_status(parser, :available)
+      | parser: ParserState.report_status(parser, :available)
     }
 
     new_state = EditorState.reset_frontend_render_state(state)

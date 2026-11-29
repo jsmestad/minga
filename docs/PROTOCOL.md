@@ -592,7 +592,7 @@ source:     [source_len]u8  UTF-8 encoded buffer content
 
 Total size: 9 + source_len bytes.
 
-**Behavior:** Parse the source text with the currently active grammar. Run the highlight query (and injection query, if set) against the parse tree. Send back `highlight_names` (if capture names changed) followed by `highlight_spans` with the version counter. If injection regions are found, also send `injection_ranges`.
+**Behavior:** Parse the source text with the currently active grammar. Run the highlight query (and injection query, if set) against the parse tree. Send back `highlight_names` (if capture names changed) followed by `highlight_spans` with the version counter. If injection regions are found, also send `injection_ranges`. If the buffer's last `injection_ranges` was non-empty and this parse finds none, send an empty `injection_ranges` once so the BEAM drops the old regions.
 
 The version counter prevents stale results: the BEAM discards spans with a version lower than the most recently requested parse. The frontend should include the version from the request in the `highlight_spans` response.
 
@@ -652,7 +652,7 @@ byte_offset: u32           byte offset into the last parsed source
 
 Total size: 9 bytes.
 
-**Behavior:** Check the injection ranges from the most recent parse. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the outer (root) language name. Respond with `language_at_response` (opcode `0x33`).
+**Behavior:** Check the injection ranges from the most recent parse of this buffer. Another buffer's regions never apply. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the outer (root) language name. Respond with `language_at_response` (opcode `0x33`).
 
 ---
 
@@ -742,7 +742,7 @@ name_len:   u16           byte length of language name
 name:       [name_len]u8  language name for this region
 ```
 
-**Behavior:** Sent after `highlight_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling.
+**Behavior:** Sent after `highlight_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
 
 ### `0x39` textobject_positions
 
