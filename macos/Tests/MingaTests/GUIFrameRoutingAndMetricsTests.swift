@@ -12,7 +12,7 @@ struct GUIFrameRoutingTests {
         rows.reserveCapacity(65_536)
         for index in 0..<65_536 {
             rows.append(GUIVisualRow(
-                rowType: .normal,
+                kind: .normal,
                 rowId: UInt64(index + 1),
                 bufLine: UInt32(index),
                 contentHash: UInt32(index + 1),

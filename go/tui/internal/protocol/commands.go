@@ -175,11 +175,12 @@ type WindowContent struct {
 	AnnotationsSet          bool
 	GeometrySet             bool
 	ScrollSet               bool
-	// SequentialRows marks a complete non-wrapped row store whose current
-	// BufferLine is always its resident index. Structural deltas retain the mode.
-	SequentialRows bool
-	// WrappedResidentRows marks a complete row store grouped by logical line.
-	// The first row of each group is normal; its remaining rows are continuations.
+	// ResidentRows marks a complete row store with an unwrapped presentation.
+	// A row's current source line is the sum of the source-line counts before its group, so a retained BufferLine can be historical.
+	// Deltas keep the mode.
+	ResidentRows bool
+	// WrappedResidentRows marks a complete row store with a wrapped presentation.
+	// It uses the same source-line rule as ResidentRows.
 	WrappedResidentRows bool
 }
 
@@ -198,8 +199,13 @@ type WindowRowSplice struct {
 const (
 	WindowRowNormal           byte = 0
 	WindowRowFoldStart        byte = 1
+	WindowRowVirtualLine      byte = 2
+	WindowRowBlockDecoration  byte = 3
 	WindowRowWrapContinuation byte = 4
 )
+
+// MaxFoldSourceLines is the largest source-line count a fold_start row may carry.
+const MaxFoldSourceLines = 67_108_862
 
 type WindowRow struct {
 	Ref         bool
@@ -207,8 +213,27 @@ type WindowRow struct {
 	ID          uint64
 	BufferLine  uint32
 	ContentHash uint32
+	// SourceLines is the number of source lines the row stands for.
+	// The decoder accepts it only when it fits the row kind; see ValidSourceLines.
+	SourceLines uint32
 	Text        string
 	Spans       []generated.Span
+}
+
+// ValidSourceLines reports whether the row's source-line count fits its kind.
+// A normal row stands for 1 line, a fold_start row for 1 to MaxFoldSourceLines, and wrap_continuation, virtual_line and block_decoration rows for 0.
+// An unknown kind is never valid.
+func (r WindowRow) ValidSourceLines() bool {
+	switch r.Kind {
+	case WindowRowNormal:
+		return r.SourceLines == 1
+	case WindowRowFoldStart:
+		return r.SourceLines >= 1 && r.SourceLines <= MaxFoldSourceLines
+	case WindowRowVirtualLine, WindowRowBlockDecoration, WindowRowWrapContinuation:
+		return r.SourceLines == 0
+	default:
+		return false
+	}
 }
 
 // Span is a type alias for the generated span structure.
@@ -487,9 +512,9 @@ func decodeWindowHeader(opcode byte, section []byte, window *WindowContent) bool
 		window.ScrollLeft = hdr.ScrollLeft
 		window.ScrollLeftSet = true
 		window.ContentEpoch = hdr.ContentEpoch
-		window.SequentialRows = hdr.Flags&0x04 != 0
+		window.ResidentRows = hdr.Flags&0x04 != 0
 		window.WrappedResidentRows = hdr.Flags&0x08 != 0
-		return !window.SequentialRows || !window.WrappedResidentRows
+		return !window.ResidentRows || !window.WrappedResidentRows
 	}
 
 	// Delta header has a different wire layout from the full header.
@@ -580,7 +605,7 @@ func decodeRows(section []byte, window *WindowContent, delta bool) bool {
 
 	count := int(u32(section, 0))
 	offset := 4
-	minimumRowSize := 23
+	minimumRowSize := 27
 	if delta {
 		minimumRowSize = 13
 	}
@@ -641,14 +666,19 @@ func decodeRow(section []byte, offset int) (WindowRow, int, bool) {
 	if err != nil {
 		return WindowRow{}, offset, false
 	}
-	return WindowRow{
+	row := WindowRow{
 		Kind:        genRow.RowType,
 		ID:          genRow.RowID,
 		BufferLine:  genRow.BufLine,
 		ContentHash: genRow.ContentHash,
+		SourceLines: genRow.SourceLines,
 		Text:        genRow.Text,
 		Spans:       genRow.Spans,
-	}, nextOffset, true
+	}
+	if !row.ValidSourceLines() {
+		return WindowRow{}, offset, false
+	}
+	return row, nextOffset, true
 }
 
 // decodeProtocolError decodes a protocol_error (0x18) command. The BEAM emits it

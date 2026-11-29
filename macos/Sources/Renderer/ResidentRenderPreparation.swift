@@ -153,7 +153,7 @@ public enum ResidentRenderPreparation {
         hasher.combine(row.contentHash)
         hasher.combine(scrollLeft)
         let hash = scrollLeft > 0 ? UInt32(truncatingIfNeeded: hasher.finalize()) : row.contentHash
-        return GUIVisualRow(rowType: row.rowType, rowId: row.rowId, bufLine: row.bufLine,
+        return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
                             contentHash: hash, text: text, spans: spans)
     }
 

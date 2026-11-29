@@ -187,7 +187,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Buffer row metrics distinguish rasterized rows from reused rows")
     @MainActor func bufferRowMetrics() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 100, bufLine: 0, contentHash: 42, text: "hello", spans: [])
+        let row = GUIVisualRow(kind: .normal, rowId: 100, bufLine: 0, contentHash: 42, text: "hello", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -210,7 +210,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Same row identity reuses atlas slot after display row changes")
     @MainActor func sameRowIdentityReusesAfterScroll() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 200, bufLine: 10, contentHash: 42, text: "same", spans: [])
+        let row = GUIVisualRow(kind: .normal, rowId: 200, bufLine: 10, contentHash: 42, text: "same", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -230,8 +230,8 @@ struct WindowContentFrameMetricsTests {
     @Test("Different row identity rasterizes even on the same display row")
     @MainActor func differentRowIdentityMissesOnSameDisplayRow() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let firstRow = GUIVisualRow(rowType: .normal, rowId: 300, bufLine: 0, contentHash: 42, text: "same", spans: [])
-        let secondRow = GUIVisualRow(rowType: .normal, rowId: 301, bufLine: 1, contentHash: 42, text: "same", spans: [])
+        let firstRow = GUIVisualRow(kind: .normal, rowId: 300, bufLine: 0, contentHash: 42, text: "same", spans: [])
+        let secondRow = GUIVisualRow(kind: .normal, rowId: 301, bufLine: 1, contentHash: 42, text: "same", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -250,8 +250,8 @@ struct WindowContentFrameMetricsTests {
     @Test("Same display row in different windows uses distinct atlas slots")
     @MainActor func sameRowDifferentWindowsUsesDistinctSlots() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let left = GUIVisualRow(rowType: .normal, rowId: 400, bufLine: 0, contentHash: 42, text: "left", spans: [])
-        let right = GUIVisualRow(rowType: .normal, rowId: 400, bufLine: 0, contentHash: 99, text: "right", spans: [])
+        let left = GUIVisualRow(kind: .normal, rowId: 400, bufLine: 0, contentHash: 42, text: "left", spans: [])
+        let right = GUIVisualRow(kind: .normal, rowId: 400, bufLine: 0, contentHash: 99, text: "right", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -268,8 +268,8 @@ struct WindowContentFrameMetricsTests {
     @Test("Changed row hash records hash-change miss reason")
     @MainActor func changedHashMetrics() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let original = GUIVisualRow(rowType: .normal, rowId: 500, bufLine: 0, contentHash: 42, text: "hello", spans: [])
-        let changed = GUIVisualRow(rowType: .normal, rowId: 500, bufLine: 0, contentHash: 43, text: "hello!", spans: [])
+        let original = GUIVisualRow(kind: .normal, rowId: 500, bufLine: 0, contentHash: 42, text: "hello", spans: [])
+        let changed = GUIVisualRow(kind: .normal, rowId: 500, bufLine: 0, contentHash: 43, text: "hello!", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -285,7 +285,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Changed content epoch rerasterizes a row with the same row hash")
     @MainActor func changedContentEpochMetrics() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 600, bufLine: 0, contentHash: 42, text: "hello", spans: [])
+        let row = GUIVisualRow(kind: .normal, rowId: 600, bufLine: 0, contentHash: 42, text: "hello", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -301,7 +301,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Full-refresh window content invalidates retained atlas rows")
     @MainActor func fullRefreshWindowInvalidatesAtlasRows() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 650, bufLine: 0, contentHash: 42, text: "hello", spans: [])
+        let row = GUIVisualRow(kind: .normal, rowId: 650, bufLine: 0, contentHash: 42, text: "hello", spans: [])
 
         atlas.beginFrame()
         var metrics = FrameMetrics()
@@ -342,7 +342,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Horizontal scroll keeps row identity but changes the atlas hash")
     @MainActor func horizontalScrollChangesAtlasHash() throws {
         guard let (renderer, atlas) = makeRendererAndAtlas() else { return }
-        let row = GUIVisualRow(rowType: .normal, rowId: 675, bufLine: 0, contentHash: 42, text: "abcdef", spans: [])
+        let row = GUIVisualRow(kind: .normal, rowId: 675, bufLine: 0, contentHash: 42, text: "abcdef", spans: [])
         let left = renderer.clipRowToViewport(row, scrollLeft: 0, viewportCols: 3)
         let scrolled = renderer.clipRowToViewport(row, scrollLeft: 2, viewportCols: 3)
 
@@ -367,7 +367,7 @@ struct WindowContentFrameMetricsTests {
 
     @Test("Atlas slot demand accounts for split-window texture entries")
     func atlasDemandCountsSplitWindows() throws {
-        let rows = [GUIVisualRow(rowType: .normal, rowId: 700, bufLine: 0, contentHash: 1, text: "row", spans: [])]
+        let rows = [GUIVisualRow(kind: .normal, rowId: 700, bufLine: 0, contentHash: 1, text: "row", spans: [])]
         let left = try GUIWindowContent(windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0, cursorShape: .block, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [GUILineAnnotation(row: 0, kind: .inlineText, fg: 0xFFFFFF, bg: 0, text: "hint")])
         let right = try GUIWindowContent(windowId: 2, fullRefresh: true, cursorRow: 0, cursorCol: 0, cursorShape: .block, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [])
 
@@ -411,7 +411,7 @@ struct WindowContentFrameMetricsTests {
     @Test("Atlas slot demand ignores retained rows outside the visible pane")
     func atlasDemandIgnoresOffscreenRecoveryRows() throws {
         let rows = (0..<5_000).map { index in
-            GUIVisualRow(rowType: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index), contentHash: UInt32(index), text: "row", spans: [])
+            GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index), contentHash: UInt32(index), text: "row", spans: [])
         }
 
         let geometry = GUIPaneGeometry(

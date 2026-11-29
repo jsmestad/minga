@@ -17,7 +17,7 @@ private struct Fixture {
         let rows = (0..<fixtureRows).map { index in
             let indexText = String(index)
             return GUIVisualRow(
-                rowType: .normal,
+                kind: .normal,
                 rowId: UInt64(index + 1),
                 bufLine: UInt32(index),
                 contentHash: UInt32(index + 1),
@@ -42,7 +42,7 @@ private struct Fixture {
             documentHighlights: [], scrollPresentation: presentation
         )
         let replacement = GUIVisualRow(
-            rowType: .normal, rowId: UInt64(editIndex + 1), bufLine: UInt32(editIndex),
+            kind: .normal, rowId: UInt64(editIndex + 1), bufLine: UInt32(editIndex),
             contentHash: UInt32(editIndex + 2), text: "edited production row", spans: []
         )
         return Fixture(base: content, deltaPayload: encodeRowsDelta(replacement))
@@ -85,6 +85,7 @@ private func encodeRowsDelta(_ row: GUIVisualRow) -> Data {
     appendU64(row.rowId, to: &rowBody)
     appendU32(row.bufLine, to: &rowBody)
     appendU32(row.contentHash, to: &rowBody)
+    appendU32(UInt32(row.sourceLineCount), to: &rowBody)
     let text = Data(row.text.utf8)
     appendU32(UInt32(text.count), to: &rowBody)
     rowBody.append(text)

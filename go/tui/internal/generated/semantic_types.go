@@ -263,6 +263,7 @@ type Row struct {
 	RowID       uint64
 	BufLine     uint32
 	ContentHash uint32
+	SourceLines uint32
 	Text        string
 	Spans       []Span
 }

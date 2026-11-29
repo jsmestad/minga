@@ -2419,7 +2419,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        buf_line: buf_line,
        text: composed,
        spans: spans,
-       content_hash: Row.compute_hash(composed, spans)
+       source_lines: hidden_count + 1,
+       content_hash: Row.compute_fold_hash(composed, spans, hidden_count + 1)
      }, font_registry}
   end
 
@@ -2507,7 +2508,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        buf_line: buf_line,
        text: text,
        spans: [],
-       content_hash: Row.compute_hash(text, [])
+       source_lines: hidden + 1,
+       content_hash: Row.compute_fold_hash(text, [], hidden + 1)
      }, font_registry}
   end
 

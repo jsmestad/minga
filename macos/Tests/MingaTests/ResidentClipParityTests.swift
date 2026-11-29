@@ -176,7 +176,7 @@ struct ResidentClipParityTests {
         hasher.combine(row.contentHash)
         hasher.combine(scrollLeft)
         let hash = scrollLeft > 0 ? UInt32(truncatingIfNeeded: hasher.finalize()) : row.contentHash
-        return GUIVisualRow(rowType: row.rowType, rowId: row.rowId, bufLine: row.bufLine,
+        return GUIVisualRow(kind: row.kind, rowId: row.rowId, bufLine: row.bufLine,
                             contentHash: hash, text: text, spans: spans)
     }
 
@@ -223,7 +223,7 @@ struct ResidentClipParityTests {
     }
 
     private static func row(text: String, spans: [GUIHighlightSpan], line: Int = 3) -> GUIVisualRow {
-        GUIVisualRow(rowType: .normal, rowId: UInt64(line + 1), bufLine: UInt32(line),
+        GUIVisualRow(kind: .normal, rowId: UInt64(line + 1), bufLine: UInt32(line),
                      contentHash: 0xC0FFEE &+ UInt32(line), text: text, spans: spans)
     }
 

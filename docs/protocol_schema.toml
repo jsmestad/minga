@@ -103,7 +103,8 @@ version = "2.0.0"
 # gui_window_update (0xA0) optionally carries the transient document-highlight section (kind 4) without replacing resident rows.
 # protocol_version 62 moves the modeline diagnostic text to gui_gutter (0x7B), independently of retained rows and gutter overrides. gui_status_bar (0x76) retains only the diagnostic counts.
 # protocol_version 63 projects every single picker key with its local preview kind in section 0x08, adds the offered list revision to the picker header, and widens gui_picker section lengths and the key count to u32.
-protocol_version = 63
+# protocol_version 64 gives every resident row a source-line count: every full row carries source_lines(4) after content_hash, fixed by the row type except for a fold_start row. Both resident modes derive a row's source line from those counts.
+protocol_version = 64
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -2049,6 +2050,7 @@ fields = [
   { name = "row_id", type = "u64" },
   { name = "buf_line", type = "u32" },
   { name = "content_hash", type = "u32" },
+  { name = "source_lines", type = "u32" },
   { name = "text", type = "string32" },
   { name = "spans", type = "counted_array", count_type = "u16", element = "span" },
 ]

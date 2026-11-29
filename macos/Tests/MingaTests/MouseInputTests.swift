@@ -692,9 +692,9 @@ struct MouseInputTests {
             windowId: 7, fullRefresh: true,
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 10, contentHash: 1, text: "first", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "second", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "third", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 10, contentHash: 1, text: "first", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 10, contentHash: 2, text: "second", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 3, bufLine: 11, contentHash: 3, text: "third", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], paneGeometry: geometry,
@@ -1067,8 +1067,8 @@ struct MouseInputTests {
             windowId: 1, fullRefresh: true, contentEpoch: 1, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
             scrollLeft: 0,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 20, contentHash: 1, text: "visible", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 21, contentHash: 2, text: "visible", spans: [])
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 20, contentHash: 1, text: "visible", spans: []),
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 21, contentHash: 2, text: "visible", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], lineAnnotations: [], paneGeometry: geometry, cursorline: nil,

@@ -237,6 +237,7 @@ defmodule Minga.Protocol.Encode do
       (fn value -> validate_uint!(command, [:row_id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :row_id)),
       (fn value -> validate_uint!(command, [:buf_line | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :buf_line)),
       (fn value -> validate_uint!(command, [:content_hash | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :content_hash)),
+      (fn value -> validate_uint!(command, [:source_lines | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :source_lines)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:spans | path], count, 65535); [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_span(value, command, [index | [:spans | path]]) end)] end).(Map.fetch!(model, :spans)),
     ]

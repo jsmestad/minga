@@ -45,6 +45,17 @@ defmodule Minga.Core.Decorations.FoldRegion do
   @spec hidden_count(t()) :: non_neg_integer()
   def hidden_count(%__MODULE__{start_line: s, end_line: e}), do: e - s
 
+  @doc """
+  Returns the region widened to end at `end_line`.
+
+  A display projection uses this when another closed fold overlaps this one and reaches further: the two show as
+  one header, which then stands for every line of both.
+  """
+  @spec extend_to(t(), non_neg_integer()) :: t()
+  def extend_to(%__MODULE__{end_line: current} = fold, end_line)
+      when is_integer(end_line) and end_line >= current,
+      do: %{fold | end_line: end_line}
+
   @doc "Returns true if the given buffer line is hidden by this closed fold."
   @spec hides?(t(), non_neg_integer()) :: boolean()
   def hides?(%__MODULE__{closed: false}, _line), do: false

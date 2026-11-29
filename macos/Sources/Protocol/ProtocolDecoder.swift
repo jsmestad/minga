@@ -206,11 +206,15 @@ indirect enum ProtocolDecodeError: Error, CustomStringConvertible, Sendable {
     case resource(FrameResourceError)
     case frameFailure(cause: ProtocolDecodeError, envelope: FrameEnvelope?)
     case commandFailed(opcode: UInt8, offset: Int, remaining: Int, cause: ProtocolDecodeError)
+    /// A row's source-line count disagrees with its row type.
+    case rowSourceLineMismatch(rowType: GUIVisualRowType, sourceLines: UInt32)
 
     var description: String {
         switch self {
         case .malformed:
             return "malformed"
+        case .rowSourceLineMismatch(let rowType, let sourceLines):
+            return "row type \(rowType) cannot stand for \(sourceLines) source lines"
         case .unknownOpcode(let opcode):
             return String(format: "unknown opcode 0x%02X", opcode)
         case .insufficientData:
@@ -248,7 +252,7 @@ indirect enum ProtocolDecodeError: Error, CustomStringConvertible, Sendable {
         switch self {
         case .commandFailed, .frameFailure:
             return self
-        case .malformed, .unknownOpcode, .insufficientData, .outOfBounds, .resource:
+        case .malformed, .unknownOpcode, .insufficientData, .outOfBounds, .resource, .rowSourceLineMismatch:
             return .commandFailed(opcode: opcode, offset: offset, remaining: remaining, cause: self)
         }
     }
@@ -2358,7 +2362,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             guard wcPayloadEnd >= wcSStart + wcSLen else { throw ProtocolDecodeError.malformed }
 
             switch wcSId {
-            case 0x01: // Header: window_id(2) + flags(1: full_refresh, cursor_visible, sequential_residence, wrapped_residence) + cursor_row(2) + cursor_col(2) + cursor_shape(1) + scroll_left(2) + optional content_epoch(4)
+            case 0x01: // Header: window_id(2) + flags(1: full_refresh, cursor_visible, resident, resident_wrapped) + cursor_row(2) + cursor_col(2) + cursor_shape(1) + scroll_left(2) + optional content_epoch(4)
                 guard !wcSawHeader, wcSLen >= 10 else { throw ProtocolDecodeError.malformed }
                 wcSawHeader = true
                 wcWindowId = try readU16(data, wcSStart)
@@ -2398,7 +2402,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             cursorCol: wcCursorCol,
             cursorShape: wcCursorShape,
             scrollLeft: wcScrollLeft,
-            rowStoreMode: (wcFlags & 0x08) != 0 ? .sequentialWrapped : ((wcFlags & 0x04) != 0 ? .sequential : .windowed),
+            rowStoreMode: (wcFlags & 0x08) != 0 ? .residentWrapped : ((wcFlags & 0x04) != 0 ? .resident : .windowed),
             rows: wcRows,
             selection: wcOverlays.selection,
             searchMatches: wcOverlays.searchMatches,
@@ -4342,7 +4346,8 @@ private func decodeWindowContentRows(data: Data, start: Int, end: Int) throws ->
     guard start + 4 <= end else { throw ProtocolDecodeError.malformed }
     let rowCount = Int(try readU32(data, start))
     var pos = start + 4
-    guard rowCount <= (end - pos) / 23 else { throw ProtocolDecodeError.malformed }
+    // The smallest row is its 25-byte fixed header plus a 2-byte span count.
+    guard rowCount <= (end - pos) / 27 else { throw ProtocolDecodeError.malformed }
     // Resolve the accounting builder once for the section instead of once per reservation.
     let usage = FrameDecodeAccounting.currentUsage
     try usage?.reserve(.rows, rowCount)
@@ -4395,13 +4400,18 @@ private struct WindowRowBytes {
     let usage: FrameResourceUsageBuilder?
 
     func row(at pos: inout Int, end: Int) throws -> GUIVisualRow {
-        guard pos + 21 <= end else { throw ProtocolDecodeError.malformed }
+        guard pos + 25 <= end else { throw ProtocolDecodeError.malformed }
         guard let rowType = GUIVisualRowType(rawValue: u8(pos)) else { throw ProtocolDecodeError.malformed }
         let rowId = u64(pos + 1)
         let bufLine = u32(pos + 9)
         let contentHash = u32(pos + 13)
-        let textLen = Int(u32(pos + 17))
-        pos += 21
+        let sourceLines = u32(pos + 17)
+        let textLen = Int(u32(pos + 21))
+        pos += 25
+
+        guard let kind = GUIVisualRow.Kind(rowType: rowType, sourceLines: sourceLines) else {
+            throw ProtocolDecodeError.rowSourceLineMismatch(rowType: rowType, sourceLines: sourceLines)
+        }
 
         guard pos + textLen <= end else { throw ProtocolDecodeError.malformed }
         let text = try self.text(at: pos, count: textLen)
@@ -4423,7 +4433,7 @@ private struct WindowRowBytes {
             pos += 13
         }
 
-        return GUIVisualRow(rowType: rowType, rowId: rowId, bufLine: bufLine, contentHash: contentHash, text: text, spans: spans)
+        return GUIVisualRow(kind: kind, rowId: rowId, bufLine: bufLine, contentHash: contentHash, text: text, spans: spans)
     }
 
     /// Row text, with the result the previous `String(bytes:encoding: .utf8)` decode gave: one leading byte order mark is dropped, and invalid UTF-8 becomes an empty row. The wire bytes are reserved first either way.

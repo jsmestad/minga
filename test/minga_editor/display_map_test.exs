@@ -113,6 +113,29 @@ defmodule MingaEditor.DisplayMapTest do
       assert MapSet.member?(visible_lines, 8)
     end
 
+    test "a header that absorbs an overlapping fold stands for every line of both" do
+      # A closed decoration fold over 2..5 and a window fold over 4..8 show as one header at line 2.
+      fm = FoldMap.new() |> FoldMap.fold(FoldRange.new!(4, 8))
+      decs = Decorations.new()
+      {_id, decs} = Decorations.add_fold_region(decs, 2, 5, closed: true)
+
+      entries = fm |> DisplayMap.compute(decs, 0, 25, 25) |> DisplayMap.to_visible_line_map()
+
+      assert {2, {:decoration_fold, fold}} = List.keyfind(entries, 2, 0)
+      assert FoldRegion.hidden_count(fold) == 6
+      assert Enum.map(entries, &elem(&1, 0)) == [0, 1, 2] ++ Enum.to_list(9..24)
+
+      # Every line of the buffer is accounted for by exactly one entry.
+      lines =
+        Enum.sum_by(entries, fn
+          {_line, :normal} -> 1
+          {_line, {:fold_start, hidden}} -> hidden + 1
+          {_line, {:decoration_fold, fold}} -> FoldRegion.hidden_count(fold) + 1
+        end)
+
+      assert lines == 25
+    end
+
     test "window fold takes precedence over overlapping decoration fold" do
       # Window fold at 5-10, decoration fold at 8-15
       # Window fold hides 6-10, so decoration fold at line 8 is never reached

@@ -193,10 +193,10 @@ struct PresentedWindowSurface: Sendable {
 }
 
 extension Wire.GutterEntries {
-    /// Dense gutters follow their payload's visual rows; sparse gutters follow source starts.
+    /// Dense gutters follow their payload's visual rows. A resident gutter draws a line's entry only on the row that carries the line's count, never on continuations, virtual rows or block rows.
     func entry(visualRow row: GUIVisualRow, rowIndex: Int) -> Wire.GutterEntry? {
         guard residentIdentity != nil else { return entry(rowIndex: rowIndex) }
-        guard row.rowType != .wrapContinuation else { return nil }
+        guard row.sourceLineCount > 0 else { return nil }
         return entry(rowIndex: Int(row.bufLine))
     }
 }

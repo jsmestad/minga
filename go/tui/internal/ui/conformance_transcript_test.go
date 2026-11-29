@@ -109,6 +109,7 @@ type conformanceExpect struct {
 	StorePresent         *bool                        `json:"store_present"`
 	Rows                 *[]conformanceRow            `json:"rows"`
 	Anchor               *conformanceAnchor           `json:"anchor"`
+	LineRanks            []conformanceLineRank        `json:"line_ranks"`
 	CursorRow            *int                         `json:"cursor_row"`
 	OffsetDiscarded      *bool                        `json:"offset_discarded"`
 	NormalizedBufferLine *int                         `json:"normalized_buffer_line"`
@@ -164,6 +165,13 @@ type conformanceRow struct {
 	ContentHash uint32  `json:"content_hash"`
 	BufLine     uint32  `json:"buf_line"`
 	Text        *string `json:"text"`
+}
+
+// conformanceLineRank names, for one source line, the first rank of its group and the rank of the row that carries its count.
+type conformanceLineRank struct {
+	Line           int `json:"line"`
+	GroupFirstRank int `json:"group_first_rank"`
+	CountRowRank   int `json:"count_row_rank"`
 }
 
 type conformanceAnchor struct {
@@ -525,6 +533,21 @@ func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceS
 		assertConformanceRows(t, i, step, window.Rows, *expect.Rows)
 	}
 
+	store := model.residentRows[windowID]
+	if present && store.complete() {
+		// The test helpers bypass the frame transaction, so judge the final store here.
+		if err := store.validateComplete(window); err != nil {
+			t.Fatalf("step %d (%s): final resident store rejected: %v", i, step.Note, err)
+		}
+	}
+	for _, want := range expect.LineRanks {
+		first, countRow := store.lineGroupStart(want.Line), store.lineCountRank(want.Line)
+		if first != want.GroupFirstRank || countRow != want.CountRowRank {
+			t.Fatalf("step %d (%s): line %d ranks = {group_first:%d count_row:%d}, want {group_first:%d count_row:%d}",
+				i, step.Note, want.Line, first, countRow, want.GroupFirstRank, want.CountRowRank)
+		}
+	}
+
 	if expect.Anchor != nil {
 		if window.Scroll.AnchorTop != expect.Anchor.Top || window.Scroll.AnchorLeft != expect.Anchor.Left {
 			t.Fatalf("step %d (%s): anchor = {top:%d left:%d}, want {top:%d left:%d}",
@@ -572,7 +595,7 @@ func injectConformanceOffset(model *Model, step conformanceStep) {
 	// mid-transcript with anchor keys matching the currently-stored frame, so the
 	// reconciler compares it against the next committed frame's keys.
 	window := model.windows[step.WindowID]
-	anchor, wrapped := model.residentRows[step.WindowID].wrappedAnchor(window.Scroll)
+	anchor, wrapped := model.residentRows[step.WindowID].anchorRank(window.Scroll)
 	scroll := capturePresentationScroll(window, anchor)
 	scroll.predictingWrapped = wrapped
 	scroll.rowOffset, scroll.colOffset = step.RowOffset, step.ColOffset

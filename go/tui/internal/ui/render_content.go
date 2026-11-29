@@ -206,6 +206,34 @@ func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.Win
 	return window.Rows[index], true
 }
 
+// windowRowRange returns up to count rows from start.
+// A resident store locates the first row once and walks forward, so painting a contiguous range never descends the store per row.
+func (m Model) windowRowRange(window protocol.WindowContent, start, count int) []protocol.WindowRow {
+	if store, ok := m.residentRows[window.ID]; ok {
+		return store.rangeRows(start, count)
+	}
+	start = max(start, 0)
+	end := min(start+max(count, 0), len(window.Rows))
+	if start >= end {
+		return nil
+	}
+	return window.Rows[start:end]
+}
+
+// rowAt reads a row from a range that begins at rank base.
+func rowAt(rows []protocol.WindowRow, base, index int) (protocol.WindowRow, bool) {
+	if index < base || index-base >= len(rows) {
+		return protocol.WindowRow{}, false
+	}
+	return rows[index-base], true
+}
+
+// windowResident reports whether the window's rows form a complete resident store.
+func (m Model) windowResident(window protocol.WindowContent) bool {
+	store, ok := m.residentRows[window.ID]
+	return ok && store.complete()
+}
+
 func (m Model) renderWindowRows(window protocol.WindowContent) []string {
 	return m.renderWindowRowsWithHits(window, 0, 0, nil)
 }
@@ -247,6 +275,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	contentWidth := windowTextWidth(width, gutter)
 	gutterWidth := gutterRenderWidth(gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
+	resident := m.windowResident(window)
+	// One extra row covers the cursor diagnostic's look at the next row.
+	painted := m.windowRowRange(window, sourceStart, height+1)
 	for rowIndex := 0; rowIndex < height; rowIndex++ {
 		m.renderWork.editorRowVisits++
 		trailing := blankMargin
@@ -255,16 +286,16 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 		sourceRowIndex := rowIndex + sourceStart
 		contentRowIndex := sourceRowIndex - overscanBefore
-		row, hasRow := m.windowRow(window, sourceRowIndex)
+		row, hasRow := rowAt(painted, sourceStart, sourceRowIndex)
 		var twist gutterTwist
 		var entry protocol.GutterEntry
 		var hasEntry bool
 		if hasGutter && gutterWidth > 0 {
 			if trackFolds {
-				entry, hasEntry = presentedGutterEntry(window.WrappedResidentRows, gutter, sourceRowIndex, row, hasRow)
+				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
 			if hasRow {
-				twist = m.gutterTwistAt(window, gutter.Authorship, row, rowIndex, sourceStart, height)
+				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted[:min(height, len(painted))])
 			}
 			if gutterHits != nil {
 				if twist.ink != 0 {
@@ -293,7 +324,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		diagnostic := ""
 		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == gutter.CursorLine &&
 			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
-			next, ok := m.windowRow(window, sourceRowIndex+1)
+			next, ok := rowAt(painted, sourceStart, sourceRowIndex+1)
 			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
 				diagnostic = gutter.CursorDiagnostic
 				// A cursor diagnostic can change while this row's text is unchanged.
@@ -312,7 +343,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		gutterText := ""
 		if hasGutter && gutterWidth > 0 {
 			if !trackFolds {
-				entry, hasEntry = presentedGutterEntry(window.WrappedResidentRows, gutter, sourceRowIndex, row, hasRow)
+				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
 			gutterText = m.renderGutterEntry(gutter, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
 		}
@@ -450,8 +481,8 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 		return 0
 	}
 	if store, ok := m.residentRows[window.ID]; ok {
-		if store.mode == wrappedRows {
-			anchor, _ := store.wrappedAnchor(window.Scroll)
+		if store.mode == residentWrappedMode {
+			anchor, _ := store.anchorRank(window.Scroll)
 			return anchor
 		}
 		anchor := store.lowerBoundBufferLine(window.Scroll.AnchorTop) + int(window.Scroll.AnchorVisualRowOffset)
@@ -610,7 +641,11 @@ func (m Model) lineCacheKeyFor(window protocol.WindowContent, row protocol.Windo
 	if m.residentSemanticsFor(window) != nil || hasGutter || hasIndentGuides || window.Cursorline.Visible || window.SelectionSet || window.SearchSet || window.DiagnosticsSet || window.HighlightsSet || window.AnnotationsSet {
 		position = rowIndex
 	}
-	return lineCacheKey{rowID: row.ID, hash: row.ContentHash, rowIndex: position}, true
+	key := lineCacheKey{rowID: row.ID, hash: row.ContentHash, rowIndex: position}
+	if hasGutter {
+		key.line = row.BufferLine
+	}
+	return key, true
 }
 
 func (m Model) renderTildeRow(width int, cursorline bool, cursorlineBG uint32) string {
@@ -1157,9 +1192,10 @@ func (m Model) withSemanticSidebars(mainLines []string) ([]string, *gitStatusHit
 	return lines, nil
 }
 
-func presentedGutterEntry(wrappedResident bool, gutter protocol.Gutter, rank int, row protocol.WindowRow, hasRow bool) (protocol.GutterEntry, bool) {
-	if wrappedResident {
-		if !hasRow || row.Kind != protocol.WindowRowNormal {
+// presentedGutterEntry draws a resident store's entry on the count-bearing row of a group, so a fold_start row gets its line's entry and virtual, block and continuation rows get none.
+func presentedGutterEntry(resident bool, gutter protocol.Gutter, rank int, row protocol.WindowRow, hasRow bool) (protocol.GutterEntry, bool) {
+	if resident {
+		if !hasRow || row.SourceLines == 0 {
 			return protocol.GutterEntry{}, false
 		}
 		if gutter.Resident != nil {
@@ -1182,7 +1218,8 @@ type gutterTwist struct {
 	head protocol.AuthoredGutterRegion
 }
 
-func (m Model) gutterTwistAt(window protocol.WindowContent, authorship *protocol.GutterAuthorship, row protocol.WindowRow, rowIndex, sourceStart, height int) gutterTwist {
+// painted holds the rows of the visible slice, beginning at its top row.
+func gutterTwistAt(authorship *protocol.GutterAuthorship, row protocol.WindowRow, rowIndex int, painted []protocol.WindowRow) gutterTwist {
 	if authorship == nil {
 		return gutterTwist{}
 	}
@@ -1193,7 +1230,7 @@ func (m Model) gutterTwistAt(window protocol.WindowContent, authorship *protocol
 			return resolveGutterTwist(region, row.BufferLine, head, shared)
 		}
 	} else if rowIndex == 0 {
-		return m.pinGutterAfterVirtualRows(window, authorship, sourceStart+1, sourceStart+height)
+		return pinGutterAfterVirtualRows(authorship, painted[min(1, len(painted)):])
 	}
 	return gutterTwist{}
 }
@@ -1212,12 +1249,8 @@ func gutterSourceRow(row protocol.WindowRow) bool {
 
 // Leading virtual rows do not own any source lines. A continuing region on
 // the first visible source row still pins its head in the top visual cell.
-func (m Model) pinGutterAfterVirtualRows(window protocol.WindowContent, authorship *protocol.GutterAuthorship, start, end int) gutterTwist {
-	for i := start; i < end; i++ {
-		row, ok := m.windowRow(window, i)
-		if !ok {
-			break
-		}
+func pinGutterAfterVirtualRows(authorship *protocol.GutterAuthorship, rows []protocol.WindowRow) gutterTwist {
+	for _, row := range rows {
 		if !gutterSourceRow(row) {
 			continue
 		}
