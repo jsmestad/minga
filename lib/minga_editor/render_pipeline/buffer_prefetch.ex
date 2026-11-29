@@ -1639,7 +1639,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   # A frame with no edit fetches as many lines as the pane has rows, from its first line. With a closed fold on
   # screen the cursor's line can be past that range though its row is in view. Its text is then read from the
-  # store's row for the line, which is current on a frame with no edit.
+  # store's row for the line. The store is current only on a frame with no edit, so a frame with edits never reads
+  # it; its snapshot carries the cursor's text itself.
   @spec folded_cursor_text(
           String.t(),
           RenderSnapshot.t(),
@@ -1660,6 +1661,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     in_slice? = cursor_line >= first and cursor_line < first + length(lines)
 
     with false <- in_slice? or text != "",
+         [] <- Window.pending_edit_deltas(window),
          %ResidentBuild{store: store} <- Window.resident_build(window),
          {:ok, row} <- ResidentStore.source_row(store, cursor_line) do
       row.source_text

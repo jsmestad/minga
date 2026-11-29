@@ -233,6 +233,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert ResidentStore.payloads(opened.store) == ResidentStore.payloads(fresh.store)
     end
 
+    test "a fold that opens before the highlight follows the text forgets the highlight, so its lines are compared" do
+      ids = Enum.to_list(0..49)
+      {closed, _, _} = folded_run(nil, ids, [{10, 30}])
+      assert closed.highlight_cursor == :current_cursor
+
+      # The lines the fold hid are painted from a highlight that does not describe them yet, and no edit stamped
+      # them. The next restyle must compare every line.
+      {opened, _, _} = folded_run(closed, ids, [], %{highlight_synced?: false})
+      assert opened.highlight_cursor == nil
+      assert opened.highlight_fp == nil
+
+      # With the highlight in step, the opened lines are painted from it and nothing is forgotten.
+      {opened, _, _} = folded_run(closed, ids, [], %{highlight_synced?: true})
+      assert opened.highlight_cursor == :current_cursor
+    end
+
     test "a frame with no edit and the same folds reuses the store" do
       ids = Enum.to_list(0..19)
       {closed, _, _} = folded_run(nil, ids, [{3, 9}])

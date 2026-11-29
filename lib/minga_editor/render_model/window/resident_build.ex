@@ -472,7 +472,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     inserted_payloads = Enum.reverse(payloads)
     Minga.Telemetry.execute([:minga, :render, :resident_work], work, %{operation: operation})
 
-    state = prev |> advance(store, inputs, row_delta) |> follow_highlight(operation, inputs)
+    state =
+      prev
+      |> advance(store, inputs, row_delta)
+      |> follow_highlight(operation, inputs, fold_lines_replaced?(source_splices, prev, inputs))
 
     {state,
      %{
@@ -512,16 +515,28 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # A restyle brings every row up to the highlight it read.
   # Edit splices do not: a highlight change they did not look at, and the lines the edits stamped, stay pending.
   # The highlight stamps exactly the lines each edit touched, so an edit frame drawn before it followed the edits
-  # keeps the invariant only when its splices replaced no other line.
-  defp follow_highlight(state, :restyle, inputs),
+  # keeps the invariant only when its splices replaced no other line. A fold that opens, or an edit that touches a
+  # fold, replaces lines no edit stamped, so such a frame forgets too.
+  defp follow_highlight(state, :restyle, inputs, _fold_lines_replaced?),
     do: %{state | highlight_fp: inputs.highlight_fp, highlight_cursor: inputs.highlight_cursor}
 
-  defp follow_highlight(state, :splices, %{highlight_synced?: true}), do: state
+  defp follow_highlight(state, :splices, %{highlight_synced?: true}, _fold_lines_replaced?),
+    do: state
 
-  defp follow_highlight(state, :splices, inputs) do
+  defp follow_highlight(state, :splices, _inputs, true), do: forget_highlight(state)
+
+  defp follow_highlight(state, :splices, inputs, false) do
     case EditDelta.line_splices_with_coverage(inputs.edit_deltas) do
       {_splices, :exact} -> state
       {_splices, :widened} -> forget_highlight(state)
+    end
+  end
+
+  # True when a fold change made the frame replace lines that its edits did not.
+  defp fold_lines_replaced?(source_splices, prev, inputs) do
+    case {prev.folds, folds(inputs)} do
+      {[], []} -> false
+      _folds -> source_splices != EditDelta.line_splices(inputs.edit_deltas)
     end
   end
 
