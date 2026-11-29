@@ -120,8 +120,11 @@ defmodule Minga.Test.AbsoluteHighlightOracle do
   @spec precedes?(Span.t(), Span.t()) :: boolean()
   defp precedes?(span, best), do: rank(span) > rank(best)
 
+  # A span mapped through an edit can carry the width it had before the edit as `:width`, which is what the
+  # editor's records keep until the next parse result; precedence then uses that width.
   @spec rank(Span.t()) :: {non_neg_integer(), integer(), non_neg_integer()}
-  defp rank(span), do: {span.layer, span.start_byte - span.end_byte, span.pattern_index}
+  defp rank(span),
+    do: {span.layer, -Map.get(span, :width, span.end_byte - span.start_byte), span.pattern_index}
 
   @doc "Classifies the winning `span` by its capture name, reading a comment capture's text at its start in `source`."
   @spec classify_span(Span.t() | nil, tuple(), String.t() | nil) :: :code | :string | :comment

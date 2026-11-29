@@ -1637,6 +1637,60 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     assert Enum.any?(fresh.spans, &(&1.fg == string_fg))
   end
 
+  test "Enter at column 0 above @moduledoc paints the blank line plain and the moved line as before" do
+    lines =
+      for index <- 0..299 do
+        cond do
+          index == 10 -> ~s(  @moduledoc """)
+          index == 11 -> "  Docs"
+          index == 12 -> ~s(  """)
+          true -> "ordinary line"
+        end
+      end
+
+    content = Enum.join(lines, "\n")
+
+    line_start = fn line ->
+      lines |> Enum.take(line) |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+    end
+
+    open = line_start.(10) + byte_size("  @moduledoc ")
+    doc = HighlightSpan.new(open, line_start.(12) + 5, 0)
+    editor = gui_state(content: content, rows: 30, cols: 60, filetype: :text)
+    buffer = editor.workspace.buffers.active
+    assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+
+    syntax =
+      editor.appearance.theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(["comment.documentation"])
+      |> with_spans(buffer, 1, [doc])
+
+    highlighting = Highlighting.put_highlight(editor.parser.highlighting, buffer, syntax)
+    editor = %{editor | parser: Parser.accept_highlighting(editor.parser, highlighting)}
+    state = warm(editor)
+
+    # Enter at column 0 of the @moduledoc line. The frame is drawn before the buffer change reaches the highlight
+    # and before any result.
+    assert :ok = BufferProcess.move_to(buffer, {10, 0})
+    assert :ok = BufferProcess.insert_text(buffer, "\n")
+    {model, _state} = build_frame(state)
+
+    doc_fg =
+      Highlight.from_theme(editor.appearance.theme).face_registry
+      |> FaceRegistry.style_for("comment.documentation")
+      |> Map.fetch!(:fg)
+
+    rows = Enum.flat_map(model.row_delta.splices, & &1.insert_rows)
+    blank = Enum.find(rows, &(&1.text == ""))
+    moved = Enum.find(rows, &(&1.text == ~s(  @moduledoc """)))
+    assert blank && moved, inspect(Enum.map(rows, & &1.text))
+
+    refute Enum.any?(blank.spans, &(&1.fg == doc_fg))
+    refute Enum.any?(moved.spans, &(&1.fg == doc_fg and &1.start_col < 13))
+    assert Enum.any?(moved.spans, &(&1.fg == doc_fg and &1.start_col <= 13 and &1.end_col >= 16))
+  end
+
   test "sparse edits preserve comment scope after clean multibyte source" do
     lines =
       for index <- 0..299 do

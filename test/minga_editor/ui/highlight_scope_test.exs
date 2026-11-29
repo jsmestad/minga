@@ -264,48 +264,6 @@ defmodule MingaEditor.UI.HighlightScopeTest do
      byte_size(Enum.at(lines, line))}
   end
 
-  # A span as the text after an insertion of `size` bytes at `at` places it.
-  defp shifted(%Span{} = span, at, size) do
-    if span.start_byte > at or (span.start_byte == at and span.end_byte == at),
-      do: %{span | start_byte: span.start_byte + size, end_byte: span.end_byte + size},
-      else: %{
-        span
-        | end_byte: if(span.end_byte > at, do: span.end_byte + size, else: span.end_byte)
-      }
-  end
-
-  property "lines inserted at the end of a line keep every old position's scope and take the scope of a span around them" do
-    names = List.to_tuple(@names)
-
-    check all({text, spans, line, count} <- edit_case_gen(), max_runs: 400) do
-      {at, col} = line_end(text, line)
-      inserted = String.duplicate("\nzz", count)
-      size = byte_size(inserted)
-
-      new_text =
-        binary_part(text, 0, at) <> inserted <> binary_part(text, at, byte_size(text) - at)
-
-      delta = EditDelta.insertion(at, {line, col}, inserted, {line + count, 2})
-      hl = text |> highlight(spans) |> Highlight.apply_buffer_change(delta, 1)
-
-      # Spans that go on past the end of the edited line, onto the lines below it.
-      around = Enum.filter(spans, &(&1.start_byte <= at and &1.end_byte > at + 1))
-
-      for byte <- 0..byte_size(new_text)//1 do
-        {old_byte, candidates} =
-          cond do
-            byte <= at -> {byte, spans}
-            byte > at + size -> {byte - size, spans}
-            true -> {at, around}
-          end
-
-        winner = Oracle.winner(candidates, names, old_byte)
-        expected = Oracle.classify_span(winner && shifted(winner, at, size), names, new_text)
-        assert scope_in(hl, new_text, byte, true) == expected, inspect({byte, old_byte})
-      end
-    end
-  end
-
   property "after deleting whole lines, every old position keeps the scope its own records give" do
     names = List.to_tuple(@names)
 

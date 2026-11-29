@@ -332,7 +332,7 @@ defmodule MingaEditor.UI.Highlight do
 
   # The edit's own splices, one delta at a time, as the buffer events carry them.
   @spec splice_through(LineSpans.t(), EditDelta.t()) :: LineSpans.t()
-  defp splice_through(store, delta), do: LineSpans.splice(store, EditDelta.line_splices([delta]))
+  defp splice_through(store, delta), do: LineSpans.edit(store, delta)
 
   # No records and no store identity, so nothing is painted from another line and no cursor matches a real store.
   @spec without_records(t()) :: t()
@@ -562,14 +562,14 @@ defmodule MingaEditor.UI.Highlight do
       name when name in ["string", "string.escape", "string.regexp"] -> :string
       "comment.documentation" <> _suffix -> :comment
       "comment" when is_nil(line_text) -> :comment
-      "comment" -> comment_scope(span_start(store, line, index), record.width, line_text)
+      "comment" -> comment_scope(store, span_start(store, line, index), line_text)
       _other -> :code
     end
   end
 
-  # The line and column where the span of the record at `index` starts. The k-th record continued from above on a
-  # line belongs to the k-th record that continues below on the line above, because both lines keep their spans in
-  # start order.
+  # The line where the span of the record at `index` starts, and its record's position there. The k-th record
+  # continued from above on a line belongs to the k-th record that continues below on the line above, because both
+  # lines keep their spans in start order.
   @spec span_start(LineSpans.t(), non_neg_integer(), non_neg_integer()) ::
           {non_neg_integer(), non_neg_integer()} | :unknown
   defp span_start(store, line, index) do
@@ -578,7 +578,7 @@ defmodule MingaEditor.UI.Highlight do
 
     cond do
       not record.continued_above ->
-        {line, record.start_col}
+        {line, index}
 
       line == 0 ->
         :unknown
@@ -622,31 +622,59 @@ defmodule MingaEditor.UI.Highlight do
   @comment_delimiters ["#", "//", "/*", "--", "%", "\"", "<!--", "<%!--", ";", "{-", "(*"]
 
   # The span's text with leading whitespace trimmed begins with a delimiter. Leading whitespace can run over several
-  # lines, so the check moves down line by line until the span shows a byte that is not whitespace, or ends.
+  # lines, so the check follows the span's records down line by line until it shows a byte that is not whitespace,
+  # or ends. The records bound the text, not the record width, which an edit leaves stale until the next result.
   # A delimiter has no newline, so the first such line decides.
   @spec comment_scope(
+          LineSpans.t(),
           {non_neg_integer(), non_neg_integer()} | :unknown,
-          integer(),
           line_text()
         ) :: scope()
-  defp comment_scope(:unknown, _remaining, _line_text), do: :comment
-  defp comment_scope(_start, remaining, _line_text) when remaining <= 0, do: :code
+  defp comment_scope(_store, :unknown, _line_text), do: :comment
 
-  defp comment_scope({line, col}, remaining, line_text) do
+  defp comment_scope(store, {line, index}, line_text) do
+    record = store |> LineSpans.records(line) |> Enum.at(index)
+
     case line_text.(line) do
       text when is_binary(text) ->
-        from = min(col, byte_size(text))
-        available = byte_size(text) - from
-        trimmed = text |> binary_part(from, min(remaining, available)) |> String.trim_leading()
+        from = if record.continued_above, do: 0, else: min(record.start_col, byte_size(text))
+        to = record |> record_end(byte_size(text)) |> max(from)
+        trimmed = text |> binary_part(from, to - from) |> String.trim_leading()
 
         cond do
-          trimmed != "" -> delimiter_scope(trimmed)
-          remaining <= available -> :code
-          true -> comment_scope({line + 1, 0}, remaining - available - 1, line_text)
+          trimmed != "" ->
+            delimiter_scope(trimmed)
+
+          record.continues_below ->
+            comment_scope(store, span_below(store, line, index), line_text)
+
+          true ->
+            :code
         end
 
       nil ->
         :code
+    end
+  end
+
+  @spec record_end(Record.t(), non_neg_integer()) :: non_neg_integer()
+  defp record_end(%Record{end_col: :line_end}, line_size), do: line_size
+  defp record_end(%Record{end_col: end_col}, line_size), do: min(end_col, line_size)
+
+  # The position on the next line of the record that continues the span of the record at `index`.
+  @spec span_below(LineSpans.t(), non_neg_integer(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()} | :unknown
+  defp span_below(store, line, index) do
+    records = LineSpans.records(store, line)
+    record = Enum.at(records, index)
+    continuing = for {%Record{continues_below: true}, at} <- Enum.with_index(records), do: at
+    ordinal = Enum.find_index(continuing, &(&1 == index))
+    next = LineSpans.records(store, line + 1)
+    continued = for {%Record{continued_above: true}, at} <- Enum.with_index(next), do: at
+
+    case partner(length(continuing) == length(continued), ordinal, continued, next, record) do
+      nil -> :unknown
+      next_index -> {line + 1, next_index}
     end
   end
 
