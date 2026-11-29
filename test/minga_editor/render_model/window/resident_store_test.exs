@@ -380,6 +380,110 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
       end
     end
 
+    defp weighted_store(weights) do
+      weights
+      |> Enum.with_index(fn weight, id -> weighted_entry(id, weight) end)
+      |> ResidentStore.from_entries()
+    end
+
+    test "the row that carries line 0's count follows a leading run of zero-line rows" do
+      # Rows 0 and 1 stand for no line and come before line 0's row, as virtual lines above line 0 would.
+      store = weighted_store([0, 0, 1, 1])
+
+      assert ResidentStore.count_row_rank(store, 0) == 2
+      assert ResidentStore.count_row_rank(store, 1) == 3
+
+      # The group lookup already lands on the counted row; the two differ only at the end-of-file boundary.
+      assert ResidentStore.visual_rank(store, 0) == 2
+      assert ResidentStore.visual_rank(store, 2) == 4
+      assert ResidentStore.count_row_rank(store, 2) == nil
+    end
+
+    test "a leading run that fills whole chunks is stepped over" do
+      store = weighted_store(List.duplicate(0, 130) ++ [1, 1])
+
+      assert ResidentStore.count_row_rank(store, 0) == 130
+      assert ResidentStore.count_row_rank(store, 1) == 131
+    end
+
+    test "zero-line rows after a line belong to it and never carry a count" do
+      store = weighted_store([1, 0, 0, 1, 0, 1])
+
+      assert for(line <- 0..2, do: ResidentStore.count_row_rank(store, line)) == [0, 3, 5]
+    end
+
+    test "every line a many-line row stands for resolves to that row" do
+      # Row 1 is a closed fold's header standing for lines 1 to 4.
+      store = weighted_store([1, 4, 0, 1])
+
+      assert for(line <- 0..5, do: ResidentStore.count_row_rank(store, line)) == [
+               0,
+               1,
+               1,
+               1,
+               1,
+               3
+             ]
+    end
+
+    test "a line at or past the end of the document has no counted row" do
+      store = weighted_store([1, 0, 1])
+
+      assert ResidentStore.count_row_rank(store, 2) == nil
+      assert ResidentStore.count_row_rank(store, 50) == nil
+      assert ResidentStore.count_row_rank(ResidentStore.new(), 0) == nil
+    end
+
+    property "the counted row of every line matches a list oracle, with leading runs, after any splice" do
+      check all(
+              initial <- list_of(weight_gen(), max_length: 200),
+              ops <- list_of(grouped_op_gen(), max_length: 8),
+              max_runs: 40
+            ) do
+        store = weighted_store(initial)
+        assert_count_rows(store, initial)
+
+        Enum.reduce(ops, {store, initial, length(initial)}, fn {position, delete, inserted},
+                                                               {store, weights, next_id} ->
+          start = rem(position, length(weights) + 1)
+          delete = min(delete, length(weights) - start)
+
+          new_entries =
+            Enum.with_index(inserted, fn weight, i -> weighted_entry(next_id + i, weight) end)
+
+          store = ResidentStore.replace_range(store, start, delete, new_entries)
+          weights = Enum.take(weights, start) ++ inserted ++ Enum.drop(weights, start + delete)
+          assert_count_rows(store, weights)
+          {store, weights, next_id + length(inserted)}
+        end)
+      end
+    end
+
+    # A list oracle: the first, middle and last line each counted row stands for resolve to that row.
+    defp assert_count_rows(store, weights) do
+      for {rank, line} <- counted_lines(weights) do
+        assert ResidentStore.count_row_rank(store, line) == rank, "line #{line}"
+      end
+
+      assert ResidentStore.count_row_rank(store, Enum.sum(weights)) == nil
+    end
+
+    defp counted_lines(weights) do
+      {samples, _line} =
+        weights
+        |> Enum.with_index()
+        |> Enum.flat_map_reduce(0, fn
+          {0, _rank}, line ->
+            {[], line}
+
+          {weight, rank}, line ->
+            {Enum.uniq([{rank, line}, {rank, line + div(weight, 2)}, {rank, line + weight - 1}]),
+             line + weight}
+        end)
+
+      samples
+    end
+
     test "a range read steps over the lines a many-line row stands for, from any starting row" do
       # Lines: row 0 is line 0; rows 1..2 are a five-line group starting at line 1; row 3 is line 6.
       weights = [1, 5, 0, 1]
