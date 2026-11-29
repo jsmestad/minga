@@ -284,6 +284,10 @@ extension Wire {
 }
 
 public extension Wire.FocusOwner {
+    /// A picker can use the editor responder for a list or a native query field.
+    static let pickerSurface: UInt8 = 8
+    var ownsPicker: Bool { surface == Self.pickerSurface }
+
     /// The shared menu uses the editor responder, not a native query field.
     static let actMenuSurface: UInt8 = 16
     var ownsActMenu: Bool { surface == Self.actMenuSurface }

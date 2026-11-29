@@ -233,7 +233,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         }
         return result
 
-    case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let empty, let listKeys, let movementKeys, let hints):
+    case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
         let itemArray = items.map { i -> [String: Any] in
             ["label": i.label, "description": i.description, "icon_color": Int(i.iconColor), "annotation": i.annotation, "flags": Int(i.flags), "match_positions": i.matchPositions.map { Int($0) }, "activation_id": Int(i.activationID), "status": i.status, "status_tone": Int(i.statusTone.rawValue), "group": i.group]
         }
@@ -247,10 +247,12 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         result["query_generation"] = Int(queryGeneration)
         result["acknowledged_query_edit_seq"] = Int(acknowledgedQueryEditSeq)
         result["activation_generation"] = Int(activationGeneration)
+        result["list_revision"] = Int(listRevision)
         result["mode_prefix"] = modePrefix
         result["has_preview"] = hasPreview
         result["items"] = itemArray
-        result["movement_keys"] = movementKeys.map { ["codepoint": Int($0.codepoint), "modifiers": Int($0.modifiers), "delta": $0.delta] }
+        result["keys"] = keys.map { ["codepoint": Int($0.codepoint), "modifiers": Int($0.modifiers), "delta": $0.delta] }
+        result["enter_selects"] = enterSelects
         switch loadStatus {
         case .ready: result["load_status"] = "ready"
         case .loading: result["load_status"] = "loading"

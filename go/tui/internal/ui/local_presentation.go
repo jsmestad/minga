@@ -18,8 +18,9 @@ const (
 )
 
 type presentationIdentity struct {
-	generation uint32
-	itemID     string
+	generation   uint32
+	listRevision uint32
+	itemID       string
 }
 
 type presentationScroll struct {
@@ -149,12 +150,12 @@ func (lp *localPresentation) storeUnwrappedScroll(windowID uint16, scroll presen
 	}
 }
 
-func (lp *localPresentation) setIdentityPreview(surface presentationSurface, generation uint32, itemID string) {
-	if generation == 0 || itemID == "" {
+func (lp *localPresentation) setIdentityPreview(surface presentationSurface, identity presentationIdentity) {
+	if identity.generation == 0 || identity.itemID == "" {
 		delete(lp.identityPreviews, surface)
 		return
 	}
-	lp.identityPreviews[surface] = presentationIdentity{generation: generation, itemID: itemID}
+	lp.identityPreviews[surface] = identity
 }
 
 func (lp localPresentation) identityPreview(surface presentationSurface) (presentationIdentity, bool) {
@@ -162,15 +163,15 @@ func (lp localPresentation) identityPreview(surface presentationSurface) (presen
 	return identity, ok
 }
 
-func (lp *localPresentation) reconcileIdentity(surface presentationSurface, generation uint32, committedItemID string, retainedItemIDs map[string]struct{}, visible bool) string {
+func (lp *localPresentation) reconcileIdentity(surface presentationSurface, committed presentationIdentity, retainedItemIDs map[string]struct{}, visible bool) string {
 	preview, ok := lp.identityPreviews[surface]
-	if !visible || generation == 0 || !ok || preview.generation != generation || preview.itemID == committedItemID {
+	if !visible || committed.generation == 0 || !ok || preview.generation != committed.generation || preview.listRevision != committed.listRevision || preview.itemID == committed.itemID {
 		delete(lp.identityPreviews, surface)
-		return committedItemID
+		return committed.itemID
 	}
 	if _, retained := retainedItemIDs[preview.itemID]; !retained {
 		delete(lp.identityPreviews, surface)
-		return committedItemID
+		return committed.itemID
 	}
 	return preview.itemID
 }

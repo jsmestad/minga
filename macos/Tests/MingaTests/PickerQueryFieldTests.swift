@@ -244,27 +244,53 @@ struct PickerQueryFieldTests {
         #expect(PickerQueryReconciler.clampSelection(NSRange(location: 20, length: 1), to: "abc") == NSRange(location: 3, length: 0))
     }
 
-    @Test("picker control bindings are forwarded while command editing shortcuts remain native")
-    func keyRouting() {
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "j", modifiers: .control) == PickerQueryKeyCommand(codepoint: 106, modifiers: 0x02))
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "k", modifiers: .control) == PickerQueryKeyCommand(codepoint: 107, modifiers: 0x02))
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "v", modifiers: .control) == PickerQueryKeyCommand(codepoint: 118, modifiers: 0x02))
-        #expect(PickerQueryKeyRouting.controlBinding(characters: ".", modifiers: .control) == PickerQueryKeyCommand(codepoint: 46, modifiers: 0x02))
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "d", modifiers: .control) == nil)
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "a", modifiers: .control) == nil)
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "v", modifiers: .option) == nil)
-        #expect(PickerQueryKeyRouting.controlBinding(characters: "v", modifiers: .command) == nil)
-        #expect(PickerQueryKeyRouting.lineEdit(characters: "w", modifiers: .control) == .deleteWordBackward)
-        #expect(PickerQueryKeyRouting.lineEdit(characters: "u", modifiers: .control) == .deleteToLineStart)
-        #expect(PickerQueryKeyRouting.lineEdit(characters: "w", modifiers: .command) == nil)
-        #expect(PickerQueryKeyRouting.isRetiredListChord("moveDown:", modifiers: .control))
-        #expect(PickerQueryKeyRouting.isRetiredListChord("moveUp:", modifiers: .control))
-        #expect(!PickerQueryKeyRouting.isRetiredListChord("moveDown:", modifiers: []))
-        #expect(PickerQueryKeyRouting.selectorBinding("pageDown:", fieldIsEmpty: false) == PickerQueryKeyCommand(codepoint: 57_363, modifiers: 0))
-        #expect(PickerQueryKeyRouting.selectorBinding("pageUp:", fieldIsEmpty: false) == PickerQueryKeyCommand(codepoint: 57_362, modifiers: 0))
-        #expect(PickerQueryKeyRouting.selectorBinding("moveDown:", fieldIsEmpty: false) == PickerQueryKeyCommand(codepoint: 57_353, modifiers: 0))
-        #expect(PickerQueryKeyRouting.selectorBinding("deleteBackward:", fieldIsEmpty: true) == PickerQueryKeyCommand(codepoint: 127, modifiers: 0))
-        #expect(PickerQueryKeyRouting.selectorBinding("deleteBackward:", fieldIsEmpty: false) == nil)
+    @Test("a native picker routes the event identity before Cocoa's selector")
+    func routesReboundKeysBeforeSelectors() {
+        let rebound = KeyPressIdentity(codepoint: 110, modifiers: 0x02)
+        let old = KeyPressIdentity(codepoint: 106, modifiers: 0x02)
+        let pageUp = KeyPressIdentity(codepoint: 57_362, modifiers: 0)
+        let escape = KeyPressIdentity(codepoint: 27, modifiers: 0)
+        let binds: (KeyPressIdentity) -> Bool = { [rebound, pageUp, escape].contains($0) }
+
+        #expect(PickerQueryKeyRouting.route(key: rebound, selector: "moveDown:", fieldIsEmpty: false, binds: binds) == .forward(rebound))
+        #expect(PickerQueryKeyRouting.route(key: old, selector: "insertNewline:", fieldIsEmpty: false, binds: binds) == .ignore)
+        #expect(PickerQueryKeyRouting.route(key: pageUp, selector: "pageUp:", fieldIsEmpty: false, binds: binds) == .forward(pageUp))
+        #expect(PickerQueryKeyRouting.route(key: nil, selector: "cancelOperation:", fieldIsEmpty: false, binds: binds) == .forward(escape))
+    }
+
+    @Test("text editing and IME shortcuts are not picker actions")
+    func preservesTextEditingKeys() {
+        let keys: [(UInt32, PickerQueryKeyRouting.Route)] = [
+            (97, .native), (101, .native), (104, .native),
+            (119, .lineEdit(.deleteWordBackward)), (117, .lineEdit(.deleteToLineStart))
+        ]
+        for (code, expected) in keys {
+            let key = KeyPressIdentity(codepoint: code, modifiers: 0x02)
+            #expect(PickerQueryKeyRouting.route(key: key, selector: "deleteBackward:", fieldIsEmpty: true, binds: { _ in true }) == expected)
+        }
+        let backspace = KeyPressIdentity(codepoint: 127, modifiers: 0)
+        #expect(PickerQueryKeyRouting.route(key: backspace, selector: "deleteBackward:", fieldIsEmpty: false, binds: { _ in false }) == .native)
+        #expect(PickerQueryKeyRouting.route(key: backspace, selector: "deleteBackward:", fieldIsEmpty: true, binds: { _ in false }) == .forward(backspace))
+        #expect(PickerQueryKeyRouting.route(key: nil, selector: "paste:", fieldIsEmpty: false, binds: { _ in true }) == .native)
+    }
+
+    @Test("AppKit normalizes keypad Enter, but not plain text or system shortcuts")
+    func normalizesPickerKeyIdentity() throws {
+        func event(code: UInt16, text: String, flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1,
+                                         windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+
+        let keypad = try event(code: 76, text: "\u{3}", flags: .numericPad)
+        let rebound = try event(code: 45, text: "N", flags: [.control, .capsLock])
+        let shifted = try event(code: 45, text: "N", flags: [.control, .shift])
+        let plain = try event(code: 45, text: "n", flags: [])
+        let paste = try event(code: 9, text: "v", flags: .command)
+        #expect(KeyPressIdentity.command(from: keypad) == KeyPressIdentity(codepoint: 13, modifiers: 0))
+        #expect(KeyPressIdentity.command(from: rebound) == KeyPressIdentity(codepoint: 110, modifiers: 0x02))
+        #expect(KeyPressIdentity.command(from: shifted) == KeyPressIdentity(codepoint: 110, modifiers: 0x03))
+        #expect(KeyPressIdentity.command(from: plain) == nil)
+        #expect(KeyPressIdentity.command(from: paste) == nil)
     }
 
     @Test("dragging picker text cannot move the window")

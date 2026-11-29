@@ -24,9 +24,9 @@ Minga ships these scopes:
 
 ### Live prompts
 
-Pickers and prompts are live prompts: typing always edits the query, so their scopes bind only the established list conventions from the [key design](design/keys.md). The readline keys are text editing, not bindings: `⌃A` and `⌃E` move to the start and end of the line, `⌃H` deletes a character, `⌃W` the word before the cursor, `⌃U` everything before it, and `⌃K` everything after it in a prompt without a list. Both scopes declare their keys only in the `:insert` vim state, because a prompt always takes text and the CUA profile never applies to one.
+Pickers with a text field and minibuffer prompts use the `:insert` state, so ordinary typing edits the query. List-only pickers use `:normal`. Text editing keys still work in a query: `⌃A` and `⌃E` move to the start and end, `⌃H` deletes a character, `⌃W` deletes the previous word, and `⌃U` deletes everything before the cursor. `⌃K` moves up in a list or deletes everything after the cursor in a prompt without a list.
 
-`MingaEditor.PickerUI` and `MingaEditor.PromptUI` resolve keys through these scopes, so a user override such as `bind {:picker, :insert}, "C-n", :picker_next, "Next"` works there. On macOS the native picker query field forwards only the picker conventions (`⌃J`, `⌃K`, `⌃V`, `⌃.`) and keeps other control keys for itself, so an override on another chord reaches the BEAM only from the terminal frontend. The `:` command line is a pure mode and reads the default `:prompt` trie directly, so overrides do not reach it.
+The native macOS picker and the terminal picker both honor an override such as `bind {:picker, :insert}, "C-n", :picker_next, "Next"`. On macOS, unbound text editing shortcuts, system shortcuts, and input method composition stay with the native field. The `:` command line reads the default `:prompt` trie directly, so overrides do not reach it.
 
 ## How resolution works
 

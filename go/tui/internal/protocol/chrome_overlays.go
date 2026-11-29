@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 
 	"github.com/jsmestad/minga/go/tui/internal/generated"
@@ -97,21 +98,26 @@ func decodeWhichKey(payload []byte) (WhichKey, string, int) {
 // optional title/marked_count tail degrades to its zero value when a section is
 // short, reproducing the old length-tolerant ladder. This mirrors the Swift
 // OP_GUI_PICKER path collapsed onto the generated decoders in #2262.
-func decodePicker(payload []byte) (Picker, string, int) {
-	if len(payload) < 2 || payload[1] == 0 {
-		return Picker{}, "", min(len(payload), 2)
+func decodePicker(payload []byte) (Picker, string, int, error) {
+	if len(payload) < 2 {
+		return Picker{}, "", 0, fmt.Errorf("malformed gui_picker: missing section count")
 	}
-	size := sectionedSize(payload)
-	if size == 0 {
-		return Picker{Visible: true}, "", len(payload)
+	if payload[1] == 0 {
+		return Picker{}, "", 2, nil
 	}
 	picker := Picker{}
 	offset := 2
 	for i := 0; i < int(payload[1]); i++ {
+		if len(payload)-offset < 5 {
+			return Picker{}, "", 0, fmt.Errorf("malformed gui_picker: truncated section header")
+		}
 		sectionID := payload[offset]
-		sectionLen := int(u16(payload, offset+1))
-		sectionStart := offset + 3
-		sectionEnd := sectionStart + sectionLen
+		sectionLen := u32(payload, offset+1)
+		sectionStart := offset + 5
+		if uint64(sectionLen) > uint64(len(payload)-sectionStart) {
+			return Picker{}, "", 0, fmt.Errorf("malformed gui_picker: truncated section 0x%02x", sectionID)
+		}
+		sectionEnd := sectionStart + int(sectionLen)
 		offset = sectionEnd
 
 		switch sectionID {
@@ -119,6 +125,7 @@ func decodePicker(payload []byte) (Picker, string, int) {
 			if h, _, err := generated.DecodeGuiPickerHeader(payload, sectionStart, sectionEnd); err == nil {
 				picker.Visible = h.Visible != 0
 				picker.Generation = h.ActivationGeneration
+				picker.ListRevision = h.ListRevision
 				picker.Selected = h.SelectedIndex
 				picker.Filtered = h.FilteredCount
 				picker.Total = h.TotalCount
@@ -152,10 +159,15 @@ func decodePicker(payload []byte) (Picker, string, int) {
 				picker.ListKeys = e.ListKeys != 0
 				picker.Hints = e.Hints
 			}
-		case 0x08: // Movement keys
-			if keys, _, err := generated.DecodeGuiPickerMovementKeys(payload, sectionStart, sectionEnd); err == nil {
-				picker.MovementKeys = mapPickerMovementKeys(keys)
+		case 0x08: // Keys
+			keys, end, err := generated.DecodeGuiPickerKeys(payload, sectionStart, sectionEnd)
+			if err != nil {
+				return Picker{}, "", 0, fmt.Errorf("malformed gui_picker keys: %w", err)
 			}
+			if end != sectionEnd {
+				return Picker{}, "", 0, fmt.Errorf("malformed gui_picker keys: trailing data")
+			}
+			picker.Keys = keys
 		case 0x09: // Preview activation with unmodified Enter
 			if keys, _, err := generated.DecodeGuiPickerEnterSelection(payload, sectionStart, sectionEnd); err == nil {
 				picker.EnterSelects = keys.Selects == 1
@@ -166,21 +178,7 @@ func decodePicker(payload []byte) (Picker, string, int) {
 	if picker.Query != "" {
 		summary = strings.TrimSpace(summary + " " + picker.Query)
 	}
-	return picker, summary, size
-}
-
-// mapPickerMovementKeys lowers the generated movement keys into row deltas. A key whose movement this frontend does not know moves nothing, so it is dropped.
-func mapPickerMovementKeys(keys []generated.PickerMovementKey) []PickerMovementKey {
-	out := make([]PickerMovementKey, 0, len(keys))
-	for _, key := range keys {
-		switch key.Movement {
-		case generated.PickerMovementNext:
-			out = append(out, PickerMovementKey{Codepoint: key.Codepoint, Modifiers: key.Modifiers, Delta: 1})
-		case generated.PickerMovementPrevious:
-			out = append(out, PickerMovementKey{Codepoint: key.Codepoint, Modifiers: key.Modifiers, Delta: -1})
-		}
-	}
-	return out
+	return picker, summary, offset, nil
 }
 
 // mapPickerItems lowers the generated PickerItem (raw flags only) into the

@@ -2137,6 +2137,13 @@ struct GUIBottomPanelDecoderTests {
 
 @Suite("GUI Picker Decoder")
 struct GUIPickerDecoderTests {
+    private func pickerSection(_ id: UInt8, _ payload: Data) -> Data {
+        var data = Data([id])
+        appendU32(&data, UInt32(payload.count))
+        data.append(payload)
+        return data
+    }
+
     @Test("Decode gui_picker visible with items, skipping the retired menu section")
     func decodeVisible() throws {
         // Section 0x01: Header
@@ -2199,16 +2206,16 @@ struct GUIPickerDecoderTests {
         var data = Data()
         data.append(OP_GUI_PICKER)
         data.append(5) // section_count
-        data.append(contentsOf: buildSectionData(0x01, header))
-        data.append(contentsOf: buildSectionData(0x02, query))
-        data.append(contentsOf: buildSectionData(0x03, items))
-        data.append(contentsOf: buildSectionData(0x04, actionMenu))
-        data.append(contentsOf: buildSectionData(0x05, modePrefix))
+        data.append(pickerSection(0x01, header))
+        data.append(pickerSection(0x02, query))
+        data.append(pickerSection(0x03, items))
+        data.append(pickerSection(0x04, actionMenu))
+        data.append(pickerSection(0x05, modePrefix))
 
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let q, let hasPreview, let decodedItems, let modePrefix, _, let queryGeneration, let acknowledgedQueryEditSeq, _, _, _, _, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2263,13 +2270,13 @@ struct GUIPickerDecoderTests {
         var data = Data()
         data.append(OP_GUI_PICKER)
         data.append(2) // section_count
-        data.append(contentsOf: buildSectionData(0x01, header))
-        data.append(contentsOf: buildSectionData(0x07, empty))
+        data.append(pickerSection(0x01, header))
+        data.append(pickerSection(0x07, empty))
 
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, let hints) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decodedEmpty, let listKeys, _, _, let hints) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
 
@@ -2285,7 +2292,7 @@ struct GUIPickerDecoderTests {
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == 2)
 
-        guard case .guiPicker(let visible, _, _, _, let markedCount, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, let markedCount, _, _, _, let items, let modePrefix, _, _, _, _, _, _, _, _, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == false)
@@ -2315,51 +2322,86 @@ struct GUIPickerDecoderTests {
         var data = Data()
         data.append(OP_GUI_PICKER)
         data.append(4)
-        data.append(contentsOf: buildSectionData(0x01, header))
-        data.append(contentsOf: buildSectionData(0x02, query))
-        data.append(contentsOf: buildSectionData(0x05, modePrefix))
-        data.append(contentsOf: buildSectionData(0x03, items))
+        data.append(pickerSection(0x01, header))
+        data.append(pickerSection(0x02, query))
+        data.append(pickerSection(0x05, modePrefix))
+        data.append(pickerSection(0x03, items))
 
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(let visible, _, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, let movementKeys, _) = cmd else {
+        guard case .guiPicker(let visible, _, _, _, _, _, _, _, _, let modePrefix, _, _, _, _, _, _, _, let keys, _, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
         #expect(visible == true)
         #expect(modePrefix == "")
-        #expect(movementKeys.isEmpty)
+        #expect(keys.isEmpty)
     }
 
-    @Test("Decode gui_picker movement keys: the keys the BEAM resolves to one-row movement")
-    func decodeMovementKeys() throws {
+    @Test("Decode the complete picker key offer, list revision and Enter permission")
+    func decodePickerKeyOffer() throws {
         var header = Data()
         header.append(1) // visible
         appendU16(&header, 0); appendU16(&header, 0); appendU16(&header, 0)
         header.append(0) // hasPreview
+        appendU16(&header, 0) // Empty title.
+        appendU16(&header, 0) // Marked count.
+        appendU32(&header, 7) // Activation generation.
+        appendU32(&header, 42) // List revision.
 
         var keys = Data()
-        keys.append(3)
+        appendU32(&keys, 3)
         appendU32(&keys, 106); keys.append(0x02); keys.append(1) // ⌃J next
         appendU32(&keys, 57_352); keys.append(0); keys.append(2) // ↑ previous
-        appendU32(&keys, 120); keys.append(0); keys.append(9) // a movement this frontend does not know
+        appendU32(&keys, 120); keys.append(0); keys.append(9) // Unknown preview still forwards the key.
 
         var data = Data()
         data.append(OP_GUI_PICKER)
-        data.append(2)
-        data.append(contentsOf: buildSectionData(0x01, header))
-        data.append(contentsOf: buildSectionData(0x08, keys))
+        data.append(3)
+        data.append(pickerSection(0x01, header))
+        data.append(pickerSection(0x08, keys))
+        data.append(pickerSection(0x09, Data([1])))
 
         let (cmd, size) = try decodeCommand(data: data, offset: 0)
         #expect(size == data.count)
 
-        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let movementKeys, _) = cmd else {
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let revision, _, _, let decodedKeys, let enterSelects, _) = cmd else {
             Issue.record("Expected .guiPicker"); return
         }
-        #expect(movementKeys == [
-            Wire.PickerMovementKey(codepoint: 106, modifiers: 0x02, delta: 1),
-            Wire.PickerMovementKey(codepoint: 57_352, modifiers: 0, delta: -1)
+        #expect(revision == 42)
+        #expect(enterSelects)
+        #expect(decodedKeys == [
+            Wire.PickerKey(codepoint: 106, modifiers: 0x02, delta: 1),
+            Wire.PickerKey(codepoint: 57_352, modifiers: 0, delta: -1),
+            Wire.PickerKey(codepoint: 120, modifiers: 0)
         ])
+    }
+
+    @Test("A wide picker key section retains the last binding and rejects count mismatches")
+    func decodeWidePickerOffer() throws {
+        let count: UInt32 = 11_000
+        var keys = Data()
+        appendU32(&keys, count)
+        for id in 1...count {
+            appendU32(&keys, 65_536 + id)
+            keys.append(contentsOf: [0, 1])
+        }
+        var packet = Data([OP_GUI_PICKER, 1])
+        packet.append(pickerSection(0x08, keys))
+
+        let (command, size) = try decodeCommand(data: packet, offset: 0)
+        #expect(size == packet.count)
+        guard case .guiPicker(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let decoded, _, _) = command else {
+            Issue.record("Expected .guiPicker"); return
+        }
+        #expect(decoded.count == Int(count))
+        #expect(decoded.last == Wire.PickerKey(codepoint: 65_536 + count, modifiers: 0, delta: 1))
+
+        for malformed in [Data([0, 0, 0, 1]), Data([0, 0, 0, 0, 0xFF])] {
+            var badPacket = Data([OP_GUI_PICKER, 1])
+            badPacket.append(pickerSection(0x08, malformed))
+            #expect(throws: ProtocolDecodeError.self) { try decodeCommand(data: badPacket, offset: 0) }
+        }
     }
 }
 

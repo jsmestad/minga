@@ -158,8 +158,10 @@ type Model struct {
 	// surfacePlacements is the BEAM's per-frame rect+z list from gui_surface_layout.
 	// The BEAM hit-tests these rects in primary-grid coordinates. The frontend
 	// translates them to screen coordinates for compositing and pointer input.
-	surfacePlacements []generated.SurfacePlacement
-	localPresentation localPresentation
+	surfacePlacements     []generated.SurfacePlacement
+	localPresentation     localPresentation
+	pickerPendingInputSeq uint32
+	pickerAwaitingPaste   bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
 	lastPickerFit protocol.PickerFit
 	// transcript is the resident agent-chat transcript store (#2654). It folds
@@ -473,16 +475,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// encoding so the resulting frame's commit_frame resolves the sample.
 		seq := m.latency.Stamp()
 		chat, _ := m.agentChat()
-		packet, sent := keyPacket(msg, seq, chat.DraftAttachmentOffer)
-		if sent {
-			m.send(packet)
-		}
+		packet, encoded := keyPacket(msg, seq, chat.DraftAttachmentOffer)
+		sent := encoded && m.send(packet)
 		switch component {
 		case "completion":
 			m.previewCompletionNavigation(msg)
 		case "picker":
 			if sent {
-				m.previewPickerNavigation(packet)
+				m.previewPickerNavigation(packet, seq)
 			}
 		case "file_tree":
 			m.previewFileTreeNavigation(msg)
@@ -490,7 +490,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.previewEmptyStateNavigation(msg)
 		}
 	case tea.PasteMsg:
-		m.send(pastePacket(msg))
+		if m.send(pastePacket(msg)) {
+			if component, _ := m.focusedComponent(); component == "picker" {
+				m.pickerAwaitingPaste = true
+				m.localPresentation.discardIdentity(presentationPicker)
+			}
+		}
 	case tea.MouseMsg:
 		if _, motion := msg.(tea.MouseMotionMsg); motion && msg.Mouse().Button == tea.MouseNone {
 			m.modelineHoverSegment = m.modelineSegmentUnder(msg)
@@ -1212,6 +1217,10 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 		}
 		m.applyMutation(staged)
 	}
+	if pending := m.pickerPendingInputSeq; pending != 0 && command.InputSeq != 0 && int32(command.InputSeq-pending) >= 0 {
+		m.pickerPendingInputSeq = 0
+		m.localPresentation.discardIdentity(presentationPicker)
+	}
 	if component, _ := m.focusedComponent(); component == "act_menu" {
 		m.localPresentation.discardIdentity(presentationPicker)
 	}
@@ -1648,6 +1657,10 @@ func (m *Model) applyMutation(command protocol.Command) {
 				!slices.Equal(old.Lead, next.Lead) || !slices.Equal(old.Rows, next.Rows) {
 				m.actMenuHitRevision++
 			}
+		}
+		if command.Chrome.Opcode == generated.OPGuiPicker && !command.Chrome.Picker.Visible {
+			m.pickerPendingInputSeq = 0
+			m.pickerAwaitingPaste = false
 		}
 		m.chrome[command.Chrome.Opcode] = command.Chrome
 		switch command.Chrome.Opcode {

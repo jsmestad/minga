@@ -38,6 +38,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
         filtered_count: 1,
         total_count: 2,
         marked_count: 1,
+        list_revision: 42,
         has_preview?: true,
         items: [
           # Wire-shaped item map as produced by the builder: flags 0b1010 = 10 (marked + active),
@@ -57,9 +58,10 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
         ],
         mode_prefix: ">",
         load_status: {:error, "boom"},
-        movement_keys: [
-          %{codepoint: ?j, modifiers: 0x02, movement: :next},
-          %{codepoint: 57_352, modifiers: 0, movement: :previous}
+        keys: [
+          %{codepoint: ?j, modifiers: 0x02, preview: :next},
+          %{codepoint: 57_352, modifiers: 0, preview: :previous},
+          %{codepoint: 27, modifiers: 0, preview: :none}
         ],
         enter_selects?: true,
         preview_lines: [[{"hello", 0xFFFFFF, true}]]
@@ -73,7 +75,8 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
 
       # Header (0x01)
       <<1::8, selected::16, filtered::16, total::16, has_preview::8, title_len::16,
-        title::binary-size(title_len), marked::16, activation_generation::32>> = sections[0x01]
+        title::binary-size(title_len), marked::16, activation_generation::32, revision::32>> =
+        sections[0x01]
 
       assert selected == 0
       assert filtered == 1
@@ -82,6 +85,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
       assert title == "Pick"
       assert marked == 1
       assert activation_generation == model.activation_generation
+      assert revision == 42
 
       # Query (0x02): text plus native-edit generation and acknowledgement.
       assert <<1::16, "o", 7::32, 11::32>> = sections[0x02]
@@ -113,13 +117,30 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
       # Load status (0x06): error (2) with message
       assert <<2::8, 4::16, "boom">> = sections[0x06]
 
-      # Movement keys (0x08): count, then codepoint(u32) + modifiers(u8) + movement(u8: 1 next, 2 previous)
-      assert <<2::8, ?j::32, 0x02::8, 1::8, 57_352::32, 0::8, 2::8>> = sections[0x08]
+      # Keys (0x08): count, then codepoint(u32), modifiers(u8) and preview(u8).
+      assert <<3::32, ?j::32, 0x02::8, 1::8, 57_352::32, 0::8, 2::8, 27::32, 0::8, 0::8>> =
+               sections[0x08]
+
       assert sections[0x09] == <<1>>
 
       # Preview: visible, one line, one bold white "hello" segment.
       assert <<@op_gui_picker_preview, 1::8, 1::16, 1::8, 0xFFFFFF::24, 1::8, 5::16, "hello">> =
                preview
+    end
+
+    test "keeps the first and last resolved keys when the offer exceeds a u16 section" do
+      count = 11_000
+      keys = for id <- 1..count, do: %{codepoint: 65_536 + id, modifiers: 0, preview: :none}
+      model = %Picker{visible?: true, keys: keys}
+
+      <<@op_gui_picker, 7::8, rest::binary>> = PickerEncoder.encode_command(model)
+      {sections, _preview} = take_sections(rest, 7, %{})
+
+      middle_size = 6 * (count - 2)
+      last = 65_536 + count
+
+      assert <<^count::32, 65_537::32, 0, 0, _::binary-size(^middle_size), ^last::32, 0, 0>> =
+               sections[0x08]
     end
 
     test "a picker offering next steps adds its empty section" do
@@ -317,7 +338,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
   # trailing remainder (the gui_picker_preview command).
   defp take_sections(rest, 0, acc), do: {acc, rest}
 
-  defp take_sections(<<id::8, len::16, payload::binary-size(len), rest::binary>>, n, acc) do
+  defp take_sections(<<id::8, len::32, payload::binary-size(len), rest::binary>>, n, acc) do
     take_sections(rest, n - 1, Map.put(acc, id, payload))
   end
 end

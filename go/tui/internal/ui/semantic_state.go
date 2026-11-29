@@ -90,7 +90,7 @@ func (m *Model) reconcileFileTree(tree protocol.FileTree) {
 	for _, row := range tree.Rows {
 		retained[row.ID] = struct{}{}
 	}
-	m.localPresentation.reconcileIdentity(presentationFileTree, tree.Generation, tree.Selected, retained, tree.Visible)
+	m.localPresentation.reconcileIdentity(presentationFileTree, presentationIdentity{generation: tree.Generation, itemID: tree.Selected}, retained, tree.Visible)
 }
 
 func (m *Model) reconcileCompletion(completion protocol.Completion) {
@@ -98,7 +98,7 @@ func (m *Model) reconcileCompletion(completion protocol.Completion) {
 	for _, item := range completion.Items {
 		retained[item.ID] = struct{}{}
 	}
-	m.localPresentation.reconcileIdentity(presentationCompletion, completion.Generation, completion.SelectedID, retained, completion.Visible)
+	m.localPresentation.reconcileIdentity(presentationCompletion, presentationIdentity{generation: completion.Generation, itemID: completion.SelectedID}, retained, completion.Visible)
 }
 
 func (m *Model) reconcilePicker(picker protocol.Picker) {
@@ -112,7 +112,7 @@ func (m *Model) reconcilePicker(picker protocol.Picker) {
 	} else if int(picker.Selected) < len(picker.Items) {
 		committedID = pickerItemID(picker.Items[picker.Selected])
 	}
-	m.localPresentation.reconcileIdentity(presentationPicker, picker.Generation, committedID, retained, picker.Visible)
+	m.localPresentation.reconcileIdentity(presentationPicker, presentationIdentity{generation: picker.Generation, listRevision: picker.ListRevision, itemID: committedID}, retained, picker.Visible)
 }
 
 func (m *Model) applyFileTreeSelection(selection protocol.FileTreeSelection) {
@@ -192,7 +192,7 @@ func (m *Model) previewFileTreeNavigation(msg tea.KeyPressMsg) bool {
 		return false
 	}
 
-	m.localPresentation.setIdentityPreview(presentationFileTree, payload.Generation, payload.Rows[nextIndex].ID)
+	m.localPresentation.setIdentityPreview(presentationFileTree, presentationIdentity{generation: payload.Generation, itemID: payload.Rows[nextIndex].ID})
 	return true
 }
 
@@ -286,7 +286,7 @@ func (m *Model) previewCompletionNavigation(msg tea.KeyPressMsg) bool {
 		return false
 	}
 
-	m.localPresentation.setIdentityPreview(presentationCompletion, payload.Complete.Generation, payload.Complete.Items[next].ID)
+	m.localPresentation.setIdentityPreview(presentationCompletion, presentationIdentity{generation: payload.Complete.Generation, itemID: payload.Complete.Items[next].ID})
 	return true
 }
 
@@ -315,9 +315,9 @@ func (m *Model) localPreviewActivationPacket(msg tea.KeyPressMsg, component stri
 			return protocol.EncodeGUISemanticItemActivate(byte(presentationCompletion), 1, preview.generation, []byte(preview.itemID)), true
 		}
 	}
-	if preview, ok := m.localPresentation.identityPreview(presentationPicker); component == "picker" && ok {
+	if preview, ok := m.localPresentation.identityPreview(presentationPicker); component == "picker" && ok && m.pickerPendingInputSeq == 0 && !m.pickerAwaitingPaste {
 		// Remapped Enter and key sequences stay with the BEAM.
-		if picker, present := m.picker(); present && picker.Visible && picker.EnterSelects && picker.ModePrefix == "" && preview.generation == picker.Generation {
+		if picker, present := m.picker(); present && picker.Visible && picker.EnterSelects && picker.ModePrefix == "" && preview.generation == picker.Generation && preview.listRevision == picker.ListRevision {
 			index := pickerItemIndexByID(picker, preview.itemID)
 			if index >= 0 {
 				return pickerActivationPacket(preview.generation, picker.Items[index].ActivationID), true
@@ -335,44 +335,57 @@ func (m *Model) localPreviewActivationPacket(msg tea.KeyPressMsg, component stri
 }
 
 // previewPickerNavigation moves the local picker highlight for a key press already sent to the BEAM.
-// It moves only for a key the BEAM listed as picker movement, so the preview cannot disagree with the keymap: every other key edits the query or runs another command there.
-func (m *Model) previewPickerNavigation(keyPress []byte) bool {
+// Unpredicted input leaves selection to the BEAM until a sequenced key is acknowledged.
+func (m *Model) previewPickerNavigation(keyPress []byte, sequence uint32) bool {
+	if m.pickerPendingInputSeq != 0 || m.pickerAwaitingPaste {
+		m.pickerAwaitingPaste = false
+		m.pickerPendingInputSeq = sequence
+		return false
+	}
 	payload, ok := m.chrome[generated.OPGuiPicker]
-	if !ok || !payload.Picker.Visible || len(payload.Picker.Items) == 0 {
+	if !ok || !payload.Picker.Visible {
 		return false
 	}
 
-	delta, ok := pickerNavigationDelta(payload.Picker.MovementKeys, keyPress)
-	if !ok {
+	delta, ok := pickerNavigationDelta(payload.Picker.Keys, keyPress)
+	if !ok || len(payload.Picker.Items) == 0 {
+		m.pickerPendingInputSeq = sequence
+		m.localPresentation.discardIdentity(presentationPicker)
 		return false
 	}
 
 	current := m.effectivePickerIndex(payload.Picker)
-	next := pickerPreviewTarget(payload.Picker, current, delta)
+	next, inWindow := pickerPreviewTarget(payload.Picker, current, delta)
+	if !inWindow {
+		// Keep the last visible highlight, but Return must follow the BEAM past this window.
+		m.pickerPendingInputSeq = sequence
+		return false
+	}
 	if next == current {
 		return false
 	}
 
-	m.localPresentation.setIdentityPreview(presentationPicker, payload.Picker.Generation, pickerItemID(payload.Picker.Items[next]))
+	m.localPresentation.setIdentityPreview(presentationPicker, presentationIdentity{
+		generation: payload.Picker.Generation, listRevision: payload.Picker.ListRevision,
+		itemID: pickerItemID(payload.Picker.Items[next]),
+	})
 	return true
 }
 
-// pickerPreviewTarget returns the row a move of delta rows from current lands on, or current when there is nothing to preview.
-// The BEAM wraps a one-row move at the ends of the list, so the preview wraps with it, but only when the rows held are the whole list.
-// At the edge of a partial window the row the BEAM moves to is not here, so the highlight stays until the frame arrives.
-func pickerPreviewTarget(picker protocol.Picker, current, delta int) int {
+// pickerPreviewTarget returns the next row, or false when the BEAM moves beyond the window this frontend holds.
+func pickerPreviewTarget(picker protocol.Picker, current, delta int) (int, bool) {
 	count := len(picker.Items)
 	next := current + delta
 	if next >= 0 && next < count {
-		return next
+		return next, true
 	}
-	if !pickerHoldsWholeList(picker) || (delta != 1 && delta != -1) {
-		return min(max(next, 0), count-1)
+	if !pickerHoldsWholeList(picker) {
+		return 0, false
 	}
 	if next < 0 {
-		return count - 1
+		return count - 1, true
 	}
-	return 0
+	return 0, true
 }
 
 // pickerHoldsWholeList reports whether Items are every row the BEAM's selection can reach.
@@ -382,14 +395,22 @@ func pickerHoldsWholeList(picker protocol.Picker) bool {
 }
 
 // pickerNavigationDelta returns the row delta of an encoded key press when the BEAM listed that exact codepoint and modifiers as picker movement.
-func pickerNavigationDelta(keys []protocol.PickerMovementKey, keyPress []byte) (int, bool) {
+func pickerNavigationDelta(keys []generated.PickerKey, keyPress []byte) (int, bool) {
 	codepoint, modifiers, ok := protocol.KeyPressIdentity(keyPress)
 	if !ok {
 		return 0, false
 	}
 	for _, key := range keys {
-		if key.Codepoint == codepoint && key.Modifiers == modifiers {
-			return key.Delta, true
+		if key.Codepoint != codepoint || key.Modifiers != modifiers {
+			continue
+		}
+		switch key.Preview {
+		case generated.PickerKeyPreviewNext:
+			return 1, true
+		case generated.PickerKeyPreviewPrevious:
+			return -1, true
+		default:
+			return 0, false
 		}
 	}
 	return 0, false
@@ -456,7 +477,7 @@ func emptyStateNavigationDelta(key tea.Key) (int, bool) {
 }
 
 func (m Model) effectivePickerIndex(picker protocol.Picker) int {
-	if preview, ok := m.localPresentation.identityPreview(presentationPicker); ok && preview.generation == picker.Generation {
+	if preview, ok := m.localPresentation.identityPreview(presentationPicker); ok && preview.generation == picker.Generation && preview.listRevision == picker.ListRevision {
 		if index := pickerItemIndexByID(picker, preview.itemID); index >= 0 {
 			return index
 		}
