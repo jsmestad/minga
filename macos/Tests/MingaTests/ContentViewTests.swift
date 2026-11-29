@@ -1964,12 +1964,17 @@ struct ContentViewTests {
         #expect(shownTopLine(partial) == 33)
 
         // The fold opens again above the anchor: line 33 stays on top.
-        let lines = (5..<15).map { line in
-            GUIVisualRow(kind: .normal, rowId: UInt64(2_000 + line), bufLine: UInt32(line), contentHash: UInt32(2_000 + line), text: "line \(line)", spans: [])
+        // Each step is typed on its own line: one nested expression here is too much for the type checker.
+        let reopened: [GUIWindowRowDeltaEntry] = (5..<15).map { (line: Int) -> GUIWindowRowDeltaEntry in
+            let identity = 2_000 + line
+            let row = GUIVisualRow(
+                kind: .normal, rowId: UInt64(identity), bufLine: UInt32(line), contentHash: UInt32(identity),
+                text: "line \(line)", spans: []
+            )
+            return GUIWindowRowDeltaEntry.full(row)
         }
-        let opened = try splice(4, base: folded, to: plain, anchorTop: 32, [
-            GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: lines.map { .full($0) })
-        ])
+        let reopen = GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: reopened)
+        let opened = try splice(4, base: folded, to: plain, anchorTop: 32, [reopen])
         #expect(opened.content(for: 1)?.residentAnchorRank == 32)
         #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: opened).unconfirmedLines == 1)
         #expect(shownTopLine(opened) == 33)
