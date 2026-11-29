@@ -6,6 +6,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   alias Minga.RenderModel.Window.RowSplice
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentStore
+  alias MingaEditor.RenderModel.Window.RowLayout
   alias MingaEditor.RenderModel.Window.SourceOffsetMap
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.UI.FontRegistry
@@ -172,7 +173,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           hydration_reason: nil,
           retained_rows: %{},
           edit_deltas: [],
-          folds: folds,
+          layout: fold_layout(folds, count),
           keyframe?: false,
           font_registry: FontRegistry.new(),
           build_all: fn registry ->
@@ -184,6 +185,14 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         },
         overrides
       )
+    end
+
+    defp fold_layout(folds, count) do
+      folds
+      |> Enum.reduce(MingaEditor.FoldMap.new(), fn {first, last}, map ->
+        MingaEditor.FoldMap.fold(map, Minga.Editing.Fold.Range.new!(first, last))
+      end)
+      |> RowLayout.new(Decorations.new(), count)
     end
 
     defp folded_run(previous, ids, folds, overrides \\ %{}) do
@@ -208,7 +217,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert result.source_splices == [{10, 21, 21}]
       assert ResidentStore.size(closed.store) == 30
       assert ResidentStore.line_count(closed.store) == 50
-      assert closed.folds == [{10, 30}]
+      assert RowLayout.folds(closed.layout) == [{10, 30}]
 
       {fresh, _, _} = folded_run(nil, ids, [{10, 30}])
       assert ResidentStore.payloads(closed.store) == ResidentStore.payloads(fresh.store)
@@ -227,7 +236,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {opened, result, _} = folded_run(closed, ids, [{40, 45}])
 
       assert splice_shape(result) == [{10, 1, 21}]
-      assert opened.folds == [{40, 45}]
+      assert RowLayout.folds(opened.layout) == [{40, 45}]
 
       {fresh, _, _} = folded_run(nil, ids, [{40, 45}])
       assert ResidentStore.payloads(opened.store) == ResidentStore.payloads(fresh.store)

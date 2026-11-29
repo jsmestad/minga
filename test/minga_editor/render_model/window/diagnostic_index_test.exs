@@ -74,6 +74,30 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
            ]
   end
 
+  test "a diagnostic on line 0 under virtual rows starts on line 0's own row, and is found again from that row" do
+    # Two virtual rows above line 0, line 0, a virtual row below it, then line 1: line 0's group is ranks 0 to 3.
+    rows = [
+      virtual_entry(0, 0, "lens one"),
+      virtual_entry(0, 1, "lens two"),
+      entry(0, "zero"),
+      virtual_entry(0, 2, "under zero"),
+      entry(1, "one")
+    ]
+
+    index =
+      DiagnosticIndex.build(
+        [diagnostic(0, 1, 3, :utf8), diagnostic(1, 0, 2, :utf8)],
+        resident_entries(rows, 2, 1)
+      )
+
+    zero = %DiagnosticRange{start_row: 2, start_col: 1, end_row: 2, end_col: 3, severity: :error}
+    one = %DiagnosticRange{start_row: 4, start_col: 0, end_row: 4, end_col: 2, severity: :error}
+
+    assert DiagnosticIndex.to_ranges(index) == [zero, one]
+    assert DiagnosticIndex.ranges_at(index, [2]) == [zero]
+    assert DiagnosticIndex.ranges_at(index, [4, 2]) == [zero, one]
+  end
+
   test "omits diagnostics with either endpoint outside the resident store" do
     index =
       DiagnosticIndex.build(
@@ -367,6 +391,19 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
       indent_width: 0,
       row_width: String.length(text)
     }
+  end
+
+  # A virtual row in line `line`'s store group: it stands for no line.
+  defp virtual_entry(line, slot, text) do
+    entry = entry(line, text)
+
+    row = %Row{
+      entry.row
+      | row_id: Row.stable_decoration_id(:virtual_line, line, slot),
+        row_type: :virtual_line
+    }
+
+    %VisualRow{entry | row: row}
   end
 
   defp row(line, text) do

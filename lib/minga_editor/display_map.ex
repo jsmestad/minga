@@ -255,6 +255,20 @@ defmodule MingaEditor.DisplayMap do
     for {first, last, _kind} <- merged_folds(fold_map, decorations), do: {first, last}
   end
 
+  @doc """
+  Returns the closed folds a display shows, as `closed_folds/2` does, with the kind of header each one draws: a
+  window fold's header shows its first line with a summary, a decoration fold's header shows only the summary.
+  """
+  @spec closed_fold_headers(FoldMap.t(), Decorations.t()) ::
+          [{non_neg_integer(), non_neg_integer(), :window | :decoration}]
+  def closed_fold_headers(fold_map, decorations) do
+    for {first, last, kind} <- merged_folds(fold_map, decorations),
+        do: {first, last, header(kind)}
+  end
+
+  defp header({:fold_start, _hidden}), do: :window
+  defp header({:decoration_fold, _fold}), do: :decoration
+
   @spec merged_folds(FoldMap.t(), Decorations.t()) :: [fold()]
   defp merged_folds(fold_map, decorations) do
     window_folds =

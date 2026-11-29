@@ -16,6 +16,8 @@ defmodule MingaEditor.RenderPipeline.Scroll do
     Per-window data consumed by the pure scroll and content stages.
 
     Bundles the viewport, buffer snapshot, cursor positions, gutter dimensions, buffer options, and pre-fetched signs for one window. Downstream render stages consume this struct instead of making GenServer calls.
+
+    `row_layout` is the frame's `MingaEditor.RenderModel.Window.RowLayout` for an unwrapped window with no block decoration: which rows each line shows. The scroll stage admits residence, anchors the top and follows the cursor in its rows, and the builder lays the resident store out from the same value. It is nil for a wrapped window and for one that shows a block decoration.
     """
 
     alias MingaEditor.DisplayMap
@@ -71,7 +73,8 @@ defmodule MingaEditor.RenderPipeline.Scroll do
       full_refresh: true,
       full_residence: false,
       scroll_seq: 0,
-      line_identity: nil
+      line_identity: nil,
+      row_layout: nil
     ]
 
     @type t :: %__MODULE__{
@@ -102,7 +105,8 @@ defmodule MingaEditor.RenderPipeline.Scroll do
             full_refresh: boolean(),
             full_residence: boolean(),
             scroll_seq: non_neg_integer(),
-            line_identity: Minga.RenderModel.Window.LineIdentity.t() | nil
+            line_identity: Minga.RenderModel.Window.LineIdentity.t() | nil,
+            row_layout: MingaEditor.RenderModel.Window.RowLayout.t() | nil
           }
   end
 

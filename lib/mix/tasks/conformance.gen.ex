@@ -165,6 +165,7 @@ defmodule Mix.Tasks.Conformance.Gen do
       structural_insert_preserves_identity(),
       resident_fold_source_lines(),
       resident_leading_virtual_rows(),
+      resident_virtual_rows_after_fold(),
       wrapped_resident_fold_source_lines(),
       ref_miss_full_recovery(),
       cursor_only_overlay_delta(),
@@ -396,11 +397,14 @@ defmodule Mix.Tasks.Conformance.Gen do
 
     win = resident_window(rows, 3, full_refresh: true)
 
+    # Anchored on the second virtual row above line 0: line 0's group starts at rank 0, so the offset is 1.
+    inside_run = resident_window(rows, 3, full_refresh: true, offset: 1)
+
     transcript(
       "resident_leading_virtual_rows",
       "store",
       %{swift: true, go: true},
-      "A resident store that begins with two virtual rows. They belong to line 0's group, so that group starts at rank 0 while the row that carries its count, and its gutter entry, is at rank 2. A virtual row after a line belongs to that line.",
+      "A resident store that begins with two virtual rows. They belong to line 0's group, so that group starts at rank 0 while the row that carries its count, and its gutter entry, is at rank 2. A virtual row after a line belongs to that line. An anchor inside the leading run counts from rank 0.",
       [
         frame(
           @op_window_content,
@@ -410,7 +414,103 @@ defmodule Mix.Tasks.Conformance.Gen do
             "store_present" => true,
             "rows" => rows_expect(rows),
             "anchor" => anchor(win),
-            "line_ranks" => [line_rank(0, 0, 2), line_rank(1, 3, 3), line_rank(2, 5, 5)]
+            "line_ranks" => [line_rank(0, 0, 2), line_rank(1, 3, 3), line_rank(2, 5, 5)],
+            "scroll_bounds" => %{"anchor_rank" => 0, "max_top_rank" => length(rows) - 1}
+          }
+        ),
+        frame(
+          @op_window_content,
+          "the same store anchored on the second virtual row above line 0",
+          WindowEncoder.encode_window_content(inside_run),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(rows),
+            "anchor" => anchor(inside_run),
+            "scroll_bounds" => %{"anchor_rank" => 1, "max_top_rank" => length(rows) - 1}
+          }
+        )
+      ]
+    )
+  end
+
+  # A store a resident window with code lenses and a closed fold holds (#4388): lines 0 to 9, a fold over lines 10 to
+  # 20, a virtual row above line 21, lines 21 to 25, two virtual rows below line 25, then lines 26 to 39. The row
+  # above line 21 is known by line 21 but sits in the fold header's group, the row before it, so its line is 10.
+  @spec virtual_rows_after_fold(String.t()) :: [Row.t()]
+  defp virtual_rows_after_fold(lens) do
+    Enum.map(0..9, &source_row(&1, &1, "line #{&1}")) ++
+      [fold_row(10, "def run do ··· folded", 11), Row.reposition(virtual_row(21, 0, lens), 10)] ++
+      Enum.map(21..25, &source_row(&1, &1, "line #{&1}")) ++
+      [virtual_row(25, 0x0800_0000, "note one"), virtual_row(25, 0x0800_0001, "note two")] ++
+      Enum.map(26..39, &source_row(&1, &1, "line #{&1}"))
+  end
+
+  @spec resident_virtual_rows_after_fold() :: transcript()
+  defp resident_virtual_rows_after_fold do
+    rows = virtual_rows_after_fold("run test")
+    # Anchored on line 25, two rows into its group: the second note below it, at rank 16 + 2.
+    win = resident_window(rows, 40, full_refresh: true, top: 25, offset: 2, content_height: 10)
+
+    changed = virtual_rows_after_fold("debug test")
+    changed_win = resident_window(changed, 40, full_refresh: false, top: 25, offset: 2)
+
+    {lens_delta, _refs?} =
+      WindowEncoder.encode_rows_delta(
+        changed_win,
+        RowDelta.from_snapshots(rows, changed),
+        hashes(rows)
+      )
+
+    transcript(
+      "resident_virtual_rows_after_fold",
+      "input",
+      %{swift: true, go: true},
+      "A resident store with a closed fold and virtual rows, as a window with code lenses holds it. The virtual row above the first line after the fold belongs to the fold header's group, so that line's group starts at its own row. The committed anchor is line 25 and the second row of its group, a virtual row below it: the top rank is the rank of line 25's row plus two, and a pointer on that row reports line 25. A new text for the row above the line after the fold replaces the fold header's group and keeps every rank.",
+      [
+        frame(
+          @op_window_content,
+          "resident keyframe anchored two rows into line 25's group",
+          WindowEncoder.encode_window_content(win),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(rows),
+            "anchor" => anchor(win),
+            "line_ranks" => [
+              line_rank(10, 10, 10),
+              line_rank(20, 10, 10),
+              line_rank(21, 12, 12),
+              line_rank(25, 16, 16),
+              line_rank(26, 19, 19)
+            ],
+            "scroll_bounds" => %{"anchor_rank" => 18, "max_top_rank" => length(rows) - 1}
+          }
+        ),
+        %{
+          "kind" => "pointer",
+          "window_id" => 1,
+          "pointer_row" => 0,
+          "pointer_col" => 3,
+          "expect" => %{
+            # Rank 18 is the second virtual row below line 25, which reports the line of its group.
+            "normalized_buffer_line" => 25
+          }
+        },
+        %{
+          "kind" => "pointer",
+          "window_id" => 1,
+          "pointer_row" => 1,
+          "pointer_col" => 3,
+          "expect" => %{"normalized_buffer_line" => 26}
+        },
+        frame(
+          @op_rows_delta,
+          "the virtual row above the line after the fold gets new text",
+          lens_delta,
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(changed),
+            "line_ranks" => [line_rank(20, 10, 10), line_rank(21, 12, 12)],
+            "scroll_bounds" => %{"anchor_rank" => 18, "max_top_rank" => length(changed) - 1}
           }
         )
       ]
@@ -1865,7 +1965,8 @@ defmodule Mix.Tasks.Conformance.Gen do
     viewport = %{
       win.geometry.viewport
       | total_lines: total_lines,
-        total_visual_rows: length(rows)
+        total_visual_rows: length(rows),
+        visual_row_offset: Keyword.get(opts, :offset, 0)
     }
 
     %{

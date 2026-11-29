@@ -1322,9 +1322,12 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
              |> Enum.map(& &1.row_id) == decoration_ids
     end
 
+    # Decoration row slots belong to the windowed path. An unwrapped window with virtual lines becomes resident on its
+    # second frame and names its virtual rows by position (#4388), so these windows wrap, which keeps them windowed.
     test "row-slot exhaustion resets content epoch before rebuilding decoration identities" do
       state = gui_state(content: "line")
       buffer = state.workspace.buffers.active
+      {:ok, true} = BufferProcess.set_option(buffer, :wrap, true)
 
       _id =
         BufferProcess.add_virtual_text(buffer, {0, 0},
@@ -1361,6 +1364,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     test "virtual line row IDs stay stable when earlier siblings are removed" do
       state = gui_state(content: "line\nnext")
       buffer = state.workspace.buffers.active
+      {:ok, true} = BufferProcess.set_option(buffer, :wrap, true)
 
       first_id =
         BufferProcess.add_virtual_text(buffer, {0, 0},

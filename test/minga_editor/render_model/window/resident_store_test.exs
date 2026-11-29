@@ -267,7 +267,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
   # ── Property (a) + (b): incremental == from-scratch after every step ─────
 
   describe "groups: rows that stand for zero, one or many source lines" do
-    # A list oracle: each row's group line and the first rank of its group, in order.
+    # A list oracle: each row's group line and the first rank of its group, in order. Line 0's group begins at
+    # rank 0, so a leading run of zero-line rows belongs to it (docs/GUI_PROTOCOL.md, "Resident source lines").
     defp grouped_oracle(weights) do
       {rows, _state} =
         weights
@@ -275,6 +276,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
         |> Enum.map_reduce({0, 0, 0}, fn
           {0, _rank}, {line, start_rank, next_line} ->
             {{line, start_rank}, {line, start_rank, next_line}}
+
+          {count, _rank}, {_line, _start_rank, 0} ->
+            {{0, 0}, {0, 0, count}}
 
           {count, rank}, {_line, _start_rank, next_line} ->
             {{next_line, rank}, {next_line, rank, next_line + count}}
@@ -316,19 +320,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
                Enum.map(rows, fn {line, _start_rank} -> line end)
 
       starts =
-        for {{count, rank}, {line, _}} <- Enum.zip(Enum.with_index(weights), rows),
+        for {{count, _rank}, {line, start_rank}} <- Enum.zip(Enum.with_index(weights), rows),
             count > 0,
-            do: {line, count, rank}
+            do: {line, count, start_rank}
 
       next_ranks = starts |> Enum.drop(1) |> Enum.map(&elem(&1, 2)) |> Enum.concat([size])
 
       for {{line, count, rank}, next_rank} <- Enum.zip(starts, next_ranks) do
         assert ResidentStore.line_extent(store, line) == {rank, next_rank - rank}
+        assert ResidentStore.visual_rank(store, line) == rank
 
-        # Every line the group stands for resolves to its first row; only its first line has rows of its own.
+        # Every line the group stands for resolves to its counted row; only its first line has rows of its own.
+        counted = ResidentStore.count_row_rank(store, line)
+
         for hidden <- Enum.uniq([line + 1, line + div(count, 2), line + count - 1]),
             hidden > line and hidden < line + count do
-          assert ResidentStore.visual_rank(store, hidden) == rank
+          assert ResidentStore.count_row_rank(store, hidden) == counted
           assert ResidentStore.line_extent(store, hidden) == nil
           assert ResidentStore.source_row(store, hidden) == :error
         end
@@ -356,8 +363,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
               ops <- list_of(grouped_op_gen(), max_length: 12),
               max_runs: 60
             ) do
-        # The first row always starts a group: what rows before the first group mean is not decided yet.
-        initial = [1 | initial]
+        # The document has at least one line; rows before it are a leading run of line 0's group.
+        initial = if Enum.sum(initial) == 0, do: initial ++ [1], else: initial
         ids = Stream.iterate(0, &(&1 + 1))
         entries = Enum.zip_with(initial, Enum.take(ids, length(initial)), &weighted_entry(&2, &1))
         store = ResidentStore.from_entries(entries)
@@ -365,17 +372,22 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
 
         Enum.reduce(ops, {store, initial, length(initial)}, fn {position, delete, inserted},
                                                                {store, weights, next_id} ->
-          start = 1 + rem(position, length(weights))
+          start = rem(position, length(weights) + 1)
           delete = min(delete, length(weights) - start)
 
           new_entries =
             Enum.with_index(inserted, fn weight, i -> weighted_entry(next_id + i, weight) end)
 
-          store = ResidentStore.replace_range(store, start, delete, new_entries)
-          weights = Enum.take(weights, start) ++ inserted ++ Enum.drop(weights, start + delete)
+          spliced = Enum.take(weights, start) ++ inserted ++ Enum.drop(weights, start + delete)
 
-          assert_matches_oracle(store, weights)
-          {store, weights, next_id + length(inserted)}
+          # A store always stands for at least one line, so a splice that would remove the last one is skipped.
+          if Enum.sum(spliced) > 0 do
+            store = ResidentStore.replace_range(store, start, delete, new_entries)
+            assert_matches_oracle(store, spliced)
+            {store, spliced, next_id + length(inserted)}
+          else
+            {store, weights, next_id}
+          end
         end)
       end
     end
@@ -393,10 +405,54 @@ defmodule MingaEditor.RenderModel.Window.ResidentStoreTest do
       assert ResidentStore.count_row_rank(store, 0) == 2
       assert ResidentStore.count_row_rank(store, 1) == 3
 
-      # The group lookup already lands on the counted row; the two differ only at the end-of-file boundary.
-      assert ResidentStore.visual_rank(store, 0) == 2
+      # Line 0's group begins at rank 0 and takes the leading run; every other group begins at its counted row.
+      assert ResidentStore.visual_rank(store, 0) == 0
+      assert ResidentStore.visual_rank(store, 1) == 3
       assert ResidentStore.visual_rank(store, 2) == 4
       assert ResidentStore.count_row_rank(store, 2) == nil
+    end
+
+    test "every row of line 0's group is anchored on line 0 with an offset from rank 0" do
+      # Two virtual rows above line 0, line 0's own row, a virtual row below it, then line 1 and its row below.
+      store = weighted_store([0, 0, 1, 0, 1, 0])
+
+      assert for(rank <- 0..5, do: ResidentStore.anchor_at(store, rank)) == [
+               {0, 0},
+               {0, 1},
+               {0, 2},
+               {0, 3},
+               {1, 0},
+               {1, 1}
+             ]
+
+      # Every offset is below the row count of its group, which is what a frontend checks.
+      assert ResidentStore.line_extent(store, 0) == {0, 4}
+      assert ResidentStore.line_extent(store, 1) == {4, 2}
+      assert ResidentStore.source_row(store, 0) == ResidentStore.payload_at(store, 2)
+    end
+
+    test "a store without a leading run anchors line 0's rows as before" do
+      store = weighted_store([1, 0, 1])
+
+      assert for(rank <- 0..2, do: ResidentStore.anchor_at(store, rank)) == [
+               {0, 0},
+               {0, 1},
+               {1, 0}
+             ]
+
+      assert ResidentStore.line_extent(store, 0) == {0, 2}
+      assert ResidentStore.visual_rank(store, 0) == 0
+    end
+
+    test "a leading run longer than a chunk is anchored on line 0 throughout" do
+      store = weighted_store(List.duplicate(0, 130) ++ [1, 0, 1])
+
+      for rank <- [0, 63, 64, 129, 130, 131] do
+        assert ResidentStore.anchor_at(store, rank) == {0, rank}
+      end
+
+      assert ResidentStore.anchor_at(store, 132) == {1, 0}
+      assert ResidentStore.line_extent(store, 0) == {0, 132}
     end
 
     test "a leading run that fills whole chunks is stepped over" do

@@ -330,7 +330,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
     annotations
     |> Enum.sort_by(fn annotation -> {annotation.line, annotation.priority} end)
     |> Enum.flat_map(fn annotation ->
-      case ResidentStore.visual_rank(store, annotation.line) do
+      case ResidentStore.count_row_rank(store, annotation.line) do
         rank when is_integer(rank) and rank >= first and rank < last ->
           [
             %Annotation{
@@ -428,7 +428,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
         {:char, {line_row(store, start_line), start_col}, {line_row(store, end_line), end_col}}
       )
 
-  defp line_row(store, line), do: ResidentStore.visual_rank(store, line) || line
+  # The row a line shows on: the row that carries its count, after any virtual rows above it.
+  defp line_row(store, line), do: ResidentStore.count_row_rank(store, line) || line
 
   defp row_selection({:line, start_row, end_row}),
     do: %Selection{type: :line, start_row: start_row, start_col: 0, end_row: end_row, end_col: 0}
