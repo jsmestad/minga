@@ -158,6 +158,8 @@ defmodule Minga.Protocol.Opcodes do
   def document_symbols, do: 0x3E
   @spec parse_complete() :: non_neg_integer()
   def parse_complete, do: 0x3F
+  @spec highlight_line_spans() :: non_neg_integer()
+  def highlight_line_spans, do: 0x41
 
   # Gui Chrome
   @spec gui_tab_bar() :: non_neg_integer()

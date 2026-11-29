@@ -684,6 +684,14 @@ name = "parse_complete"
 value = 0x3F
 direction = "parser_to_beam"
 
+# The spans of a highlight_spans result grouped by line, each clipped to the line, sent right after it (#4475).
+# 0x30-0x3F are taken, so it follows set_tags_query.
+[[opcodes]]
+category = "parser_responses"
+name = "highlight_line_spans"
+value = 0x41
+direction = "parser_to_beam"
+
 # Native GUI chrome and forward-compatible GUI commands.
 [[opcodes]]
 category = "gui_chrome"

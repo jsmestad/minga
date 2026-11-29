@@ -80,6 +80,10 @@ defmodule Minga.Parser.ManagerTest do
 
       assert Enum.find_index(kinds, &(&1 == :highlight_spans)) <
                Enum.find_index(kinds, &(&1 == :fold_ranges))
+
+      # The same spans grouped by line come right after them (#4475).
+      assert Enum.find_index(kinds, &(&1 == :highlight_line_spans)) ==
+               Enum.find_index(kinds, &(&1 == :highlight_spans)) + 1
     end
 
     test "an edit's parse ends with parse_complete after its fold ranges" do
@@ -91,6 +95,24 @@ defmodule Minga.Parser.ManagerTest do
       :ok = Minga.Buffer.apply_edit(buffer, 1, 6, 1, 8, "bar")
 
       assert :fold_ranges in parse_results(buffer)
+    end
+
+    test "a parse's line spans reach subscribers with its spans' correlation and expand to them" do
+      server = start_parser_manager()
+      :ok = Manager.subscribe(server)
+      content = "defmodule Foo do\n  @doc \"\"\"\n  Docs\n  \"\"\"\n  def bar, do: :ok\nend\n"
+      buffer = setup_buffer(server, content)
+
+      assert_receive {:minga_highlight,
+                      {:buffer_event, ^buffer, correlation, {:highlight_spans, spans}}},
+                     2_000
+
+      assert_receive {:minga_highlight,
+                      {:buffer_event, ^buffer, ^correlation, {:highlight_line_spans, lines}}},
+                     2_000
+
+      assert spans != []
+      assert Minga.Language.Highlight.LineSpans.expand(lines, content) == {:ok, spans}
     end
   end
 

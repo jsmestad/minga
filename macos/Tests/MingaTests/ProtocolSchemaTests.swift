@@ -130,7 +130,7 @@ struct ProtocolSchemaSwiftTests {
     @Test("Parser response opcode constants match schema")
     func parserResponseOpcodes() throws {
         let schema = try loadSchema()
-        try expectOpcodes(schema, "parser_responses", [("highlight_spans", OP_HIGHLIGHT_SPANS), ("highlight_names", OP_HIGHLIGHT_NAMES), ("grammar_loaded", OP_GRAMMAR_LOADED), ("language_at_response", OP_LANGUAGE_AT_RESPONSE), ("injection_ranges", OP_INJECTION_RANGES), ("text_width", OP_TEXT_WIDTH), ("fold_ranges", OP_FOLD_RANGES), ("indent_result", OP_INDENT_RESULT), ("textobject_result", OP_TEXTOBJECT_RESULT), ("textobject_positions", OP_TEXTOBJECT_POSITIONS), ("conceal_spans", OP_CONCEAL_SPANS), ("request_reparse", OP_REQUEST_REPARSE), ("match_item_result", OP_MATCH_ITEM_RESULT), ("node_info", OP_NODE_INFO), ("document_symbols", OP_DOCUMENT_SYMBOLS)])
+        try expectOpcodes(schema, "parser_responses", [("highlight_spans", OP_HIGHLIGHT_SPANS), ("highlight_names", OP_HIGHLIGHT_NAMES), ("grammar_loaded", OP_GRAMMAR_LOADED), ("language_at_response", OP_LANGUAGE_AT_RESPONSE), ("injection_ranges", OP_INJECTION_RANGES), ("text_width", OP_TEXT_WIDTH), ("fold_ranges", OP_FOLD_RANGES), ("indent_result", OP_INDENT_RESULT), ("textobject_result", OP_TEXTOBJECT_RESULT), ("textobject_positions", OP_TEXTOBJECT_POSITIONS), ("conceal_spans", OP_CONCEAL_SPANS), ("request_reparse", OP_REQUEST_REPARSE), ("match_item_result", OP_MATCH_ITEM_RESULT), ("node_info", OP_NODE_INFO), ("document_symbols", OP_DOCUMENT_SYMBOLS), ("highlight_line_spans", OP_HIGHLIGHT_LINE_SPANS)])
     }
 
     @Test("GUI chrome opcode constants match schema")

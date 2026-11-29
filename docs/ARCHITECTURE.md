@@ -742,6 +742,7 @@ sequenceDiagram
 
     Zig->>Parser: 0x31 highlight_names
     Zig->>Parser: 0x30 highlight_spans
+    Zig->>Parser: 0x41 highlight_line_spans (the same spans by line, not read by the editor yet)
     Parser->>Ed: spans + capture names
     Zig->>Parser: 0x36 fold_ranges, 0x39 textobject_positions, 0x3E document_symbols
     Zig->>Parser: 0x3F parse_complete

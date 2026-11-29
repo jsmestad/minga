@@ -10,10 +10,14 @@
 //! openers) inserted or deleted near line starts, line ends and just after block openers, newlines inserted, line
 //! breaks deleted, and identifiers renamed in place, which changes no syntax but can flip a query predicate. Every case
 //! is generated from a fixed seed that the failure message prints, so one case replays alone.
+//!
+//! Every result, cold and incremental, is also encoded as highlight_line_spans (#4475) and must expand back to exactly
+//! its spans, with every line's records equal to a brute-force clipping of the spans (`line_spans_test.zig`).
 
 const std = @import("std");
 const highlighter_mod = @import("highlighter.zig");
 const protocol = @import("protocol.zig");
+const line_spans_test = @import("line_spans_test.zig");
 
 const Highlighter = highlighter_mod.Highlighter;
 const HighlightResult = highlighter_mod.HighlightResult;
@@ -99,6 +103,8 @@ const Stats = struct {
     edits: usize = 0,
     edits_by_kind: [@typeInfo(EditKind).@"enum".fields.len]usize = @splat(0),
     known_failures_seen: [known_failures.len]bool = @splat(false),
+    /// Results whose highlight_line_spans frame was checked against their spans.
+    line_span_checks: usize = 0,
 };
 
 test "highlight equivalence: every grammar with a highlight query has a fixture" {
@@ -146,6 +152,8 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     // Every edit must have reached the incremental reparse; a parse from nothing would make the comparison vacuous.
     try std.testing.expect(stats.edits > 0);
     try std.testing.expectEqual(stats.edits, stats.incremental_parses);
+    // Every incremental result and every parse from nothing was checked as line spans.
+    try std.testing.expect(stats.line_span_checks > stats.edits);
     for (stats.edits_by_kind, 0..) |count, kind| {
         if (count > 0) continue;
         std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @enumFromInt(kind)))});
@@ -186,7 +194,7 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
 
     var source = try alloc.dupe(u8, grammar.source);
     defer alloc.free(source);
-    try parseFromNothing(hl, source);
+    try parseFromNothing(hl, source, stats);
 
     const edit_count = rng.intRangeAtMost(u64, min_edits_per_case, max_edits_per_case);
     for (0..edit_count) |edit_index| {
@@ -196,6 +204,7 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         try reparse(hl, source, edited, edit, stats);
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
+        try expectLineSpans(edited, incremental.spans, stats);
 
         const before = source;
         source = edited;
@@ -204,16 +213,23 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = case_index, .edit_index = edit_index, .edit = edit, .before = before, .buffer = null };
         switch (try compareWithColdParse(hl, &incremental, cold, source, failure, stats)) {
             .equal => {},
-            .known_failure => try parseFromNothing(hl, source),
+            .known_failure => try parseFromNothing(hl, source, stats),
         }
     }
 }
 
 /// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight.
-fn parseFromNothing(hl: *Highlighter, source: []const u8) !void {
+fn parseFromNothing(hl: *Highlighter, source: []const u8, stats: *Stats) !void {
     try hl.parse(source);
     var result = try hl.highlightWithInjections();
-    result.deinit();
+    defer result.deinit();
+    try expectLineSpans(source, result.spans, stats);
+}
+
+/// The result's spans grouped by line must expand back to exactly the spans.
+fn expectLineSpans(source: []const u8, spans: []const Span, stats: *Stats) !void {
+    stats.line_span_checks += 1;
+    try line_spans_test.expectLineSpansMatch(std.testing.allocator, source, spans);
 }
 
 const BufferSlot = struct {
@@ -255,7 +271,7 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
 
     for (&slots) |*slot| {
         slot.install(hl);
-        try parseFromNothing(hl, slot.source);
+        try parseFromNothing(hl, slot.source, stats);
         slot.save(hl);
     }
 
@@ -275,11 +291,12 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
 
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
+        try expectLineSpans(slot.source, incremental.spans, stats);
 
         const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = cases_per_grammar, .edit_index = step, .edit = edit, .before = before, .buffer = slot.id };
         switch (try compareWithColdParse(hl, &incremental, cold, slot.source, failure, stats)) {
             .equal => {},
-            .known_failure => try parseFromNothing(hl, slot.source),
+            .known_failure => try parseFromNothing(hl, slot.source, stats),
         }
     }
 }
