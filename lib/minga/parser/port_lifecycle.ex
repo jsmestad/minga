@@ -90,18 +90,36 @@ defmodule Minga.Parser.PortLifecycle do
   @doc """
   Writes one unit of work and records it in `in_flight`.
 
-  The commands go in one frame and the unit's barrier in a second frame, so the barrier is read even when the parser rejects a command in the first. The stall timer is armed when the unit is the only unanswered one.
+  The commands go in one frame and the unit's barrier in a second frame, so the barrier is read even when the parser rejects a command in the first. The stall timer is armed when the unit is the only unanswered one. `budget_ms` is the time budget the commands carry (0 for none); it moves the unit's stall deadline past the budget (`InFlight.record/4`).
   """
-  @spec write_unit(port() | nil, InFlight.t(), InFlight.owner(), [binary()]) :: write_result()
-  def write_unit(nil, _in_flight, _owner, _commands), do: :closed
+  @spec write_unit(port() | nil, InFlight.t(), InFlight.owner(), [binary()], non_neg_integer()) ::
+          write_result()
+  def write_unit(port, in_flight, owner, commands, budget_ms \\ 0)
 
-  def write_unit(port, in_flight, owner, commands) do
+  def write_unit(nil, _in_flight, _owner, _commands, _budget_ms), do: :closed
+
+  def write_unit(port, in_flight, owner, commands, budget_ms) do
     barrier_id = InFlight.next_id(in_flight)
 
     with :ok <- write(port, commands),
          :ok <- write(port, [InFlight.barrier_command(barrier_id)]) do
-      in_flight = InFlight.record(in_flight, barrier_id, owner)
+      in_flight = InFlight.record(in_flight, barrier_id, owner, budget_ms)
       {:ok, arm_watchdog(in_flight)}
+    end
+  end
+
+  @doc """
+  Marks the head unit as reported stopped by its time budget, and re-arms its stall timer with the plain stall timeout: the parser has proved it is alive, and only the unit's barrier answer is outstanding.
+
+  Returns the unit's owner as it was before the report, or `:unknown` when there is no unreported head unit.
+  """
+  @spec report_unit(InFlight.t()) :: {:ok, InFlight.owner(), InFlight.t()} | :unknown
+  def report_unit(in_flight) do
+    with {barrier_id, _owner} <- InFlight.head(in_flight),
+         {:ok, owner, in_flight} <- InFlight.report(in_flight, barrier_id) do
+      {:ok, owner, in_flight |> cancel_watchdog() |> arm_watchdog()}
+    else
+      _idle_or_reported -> :unknown
     end
   end
 
@@ -224,7 +242,7 @@ defmodule Minga.Parser.PortLifecycle do
   defp arm_watchdog(in_flight) do
     case {InFlight.watchdog(in_flight), InFlight.head(in_flight)} do
       {nil, {barrier_id, _owner}} ->
-        timeout = InFlight.stall_timeout_ms(in_flight)
+        timeout = InFlight.head_stall_ms(in_flight)
         timer_ref = Process.send_after(self(), {:parser_stalled, barrier_id}, timeout)
         InFlight.watch(in_flight, barrier_id, timer_ref)
 

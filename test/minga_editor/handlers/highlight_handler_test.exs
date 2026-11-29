@@ -721,6 +721,45 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert :render in effects
     end
 
+    # The parser stops a parse in its fold query after it wrote the highlights (#4476): they reach the editor with the
+    # parse's correlation, then the manager's quarantine signal, with no parse_complete in between.
+    test "a parse stopped by its budget after its highlights loses them, its folds and conceals, and is settled" do
+      {state, buffer, generation} = highlighted_state()
+      state = apply_changes(state, buffer, [4])
+      stopped = EventCorrelation.new(generation, 5, 4)
+      regions = [%{start: 0, end: 1, language: "elixir"}]
+
+      state =
+        state
+        |> apply_message({:minga_highlight, {:fold_ranges, buffer, [{0, 1}]}})
+        |> apply_message(
+          {:minga_highlight,
+           {:buffer_event, buffer, stopped, {:highlight_line_spans, {record(2)}}}}
+        )
+        |> apply_message(
+          {:minga_highlight, {:buffer_event, buffer, stopped, {:injection_ranges, regions}}}
+        )
+
+      highlight = HighlightSync.get_highlight(state, buffer)
+      assert Highlight.syntax_matches?(highlight, 4)
+      refute Highlight.parse_settled?(highlight)
+      assert state.parser.injection_ranges[buffer] == regions
+
+      {state, effects} =
+        HighlightHandler.handle(
+          state,
+          {:minga_highlight, {:syntax_unavailable, buffer, generation}}
+        )
+
+      highlight = HighlightSync.get_highlight(state, buffer)
+      refute Highlight.has_line_spans?(highlight)
+      assert Highlight.parse_settled?(highlight)
+      assert active_window(state).fold_ranges == []
+      refute Map.has_key?(state.parser.injection_ranges, buffer)
+      assert {:conceal_spans, buffer, []} in effects
+      assert {:prettify_symbols, buffer} in effects
+    end
+
     test "the conceal effect it returns removes the buffer's tree-sitter conceals" do
       {state, hidden} = state_with_other_buffer(base_state())
       state = with_highlight(state, hidden)

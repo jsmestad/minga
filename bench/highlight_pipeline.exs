@@ -450,8 +450,7 @@ defmodule Minga.Bench.HighlightPipeline do
         "  #{pad(r["fixture"], 14)} #{pad(r["edit"], 11)} " <>
           "hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
-          "injected parses=#{c["injected_parses"]} (cold #{c["injected_cold_parses"]}, " <>
-          "kept #{c["injected_layers_kept"]}) " <>
+          "injected parses=#{c["injected_parses"]} (kept #{c["injected_layers_kept"]}) " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
           "requested positions=#{c["requests"]["textobject_target"]["captures"]} " <>
           "requested symbols=#{c["requests"]["document_symbols"]["captures"]} " <>

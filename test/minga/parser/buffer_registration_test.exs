@@ -143,7 +143,10 @@ defmodule Minga.Parser.BufferRegistrationTest do
       held?: [false, false, false, true, true],
       refuse_requests: [:idle, :idle, :idle, :same, :same],
       complete_parse: [:stale, :stale, :idle, :stale, :stale],
-      abandon_parse: [:stale, :stale, :idle, :stale, :stale]
+      abandon_parse: [:stale, :stale, {:retry, :idle}, :stale, :stale],
+      exceed_budget: [:stale, :stale, {:quarantined, 6}, :stale, :stale],
+      exceed_request_budget: [:counted, :counted, :counted, :counted, :counted],
+      answer_request: [:same, :same, :same, :same, :same]
     }
 
     for {transition, outcomes} <- @expectations,
@@ -233,14 +236,87 @@ defmodule Minga.Parser.BufferRegistrationTest do
         |> BufferRegistration.begin_parse(version, 6, true)
       end
 
-      {:ok, once} = registration_in(:idle) |> parse.(3) |> BufferRegistration.abandon_parse(3)
+      {:retry, once} = registration_in(:idle) |> parse.(3) |> BufferRegistration.abandon_parse(3)
       assert once.phase == :idle
-      {:ok, twice} = once |> parse.(4) |> BufferRegistration.abandon_parse(4)
+      {:quarantined, twice} = once |> parse.(4) |> BufferRegistration.abandon_parse(4)
       assert twice.phase == {:quarantined, 6}
       assert twice.strikes == 0
 
       {:ok, completed} = once |> parse.(4) |> BufferRegistration.complete_parse(4)
       assert completed.abandons == 0
+    end
+  end
+
+  describe "time budgets" do
+    test "a parse over its budget is a strike, and the strike that reaches the limit holds the buffer until a restart" do
+      max = BufferRegistration.max_strikes()
+
+      held =
+        Enum.reduce(1..max, registration_in(:idle), fn strike, registration ->
+          version = 10 + strike
+
+          {:ok, stopped} =
+            registration
+            |> BufferRegistration.mark_dirty(6 + strike)
+            |> BufferRegistration.await_snapshot(make_ref())
+            |> BufferRegistration.begin_parse(version, 6 + strike, true)
+            |> BufferRegistration.exceed_budget(version)
+
+          assert stopped.strikes == strike
+          assert BufferRegistration.quarantined?(stopped)
+          refute BufferRegistration.pumpable?(stopped)
+
+          if strike < max do
+            assert stopped.phase == {:quarantined, 6 + strike}
+            released = BufferRegistration.mark_dirty(stopped, 7 + strike)
+            assert released.phase == :idle
+            assert BufferRegistration.snapshot_cursor(released) == :full
+            released
+          else
+            stopped
+          end
+        end)
+
+      assert held.phase == {:quarantined, :until_restart}
+      assert BufferRegistration.mark_dirty(held, 1_000).phase == {:quarantined, :until_restart}
+    end
+
+    test "only the parse in flight can run out of budget" do
+      parsing = registration_in(:parsing)
+      assert BufferRegistration.exceed_budget(parsing, 4) == :stale
+      assert {:ok, _stopped} = BufferRegistration.exceed_budget(parsing, 3)
+    end
+
+    test "#{BufferRegistration.max_slow_requests()} slow requests in a row refuse requests, and an answer in between clears the count" do
+      max = BufferRegistration.max_slow_requests()
+      idle = registration_in(:idle)
+
+      almost =
+        Enum.reduce(1..(max - 1), idle, fn _slow, registration ->
+          {:counted, counted} = BufferRegistration.exceed_request_budget(registration)
+          counted
+        end)
+
+      assert almost.slow_requests == max - 1
+      assert BufferRegistration.accepts_requests?(almost)
+
+      answered = BufferRegistration.answer_request(almost)
+      assert answered.slow_requests == 0
+      {:counted, _again} = BufferRegistration.exceed_request_budget(answered)
+
+      {:refused, refused} = BufferRegistration.exceed_request_budget(almost)
+      refute BufferRegistration.accepts_requests?(refused)
+      refute BufferRegistration.quarantined?(refused)
+
+      # The parser lives on, so the buffer's parse state is kept, unlike a request death's restart.
+      assert refused.synced_sequence == idle.synced_sequence
+      refute refused.force_full?
+
+      assert {:counted, ^refused} = BufferRegistration.exceed_request_budget(refused)
+
+      released = BufferRegistration.release_holds(refused)
+      assert BufferRegistration.accepts_requests?(released)
+      assert released.slow_requests == 0
     end
   end
 
@@ -316,10 +392,26 @@ defmodule Minga.Parser.BufferRegistrationTest do
 
   defp outcome(:abandon_parse, registration) do
     case BufferRegistration.abandon_parse(registration, 3) do
-      {:ok, abandoned} -> abandoned.phase
+      {outcome, abandoned} -> {outcome, abandoned.phase}
       :stale -> :stale
     end
   end
+
+  defp outcome(:exceed_budget, registration) do
+    case BufferRegistration.exceed_budget(registration, 3) do
+      {:ok, stopped} -> stopped.phase
+      :stale -> :stale
+    end
+  end
+
+  defp outcome(:exceed_request_budget, registration) do
+    {outcome, counted} = BufferRegistration.exceed_request_budget(registration)
+    assert counted.phase == registration.phase
+    outcome
+  end
+
+  defp outcome(:answer_request, registration),
+    do: BufferRegistration.answer_request(registration).phase
 
   defp resolve(:same, registration), do: registration.phase
   defp resolve(:held, _registration), do: {:quarantined, :until_restart}

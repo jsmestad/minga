@@ -70,6 +70,7 @@ const (
 	OPSetTagsQuery            byte = 0x40
 	OPRequestTextobjectTarget byte = 0x42
 	OPRequestDocumentSymbols  byte = 0x43
+	OPSetBudget               byte = 0x44
 
 	// Parser Responses
 	OPHighlightNames         byte = 0x31
@@ -88,6 +89,7 @@ const (
 	OPDocumentSymbolsResult  byte = 0x3E
 	OPParseComplete          byte = 0x3F
 	OPHighlightLineSpans     byte = 0x41
+	OPBudgetExceeded         byte = 0x45
 
 	// Gui Chrome
 	OPGuiTabBar            byte = 0x71

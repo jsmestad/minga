@@ -54,14 +54,116 @@ pub const InjectedLanguageWork = struct {
     query_ns: u64 = 0,
 };
 
+/// How many injected layers a highlight runs between its own budget checks.
+const layers_per_budget_check = 16;
+
 /// Monotonic nanoseconds, for the benchmark-only stage timers.
 fn workNanos() u64 {
-    var ts: c_std.timespec = undefined;
-    _ = c_std.clock_gettime(c_std.CLOCK.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return monotonicNanos();
 }
 
 const c_std = std.c;
+
+/// The wall-clock deadline of one unit of parser work (#4476): a parse with every query it runs, or one request.
+/// `Minga.Parser.Manager` chooses the budget and sends it with `set_budget`; this process only enforces it.
+///
+/// Tree-sitter consults it through progress callbacks: `ts_parser_parse_with_options` calls back every 100 parse
+/// actions (and every 100 steps of the rebalancing that ends a parse), and `ts_query_cursor_exec_with_options` every
+/// 100 steps of the cursor's tree walk. A callback that finds the deadline passed stops the parse or the query. No
+/// callback runs inside an external scanner, inside the lexing of one token, inside a grammar's initializer or
+/// `ts_parser_set_language`, inside query compilation, or in this process's own loops, so the Manager's stall timer
+/// stays the backstop for those.
+pub const Budget = struct {
+    /// The parse or query a budget can stop.
+    /// `injected_layers` is the check between injected layers; `injected_parse` is a check inside one layer's parse.
+    pub const Stage = enum { parse, injected_layers, injected_parse, highlights, injections, injected_highlights, folds, indent, textobjects, symbols };
+
+    /// `monotonicNanos` after which work stops, or null for no limit.
+    deadline_ns: ?u64 = null,
+    /// Set by the first check that found the deadline passed. The parse or query that check ran was stopped and its
+    /// result is incomplete. A stopped query cursor ends its matches exactly as a finished one does, so functions that
+    /// cannot fail (the request queries) return a short result, and their caller reads this flag before answering.
+    exceeded: bool = false,
+    /// Test seam: a budget that passes at the check after this many, instead of by the clock, so tests can stop a
+    /// unit in a chosen stage deterministically.
+    checks_left: ?u64 = null,
+    /// The parse or query running now, and the one the deadline stopped.
+    stage: Stage = .parse,
+    stopped_in: ?Stage = null,
+
+    /// Starts a deadline `milliseconds` from now; 0 means no limit.
+    pub fn start(self: *Budget, milliseconds: u32) void {
+        self.* = .{};
+        if (milliseconds > 0) self.deadline_ns = monotonicNanos() + @as(u64, milliseconds) * std.time.ns_per_ms;
+    }
+
+    /// Removes the deadline, as at the start of every frame.
+    pub fn clear(self: *Budget) void {
+        self.* = .{};
+    }
+
+    /// Whether a deadline is set, so parses and queries need progress callbacks.
+    pub fn active(self: *const Budget) bool {
+        return self.deadline_ns != null or self.checks_left != null;
+    }
+
+    /// Returns true, and records it, once the deadline has passed.
+    fn check(self: *Budget) bool {
+        if (self.exceeded) return true;
+        if (self.checks_left) |left| {
+            if (left == 0) return self.stop();
+            self.checks_left = left - 1;
+            return false;
+        }
+        const deadline = self.deadline_ns orelse return false;
+        if (monotonicNanos() < deadline) return false;
+        return self.stop();
+    }
+
+    fn stop(self: *Budget) bool {
+        self.exceeded = true;
+        self.stopped_in = self.stage;
+        return true;
+    }
+
+    fn parseProgress(state: [*c]c.TSParseState) callconv(.c) bool {
+        const budget: *Budget = @ptrCast(@alignCast(state.*.payload));
+        return budget.check();
+    }
+
+    fn queryProgress(state: [*c]c.TSQueryCursorState) callconv(.c) bool {
+        const budget: *Budget = @ptrCast(@alignCast(state.*.payload));
+        return budget.check();
+    }
+};
+
+/// The clock of budget deadlines: one that stops while the machine sleeps, so a sleep in the middle of a parse is not
+/// charged to it. Darwin's `CLOCK_MONOTONIC` counts sleep and its `CLOCK_UPTIME_RAW` does not; Linux's
+/// `CLOCK_MONOTONIC` does not.
+const budget_clock = if (builtin.os.tag.isDarwin()) c_std.CLOCK.UPTIME_RAW else c_std.CLOCK.MONOTONIC;
+
+/// Nanoseconds of `budget_clock`, for budget deadlines and the benchmark's stage timers.
+fn monotonicNanos() u64 {
+    var ts: c_std.timespec = undefined;
+    _ = c_std.clock_gettime(budget_clock, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
+/// The `TSInput` of a source held in one slice, as `ts_parser_parse_string` builds it.
+const StringInput = struct {
+    source: []const u8,
+
+    fn read(payload: ?*anyopaque, byte_index: u32, position: c.TSPoint, bytes_read: [*c]u32) callconv(.c) [*c]const u8 {
+        _ = position;
+        const self: *const StringInput = @ptrCast(@alignCast(payload));
+        if (byte_index >= self.source.len) {
+            bytes_read.* = 0;
+            return "";
+        }
+        bytes_read.* = @intCast(self.source.len - byte_index);
+        return self.source.ptr + byte_index;
+    }
+};
 
 /// A highlight span: byte range + capture index.
 /// `pattern_index` is used for priority sorting (higher = more specific)
@@ -538,6 +640,50 @@ pub const Highlighter = struct {
     /// Query-cursor work since the last `resetWork`; zero-sized unless the benchmark compiles counters in.
     work: if (work_counters_enabled) Work else void = if (work_counters_enabled) .{} else {},
 
+    /// The deadline of the unit of work in progress. Parses and queries that scale with the document stop when it
+    /// passes and fail with `error.BudgetExceeded`; the request queries return a short result instead (see
+    /// `Budget.exceeded`).
+    budget: Budget = .{},
+    /// The options of the query cursor last started with a budget. A cursor keeps a pointer to its options while it
+    /// runs, so they live here, beside the budget they point to, rather than on a stack frame.
+    query_options: c.TSQueryCursorOptions = .{ .payload = null, .progress_callback = null },
+
+    /// Starts `query` on `node`. With a budget the cursor calls back to it, and stops when it passes; without one it is
+    /// started exactly as before budgets existed. After the match loop, `queryStopped` tells a stopped cursor from a
+    /// finished one, which `ts_query_cursor_next_match` cannot.
+    fn execQuery(self: *Highlighter, stage: Budget.Stage, cursor: *c.TSQueryCursor, query: *const c.TSQuery, node: c.TSNode) void {
+        if (!self.budget.active()) return c.ts_query_cursor_exec(cursor, query, node);
+        self.budget.stage = stage;
+        self.query_options = .{ .payload = &self.budget, .progress_callback = Budget.queryProgress };
+        c.ts_query_cursor_exec_with_options(cursor, query, node, &self.query_options);
+    }
+
+    /// Fails when the budget stopped the query whose matches were just read, so its short result is never used.
+    fn queryStopped(self: *const Highlighter) error{BudgetExceeded}!void {
+        if (self.budget.exceeded) return error.BudgetExceeded;
+    }
+
+    /// Parses `source` with `parser`, reusing `old_tree` when given. With a budget the parse stops when it passes.
+    /// A stopped parse is left in the parser to be resumed, and the next parse with that parser would resume it on
+    /// another document, so it is reset here. Resetting touches only the parser: trees are reference counted, and no
+    /// buffer's tree is changed.
+    fn parseSource(self: *Highlighter, stage: Budget.Stage, parser: *c.TSParser, old_tree: ?*const c.TSTree, source: []const u8) error{ ParseFailed, BudgetExceeded }!*c.TSTree {
+        if (!self.budget.active()) {
+            return c.ts_parser_parse_string(parser, old_tree, source.ptr, @intCast(source.len)) orelse error.ParseFailed;
+        }
+        self.budget.stage = stage;
+        var input = StringInput{ .source = source };
+        const tree = c.ts_parser_parse_with_options(
+            parser,
+            old_tree,
+            .{ .payload = &input, .read = StringInput.read, .encoding = c.TSInputEncodingUTF8, .decode = null },
+            .{ .payload = &self.budget, .progress_callback = Budget.parseProgress },
+        );
+        if (tree) |parsed| return parsed;
+        c.ts_parser_reset(parser);
+        return if (self.budget.exceeded) error.BudgetExceeded else error.ParseFailed;
+    }
+
     /// Clears the work counters. Does nothing unless counters are compiled in.
     pub fn resetWork(self: *Highlighter) void {
         if (comptime work_counters_enabled) self.work = .{};
@@ -929,7 +1075,7 @@ pub const Highlighter = struct {
         const root = c.ts_tree_root_node(tree);
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
-        c.ts_query_cursor_exec(cursor, fq, root);
+        self.execQuery(.folds, cursor, fq, root);
         self.countCursor(.folds);
 
         var ranges: std.ArrayListUnmanaged(FoldRange) = .empty;
@@ -952,6 +1098,7 @@ pub const Highlighter = struct {
                 }
             }
         }
+        try self.queryStopped();
 
         if (ranges.items.len == 0) {
             ranges.deinit(alloc);
@@ -1031,7 +1178,7 @@ pub const Highlighter = struct {
             .{ .row = context_start, .column = 0 },
             .{ .row = line +| 1, .column = 0 },
         );
-        c.ts_query_cursor_exec(cursor, iq, root);
+        self.execQuery(.indent, cursor, iq, root);
 
         var indent_count: i32 = 0;
         var match: c.TSQueryMatch = undefined;
@@ -1180,7 +1327,7 @@ pub const Highlighter = struct {
 
         const cursor = c.ts_query_cursor_new() orelse return &.{};
         defer c.ts_query_cursor_delete(cursor);
-        c.ts_query_cursor_exec(cursor, tq, root);
+        self.execQuery(.symbols, cursor, tq, root);
         self.countCursor(.symbols);
 
         var symbols: std.ArrayListUnmanaged(DocumentSymbol) = .empty;
@@ -1257,7 +1404,7 @@ pub const Highlighter = struct {
 
         const cursor = c.ts_query_cursor_new() orelse return null;
         defer c.ts_query_cursor_delete(cursor);
-        c.ts_query_cursor_exec(cursor, tq, root);
+        self.execQuery(.textobjects, cursor, tq, root);
 
         // Find the smallest (innermost) capture that contains the cursor.
         var best: ?TextobjectResult = null;
@@ -1484,7 +1631,7 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return &.{};
         defer c.ts_query_cursor_delete(cursor);
         if (range) |r| _ = c.ts_query_cursor_set_point_range(cursor, r.start, r.end);
-        c.ts_query_cursor_exec(cursor, tq, root);
+        self.execQuery(.textobjects, cursor, tq, root);
         self.countCursor(.textobject_positions);
 
         var entries: std.ArrayListUnmanaged(TextobjectEntry) = .empty;
@@ -1535,15 +1682,13 @@ pub const Highlighter = struct {
 
     /// Parse source text. Full re-parse (no incremental).
     /// Stores a reference to the source for injection highlighting.
+    /// A parse stopped by the budget fails with `error.BudgetExceeded` and leaves no tree.
     pub fn parse(self: *Highlighter, source: []const u8) !void {
         if (self.tree) |t| c.ts_tree_delete(t);
+        // A failed parse must not leave the deleted tree behind.
+        self.tree = null;
 
-        self.tree = c.ts_parser_parse_string(
-            self.parser,
-            null,
-            source.ptr,
-            @intCast(source.len),
-        ) orelse return error.ParseFailed;
+        self.tree = try self.parseSource(.parse, self.parser, null, source);
 
         self.current_source = source;
     }
@@ -1561,6 +1706,10 @@ pub const Highlighter = struct {
     /// same order, which moves the trees no delta touched to where the new text has them and marks the others, so the
     /// next highlight can keep the first and parse the second again. A parse from nothing (no old tree, or a failed
     /// incremental parse) discards them, because nothing maps them to the new text.
+    ///
+    /// A parse stopped by the budget fails with `error.BudgetExceeded` and is not retried from nothing: the edited old
+    /// tree stays in `tree` and the edited injected trees in `injections`, and neither describes a finished parse, so
+    /// the caller discards both.
     pub fn parseIncremental(self: *Highlighter, edits: []const protocol.EditDelta, new_source: []const u8, injections: ?*InjectionLayers) !void {
         const old_tree = self.tree orelse {
             // No existing tree; fall back to full parse.
@@ -1582,12 +1731,8 @@ pub const Highlighter = struct {
         }
 
         // Incremental parse: pass old_tree so tree-sitter reuses unchanged subtrees.
-        const new_tree = c.ts_parser_parse_string(
-            self.parser,
-            old_tree,
-            new_source.ptr,
-            @intCast(new_source.len),
-        ) orelse {
+        const new_tree = self.parseSource(.parse, self.parser, old_tree, new_source) catch |err| {
+            if (err == error.BudgetExceeded) return err;
             // Incremental parse failed; fall back to full parse.
             c.ts_tree_delete(old_tree);
             self.tree = null;
@@ -1609,7 +1754,7 @@ pub const Highlighter = struct {
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
 
-        c.ts_query_cursor_exec(cursor, query, root);
+        self.execQuery(.highlights, cursor, query, root);
         self.countCursor(.highlights);
 
         // Collect spans and conceal spans
@@ -1662,6 +1807,8 @@ pub const Highlighter = struct {
             }
         }
 
+        try self.queryStopped();
+
         sortSpans(spans.items);
         self.last_highlight_span_count = spans.items.len;
         self.last_highlight_conceal_count = conceals.items.len;
@@ -1711,7 +1858,7 @@ pub const Highlighter = struct {
         // ── Phase 1: Outer highlight ──────────────────────────────────────
         const cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(cursor);
-        c.ts_query_cursor_exec(cursor, query, root);
+        self.execQuery(.highlights, cursor, query, root);
         self.countCursor(.highlights);
 
         var spans: std.ArrayListUnmanaged(Span) = .empty;
@@ -1760,6 +1907,8 @@ pub const Highlighter = struct {
             }
         }
 
+        try self.queryStopped();
+
         // Build unified capture name list, starting with outer query names
         var name_list: std.ArrayListUnmanaged([]const u8) = .empty;
         defer name_list.deinit(alloc);
@@ -1775,7 +1924,7 @@ pub const Highlighter = struct {
         // ── Phase 2: Injection query ─────────────────────────────────────
         const inj_cursor = c.ts_query_cursor_new() orelse return error.CursorCreateFailed;
         defer c.ts_query_cursor_delete(inj_cursor);
-        c.ts_query_cursor_exec(inj_cursor, inj_query, root);
+        self.execQuery(.injections, inj_cursor, inj_query, root);
         self.countCursor(.injections);
 
         // Find capture indices for @injection.content and @injection.language
@@ -1865,6 +2014,7 @@ pub const Highlighter = struct {
             });
         }
 
+        try self.queryStopped();
         if (comptime work_counters_enabled) self.work.injection_regions += regions.items.len;
 
         // ── Injection regions for language-at-position queries ──
@@ -1902,7 +2052,14 @@ pub const Highlighter = struct {
         }
         var layer_work: LayerWork = .{};
 
-        for (specs) |spec| {
+        for (specs, 0..) |spec, layer_index| {
+            // Every parse and query restarts tree-sitter's count to its next callback, so a document of many small
+            // layers (one per Markdown paragraph) could run them all without one. The loop checks every 16th layer:
+            // a clock read per layer of a large Markdown file costs more than the layers it would stop early.
+            if (layer_index % layers_per_budget_check == 0 and self.budget.active()) {
+                self.budget.stage = .injected_layers;
+                if (self.budget.check()) return error.BudgetExceeded;
+            }
             const language = languages.find(spec.language) orelse continue;
             const ranges = layer_ranges.items[spec.first..][0..spec.len];
             try next.ensureUnusedCapacity(alloc, 1);
@@ -1918,10 +2075,10 @@ pub const Highlighter = struct {
                 // the parser would keep the whole document as its range; skip the layer instead.
                 if (!c.ts_parser_set_included_ranges(language.parser, ranges.ptr, @intCast(ranges.len))) continue;
                 // Never an old tree: see `PreviousLayers`.
-                const parsed = c.ts_parser_parse_string(language.parser, null, source.ptr, @intCast(source.len)) orelse {
-                    // Nothing cancels an injected parse, so this does not happen; never resume a parse it left behind.
-                    c.ts_parser_reset(language.parser);
-                    continue;
+                // A layer the budget stops ends the whole highlight: its result would lack the layer's spans.
+                const parsed = self.parseSource(.injected_parse, language.parser, null, source) catch |err| switch (err) {
+                    error.BudgetExceeded => return err,
+                    error.ParseFailed => continue,
                 };
                 break :layer .{ .parsed, adoptInjectedTree(parsed) };
             };
@@ -1950,7 +2107,7 @@ pub const Highlighter = struct {
             };
 
             // Run the language's highlight query on the layer's tree.
-            c.ts_query_cursor_exec(hl_cursor, language.query, c.ts_tree_root_node(layer_tree));
+            self.execQuery(.injected_highlights, hl_cursor, language.query, c.ts_tree_root_node(layer_tree));
             self.countCursor(.injected_highlights);
 
             var hl_match: c.TSQueryMatch = undefined;
@@ -1975,6 +2132,7 @@ pub const Highlighter = struct {
                     });
                 }
             }
+            try self.queryStopped();
         }
 
         // ── Phase 4: Sort and return ─────────────────────────────────────

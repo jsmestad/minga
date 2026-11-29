@@ -88,6 +88,7 @@ pub const OP_REQUEST_STRUCTURAL_NAV = opcodes.OP_REQUEST_STRUCTURAL_NAV;
 pub const OP_SET_TAGS_QUERY = opcodes.OP_SET_TAGS_QUERY;
 pub const OP_REQUEST_TEXTOBJECT_TARGET = opcodes.OP_REQUEST_TEXTOBJECT_TARGET;
 pub const OP_REQUEST_DOCUMENT_SYMBOLS = opcodes.OP_REQUEST_DOCUMENT_SYMBOLS;
+pub const OP_SET_BUDGET = opcodes.OP_SET_BUDGET;
 
 // Parser Responses
 pub const OP_HIGHLIGHT_NAMES = opcodes.OP_HIGHLIGHT_NAMES;
@@ -106,6 +107,7 @@ pub const OP_NODE_INFO = opcodes.OP_NODE_INFO;
 pub const OP_DOCUMENT_SYMBOLS_RESULT = opcodes.OP_DOCUMENT_SYMBOLS_RESULT;
 pub const OP_PARSE_COMPLETE = opcodes.OP_PARSE_COMPLETE;
 pub const OP_HIGHLIGHT_LINE_SPANS = opcodes.OP_HIGHLIGHT_LINE_SPANS;
+pub const OP_BUDGET_EXCEEDED = opcodes.OP_BUDGET_EXCEEDED;
 
 // Gui Chrome
 pub const OP_GUI_TAB_BAR = opcodes.OP_GUI_TAB_BAR;
@@ -446,6 +448,8 @@ pub const RenderCommand = union(enum) {
     request_textobject_target: RequestTextobjectTarget,
     request_document_symbols: RequestDocumentSymbols,
     set_tags_query: SetTagsQuery,
+    /// Milliseconds the commands after it in its frame may run; 0 means no limit (#4476).
+    set_budget: u32,
     load_grammar: LoadGrammar,
     query_language_at: QueryLanguageAt,
     close_buffer: u32, // buffer_id
@@ -1243,6 +1247,11 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
                 .request_id = std.mem.readInt(u32, rest[4..8], .big),
             } };
         },
+        OP_SET_BUDGET => {
+            // milliseconds:4
+            if (rest.len < 4) return error.Malformed;
+            return .{ .set_budget = std.mem.readInt(u32, rest[0..4], .big) };
+        },
         OP_SET_TAGS_QUERY => {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
@@ -1875,6 +1884,7 @@ fn parserCommandSize(payload: []const u8) ?usize {
         OP_REQUEST_STRUCTURAL_NAV => 18, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4) + action(1)
         OP_REQUEST_TEXTOBJECT_TARGET => 21, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4) + kind(1) + direction(1) + count(2)
         OP_REQUEST_DOCUMENT_SYMBOLS => 9, // opcode(1) + buffer_id(4) + request_id(4)
+        OP_SET_BUDGET => 5, // opcode(1) + milliseconds(4)
         OP_CLOSE_BUFFER => 5, // opcode(1) + buffer_id(4)
         OP_EDIT_BUFFER => blk: {
             // opcode(1) + buffer_id(4) + version(4) + edit_count(2) + variable per edit
@@ -2016,6 +2026,20 @@ pub fn encodeParseComplete(buf: *[9]u8, buffer_id: u32, version: u32) []const u8
     buf[0] = OP_PARSE_COMPLETE;
     std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
     std.mem.writeInt(u32, buf[5..9], version, .big);
+    return buf;
+}
+
+/// What a `budget_exceeded` message stopped: a parse, whose `id` is its version, or a request, whose `id` is its
+/// request ID.
+pub const BudgetSubject = enum(u8) { parse = 0, request = 1 };
+
+/// Encodes budget_exceeded: opcode(1) + subject(1) + buffer_id(4) + id(4) (#4476). It replaces the parse_complete of a
+/// stopped parse or the answer of a stopped request, and nothing else of that work is sent.
+pub fn encodeBudgetExceeded(buf: *[10]u8, subject: BudgetSubject, buffer_id: u32, id: u32) []const u8 {
+    buf[0] = OP_BUDGET_EXCEEDED;
+    buf[1] = @backingInt(subject);
+    std.mem.writeInt(u32, buf[2..6], buffer_id, .big);
+    std.mem.writeInt(u32, buf[6..10], id, .big);
     return buf;
 }
 
@@ -3662,6 +3686,9 @@ test "decode boundaries: every integer field of every parser command at 0, its m
         .{ .name = "close_buffer", .frame = &([_]u8{OP_CLOSE_BUFFER} ++ id), .fields = &.{
             .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 5 },
         } },
+        .{ .name = "set_budget", .frame = &([_]u8{OP_SET_BUDGET} ++ be(u32, 250)), .fields = &.{
+            .{ .name = "milliseconds", .offset = 1, .width = 4, .header = 5 },
+        } },
     };
 
     const alloc = std.testing.allocator;
@@ -3906,6 +3933,19 @@ test "encodeParseComplete byte layout" {
     var buf: [9]u8 = undefined;
     const msg = encodeParseComplete(&buf, 0x01020304, 7);
     try std.testing.expectEqualSlices(u8, &.{ OP_PARSE_COMPLETE, 1, 2, 3, 4, 0, 0, 0, 7 }, msg);
+}
+
+test "encodeBudgetExceeded byte layout" {
+    var buf: [10]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &.{ OP_BUDGET_EXCEEDED, 0, 1, 2, 3, 4, 0, 0, 0, 7 }, encodeBudgetExceeded(&buf, .parse, 0x01020304, 7));
+    try std.testing.expectEqualSlices(u8, &.{ OP_BUDGET_EXCEEDED, 1, 0, 0, 0, 9, 0, 0, 0, 42 }, encodeBudgetExceeded(&buf, .request, 9, 42));
+}
+
+test "decode set_budget" {
+    const frame = [_]u8{OP_SET_BUDGET} ++ be(u32, 2500);
+    try std.testing.expectEqual(@as(usize, 5), commandSize(&frame));
+    try std.testing.expectEqual(RenderCommand{ .set_budget = 2500 }, try decodeCommand(&frame));
+    try std.testing.expectError(error.Malformed, decodeCommand(frame[0..4]));
 }
 
 test "encodeRequestReparse byte layout" {
