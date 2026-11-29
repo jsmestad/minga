@@ -44,6 +44,7 @@ defmodule Minga.Buffer.Process do
   }
 
   alias Minga.Buffer.Author
+  alias Minga.Buffer.DocumentChange
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{GitEvidence, Ledger, Observation}
@@ -497,6 +498,10 @@ defmodule Minga.Buffer.Process do
   end
 
   @file_io_call_timeout 30_000
+
+  # The change log and its consumers keep a described edit's inserted text. Past this size a restore resets them:
+  # a full resync then costs less than following an edit that replaces most of a large file.
+  @max_described_restore_bytes 262_144
 
   @doc "Saves the buffer content to the associated file."
   @spec save(GenServer.server()) :: :ok | {:error, term()}
@@ -1806,7 +1811,6 @@ defmodule Minga.Buffer.Process do
       {:ok, doc, patches} ->
         undo_source = EditSource.to_undo_source(source)
 
-        # Batch edits shift offsets between replacements, so consumers need a full content sync.
         state =
           apply_operation(state, {:batch, doc, patches}, source, {:batch, undo_source, :clear})
 
@@ -4779,7 +4783,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_batch(new_buf, undo_source, patches)
     |> mark_dirty()
-    |> clear_edits(source)
+    |> record_installed(state.document, source)
   end
 
   defp apply_operation(
@@ -4791,7 +4795,7 @@ defmodule Minga.Buffer.Process do
     state
     |> push_undo_force(new_buf, undo_source, delta)
     |> mark_dirty()
-    |> clear_edits(delta, source)
+    |> record_installed(state.document, source)
   end
 
   defp apply_operation(state, {:full, new_buf}, source, {:force_full, undo_source, :clear}) do
@@ -5319,7 +5323,42 @@ defmodule Minga.Buffer.Process do
     state
     |> restore_candidate(restore, history)
     |> restore_swap()
-    |> clear_edits(EditSource.from_undo_source(restore.source))
+    |> record_installed(state.document, EditSource.from_undo_source(restore.source))
+  end
+
+  # An undo, a redo, a batch or a find and replace installs a whole document. Its consumers are told the edits that
+  # lead there, so the parser, the renderer, decorations and a window's folds follow it as they follow typing. A
+  # change too large to describe, or one that changed no byte, resets them as before.
+  @spec record_installed(state(), Document.t(), EditSource.t()) :: state()
+  defp record_installed(state, previous, source) do
+    case DocumentChange.describe(previous, state.document, @max_described_restore_bytes) do
+      {:ok, deltas} -> record_described(state, deltas, source)
+      _unchanged_or_too_large -> clear_edits(state, source)
+    end
+  end
+
+  # Records deltas that describe a document already installed, each under its own change-log sequence.
+  # The conflict index is read from the final document, and review state is rebuilt: the restore changed authorship
+  # in ways the deltas do not describe.
+  @spec record_described(state(), [EditDelta.t(), ...], EditSource.t()) :: state()
+  defp record_described(state, deltas, source) do
+    first_sequence = ChangeLog.sequence(state.change_log) + 1
+
+    state = %{
+      state
+      | change_log: ChangeLog.record_changes(state.change_log, deltas),
+        review_damage: nil,
+        review_position_index: nil,
+        conflict_index: ConflictIndex.new(state.document)
+    }
+
+    deltas
+    |> Enum.with_index(first_sequence)
+    |> Enum.reduce(state, fn {delta, sequence}, acc ->
+      acc = adjust_decorations(acc, delta)
+      defer_buffer_changed(acc, delta, source, sequence)
+      acc
+    end)
   end
 
   @spec restore_candidate(state(), Restore.t(), UndoHistory.t()) :: state()
@@ -6344,43 +6383,32 @@ defmodule Minga.Buffer.Process do
       | conflict_index: ConflictIndex.apply_edit(state.conflict_index, state.document, delta)
     }
 
-    # Adjust decoration anchors based on the edit
-    state =
-      if Decorations.empty?(state.decorations) do
-        state
-      else
-        adjusted =
-          Decorations.adjust_for_edit(
-            state.decorations,
-            delta.start_position,
-            delta.old_end_position,
-            delta.new_end_position
-          )
-
-        %{state | decorations: adjusted}
-      end
-
+    state = adjust_decorations(state, delta)
     defer_buffer_changed(state, delta, source, sequence)
     state
   end
 
-  # Clear pending edits to force HighlightSync into full content sync.
-  # Used for operations where computing accurate deltas is impractical
-  # (undo, redo, multi-edit batches, full content replacement).
-  @spec clear_edits(state(), EditDelta.t(), EditSource.t()) :: state()
-  defp clear_edits(state, delta, source) do
-    state = %{
+  # Moves decoration anchors with one edit.
+  @spec adjust_decorations(state(), EditDelta.t()) :: state()
+  defp adjust_decorations(state, delta) do
+    if Decorations.empty?(state.decorations) do
       state
-      | change_log: ChangeLog.clear(state.change_log),
-        review_damage: nil,
-        review_position_index: nil,
-        conflict_index: ConflictIndex.apply_edit(state.conflict_index, state.document, delta)
-    }
+    else
+      adjusted =
+        Decorations.adjust_for_edit(
+          state.decorations,
+          delta.start_position,
+          delta.old_end_position,
+          delta.new_end_position
+        )
 
-    defer_buffer_changed(state, nil, source)
-    state
+      %{state | decorations: adjusted}
+    end
   end
 
+  # Clear pending edits to force HighlightSync into full content sync.
+  # Used for operations that publish no description of their change (full content replacement), and for an undo,
+  # a redo or a batch too large to describe.
   @spec clear_edits(state(), EditSource.t()) :: state()
   defp clear_edits(state, source) do
     state = %{

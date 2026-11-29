@@ -644,10 +644,18 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
 	hover, hoverStamp := m.presentedHoverHandler()
-	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && actTarget == nil && hover == nil {
+	hoverWheel := m.presentedHoverWheel(layers)
+	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && actTarget == nil && hover == nil && hoverWheel == nil {
 		return nil, 0
 	}
 	return func(msg tea.MouseMsg) tea.Cmd {
+		if hoverWheel != nil {
+			if packet := hoverWheel(msg); packet != nil {
+				claim.claimed = true
+				claim.packet = packet
+				return nil
+			}
+		}
 		click, ok := msg.(tea.MouseClickMsg)
 		if ok && actTarget != nil && (click.Button == tea.MouseLeft || click.Button == tea.MouseRight) {
 			if packet, exact := actTarget(click); exact {
@@ -678,6 +686,36 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 		}
 		return nil
 	}, targetStamp ^ hoverStamp
+}
+
+func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
+	winner, ok := m.overlayWinner()
+	if !ok || winner.surfaceID != surfaceIDHoverPopup {
+		return nil
+	}
+	gridY, hoverZ := m.layout.grid.Y, winner.order+2
+	return func(msg tea.MouseMsg) []byte {
+		mouse := msg.Mouse()
+		delta, horizontal := wheelScroll(mouse)
+		if horizontal || delta == 0 {
+			return nil
+		}
+		topZ := -1
+		for _, layer := range layers {
+			box := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
+			if box.Contains(mouse.X, mouse.Y) {
+				topZ = max(topZ, layer.GetZ())
+			}
+		}
+		if topZ != hoverZ {
+			return nil
+		}
+		button := byte(0x40)
+		if delta > 0 {
+			button = 0x41
+		}
+		return protocol.EncodeMouseEvent(int16(mouse.Y-gridY), int16(mouse.X), button, keyModToProtocol(mouse.Mod), protocol.MousePress, 1)
+	}
 }
 
 type gutterActHit struct {

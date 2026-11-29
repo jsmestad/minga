@@ -50,7 +50,7 @@ defmodule MingaEditor.FocusTree do
     layout
     |> build_base(window_map(state), Input.editing_dispatch_handler(state), state)
     |> add_footer_band_overlays(state, layout)
-    |> add_floating_overlays(state)
+    |> add_floating_overlays(state, layout.editor_area)
     |> add_modal_overlays(state, layout)
     |> link_tree()
   end
@@ -422,11 +422,11 @@ defmodule MingaEditor.FocusTree do
   # ABOVE floating chrome (bottom panel) and BELOW the single active modal
   # overlay, preserving the historical stacking order.
 
-  @spec add_floating_overlays(t(), map()) :: t()
-  defp add_floating_overlays(%TreeNode{} = root, state) do
+  @spec add_floating_overlays(t(), map(), Layout.rect()) :: t()
+  defp add_floating_overlays(%TreeNode{} = root, state, editor_area) do
     root
     |> maybe_add_hover_overlay(state)
-    |> maybe_add_signature_overlay(state)
+    |> maybe_add_signature_overlay(state, editor_area)
   end
 
   @spec maybe_add_hover_overlay(t(), map()) :: t()
@@ -461,8 +461,8 @@ defmodule MingaEditor.FocusTree do
     viewport = {vp.rows, vp.cols}
 
     box =
-      case {popup.code_source, caps} do
-        {source, %{frontend_type: :tui}} when source != nil ->
+      case {popup.terminal, caps} do
+        {%MingaEditor.HoverPopup.Terminal{}, %{frontend_type: :tui}} ->
           HoverPresenter.terminal_box(popup, viewport)
 
         _ ->
@@ -487,40 +487,30 @@ defmodule MingaEditor.FocusTree do
 
   defp maybe_add_hover_overlay(%TreeNode{} = root, _hover_popup, _vp, _caps), do: root
 
-  @spec maybe_add_signature_overlay(t(), map()) :: t()
+  @spec maybe_add_signature_overlay(t(), map(), Layout.rect()) :: t()
   defp maybe_add_signature_overlay(
          %TreeNode{} = root,
-         %RenderInput{
-           intent: %{
-             frame: %{shell_state: %TraditionalState{} = shell_state, terminal_viewport: vp}
-           }
-         }
-       ) do
-    maybe_add_signature_overlay(
-      root,
-      TraditionalState.__struct__(),
-      shell_state.signature_help,
-      vp
-    )
-  end
+         %RenderInput{intent: %{frame: %{shell_state: %TraditionalState{signature_help: sh}}}},
+         editor_area
+       ),
+       do: add_signature_overlay(root, sh, editor_area)
 
   defp maybe_add_signature_overlay(
          %TreeNode{} = root,
-         %EditorState{
-           shell_runtime: %{state: %TraditionalState{} = shell_state},
-           frontend: %{terminal_viewport: vp}
-         }
-       ) do
-    maybe_add_signature_overlay(
-      root,
-      TraditionalState.__struct__(),
-      shell_state.signature_help,
-      vp
-    )
-  end
+         %EditorState{shell_runtime: %{state: %TraditionalState{signature_help: sh}}},
+         editor_area
+       ),
+       do: add_signature_overlay(root, sh, editor_area)
 
-  defp maybe_add_signature_overlay(%TreeNode{} = root, _owner, %SignatureHelp{} = sh, vp) do
-    case SignatureHelpPresenter.box(sh, {vp.rows, vp.cols}) do
+  defp maybe_add_signature_overlay(%TreeNode{} = root, _state, _editor_area), do: root
+
+  @spec add_signature_overlay(t(), SignatureHelp.t() | nil, Layout.rect()) :: t()
+  defp add_signature_overlay(
+         %TreeNode{} = root,
+         %SignatureHelp{} = sh,
+         {_row, _col, width, height}
+       ) do
+    case SignatureHelpPresenter.box(sh, {height, width}) do
       nil ->
         root
 
@@ -532,7 +522,7 @@ defmodule MingaEditor.FocusTree do
     end
   end
 
-  defp maybe_add_signature_overlay(%TreeNode{} = root, _owner, _signature_help, _vp), do: root
+  defp add_signature_overlay(%TreeNode{} = root, nil, _editor_area), do: root
 
   # ── Overlay builders ──────────────────────────────────────────────────────
 

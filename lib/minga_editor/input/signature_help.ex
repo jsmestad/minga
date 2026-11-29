@@ -2,9 +2,8 @@ defmodule MingaEditor.Input.SignatureHelp do
   @moduledoc """
   Input handler for signature help overlay.
 
-  When signature help is visible, intercepts C-j/C-k to cycle through
-  overloaded signatures and Escape to dismiss. All other keys pass
-  through (signature help stays visible while typing arguments).
+  When signature help is visible, C-j/C-k cycle overloads, Page Down opens
+  documentation, and Escape dismisses the popup. Other keys pass through.
   """
 
   @behaviour MingaEditor.Input.Handler
@@ -18,6 +17,7 @@ defmodule MingaEditor.Input.SignatureHelp do
 
   @ctrl MingaEditor.Input.mod_ctrl()
   @key_escape 27
+  @page_down 57_363
 
   @impl true
   @spec handle_key(state(), non_neg_integer(), non_neg_integer()) ::
@@ -37,6 +37,22 @@ defmodule MingaEditor.Input.SignatureHelp do
       when band(mods, @ctrl) != 0 do
     {:handled, SignatureHelpWorkflow.previous(state)}
   end
+
+  def handle_key(
+        %{shell_runtime: %{state: %{signature_help: %SigHelp{} = help}}} = state,
+        @page_down,
+        0
+      ) do
+    case SignatureHelpWorkflow.read_documentation(state, help) do
+      ^state -> {:passthrough, state}
+      next -> {:handled, next}
+    end
+  end
+
+  # Editing or moving across an argument boundary invalidates the cached selection.
+  def handle_key(%{shell_runtime: %{state: %{signature_help: %SigHelp{}}}} = state, cp, _mods)
+      when cp in [8, 127, 57_350, 57_351, 57_352, 57_353, 0xF700, 0xF701, 0xF702, 0xF703],
+      do: {:passthrough, SignatureHelpWorkflow.dismiss(state)}
 
   # Escape: dismiss signature help
   def handle_key(

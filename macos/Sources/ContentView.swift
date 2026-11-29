@@ -223,10 +223,15 @@ private struct EditorOverlayHost<ExtensionContent: View>: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if let content = input.signatureHelpState.content {
-                anchoredOverlay(row: content.anchorRow, col: content.anchorCol, preferredSide: .above, maxHeight: 220) { _ in
-                    SignatureHelpOverlay(state: input.signatureHelpState)
-                        .allowsHitTesting(false)
+                GeometryReader { viewport in
+                    anchoredOverlay(row: content.anchorRow, col: content.anchorCol, preferredSide: .above, maxHeight: 220, viewportSize: viewport.size) { placement in
+                        if placement.maxHeight > 0 {
+                            SignatureHelpOverlay(state: input.signatureHelpState)
+                                .frame(maxWidth: max(0, viewport.size.width - Spacing.md), alignment: .leading)
+                        }
+                    }
                 }
+                .allowsHitTesting(false)
                 .zIndex(10)
             }
 

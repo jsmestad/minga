@@ -1498,6 +1498,63 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
   end
 
+  describe "undo and redo (#4433)" do
+    test "undo and redo of an off-screen line insert update the store with row deltas, never a full replace" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      base_rows = fresh_resident_frame(state.editor).rows
+      {_before, state} = build_frame(state)
+
+      BufferProcess.move_to(buffer, {250, 0})
+      BufferProcess.insert_text(buffer, "new line\n")
+      BufferProcess.break_undo_coalescing(buffer)
+      {inserted, state} = build_frame(state)
+      rows_with_line = apply_row_update(base_rows, inserted)
+      assert length(rows_with_line) == length(base_rows) + 1
+
+      test_pid = self()
+      handler = {__MODULE__, :undo_hydration, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :full_hydration],
+        fn _event, _measurements, metadata, _config ->
+          # Telemetry runs in the process that emits it; other tests hydrate concurrently.
+          if self() == test_pid, do: send(test_pid, {:hydrated, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert :ok = BufferProcess.undo(buffer)
+      {undone, state} = build_frame(state)
+
+      assert [%{start_index: 250, delete_count: 2, insert_rows: [_restored]}] =
+               undone.row_delta.splices
+
+      # The undo returns the store to the rows it held before the insert.
+      rows_without_line = apply_row_update(rows_with_line, undone)
+
+      assert Enum.map(rows_without_line, &{&1.text, &1.spans}) ==
+               Enum.map(base_rows, &{&1.text, &1.spans})
+
+      assert :ok = BufferProcess.redo(buffer)
+      {redone, state} = build_frame(state)
+
+      assert [%{start_index: 250, delete_count: 1, insert_rows: [_, _]}] =
+               redone.row_delta.splices
+
+      rows_redone = apply_row_update(rows_without_line, redone)
+
+      # Checked before the fresh build below, which hydrates in this process by design.
+      refute_received {:hydrated, _metadata}
+
+      assert Enum.map(rows_redone, &{&1.text, &1.spans}) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+  end
+
   describe "AC 3: row insertion and deletion" do
     test "inserting a line off-screen grows the resident set and moves the digest without dropping or duplicating a row" do
       state = warm(resident_state(300))

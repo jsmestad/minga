@@ -9,10 +9,13 @@ defmodule Minga.Storyboard.RenderTest do
 
   use Minga.Test.EditorCase, async: true
 
+  alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Inventory
   alias Minga.Test.Storyboard.Registry
   alias Minga.Test.Storyboard.Render
   alias Minga.Test.Storyboard.Session
+  alias MingaEditor.Shell.Traditional.SignatureHelpWorkflow
+  alias MingaEditor.SignatureHelp
 
   @moduletag :storyboard
 
@@ -63,6 +66,89 @@ defmodule Minga.Storyboard.RenderTest do
     refute Minga.Test.Storyboard.Model.open?(Session.model(session), :agent_chat)
     assert length(Session.screen_text(session)) == 22
     Session.stop(session)
+  end
+
+  @tag scenario: "code.signature_help"
+  @tag :storyboard_export
+  test "captures short docs, late-argument overflow, and focused signature details on both frontends" do
+    for target <- Render.strip_targets() do
+      session =
+        Session.start(
+          content: "defmodule Fixture do\n  probe\nend\n",
+          root: Render.project_root("code.signature_help", target),
+          capabilities: Render.capabilities(target.frontend),
+          height: target.grid_rows,
+          width: target.cols,
+          theme: target.theme,
+          rendering: :enabled,
+          record_packets: true
+        )
+        |> Session.open_file()
+
+      buffer = EditorCase.active_window_buffer(session.ctx)
+
+      Session.press(session, [{:key, ?2, 0}, {:key, ?G, 0}, {:key, ?A, 0}, {:key, ?(, 0}])
+      present_signature(session, buffer, 0)
+      capture_signature_state(session, target, "code.signature_help.short")
+
+      Session.press(session, Enum.map(~c"0,0,0,0,", &{:key, &1, 0}))
+      present_signature(session, buffer, 4)
+      capture_signature_state(session, target, "code.signature_help.overflow")
+
+      Session.press(session, [{:key, ?k, MingaEditor.Input.mod_ctrl()}])
+      caret = Minga.Buffer.cursor(buffer)
+      Session.press(session, [{:key, 57_363, 0}])
+      model = Session.model(session)
+      assert %{visible?: false} = model.ui.signature_help
+      assert %{visible?: true, focused?: true, content_lines: [first | _]} = model.ui.hover_popup
+      assert Enum.map_join(first.segments, & &1.text) =~ "strings argument detail line 1"
+      capture_signature_state(session, target, "code.signature_help.details")
+
+      Session.press(session, "q")
+      assert %{visible?: false} = Session.model(session).ui.hover_popup
+      assert Minga.Buffer.cursor(buffer) == caret
+      Session.stop(session)
+    end
+  end
+
+  defp present_signature(session, buffer, index) do
+    editor = session.ctx.editor
+    {row, col} = Minga.Buffer.cursor(buffer)
+    help = SignatureHelp.from_response(signature_response(index), row + 1, col + 4)
+    :sys.replace_state(editor, &SignatureHelpWorkflow.show(&1, help))
+    MingaEditor.render(editor)
+  end
+
+  defp signature_response(index) do
+    labels = ["FIRST", "SECOND", "THIRD", "FOURTH", "LATE_TARGET"]
+
+    signatures =
+      for overload <- ["numbers", "strings"] do
+        details = Enum.map_join(1..30, "\n", &"#{overload} argument detail line #{&1}")
+        docs = %{0 => "First argument.", 4 => details}
+
+        parameters =
+          for {label, position} <- Enum.with_index(labels) do
+            %{"label" => label, "documentation" => Map.get(docs, position, "")}
+          end
+
+        %{
+          "label" => "probe(#{Enum.join(labels, ", ")}) #{overload}",
+          "parameters" => parameters
+        }
+      end
+
+    %{"signatures" => signatures, "activeSignature" => 0, "activeParameter" => index}
+  end
+
+  defp capture_signature_state(session, target, name) do
+    if out = System.get_env("MINGA_STORYBOARD_OUT") do
+      session = Session.await_frame(session)
+      dir = Path.join([out, "transcripts", name])
+      File.mkdir_p!(dir)
+      transcript = Render.transcript(name, target, Session.packets(session))
+      File.write!(Path.join(dir, Render.file_name(target)), JSON.encode!(transcript))
+    end
   end
 
   # One export test per scenario keeps each test short and lets them run side by side.
