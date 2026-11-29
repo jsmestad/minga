@@ -747,8 +747,46 @@ defmodule Minga.Test.HeadlessPort do
 
   defp apply_staged_command(command, state), do: apply_command(command, state)
 
+  # The final-store rules of a resident row store (docs/GUI_PROTOCOL.md, "Resident source lines"). A real
+  # frontend rejects a frame that breaks them; this one raises, so a producer that breaks them fails its test.
+  defp validate_resident_store!(%{rows: rows, geometry: %{viewport: viewport}} = window) do
+    wrapped? = Map.get(window, :wrapped_rows, false)
+
+    if wrapped? or Map.get(window, :sequential_rows, false) do
+      lines = rows |> Enum.map(& &1.source_lines) |> Enum.sum()
+
+      if lines != viewport.total_lines or length(rows) != viewport.total_visual_rows do
+        raise "resident window #{window.window_id}: #{length(rows)} rows stand for #{lines} lines, " <>
+                "but the viewport says #{viewport.total_visual_rows} rows and #{viewport.total_lines} lines"
+      end
+
+      Enum.reduce(rows, :leading, fn row, previous ->
+        validate_resident_row!(row.row_type, previous, wrapped?, window.window_id)
+      end)
+    end
+
+    :ok
+  end
+
+  defp validate_resident_store!(_window), do: :ok
+
+  # `previous` is `:leading` before the first row that stands for a line, then the type of the row before.
+  defp validate_resident_row!(:wrap_continuation, _previous, false, id),
+    do: raise("resident window #{id}: a wrap continuation in an unwrapped store")
+
+  defp validate_resident_row!(:wrap_continuation, previous, true, id)
+       when previous not in [:normal, :fold_start, :wrap_continuation],
+       do: raise("resident window #{id}: a wrap continuation after a #{previous} row")
+
+  defp validate_resident_row!(type, :leading, _wrapped?, _id)
+       when type in [:virtual_line, :block],
+       do: :leading
+
+  defp validate_resident_row!(type, _previous, _wrapped?, _id), do: type
+
   @spec apply_commit_frame(State.t(), non_neg_integer()) :: State.t()
   defp apply_commit_frame(state, input_seq) do
+    Enum.each(state.windows, fn {_id, window} -> validate_resident_store!(window) end)
     state = project_semantic_grid(state)
 
     snapshot = %{
