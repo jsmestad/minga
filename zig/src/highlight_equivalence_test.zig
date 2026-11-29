@@ -226,8 +226,8 @@ fn highlightIncremental(hl: *Highlighter, layers: *InjectionLayers, stats: *Stat
 
 /// Grammars whose injection queries name only languages that cannot have an injected tree here: a language that is
 /// not registered (`comment`, `regex`, `jq`, `nu`, `pod`, `latex`) is no region, and `heex` is registered without a
-/// highlight query, so its regions are reported but never parsed.
-const grammars_without_injected_layers = [_][]const u8{ "elixir", "zig", "xml", "swift", "protobuf", "fish" };
+/// highlight query, so its regions are reported but never parsed. Elixir has layers: its doc strings are Markdown.
+const grammars_without_injected_layers = [_][]const u8{ "zig", "xml", "swift", "protobuf", "fish" };
 
 /// Grammars whose injected layers usually have a syntax error, so the fixed seeds may keep none of their trees: Rust's
 /// macro token trees are injected as Rust source files, and a token tree such as `("{}", x)` is an expression statement
@@ -993,7 +993,11 @@ const grammars = [_]Grammar{
         .source =
         \\defmodule Shop.Cart do
         \\  @moduledoc """
-        \\  Keeps the items of one cart.
+        \\  Keeps the items of one *cart*, with `add/2`.
+        \\
+        \\  ```elixir
+        \\  cart = Shop.Cart.add(cart, "item")
+        \\  ```
         \\  """
         \\
         \\  # Adds an item and returns the new cart.
@@ -1110,7 +1114,7 @@ const grammars = [_]Grammar{
         \\# Minga
         \\
         \\A *modal* editor on the **BEAM**
-        \\with `native` frontends.
+        \\with `native` <kbd class="key">frontends</kbd>.
         \\
         \\## Install
         \\
@@ -1119,6 +1123,7 @@ const grammars = [_]Grammar{
         \\
         \\```elixir
         \\defmodule A do
+        \\  @doc "Adds `one`."
         \\  def f(x), do: x + 1
         \\end
         \\```
@@ -2379,15 +2384,26 @@ test "highlight equivalence: every grammar with injections injects regions, and 
         return error.FixtureWithoutInjections;
     }
 
-    // Elixir's `~H` is a region whose language has no highlight query, so it is reported and never parsed.
+    // Elixir's `~H` is a region whose language has no highlight query, so it is reported and never parsed: the
+    // fixture's layers are its doc string's Markdown and the languages nested in that.
     var hl = try Highlighter.init(alloc);
     defer hl.deinit();
     try std.testing.expect(hl.setLanguage("elixir"));
-    try hl.parse(grammarNamed("elixir").?.source);
-    var result = try hl.highlightWithInjections(null);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    try hl.parseFull(grammarNamed("elixir").?.source, &layers);
+    var result = try hl.highlightWithInjections(&layers);
     defer result.deinit();
-    try std.testing.expectEqual(@as(usize, 1), result.injection_ranges.len);
-    try std.testing.expectEqualStrings("heex", result.injection_ranges[0].language);
+    var heex: usize = 0;
+    for (result.injection_ranges) |range| {
+        if (std.mem.eql(u8, range.language, "heex")) heex += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), heex);
+    for (layers.layers.items) |layer| try std.testing.expect(!std.mem.eql(u8, layer.language, "heex"));
+    // Markdown, its inline Markdown and the fenced Elixir: three languages below the file's own.
+    var nested_elixir = false;
+    for (layers.layers.items) |layer| nested_elixir = nested_elixir or std.mem.eql(u8, layer.language, "elixir");
+    try std.testing.expect(nested_elixir);
 }
 
 /// Applies `edit` to the buffer `hl` holds and its injected trees `layers`, highlights it, and fails unless the

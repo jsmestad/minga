@@ -83,6 +83,47 @@ defmodule Minga.Parser.LanguageAtTest do
     end)
   end
 
+  test "inside an Elixir doc string the language is the innermost one, and comment toggling reads the same ranges" do
+    source = """
+    defmodule Cart do
+      @doc \"\"\"
+      Sums the `items`.
+
+      ```elixir
+      Cart.total(cart)
+      ```
+      \"\"\"
+      def total(cart), do: cart
+    end
+    """
+
+    at = fn text -> source |> :binary.match(text) |> elem(0) end
+
+    with_parser(fn port ->
+      open(port, 1, "elixir", source)
+
+      assert {"elixir", events} = language_at(port, 1, at.("Cart.total"))
+      assert {"markdown_inline", _events} = language_at(port, 1, at.("Sums"))
+      assert {"markdown", _events} = language_at(port, 1, at.("```elixir"))
+      assert {"elixir", _events} = language_at(port, 1, at.("def total"))
+
+      # The ranges are innermost first, so the first one that holds a position names its innermost language.
+      ranges = sent_ranges(events, 1)
+
+      token_for = fn
+        :elixir -> "# "
+        :markdown -> "<!-- "
+        _other -> nil
+      end
+
+      assert Minga.Editing.Comment.comment_prefix_at("# ", at.("Cart.total"), ranges, token_for) ==
+               "# "
+
+      assert Minga.Editing.Comment.comment_prefix_at("# ", at.("```elixir"), ranges, token_for) ==
+               "<!-- "
+    end)
+  end
+
   # ── Port traffic ──
 
   # Kills and reaps the parser on every path, so no OS process outlives its test.
