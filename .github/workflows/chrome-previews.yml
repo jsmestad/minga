@@ -115,10 +115,30 @@ jobs:
               print("No fitting mode; no presentation claims from this control")
               exit(3)
           }
-          let status = CGDisplaySetDisplayMode(display, fit, nil)
+          var configuration: CGDisplayConfigRef?
+          let begin = CGBeginDisplayConfiguration(&configuration)
+          guard begin == .success, let configuration else {
+              print("Begin display configuration failed: \(begin.rawValue)")
+              exit(4)
+          }
+          let select = CGConfigureDisplayWithDisplayMode(configuration, display, fit, nil)
+          guard select == .success else {
+              CGCancelDisplayConfiguration(configuration)
+              print("Select display mode failed: \(select.rawValue)")
+              exit(4)
+          }
+          let status = CGCompleteDisplayConfiguration(configuration, .forSession)
           let actual = CGDisplayBounds(display)
-          print("Set display status \(status.rawValue), actual bounds \(actual)")
+          print("Set display for this login session: \(status.rawValue), actual bounds \(actual)")
           guard status == .success, actual.width >= 1280, actual.height >= 800 else { exit(4) }
+          SWIFT
+          # CGDisplaySetDisplayMode only lasts for the calling process. Check from a new Swift process before building.
+          swift - <<'SWIFT' | tee -a "$RUNNER_TEMP/chrome-previews/display-fit.log"
+          import CoreGraphics
+          import Darwin
+          let actual = CGDisplayBounds(CGMainDisplayID())
+          print("Verified display bounds from a new process: \(actual)")
+          guard actual.width >= 1280, actual.height >= 800 else { exit(5) }
           SWIFT
 
       - uses: erlef/setup-beam@v1
