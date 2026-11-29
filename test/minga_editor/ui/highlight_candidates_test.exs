@@ -27,10 +27,12 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   # ── Generators ───────────────────────────────────────────────────────
 
+  # Long documents leave room for more separate edits in one frame than its splices keep apart.
   defp text_gen do
     line = list_of(member_of(["a", "b", " ", "#"]), max_length: 12)
+    line_count = one_of([integer(1..12), integer(40..60)])
 
-    gen all(lines <- list_of(map(line, &Enum.join/1), min_length: 1, max_length: 12)) do
+    gen all(count <- line_count, lines <- list_of(map(line, &Enum.join/1), length: count)) do
       Enum.join(lines, "\n")
     end
   end
@@ -56,6 +58,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
       {2, constant(:event)},
       {3, tuple({constant(:parse), integer(0..3), spans_gen()})},
       {3, constant(:frame)},
+      {2, tuple({constant(:burst), integer(14..24)})},
       {1, constant(:hydrate)}
     ])
   end
@@ -108,6 +111,25 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
     deliver(model, sequence, spans(Map.fetch!(model.history, sequence), span_seeds))
   end
 
+  # New lines typed at every other line from the bottom, as separate edits.
+  defp run(model, {:burst, count}) do
+    lines = model.text |> String.split("\n") |> length()
+
+    (lines - 1)..0//-2
+    |> Enum.take(count)
+    |> Enum.reduce(model, fn line, model ->
+      at =
+        model.text
+        |> String.split("\n")
+        |> Enum.take(line)
+        |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+
+      run(model, {:insert_at, at})
+    end)
+  end
+
+  defp run(model, {:insert_at, at}), do: run(model, {:edit, at, :insert, "\n", 0})
+
   defp run(model, :frame), do: frame(model)
   defp run(model, :hydrate), do: model |> apply_frame_edits() |> hydrate()
 
@@ -134,7 +156,9 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   defp apply_frame_edits(model) do
     painted = paint_all(model.hl, model.text)
     # The frame's edits, kept newest first.
-    splices = model.frame_deltas |> Enum.reverse() |> EditDelta.line_splices()
+    {splices, coverage} =
+      model.frame_deltas |> Enum.reverse() |> EditDelta.line_splices_with_coverage()
+
     ranges = EditDelta.inserted_line_ranges(splices)
 
     {rows, _shift} =
@@ -152,7 +176,13 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
       end)
 
     assert length(rows) == length(painted)
-    %{model | rows: rows, frame_deltas: []}
+    model = %{model | rows: rows, frame_deltas: []}
+
+    # Merged splices repaint unchanged lines too, which the highlight will not stamp, so a frame drawn before the
+    # highlight followed the edits forgets what it painted from, as `ResidentBuild` does.
+    if coverage == :widened and not Highlight.syntax_matches?(model.hl, model.sequence),
+      do: %{model | cursor: nil, seen_fp: nil},
+      else: model
   end
 
   defp restyle(model, fingerprint) do

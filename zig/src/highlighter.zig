@@ -967,8 +967,15 @@ pub const Highlighter = struct {
         };
     }
 
-    /// Alias for the shared TextobjectEntry type (defined in protocol to avoid circular imports).
-    pub const TextobjectEntry = protocol.TextobjectEntry;
+    /// The start of one text-object target: a distinct start point of an `.around` capture whose predicates pass.
+    pub const TextobjectEntry = struct {
+        type_id: u8,
+        row: u32,
+        col: u32,
+    };
+
+    /// Alias for the shared TextobjectTarget type.
+    pub const TextobjectTarget = protocol.TextobjectTarget;
 
     /// Well-known textobject type IDs (match order in around_types below).
     pub const TEXTOBJ_FUNCTION: u8 = 0;
@@ -988,18 +995,62 @@ pub const Highlighter = struct {
         "test.around",
     };
 
-    /// Collect all `.around` textobject positions from the current tree.
+    /// The start of the `count`-th text object of type `kind` after (`.next`) or before (`.prev`) the point `row, col`.
     ///
-    /// Returns a flat array of entries sorted by (row, col, type_id), without duplicates.
-    /// Each entry has a type_id matching the constants above.
-    /// Only `.around` captures are collected since navigation (`]f`/`[f`) targets the start of the outer structure.
-    /// Matches whose query predicates fail are skipped.
+    /// Targets are the distinct start points of the kind's `.around` captures whose query predicates pass, sorted by position.
+    /// Only `.around` captures are read since navigation (`]f`/`[f`) targets the start of the outer structure.
+    /// A target counts as after or before only when it starts strictly after or before the point, so a target at the point is never the answer.
+    /// When fewer than `count` targets lie in that direction the farthest one is the answer, as a counted Vim motion stops at the last target it reaches.
+    /// Returns null when no target lies in that direction, when `count` is 0, for an unknown `kind`, or when the language has no text-object query.
     ///
-    /// Caller owns the returned slice and must free it with `allocator`.
-    pub fn collectTextobjectPositions(self: *Highlighter, allocator: std.mem.Allocator) []TextobjectEntry {
-        const queries = self.textobjects orelse return &.{};
-        return self.collectPositionsFrom(queries.positions, &queries.predicates, allocator, null);
+    /// The query runs only over the part of the tree in that direction: a cursor point range returns every match that intersects it, and a target
+    /// that starts after (or before) the point always intersects the range from the point to the end (or from the start to the point).
+    /// Matches that merely overlap the range, such as an enclosing definition, are filtered by their start like any other.
+    pub fn findTextobjectTarget(self: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?TextobjectTarget {
+        if (count == 0 or kind >= TEXTOBJ_TYPE_COUNT) return null;
+        const queries = self.textobjects orelse return null;
+        const point: c.TSPoint = .{ .row = row, .column = col };
+        const range: PointRange = switch (direction) {
+            .next => .{ .start = point, .end = .{ .row = std.math.maxInt(u32), .column = std.math.maxInt(u32) } },
+            .prev => .{ .start = .{ .row = 0, .column = 0 }, .end = point },
+        };
+        const entries = self.collectPositionsFrom(queries.positions, &queries.predicates, self.allocator, null, kind, range);
+        defer if (entries.len > 0) self.allocator.free(entries);
+        return selectTextobjectTarget(entries, direction, row, col, count);
     }
+
+    /// Picks the answer of `findTextobjectTarget` from the sorted, distinct targets of one kind.
+    fn selectTextobjectTarget(entries: []const TextobjectEntry, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?TextobjectTarget {
+        if (count == 0) return null;
+        const steps: usize = count - 1;
+        const index = switch (direction) {
+            .next => next: {
+                var first_after: usize = 0;
+                while (first_after < entries.len and !startsAfter(entries[first_after], row, col)) : (first_after += 1) {}
+                if (first_after == entries.len) return null;
+                break :next @min(first_after + steps, entries.len - 1);
+            },
+            .prev => prev: {
+                var before_count: usize = 0;
+                while (before_count < entries.len and startsBefore(entries[before_count], row, col)) : (before_count += 1) {}
+                if (before_count == 0) return null;
+                const last_before = before_count - 1;
+                break :prev last_before - @min(steps, last_before);
+            },
+        };
+        return .{ .row = entries[index].row, .col = entries[index].col };
+    }
+
+    fn startsBefore(entry: TextobjectEntry, row: u32, col: u32) bool {
+        return entry.row < row or (entry.row == row and entry.col < col);
+    }
+
+    fn startsAfter(entry: TextobjectEntry, row: u32, col: u32) bool {
+        return entry.row > row or (entry.row == row and entry.col > col);
+    }
+
+    /// The part of the tree a positions query runs over.
+    const PointRange = struct { start: c.TSPoint, end: c.TSPoint };
 
     /// Deterministic count of the query cursor work behind one positions collection, for the work gate test.
     const PositionsWork = struct {
@@ -1013,12 +1064,17 @@ pub const Highlighter = struct {
         capture_work: u64 = 0,
     };
 
+    /// Collects the sorted, distinct targets of the `.around` captures of `tq` whose predicates pass, or only those of type `only_kind`.
+    /// With a `range`, only matches that intersect it are collected. Returns an empty slice without running the query when no capture names a
+    /// wanted type.
     fn collectPositionsFrom(
         self: *Highlighter,
         tq: *c.TSQuery,
         predicates: *const predicates_mod.PredicateTable,
         allocator: std.mem.Allocator,
         work: ?*PositionsWork,
+        only_kind: ?u8,
+        range: ?PointRange,
     ) []TextobjectEntry {
         const tree = self.tree orelse return &.{};
         const source = self.current_source orelse return &.{};
@@ -1036,6 +1092,7 @@ pub const Highlighter = struct {
             const cap_name = name_ptr[0..name_len];
 
             for (around_types, 0..) |atype, tidx| {
+                if (only_kind) |kind| if (tidx != kind) continue;
                 if (std.mem.eql(u8, cap_name, atype)) {
                     cap_to_type[i] = @intCast(tidx);
                     has_any = true;
@@ -1048,6 +1105,7 @@ pub const Highlighter = struct {
 
         const cursor = c.ts_query_cursor_new() orelse return &.{};
         defer c.ts_query_cursor_delete(cursor);
+        if (range) |r| _ = c.ts_query_cursor_set_point_range(cursor, r.start, r.end);
         c.ts_query_cursor_exec(cursor, tq, root);
         self.countCursor(.textobject_positions);
 
@@ -1076,7 +1134,7 @@ pub const Highlighter = struct {
             }
         }
 
-        // Sort by (row, col) for binary search on the BEAM side; type_id makes the order total.
+        // Sort by (row, col) so a target request can walk them in order; type_id makes the order total.
         std.mem.sortUnstable(TextobjectEntry, entries.items, {}, struct {
             fn lessThan(_: void, a: TextobjectEntry, b: TextobjectEntry) bool {
                 if (a.row != b.row) return a.row < b.row;
@@ -3589,15 +3647,152 @@ fn textobjectEntry(type_id: u8, row: u32, col: u32) Highlighter.TextobjectEntry 
     return .{ .type_id = type_id, .row = row, .col = col };
 }
 
+/// Every target of `kind`, found the way the editor finds them: one previous-target request at a time, starting past the end of the file.
+/// Also checks that next-target requests from each target visit the same targets in order and stop after the last one.
+fn textobjectTargetsByRequest(hl: *Highlighter, kind: u8, allocator: std.mem.Allocator) ![]Highlighter.TextobjectEntry {
+    var targets: std.ArrayListUnmanaged(Highlighter.TextobjectEntry) = .empty;
+    errdefer targets.deinit(allocator);
+
+    var row: u32 = std.math.maxInt(u32);
+    var col: u32 = std.math.maxInt(u32);
+    while (hl.findTextobjectTarget(kind, .prev, row, col, 1)) |target| {
+        try targets.append(allocator, .{ .type_id = kind, .row = target.row, .col = target.col });
+        row = target.row;
+        col = target.col;
+    }
+    std.mem.reverse(Highlighter.TextobjectEntry, targets.items);
+
+    for (targets.items, 0..) |from, i| {
+        const next = hl.findTextobjectTarget(kind, .next, from.row, from.col, 1);
+        if (i + 1 == targets.items.len) {
+            try std.testing.expectEqual(@as(?Highlighter.TextobjectTarget, null), next);
+        } else {
+            const expected = targets.items[i + 1];
+            try std.testing.expectEqual(@as(?Highlighter.TextobjectTarget, .{ .row = expected.row, .col = expected.col }), next);
+        }
+    }
+    return targets.toOwnedSlice(allocator);
+}
+
+/// The targets of every kind, found by requests, sorted by (row, col, type_id).
+fn allTextobjectTargetsByRequest(hl: *Highlighter, allocator: std.mem.Allocator) ![]Highlighter.TextobjectEntry {
+    var all: std.ArrayListUnmanaged(Highlighter.TextobjectEntry) = .empty;
+    errdefer all.deinit(allocator);
+    var kind: u8 = 0;
+    while (kind < Highlighter.TEXTOBJ_TYPE_COUNT) : (kind += 1) {
+        const targets = try textobjectTargetsByRequest(hl, kind, allocator);
+        defer allocator.free(targets);
+        try all.appendSlice(allocator, targets);
+    }
+    std.mem.sortUnstable(Highlighter.TextobjectEntry, all.items, {}, struct {
+        fn lessThan(_: void, a: Highlighter.TextobjectEntry, b: Highlighter.TextobjectEntry) bool {
+            if (a.row != b.row) return a.row < b.row;
+            if (a.col != b.col) return a.col < b.col;
+            return a.type_id < b.type_id;
+        }
+    }.lessThan);
+    return all.toOwnedSlice(allocator);
+}
+
 fn expectTextobjectPositions(language: []const u8, source: []const u8, expected: []const Highlighter.TextobjectEntry) !void {
     var hl = try Highlighter.init(std.testing.allocator);
     defer hl.deinit();
     try std.testing.expect(hl.setLanguage(language));
     try hl.parse(source);
 
-    const entries = hl.collectTextobjectPositions(std.testing.allocator);
-    defer if (entries.len > 0) std.testing.allocator.free(entries);
+    const entries = try allTextobjectTargetsByRequest(&hl, std.testing.allocator);
+    defer std.testing.allocator.free(entries);
     try std.testing.expectEqualSlices(Highlighter.TextobjectEntry, expected, entries);
+}
+
+/// The answer `findTextobjectTarget` would give from every target of the whole tree, with no point range.
+fn unrangedTextobjectTarget(hl: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?Highlighter.TextobjectTarget {
+    const queries = hl.textobjects orelse return null;
+    const entries = hl.collectPositionsFrom(queries.positions, &queries.predicates, std.testing.allocator, null, kind, null);
+    defer if (entries.len > 0) std.testing.allocator.free(entries);
+    return Highlighter.selectTextobjectTarget(entries, direction, row, col, count);
+}
+
+test "highlighter: a text-object target request over its direction's range answers as the whole tree does, from every point" {
+    const Case = struct { language: []const u8, source: []const u8 };
+    const cases = [_]Case{
+        .{ .language = "elixir", .source = elixir_definitions_and_calls },
+        .{ .language = "elixir", .source = elixir_shapes_module },
+        .{ .language = "go", .source = "package main\n\n// add adds\nfunc add(a int, b int) int {\n\treturn a + b\n}\n\ntype S struct {\n\tx int\n}\n\nfunc TestAdd(t *testing.T) {\n\t// hi\n}\n" },
+        .{ .language = "typescript", .source = "class Foo {\n  bar(a: number, b: string) {\n    return a;\n  }\n}\n\nfunction baz(x) {\n  return () => x;\n}\n// note\nconst q = (y: number) => y;\n" },
+        .{ .language = "python", .source = "def test_one():\n    pass\n\n# c\nclass K:\n    def m(self, a):\n        pass\n" },
+        .{ .language = "ruby", .source = "Foo = Class.new do\n  def a(x); end\nend\n\n# c\nBar.each do\n  x\nend\n" },
+        .{ .language = "rust", .source = "#[inline]\nfn u(a: i32) {}\n\n#[test]\nfn t() {}\n// c\nstruct S { x: i32 }\n" },
+    };
+    for (cases) |case| {
+        var hl = try Highlighter.init(std.testing.allocator);
+        defer hl.deinit();
+        try std.testing.expect(hl.setLanguage(case.language));
+        try hl.parse(case.source);
+
+        var row: u32 = 0;
+        var lines = std.mem.splitScalar(u8, case.source, '\n');
+        while (lines.next()) |line| : (row += 1) {
+            var col: u32 = 0;
+            while (col <= line.len) : (col += 1) {
+                var kind: u8 = 0;
+                while (kind < Highlighter.TEXTOBJ_TYPE_COUNT) : (kind += 1) {
+                    for ([_]protocol.TextobjectDirection{ .next, .prev }) |direction| {
+                        for ([_]u16{ 1, 2 }) |count| {
+                            const expected = unrangedTextobjectTarget(&hl, kind, direction, row, col, count);
+                            const actual = hl.findTextobjectTarget(kind, direction, row, col, count);
+                            errdefer std.debug.print("{s} kind {d} {s} from {d}:{d} count {d}\n", .{ case.language, kind, @tagName(direction), row, col, count });
+                            try std.testing.expectEqual(expected, actual);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "highlighter: a text-object target request counts targets and stops at the farthest one" {
+    const entries = [_]Highlighter.TextobjectEntry{
+        textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 1, 2),
+        textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 4, 0),
+        textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 4, 8),
+        textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 9, 2),
+    };
+    const Case = struct { direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16, expected: ?Highlighter.TextobjectTarget };
+    const cases = [_]Case{
+        .{ .direction = .next, .row = 0, .col = 0, .count = 1, .expected = .{ .row = 1, .col = 2 } },
+        .{ .direction = .next, .row = 0, .col = 0, .count = 3, .expected = .{ .row = 4, .col = 8 } },
+        // A target at the point is not after it, and fewer targets than the count stop at the last one.
+        .{ .direction = .next, .row = 4, .col = 0, .count = 1, .expected = .{ .row = 4, .col = 8 } },
+        .{ .direction = .next, .row = 4, .col = 0, .count = 9, .expected = .{ .row = 9, .col = 2 } },
+        .{ .direction = .next, .row = 9, .col = 2, .count = 1, .expected = null },
+        .{ .direction = .next, .row = 0, .col = 0, .count = 0, .expected = null },
+        .{ .direction = .prev, .row = 9, .col = 2, .count = 1, .expected = .{ .row = 4, .col = 8 } },
+        .{ .direction = .prev, .row = 9, .col = 2, .count = 2, .expected = .{ .row = 4, .col = 0 } },
+        .{ .direction = .prev, .row = 20, .col = 0, .count = 9, .expected = .{ .row = 1, .col = 2 } },
+        .{ .direction = .prev, .row = 1, .col = 2, .count = 1, .expected = null },
+        .{ .direction = .prev, .row = 20, .col = 0, .count = 0, .expected = null },
+    };
+    for (cases) |case| {
+        const actual = Highlighter.selectTextobjectTarget(&entries, case.direction, case.row, case.col, case.count);
+        errdefer std.debug.print("target case failed: {any}\n", .{case});
+        try std.testing.expectEqual(case.expected, actual);
+    }
+    try std.testing.expectEqual(@as(?Highlighter.TextobjectTarget, null), Highlighter.selectTextobjectTarget(&.{}, .next, 0, 0, 1));
+}
+
+test "highlighter: a text-object target request answers none without a text-object query or for an unknown kind" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("json"));
+    try std.testing.expect(hl.textobjects == null);
+    try hl.parse("{\"a\": 1}");
+    try std.testing.expectEqual(@as(?Highlighter.TextobjectTarget, null), hl.findTextobjectTarget(Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1));
+
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse("def a, do: 1\ndef b, do: 2\n");
+    try std.testing.expect(hl.findTextobjectTarget(Highlighter.TEXTOBJ_FUNCTION, .next, 0, 0, 1) != null);
+    try std.testing.expectEqual(@as(?Highlighter.TextobjectTarget, null), hl.findTextobjectTarget(Highlighter.TEXTOBJ_TYPE_COUNT, .next, 0, 0, 1));
 }
 
 fn expectTextobjectRange(hl: *Highlighter, row: u32, col: u32, capture_name: []const u8, expected: ?Highlighter.TextobjectResult) !void {
@@ -3760,7 +3955,7 @@ fn textobjectPositionsWork(definition_count: usize, query_kind: enum { positions
         .selection => queries.selection,
     };
     var work: Highlighter.PositionsWork = .{};
-    const entries = hl.collectPositionsFrom(query, &queries.predicates, allocator, &work);
+    const entries = hl.collectPositionsFrom(query, &queries.predicates, allocator, &work, null, null);
     defer if (entries.len > 0) allocator.free(entries);
     // One target per definition plus the module.
     try std.testing.expectEqual(definition_count + 1, entries.len);
@@ -3879,8 +4074,8 @@ test "highlighter: textobject positions honor predicates in Python, Go, Dart, Ru
         try std.testing.expect(hl.setLanguage(case.language));
         try hl.parse(case.source);
 
-        const entries = hl.collectTextobjectPositions(std.testing.allocator);
-        defer if (entries.len > 0) std.testing.allocator.free(entries);
+        const entries = try allTextobjectTargetsByRequest(&hl, std.testing.allocator);
+        defer std.testing.allocator.free(entries);
         var kept = false;
         var dropped = false;
         for (entries) |entry| {
@@ -3904,8 +4099,8 @@ test "highlighter: a user textobject query has its predicates evaluated and keep
     );
     try hl.parse("{\"keep\": 1, \"drop\": 2}");
 
-    const entries = hl.collectTextobjectPositions(std.testing.allocator);
-    defer if (entries.len > 0) std.testing.allocator.free(entries);
+    const entries = try allTextobjectTargetsByRequest(&hl, std.testing.allocator);
+    defer std.testing.allocator.free(entries);
     try std.testing.expectEqualSlices(Highlighter.TextobjectEntry, &.{textobjectEntry(Highlighter.TEXTOBJ_FUNCTION, 0, 1)}, entries);
 
     try expectTextobjectRange(&hl, 0, 9, "function.inside", .{ .start_row = 0, .start_col = 9, .end_row = 0, .end_col = 10 });

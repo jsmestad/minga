@@ -66,8 +66,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
   defp follow_edit(%{editor: editor} = state, %EditDelta{} = delta) do
+    {version, sequence} = BufferProcess.sync_revision(editor.workspace.buffers.active)
+    follow_edit(state, delta, {version, sequence})
+  end
+
+  # Delivers one buffer change that the buffer numbered `{version, sequence}` when it made it.
+  defp follow_edit(%{editor: editor} = state, %EditDelta{} = delta, {version, sequence}) do
     buffer = editor.workspace.buffers.active
-    {version, sequence} = BufferProcess.sync_revision(buffer)
 
     event = %BufferChangedEvent{
       buffer: buffer,
@@ -1916,6 +1921,165 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert hydrations == 0
       assert Enum.map(model.row_delta.splices, & &1.start_index) == [3, 200]
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+  end
+
+  describe "frames drawn before the highlight follows the edits (#4475)" do
+    # Every line is one letter, painted with the capture of that letter, so a row painted from another line's
+    # records shows a different color.
+    @letters ["a", "b", "c"]
+
+    defp lettered_state(wrap?) do
+      content = Enum.map_join(0..299, "\n", &Enum.at(@letters, rem(&1, 3)))
+      editor = gui_state(content: content, rows: 12, cols: 60, filetype: :text)
+      buffer = editor.workspace.buffers.active
+      assert {:ok, ^wrap?} = BufferProcess.set_option(buffer, :wrap, wrap?)
+      {_model, state} = build_frame(editor)
+
+      highlight =
+        editor.appearance.theme
+        |> Highlight.from_theme()
+        |> Highlight.put_names(["comment", "string", "keyword"])
+        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
+        |> with_spans(buffer, 1, letter_spans(content))
+
+      highlighting =
+        Highlighting.put_highlight(state.editor.parser.highlighting, buffer, highlight)
+
+      editor = %{
+        state.editor
+        | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+      }
+
+      warm(%{state | editor: editor})
+    end
+
+    defp letter_spans(text) do
+      {spans, _offset} =
+        text
+        |> String.split("\n")
+        |> Enum.flat_map_reduce(0, fn line, offset ->
+          spans =
+            case Enum.find_index(@letters, &(&1 == line)) do
+              nil -> []
+              capture -> [HighlightSpan.new(offset, offset + 1, capture)]
+            end
+
+          {spans, offset + byte_size(line) + 1}
+        end)
+
+      spans
+    end
+
+    # Inserts a new line at the start of each line, highest first, and returns each edit's delta with the revision
+    # the buffer gave it.
+    defp insert_lines(state, lines) do
+      buffer = state.editor.workspace.buffers.active
+
+      for line <- lines do
+        offset =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> Enum.take(line)
+          |> Enum.reduce(0, &(byte_size(&1) + 1 + &2))
+
+        BufferProcess.move_to(buffer, {line, 0})
+        :ok = BufferProcess.insert_text(buffer, "\n")
+
+        {EditDelta.insertion(offset, {line, 0}, "\n", {line + 1, 0}),
+         BufferProcess.sync_revision(buffer)}
+      end
+    end
+
+    defp follow_edits(state, edits),
+      do:
+        Enum.reduce(edits, state, fn {delta, revision}, state ->
+          follow_edit(state, delta, revision)
+        end)
+
+    defp parse_current_text(state) do
+      text = BufferProcess.content(state.editor.workspace.buffers.active)
+      deliver_parse(state, letter_spans(text))
+    end
+
+    defp stored_rows(state),
+      do:
+        for(
+          %VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)),
+          do: {row.text, row.spans}
+        )
+
+    defp fresh_rows(state),
+      do: Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+
+    defp settled_rows(state) do
+      {_model, state} = state |> parse_current_text() |> build_frame()
+      {_model, state} = build_frame(state)
+      state
+    end
+
+    @eighteen Enum.to_list(190..20//-10)
+
+    test "more separate edits than one frame splices exactly, drawn before their buffer changes, are repainted" do
+      state = lettered_state(false)
+      edits = insert_lines(state, @eighteen)
+
+      assert {_splices, :widened} =
+               EditDelta.line_splices_with_coverage(Enum.map(edits, &elem(&1, 0)))
+
+      {_edit_frame, state} = build_frame(state)
+      state = state |> follow_edits(edits) |> settled_rows()
+
+      assert stored_rows(state) == fresh_rows(state)
+    end
+
+    test "the same edits drawn after their buffer changes paint every row as a fresh frame does" do
+      state = lettered_state(false)
+      edits = insert_lines(state, @eighteen)
+      state = follow_edits(state, edits)
+      {_edit_frame, state} = build_frame(state)
+      state = settled_rows(state)
+
+      assert stored_rows(state) == fresh_rows(state)
+    end
+
+    test "ten edits drawn before their buffer changes are spliced exactly and keep the compare to candidates" do
+      state = lettered_state(false)
+      edits = insert_lines(state, Enum.to_list(190..100//-10))
+
+      assert {_splices, :exact} =
+               EditDelta.line_splices_with_coverage(Enum.map(edits, &elem(&1, 0)))
+
+      {_edit_frame, state} = build_frame(state)
+      state = follow_edits(state, edits)
+      {model, state} = state |> parse_current_text() |> build_frame()
+
+      # Only the lines the edits touched are repainted: the n-th lowest edit's two lines moved down by n.
+      touched =
+        100..190//10
+        |> Enum.with_index()
+        |> MapSet.new(fn {line, moved} -> line + moved + 1 end)
+
+      assert Enum.all?(model.row_delta.splices, &MapSet.member?(touched, &1.start_index))
+      assert stored_rows(state) == fresh_rows(state)
+    end
+
+    test "a hydration drawn before the buffer change paints every row from its own records once the change arrives" do
+      state = lettered_state(false)
+      [edit] = insert_lines(state, [5])
+
+      # Turning wrapping on rebuilds every row while the highlight still holds the lines before the edit.
+      assert {:ok, true} =
+               BufferProcess.set_option(state.editor.workspace.buffers.active, :wrap, true)
+
+      {{_model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+      assert hydrations == 1
+
+      # No parse result: the buffer change alone brings every row back to its own records.
+      state = follow_edits(state, [edit])
+      {_model, state} = build_frame(state)
+
+      assert stored_rows(state) == fresh_rows(state)
     end
   end
 

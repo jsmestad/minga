@@ -258,6 +258,30 @@ defmodule MingaEditor.UI.Highlight do
   defp parser_names(%__MODULE__{semantic: {_identity, names, _spans, _index}}), do: names
   defp parser_names(%__MODULE__{capture_names: names}), do: names
 
+  @doc "Returns the identity of the absolute span tuple, which changes whenever the tuple does."
+  @spec span_identity(t()) :: term()
+  def span_identity(%__MODULE__{span_identity: identity}), do: identity
+
+  @doc """
+  Returns the highlight without its absolute spans and their index, for a receiver that already holds the spans of the same `span_identity/1`. `attach_spans/2` puts them back.
+  """
+  @spec detach_spans(t()) :: t()
+  def detach_spans(%__MODULE__{} = hl), do: %{hl | spans: {}, span_index: {{}, {}}}
+
+  @doc """
+  Puts back the absolute spans of a highlight `detach_spans/1` stripped, taken from `holder`.
+
+  The spans are taken only from a holder with the same `span_identity/1`, so a line store is never paired with spans of another parse. From any other holder the highlight keeps no absolute spans.
+  """
+  @spec attach_spans(t(), t() | nil) :: t()
+  def attach_spans(
+        %__MODULE__{span_identity: identity} = hl,
+        %__MODULE__{span_identity: identity} = holder
+      ),
+      do: %{hl | spans: holder.spans, span_index: holder.span_index}
+
+  def attach_spans(%__MODULE__{} = hl, _holder), do: hl
+
   @doc "Stores capture names from a `highlight_names` event."
   @spec put_names(t(), [String.t()]) :: t()
   def put_names(%__MODULE__{} = hl, names) when is_list(names) do

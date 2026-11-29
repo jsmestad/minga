@@ -103,6 +103,8 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x2D` | close_buffer | 5 | Free parser state for a buffer |
 | `0x2E` | request_match_item | 17 | Request structural delimiter, keyword, quote, or tag match |
 | `0x2F` | request_structural_nav | 18 | Request parent, child, or sibling AST navigation |
+| `0x42` | request_textobject_target | 21 | Request the next or previous text object start of one kind |
+| `0x43` | request_document_symbols | 9 | Request the buffer's document symbols |
 
 ### Frontend → BEAM (Input Events)
 
@@ -139,11 +141,12 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x36` | fold_ranges | variable | Fold range results from tree-sitter |
 | `0x37` | indent_result | 13 | Indent level result for a line |
 | `0x38` | textobject_result | variable | Text object range result (or nil) |
-| `0x39` | textobject_positions | 9 + count × 9 | Proactive text object position cache |
+| `0x39` | textobject_target_result | 6 or 14 | Text object target position result (or nil) |
 | `0x3A` | conceal_spans | variable | Conceal byte ranges and replacement text |
 | `0x3B` | request_reparse | 5 | Parser requests full reparse after stale edit deltas |
 | `0x3C` | match_item_result | 6 or 14 | Structural match position result (or nil) |
 | `0x3D` | node_info | 6 or 24 + type_len | Structural navigation target range and node type |
+| `0x3E` | document_symbols_result | 9 + variable | Document symbols of a buffer |
 | `0x3F` | parse_complete | 9 | The last message of a parse |
 | `0x41` | highlight_line_spans | 13 + line_count × 4 + records × 19 | The same highlight spans grouped by line, each clipped to its line |
 
@@ -789,29 +792,26 @@ name:       [name_len]u8  language name for this region
 
 **Behavior:** Sent after `highlight_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
 
-### `0x39` textobject_positions
+### `0x42` request_textobject_target
 
-Proactive cache of all `.around` text object positions in the current file, sent after each parse (initial and incremental). The BEAM caches these per-window for `]f`/`[f`-style navigation with zero per-keystroke IPC.
+Ask for the start of the next or previous text object of one kind, such as the next function. The structural motions (`]f`, `[f`, `]t`, `[t`, `]a`, `[a`) send it when a key is pressed. Until [#4477](https://github.com/jsmestad/minga/issues/4477) the parser computed every target of every kind after each edit and pushed them all, which was about 35 of the 85 ms of an edit's parser work on a 7,000-line Elixir file, for results that were rarely read.
 
 ```
-opcode:  u8  = 0x39
-version: u32           parse version counter
-count:   u32           number of entries
-entries: [count × 9]   array of position entries
+opcode:     u8  = 0x42
+buffer_id:  u32           parser buffer id
+request_id: u32           caller-chosen correlation id
+row:        u32           0-indexed line number of the position
+col:        u32           0-indexed byte column of the position
+kind:       u8            text object kind (see table below)
+direction:  u8            0 = next (after the position), 1 = previous (before it)
+count:      u16           which target in that direction: 1 is the nearest
 ```
 
-Each entry:
-```
-type_id: u8   text object type (see table below)
-row:     u32  0-indexed line number
-col:     u32  0-indexed byte column
-```
+Total size: 21 bytes.
 
-Total size: 9 + count × 9 bytes.
+**Kind values:**
 
-**Type ID values:**
-
-| Value | Type |
+| Value | Kind |
 |-------|------|
 | `0x00` | function |
 | `0x01` | class |
@@ -820,7 +820,61 @@ Total size: 9 + count × 9 bytes.
 | `0x04` | comment |
 | `0x05` | test |
 
-**Behavior:** The Zig parser runs the `textobjects.scm` query against the parse tree and collects the start positions of all `.around` captures (e.g., `@function.around`, `@class.around`). Entries are sorted by (row, col) before sending. The BEAM decodes them into a `%{atom => [{row, col}]}` map and stores them on the active window struct. Navigation commands (`]f`, `[f`, etc.) scan this cached data with no further IPC to Zig.
+**Behavior:** The targets of a kind are the start positions of its `.around` captures in `textobjects.scm` (for example `@function.around`) whose query predicates pass, with duplicates removed. The parser runs the query only over the part of the tree in the requested direction and answers from the buffer's current tree with the `count`-th target that starts strictly after (next) or strictly before (previous) the position, or the farthest one when fewer exist. It answers `found = 0` when no target lies in that direction, when `count` is 0, for an unknown kind, for an unknown buffer or a buffer with no tree, and for a language without a text-object query. A direction byte other than 0 or 1 is a malformed command.
+
+The BEAM sends the request through `Minga.Parser.Manager`, which holds it until the parser has every buffer change made before the request. The parser handles commands in order, so the answer reflects an edit typed just before the motion.
+
+### `0x39` textobject_target_result
+
+Response to `request_textobject_target`.
+
+```
+opcode:     u8  = 0x39
+request_id: u32           correlation ID from the request
+found:      u8            1 if a target was found, 0 otherwise
+row:        u32           present only when found = 1
+col:        u32           present only when found = 1
+```
+
+Total size: 6 bytes when not found, 14 bytes when found.
+
+### `0x43` request_document_symbols
+
+Ask for a buffer's document symbols. The symbol picker (`SPC s i`) sends it when it opens. Until [#4477](https://github.com/jsmestad/minga/issues/4477) the parser pushed the symbols after every edit.
+
+```
+opcode:     u8  = 0x43
+buffer_id:  u32           parser buffer id
+request_id: u32           caller-chosen correlation id
+```
+
+Total size: 9 bytes.
+
+**Behavior:** The parser runs the language's `tags.scm` query on the buffer's current tree and answers with every `@definition.*` capture whose predicates pass, named by the `@name` capture of the same match and sorted by position. An unknown buffer, a buffer with no tree, or a language without a tags query gets an empty list. The request is held for earlier buffer changes in the same way as `request_textobject_target`.
+
+### `0x3E` document_symbols_result
+
+Response to `request_document_symbols`.
+
+```
+opcode:     u8  = 0x3E
+request_id: u32           correlation ID from the request
+count:      u32           number of symbols
+symbols:    [variable]    array of symbols
+```
+
+Each symbol:
+```
+kind:       u8            0=function, 1=module, 2=method, 3=interface, 4=test
+name_len:   u16           byte length of the name
+name:       [name_len]u8  the symbol's name
+start_row:  u32           0-indexed start line of the definition
+start_col:  u32           0-indexed start byte column
+end_row:    u32           0-indexed end line
+end_col:    u32           0-indexed end byte column
+```
+
+Total size: 9 bytes plus the symbols.
 
 ### `0x2F` request_structural_nav
 
@@ -901,7 +955,7 @@ version:    u32          version from the parse request
 
 Total size: 9 bytes.
 
-**Behavior:** A parse sends `highlight_names`, `highlight_spans` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans, injection ranges, fold ranges, text object positions, and document symbols follow, and `parse_complete` comes last. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the spans ended a parse and the fold ranges that followed could miss the frame the spans scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)).
+**Behavior:** A parse sends `highlight_names`, `highlight_spans` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans, injection ranges and fold ranges follow, and `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the spans ended a parse and the fold ranges that followed could miss the frame the spans scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)).
 
 ---
 

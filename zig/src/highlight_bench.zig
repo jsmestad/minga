@@ -3,10 +3,15 @@
 //! Without arguments it runs the synthetic Elixir edit loop that autoresearch tracks and prints `METRIC` lines.
 //!
 //! With a fixture, a language and an edit script (#4472) it replays the parser's `edit_buffer` work for every edit
-//! (incremental parse, highlights with injections, folds, text-object positions, symbols, and the encoding of each
-//! message) and prints one JSON object per edit on stdout. Counts are deterministic: every measured edit is
-//! applied to the same text and reverted afterwards, and the benchmark checks that each iteration counted the same
-//! work. Times are information only.
+//! (incremental parse, highlights with injections, folds, and the encoding of each message) and prints one JSON
+//! object per edit on stdout. Counts are deterministic: every measured edit is applied to the same text and
+//! reverted afterwards, and the benchmark checks that each iteration counted the same work. Times are information
+//! only.
+//!
+//! Text-object targets and document symbols are not part of an edit; the editor asks for them (#4477). After each
+//! measured parse the benchmark makes one `request_textobject_target` (the next function from the middle line) and
+//! one `request_document_symbols` on the edited tree and reports their work under `requests`. Their counts being
+//! nonzero proves the counters still see that work, which is what makes a gate of 0 per edit meaningful.
 //!
 //!     zig build highlight-bench -Doptimize=ReleaseSafe -- --fixture F --language elixir --edits F.edits
 //!
@@ -219,9 +224,21 @@ const Counts = struct {
     conceal_spans: u64 = 0,
     injection_ranges: u64 = 0,
     folds: u64 = 0,
-    textobject_entries: u64 = 0,
-    symbols: u64 = 0,
     bytes: Bytes = .{},
+    requests: Requests = .{},
+};
+
+/// Work of the two on-request queries on one edited tree. Not part of the edit: `runRequests` measures it after the
+/// parse, so the edit's own counts for these queries stay 0.
+const Requests = struct {
+    textobject_target: highlighter_mod.QueryWork = .{},
+    /// Whether the target request found a function after the middle line.
+    target_found: bool = false,
+    document_symbols: highlighter_mod.QueryWork = .{},
+    symbols: u64 = 0,
+    /// Bytes of each answer on the Port, including the 4-byte length prefix.
+    target_bytes: u64 = 0,
+    symbols_bytes: u64 = 0,
 };
 
 /// Bytes on the Port per message, each including its 4-byte length prefix. A message the parser would not send
@@ -234,16 +251,15 @@ const Bytes = struct {
     conceal: u64 = 0,
     injections: u64 = 0,
     folds: u64 = 0,
-    textobjects: u64 = 0,
-    symbols: u64 = 0,
     parse_complete: u64 = 0,
 
     fn total(self: Bytes) u64 {
-        return self.names + self.spans + self.line_spans + self.conceal + self.injections + self.folds + self.textobjects + self.symbols + self.parse_complete;
+        return self.names + self.spans + self.line_spans + self.conceal + self.injections + self.folds + self.parse_complete;
     }
 };
 
-const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, encode_line_spans, folds, textobjects, symbols, total };
+/// `total` is the edit's parser work. The two request stages are the on-request queries, measured after it.
+const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, encode_line_spans, folds, total, request_textobject_target, request_document_symbols };
 const stage_count = std.meta.fields(Stage).len;
 
 const Sample = struct {
@@ -302,24 +318,6 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
             counts.bytes.folds = folds.len + frame_prefix;
         }
     }
-    const folded = nanos();
-
-    if (hl.textobjects != null) {
-        const entries = hl.collectTextobjectPositions(alloc);
-        defer if (entries.len > 0) alloc.free(entries);
-        const positions = try protocol.encodeTextobjectPositions(alloc, 1, 1, entries);
-        alloc.free(positions);
-        counts.textobject_entries = entries.len;
-        counts.bytes.textobjects = positions.len + frame_prefix;
-    }
-    const positioned = nanos();
-
-    const symbols = hl.collectSymbols(alloc);
-    defer if (symbols.len > 0) alloc.free(symbols);
-    const symbol_bytes = try protocol.encodeDocumentSymbols(alloc, 1, 1, symbols);
-    alloc.free(symbol_bytes);
-    counts.symbols = symbols.len;
-    counts.bytes.symbols = symbol_bytes.len + frame_prefix;
     counts.bytes.parse_complete = 9 + frame_prefix;
     const finished = nanos();
 
@@ -338,11 +336,41 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     ns[@intFromEnum(Stage.injected_query)] = work.injected_query_ns;
     ns[@intFromEnum(Stage.encode_highlights)] = encoded - highlighted;
     ns[@intFromEnum(Stage.encode_line_spans)] = line_encoded - encoded;
-    ns[@intFromEnum(Stage.folds)] = folded - line_encoded;
-    ns[@intFromEnum(Stage.textobjects)] = positioned - folded;
-    ns[@intFromEnum(Stage.symbols)] = finished - positioned;
+    ns[@intFromEnum(Stage.folds)] = finished - line_encoded;
     ns[@intFromEnum(Stage.total)] = finished - started;
-    return .{ .counts = counts, .ns = ns, .injected_languages = work.injected_languages, .injected_language_count = work.injected_language_count };
+
+    var sample = Sample{ .counts = counts, .ns = ns, .injected_languages = work.injected_languages, .injected_language_count = work.injected_language_count };
+    try runRequests(hl, alloc, source, &sample);
+    return sample;
+}
+
+/// Runs what `request_textobject_target` and `request_document_symbols` in parser_main.zig run, on the tree the
+/// parse left, and records their work in `sample`. The parse's counters are read before this resets them.
+fn runRequests(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, sample: *Sample) !void {
+    const middle_row: u32 = @intCast(std.mem.count(u8, source, "\n") / 2);
+
+    hl.resetWork();
+    const started = nanos();
+    const target = hl.findTextobjectTarget(Highlighter.TEXTOBJ_FUNCTION, .next, middle_row, 0, 1);
+    var target_buf: [14]u8 = undefined;
+    const target_len = protocol.encodeTextobjectTargetResult(&target_buf, 1, target);
+    const targeted = nanos();
+    sample.counts.requests.textobject_target = hl.work.queries.get(.textobject_positions);
+    sample.counts.requests.target_found = target != null;
+    sample.counts.requests.target_bytes = target_len + frame_prefix;
+
+    hl.resetWork();
+    const symbols = hl.collectSymbols(alloc);
+    defer if (symbols.len > 0) alloc.free(symbols);
+    const symbol_bytes = try protocol.encodeDocumentSymbolsResult(alloc, 1, symbols);
+    alloc.free(symbol_bytes);
+    const finished = nanos();
+    sample.counts.requests.document_symbols = hl.work.queries.get(.symbols);
+    sample.counts.requests.symbols = symbols.len;
+    sample.counts.requests.symbols_bytes = symbol_bytes.len + frame_prefix;
+
+    sample.ns[@intFromEnum(Stage.request_textobject_target)] = targeted - started;
+    sample.ns[@intFromEnum(Stage.request_document_symbols)] = finished - targeted;
 }
 
 // ── Fixture benchmark ──────────────────────────────────────────────────────
@@ -435,12 +463,19 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         try out.print("\"{s}\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d}}}{s}", .{ @tagName(query), work.cursors, work.matches, work.captures, separator });
     }
     try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},", .{ counts.injection_regions, counts.injected_parses });
-    try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},\"textobject_entries\":{d},\"symbols\":{d},", .{
-        counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds, counts.textobject_entries, counts.symbols,
+    try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},", .{
+        counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds,
     });
     const b = counts.bytes;
-    try out.print("\"bytes\":{{\"names\":{d},\"spans\":{d},\"line_spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"textobjects\":{d},\"symbols\":{d},\"parse_complete\":{d},\"total\":{d}}}}},\"time_us\":{{", .{
-        b.names, b.spans, b.line_spans, b.conceal, b.injections, b.folds, b.textobjects, b.symbols, b.parse_complete, b.total(),
+    try out.print("\"bytes\":{{\"names\":{d},\"spans\":{d},\"line_spans\":{d},\"conceal\":{d},\"injections\":{d},\"folds\":{d},\"parse_complete\":{d},\"total\":{d}}},", .{
+        b.names, b.spans, b.line_spans, b.conceal, b.injections, b.folds, b.parse_complete, b.total(),
+    });
+    const r = counts.requests;
+    try out.print("\"requests\":{{\"textobject_target\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d},\"found\":{},\"bytes\":{d}}},", .{
+        r.textobject_target.cursors, r.textobject_target.matches, r.textobject_target.captures, r.target_found, r.target_bytes,
+    });
+    try out.print("\"document_symbols\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d},\"symbols\":{d},\"bytes\":{d}}}}}}},\"time_us\":{{", .{
+        r.document_symbols.cursors, r.document_symbols.matches, r.document_symbols.captures, r.symbols, r.symbols_bytes,
     });
 
     const values = try std.heap.smp_allocator.alloc(u64, samples.len);

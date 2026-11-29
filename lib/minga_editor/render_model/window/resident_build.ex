@@ -443,12 +443,26 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp advance(prev, store, inputs),
     do: %{prev | store: store, line_count: inputs.line_count, revision: prev.revision + 1}
 
+  # Invariant: every stored row was painted from a highlight that described the frame's text, or its line is one the
+  # highlight stamps once it does, or the state has forgotten its cursor and fingerprint so the next restyle compares
+  # every line.
   # A restyle brings every row up to the highlight it read.
   # Edit splices do not: a highlight change they did not look at, and the lines the edits stamped, stay pending.
+  # The highlight stamps exactly the lines each edit touched, so an edit frame drawn before it followed the edits
+  # keeps the invariant only when its splices replaced no other line.
   defp follow_highlight(state, :restyle, inputs),
     do: %{state | highlight_fp: inputs.highlight_fp, highlight_cursor: inputs.highlight_cursor}
 
-  defp follow_highlight(state, :splices, _inputs), do: state
+  defp follow_highlight(state, :splices, %{highlight_synced?: true}), do: state
+
+  defp follow_highlight(state, :splices, inputs) do
+    case EditDelta.line_splices_with_coverage(inputs.edit_deltas) do
+      {_splices, :exact} -> state
+      {_splices, :widened} -> forget_highlight(state)
+    end
+  end
+
+  defp forget_highlight(state), do: %{state | highlight_fp: nil, highlight_cursor: nil}
 
   defp validate_line_count!(store, expected) do
     count = ResidentStore.line_count(store)

@@ -2099,9 +2099,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     )
   end
 
+  # The cursor is part of the key so a build painted before the highlight followed an edit is not reused after it has.
   defp mixed_style_key(%DisplayMap{wrap_basis: basis}, ctx) when is_tuple(basis) do
     {ctx.whitespace_face, ctx.hl_todo_faces,
-     if(ctx.highlight, do: Highlight.fingerprint(ctx.highlight))}
+     if(ctx.highlight,
+       do: {Highlight.fingerprint(ctx.highlight), Highlight.cursor(ctx.highlight)}
+     )}
   end
 
   defp mixed_style_key(_page, _ctx), do: nil

@@ -19,7 +19,6 @@ defmodule MingaEditor.UI.Picker.Context do
   - `live_agent` — live Agent presentation cache of the active workspace (if any)
   - `live_agent_ui` — live Agent UI state of the active workspace (if any)
   - `picker_ui` — picker UI state (context map for sources)
-  - `document_symbols` — tree-sitter document symbols for the active window
   - `capabilities` — frontend capabilities (GUI detection, etc.)
   - `keymap_server` — keymap server used by this editor instance
   - `options_server` — options server used by this editor instance
@@ -65,8 +64,7 @@ defmodule MingaEditor.UI.Picker.Context do
     :keymap_server,
     :options_server,
     :theme,
-    project_server: Minga.Project,
-    document_symbols: []
+    project_server: Minga.Project
   ]
 
   @type t :: %__MODULE__{
@@ -80,7 +78,6 @@ defmodule MingaEditor.UI.Picker.Context do
           live_agent: AgentState.t() | nil,
           live_agent_ui: UIState.t() | nil,
           picker_ui: map(),
-          document_symbols: [Minga.Language.Symbol.t()],
           capabilities: map(),
           keymap_server: State.keymap_server() | nil,
           options_server: State.options_server() | nil,
@@ -122,7 +119,6 @@ defmodule MingaEditor.UI.Picker.Context do
       live_agent: WorkspaceStatus.live_agent(state.shell_runtime.state),
       live_agent_ui: state.workspace.agent_ui,
       picker_ui: picker_ui,
-      document_symbols: active_document_symbols(state),
       capabilities: state.frontend.capabilities,
       keymap_server: state.interaction.keymap_server,
       options_server: state.interaction.options_server,
@@ -135,14 +131,6 @@ defmodule MingaEditor.UI.Picker.Context do
   @spec with_picker_context(t(), map() | nil) :: t()
   def with_picker_context(%__MODULE__{picker_ui: picker_ui} = ctx, context) do
     %{ctx | picker_ui: PickerState.put_context(picker_ui, context)}
-  end
-
-  @spec active_document_symbols(State.t()) :: [Minga.Language.Symbol.t()]
-  defp active_document_symbols(%State{} = state) do
-    case MingaEditor.Session.State.active_window_struct(state.workspace) do
-      %{document_symbols: symbols} when is_list(symbols) -> symbols
-      _ -> []
-    end
   end
 
   @spec picker_ui_from_modal(State.t(), map() | nil) :: PickerState.t()

@@ -255,9 +255,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
              Map.keys(Map.from_struct(carrier)) |> Enum.sort() == window_intent_fields and
                Map.keys(Map.from_struct(render_window)) |> Enum.sort() == render_window_fields and
-               :pinned not in Map.keys(Map.from_struct(render_window)) and
-               :textobject_positions not in Map.keys(Map.from_struct(render_window)) and
-               :document_symbols not in Map.keys(Map.from_struct(render_window))
+               :pinned not in Map.keys(Map.from_struct(render_window))
            end)
 
     assert_raise ArgumentError, fn -> struct!(WindowIntent, content: {:empty, :semantic}) end

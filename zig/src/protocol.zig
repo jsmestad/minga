@@ -86,6 +86,8 @@ pub const OP_CLOSE_BUFFER = opcodes.OP_CLOSE_BUFFER;
 pub const OP_REQUEST_MATCH_ITEM = opcodes.OP_REQUEST_MATCH_ITEM;
 pub const OP_REQUEST_STRUCTURAL_NAV = opcodes.OP_REQUEST_STRUCTURAL_NAV;
 pub const OP_SET_TAGS_QUERY = opcodes.OP_SET_TAGS_QUERY;
+pub const OP_REQUEST_TEXTOBJECT_TARGET = opcodes.OP_REQUEST_TEXTOBJECT_TARGET;
+pub const OP_REQUEST_DOCUMENT_SYMBOLS = opcodes.OP_REQUEST_DOCUMENT_SYMBOLS;
 
 // Parser Responses
 pub const OP_HIGHLIGHT_SPANS = opcodes.OP_HIGHLIGHT_SPANS;
@@ -97,12 +99,12 @@ pub const OP_TEXT_WIDTH = opcodes.OP_TEXT_WIDTH;
 pub const OP_FOLD_RANGES = opcodes.OP_FOLD_RANGES;
 pub const OP_INDENT_RESULT = opcodes.OP_INDENT_RESULT;
 pub const OP_TEXTOBJECT_RESULT = opcodes.OP_TEXTOBJECT_RESULT;
-pub const OP_TEXTOBJECT_POSITIONS = opcodes.OP_TEXTOBJECT_POSITIONS;
+pub const OP_TEXTOBJECT_TARGET_RESULT = opcodes.OP_TEXTOBJECT_TARGET_RESULT;
 pub const OP_CONCEAL_SPANS = opcodes.OP_CONCEAL_SPANS;
 pub const OP_REQUEST_REPARSE = opcodes.OP_REQUEST_REPARSE;
 pub const OP_MATCH_ITEM_RESULT = opcodes.OP_MATCH_ITEM_RESULT;
 pub const OP_NODE_INFO = opcodes.OP_NODE_INFO;
-pub const OP_DOCUMENT_SYMBOLS = opcodes.OP_DOCUMENT_SYMBOLS;
+pub const OP_DOCUMENT_SYMBOLS_RESULT = opcodes.OP_DOCUMENT_SYMBOLS_RESULT;
 pub const OP_PARSE_COMPLETE = opcodes.OP_PARSE_COMPLETE;
 pub const OP_HIGHLIGHT_LINE_SPANS = opcodes.OP_HIGHLIGHT_LINE_SPANS;
 
@@ -442,6 +444,8 @@ pub const RenderCommand = union(enum) {
     request_textobject: RequestTextobject,
     request_match_item: RequestMatchItem,
     request_structural_nav: RequestStructuralNav,
+    request_textobject_target: RequestTextobjectTarget,
+    request_document_symbols: RequestDocumentSymbols,
     set_tags_query: SetTagsQuery,
     load_grammar: LoadGrammar,
     query_language_at: QueryLanguageAt,
@@ -567,6 +571,32 @@ pub const RequestStructuralNav = struct {
     row: u32,
     col: u32,
     action: StructuralNavAction,
+};
+
+/// Which way a text-object target request looks from its position.
+pub const TextobjectDirection = enum(u8) {
+    /// Targets that start after the position.
+    next = 0,
+    /// Targets that start before the position.
+    prev = 1,
+};
+
+/// Asks for the start of the `count`-th text object of one kind after or before a position.
+/// `kind` is one of the textobject type ids in `highlighter.zig` (`TEXTOBJ_FUNCTION` and the rest); an unknown id has no targets.
+pub const RequestTextobjectTarget = struct {
+    buffer_id: u32 = 0,
+    request_id: u32,
+    row: u32,
+    col: u32,
+    kind: u8,
+    direction: TextobjectDirection,
+    count: u16,
+};
+
+/// Asks for the document symbols of one buffer.
+pub const RequestDocumentSymbols = struct {
+    buffer_id: u32 = 0,
+    request_id: u32,
 };
 
 pub const LoadGrammar = struct {
@@ -982,20 +1012,19 @@ pub fn encodeHighlightNames(allocator: std.mem.Allocator, buffer_id: u32, names:
     return buf;
 }
 
-/// Encodes document_symbols: opcode(1) + buffer_id(4) + version(4) + count(4) + entries.
+/// Encodes document_symbols_result, the answer to request_document_symbols: opcode(1) + request_id(4) + count(4) + entries.
 /// Each entry: kind(1) + name_len(2) + name + start_row(4) + start_col(4) + end_row(4) + end_col(4).
-pub fn encodeDocumentSymbols(allocator: std.mem.Allocator, buffer_id: u32, version: u32, symbols: []const DocumentSymbol) ![]u8 {
-    const header_size = 1 + 4 + 4 + 4;
+pub fn encodeDocumentSymbolsResult(allocator: std.mem.Allocator, request_id: u32, symbols: []const DocumentSymbol) ![]u8 {
+    const header_size = 1 + 4 + 4;
     var total: usize = header_size;
     for (symbols) |symbol| {
         total += 1 + 2 + @min(symbol.name.len, std.math.maxInt(u16)) + 4 + 4 + 4 + 4;
     }
 
     const buf = try allocator.alloc(u8, total);
-    buf[0] = OP_DOCUMENT_SYMBOLS;
-    std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
-    std.mem.writeInt(u32, buf[5..9], version, .big);
-    std.mem.writeInt(u32, buf[9..13], @intCast(symbols.len), .big);
+    buf[0] = OP_DOCUMENT_SYMBOLS_RESULT;
+    std.mem.writeInt(u32, buf[1..5], request_id, .big);
+    std.mem.writeInt(u32, buf[5..9], @intCast(symbols.len), .big);
 
     var off: usize = header_size;
     for (symbols) |symbol| {
@@ -1013,6 +1042,14 @@ pub fn encodeDocumentSymbols(allocator: std.mem.Allocator, buffer_id: u32, versi
     }
 
     return buf;
+}
+
+/// Encodes a document_symbols_result with no symbols, which needs no allocation: opcode(1) + request_id(4) + count(4) = 9 bytes.
+pub fn encodeEmptyDocumentSymbolsResult(buf: *[9]u8, request_id: u32) usize {
+    buf[0] = OP_DOCUMENT_SYMBOLS_RESULT;
+    std.mem.writeInt(u32, buf[1..5], request_id, .big);
+    std.mem.writeInt(u32, buf[5..9], 0, .big);
+    return 9;
 }
 
 /// Encodes grammar_loaded: opcode(1) + success:u8 + name_len:2 + name
@@ -1211,6 +1248,27 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
                 .action = try decodeStructuralNavAction(rest[16]),
             } };
         },
+        OP_REQUEST_TEXTOBJECT_TARGET => {
+            // buffer_id:4, request_id:4, row:4, col:4, kind:1, direction:1, count:2
+            if (rest.len < 20) return error.Malformed;
+            return .{ .request_textobject_target = .{
+                .buffer_id = std.mem.readInt(u32, rest[0..4], .big),
+                .request_id = std.mem.readInt(u32, rest[4..8], .big),
+                .row = std.mem.readInt(u32, rest[8..12], .big),
+                .col = std.mem.readInt(u32, rest[12..16], .big),
+                .kind = rest[16],
+                .direction = try decodeTextobjectDirection(rest[17]),
+                .count = std.mem.readInt(u16, rest[18..20], .big),
+            } };
+        },
+        OP_REQUEST_DOCUMENT_SYMBOLS => {
+            // buffer_id:4, request_id:4
+            if (rest.len < 8) return error.Malformed;
+            return .{ .request_document_symbols = .{
+                .buffer_id = std.mem.readInt(u32, rest[0..4], .big),
+                .request_id = std.mem.readInt(u32, rest[4..8], .big),
+            } };
+        },
         OP_SET_TAGS_QUERY => {
             // buffer_id:4, query_len:4, query
             if (rest.len < 8) return error.Malformed;
@@ -1308,6 +1366,14 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
             .unknown => return error.UnknownOpcode,
         },
     }
+}
+
+fn decodeTextobjectDirection(direction: u8) !TextobjectDirection {
+    return switch (direction) {
+        0 => .next,
+        1 => .prev,
+        else => error.Malformed,
+    };
 }
 
 fn decodeStructuralNavAction(action: u8) !StructuralNavAction {
@@ -1833,6 +1899,8 @@ fn parserCommandSize(payload: []const u8) ?usize {
         },
         OP_REQUEST_MATCH_ITEM => 17, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4)
         OP_REQUEST_STRUCTURAL_NAV => 18, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4) + action(1)
+        OP_REQUEST_TEXTOBJECT_TARGET => 21, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4) + kind(1) + direction(1) + count(2)
+        OP_REQUEST_DOCUMENT_SYMBOLS => 9, // opcode(1) + buffer_id(4) + request_id(4)
         OP_CLOSE_BUFFER => 5, // opcode(1) + buffer_id(4)
         OP_EDIT_BUFFER => blk: {
             // opcode(1) + buffer_id(4) + version(4) + edit_count(2) + variable per edit
@@ -2052,34 +2120,25 @@ pub fn encodeNodeInfo(buf: *[280]u8, request_id: u32, result: ?StructuralNavResu
     }
 }
 
-/// A single textobject position for the proactive position cache.
-pub const TextobjectEntry = struct {
-    type_id: u8,
+/// The start of a text-object target, the answer to request_textobject_target.
+pub const TextobjectTarget = struct {
     row: u32,
     col: u32,
 };
 
-/// Encodes textobject_positions: opcode(1) + buffer_id(4) + version(4) + count(4) + [type_id(1) + row(4) + col(4)] * count
-pub fn encodeTextobjectPositions(allocator: std.mem.Allocator, buffer_id: u32, version: u32, entries: []const TextobjectEntry) ![]u8 {
-    const entry_size: usize = 9; // type_id(1) + row(4) + col(4)
-    const header_size: usize = 13; // opcode(1) + buffer_id(4) + version(4) + count(4)
-    const total_size = header_size + entries.len * entry_size;
-
-    const buf = try allocator.alloc(u8, total_size);
-    buf[0] = OP_TEXTOBJECT_POSITIONS;
-    std.mem.writeInt(u32, buf[1..5], buffer_id, .big);
-    std.mem.writeInt(u32, buf[5..9], version, .big);
-    std.mem.writeInt(u32, buf[9..13], @intCast(entries.len), .big);
-
-    var pos: usize = header_size;
-    for (entries) |e| {
-        buf[pos] = e.type_id;
-        std.mem.writeInt(u32, buf[pos + 1 ..][0..4], e.row, .big);
-        std.mem.writeInt(u32, buf[pos + 5 ..][0..4], e.col, .big);
-        pos += entry_size;
+/// Encodes textobject_target_result: opcode(1) + request_id(4) + found(1) + row(4) + col(4) = 14 bytes, or 6 bytes when there is no target.
+pub fn encodeTextobjectTargetResult(buf: *[14]u8, request_id: u32, target: ?TextobjectTarget) usize {
+    buf[0] = OP_TEXTOBJECT_TARGET_RESULT;
+    std.mem.writeInt(u32, buf[1..5], request_id, .big);
+    if (target) |t| {
+        buf[5] = 1;
+        std.mem.writeInt(u32, buf[6..10], t.row, .big);
+        std.mem.writeInt(u32, buf[10..14], t.col, .big);
+        return 14;
+    } else {
+        buf[5] = 0;
+        return 6;
     }
-
-    return buf;
 }
 
 /// Encodes indent_result: opcode(1) + request_id(4) + line(4) + indent_level(4, signed)
@@ -3359,6 +3418,76 @@ test "decode request_structural_nav rejects invalid actions" {
     try std.testing.expectError(error.Malformed, decodeCommand(&data));
 }
 
+test "decode request_textobject_target" {
+    var data: [21]u8 = undefined;
+    data[0] = OP_REQUEST_TEXTOBJECT_TARGET;
+    std.mem.writeInt(u32, data[1..5], 7, .big);
+    std.mem.writeInt(u32, data[5..9], 42, .big);
+    std.mem.writeInt(u32, data[9..13], 3, .big);
+    std.mem.writeInt(u32, data[13..17], 11, .big);
+    data[17] = 2;
+    data[18] = 1;
+    std.mem.writeInt(u16, data[19..21], 4, .big);
+
+    switch (try decodeCommand(&data)) {
+        .request_textobject_target => |req| {
+            try std.testing.expectEqual(@as(u32, 7), req.buffer_id);
+            try std.testing.expectEqual(@as(u32, 42), req.request_id);
+            try std.testing.expectEqual(@as(u32, 3), req.row);
+            try std.testing.expectEqual(@as(u32, 11), req.col);
+            try std.testing.expectEqual(@as(u8, 2), req.kind);
+            try std.testing.expectEqual(TextobjectDirection.prev, req.direction);
+            try std.testing.expectEqual(@as(u16, 4), req.count);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    try std.testing.expectEqual(@as(usize, 21), commandSize(&data));
+}
+
+test "decode request_textobject_target rejects an unknown direction" {
+    var data: [21]u8 = [_]u8{0} ** 21;
+    data[0] = OP_REQUEST_TEXTOBJECT_TARGET;
+    data[18] = 2;
+
+    try std.testing.expectError(error.Malformed, decodeCommand(&data));
+}
+
+test "decode request_document_symbols" {
+    var data: [9]u8 = undefined;
+    data[0] = OP_REQUEST_DOCUMENT_SYMBOLS;
+    std.mem.writeInt(u32, data[1..5], 7, .big);
+    std.mem.writeInt(u32, data[5..9], 42, .big);
+
+    switch (try decodeCommand(&data)) {
+        .request_document_symbols => |req| {
+            try std.testing.expectEqual(@as(u32, 7), req.buffer_id);
+            try std.testing.expectEqual(@as(u32, 42), req.request_id);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    try std.testing.expectEqual(@as(usize, 9), commandSize(&data));
+}
+
+test "encode textobject_target_result with and without a target" {
+    var buf: [14]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 14), encodeTextobjectTargetResult(&buf, 42, .{ .row = 3, .col = 9 }));
+    try std.testing.expectEqualSlices(u8, &([_]u8{ OP_TEXTOBJECT_TARGET_RESULT, 0, 0, 0, 42, 1, 0, 0, 0, 3, 0, 0, 0, 9 }), &buf);
+
+    try std.testing.expectEqual(@as(usize, 6), encodeTextobjectTargetResult(&buf, 42, null));
+    try std.testing.expectEqualSlices(u8, &([_]u8{ OP_TEXTOBJECT_TARGET_RESULT, 0, 0, 0, 42, 0 }), buf[0..6]);
+}
+
+test "encode document_symbols_result" {
+    const alloc = std.testing.allocator;
+    const symbols = [_]DocumentSymbol{.{ .kind = SYMBOL_FUNCTION, .name = "run", .start_row = 1, .start_col = 2, .end_row = 3, .end_col = 4 }};
+    const buf = try encodeDocumentSymbolsResult(alloc, 42, &symbols);
+    defer alloc.free(buf);
+
+    const expected = [_]u8{ OP_DOCUMENT_SYMBOLS_RESULT, 0, 0, 0, 42, 0, 0, 0, 1, SYMBOL_FUNCTION, 0, 3 } ++ "run".* ++
+        [_]u8{ 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4 };
+    try std.testing.expectEqualSlices(u8, &expected, buf);
+}
+
 test "encode node_info" {
     var found_buf: [280]u8 = undefined;
     const found_len = encodeNodeInfo(&found_buf, 42, .{
@@ -3542,6 +3671,19 @@ test "decode boundaries: every integer field of every parser command at 0, its m
             .{ .name = "row", .offset = 9, .width = 4, .header = 18 },
             .{ .name = "col", .offset = 13, .width = 4, .header = 18 },
             .{ .name = "action", .offset = 17, .width = 1, .header = 18 },
+        } },
+        // The direction byte is an enum with its own rejection test; kind and count take every value.
+        .{ .name = "request_textobject_target", .frame = &([_]u8{OP_REQUEST_TEXTOBJECT_TARGET} ++ id ++ be(u32, 9) ++ be(u32, 1) ++ be(u32, 2) ++ [_]u8{ 0, 1 } ++ be(u16, 3)), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 21 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 21 },
+            .{ .name = "row", .offset = 9, .width = 4, .header = 21 },
+            .{ .name = "col", .offset = 13, .width = 4, .header = 21 },
+            .{ .name = "kind", .offset = 17, .width = 1, .header = 21 },
+            .{ .name = "count", .offset = 19, .width = 2, .header = 21 },
+        } },
+        .{ .name = "request_document_symbols", .frame = &([_]u8{OP_REQUEST_DOCUMENT_SYMBOLS} ++ id ++ be(u32, 9)), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 9 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 9 },
         } },
         .{ .name = "close_buffer", .frame = &([_]u8{OP_CLOSE_BUFFER} ++ id), .fields = &.{
             .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 5 },
