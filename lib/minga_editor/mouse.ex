@@ -1377,9 +1377,18 @@ defmodule MingaEditor.Mouse do
         apply_scroll_intent(state, win_id, delta_lines, direction)
 
       :error ->
-        total_lines = Buffer.line_count(buf)
+        # The viewport's top counts visible lines, so the bound does too.
+        visible_lines =
+          case MingaEditor.Session.State.active_window_struct(state.workspace) do
+            %Window{fold_map: folds} ->
+              MingaEditor.FoldMap.visible_line_count(folds, Buffer.line_count(buf))
+
+            nil ->
+              Buffer.line_count(buf)
+          end
+
         vp = current_viewport(state)
-        new_vp = scroll_viewport(vp, delta_lines, total_lines)
+        new_vp = scroll_viewport(vp, delta_lines, visible_lines)
         update_current_viewport(state, new_vp)
     end
   end

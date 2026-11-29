@@ -215,4 +215,87 @@ defmodule MingaEditor.WindowTest do
                window
     end
   end
+
+  describe "a fold change and the viewport" do
+    alias Minga.Editing.Fold.Range, as: FoldRange
+    alias MingaEditor.FoldMap
+
+    @fold_ranges [{2, 4}, {10, 20}, {30, 40}]
+
+    # A window whose top shows `line`, with the given folds closed.
+    defp scrolled_to(line, closed \\ []) do
+      window =
+        make_window()
+        |> Window.set_fold_ranges(
+          Enum.map(@fold_ranges, fn {first, last} -> FoldRange.new!(first, last) end)
+        )
+
+      window = Enum.reduce(closed, window, &Window.fold_at(&2, &1))
+      top = FoldMap.buffer_to_visible(window.fold_map, line)
+      %{window | viewport: Viewport.put_top(window.viewport, top)}
+    end
+
+    defp top_line(window), do: FoldMap.visible_to_buffer(window.fold_map, window.viewport.top)
+
+    defp change(window, {:set_fold_ranges, ranges}),
+      do:
+        Window.set_fold_ranges(
+          window,
+          Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end)
+        )
+
+    defp change(window, {operation, line}), do: apply(Window, operation, [window, line])
+    defp change(window, operation), do: apply(Window, operation, [window])
+
+    changes = [
+      {"closing a fold above the top", [], {:fold_at, 10}},
+      {"toggling a fold closed above the top", [], {:toggle_fold, 2}},
+      {"closing a nest of folds above the top", [], {:fold_recursive_at, 10}},
+      {"closing every fold", [], :fold_all},
+      {"opening a fold above the top", [2, 10], {:unfold_at, 10}},
+      {"toggling a fold open above the top", [2, 10], {:toggle_fold, 2}},
+      {"opening a nest of folds above the top", [2, 10], {:unfold_recursive_at, 10}},
+      {"opening every fold", [2, 10, 30], :unfold_all},
+      {"a parse that drops a closed fold above the top", [2, 10],
+       {:set_fold_ranges, [{2, 4}, {30, 40}]}},
+      {"closing a fold below the top", [], {:fold_at, 30}}
+    ]
+
+    for {name, closed, operation} <- changes do
+      test "#{name} keeps the same line on top" do
+        window = scrolled_to(25, unquote(closed))
+        changed = change(window, unquote(Macro.escape(operation)))
+
+        assert changed.fold_map != window.fold_map
+        assert top_line(changed) == 25
+      end
+    end
+
+    test "a top line that a closing fold hides becomes the fold's first line" do
+      window = scrolled_to(15) |> Window.fold_at(10)
+
+      assert top_line(window) == 10
+    end
+
+    test "a fold change that changes nothing returns the same window" do
+      window = scrolled_to(25, [10])
+
+      assert Window.unfold_at(window, 2) === window
+      assert Window.fold_at(window, 10) === window
+      assert Window.fold_at(window, 25) === window
+    end
+
+    test "the stored cursor of a window leaves a line that a closing fold hides" do
+      window = %{scrolled_to(0) | cursor: {15, 3}} |> Window.fold_at(10)
+
+      assert window.cursor == {10, 3}
+    end
+
+    test "the stored cursor outside the fold stays, and the view does not follow it" do
+      window = %{scrolled_to(25) | cursor: {0, 0}} |> Window.fold_at(10)
+
+      assert window.cursor == {0, 0}
+      assert top_line(window) == 25
+    end
+  end
 end

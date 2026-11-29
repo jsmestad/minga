@@ -176,4 +176,78 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(frontend_window(ctx).rows) == @lines - 20
     assert frontend_window(ctx).sequential_rows
   end
+
+  describe "fold commands at the cursor" do
+    test "za on a fold's first line opens it, and za again closes it" do
+      ctx = start_folded()
+      send_keys_sync(ctx, "10j")
+      assert buffer_cursor(ctx) == {10, 0}
+
+      send_keys_sync(ctx, "za")
+      rows = screen_rows(ctx)
+      assert Enum.any?(rows, &(&1 =~ ~r/line 11\s*$/))
+      refute Enum.any?(rows, &(&1 =~ "20 lines"))
+
+      send_keys_sync(ctx, "za")
+      assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+      assert buffer_cursor(ctx) == {10, 0}
+    end
+
+    test "zc inside an open fold closes it and puts the cursor on its first line" do
+      ctx = start_folded()
+      send_keys_sync(ctx, "zR15j")
+      assert buffer_cursor(ctx) == {15, 0}
+
+      send_keys_sync(ctx, "zc")
+
+      assert buffer_cursor(ctx) == {10, 0}
+      header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+      assert header != nil
+      assert screen_cursor(ctx) |> elem(0) == header
+    end
+  end
+
+  describe "a fold change above the view" do
+    # 200 lines with two fold ranges above line 100, scrolled so that line 120 is on screen away from the edges.
+    defp start_below_folds do
+      ctx = start_editor(Enum.map_join(0..199, "\n", &"line #{&1}"), height: 24)
+      buffer = editor_state(ctx).workspace.buffers.active
+      BufferProcess.set_option(buffer, :wrap, false)
+      send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}, {50, 70}]}})
+      send_keys_sync(ctx, "121Gzzlh")
+      ctx
+    end
+
+    test "closing and opening every fold keeps the same lines on screen" do
+      ctx = start_below_folds()
+      before = screen_rows(ctx)
+      assert Enum.any?(before, &(&1 =~ ~r/line 120\s*$/))
+
+      send_keys_sync(ctx, "zM")
+      assert frontend_window(ctx).sequential_rows
+      assert length(frontend_window(ctx).rows) == 160
+      assert screen_rows(ctx) == before
+
+      send_keys_sync(ctx, "zR")
+      assert length(frontend_window(ctx).rows) == 200
+      assert screen_rows(ctx) == before
+    end
+
+    test "a fold clicked open after scrolling away from the cursor keeps the view where it is" do
+      ctx = start_below_folds()
+      send_keys_sync(ctx, "zMgg")
+      window = Windows.active_struct(editor_state(ctx).workspace.windows)
+
+      send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 100})
+      before = screen_rows(ctx)
+      assert Enum.at(before, 1) =~ ~r/line 100\s*$/
+
+      window = Windows.active_struct(editor_state(ctx).workspace.windows)
+      send_gui_action(ctx, {:fold_toggle_at_line, window.id, window.accessibility_generation, 10})
+
+      assert length(frontend_window(ctx).rows) == 180
+      assert screen_rows(ctx) == before
+      assert buffer_cursor(ctx) == {0, 0}
+    end
+  end
 end

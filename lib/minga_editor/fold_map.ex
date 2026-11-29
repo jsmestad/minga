@@ -231,6 +231,17 @@ defmodule MingaEditor.FoldMap do
     |> Enum.any?(&FoldRange.hides?(&1, line))
   end
 
+  @doc "Returns the line whose row shows `line`: the line itself, or the first line of the closed fold that hides it."
+  @spec shown_line(t(), non_neg_integer()) :: non_neg_integer()
+  def shown_line(%__MODULE__{folds: []}, line), do: line
+
+  def shown_line(%__MODULE__{folds: folds}, line) do
+    case Enum.find(top_level_folds(folds), &FoldRange.hides?(&1, line)) do
+      nil -> line
+      %FoldRange{start_line: start} -> start
+    end
+  end
+
   @doc "Returns the fold range containing the given line, or :none."
   @spec fold_at(t(), non_neg_integer()) :: {:ok, FoldRange.t()} | :none
   def fold_at(%__MODULE__{folds: []}, _line), do: :none
