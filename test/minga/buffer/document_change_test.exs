@@ -107,13 +107,13 @@ defmodule Minga.Buffer.DocumentChangeTest do
         {old, new}
       end
 
-      # 127 lines on each side: every other line changed, 64 regions.
-      {old, new} = alternate.(127)
+      # 63 lines on each side: every other line changed, 32 regions.
+      {old, new} = alternate.(63)
       assert {:ok, deltas} = change(old, new)
-      assert Enum.count(deltas) == 64
+      assert Enum.count(deltas) == 32
       assert replay(old, deltas) == new
 
-      {old, new} = alternate.(131)
+      {old, new} = alternate.(67)
       assert change(old, new) == :too_large
       assert change(new, old) == :too_large
     end

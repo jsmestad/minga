@@ -8,7 +8,7 @@ defmodule Minga.Buffer.DocumentChange do
 
   ## Bounds
 
-  Describing a change is only worth it while it is cheaper for consumers than a full resync, and the split itself must not stall the buffer. A change is `:too_large` when the replaced or inserted text is over the caller's byte limit, or when a range that needs splitting holds more than 256 lines on both sides together. That also bounds the regions, each of which is one change event and one pass over the buffer's decorations, to 64.
+  Describing a change is only worth it while it is cheaper for consumers than a full resync, and the split itself must not stall the buffer. A change is `:too_large` when the replaced or inserted text is over the caller's byte limit, or when a range that needs splitting holds more than 128 lines on both sides together. That also bounds the regions, each of which is one change event and one pass over the buffer's decorations: a region needs at least one changed line and one unchanged line after it, so there are at most about a third as many regions as lines.
 
   ## A change and its reverse
 
@@ -21,9 +21,9 @@ defmodule Minga.Buffer.DocumentChange do
   alias Minga.Buffer.UndoPatch
 
   # The cost of a line diff grows with the square of its size on a reordered range: about a second for 1,000
-  # reversed lines, and a few milliseconds at this size. A region needs a changed line and an unchanged one after
-  # it on each side, so this many lines hold at most 64 regions.
-  @max_split_lines 256
+  # reversed lines, and a few milliseconds at this size. Each region then costs one pass over the buffer's
+  # decorations, and this many lines hold about 40 regions at most.
+  @max_split_lines 128
 
   @doc """
   Returns the deltas that turn `old` into `new`, in the order to apply them: the one nearest the end of the document first.
