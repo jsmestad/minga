@@ -1389,7 +1389,7 @@ defmodule Minga.Integration.GUIProtocolTest do
       items =
         MingaEditor.RenderModel.UI.LeaderMenuBuilder.build(Minga.Keymap.Defaults.leader_trie())
 
-      assert length(items) > 50
+      assert Enum.count_until(items, 51) == 51
 
       {cmd, _caches} =
         MenuBarEncoder.encode(%ConfigState{options: [], leader_menu: items}, Caches.new())
@@ -1549,12 +1549,11 @@ defmodule Minga.Integration.GUIProtocolTest do
         selected_index: 0,
         filtered_count: 1,
         total_count: 2,
-        marked_count: 1,
         has_preview?: false,
         items: [
           %{
             icon_color: 0x51AFEF,
-            flags: 2,
+            flags: 0,
             label: "editor.ex",
             description: "lib",
             annotation: "",
@@ -1608,14 +1607,13 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert decoded["mode_prefix"] == ">"
       assert decoded["filtered_count"] == 1
       assert decoded["total_count"] == 2
-      assert decoded["marked_count"] == 1
       assert Enum.count(decoded["items"]) == 2
 
       [item, model_row] = decoded["items"]
       assert item["label"] == "editor.ex"
       assert item["description"] == "lib"
       assert item["match_positions"] == [0, 1, 2]
-      assert item["flags"] == 2
+      assert item["flags"] == 0
       assert item["status"] == ""
       assert item["status_tone"] == 0
       assert item["group"] == ""

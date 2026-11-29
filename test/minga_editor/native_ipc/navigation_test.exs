@@ -2,6 +2,8 @@ defmodule MingaEditor.NativeIPC.NavigationTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer
+  alias MingaEditor.Effect.Outcome
+  alias MingaEditor.EffectScheduler
   alias MingaEditor.NativeIPC.Identity
   alias MingaEditor.NativeIPC.NativePresentationObservation
   alias MingaEditor.NativeIPC.Navigation
@@ -18,6 +20,7 @@ defmodule MingaEditor.NativeIPC.NavigationTest do
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.Picker.Item
+  alias MingaEditor.UI.Picker.LocationSource
   alias MingaEditor.Window
 
   import MingaEditor.RenderPipeline.TestHelpers
@@ -566,6 +569,163 @@ defmodule MingaEditor.NativeIPC.NavigationTest do
     assert {:error, :choice_not_found} = Navigation.apply(edited, identity, command)
     assert {:ok, acted, :beam_applied} = Navigation.apply(first, identity, command)
     assert acted.shell_runtime.state.modal == :none
+  end
+
+  for {action, test_case, worker_status} <- [
+        {:export, :applied, :completed},
+        {:export, :superseded, :completed},
+        {:export, :superseded, :failed},
+        {:open, :applied, :completed},
+        {:open, :superseded, :completed}
+      ] do
+    @match_action action
+    @expected_match_outcome test_case
+    @worker_status worker_status
+    @tag :tmp_dir
+    test "a match #{action} receipt ends as #{test_case} after a #{worker_status} worker",
+         %{tmp_dir: root} do
+      state = base_state(content: "origin", rendering: :disabled) |> install_tab_bar()
+      {receipt_server, identity} = start_receipt_server()
+      supervisor = start_supervised!(Supervisor.child_spec({Task.Supervisor, []}, id: make_ref()))
+
+      scheduler =
+        start_supervised!({EffectScheduler, task_supervisor: supervisor, observer: self()})
+
+      :ok = EffectScheduler.attach(scheduler, self())
+      path = Path.join(root, "receipt.ex")
+      File.write!(path, "zero\none\nexpected result\nlast\n")
+
+      {locations, label} =
+        case @match_action do
+          :export ->
+            file = if @worker_status == :failed, do: "relative.ex", else: path
+            {[{file, 2, 3, "expected result"}], "Export 1 to a buffer"}
+
+          :open ->
+            {[{path, 0, 0, "first"}, {path, 2, 3, "last"}], "Open all 2 matches"}
+        end
+
+      menu =
+        %{state | effect_scheduler: scheduler}
+        |> PickerUI.open(LocationSource, %{locations: locations})
+        |> PickerUI.handle_key(?., MingaEditor.Input.mod_ctrl())
+
+      assert {:ok, inspection} = Navigation.inspect(menu, identity, nil, 10)
+      picker = inspection["authoritative"]["picker"]
+      choice = Enum.find(picker["choices"], &(&1["action"] == label))
+
+      command =
+        command!(%{
+          "type" => "activate_picker_choice",
+          "app_instance_id" => identity.app_instance_id,
+          "core_instance_id" => identity.core_instance_id,
+          "target_token" => picker["target_token"],
+          "picker_generation" => picker["generation"],
+          "activation_id" => choice["activation_id"],
+          "choice_kind" => "action"
+        })
+
+      assert {:ok, receipt} =
+               Server.admit_navigation_operation(
+                 receipt_server,
+                 :activate_picker_choice,
+                 NavigationCommand.receipt_target(command),
+                 :beam_applied
+               )
+
+      lookup = fn ->
+        Server.lookup_operation(
+          receipt_server,
+          identity.app_instance_id,
+          identity.core_instance_id,
+          receipt.operation_id
+        )
+      end
+
+      assert {:reply, :ok, waiting} =
+               MingaEditor.handle_call(
+                 {:native_navigation, identity, command, receipt, receipt_server},
+                 {self(), make_ref()},
+                 menu
+               )
+
+      status = @worker_status
+
+      assert_receive {:effect_result, ^scheduler,
+                      %Outcome{request: %{id: id}, value: {^status, _}}} = result,
+                     1_000
+
+      assert {:ok, %{phase: :admitted, applied_at_ms: nil}} = lookup.()
+
+      waiting =
+        if @match_action == :export and @expected_match_outcome == :superseded,
+          do: PickerUI.replace_query(waiting, picker["generation"], 1, "changed"),
+          else: waiting
+
+      assert {:noreply, after_worker} = MingaEditor.handle_info(result, waiting)
+
+      if @match_action == :open do
+        assert EffectScheduler.admitted?(scheduler, id)
+      end
+
+      finished =
+        case @match_action do
+          :export -> after_worker
+          :open -> finish_open_batch(after_worker, lookup, path, @expected_match_outcome)
+        end
+
+      assert {:ok, %{phase: :terminal, outcome: @expected_match_outcome}} = lookup.()
+
+      terminal_status = if @expected_match_outcome == :applied, do: :completed, else: :stale
+
+      assert_receive {:effect_terminal,
+                      %Outcome{request: %{id: ^id}, value: {^terminal_status, _}}}
+
+      case {@match_action, @expected_match_outcome} do
+        {:export, :applied} ->
+          buffer = finished.workspace.buffers.active
+          on_exit(fn -> GenServer.stop(buffer) end)
+          assert Buffer.buffer_name(buffer) == "*quickfix*"
+          assert Buffer.content(buffer) == "#{path}:3:4  expected result"
+
+        {:open, :applied} ->
+          assert {:ok, opened} = Buffer.pid_for_file(path)
+          assert finished.workspace.buffers.active == opened
+          assert Buffer.cursor(opened) == {2, 3}
+
+        {:export, :superseded} ->
+          case Buffer.pid_for_path(path) do
+            {:ok, preview} -> on_exit(fn -> GenServer.stop(preview) end)
+            :not_found -> :ok
+          end
+
+          assert finished.workspace.buffers.active == waiting.workspace.buffers.active
+          assert finished.interaction.quickfix == waiting.interaction.quickfix
+
+        {:open, :superseded} ->
+          assert finished.workspace.buffers.active == state.workspace.buffers.active
+      end
+    end
+  end
+
+  defp finish_open_batch(state, lookup, path, outcome) do
+    origin = state.workspace.buffers.active
+    assert {:ok, %{phase: :admitted, applied_at_ms: nil}} = lookup.()
+    assert_receive {:result_list_open_next, id} = first
+    assert {:noreply, after_first} = MingaEditor.handle_info(first, state)
+    assert after_first.workspace.buffers.active == origin
+    assert {:ok, %{phase: :admitted, applied_at_ms: nil}} = lookup.()
+    assert {:ok, opened} = Buffer.pid_for_file(path)
+    on_exit(fn -> GenServer.stop(opened) end)
+    assert Enum.count(after_first.workspace.buffers.list, &(&1 == opened)) == 1
+
+    before_last =
+      if outcome == :superseded, do: PickerUI.open(after_first, ChoiceSource), else: after_first
+
+    assert_receive {:result_list_open_next, ^id} = last
+    assert {:noreply, finished} = MingaEditor.handle_info(last, before_last)
+    assert Enum.count(finished.workspace.buffers.list, &(&1 == opened)) == 1
+    finished
   end
 
   test "removed pane and old core identities reject without changing active focus", %{

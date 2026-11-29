@@ -85,7 +85,17 @@ defmodule Minga.Buffer do
   @spec ensure_for_path(String.t(), Minga.Events.registry()) :: {:ok, pid()} | {:error, term()}
   @spec ensure_for_path(String.t(), Minga.Events.registry(), keyword()) ::
           {:ok, pid()} | {:error, term()}
-  def ensure_for_path(path, events_registry \\ Minga.Events.default_registry(), opts \\ [])
+  def ensure_for_path(path, events_registry \\ Minga.Events.default_registry(), opts \\ []) do
+    case acquire_file(path, events_registry, opts) do
+      {:ok, pid, _origin} -> {:ok, pid}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  @doc "Acquires a file buffer and tells the caller whether it started that exact process."
+  @spec acquire_file(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  def acquire_file(path, events_registry, opts)
       when is_binary(path) do
     abs_path = Path.expand(path)
     options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
@@ -95,7 +105,7 @@ defmodule Minga.Buffer do
 
     case pid_for_path(abs_path) do
       {:ok, pid} ->
-        {:ok, pid}
+        {:ok, pid, :existing}
 
       :not_found ->
         if File.exists?(abs_path) or Keyword.get(opts, :allow_missing, false) do
@@ -118,7 +128,7 @@ defmodule Minga.Buffer do
           Minga.Config.Options.server(),
           Minga.Events.BufferEvent.history_attribution(),
           keyword()
-        ) :: {:ok, pid()} | {:error, term()}
+        ) :: {:ok, pid(), :started} | {:error, term()}
   defp start_buffer_for_path(
          abs_path,
          events_registry,
@@ -146,7 +156,7 @@ defmodule Minga.Buffer do
           events_registry
         )
 
-        {:ok, pid}
+        {:ok, pid, :started}
 
       {:error, reason} ->
         {:error, reason}
@@ -162,6 +172,11 @@ defmodule Minga.Buffer do
   @doc "Content and mutation version captured atomically in one call."
   @spec content_with_version(t()) :: {String.t(), non_neg_integer()}
   defdelegate content_with_version(server), to: BufferProcess
+
+  @doc "Finds the version of the exact observed bytes, using the original version when available."
+  @spec version_for_content(t(), binary(), non_neg_integer() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :stale}
+  defdelegate version_for_content(server, fingerprint, observed_version), to: BufferProcess
 
   @doc false
   @spec file_observation(t()) :: {String.t() | nil, String.t(), position(), non_neg_integer()}
@@ -445,6 +460,13 @@ defmodule Minga.Buffer do
   @doc "Preserves the saved review and releases the swap before a deliberate buffer close."
   @spec prepare_close(t()) :: :ok | {:error, term()}
   defdelegate prepare_close(server), to: BufferProcess
+
+  @doc "Closes a clean, nonpersistent buffer without racing a queued edit."
+  @spec close_if_clean(t()) :: {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  @spec close_if_clean(t(), GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  defdelegate close_if_clean(server, wait_tracker \\ Minga.Frontend.WaitRequests),
+    to: BufferProcess
 
   @doc """
   Asks every file buffer that writes into `swap_dir` to discard unsaved text, retain any saved review, and stop further swap writes because the editor is quitting.

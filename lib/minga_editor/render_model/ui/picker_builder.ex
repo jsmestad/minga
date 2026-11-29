@@ -1,8 +1,6 @@
 defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   @moduledoc false
 
-  import Bitwise
-
   alias Minga.Buffer
   alias Minga.RenderModel.UI.EmptyList
   alias Minga.RenderModel.UI.Picker, as: PickerModel
@@ -69,7 +67,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
       offered_items
       |> Enum.zip(enriched_items)
       |> Enum.map(fn {{activation_id, _index, _offered_item}, item} ->
-        item_model(picker, item, activation_id)
+        item_model(item, activation_id)
       end)
 
     %PickerModel{
@@ -83,7 +81,6 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
       filtered_count:
         if(Picker.offering_next_steps?(picker), do: 0, else: length(picker.filtered)),
       total_count: length(picker.items),
-      marked_count: Picker.marked_count(picker),
       activation_generation: activation_offer.generation,
       list_revision: activation_offer.list_revision,
       selected_item_id: selected_item_id,
@@ -114,9 +111,10 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
     end
   end
 
-  @spec key_preview(atom()) :: :none | :next | :previous
+  @spec key_preview(atom()) :: :none | :next | :previous | :completion
   defp key_preview(:picker_next), do: :next
   defp key_preview(:picker_prev), do: :previous
+  defp key_preview(:picker_complete), do: :completion
   defp key_preview(_command), do: :none
 
   # An empty picker's footer names what its list can do (move, run and close with next-step rows; close alone without),
@@ -211,13 +209,13 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
   # (The source `description` is already typed non-nil with a "" default, so it needs no
   # defaulting.) Wire limits are enforced by the adapter, which rejects oversized values without
   # changing this semantic model.
-  @spec item_model(Picker.t(), Picker.Item.t(), non_neg_integer()) :: PickerModel.item()
-  defp item_model(picker, item, activation_id) do
+  @spec item_model(Picker.Item.t(), non_neg_integer()) :: PickerModel.item()
+  defp item_model(item, activation_id) do
     {status, status_tone} = status_fields(item.status)
 
     %{
       icon_color: item.icon_color || 0,
-      flags: item_flags(Picker.marked?(picker, item), item.active),
+      flags: if(item.active, do: 0x08, else: 0),
       label: item.label,
       description: item.description,
       annotation: item.annotation || "",
@@ -228,15 +226,6 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
       group: item.group || ""
     }
   end
-
-  # Bit 1 marks a multi-select item and bit 3 the current value. Bits 0 and 2 are reserved and stay
-  # clear.
-  @spec item_flags(boolean(), boolean()) :: non_neg_integer()
-  defp item_flags(marked?, active?), do: bor(flag(marked?) <<< 1, flag(active?) <<< 3)
-
-  @spec flag(boolean()) :: 0 | 1
-  defp flag(true), do: 1
-  defp flag(false), do: 0
 
   @spec status_fields(Picker.Item.Status.t() | nil) :: {String.t(), PickerModel.status_tone()}
   defp status_fields(nil), do: {"", :none}

@@ -277,7 +277,7 @@ When nothing matches, the picker says so and offers its next steps as rows in th
 | `⌃.` | Act menu on the highlighted row: open all matches, export to a buffer, and more |
 | `esc` | Close |
 
-`Tab` only completes. There is no marking; bulk work uses "Open all N matches" or "Export to a buffer" from the act menu, then Vim selection in that buffer.
+`Tab` only completes. There is no marking; bulk work uses "Open all N matches" or "Export to a buffer" from the act menu, then Vim selection in that buffer. `q` or `esc` closes the result list.
 
 ## Project search (`SPC s p`)
 

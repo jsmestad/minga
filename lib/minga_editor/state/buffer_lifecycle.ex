@@ -16,7 +16,9 @@ defmodule MingaEditor.State.BufferLifecycle do
           buffer_monitors: %{pid() => reference()},
           buffer_crashes: %{pid() => BufferCrashedEvent.t()},
           crash_recovered: MapSet.t(pid()),
-          review_sources: MapSet.t(pid()),
+          retained_files: MapSet.t(pid()),
+          result_lists: %{optional(pid()) => {non_neg_integer(), MingaEditor.ResultList.t()}},
+          result_open: MingaEditor.ResultListWorkflow.batch() | nil,
           buffer_add_context: MingaEditor.Shell.buffer_add_context()
         }
 
@@ -28,7 +30,9 @@ defmodule MingaEditor.State.BufferLifecycle do
   defstruct buffer_monitors: %{},
             buffer_crashes: %{},
             crash_recovered: MapSet.new(),
-            review_sources: MapSet.new(),
+            retained_files: MapSet.new(),
+            result_lists: %{},
+            result_open: nil,
             buffer_add_context: :open
 
   @doc "Returns whether a monitor is already recorded for a buffer."
@@ -51,14 +55,27 @@ defmodule MingaEditor.State.BufferLifecycle do
       | buffer_monitors: Map.delete(lifecycle.buffer_monitors, pid),
         buffer_crashes: Map.delete(lifecycle.buffer_crashes, pid),
         crash_recovered: MapSet.delete(lifecycle.crash_recovered, pid),
-        review_sources: MapSet.delete(lifecycle.review_sources, pid)
+        retained_files: MapSet.delete(lifecycle.retained_files, pid),
+        result_lists: Map.delete(lifecycle.result_lists, pid)
     }
   end
 
-  @doc "Keeps a review-loaded file in Save All and quit inventory independently of its tab."
-  @spec retain_review_source(t(), pid()) :: t()
-  def retain_review_source(%__MODULE__{} = lifecycle, buffer) when is_pid(buffer),
-    do: %{lifecycle | review_sources: MapSet.put(lifecycle.review_sources, buffer)}
+  @doc "Associates an immutable result list with its registered read-only buffer."
+  @spec retain_result_list(t(), pid(), non_neg_integer(), MingaEditor.ResultList.t()) :: t()
+  def retain_result_list(%__MODULE__{} = lifecycle, pid, version, list) when is_pid(pid),
+    do: %{lifecycle | result_lists: Map.put_new(lifecycle.result_lists, pid, {version, list})}
+
+  @spec result_list(t(), pid()) :: {non_neg_integer(), MingaEditor.ResultList.t()} | nil
+  def result_list(%__MODULE__{result_lists: lists}, pid), do: Map.get(lists, pid)
+
+  @doc "Installs or clears the result-open batch owned by the Editor mailbox."
+  @spec put_result_open(t(), MingaEditor.ResultListWorkflow.batch() | nil) :: t()
+  def put_result_open(%__MODULE__{} = lifecycle, batch), do: %{lifecycle | result_open: batch}
+
+  @doc "Keeps an unplaced file in Editor inventory until its process retires."
+  @spec retain_file(t(), pid()) :: t()
+  def retain_file(%__MODULE__{} = lifecycle, buffer) when is_pid(buffer),
+    do: %{lifecycle | retained_files: MapSet.put(lifecycle.retained_files, buffer)}
 
   @doc "Remembers that crash recovery reopened this buffer, so a crash of it is not recovered automatically again."
   @spec mark_crash_recovered(t(), pid()) :: t()

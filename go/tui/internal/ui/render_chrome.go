@@ -935,9 +935,6 @@ func (m Model) renderPicker(picker protocol.Picker, preview protocol.PickerPrevi
 	if picker.Query != "" {
 		title += gap(promptLabelToQuery) + picker.Query
 	}
-	if picker.Marked > 0 {
-		title += gap(spaceXL) + fmt.Sprintf("marked %d", picker.Marked)
-	}
 	if picker.LoadStatus == 1 {
 		title += gap(spaceXL) + m.feedback.spinner() + " loading"
 	} else if picker.LoadStatus == 2 && picker.LoadError != "" {
@@ -1079,9 +1076,6 @@ func (m Model) renderPickerItemRow(title string, item protocol.PickerItem, selec
 	}
 	theme := m.palette()
 	marker := " "
-	if item.Marked {
-		marker = "*"
-	}
 	if selected {
 		marker = "▌"
 	}
@@ -1102,8 +1096,6 @@ func (m Model) renderPickerItemRow(title string, item protocol.PickerItem, selec
 	markerText := lipgloss.NewStyle().Foreground(theme.PopupMutedText()).Background(rowBackground).ColorWhitespace(true).Render(marker)
 	if selected {
 		markerText = lipgloss.NewStyle().Bold(true).Foreground(theme.Accent()).Background(rowBackground).ColorWhitespace(true).Render(marker)
-	} else if item.Marked {
-		markerText = lipgloss.NewStyle().Foreground(theme.Warning()).Background(rowBackground).ColorWhitespace(true).Render(marker)
 	}
 	labelStyle := lipgloss.NewStyle().Foreground(rowForeground).Background(rowBackground).ColorWhitespace(true)
 	if selected {

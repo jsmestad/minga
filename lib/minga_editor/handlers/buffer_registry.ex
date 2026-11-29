@@ -19,7 +19,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.TabWorkflow
   alias MingaEditor.State.Buffers
-  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
@@ -78,8 +77,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @doc "Retains a review source without changing focus, even if its originating tab has closed."
   @spec retain_review_file(state(), Tab.id(), pid()) :: state()
   def retain_review_file(state, tab_id, buffer) when is_pid(buffer) do
-    lifecycle = BufferLifecycle.retain_review_source(state.buffer_lifecycle, buffer)
-    state = monitor_buffer(%{state | buffer_lifecycle: lifecycle}, buffer)
+    state = retain_unplaced_file(state, buffer)
 
     case Runtime.traditional_tab_bar(state.shell_runtime) do
       %TabBar{active_id: ^tab_id} ->
@@ -93,6 +91,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
+  @doc "Tracks a file for the Editor lifetime without changing focus or a tab snapshot."
+  @spec retain_unplaced_file(state(), pid()) :: state()
+  def retain_unplaced_file(%EditorState{} = state, buffer) when is_pid(buffer) do
+    state |> EditorState.retain_unplaced_file(buffer) |> monitor_buffer(buffer)
+  end
+
   @spec adopt_in_live_workspace(state(), pid()) :: state()
   defp adopt_in_live_workspace(state, buffer) do
     if buffer in state.workspace.buffers.list do
@@ -102,6 +106,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       workspace = SessionState.set_buffers(state.workspace, buffers)
       %{state | workspace: workspace}
     end
+  end
+
+  @doc "Tracks an already opened file in the active workspace without changing focus."
+  @spec retain_open_file(state(), pid()) :: state()
+  def retain_open_file(%EditorState{} = state, buffer) when is_pid(buffer) do
+    state |> adopt_in_live_workspace(buffer) |> monitor_buffer(buffer)
   end
 
   @spec adopt_in_tab_snapshot(state(), TabBar.t(), Tab.id(), pid()) :: state()
@@ -135,6 +145,39 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   defp record_jump_unless_preview(state, _context, old_buffer),
     do: MingaEditor.Editing.record_buffer_leave(state, old_buffer)
+
+  @doc "Closes only this exact buffer if its owner confirms it is clean and closable."
+  @spec close_if_clean(state(), pid()) :: {:ok, state()} | {:error, term()}
+  def close_if_clean(%EditorState{} = state, buffer) when is_pid(buffer) do
+    case Buffer.close_if_clean(buffer) do
+      {:ok, path} ->
+        Minga.Events.broadcast(
+          :buffer_closed,
+          %Minga.Events.BufferClosedEvent{buffer: buffer, path: path},
+          state.extension_surfaces.events_registry
+        )
+
+        {:ok, finish_clean_close(state, buffer)}
+
+      :already_closed ->
+        {:ok, finish_clean_close(state, buffer)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  @spec finish_clean_close(state(), pid()) :: state()
+  defp finish_clean_close(state, buffer) do
+    retired = retire_dead_buffer(state, buffer)
+
+    if state.workspace.buffers.active == buffer and retired.workspace.buffers.active == nil and
+         Runtime.active_tab_kind(retired.shell_runtime) != :agent do
+      MingaEditor.Commands.BufferManagement.restore_after_last_buffer(retired)
+    else
+      retired
+    end
+  end
 
   @doc "Runs external cleanup around the pure retired-buffer root transition."
   @spec retire_dead_buffer(state(), pid()) :: state()
@@ -297,7 +340,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     inactive_pids = inactive_file_tab_buffer_pids(state, active_tab_id(state))
 
     Enum.uniq(
-      active_pids ++ inactive_pids ++ MapSet.to_list(state.buffer_lifecycle.review_sources)
+      active_pids ++ inactive_pids ++ MapSet.to_list(state.buffer_lifecycle.retained_files)
     )
   end
 

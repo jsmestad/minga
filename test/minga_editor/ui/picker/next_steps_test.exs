@@ -164,12 +164,12 @@ defmodule MingaEditor.UI.Picker.NextStepsTest do
       assert Enum.map(picker(matched).filtered, & &1.label) == ["alpha"]
     end
 
-    test "next-step rows have no act menu and cannot be marked" do
+    test "next-step rows have no act menu and Tab does not run or replace them" do
       state = open(["alpha"]) |> type("zz")
 
       acted = PickerUI.handle_key(state, ?., @ctrl)
       assert MingaEditor.Shell.Traditional.ActMenuWorkflow.current(acted) == nil
-      assert Picker.toggle_mark(picker(state)).marked == %{}
+      assert PickerUI.handle_key(state, 9, 0) == state
     end
   end
 

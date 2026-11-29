@@ -43,7 +43,6 @@ extension PreviewRegistry {
             selectedIndex: 1,
             filteredCount: 5,
             totalCount: 42,
-            markedCount: 0,
             title: "Find File",
             query: "edit",
             hasPreview: false,
@@ -90,7 +89,6 @@ extension PreviewRegistry {
             selectedIndex: 2,
             filteredCount: UInt16(rows.count),
             totalCount: UInt16(rows.count),
-            markedCount: 0,
             title: "Models and connections",
             query: "",
             hasPreview: false,
@@ -348,6 +346,6 @@ private struct PickerMixedScrollFixture: View {
     }
 
     private static func show(_ selected: UInt16, in state: PickerState) {
-        state.update(visible: true, selectedIndex: selected, filteredCount: 16, totalCount: 16, markedCount: 0, title: "Mixed Rows", query: "", hasPreview: false, rawItems: rows, activationGeneration: 1)
+        state.update(visible: true, selectedIndex: selected, filteredCount: 16, totalCount: 16, title: "Mixed Rows", query: "", hasPreview: false, rawItems: rows, activationGeneration: 1)
     }
 }

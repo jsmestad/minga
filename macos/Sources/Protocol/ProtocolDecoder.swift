@@ -111,7 +111,7 @@ enum RenderCommand: Sendable {
     case guiWhichKey(Wire.WhichKey)
     case guiBreadcrumb(segments: [String])
     case guiStatusBar(StatusBarUpdate)
-    case guiPicker(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, markedCount: UInt16, title: String, query: String, hasPreview: Bool, items: [Wire.PickerItem], modePrefix: String, loadStatus: Wire.PickerLoadStatus, queryGeneration: UInt32, acknowledgedQueryEditSeq: UInt32, activationGeneration: UInt32, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = [])
+    case guiPicker(visible: Bool, selectedIndex: UInt16, filteredCount: UInt16, totalCount: UInt16, title: String, query: String, hasPreview: Bool, items: [Wire.PickerItem], modePrefix: String, loadStatus: Wire.PickerLoadStatus, queryGeneration: UInt32, acknowledgedQueryEditSeq: UInt32, activationGeneration: UInt32, listRevision: UInt32 = 0, empty: Wire.EmptyList? = nil, listKeys: Bool = false, keys: [Wire.PickerKey] = [], enterSelects: Bool = false, hints: [Wire.KeyHint] = [])
     case guiPickerSelection(generation: UInt32, selectedItemID: UInt32)
     case guiActMenu(Wire.ActMenu?)
     case guiPickerPreview(visible: Bool, lines: [Wire.PickerPreviewLine])
@@ -1553,14 +1553,13 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         guard data.count >= rest + 1 else { throw ProtocolDecodeError.malformed }
         let pickerSectionCount = Int(data[rest])
         if pickerSectionCount == 0 {
-            return (.guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, markedCount: 0, title: "", query: "", hasPreview: false, items: [], modePrefix: "", loadStatus: .ready, queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0), 2)
+            return (.guiPicker(visible: false, selectedIndex: 0, filteredCount: 0, totalCount: 0, title: "", query: "", hasPreview: false, items: [], modePrefix: "", loadStatus: .ready, queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0), 2)
         }
         var pickerPos = rest + 1
         var pkVisible = false
         var pkSelectedIndex: UInt16 = 0
         var pkFilteredCount: UInt16 = 0
         var pkTotalCount: UInt16 = 0
-        var pkMarkedCount: UInt16 = 0
         var pkHasPreview = false
         var pkTitle = ""
         var pkQuery = ""
@@ -1580,9 +1579,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         // The section-dispatch loop stays hand-written (it owns the outer framing);
         // each section body is decoded by the schema-generated, window-aware
         // decoder. `psEnd = psStart + psLen` is the section window: every generated
-        // read bounds against it, and the header's optional title/marked_count tail
-        // degrades to its zero value when the window is short, reproducing the old
-        // `if psLen >= 10` ladder. A truncated section throws, which the caller maps
+        // read stays inside it. Absent tail fields take their zero value. A
+        // truncated section throws, which the caller maps
         // to .malformed exactly as before.
         for _ in 0..<pickerSectionCount {
             guard data.count - pickerPos >= 5 else { throw ProtocolDecodeError.malformed }
@@ -1602,7 +1600,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                     pkTotalCount = h.totalCount
                     pkHasPreview = h.hasPreview != 0
                     pkTitle = h.title
-                    pkMarkedCount = h.markedCount
                     pkActivationGeneration = h.activationGeneration
                     pkListRevision = h.listRevision
 
@@ -1659,9 +1656,9 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
                         let delta: Int = switch key.preview {
                         case .next: 1
                         case .previous: -1
-                        case .none: 0
+                        case .none, .completion: 0
                         }
-                        return Wire.PickerKey(codepoint: key.codepoint, modifiers: key.modifiers, delta: delta)
+                        return Wire.PickerKey(codepoint: key.codepoint, modifiers: key.modifiers, delta: delta, completesQuery: key.preview == .completion)
                     }
                 case 0x09: // Preview activation with unmodified Enter
                     let (permission, _) = try GeneratedProtocol.decodeGuiPickerEnterSelection(data, psStart, psEnd)
@@ -1678,7 +1675,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             pickerPos = psEnd
         }
 
-        return (.guiPicker(visible: pkVisible, selectedIndex: pkSelectedIndex, filteredCount: pkFilteredCount, totalCount: pkTotalCount, markedCount: pkMarkedCount, title: pkTitle, query: pkQuery, hasPreview: pkHasPreview, items: pkItems, modePrefix: pkModePrefix, loadStatus: pkLoadStatus, queryGeneration: pkQueryGeneration, acknowledgedQueryEditSeq: pkAcknowledgedQueryEditSeq, activationGeneration: pkActivationGeneration, listRevision: pkListRevision, empty: pkEmpty, listKeys: pkListKeys, keys: pkKeys, enterSelects: pkEnterSelects, hints: pkHints), pickerPos - offset)
+        return (.guiPicker(visible: pkVisible, selectedIndex: pkSelectedIndex, filteredCount: pkFilteredCount, totalCount: pkTotalCount, title: pkTitle, query: pkQuery, hasPreview: pkHasPreview, items: pkItems, modePrefix: pkModePrefix, loadStatus: pkLoadStatus, queryGeneration: pkQueryGeneration, acknowledgedQueryEditSeq: pkAcknowledgedQueryEditSeq, activationGeneration: pkActivationGeneration, listRevision: pkListRevision, empty: pkEmpty, listKeys: pkListKeys, keys: pkKeys, enterSelects: pkEnterSelects, hints: pkHints), pickerPos - offset)
 
     case .guiPickerSelection:
         guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }

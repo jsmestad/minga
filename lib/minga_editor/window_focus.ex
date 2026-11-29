@@ -7,6 +7,7 @@ defmodule MingaEditor.WindowFocus do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
@@ -43,13 +44,10 @@ defmodule MingaEditor.WindowFocus do
          {:ok, target_window} <- fetch_window(windows, target_id),
          {:ok, outgoing_cursor} <- outgoing_cursor(old_window, state.workspace.buffers.active),
          :ok <- restore_target_cursor(target_window) do
-      state = %{
-        state
-        | workspace: SessionState.focus_window(state.workspace, target_id, outgoing_cursor)
-      }
+      focused = apply_workspace_focus(state, target_id, target_window.content, outgoing_cursor)
 
       {:ok,
-       blur_bottom_panel(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
+       blur_bottom_panel(focused) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
     end
   end
 
@@ -112,8 +110,33 @@ defmodule MingaEditor.WindowFocus do
 
     with {:ok, old_window} <- fetch_window(windows, windows.active),
          {:ok, outgoing_cursor} <- outgoing_cursor(old_window, old_buffer) do
-      workspace = SessionState.focus_window(state.workspace, target_id, outgoing_cursor)
-      prepared_buffer_focus_result(%{state | workspace: workspace}, old_buffer, target_buffer)
+      focused = apply_workspace_focus(state, target_id, {:buffer, target_buffer}, outgoing_cursor)
+      prepared_buffer_focus_result(focused, old_buffer, target_buffer)
+    end
+  end
+
+  @spec apply_workspace_focus(
+          state(),
+          Window.id(),
+          Window.Content.t(),
+          SessionState.position() | nil
+        ) ::
+          state()
+  defp apply_workspace_focus(state, target_id, content, outgoing_cursor) do
+    state = %{
+      state
+      | workspace: SessionState.focus_window(state.workspace, target_id, outgoing_cursor)
+    }
+
+    case content do
+      {:buffer, buffer} ->
+        if BufferLifecycle.result_list(state.buffer_lifecycle, buffer) != nil and
+             Minga.Editing.selecting?(state),
+           do: %{state | workspace: SessionState.transition_mode(state.workspace, :normal)},
+           else: state
+
+      _other ->
+        state
     end
   end
 

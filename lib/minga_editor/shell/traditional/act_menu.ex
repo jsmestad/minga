@@ -15,6 +15,7 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
              PendingKeep.continuation()}
           | {:selection, file_source(), VisualState.t()}
           | {:picker, MingaEditor.PickerUI.act_source()}
+          | {:result_list, MingaEditor.ResultListWorkflow.source()}
           | {:file_tree, MingaEditor.Target.t()}
           | {:fold, Window.id(), pos_integer(), non_neg_integer(), pid(), non_neg_integer()}
           | {:prompt, pos_integer()}
@@ -35,7 +36,8 @@ defmodule MingaEditor.Shell.Traditional.ActMenu do
              | :rewrite
              | {:conversation, String.t()}}
           | {:clipboard, :cut | :copy | :paste}
-          | {:picker, :default | {:source, term()}}
+          | {:picker, MingaEditor.PickerUI.menu_action()}
+          | {:result_list, MingaEditor.ResultListWorkflow.action()}
           | {:fold, :toggle}
           | {:file_tree,
              :primary

@@ -245,7 +245,7 @@ func TestDecodePickerItemEmptyMatchPositions(t *testing.T) {
 }
 
 func TestDecodePickerHeaderFullLayout(t *testing.T) {
-	bytes := []byte{1, 0, 2, 0, 10, 0, 100, 1, 0, 5, 'F', 'i', 'l', 'e', 's', 0, 3, 0, 0, 0, 19}
+	bytes := []byte{1, 0, 2, 0, 10, 0, 100, 1, 0, 5, 'F', 'i', 'l', 'e', 's', 0, 0, 0, 19, 0, 0, 0, 42}
 	h, consumed, err := generated.DecodeGuiPickerHeader(bytes, 0, len(bytes))
 	if err != nil {
 		t.Fatalf("decode error: %v", err)
@@ -253,15 +253,13 @@ func TestDecodePickerHeaderFullLayout(t *testing.T) {
 	if consumed != len(bytes) {
 		t.Fatalf("consumed %d, want %d", consumed, len(bytes))
 	}
-	if h.SelectedIndex != 2 || h.FilteredCount != 10 || h.TotalCount != 100 || h.HasPreview != 1 || h.Title != "Files" || h.MarkedCount != 3 || h.ActivationGeneration != 19 {
+	if h.SelectedIndex != 2 || h.FilteredCount != 10 || h.TotalCount != 100 || h.HasPreview != 1 || h.Title != "Files" || h.ActivationGeneration != 19 || h.ListRevision != 42 {
 		t.Fatalf("header mismatch: %+v", h)
 	}
 }
 
-// A peer that emits a header without the marked_count tail (window ends right
-// after title): the optional marked_count degrades to 0 and the decoder consumes
-// exactly the window, never reading into whatever follows in the buffer.
-func TestDecodePickerHeaderOmitsMarkedCount(t *testing.T) {
+// A window ending right after title must not read generation or revision from following bytes.
+func TestDecodePickerHeaderOmitsIdentity(t *testing.T) {
 	// visible(1) selected(2) filtered(2) total(2) has_preview(1) title("Files").
 	section := []byte{1, 0, 2, 0, 10, 0, 100, 1, 0, 5, 'F', 'i', 'l', 'e', 's'}
 	// Trailing bytes after the section window the decoder must not read.
@@ -273,14 +271,13 @@ func TestDecodePickerHeaderOmitsMarkedCount(t *testing.T) {
 	if consumed != len(section) {
 		t.Fatalf("consumed %d, want %d (must stop at the window)", consumed, len(section))
 	}
-	if h.Title != "Files" || h.MarkedCount != 0 {
-		t.Fatalf("expected title=Files marked_count=0, got %+v", h)
+	if h.Title != "Files" || h.ActivationGeneration != 0 || h.ListRevision != 0 {
+		t.Fatalf("expected title=Files with no identity, got %+v", h)
 	}
 }
 
-// A peer that emits a header without the title/marked_count tail (window ends
-// right after has_preview): both optional fields degrade to their zero value.
-func TestDecodePickerHeaderOmitsTitleAndMarkedCount(t *testing.T) {
+// A window ending after has_preview supplies zero values for all optional fields.
+func TestDecodePickerHeaderOmitsTitleAndIdentity(t *testing.T) {
 	section := []byte{1, 0, 2, 0, 10, 0, 100, 1}
 	buf := append(append([]byte{}, section...), 0xDE, 0xAD)
 	h, consumed, err := generated.DecodeGuiPickerHeader(buf, 0, len(section))
@@ -290,8 +287,8 @@ func TestDecodePickerHeaderOmitsTitleAndMarkedCount(t *testing.T) {
 	if consumed != len(section) {
 		t.Fatalf("consumed %d, want %d (must stop at the window)", consumed, len(section))
 	}
-	if h.Title != "" || h.MarkedCount != 0 || h.HasPreview != 1 {
-		t.Fatalf("expected empty title and marked_count=0, got %+v", h)
+	if h.Title != "" || h.ActivationGeneration != 0 || h.ListRevision != 0 || h.HasPreview != 1 {
+		t.Fatalf("expected empty title and identity, got %+v", h)
 	}
 }
 

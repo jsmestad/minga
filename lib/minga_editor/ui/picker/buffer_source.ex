@@ -16,6 +16,7 @@ defmodule MingaEditor.UI.Picker.BufferSource do
   alias MingaEditor.UI.Picker.SwitcherNextSteps
 
   alias Minga.Buffer
+  alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
@@ -51,8 +52,8 @@ defmodule MingaEditor.UI.Picker.BufferSource do
     Defaults to `false`.
   """
   @spec build_candidates(Context.t(), keyword()) :: [Item.t()]
-  def build_candidates(%Context{buffers: buffers_state}, opts \\ []) do
-    %{list: buffers} = buffers_state
+  def build_candidates(%Context{buffers: buffers_state, retained_files: retained}, opts \\ []) do
+    buffers = listed_pids(buffers_state.list, retained)
     include_special = Keyword.get(opts, :include_special, false)
 
     listed =
@@ -67,6 +68,13 @@ defmodule MingaEditor.UI.Picker.BufferSource do
     else
       listed
     end
+  end
+
+  @spec listed_pids([pid()], MapSet.t(pid())) :: [pid()]
+  defp listed_pids(buffers, retained) do
+    if MapSet.size(retained) == 0,
+      do: buffers,
+      else: Enum.uniq(buffers ++ MapSet.to_list(retained))
   end
 
   @doc """
@@ -109,8 +117,7 @@ defmodule MingaEditor.UI.Picker.BufferSource do
     if Enum.member?(buffers.list, pid) do
       MingaEditor.BufferActivation.activate(state, Buffers.switch_to_pid(buffers, pid))
     else
-      # From the project home, the buffer lives in a tab behind it. A preview leaves the home in place;
-      # a confirmed selection switches to that tab.
+      # A placed buffer may live in a parked tab. An unplaced file activates only on confirmation.
       case EditorState.take_preview(state) do
         {true, state} -> state
         {false, state} -> switch_to_owning_tab(state, pid)
@@ -130,27 +137,59 @@ defmodule MingaEditor.UI.Picker.BufferSource do
   @impl true
   @spec on_action(term(), Item.t(), term()) :: term()
   def on_action(:switch, item, state), do: on_select(item, state)
+
+  def on_action(:kill, %Item{id: {:buffer, pid}} = item, state) do
+    if MapSet.member?(state.buffer_lifecycle.retained_files, pid) and
+         pid not in state.workspace.buffers.list do
+      {next, _result} = close_matches([item], state)
+      next
+    else
+      kill_items([item], state)
+    end
+  end
+
   def on_action(:kill, item, state), do: kill_items([item], state)
   def on_action(_action, _item, state), do: state
 
-  @impl true
-  @spec on_bulk_select([Item.t()], term()) :: term()
-  def on_bulk_select(items, state), do: kill_items(items, state)
+  @doc "Closes captured clean buffers, leaving unsaved or persistent matches alone."
+  @spec close_matches([Item.t()], EditorState.t()) ::
+          {EditorState.t(), :ok | {:error, String.t()}}
+  def close_matches(items, state) do
+    pids =
+      for %Item{id: {tag, pid}} <- items, tag in [:buffer, :pid], is_pid(pid), uniq: true, do: pid
 
-  @impl true
-  @spec bulk_actions([Item.t()]) :: [MingaEditor.UI.Picker.Source.action_entry()]
-  def bulk_actions(_items), do: [{"Kill all marked", :kill_marked}]
+    {next, count, reason} =
+      Enum.reduce(pids, {state, 0, nil}, fn pid, {current, count, first_reason} ->
+        case BufferRegistry.close_if_clean(current, pid) do
+          {:ok, closed} -> {closed, count, first_reason}
+          {:error, reason} -> {current, count + 1, first_reason || reason}
+        end
+      end)
 
-  @impl true
-  @spec on_bulk_action(term(), [Item.t()], term()) :: term()
-  def on_bulk_action(:kill_marked, items, state), do: kill_items(items, state)
-  def on_bulk_action(_action, _items, state), do: state
+    if count == 0 do
+      {next, :ok}
+    else
+      noun = if count == 1, do: "buffer", else: "buffers"
+      message = "Could not close #{count} matching #{noun}: #{close_failure(reason)}"
+      {NoticeWorkflow.publish(next, message), {:error, message}}
+    end
+  end
+
+  @spec close_failure(term()) :: String.t()
+  defp close_failure(:unsaved_changes), do: "save unsaved changes first"
+  defp close_failure(:persistent), do: "persistent buffers stay open"
+  defp close_failure(reason), do: inspect(reason)
 
   @spec switch_to_owning_tab(EditorState.t(), pid()) :: EditorState.t()
   defp switch_to_owning_tab(state, pid) do
     case MingaEditor.Shell.Workflow.resolve_tab_by_buffer(state, pid) do
-      {state, %MingaEditor.State.Tab{id: id}} -> MingaEditor.TabWorkflow.switch(state, id)
-      {state, nil} -> state
+      {state, %MingaEditor.State.Tab{id: id}} ->
+        MingaEditor.TabWorkflow.switch(state, id)
+
+      {state, nil} ->
+        if MapSet.member?(state.buffer_lifecycle.retained_files, pid),
+          do: BufferRegistry.add_buffer(state, pid),
+          else: state
     end
   end
 

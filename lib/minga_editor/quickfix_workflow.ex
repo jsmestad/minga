@@ -7,6 +7,7 @@ defmodule MingaEditor.QuickfixWorkflow do
   alias MingaEditor.KeyDispatch
   alias MingaEditor.Layout
   alias MingaEditor.Quickfix
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State
@@ -94,12 +95,20 @@ defmodule MingaEditor.QuickfixWorkflow do
     visit_unit(state, window_id, buffer, unit)
   end
 
+  defp visit(state, {_path, _position, {:captured_file, _observation}} = entry) do
+    case ResultListWorkflow.open_location(state, entry) do
+      {:ok, opened} -> {:ok, opened}
+      {:unavailable, retained} -> {:error, retained}
+    end
+  end
+
   defp visit(state, {path, position, :file}) do
     opened = BufferManagement.execute(state, {:execute_ex_command, {:edit, path}})
 
     with buffer when is_pid(buffer) <- opened.workspace.buffers.active,
          ^path <- Buffer.file_path(buffer),
-         :ok <- Buffer.move_to(buffer, position) do
+         version = Buffer.version(buffer),
+         {:ok, ^position} <- Buffer.move_to_if_version(buffer, version, position) do
       {:ok, opened}
     else
       _ -> {:error, opened}

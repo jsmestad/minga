@@ -313,7 +313,16 @@ defmodule MingaEditor.State.Tab.Context do
 
   @spec scrub_context_buffer(t(), pid()) :: t()
   defp scrub_context_buffer(%__MODULE__{buffers: %Buffers{} = buffers} = context, pid) do
-    put_field(context, :buffers, Buffers.remove(buffers, pid))
+    remaining = Buffers.remove(buffers, pid)
+    context = put_field(context, :buffers, remaining)
+
+    case context.windows do
+      %Windows{} = windows ->
+        put_field(context, :windows, Windows.retire_buffer(windows, pid, remaining.active))
+
+      _no_windows ->
+        context
+    end
   end
 
   defp scrub_context_buffer(%__MODULE__{} = context, _pid), do: context

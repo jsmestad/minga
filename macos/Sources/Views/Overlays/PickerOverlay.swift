@@ -178,7 +178,9 @@ public struct PickerOverlay: View {
                     insertionPointColor: theme.accent
                 ),
                 binds: state.binds,
-                sendAction: queryFieldAction
+                sendAction: queryFieldAction,
+                completionPending: state.awaitingQueryCompletion,
+                awaitingCompletion: { state.awaitingQueryCompletion }
             )
             .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             }
@@ -190,18 +192,6 @@ public struct PickerOverlay: View {
                     .lineLimit(1)
                     .fixedSize()
                     .anatomyPart("picker.hints", text: "move run close", font: .small)
-            }
-
-            if state.markedCount > 0 {
-                Text("\(state.markedCount) marked")
-                    .font(Typography.font(.small, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                    .padding(.horizontal, Spacing.sm)
-                    .padding(.vertical, Spacing.hairline)
-                    .background(
-                        Capsule()
-                            .fill(theme.accent.opacity(0.14))
-                    )
             }
 
             if state.totalCount > 0 && state.empty == nil {
@@ -435,9 +425,6 @@ public struct PickerOverlay: View {
     private func pickerItemAccessibilityValue(_ item: PickerItem) -> String {
         var values: [String] = []
         values.append(item.id == state.effectiveSelectedIndex ? "selected" : "available")
-        if item.isMarked {
-            values.append("marked")
-        }
         if item.isActive {
             values.append("current")
         }
@@ -563,22 +550,19 @@ private struct PickerItemRow: View {
 
     // MARK: - Subviews
 
-    /// The 14pt leading slot: a checkmark for a marked row, otherwise a dot for the current value.
-    @ViewBuilder
+    /// The leading slot distinguishes the current value from the selection.
     private var leadingSlot: some View {
-        Image(systemName: "checkmark.circle.fill")
-            .font(Typography.font(.small))
-            .foregroundStyle(theme.accent)
-            .frame(width: 14)
-            .opacity(item.isMarked ? 1 : 0)
-            .overlay {
-                if !item.isMarked && item.isActive {
-                    Image(systemName: "circle.fill")
-                        .font(Typography.font(.symbol))
-                        .foregroundStyle(theme.accent)
-                }
+        Group {
+            if item.isActive {
+                Image(systemName: "circle.fill")
+                    .font(Typography.font(.symbol))
+                    .foregroundStyle(theme.accent)
+            } else {
+                Color.clear
             }
-            .accessibilityHidden(true)
+        }
+        .frame(width: 14)
+        .accessibilityHidden(true)
     }
 
     /// The BEAM's status text in a tinted chip. The text always carries the meaning; the tone only colors it.
@@ -727,7 +711,6 @@ private func pickerPreviewState() -> PickerState {
         selectedIndex: 1,
         filteredCount: 5,
         totalCount: 42,
-        markedCount: 0,
         title: "Find File",
         query: "edit",
         hasPreview: false,

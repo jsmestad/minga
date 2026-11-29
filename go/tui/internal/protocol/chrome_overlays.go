@@ -94,10 +94,8 @@ func decodeWhichKey(payload []byte) (WhichKey, string, int) {
 // decodePicker owns the outer section framing (read each section's id/len, skip
 // unknown ids) by hand, then decodes every section body through the
 // schema-generated, window-aware decoders. The section window
-// [sectionStart, sectionEnd) bounds every generated read, so the header's
-// optional title/marked_count tail degrades to its zero value when a section is
-// short, reproducing the old length-tolerant ladder. This mirrors the Swift
-// OP_GUI_PICKER path collapsed onto the generated decoders in #2262.
+// [sectionStart, sectionEnd) bounds every generated read, so any optional
+// header fields past the end of the section take their zero value.
 func decodePicker(payload []byte) (Picker, string, int, error) {
 	if len(payload) < 2 {
 		return Picker{}, "", 0, fmt.Errorf("malformed gui_picker: missing section count")
@@ -131,7 +129,6 @@ func decodePicker(payload []byte) (Picker, string, int, error) {
 				picker.Total = h.TotalCount
 				picker.HasPreview = h.HasPreview != 0
 				picker.Title = h.Title
-				picker.Marked = h.MarkedCount
 			}
 		case 0x02: // Query
 			if q, _, err := generated.DecodeGuiPickerQuery(payload, sectionStart, sectionEnd); err == nil {
@@ -182,8 +179,7 @@ func decodePicker(payload []byte) (Picker, string, int, error) {
 }
 
 // mapPickerItems lowers the generated PickerItem (raw flags only) into the
-// protocol PickerItem the UI consumes, deriving the Marked (bit 1) and Active
-// (bit 3) booleans from the flag bits. Bits 0 and 2 are reserved.
+// protocol PickerItem the UI consumes, deriving Active from bit 3.
 func mapPickerItems(items []generated.PickerItem) []PickerItem {
 	if items == nil {
 		return nil
@@ -197,7 +193,6 @@ func mapPickerItems(items []generated.PickerItem) []PickerItem {
 			Label:        item.Label,
 			Description:  item.Description,
 			Annotation:   item.Annotation,
-			Marked:       item.Flags&0x02 != 0,
 			Active:       item.Flags&0x08 != 0,
 			Status:       item.Status,
 			StatusTone:   item.StatusTone,

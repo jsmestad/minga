@@ -1804,7 +1804,7 @@ struct PickerOverlayActivationTests {
         let state = PickerState()
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 0, totalCount: 0,
-            markedCount: 0, title: "Find File", query: "", hasPreview: false,
+            title: "Find File", query: "", hasPreview: false,
             rawItems: [], loadStatus: .loading
         )
         let loadingBody = try PickerOverlay(state: state, sendAction: nil)
@@ -1817,7 +1817,7 @@ struct PickerOverlayActivationTests {
 
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 1, totalCount: 1,
-            markedCount: 0, title: "Find File", query: "", hasPreview: false,
+            title: "Find File", query: "", hasPreview: false,
             rawItems: [
                 Wire.PickerItem(iconColor: 0, flags: 0, label: "Last readable page", description: "", annotation: "", matchPositions: [], activationID: 41),
             ],
@@ -1842,7 +1842,7 @@ struct PickerOverlayActivationTests {
         let state = PickerState()
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 1, totalCount: 1,
-            markedCount: 0, title: "Choose Model", query: "", hasPreview: false,
+            title: "Choose Model", query: "", hasPreview: false,
             rawItems: [
                 Wire.PickerItem(iconColor: 0, flags: 0x08, label: "Claude Opus 4.5", description: description, annotation: "", matchPositions: [], activationID: 41, status: "Ready · 70%", statusTone: .ready),
             ],
@@ -1866,7 +1866,7 @@ struct PickerOverlayActivationTests {
         let file = Wire.PickerItem(iconColor: 0, flags: 0, label: "editor.ex", description: "lib/minga", annotation: "", matchPositions: [], activationID: 42)
         state.update(
             visible: true, selectedIndex: 1, filteredCount: 2, totalCount: 2,
-            markedCount: 0, title: "Models and connections", query: "", hasPreview: false,
+            title: "Models and connections", query: "", hasPreview: false,
             rawItems: [model, file],
             activationGeneration: 99
         )
@@ -1911,7 +1911,7 @@ struct PickerOverlayActivationTests {
         ]
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 3, totalCount: 3,
-            markedCount: 0, title: "Models and connections", query: "", hasPreview: false,
+            title: "Models and connections", query: "", hasPreview: false,
             rawItems: rows, activationGeneration: 99
         )
         let sut = PickerOverlay(state: state, sendAction: { action in _ = spy.send(FrontendActionComposition.outbound(action)) }).environment(\.themeColors, ThemeColors())
@@ -1942,14 +1942,14 @@ struct PickerOverlayActivationTests {
         #expect(spy.actions == [.semanticItemActivate(surface: .picker, intent: 1, generation: 99, itemID: Data([0, 0, 0, 43]))])
     }
 
-    @Test("Picker choices expose selected marked and unavailable state")
+    @Test("Picker choices expose selected and unavailable state")
     @MainActor func pickerAccessibilityState() throws {
         let state = PickerState()
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 1, totalCount: 1,
-            markedCount: 1, title: "Find File", query: "", hasPreview: false,
+            title: "Find File", query: "", hasPreview: false,
             rawItems: [
-                Wire.PickerItem(iconColor: 0, flags: 0x02, label: "Selected", description: "lib/selected.ex", annotation: "", matchPositions: [], activationID: 41),
+                Wire.PickerItem(iconColor: 0, flags: 0, label: "Selected", description: "lib/selected.ex", annotation: "", matchPositions: [], activationID: 41),
             ],
             activationGeneration: 99
         )
@@ -1960,11 +1960,11 @@ struct PickerOverlayActivationTests {
             (try? $0.accessibilityLabel().string()) == "Selected"
         })
 
-        #expect(try selected.accessibilityValue().string() == "selected, marked, lib/selected.ex")
+        #expect(try selected.accessibilityValue().string() == "selected, lib/selected.ex")
 
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 1, totalCount: 1,
-            markedCount: 0, title: "Find File", query: "", hasPreview: false,
+            title: "Find File", query: "", hasPreview: false,
             rawItems: [
                 Wire.PickerItem(iconColor: 0, flags: 0, label: "Unavailable", description: "", annotation: "", matchPositions: [], activationID: 0),
             ],
@@ -1985,7 +1985,7 @@ struct PickerOverlayActivationTests {
         let state = PickerState()
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2,
-            markedCount: 0, title: "Test", query: "", hasPreview: false,
+            title: "Test", query: "", hasPreview: false,
             rawItems: [
                 Wire.PickerItem(iconColor: 0, flags: 0, label: "First", description: "", annotation: "", matchPositions: [], activationID: 41),
                 Wire.PickerItem(iconColor: 0, flags: 0, label: "Second", description: "", annotation: "", matchPositions: [], activationID: 73),
@@ -1998,7 +1998,7 @@ struct PickerOverlayActivationTests {
 
         state.update(
             visible: true, selectedIndex: 0, filteredCount: 1, totalCount: 1,
-            markedCount: 0, title: "Test", query: "third", hasPreview: false,
+            title: "Test", query: "third", hasPreview: false,
             rawItems: [Wire.PickerItem(iconColor: 0, flags: 0, label: "Third", description: "", annotation: "", matchPositions: [], activationID: 5)],
             activationGeneration: 100
         )

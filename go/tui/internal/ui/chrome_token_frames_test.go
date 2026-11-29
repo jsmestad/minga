@@ -163,7 +163,6 @@ func chromeFrameScenarios() []chromeFrameScenario {
 		{"picker", func(m Model) []string {
 			picker := modelPickerFixture(0)
 			picker.Query = "claude"
-			picker.Marked = 1
 			picker.LoadStatus = 1
 			return append(m.renderPicker(picker, protocol.PickerPreview{}), m.renderFloatingPicker(picker, protocol.PickerPreview{}))
 		}},

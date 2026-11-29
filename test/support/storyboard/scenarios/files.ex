@@ -60,8 +60,18 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
           )
         ]
       ),
-      Entry.pending("files.file_list", 4054, "picker results exported to a buffer"),
+      Entry.built("files.file_list",
+        start: [file_picker_inventory: for(index <- 1..12, do: "lib/retry_#{index}.ex")],
+        reach: "1 SPC SPC retry ⌃. E",
+        recognize: &file_list?/1,
+        checks: [
+          Check.new("the export leaves the picker and focuses a real buffer", fn model ->
+            assert_focus(model, :editor)
+          end)
+        ]
+      ),
       Entry.built("files.project_find",
+        start: [file_picker_inventory: ["lib/retry_one.ex", "lib/retry_two.ex"]],
         reach: "1 SPC SPC",
         # Mode pill, then the Find file in project row.
         click_reach: [
@@ -73,4 +83,14 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
       )
     ]
   end
+
+  @spec file_list?(Model.t()) :: boolean()
+  defp file_list?(%Model{focus: %{surface: :editor}} = model) do
+    Enum.any?(
+      Model.modeline_segments(model),
+      &(&1.id == :filename and &1.text == "*file-list* [RO]")
+    )
+  end
+
+  defp file_list?(%Model{}), do: false
 end

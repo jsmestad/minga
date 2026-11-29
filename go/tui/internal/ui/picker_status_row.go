@@ -165,11 +165,8 @@ func (m Model) renderPickerStatusRow(item protocol.PickerItem, selected bool, ac
 
 	marker := " "
 	markerStyle := mutedStyle
-	switch {
-	case selected:
+	if selected {
 		marker, markerStyle = "▌", style(theme.Accent()).Bold(true)
-	case item.Marked:
-		marker, markerStyle = "*", style(theme.Warning())
 	}
 
 	// " " + marker + " " + content + " ": four columns around the fitted content.

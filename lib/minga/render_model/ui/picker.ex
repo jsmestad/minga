@@ -35,7 +35,7 @@ defmodule Minga.RenderModel.UI.Picker do
   @type key :: %{
           codepoint: non_neg_integer(),
           modifiers: non_neg_integer(),
-          preview: :none | :next | :previous
+          preview: :none | :next | :previous | :completion
         }
 
   @typedoc """
@@ -52,7 +52,6 @@ defmodule Minga.RenderModel.UI.Picker do
           selected_index: non_neg_integer(),
           filtered_count: non_neg_integer(),
           total_count: non_neg_integer(),
-          marked_count: non_neg_integer(),
           activation_generation: non_neg_integer(),
           list_revision: non_neg_integer(),
           selected_item_id: non_neg_integer(),
@@ -76,7 +75,6 @@ defmodule Minga.RenderModel.UI.Picker do
             selected_index: 0,
             filtered_count: 0,
             total_count: 0,
-            marked_count: 0,
             activation_generation: 0,
             list_revision: 0,
             selected_item_id: 0,

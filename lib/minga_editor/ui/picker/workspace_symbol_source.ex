@@ -12,6 +12,7 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
   @behaviour MingaEditor.UI.Picker.Source
 
   alias Minga.Buffer
+  alias Minga.Core.PositionEncoding
   alias MingaEditor.State, as: EditorState
   alias Minga.LSP.Client
   alias Minga.LSP.SyncServer
@@ -67,21 +68,27 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
                %{"query" => query},
                @request_timeout
              ) do
-          {:ok, symbols} when is_list(symbols) -> Enum.map(symbols, &format_symbol/1)
-          _ -> []
+          {:ok, symbols} when is_list(symbols) ->
+            encoding = Client.encoding(client)
+            Enum.map(symbols, &format_symbol(&1, encoding))
+
+          _ ->
+            []
         end
     end
   end
 
   @impl true
   @spec on_select(Item.t(), term()) :: term()
-  def on_select(%Item{id: {path, line, col}}, state) do
+  def on_select(%Item{id: {path, line, col}, meta: %{lsp_encoding: encoding}}, state) do
     state = MingaEditor.Editing.record_jump_here(state)
     state = open_or_switch_to_file(state, path)
 
-    case state.workspace.buffers.active do
-      nil -> state
-      buf -> Buffer.move_to(buf, {line, col})
+    with buf when is_pid(buf) <- state.workspace.buffers.active,
+         %{file_path: ^path, lines: [text], version: version} <-
+           Buffer.render_snapshot(buf, line, 1),
+         {:ok, byte_col} <- PositionEncoding.exact_byte_column(text, col, encoding) do
+      Buffer.move_to_if_version(buf, version, {line, byte_col})
     end
 
     state
@@ -95,8 +102,8 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
 
   # ── Private ────────────────────────────────────────────────────────────────
 
-  @spec format_symbol(map()) :: Item.t()
-  defp format_symbol(sym) do
+  @spec format_symbol(map(), PositionEncoding.encoding()) :: Item.t()
+  defp format_symbol(sym, encoding) do
     location = sym["location"]
     uri = location["uri"]
     range = location["range"]
@@ -123,7 +130,8 @@ defmodule MingaEditor.UI.Picker.WorkspaceSymbolSource do
     %Item{
       id: {path, line, col},
       label: label,
-      description: description
+      description: description,
+      meta: %{lsp_encoding: encoding}
     }
   end
 

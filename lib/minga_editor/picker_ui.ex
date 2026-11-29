@@ -26,6 +26,7 @@ defmodule MingaEditor.PickerUI do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Extension.Picker.Source, as: PublicContract
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Shell.Traditional.ActMenu
   alias MingaEditor.Shell.Traditional.ActMenuWorkflow
   alias MingaEditor.Shell.Traditional.ModalWorkflow
@@ -37,20 +38,29 @@ defmodule MingaEditor.PickerUI do
   alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.Buffers
   alias MingaEditor.UI.Picker
+  alias MingaEditor.UI.Picker.BufferAllSource
+  alias MingaEditor.UI.Picker.BufferSource
+  alias MingaEditor.UI.Picker.Candidate
   alias MingaEditor.UI.Picker.AgentRetainedOutputSource
   alias MingaEditor.UI.Picker.Context
-  alias MingaEditor.UI.Picker.Empty
   alias MingaEditor.UI.Picker.AgentModelSource
   alias MingaEditor.UI.Picker.DirectorySource
   alias MingaEditor.UI.Picker.FetchEffect
   alias MingaEditor.UI.Picker.FileAttachmentSource
   alias MingaEditor.UI.Picker.FileSource
+  alias MingaEditor.UI.Picker.FilesystemCandidate
   alias MingaEditor.UI.Picker.FilesystemContext
   alias MingaEditor.UI.Picker.FilesystemQuery
   alias MingaEditor.UI.Picker.FindFileSession
   alias MingaEditor.UI.Picker.Item
+  alias MingaEditor.UI.Picker.LocationSource
+  alias MingaEditor.UI.Picker.MatchEffect
+  alias MingaEditor.UI.Picker.ProjectSearchSource
+  alias MingaEditor.UI.Picker.ProjectFileCandidate
+  alias MingaEditor.UI.Picker.RecentFileSource
   alias MingaEditor.UI.Picker.PublicSource
   alias MingaEditor.UI.Picker.Source
+  alias MingaEditor.UI.Picker.TodoSearchSource
   alias MingaEditor.UI.Picker.WorkspaceSymbolSource
 
   @typedoc "Internal editor state."
@@ -638,7 +648,7 @@ defmodule MingaEditor.PickerUI do
          edit_seq
        ) do
     state = cancel_current_fetch(state)
-    picker = Picker.filter_with_match_query(picker, query, "")
+    picker = picker |> Picker.replace_items([]) |> Picker.filter_with_match_query(query, "")
 
     {loading_picker_state, revision} =
       picker_state
@@ -928,7 +938,7 @@ defmodule MingaEditor.PickerUI do
        ) do
     case Picker.selected_item(picker) do
       nil -> state |> restore_picker_origin() |> close()
-      item -> select_item(state, picker, item, source, callback_source)
+      item -> select_item(state, item, source, callback_source)
     end
   end
 
@@ -944,30 +954,18 @@ defmodule MingaEditor.PickerUI do
   defp run_command(state, %PickerState{picker: picker}, :picker_page_up),
     do: move_selection(state, Picker.page_up(picker, page_rows(state)))
 
-  # Tab completes the highlighted item when the source completes, marks it when the source
-  # confirms marked items, and otherwise does nothing.
-  defp run_command(state, %PickerState{extension: %ExtensionPicker{}}, :picker_complete),
-    do: state
-
-  defp run_command(state, %PickerState{picker: %Picker{empty: %Empty{}}}, :picker_complete),
-    do: state
-
+  # Empty states and derived rows are actions, not suggestions to complete.
   defp run_command(
          state,
-         %PickerState{picker: %Picker{} = picker, source: source},
+         %PickerState{picker: %Picker{match_count: 0}},
          :picker_complete
-       ) do
-    cond do
-      Source.completes?(source) ->
-        complete_selected_item(state)
+       ),
+       do: state
 
-      Source.has_bulk_select?(source) ->
-        new_picker = picker |> Picker.toggle_mark() |> Picker.move_down()
-        update_picker(state, &PickerState.update_picker(&1, new_picker))
-
-      true ->
-        state
-    end
+  defp run_command(state, %PickerState{picker: %Picker{}, source: source} = ps, :picker_complete) do
+    if Source.completes?(source),
+      do: complete_selected_item(state),
+      else: complete_selected_query(state, ps)
   end
 
   defp run_command(state, %PickerState{picker: picker, activation_offer: offer}, :picker_act_menu) do
@@ -989,7 +987,7 @@ defmodule MingaEditor.PickerUI do
         state
 
       %Item{id: {:next_step, _step}} = item ->
-        select_item(state, picker, item, source, callback_source)
+        select_item(state, item, source, callback_source)
 
       item ->
         open_in_split(state, item, source, callback_source)
@@ -1131,10 +1129,16 @@ defmodule MingaEditor.PickerUI do
   defp select_resolved_item(state, picker_state, index, item) do
     selected_picker = Picker.select_index(picker_state.picker, index)
     state = install_picker(state, PickerState.update_picker(picker_state, selected_picker))
-    select_item(state, selected_picker, item, picker_state.source, picker_state.callback_source)
+    select_item(state, item, picker_state.source, picker_state.callback_source)
   end
 
-  @type act_source :: {non_neg_integer(), pos_integer(), non_neg_integer(), Item.t()}
+  @type act_source ::
+          {non_neg_integer(), pos_integer(), non_neg_integer(), Item.t(),
+           MatchEffect.offer() | nil}
+
+  @type menu_action :: :default | {:source, term()} | {:matches, MatchEffect.action()}
+  @type action_result ::
+          {:ok, state()} | {:pending, state(), MatchEffect.t()} | {:error, :choice_not_found}
 
   @doc "Opens on the exact item offered by this picker, including an item under the pointer."
   @spec open_act_menu(state(), non_neg_integer(), pos_integer()) :: state()
@@ -1149,8 +1153,19 @@ defmodule MingaEditor.PickerUI do
 
       {:ok, _index, %Item{} = item} ->
         {lead, choices} = menu_choices(ps, item)
-        source = {generation, id, ps.acknowledged_query_edit_seq, item}
-        menu = ActMenu.new(item.label, :neutral, nil, {:picker, source}, lead, choices)
+        batch = match_offer(ps, item)
+        source = {generation, id, ps.acknowledged_query_edit_seq, item, batch}
+
+        menu =
+          ActMenu.new(
+            item.label,
+            :neutral,
+            nil,
+            {:picker, source},
+            lead,
+            choices ++ match_choices(batch)
+          )
+
         ActMenuWorkflow.replace(state, menu)
 
       :error ->
@@ -1161,9 +1176,17 @@ defmodule MingaEditor.PickerUI do
   def open_act_menu(state, _generation, _id), do: state
 
   @doc "Runs an action only on the still-current item and query captured by the menu."
-  @spec act_on_item(state(), act_source(), :default | {:source, term()}) ::
-          {:ok, state()} | {:error, :choice_not_found}
-  def act_on_item(state, {generation, id, query_edit_seq, item}, action) do
+  @spec act_on_item(state(), act_source(), menu_action()) :: action_result()
+  def act_on_item(state, source, action) do
+    case live_menu_source(state, source) do
+      {:ok, ps, index, item} -> perform_menu_action(state, ps, index, item, source, action)
+      :stale -> {:error, :choice_not_found}
+    end
+  end
+
+  @spec live_menu_source(state(), act_source()) ::
+          {:ok, PickerState.t(), non_neg_integer(), Item.t()} | :stale
+  defp live_menu_source(state, {generation, id, query_edit_seq, item, batch}) do
     target = %MingaEditor.Target{
       surface: :picker,
       intent: :resolve,
@@ -1172,28 +1195,41 @@ defmodule MingaEditor.PickerUI do
     }
 
     with {:ok, {:picker_item, index, ^item}} <- MingaEditor.Target.resolve(state, target),
-         %PickerState{acknowledged_query_edit_seq: ^query_edit_seq} = ps <- picker_state(state) do
-      perform_menu_action(state, ps, index, item, action)
+         %PickerState{acknowledged_query_edit_seq: ^query_edit_seq} = ps <- picker_state(state),
+         :ok <- live_match_query(ps, batch) do
+      {:ok, ps, index, item}
     else
-      _stale -> {:error, :choice_not_found}
+      _stale -> :stale
     end
   end
+
+  @spec live_match_query(PickerState.t(), MatchEffect.offer() | nil) :: :ok | :stale
+  defp live_match_query(_ps, nil), do: :ok
+
+  defp live_match_query(
+         %PickerState{picker: %Picker{query: query, match_query: matched_query}},
+         {_, %Picker{query: query, match_query: matched_query}, _count}
+       ),
+       do: :ok
+
+  defp live_match_query(_ps, _offer), do: :stale
 
   @spec perform_menu_action(
           state(),
           PickerState.t(),
           non_neg_integer(),
           Item.t(),
-          :default | {:source, term()}
-        ) :: {:ok, state()} | {:error, :choice_not_found}
-  defp perform_menu_action(state, ps, index, item, :default) do
+          act_source(),
+          menu_action()
+        ) :: action_result()
+  defp perform_menu_action(state, ps, index, item, _source, :default) do
     case select_resolved_item(state, ps, index, item) do
       {next, {:execute_command, command}} -> {:ok, MingaEditor.dispatch_command(next, command)}
       next -> {:ok, next}
     end
   end
 
-  defp perform_menu_action(state, ps, _index, item, {:source, action}) do
+  defp perform_menu_action(state, ps, _index, item, _source, {:source, action}) do
     actions = current_item_actions(ps, item)
 
     case Enum.find(actions, fn {_label, id} -> id == action end) do
@@ -1201,6 +1237,136 @@ defmodule MingaEditor.PickerUI do
       _current -> {:ok, run_source_action(state, ps, action, item)}
     end
   end
+
+  defp perform_menu_action(
+         state,
+         _ps,
+         _index,
+         item,
+         {_, _, _, _, {kind, _, _count}} = source,
+         {:matches, action}
+       ) do
+    case current_match_context(state, item, kind) do
+      :ok -> {:pending, state, MatchEffect.new(source, action)}
+      :stale -> {:error, :choice_not_found}
+    end
+  end
+
+  defp perform_menu_action(_state, _ps, _index, _item, _source, {:matches, _action}),
+    do: {:error, :choice_not_found}
+
+  @doc "Applies a background match result only to the live picker session that requested it."
+  @spec finish_match_action(
+          state(),
+          act_source(),
+          MatchEffect.action(),
+          MatchEffect.result(),
+          MingaEditor.Effect.Outcome.t()
+        ) ::
+          ResultListWorkflow.applied() | {:pending_open, state()} | :stale
+  def finish_match_action(state, source, action, value, outcome) do
+    if current_match_offer?(state, source) do
+      apply_match_action(state |> restore_picker_origin() |> close(), action, value, outcome)
+    else
+      :stale
+    end
+  end
+
+  @doc "Tests whether the exact picker offer can still receive a terminal outcome."
+  @spec current_match_offer?(state(), act_source()) :: boolean()
+  def current_match_offer?(state, {_, _, _, item, {kind, _, _count}} = source) do
+    case live_menu_source(state, source) do
+      {:ok, _, _, ^item} -> current_match_context(state, item, kind) == :ok
+      _stale -> false
+    end
+  end
+
+  @spec apply_match_action(
+          state(),
+          MatchEffect.action(),
+          MatchEffect.result(),
+          MingaEditor.Effect.Outcome.t()
+        ) ::
+          ResultListWorkflow.applied() | {:pending_open, state()}
+  defp apply_match_action(state, :export, {:result_list, list, content}, _outcome),
+    do: ResultListWorkflow.export(state, list, content)
+
+  defp apply_match_action(state, :open, {:result_list, list, nil}, outcome),
+    do: {:pending_open, ResultListWorkflow.open_all(state, list, outcome)}
+
+  defp apply_match_action(state, :close_buffers, {:close_buffers, items}, _outcome),
+    do: BufferSource.close_matches(items, state)
+
+  @spec match_offer(PickerState.t(), Item.t()) :: MatchEffect.offer() | nil
+  defp match_offer(%PickerState{picker: %Picker{match_count: 0}}, _item), do: nil
+
+  defp match_offer(%PickerState{source: source, picker: picker}, %Item{
+         id: %ProjectFileCandidate{}
+       })
+       when source in [FileSource, RecentFileSource],
+       do: {:project_files, picker, picker.match_count}
+
+  defp match_offer(%PickerState{source: DirectorySource, picker: picker}, _item) do
+    case Picker.count_matching(picker, &match?(%Item{id: %FilesystemCandidate{kind: :file}}, &1)) do
+      0 -> nil
+      count -> {:directory_files, picker, count}
+    end
+  end
+
+  defp match_offer(%PickerState{source: source, picker: picker}, _item)
+       when source in [
+              ProjectSearchSource,
+              LocationSource,
+              TodoSearchSource,
+              WorkspaceSymbolSource
+            ],
+       do: {:locations, picker, picker.match_count}
+
+  defp match_offer(%PickerState{source: source, picker: picker}, _item)
+       when source in [BufferSource, BufferAllSource],
+       do: {:buffers, picker, picker.match_count}
+
+  defp match_offer(_ps, _item), do: nil
+
+  @spec match_choices(MatchEffect.offer() | nil) :: [ActMenu.choice()]
+  defp match_choices(nil), do: []
+
+  defp match_choices({:buffers, _picker, count}) do
+    [
+      {"Matches", "X", "Close #{count} matching buffers", "", "", true,
+       {:picker, {:matches, :close_buffers}}}
+    ]
+  end
+
+  defp match_choices({_kind, _picker, count}) do
+    [
+      {"Matches", "A", "Open all #{count} matches", "", "", false, {:picker, {:matches, :open}}},
+      {"Matches", "E", "Export #{count} to a buffer", "", "", false,
+       {:picker, {:matches, :export}}}
+    ]
+  end
+
+  @spec current_match_context(state(), Item.t(), MatchEffect.kind()) :: :ok | :stale
+  defp current_match_context(
+         state,
+         %Item{id: %ProjectFileCandidate{} = candidate},
+         :project_files
+       ) do
+    if FileSource.current_candidate?(candidate, state.interaction.project_server),
+      do: :ok,
+      else: :stale
+  end
+
+  defp current_match_context(
+         state,
+         %Item{id: %FilesystemCandidate{} = candidate},
+         :directory_files
+       ) do
+    %PickerState{context: %FilesystemContext{} = context} = picker_state(state)
+    if DirectorySource.current_candidate?(candidate, context), do: :ok, else: :stale
+  end
+
+  defp current_match_context(_state, _item, _kind), do: :ok
 
   @spec menu_choices(PickerState.t(), Item.t()) :: {[ActMenu.choice()], [ActMenu.choice()]}
   defp menu_choices(ps, item) do
@@ -1245,7 +1411,6 @@ defmodule MingaEditor.PickerUI do
   end
 
   @spec destructive_picker_action?(term()) :: boolean()
-  defp destructive_picker_action?({:bulk, :kill_marked, _items}), do: true
   defp destructive_picker_action?(id), do: id in [:delete, :discard, :remove, :kill, :uninstall]
 
   @spec stale_activation(state()) :: state()
@@ -1290,7 +1455,7 @@ defmodule MingaEditor.PickerUI do
          item
        ) do
     next = state |> restore_picker_origin() |> close()
-    run_action(source, action, item, next, owner)
+    Source.on_action(source, action, item, next, owner)
   end
 
   @spec type_printable_char(EditorState.t(), PickerState.t(), String.t()) :: EditorState.t()
@@ -1359,7 +1524,6 @@ defmodule MingaEditor.PickerUI do
 
   @spec select_item(
           EditorState.t(),
-          Picker.t(),
           Picker.item(),
           module(),
           PickerState.callback_source()
@@ -1370,20 +1534,14 @@ defmodule MingaEditor.PickerUI do
              state: %{modal: {:picker, %{picker_ui: %{extension: %ExtensionPicker{}}}}}
            }
          } = state,
-         _picker,
          item,
          _source,
          _callback_source
        ),
        do: select_extension_item(state, item)
 
-  defp select_item(state, picker, item, source, callback_source) do
-    if bulk_select?(source, picker) do
-      run_bulk_select_and_close(state, picker, source, callback_source)
-    else
-      select_single_item(state, item, source, callback_source)
-    end
-  end
+  defp select_item(state, item, source, callback_source),
+    do: select_single_item(state, item, source, callback_source)
 
   @doc "Loads a continuation page or activates the selected extension item."
   @spec select_extension_item(state(), Item.t()) :: state()
@@ -1429,10 +1587,10 @@ defmodule MingaEditor.PickerUI do
   defp current_item_actions(%PickerState{extension: %ExtensionPicker{}}, _item), do: []
 
   defp current_item_actions(
-         %PickerState{source: source, picker: picker, callback_source: owner},
+         %PickerState{source: source, callback_source: owner},
          item
        ) do
-    action_menu_actions(source, picker, item, owner)
+    Source.actions(source, item, owner)
   end
 
   @spec complete_selected_item(EditorState.t()) :: EditorState.t()
@@ -1456,6 +1614,26 @@ defmodule MingaEditor.PickerUI do
         end
     end
   end
+
+  @spec complete_selected_query(state(), PickerState.t()) :: state()
+  defp complete_selected_query(state, %PickerState{picker: picker, source: source}) do
+    case Picker.selected_item(picker) do
+      nil ->
+        state
+
+      item ->
+        completed = Picker.complete(picker, completion_text(item, source), item)
+
+        update_picker(state, &PickerState.complete_query(&1, completed))
+    end
+  end
+
+  @spec completion_text(Item.t(), module()) :: String.t()
+  defp completion_text(%Item{id: %ProjectFileCandidate{path: path}}, source)
+       when source in [FileSource, RecentFileSource],
+       do: path
+
+  defp completion_text(item, _source), do: Candidate.label_text(item)
 
   @spec select_single_item(
           EditorState.t(),
@@ -1484,8 +1662,9 @@ defmodule MingaEditor.PickerUI do
   end
 
   @spec selection_context(state(), module()) :: term()
-  defp selection_context(state, source) when source in [FileSource, FileAttachmentSource],
-    do: state.interaction.project_server
+  defp selection_context(state, source)
+       when source in [FileSource, FileAttachmentSource, RecentFileSource],
+       do: state.interaction.project_server
 
   defp selection_context(state, _source), do: picker_state(state).context
 
@@ -1574,71 +1753,6 @@ defmodule MingaEditor.PickerUI do
         record_command_execution(source, cmd)
         {Map.delete(new_state, :pending_command), {:execute_command, cmd}}
     end
-  end
-
-  @spec run_bulk_select_and_close(
-          EditorState.t(),
-          Picker.t(),
-          module(),
-          PickerState.callback_source()
-        ) :: EditorState.t()
-  defp run_bulk_select_and_close(state, picker, source, callback_source) do
-    items = Picker.marked_items(picker)
-
-    state
-    |> restore_picker_origin()
-    |> close()
-    |> then(&Picker.Source.bulk_select(source, items, &1, callback_source))
-  end
-
-  @spec bulk_select?(module(), Picker.t()) :: boolean()
-  defp bulk_select?(source, picker) do
-    Picker.has_marks?(picker) and Picker.Source.has_bulk_select?(source)
-  end
-
-  @spec action_menu_actions(
-          module(),
-          Picker.t(),
-          Picker.item(),
-          PickerState.callback_source()
-        ) :: [Picker.Source.action_entry()]
-  defp action_menu_actions(source, picker, item, callback_source) do
-    if Picker.has_marks?(picker) do
-      bulk_action_menu_actions(source, Picker.marked_items(picker), item, callback_source)
-    else
-      Picker.Source.actions(source, item, callback_source)
-    end
-  end
-
-  @spec bulk_action_menu_actions(
-          module(),
-          [Picker.item()],
-          Picker.item(),
-          PickerState.callback_source()
-        ) :: [Picker.Source.action_entry()]
-  defp bulk_action_menu_actions(source, items, item, callback_source) do
-    case Picker.Source.bulk_actions(source, items, callback_source) do
-      [] ->
-        Picker.Source.actions(source, item, callback_source)
-
-      actions ->
-        Enum.map(actions, fn {name, action_id} -> {name, {:bulk, action_id, items}} end)
-    end
-  end
-
-  @spec run_action(
-          module(),
-          term(),
-          Picker.item(),
-          EditorState.t(),
-          PickerState.callback_source()
-        ) :: EditorState.t()
-  defp run_action(source, {:bulk, action_id, items}, _item, state, callback_source) do
-    Picker.Source.on_bulk_action(source, action_id, items, state, callback_source)
-  end
-
-  defp run_action(source, action_id, item, state, callback_source) do
-    Source.on_action(source, action_id, item, state, callback_source)
   end
 
   @spec record_command_execution(module(), term()) :: :ok

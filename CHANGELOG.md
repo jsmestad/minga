@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Models and connections opens a separate masked API key prompt from the Agent workspace. Saving or canceling does not send or replace the draft. `/auth <provider>` opens the same prompt and no longer accepts a key on the command line.
 - Local ChatGPT sign-in is available from Models and connections and `/login`. Cancel stops the current authorization attempt without changing credentials or the draft. The manual fallback uses masked input.
 - On macOS, pickers open below the window toolbar so the search field and results do not overlap the window controls. The selected row uses readable text on the selection background.
+- Tab completes the picker query instead of marking a row. Use `Control-.` or right-click a result to act on all matches. Export to a read-only result buffer to select a subset with Visual mode and `g.`.
 - **All Changes** omits the directory shared by the results, so files with the same name show their distinguishing directory sooner. Search still accepts full paths.
 - When the Agent and a human edit the same file region, Review shows **Keep mine (x)** and **Use Agent version (y)** for the selected conflict. A stale comparison must be reopened before applying a choice.
 - On narrow terminals, status notices stay readable when optional file and cursor information does not fit.
