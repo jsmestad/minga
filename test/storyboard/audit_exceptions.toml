@@ -929,14 +929,13 @@ reason = "Empty-state copy, next-step keys and the echo line use this theme's mu
 issue = 4137
 
 [[exception]]
-scenario = ["files.tree.empty", "git.status.clean", "start.open_dir.restored"]
+scenario = ["files.tree.empty", "git.status.clean"]
 frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "catppuccin_latte"
 pairs = [
   "#8c8fa1 on #ccd0da",
-  "#a86d10 on #e6e9ef",
   "#ccd0da on #1e66f5",
 ]
 reason = "Empty-state copy, next-step keys and the echo line use this theme's muted text and accent colours, which miss 4.5:1."
@@ -1431,7 +1430,6 @@ pairs = [
   "#8caaee on #414559",
   "#c6d0f5 on #626880",
   "#ca9ee6 on #414559",
-  "#e78284 on #414559",
   "#ef9f76 on #414559",
 ]
 reason = "The drawer's muted text, counts, ages, state words and tree glyphs come from the theme's tokens and miss their contrast target on the drawer surface or the list selection in this theme."
@@ -1457,7 +1455,6 @@ pairs = [
   "#8c8fa1 on #ccd0da",
   "#8c8fa1 on #eff1f5",
   "#ccd0da on #1e66f5",
-  "#d20f39 on #ccd0da",
   "#d35400 on #ccd0da",
   "#d35400 on #e6e9ef",
   "#df8e1d on #eff1f5",
@@ -2028,16 +2025,6 @@ reason = "The existing muted breadcrumb ink remains visible above the card."
 issue = 4137
 
 [[exception]]
-scenario = "code.diagnostics.hover"
-frontend = "macos"
-part = "editor.code"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#eebf7a on #eff1f6"]
-reason = "The existing diagnostic underline appears in the editor sample outside the card."
-issue = 4137
-
-[[exception]]
 scenario = "minga.hover.attribution"
 frontend = "macos"
 part = "editor.code"
@@ -2085,16 +2072,6 @@ rule = "contrast"
 theme = "catppuccin_latte"
 pairs = ["#eff1f5 on #1f66f5"]
 reason = "The existing Latte Normal pill appears below the card."
-issue = 4137
-
-[[exception]]
-scenario = "code.diagnostics.hover"
-frontend = "macos"
-part = "notice.message"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#7b7e92 on #e6e9ef"]
-reason = "The existing notice uses muted ink on the modeline surface."
 issue = 4137
 
 [[exception]]

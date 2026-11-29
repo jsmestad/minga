@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
       "macos-astrodark-1280.json": "9850da20f7b25b32db18db5a8d6ce966a5aefb662472d46d1bd814e945ee7b34",
       "macos-astrodark-1440.json": "37d686d86a358af4b89e1a8b2a220e138822a400941c7e85147914044006e9a2",
@@ -10,31 +10,31 @@
       "macos-catppuccin_latte-1440.json": "52b5986943f59363b108391d0ff82cc4c1131d637a66a876b5d7e27cf6496d07"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "f0aa69add1aa5dd31b784d6ef3a17ffe195f8a5e048f66c4ade674562858ddda",
-      "macos-astrodark-1440.json": "5f289b255dfac0c783904dd19aa908e420af206b0b3f134a4f25b99f56209f6c",
-      "macos-catppuccin_frappe-1280.json": "17c9e1d1b078fe54d276ffe4358bb828d70c09838e1086dc2fff18e2b78a5ad4",
-      "macos-catppuccin_frappe-1440.json": "3cef8db1b034676fb71dff78c3c980438c8d30d64fc64320a3b077f7d8b1c551",
-      "macos-catppuccin_latte-1280.json": "0ad1e86e5557cb3ab4219e044c701634aac210f9ffafc7a08b51e493e8c7f6b0",
-      "macos-catppuccin_latte-1440.json": "5eff2f824f843fe22df4dcfeee0f8066133ed89065024b7ca561f46c8454849a"
+      "macos-astrodark-1280.json": "17734da824b1213932498aab389a2ac3619d4deb2abdde26f2c224105c514859",
+      "macos-astrodark-1440.json": "04a3c5ad9fcd0f2c8caa99ff4572a475438172b03542a846eda24b8d0d3f3409",
+      "macos-catppuccin_frappe-1280.json": "31da9b5a49326bc5c2d0250b4208bd5a9ae1db06e674549faa674f0e500a0048",
+      "macos-catppuccin_frappe-1440.json": "eb0ead95f2ffb0524db9a92f919f3c4a5c98692a818e7f94078e74334132317a",
+      "macos-catppuccin_latte-1280.json": "70abf56e6649f5004244b809369bc8cb53eba839e11821938416c298b79f0b7e",
+      "macos-catppuccin_latte-1440.json": "30ed183af5dca0daf081f41e7908437154c46ad1f5870e5eb573e2a34c2f9887"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "The Go renderer applies the existing number and current-line styles next to fold chevrons; native output is unchanged."
+    "reason": "the terminal now draws line numbers before the fold mark; macOS already uses that order"
   },
   "scenario": "edit.whichkey.leader",
   "tui": {
-    "commit": "d38bb5b6f52933fd9a8229d5480ff1fb05aaa957-dirty",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "1819f143dc55dc15f1ade05454c34a6ea3406e85c26813662362d87e429facc1",
-      "tui-astrodark-150x38.txt": "8f7f0f309f7131a7b572e7dda5c77707a1fc3aea552fe0ff5a14dbc011d125d6",
-      "tui-astrodark-80x24.txt": "5b61d8869769eeec11b267b9c64ebb7ce2e7117bf5b2ba435119defb74cd5131",
-      "tui-catppuccin_frappe-120x40.txt": "98a414bae2255ddaf57a13e53b00628f40ed368360f5afc1226c4135265944c6",
-      "tui-catppuccin_frappe-150x38.txt": "17c0f9f3ade80029911e3adca3f01db4091f5521af76ea134344814ffbd478f3",
-      "tui-catppuccin_frappe-80x24.txt": "75fd71e0c3efd5b08c23a6c5f0833ddcf73d4b31ea60fb4b3bb3ab824626f1e5",
-      "tui-catppuccin_latte-120x40.txt": "311265b76fb4b20989472bd045ccf65e2c5f565673963b3521babb85944959c2",
-      "tui-catppuccin_latte-150x38.txt": "7d6594ca268e1d2228f505b25f49cd8212224d184b23993ff649e9119a4f20c4",
-      "tui-catppuccin_latte-80x24.txt": "69ebfe4cf30b1fda4396b5a77628522726bed19bae222515ea8763861a12166e"
+      "tui-astrodark-120x40.txt": "9ecf303fd24052a9e718fe73117f59d32dd5dced3b82f2f13e1001d211bc07d2",
+      "tui-astrodark-150x38.txt": "0a60a6f8900353d44c47fa1b57a3b8be0bff3acd99cd4c011e39a7081bd66a07",
+      "tui-astrodark-80x24.txt": "dee718c39fb056691b46174f78c0ac4f3ac4e59389cbab8b5a86ff990bae2d9c",
+      "tui-catppuccin_frappe-120x40.txt": "a471d23b1c6c7545e84156eecf8901eb00313fe77cbc69c21ffe8f6ff478b58b",
+      "tui-catppuccin_frappe-150x38.txt": "29618736c04ae5d0a13a3b86a3869206f3c66b88f28b2a16db9b15feac3b738f",
+      "tui-catppuccin_frappe-80x24.txt": "4d77962f4116bc194c89f920f0f3f3ae2cc6084aecfdcc6f79117ccaefc8c3d8",
+      "tui-catppuccin_latte-120x40.txt": "6fb8a3444630d3f961e590e2ab2e1b42aab1acc558255b7e35177076ebe9d921",
+      "tui-catppuccin_latte-150x38.txt": "3bceb7da28f0e451f5688d509cd8804c3cc45613e289351ffaf91ce0f0601880",
+      "tui-catppuccin_latte-80x24.txt": "f6c757eb1386e707a8364934744ddfba0fea791d8d976391343ca33da55b82e4"
     }
   }
 }

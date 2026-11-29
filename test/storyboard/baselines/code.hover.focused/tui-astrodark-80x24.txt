@@ -6,8 +6,8 @@
 # cursor: 1,6
 ## text
  ▌  storyboard.ex
-   1  greet(name)
-   1  ╭─ j/k scroll · q close ───────────────────────────────────────────────╮
+ 1    greet(name)
+ 1    ╭─ j/k scroll · q close ───────────────────────────────────────────────╮
       │ ┌─ elixir ─                                                          │
       │ greet(name :: String.t()) :: String.t()                              │
       │ └─                                                                   │
@@ -33,14 +33,16 @@
 0 0-0 #adb0bb #1a1d23 -
 0 1-1 #50a4e9 #1a1d23 bold
 0 2-79 #adb0bb #1a1d23 -
-1 0-5 #adb0bb #1e222a bold
+1 0-4 #adb0bb #1e222a bold
+1 5-5 #adb0bb #1a1d23 -
 1 6-6 #1a1d23 #5eb7ff reverse
 1 7-10 #5eb7ff #1a1d23 -
 1 11-11 #595c66 #1a1d23 -
 1 12-15 #adb0bb #1a1d23 -
 1 16-16 #595c66 #1a1d23 -
 1 17-79 #adb0bb #1a1d23 -
-2 0-5 #858892 #1a1d23 -
+2 0-4 #858892 #1a1d23 -
+2 5-5 #adb0bb #1a1d23 -
 2 6-7 #50a4e9 #111317 -
 2 8-29 #adb0bb #111317 -
 2 30-77 #50a4e9 #111317 -

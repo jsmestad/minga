@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "ac33374ca7d62a64bb0bc5a5dde3dda354aee4cd-dirty",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
       "macos-astrodark-1280.json": "ddddf0df9b9fae5d2ad858c441423340b35d1a534d331c7a5c6db71030f1cf05",
       "macos-astrodark-1440.json": "2cc94e0c0f4976f811cef20dee3971eb0448fd2c8668e8d25b885e8a3eef4ff9",
@@ -10,26 +10,30 @@
       "macos-catppuccin_latte-1440.json": "79bd54aa90eb401b720803e6daf163ec91c9ec9d87c571c686588b5476b1db18"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "b935c4244026976af06525519b3c93fe71a5b55a538b9018634708f44d74d140",
-      "macos-astrodark-1440.json": "9e2a94f2c3ae97f754a6b4d042d78e7bd607514c3ab92749a61c8c45e162d552",
-      "macos-catppuccin_frappe-1280.json": "ac7f75af24169120094e14066764185c6322a54493c60a579abb0b97edd7cb91",
-      "macos-catppuccin_frappe-1440.json": "50c6be4b947de3fef2538ed02bc66efdb315bba6c19ce74c8a718a62a1525483",
-      "macos-catppuccin_latte-1280.json": "ec6553b93d5eeb87a872e13f7868b0a7a032a6477615a5890554456b0bc37a9c",
-      "macos-catppuccin_latte-1440.json": "b670b8b30562004606e141e378827606c9d9a24f340cddd8b6cb76fac5e0f708"
+      "macos-astrodark-1280.json": "99372daa486e6748fcaae14a3c3396dbe5e17adf297c76715aa70a8ac47f4bb8",
+      "macos-astrodark-1440.json": "5e73d56b15f0174925ed27fc37fce2b4f099abc18c8967659143887f97260260",
+      "macos-catppuccin_frappe-1280.json": "de57083ab483a8ead732b71c629070dd0a8536867997f62de80644022d5d06f8",
+      "macos-catppuccin_frappe-1440.json": "d010099689f33cd7bf7b50e4d35f07519225fdcd9f1fd0a2833fcbaa62b560f6",
+      "macos-catppuccin_latte-1280.json": "b06d32c881f5daf197e25f6ca9548de7b0ae00e262ddc517f0bb3173520e2637",
+      "macos-catppuccin_latte-1440.json": "95a386a846ca0f0f84a8210424a53fb6f2bb0fbfa50897e7571309ff8b9848e9"
     }
+  },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
   },
   "scenario": "minga.queue",
   "tui": {
-    "commit": "d75c9d2ab7f1ad38ce52017e752416a76f4d8c76",
+    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
     "files": {
       "tui-astrodark-120x40.txt": "0befc6579b7d5fd1a52111a37b657593a3827122ab2ba584f0dcf64d08472b0c",
       "tui-astrodark-150x38.txt": "94dcde30db1cf645650de1dd9e6e84a80ead2defb9cdba86ebca3d61693e5834",
       "tui-astrodark-80x24.txt": "6a92fe1ee162acad233a948ea0be51f7334a46915086c7e0933f0af6c9d47160",
-      "tui-catppuccin_frappe-120x40.txt": "3ee4d049f12d04553ba4f13d37c4c6a1e4b59f588c5e669bce5373166ab495bb",
-      "tui-catppuccin_frappe-150x38.txt": "5a2c5f64be801f9e4bba8b53d4ad9e23630a04ddcdef6d9a84430b76e2986633",
+      "tui-catppuccin_frappe-120x40.txt": "c07bed6e57ff052910ef9e1cc5b5d5ca7accacb76e9a2ddb4904cd0aa4f49fc7",
+      "tui-catppuccin_frappe-150x38.txt": "4b8fd13ec644f6c2c3c14b2c5c4d972c4ce19eefd02a329dcdebfe1c83cd57e2",
       "tui-catppuccin_frappe-80x24.txt": "3999ffc913529fb79b4c4450c6b3b6f8ebe33071e116efeb3192bae72a646b00",
-      "tui-catppuccin_latte-120x40.txt": "737b432837daa6fc9cc72f8825969446f1c22e14c8f9ec054e6776df067b9c62",
-      "tui-catppuccin_latte-150x38.txt": "e7ecfcff1bf1b5da372979ceb3755d18781e74d0e173fa76822c5e9d3e7c7dc6",
+      "tui-catppuccin_latte-120x40.txt": "379be3a6e389092244229976fdfa20317d720c8b067b04ece19f6cbf1edb4b3e",
+      "tui-catppuccin_latte-150x38.txt": "c9b884c2da4f201b8e7a7e6cfc27eab67d50029294b65422bd2bdf9344e0a06d",
       "tui-catppuccin_latte-80x24.txt": "714be67985311386ea6bbc7d816eba5d6234b121c90518524297c730cbeb1682"
     }
   }
