@@ -42,6 +42,7 @@ defmodule MingaEditor.Renderer.Context do
             },
             decorations: %Decorations{},
             composition_key: nil,
+            paint_composition_key: nil,
             gutter_colors: %MingaEditor.UI.Theme.Gutter{
               fg: 0x555555,
               current_fg: 0xBBC2CF,
@@ -97,6 +98,7 @@ defmodule MingaEditor.Renderer.Context do
           git_signs: %{non_neg_integer() => Minga.Core.Diff.hunk_type()},
           decorations: Decorations.t(),
           composition_key: tuple() | nil,
+          paint_composition_key: tuple() | nil,
           git_colors: MingaEditor.UI.Theme.Git.t(),
           gutter_colors: MingaEditor.UI.Theme.Gutter.t(),
           show_invisible: boolean(),

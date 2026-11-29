@@ -10,8 +10,12 @@ defmodule MingaEditor.RenderModel.Window.FoldSplices do
   A splice must cover whole groups, or it would remove a fold's header while leaving the lines the header stood
   for without rows. So a splice that touches a fold, in the old store or in the new layout, grows to cover it.
 
-  Folds are `{first_line, last_line}`, top level and disjoint. Old folds and the splices' `base_start` use the line
-  numbers of the store before the frame's edits; new folds use the line numbers after them.
+  A line whose rows changed for another reason, such as a virtual line above or below it, is a third kind of change:
+  an in-place splice of that line, which also grows to cover a fold it starts.
+
+  Folds are `{first_line, last_line}`, top level and disjoint. Old folds, changed lines and the splices'
+  `base_start` use the line numbers of the store before the frame's edits; new folds use the line numbers after
+  them.
   """
 
   alias Minga.Buffer.EditDelta
@@ -23,26 +27,62 @@ defmodule MingaEditor.RenderModel.Window.FoldSplices do
   @typep span :: {non_neg_integer(), non_neg_integer()}
 
   @doc """
-  Returns the splices that take a store built with `old_folds` to the layout of `new_folds` after `edit_splices`.
+  Returns the splices that take a store built with `old_folds` to the layout of `new_folds` after `edit_splices`,
+  rebuilding the rows of every line in `changed_lines` in place.
 
   The result is ascending and disjoint, with at least one untouched line between two splices. A fold that the
   edits only moved, and that no edit touches, is left alone.
   """
-  @spec merge([splice()], [fold()], [fold()]) :: [splice()]
-  def merge(edit_splices, old_folds, new_folds) do
+  @spec merge([splice()], [fold()], [fold()], [non_neg_integer()]) :: [splice()]
+  def merge(edit_splices, old_folds, new_folds, changed_lines \\ []) do
     new_in_base = Enum.map(new_folds, &to_base(&1, edit_splices))
     old_spans = Enum.map(old_folds, fn {first, last} -> {first, last + 1} end)
     kept = MapSet.intersection(MapSet.new(old_spans), kept_spans(new_folds, new_in_base))
 
     changed = Enum.reject(old_spans ++ new_in_base, &MapSet.member?(kept, &1))
+    restyled = Enum.map(changed_lines, &{&1, &1 + 1})
 
     edited =
       Enum.map(edit_splices, fn {start, delete_count, _} -> {start, start + delete_count} end)
 
-    (edited ++ changed)
+    (edited ++ changed ++ restyled)
     |> union()
     |> cover_whole_groups(Enum.uniq(old_spans ++ new_in_base))
     |> Enum.map(&to_splice(&1, edit_splices))
+  end
+
+  @doc """
+  Returns the line before the edits that a line after them was, or nil for a line the edits inserted.
+
+  `edit_splices` are ascending and disjoint, addressed in the store before the edits.
+  """
+  @spec base_line(non_neg_integer(), [splice()]) :: non_neg_integer() | nil
+  def base_line(line, edit_splices), do: base_line(line, edit_splices, 0)
+
+  defp base_line(line, [], shift), do: line - shift
+
+  defp base_line(line, [{start, delete_count, insert_count} | rest], shift) do
+    current_start = start + shift
+
+    cond do
+      line < current_start -> line - shift
+      line < current_start + insert_count -> nil
+      true -> base_line(line, rest, shift + insert_count - delete_count)
+    end
+  end
+
+  @doc "Returns the line after the edits that a line before them became, or nil for a line the edits removed."
+  @spec current_line(non_neg_integer(), [splice()]) :: non_neg_integer() | nil
+  def current_line(line, edit_splices), do: current_line(line, edit_splices, 0)
+
+  defp current_line(line, [], shift), do: line + shift
+
+  defp current_line(line, [{start, delete_count, insert_count} | rest], shift) do
+    cond do
+      line < start -> line + shift
+      line < start + delete_count -> nil
+      true -> current_line(line, rest, shift + insert_count - delete_count)
+    end
   end
 
   @doc """

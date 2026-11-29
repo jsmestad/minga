@@ -37,10 +37,12 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
 
   # ── Render context ─────────────────────────────────────────────────────────
 
-  @spec composition_key(state(), Decorations.t(), boolean()) :: tuple()
-  defp composition_key(state, decorations, is_active) do
+  # Everything a composed row is painted from. A resident unwrapped store follows virtual lines and fold regions with
+  # row splices, so its key reads only the decorations that paint rows in place.
+  @spec composition_key(state(), tuple(), boolean()) :: tuple()
+  defp composition_key(state, decoration_key, is_active) do
     {
-      Decorations.text_composition_key(decorations),
+      decoration_key,
       SearchHighlight.composition_key(state),
       state.intent.frame.theme,
       active_composition(state.workspace, is_active)
@@ -85,7 +87,11 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
 
     frame = state.intent.frame
 
-    composition_key = composition_key(state, decorations, is_active)
+    composition_key =
+      composition_key(state, Decorations.text_composition_key(decorations), is_active)
+
+    paint_composition_key =
+      composition_key(state, Decorations.paint_composition_key(decorations), is_active)
 
     search_matches =
       visible_search_matches(
@@ -167,6 +173,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       has_sign_column: has_sign_column,
       decorations: decorations,
       composition_key: composition_key,
+      paint_composition_key: paint_composition_key,
       diagnostics: Caches.diagnostics_for(state.caches, Map.get(params, :file_path)),
       git_signs: prefetched_git_signs(params, state, window),
       gutter_colors: frame.theme.gutter,

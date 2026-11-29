@@ -780,12 +780,62 @@ defmodule Minga.Test.HeadlessPort do
       Enum.reduce(rows, :leading, fn row, previous ->
         validate_resident_row!(row.row_type, previous, wrapped?, window.window_id)
       end)
+
+      validate_resident_anchor!(rows, viewport, window.window_id)
     end
 
     :ok
   end
 
   defp validate_resident_store!(_window), do: :ok
+
+  @doc """
+  Raises unless a resident store's anchor names a row of its line's group, as both frontends require.
+
+  `rows` are the store's rows with their `source_lines`, and `viewport` carries the anchor (`top` and
+  `visual_row_offset`) and `total_lines`. The group starts at the row that carries the line's count (a closed
+  fold's header for a line it hides), except line 0's, which starts at rank 0; it ends where the next group starts.
+  Every resident frame this frontend applies is checked with it.
+  """
+  @spec validate_resident_anchor!([map()], map(), term()) :: :ok
+  def validate_resident_anchor!(rows, %{top: top, visual_row_offset: offset} = viewport, id) do
+    if top >= viewport.total_lines do
+      raise "resident window #{id}: the anchor line #{top} is past the last of #{viewport.total_lines} lines"
+    end
+
+    {first, past} = resident_group_ranks(rows, top)
+
+    if offset >= past - first do
+      raise "resident window #{id}: anchor offset #{offset} is outside line #{top}'s group of #{past - first} rows"
+    end
+
+    :ok
+  end
+
+  defp resident_group_ranks(rows, line) do
+    # Each row that carries a count, with its rank and the lines it stands for.
+    {starts, _next_line} =
+      rows
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(0, fn
+        {%{source_lines: 0}, _rank}, next_line ->
+          {[], next_line}
+
+        {%{source_lines: count}, rank}, next_line ->
+          {[{rank, next_line, count}], next_line + count}
+      end)
+
+    index = Enum.find_index(starts, fn {_rank, first, count} -> line < first + count end)
+    {first, _line, _count} = Enum.at(starts, index)
+
+    past =
+      case Enum.at(starts, index + 1) do
+        {rank, _line, _count} -> rank
+        nil -> length(rows)
+      end
+
+    {if(line == 0, do: 0, else: first), past}
+  end
 
   # `previous` is `:leading` before the first row that stands for a line, then the type of the row before.
   defp validate_resident_row!(:wrap_continuation, _previous, false, id),

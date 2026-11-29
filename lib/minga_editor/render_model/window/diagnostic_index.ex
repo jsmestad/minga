@@ -83,7 +83,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
       |> Enum.reduce(MapSet.new(), fn line, ranks ->
         case fetch(root, line) do
           nil -> ranks
-          entries -> put_start_ranks(entries, ResidentStore.visual_rank(store, line), ranks)
+          entries -> put_start_ranks(entries, line_rank(store, line), ranks)
         end
       end)
       |> Enum.sort()
@@ -95,14 +95,15 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
   def ranges_at(%__MODULE__{root: root, store: store}, starts) do
     starts
     |> Enum.reduce(%{}, fn rank, groups ->
-      {line, offset} = ResidentStore.anchor_at(store, rank)
+      {line, _offset} = ResidentStore.anchor_at(store, rank)
 
       case groups do
         %{^line => {base_rank, offsets}} ->
-          Map.put(groups, line, {base_rank, MapSet.put(offsets, offset)})
+          Map.put(groups, line, {base_rank, MapSet.put(offsets, rank - base_rank)})
 
         %{} ->
-          Map.put(groups, line, {rank - offset, MapSet.new([offset])})
+          base_rank = line_rank(store, line)
+          Map.put(groups, line, {base_rank, MapSet.new([rank - base_rank])})
       end
     end)
     |> Enum.sort()
@@ -246,7 +247,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
 
   defp project_endpoint(store, line, byte, affinity, true) do
     {rank, col} = ResidentStore.source_position(store, line, byte, affinity)
-    {rank - ResidentStore.visual_rank(store, line), col}
+    {rank - line_rank(store, line), col}
   end
 
   defp reproject_group(line, entries, store, wrapped?) do
@@ -345,6 +346,12 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     end
   end
 
+  # A diagnostic's rows are counted from the row that carries its line's count: the line's own row, or the header of
+  # the closed fold that hides it. Rows above the line, in the group of the line before it, come before that row.
+  # At the end of the document that is the row count.
+  defp line_rank(store, line),
+    do: ResidentStore.count_row_rank(store, line) || ResidentStore.visual_rank(store, line)
+
   defp put_start_ranks(entries, base_rank, ranks) do
     Enum.reduce(0..(tuple_size(entries) - 1)//1, ranks, fn index, ranks ->
       case start_offset(elem(entries, index)) do
@@ -359,7 +366,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
   defp start_offset({_, _, _, _, _, {offset, _}, _}), do: offset
 
   defp compact_ranges(entries, start_line, store) do
-    base_rank = ResidentStore.visual_rank(store, start_line)
+    base_rank = line_rank(store, start_line)
 
     ranges =
       for index <- 0..(tuple_size(entries) - 1)//1,
@@ -380,7 +387,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     %DiagnosticRange{
       start_row: base_rank + start_offset,
       start_col: start_col,
-      end_row: ResidentStore.visual_rank(store, start_line + end_line_offset) + end_offset,
+      end_row: line_rank(store, start_line + end_line_offset) + end_offset,
       end_col: end_col,
       severity: severity
     }

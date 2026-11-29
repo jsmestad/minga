@@ -1181,7 +1181,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     # What a frontend shows from a resident frame. It holds every row, finds each row's line by adding up the
-    # counts before it, finds its top row from the committed anchor line, and draws a gutter mark on each row
+    # counts before it, finds its top row from the committed anchor, and draws a gutter mark on each row
     # that stands for a line: the override for that line, or a plain mark.
     defp resident_view(model) do
       {rows, _next_line} =
@@ -1190,9 +1190,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         end)
 
       viewport = model.geometry.viewport
-
-      top =
-        Enum.find_index(rows, fn {line, row} -> line + Row.source_lines(row) > viewport.top end)
+      top = resident_top(rows, viewport)
 
       shown = Enum.slice(rows, top, viewport.rows)
       overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
@@ -1206,6 +1204,20 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           ),
         gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
       }
+    end
+
+    # The anchor names a source line and a row of its group: the group starts at the row that carries the line's
+    # count, except line 0's, which starts at rank 0 (docs/GUI_PROTOCOL.md, "Resident source lines").
+    defp resident_top(rows, viewport) do
+      group_start =
+        if viewport.top == 0,
+          do: 0,
+          else:
+            Enum.find_index(rows, fn {line, row} ->
+              line + Row.source_lines(row) > viewport.top and Row.source_lines(row) > 0
+            end)
+
+      group_start + viewport.visual_row_offset
     end
 
     # The first frame of a fresh state is windowed and the second is resident, for the same editor state.
@@ -1356,6 +1368,430 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert model.row_store_mode == {:resident, 300}
       assert splice_shapes(model) == [{100, 1, 81}]
       assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+  end
+
+  describe "virtual lines and decoration folds (#4388)" do
+    # Specs: `{:above | :below, line, text}` adds a virtual line in the `:lens` group, as code lens does, and
+    # `{:fold, first, last}` closes a decoration fold.
+    defp decorate(%EditorState{} = editor, specs) do
+      :ok =
+        BufferProcess.batch_decorations(editor.workspace.buffers.active, fn decs ->
+          Enum.reduce(specs, decs, &add_decoration/2)
+        end)
+
+      editor
+    end
+
+    defp decorate(%{editor: editor} = state, specs),
+      do: %{state | editor: decorate(editor, specs)}
+
+    defp add_decoration({:fold, first, last}, decs) do
+      {_id, decs} = Decorations.add_fold_region(decs, first, last, closed: true, group: :folds)
+      decs
+    end
+
+    defp add_decoration({placement, line, text}, decs) do
+      {_id, decs} =
+        Decorations.add_virtual_text(decs, {line, 0},
+          segments: [{text, Minga.Core.Face.new()}],
+          placement: placement,
+          group: :lens
+        )
+
+      decs
+    end
+
+    defp clear_group(%{editor: editor} = state, group) do
+      :ok =
+        BufferProcess.batch_decorations(
+          editor.workspace.buffers.active,
+          &Decorations.remove_group(&1, group)
+        )
+
+      state
+    end
+
+    defp fresh_state(editor),
+      do: %{
+        editor: editor,
+        renderer: RendererState.new(editor_pid: nil, pipeline: &RenderPipeline.run/1)
+      }
+
+    defp tall_state(line_count) do
+      editor = gui_state(content: long_content(line_count), rows: 70, cols: 60, filetype: :text)
+      BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+      fresh_state(editor)
+    end
+
+    # What a frontend shows, compared by content: each row's type, text and line count, the caret, and the gutter
+    # mark of each row that stands for a line. A virtual row's line is not compared: a windowed frame sends the line
+    # it is anchored on, and a resident store places it in the group of the row before it.
+    defp shown(rows), do: Enum.map(rows, &{&1.row_type, &1.text, Row.source_lines(&1)})
+
+    # The windowed frame places its caret by counting visible lines from its top, which misses the virtual rows and
+    # closed decoration folds above the caret. So the caret's row here is the row that shows the cursor's line, found
+    # among the rows the windowed frame sends; its column is the column on that line.
+    defp windowed_content(model, {cursor_line, cursor_col}) do
+      marks =
+        for {row, entry} <- Enum.zip(model.rows, model.gutter.entries),
+            Row.source_lines(row) > 0 do
+          {entry.buf_line, entry.display_type}
+        end
+
+      cursor_row =
+        Enum.find_index(model.rows, fn row ->
+          Row.source_lines(row) > 0 and cursor_line >= row.buf_line and
+            cursor_line < row.buf_line + Row.source_lines(row)
+        end)
+
+      %{rows: shown(model.rows), cursor: {cursor_row, cursor_col}, gutter: marks}
+    end
+
+    defp resident_content(model) do
+      {rows, _next_line} =
+        Enum.map_reduce(model.rows, 0, fn row, next_line ->
+          {{next_line, row}, next_line + Row.source_lines(row)}
+        end)
+
+      viewport = model.geometry.viewport
+      top = resident_top(rows, viewport)
+      visible = Enum.slice(rows, top, viewport.rows)
+      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
+      cursor = model.resident_semantics.cursor
+
+      %{
+        rows: shown(Enum.map(visible, &elem(&1, 1))),
+        cursor:
+          if(cursor.eligible and cursor.row >= top and cursor.row < top + viewport.rows,
+            do: {cursor.row - top, cursor.col}
+          ),
+        gutter:
+          for {line, row} <- visible, Row.source_lines(row) > 0 do
+            {line, Map.get(overrides, line, :normal)}
+          end
+      }
+    end
+
+    # The windowed oracle lays out only from a group's first row and follows the cursor in lines, so both frames are
+    # compared on a pane tall enough to show every row from the first: neither frame scrolls.
+    for {name, specs, folds, cursors} <- [
+          {"virtual lines above and below the first line",
+           [{:above, 0, "lens one"}, {:above, 0, "lens two"}, {:below, 0, "under the first"}], [],
+           [0, 4]},
+          {"virtual lines above and below the last line",
+           [{:above, 29, "above the last"}, {:below, 29, "below the last"}], [], [0, 29]},
+          {"a virtual line above the line after a closed fold", [{:above, 21, "after the fold"}],
+           [{10, 20}], [0, 10, 21]},
+          {"a virtual line below a closed fold's header", [{:below, 10, "under the header"}],
+           [{10, 20}], [10, 25]},
+          {"a closed decoration fold with rows around it",
+           [
+             {:fold, 5, 12},
+             {:below, 5, "under it"},
+             {:above, 13, "after it"},
+             {:above, 5, "over it"}
+           ], [], [0, 5, 13]},
+          {"lenses on every kind of line at once",
+           [
+             {:above, 0, "top"},
+             {:above, 3, "three"},
+             {:below, 3, "three below"},
+             {:fold, 15, 18},
+             {:above, 19, "nineteen"},
+             {:below, 29, "end"}
+           ], [{6, 9}], [0, 3, 6, 15, 19, 29]}
+        ],
+        cursor <- cursors do
+      test "#{name}, cursor on line #{cursor}: the resident frame shows what the windowed frame shows" do
+        state =
+          30
+          |> tall_state()
+          |> decorate(unquote(Macro.escape(specs)))
+          |> close_folds(unquote(folds))
+
+        :ok = BufferProcess.move_to(state.editor.workspace.buffers.active, {unquote(cursor), 3})
+
+        {windowed, state} = build_frame(state)
+        {resident, _state} = build_frame(state)
+        assert windowed.row_store_mode == :windowed
+        assert {:resident, rows} = resident.row_store_mode
+
+        assert resident_content(resident) == windowed_content(windowed, {unquote(cursor), 3})
+
+        # The frontend holds every row: the windowed frame shows them all from the top.
+        assert rows == length(windowed.rows)
+        assert resident.geometry.viewport.total_visual_rows == rows
+        assert resident.geometry.viewport.total_lines == 30
+      end
+    end
+
+    test "a refresh that adds the same virtual lines again sends no row and rebuilds nothing" do
+      specs = [{:above, 0, "lens"}, {:above, 40, "run test"}, {:below, 40, "2 references"}]
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      before = fresh_resident_frame(state.editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(specs) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert {:resident, _rows} = model.row_store_mode
+      assert model.row_delta == nil or model.row_delta.splices == []
+
+      assert Enum.map(fresh_resident_frame(state.editor).rows, &{&1.row_id, &1.content_hash}) ==
+               Enum.map(before, &{&1.row_id, &1.content_hash})
+    end
+
+    # Rows a frame sends whose identity and content the frontend did not already hold. A splice replaces a line's
+    # whole store group, so rows that only travel with a changed row are sent again unchanged.
+    defp new_rows(model, before) do
+      held = MapSet.new(before, &{&1.row_id, &1.content_hash})
+
+      model.row_delta.splices
+      |> Enum.flat_map(& &1.insert_rows)
+      |> Enum.reject(&MapSet.member?(held, {&1.row_id, &1.content_hash}))
+    end
+
+    test "virtual-line changes splice their own rows and never rebuild the store" do
+      specs = [{:above, 40, "run test"}, {:below, 40, "2 references"}, {:above, 90, "far"}]
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      before = fresh_resident_frame(state.editor).rows
+
+      # One lens changes its text: one new row.
+      changed = [{:above, 40, "run test"}, {:below, 40, "3 references"}, {:above, 90, "far"}]
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(changed) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert [%Row{text: "3 references"}] = new_rows(model, before)
+      # The splice is line 40's store group: its row and the row below it.
+      assert [%{delete_count: 2}] = model.row_delta.splices
+
+      # One lens is added: its row only.
+      before = fresh_resident_frame(state.editor).rows
+      added = changed ++ [{:below, 200, "new lens"}]
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(added) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert [%Row{text: "new lens", row_type: :virtual_line}] = new_rows(model, before)
+      assert {:resident, 304} = model.row_store_mode
+
+      # Typing on a line that is not next to a lens: the typed row only.
+      before = fresh_resident_frame(state.editor).rows
+      buffer = state.editor.workspace.buffers.active
+      BufferProcess.move_to(buffer, {60, 0})
+      BufferProcess.insert_text(buffer, "Z")
+      {{model, state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == []
+      assert rows_composed(model) == 1
+      assert [%Row{row_type: :normal}] = new_rows(model, before)
+
+      # Typing on the line just above a lens: the typed row is new; the lens row above the next line travels with
+      # it, unchanged.
+      before = fresh_resident_frame(state.editor).rows
+      BufferProcess.move_to(buffer, {89, 0})
+      BufferProcess.insert_text(buffer, "Y")
+      {{model, _state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == []
+      assert rows_composed(model) == 2
+      assert [%Row{row_type: :normal}] = new_rows(model, before)
+    end
+
+    test "edits and lens refreshes around lenses and a closed fold splice into what a fresh frame holds" do
+      specs = [
+        {:above, 0, "top lens"},
+        {:above, 40, "run test"},
+        {:below, 40, "2 references"},
+        {:above, 41, "next lens"},
+        {:above, 71, "after the fold"},
+        {:below, 100, "under 100"}
+      ]
+
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> close_fold(60, 70)
+      state = warm(state)
+      buffer = state.editor.workspace.buffers.active
+
+      # A fresh frame numbers its lines afresh, so after an edit its row ids differ from those of a store that followed
+      # the edit; the property in `ResidentBuildLayoutTest` compares ids. Here every row's type, content and line
+      # count, in order, must equal a fresh frame's, and no two held rows share an id.
+      shape = fn rows -> Enum.map(rows, &{&1.row_type, &1.content_hash, Row.source_lines(&1)}) end
+
+      steps = [
+        # Enter at column 0 of a line with lenses above and below it.
+        fn state ->
+          :ok = BufferProcess.move_to(buffer, {40, 0})
+          :ok = BufferProcess.insert_text(buffer, "\n")
+          state
+        end,
+        # Delete the line after the closed fold, which has a lens above it; the line before it is hidden.
+        fn state ->
+          {line, _rows} =
+            state.editor
+            |> fresh_resident_frame()
+            |> Map.fetch!(:rows)
+            |> Enum.map_reduce(0, fn row, line -> {{line, row}, line + Row.source_lines(row)} end)
+            |> elem(0)
+            |> Enum.find(fn {_line, row} -> row.text == "after the fold" end)
+            |> then(fn {line, _row} -> {line + 1, nil} end)
+
+          :ok = BufferProcess.delete_lines(buffer, line, line)
+          state
+        end,
+        # Enter at column 0 of line 0, under the lens above it.
+        fn state ->
+          :ok = BufferProcess.move_to(buffer, {0, 0})
+          :ok = BufferProcess.insert_text(buffer, "\n")
+          state
+        end,
+        # A lens refresh that changes one text and adds one lens.
+        fn state ->
+          state
+          |> clear_group(:lens)
+          |> decorate([{:above, 0, "top lens"}, {:below, 5, "new"}, {:above, 41, "3 references"}])
+        end
+      ]
+
+      Enum.reduce(steps, {state, fresh_resident_frame(state.editor).rows}, fn step,
+                                                                              {state, held} ->
+        state = step.(state)
+        {{model, state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+        assert hydrations == []
+        assert {:resident, _rows} = model.row_store_mode
+        held = apply_row_update(held, model)
+        assert shape.(held) == shape.(fresh_resident_frame(state.editor).rows)
+        assert held |> Enum.uniq_by(& &1.row_id) |> length() == length(held)
+        {state, held}
+      end)
+    end
+
+    test "closing and opening a decoration fold costs the fold's rows, as a window fold does" do
+      state = 300 |> resident_state() |> fresh_state() |> warm()
+      plain_rows = fresh_resident_frame(state.editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> state |> decorate([{:fold, 100, 180}]) |> build_frame() end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 220}
+      assert splice_shapes(model) == [{100, 81, 1}]
+
+      [%Row{row_type: :fold_start, source_lines: 81, text: " ··· 80 lines"}] =
+        hd(model.row_delta.splices).insert_rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> state |> clear_group(:folds) |> build_frame() end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 300}
+      assert splice_shapes(model) == [{100, 1, 81}]
+      assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+
+    test "a block decoration makes the window windowed, and removing it makes it resident again" do
+      state =
+        300 |> resident_state() |> fresh_state() |> decorate([{:above, 5, "lens"}]) |> warm()
+
+      buffer = state.editor.workspace.buffers.active
+      {model, state} = build_frame(state)
+      assert {:resident, 301} = model.row_store_mode
+
+      block =
+        BufferProcess.add_block_decoration(buffer, 8,
+          placement: :below,
+          render: fn _width -> [{"block row", Minga.Core.Face.new()}] end
+        )
+
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+      assert model.full_refresh
+      assert Enum.any?(model.rows, &(&1.text == "block row"))
+
+      :ok = BufferProcess.remove_block_decoration(buffer, block)
+
+      # The first frame without the block arms residence; the next is resident again, with a full refresh.
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+      {model, _state} = build_frame(state)
+      assert {:resident, 301} = model.row_store_mode
+      assert model.full_refresh
+      assert model.row_delta == nil
+    end
+
+    test "virtual lines that take a window past the row limit keep it windowed, and the wheel still moves it" do
+      # 65,400 lines are within the line limit; a lens above every tenth of the first 2,000 lines makes 65,600 rows.
+      editor = gui_state(content: long_content(65_400), rows: 12, cols: 60, filetype: :text)
+      BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+      specs = for line <- 0..1_990//10, do: {:above, line, "lens #{line}"}
+      state = editor |> fresh_state() |> decorate(specs) |> warm()
+
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+
+      # A windowed frame lays its rows out from the first row of a line's group and stores its top as that line, so
+      # the wheel moves it by lines. A wheel that moved it by rows would land inside line 0's group, which the frame
+      # stores back as the group's first row, and the top would never move.
+      id = state.editor.workspace.windows.active
+
+      tops =
+        Enum.map_reduce(1..3, state, fn _tick, state ->
+          editor = Mouse.handle_scroll_batch(state.editor, id, 1, :down)
+          {_model, state} = build_frame(%{state | editor: editor})
+
+          viewport =
+            MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport
+
+          {{viewport.top, viewport.mixed_row_anchor}, state}
+        end)
+        |> elem(0)
+
+      assert tops == [{1, nil}, {2, nil}, {3, nil}]
+    end
+
+    test "a top with virtual rows above it stays where it is frame after frame" do
+      # Two lenses above each of lines 10 to 40, and the cursor far below them.
+      specs =
+        for line <- [10, 20, 30, 40], text <- ["a", "b"], do: {:above, line, "#{text} #{line}"}
+
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      BufferProcess.move_to(state.editor.workspace.buffers.active, {60, 0})
+
+      # Keyframes send every row, so each frame's screen can be read from the rows it sends.
+      keyframe = &build_frame(Map.put(&1, :keyframe?, true))
+      {model, state} = keyframe.(state)
+      assert {:resident, 308} = model.row_store_mode
+      first = resident_content(model)
+      anchor = {model.geometry.viewport.top, model.geometry.viewport.visual_row_offset}
+      stored = MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport
+
+      # The cursor's row keeps the scroll margin below it, counted in rows.
+      rows = model.geometry.viewport.rows
+      assert first.cursor == {rows - 1 - min(5, div(rows - 1, 2)), 0}
+      assert Enum.any?(first.rows, &match?({:normal, "line 61:" <> _, 1}, &1))
+
+      # Eight virtual rows above the top make a rank and a visible line differ by eight. A frame that wrote one
+      # back where the other is read would move the top by eight rows each time.
+      Enum.reduce(1..4, state, fn _frame, state ->
+        {model, state} = keyframe.(state)
+        assert {model.geometry.viewport.top, model.geometry.viewport.visual_row_offset} == anchor
+        assert resident_content(model) == first
+
+        assert MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport ==
+                 stored
+
+        state
+      end)
     end
   end
 
