@@ -6,8 +6,13 @@ import MingaProtocol
 /// Shared by the renderer and pointer handling so the thumb travels in the same
 /// coordinate space that a click or drag targets.
 enum EditorScrollTrack {
+    /// What a track position counts and how a drag reaches the BEAM.
     enum Coordinate: Equatable {
+        /// Source lines of a windowed pane, sent as a scroll to that line.
         case logicalLine
+        /// Ranks of an unwrapped resident store, sent as a scroll to the line of the row at that rank. A closed fold is one row.
+        case residentRow
+        /// Ranks of a wrapped resident store, sent as a scroll to that rank.
         case visualRank
     }
 
@@ -65,7 +70,7 @@ enum EditorScrollTrack {
             transform.windowId == surface.windowId ? transform.offset.y / rowPitch : nil
         } ?? 0
         let content = surface.content
-        if let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop {
+        if let anchor = content.wrappedResidentAnchor, let maxTop = content.residentMaxTop {
             return Metrics(
                 coordinate: .visualRank, totalRows: viewport.totalVisualRows, visibleRows: visibleRows,
                 top: CGFloat(anchor) + localRows, maxTop: UInt32(maxTop), presentsLocally: true
@@ -77,6 +82,15 @@ enum EditorScrollTrack {
         let scroll = content.scrollPresentation
         guard scroll?.isWrapped != true, viewport.top != UInt32.max else { return nil }
         let resident = isUnwrappedResident(scroll, totalLines: viewport.totalLines)
+        // An unwrapped resident store counts ranks, so a closed fold takes one row of the track.
+        if content.rowStore.mode == .resident, let anchor = content.residentAnchorRank {
+            let totalRows = viewport.totalVisualRows
+            let maxTop = totalRows > visibleRows ? totalRows - (resident ? 1 : visibleRows) : 0
+            return Metrics(
+                coordinate: .residentRow, totalRows: totalRows, visibleRows: visibleRows,
+                top: CGFloat(anchor) + localRows, maxTop: maxTop, presentsLocally: resident
+            )
+        }
         let maxTop = viewport.totalLines > visibleRows ? viewport.totalLines - (resident ? 1 : visibleRows) : 0
         return Metrics(
             coordinate: .logicalLine, totalRows: viewport.totalLines, visibleRows: visibleRows,

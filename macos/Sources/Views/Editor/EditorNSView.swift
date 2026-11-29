@@ -630,8 +630,8 @@ final class EditorNSView: MTKView {
     private var scrollHorizontalAnimator = PresentationScrollAnimator()
 
     private var scrollUnconfirmedLines: Int = 0
-    /// Absolute visual rank for wrapped residence, logical top otherwise.
-    private var scrollLastConfirmedAnchor: UInt32?
+    /// The committed anchor that wheel reconciliation last confirmed.
+    private var scrollLastConfirmedAnchor: ConfirmedWheelAnchor?
     /// A reversal can return to the committed rank before either leg has echoed.
     /// Keep reconciling until the turning rank is observed or the basis is reset.
     private var scrollWrappedTurningRank: UInt32?
@@ -1422,13 +1422,18 @@ final class EditorNSView: MTKView {
     /// Pointer offset from the rendered thumb's top edge captured at drag start.
     private var scrollIndicatorDragOffset: CGFloat?
 
-    private func scrollTrackTarget(atY y: CGFloat, metrics: EditorScrollTrack.Metrics) -> UInt32 {
-        if let scrollIndicatorDragOffset {
-            return EditorScrollTrack.target(
+    private func scrollTrackTarget(atY y: CGFloat, metrics: EditorScrollTrack.Metrics, content: GUIWindowContent) -> UInt32 {
+        let position = if let scrollIndicatorDragOffset {
+            EditorScrollTrack.target(
                 forDraggedY: y, dragOffset: scrollIndicatorDragOffset, viewHeight: bounds.height, metrics: metrics
             )
+        } else {
+            EditorScrollTrack.target(forY: y, viewHeight: bounds.height, metrics: metrics)
         }
-        return EditorScrollTrack.target(forY: y, viewHeight: bounds.height, metrics: metrics)
+        // A scroll by line can only commit the first rank of a group, so aim the local offset there.
+        guard metrics.coordinate == .residentRow,
+              let target = content.residentLineScrollTarget(nearRank: Int(position)) else { return position }
+        return UInt32(target.rank)
     }
 
     private func scrollTrackMetrics(for surface: PresentedWindowSurface) -> EditorScrollTrack.Metrics? {
@@ -1458,13 +1463,13 @@ final class EditorNSView: MTKView {
                   let committed = Self.committedThumbDrag(content: surface.content, coordinate: .visualRank)
             else { return false }
             visualBasis = committed
-        case .logicalLine:
+        case .logicalLine, .residentRow:
             visualBasis = nil
         }
         scrollIndicatorDragOffset = EditorScrollTrack.thumb(viewHeight: bounds.height, metrics: metrics).flatMap {
             EditorScrollTrack.dragOffset(forY: point.y, thumb: $0)
         }
-        let target = scrollTrackTarget(atY: point.y, metrics: metrics)
+        let target = scrollTrackTarget(atY: point.y, metrics: metrics, content: surface.content)
         isDraggingScrollIndicator = true
 
         // Thumb interaction supersedes trackpad/discrete prediction, including reconciliation.
@@ -1497,7 +1502,7 @@ final class EditorNSView: MTKView {
             discardThumbDragPresentation()
             return
         }
-        let position = scrollTrackTarget(atY: y, metrics: metrics)
+        let position = scrollTrackTarget(atY: y, metrics: metrics, content: surface.content)
         if let windowId = thumbDragSession?.windowId {
             thumbDragSession?.updateTarget(position)
             applyThumbDragOffset(target: position, windowId: windowId)
@@ -1562,7 +1567,7 @@ final class EditorNSView: MTKView {
                   committed.hasSameAuthority(as: basis) else { return nil }
             return committed
         }
-        return Self.committedThumbDrag(content: content, coordinate: .logicalLine)
+        return Self.committedThumbDrag(content: content, coordinate: content.rowStore.mode == .resident ? .residentRow : .logicalLine)
     }
 
     private static func committedThumbDrag(content: GUIWindowContent, coordinate: EditorScrollTrack.Coordinate) -> ThumbDragSession.Committed? {
@@ -1571,6 +1576,9 @@ final class EditorNSView: MTKView {
         switch coordinate {
         case .visualRank:
             guard let rank = content.wrappedResidentAnchor else { return nil }
+            top = UInt32(rank)
+        case .residentRow:
+            guard content.rowStore.mode == .resident, let rank = content.residentAnchorRank else { return nil }
             top = UInt32(rank)
         case .logicalLine:
             guard !sp.isWrapped else { return nil }
@@ -1623,12 +1631,14 @@ final class EditorNSView: MTKView {
     private func sendScrollIndicatorIntent(_ position: UInt32) {
         guard let target = scrollIndicatorTarget,
               let snapshot = editorPresentationSnapshot,
-              scrollIndicatorSurface(for: target, in: snapshot) != nil else { return }
+              let surface = scrollIndicatorSurface(for: target, in: snapshot) else { return }
         if target.visualBasis != nil {
             guard let presentationID = snapshot.metadata.textPresentations[target.windowID] else { return }
             encoder.send(.scrollToVisualRank(windowID: target.windowID, presentationID: presentationID, rank: position))
         } else {
-            encoder.send(.scrollToLine(windowID: target.windowID, generation: target.generation, line: position))
+            // An unwrapped resident position is a rank. The BEAM scrolls this buffer by the line of the row there.
+            let line = surface.content.residentLineScrollTarget(nearRank: Int(position))?.line ?? position
+            encoder.send(.scrollToLine(windowID: target.windowID, generation: target.generation, line: line))
         }
     }
 
@@ -2367,7 +2377,7 @@ final class EditorNSView: MTKView {
     func scrollTrackTargetForTesting(y: CGFloat) -> UInt32 {
         guard let surface = editorPresentationSnapshot?.activeSurface,
               let metrics = scrollTrackMetrics(for: surface) else { return 0 }
-        return scrollTrackTarget(atY: y, metrics: metrics)
+        return scrollTrackTarget(atY: y, metrics: metrics, content: surface.content)
     }
 
     struct ScrollDrawSnapshot {
@@ -2381,7 +2391,8 @@ final class EditorNSView: MTKView {
         scrollTargetWindowId = settling ? nil : windowId
         scrollSettleWindowId = settling ? windowId : nil
         scrollUnconfirmedLines = unconfirmedLines
-        scrollLastConfirmedAnchor = confirmedAnchorTop
+        let wrapped = dispatcher.committedEditorSnapshot?.content(for: windowId)?.wrappedResidentAnchor != nil
+        scrollLastConfirmedAnchor = wrapped ? .rank(confirmedAnchorTop) : .source(line: confirmedAnchorTop, visualRowOffset: 0)
         scrollPixelOffset = CGPoint(x: 0, y: CGFloat(unconfirmedLines) * effectiveCellHeight)
         if settling {
             scrollSettleAnimator.start(offset: 0, duration: 60)
@@ -2407,7 +2418,7 @@ final class EditorNSView: MTKView {
         return ScrollDrawSnapshot(
             presentation: presentation,
             unconfirmedLines: scrollUnconfirmedLines,
-            lastConfirmedAnchorTop: scrollLastConfirmedAnchor,
+            lastConfirmedAnchorTop: scrollLastConfirmedAnchor?.top,
             cellHeight: effectiveCellHeight
         )
     }
@@ -2701,22 +2712,43 @@ final class EditorNSView: MTKView {
         needsDisplay = true
     }
 
-    private static func wheelAnchor(_ content: GUIWindowContent) -> UInt32? {
+    private static func wheelAnchor(_ content: GUIWindowContent) -> ConfirmedWheelAnchor? {
         guard let scroll = content.scrollPresentation else { return nil }
-        if scroll.isWrapped { return content.wrappedResidentAnchor.map { UInt32($0) } }
-        return scroll.anchorTop
+        if scroll.isWrapped { return content.wrappedResidentAnchor.map { .rank(UInt32($0)) } }
+        return .source(line: scroll.anchorTop, visualRowOffset: scroll.anchorVisualRowOffset)
+    }
+
+    /// Rows the committed anchor moved from `previous` to `next`, measured in `content`'s store.
+    ///
+    /// An unwrapped resident store resolves both anchors in the new store, so rows a commit adds or removes above the anchor do not count as scrolling and the pending offset keeps its place. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
+    nonisolated static func wheelAnchorDelta(
+        from previous: ConfirmedWheelAnchor, to next: ConfirmedWheelAnchor, in content: GUIWindowContent
+    ) -> Int {
+        switch (previous, next) {
+        case (.rank(let old), .rank(let new)):
+            return Int(new) - Int(old)
+        case (.source(let oldLine, let oldOffset), .source(let newLine, let newOffset)):
+            if content.rowStore.mode == .resident,
+               let new = content.residentRank(anchorLine: newLine, visualRowOffset: Int(newOffset)),
+               let old = content.residentRank(anchorLine: oldLine, visualRowOffset: Int(oldOffset)) {
+                return new - old
+            }
+            return Int(newLine) - Int(oldLine)
+        case (.rank, .source), (.source, .rank):
+            return 0
+        }
     }
 
     /// Reconciles only newly committed movement in the pane's wheel coordinate.
     private func reconcileUnconfirmedLines(against content: GUIWindowContent) {
         guard let anchor = Self.wheelAnchor(content) else { return }
         if let previous = scrollLastConfirmedAnchor, previous != anchor {
-            let delta = Int(anchor) - Int(previous)
+            let delta = Self.wheelAnchorDelta(from: previous, to: anchor, in: content)
             if content.rowStore.mode == .residentWrapped {
                 // A same-authority echo can land beyond the predicted target when
                 // it acknowledges only the outward part of a mid-flight reversal.
                 scrollUnconfirmedLines = isSelectionDragActive ? 0 : scrollUnconfirmedLines - delta
-                if scrollWrappedTurningRank == anchor || isSelectionDragActive {
+                if anchor == scrollWrappedTurningRank.map(ConfirmedWheelAnchor.rank) || isSelectionDragActive {
                     scrollWrappedTurningRank = nil
                 }
             } else {
@@ -2727,7 +2759,7 @@ final class EditorNSView: MTKView {
     }
 
     private func wrappedScrollPrediction(_ requested: Int, content: GUIWindowContent) -> Int {
-        guard let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else { return 0 }
+        guard let anchor = content.wrappedResidentAnchor, let maxTop = content.residentMaxTop else { return 0 }
         let predictedTop = anchor + scrollUnconfirmedLines
         let reachable = min(max(predictedTop + requested, 0), maxTop) - predictedTop
         if (reachable < 0 && scrollUnconfirmedLines > 0) || (reachable > 0 && scrollUnconfirmedLines < 0) {
@@ -2830,7 +2862,7 @@ final class EditorNSView: MTKView {
         guard !isSelectionDragActive else { return 0 }
         guard let content, let presentation = content.scrollPresentation else { return offsetY }
         if presentation.isWrapped {
-            guard let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else { return 0 }
+            guard let anchor = content.wrappedResidentAnchor, let maxTop = content.residentMaxTop else { return 0 }
             return min(max(offsetY, -CGFloat(anchor) * effectiveCellHeight), CGFloat(maxTop - anchor) * effectiveCellHeight)
         }
         let bounds = Self.presentationScrollBounds(for: content, scrollPresentation: presentation)
@@ -2957,6 +2989,22 @@ final class EditorNSView: MTKView {
         return EditorNSView.smoothScrollTargetWindowId(row: row, col: col, windowGutters: editorPresentationSnapshot?.windowGutters ?? [:])
     }
 
+    /// The committed anchor that wheel reconciliation last confirmed.
+    nonisolated enum ConfirmedWheelAnchor: Equatable, Sendable {
+        /// An absolute rank, used by wrapped residence. Its basis changes only through a reset.
+        case rank(UInt32)
+        /// A source line and the row offset inside its group. Each commit places it in the new store again.
+        case source(line: UInt32, visualRowOffset: UInt16)
+
+        /// The rank or line, for test diagnostics.
+        var top: UInt32 {
+            switch self {
+            case .rank(let rank): rank
+            case .source(let line, _): line
+            }
+        }
+    }
+
     /// Result of classifying a vertical scroll delta against the pane's content and boundaries.
     enum ScrollTranslation: Equatable {
         case content(offsetY: CGFloat)
@@ -3026,7 +3074,7 @@ final class EditorNSView: MTKView {
         guard let scrollPresentation else { return .zero }
         if scrollPresentation.isWrapped {
             guard let anchor = windowContent?.wrappedResidentAnchor,
-                  let maxTop = windowContent?.wrappedResidentMaxTop else { return .zero }
+                  let maxTop = windowContent?.residentMaxTop else { return .zero }
             let after = maxTop - anchor
             return PresentationScrollBounds(
                 payloadBefore: anchor, payloadAfter: after,
@@ -3039,9 +3087,7 @@ final class EditorNSView: MTKView {
         } ?? CoreTextMetalRenderer.scrollOverscanBefore(scrollPresentation)
 
         let totalLines = windowContent?.paneGeometry?.viewport.totalLines
-        let isResident = totalLines.map {
-            EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: $0)
-        } ?? false
+        let wholeDocument = wholeDocumentScrollRange(for: windowContent, scrollPresentation: scrollPresentation)
 
         let payloadAfter: Int
         if let windowContent {
@@ -3050,8 +3096,8 @@ final class EditorNSView: MTKView {
                 let rawAfter = max(windowContent.rowStore.count - visibleRows - before, 0)
                 if rawAfter > 0 {
                     payloadAfter = rawAfter
-                } else if isResident {
-                    payloadAfter = max(Int(totalLines!) - 1 - Int(scrollPresentation.anchorTop), 0)
+                } else if let wholeDocument {
+                    payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
                 } else {
                     payloadAfter = 0
                 }
@@ -3062,14 +3108,17 @@ final class EditorNSView: MTKView {
             payloadAfter = max(0, Int(scrollPresentation.overscanEndLine) - Int(scrollPresentation.visibleEndLine))
         }
 
-        let hasContentBefore = scrollPresentation.anchorTop > 0 || scrollPresentation.anchorVisualRowOffset > 0 || before > 0
+        let hasContentBefore: Bool
+        if let rank = windowContent?.residentAnchorRank {
+            hasContentBefore = rank > 0 || before > 0
+        } else {
+            hasContentBefore = scrollPresentation.anchorTop > 0 || scrollPresentation.anchorVisualRowOffset > 0 || before > 0
+        }
         let hasContentAfter: Bool
-        if let totalLines, totalLines > 0 {
-            if isResident {
-                hasContentAfter = scrollPresentation.anchorTop < totalLines - 1 || payloadAfter > 0
-            } else {
-                hasContentAfter = scrollPresentation.visibleEndLine < totalLines || payloadAfter > 0
-            }
+        if let wholeDocument {
+            hasContentAfter = wholeDocument.top < wholeDocument.lastTop || payloadAfter > 0
+        } else if let totalLines, totalLines > 0 {
+            hasContentAfter = scrollPresentation.visibleEndLine < totalLines || payloadAfter > 0
         } else {
             hasContentAfter = payloadAfter > 0
         }
@@ -3080,6 +3129,22 @@ final class EditorNSView: MTKView {
             boundaryBefore: hasContentBefore ? 1 : 0,
             boundaryAfter: hasContentAfter ? 1 : 0
         )
+    }
+
+    /// The committed top and the last top a scroll past the end may reach, for an unwrapped pane that holds the whole document.
+    ///
+    /// An unwrapped resident store counts ranks, so a closed fold is one row. A windowed pane whose overscan covers the document counts lines. Other panes return nil.
+    nonisolated static func wholeDocumentScrollRange(
+        for windowContent: GUIWindowContent?,
+        scrollPresentation: GUIScrollPresentation
+    ) -> (top: Int, lastTop: Int)? {
+        if let windowContent, windowContent.rowStore.mode == .resident,
+           let rank = windowContent.residentAnchorRank, let lastTop = windowContent.residentMaxTop {
+            return (rank, lastTop)
+        }
+        guard let totalLines = windowContent?.paneGeometry?.viewport.totalLines,
+              EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: totalLines) else { return nil }
+        return (Int(scrollPresentation.anchorTop), Int(totalLines) - 1)
     }
 
     nonisolated static func presentationScrollBoundaryAvailability(
@@ -3627,9 +3692,10 @@ final class EditorNSView: MTKView {
             y += presentation.offset.y
         }
         let presentationRow = Int(floor(y / effectiveCellHeight)) - Int(gutter.contentRow)
-        let rowIndex = surface.content.presentationRowOrigin + presentationRow
-        guard let entry = surface.gutterEntry(atRowIndex: rowIndex) else { return nil }
-        return (gutter, rowIndex, entry)
+        // The row resolves to a rank, so a fold header reports its fold's first line.
+        guard let hit = surface.content.row(atPresentationRow: presentationRow),
+              let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.rank) else { return nil }
+        return (gutter, hit.rank, entry)
     }
 
     private func gutterHit(at point: NSPoint) -> (surface: PresentedWindowSurface, gutter: Wire.WindowGutter)? {

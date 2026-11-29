@@ -1082,14 +1082,12 @@ final class CoreTextMetalRenderer {
                 var diagnosticEnd: (row: Int, x: Float)?
                 if gutter.isActive, let message = gutter.cursorDiagnostic, let atlas {
                     let slice = preparedSurface.slice
-                    if let offset = slice.rows.lastIndex(where: {
-                        $0.bufLine == gutter.cursorLine &&
-                            ($0.rowType == .normal || $0.rowType == .foldStart || $0.rowType == .wrapContinuation)
-                    }) {
+                    // A cursor line hidden in a closed fold resolves to the fold header.
+                    if let offset = slice.rows.lastIndex(where: { $0.showsSource(line: gutter.cursorLine) }) {
                         let next = offset + 1 < slice.rows.count
                             ? slice.rows[offset + 1]
                             : content.rowStore.row(at: slice.range.lowerBound + offset + 1)
-                        let continues = next?.rowType == .wrapContinuation && next?.bufLine == gutter.cursorLine
+                        let continues = next?.rowType == .wrapContinuation && next?.bufLine == slice.rows[offset].bufLine
                         let row = offset - slice.overscanBeforeRows
                         let emptyLineIsVisible = slice.rows[offset].text.isEmpty && scrollLeftInt == 0 && scrollableWindowColOffset == 0
                         let end = visibleRowEnds[row] ?? (emptyLineIsVisible ? contentColOffset : -.infinity)
@@ -1239,6 +1237,7 @@ final class CoreTextMetalRenderer {
                     scrollOffsetPx: smoothScrollOffsetPx
                 ).y,
                 slice: slice,
+                rowStore: preparedSurface.surface.content.rowStore,
                 atlas: candidateAtlas,
                 windowRenderer: candidateWindowRenderer,
                 bgQuads: &bgQuads,
@@ -2230,6 +2229,7 @@ final class CoreTextMetalRenderer {
         gutterHoverRowIndex: Int?,
         scrollOffsetY: Float,
         slice: RendererRowSlice,
+        rowStore: ResidentRowStore,
         atlas: LineTextureAtlas,
         windowRenderer: WindowContentRenderer,
         bgQuads: inout [QuadGPU],
@@ -2258,7 +2258,7 @@ final class CoreTextMetalRenderer {
             let foldX = xOffset + Float(Self.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth)) * cellW * scale
 
             // Use the code-facing point gap without moving the sign, line number or text rectangles.
-            if let authorship = gutter.authorship, row.rowType == .normal || row.rowType == .wrapContinuation {
+            if let authorship = gutter.authorship, row.showsSourceText {
                 let continuation = row.rowType == .wrapContinuation
                 let pin = firstVisibleSourceRow
                 firstVisibleSourceRow = false
@@ -2326,7 +2326,7 @@ final class CoreTextMetalRenderer {
             // The fold control has its own cell and never displaces a sign.
             if signColWidth >= 3 {
                 appendFoldRangeHighlight(
-                    entry: entry, rowIndex: rowIndex, yPos: yPos,
+                    entry: entry, rowIndex: rowIndex, store: rowStore, yPos: yPos,
                     gutter: gutter, xOffset: xOffset,
                     signColWidth: signColWidth,
                     cellW: cellW, cellH: cellH, scale: scale,
@@ -2353,8 +2353,11 @@ final class CoreTextMetalRenderer {
 
             // Line numbers occupy the first cells of the gutter.
             if gutter.lineNumberStyle != .none && gutter.lineNumberWidth > 0 && shouldRenderLineNumber(for: entry) {
+                // A cursor line hidden in a closed fold makes the fold header the cursor line.
+                let hidesCursor = row.rowType == .foldStart && row.showsSource(line: gutter.cursorLine)
                 renderGutterLineNumber(
                     entry: entry, gutter: gutter,
+                    cursorLine: hidesCursor ? entry.bufLine : gutter.cursorLine,
                     atlasRow: atlasRow, yPos: yPos, xOffset: xOffset,
                             cellW: cellW, cellH: cellH, scale: scale,
                             frameState: frameState,
@@ -2531,7 +2534,7 @@ final class CoreTextMetalRenderer {
 
     /// Draws a subtle range highlight while hovering an unfolded fold chevron.
     private func appendFoldRangeHighlight(
-        entry: Wire.GutterEntry, rowIndex: Int, yPos: Float,
+        entry: Wire.GutterEntry, rowIndex: Int, store: ResidentRowStore, yPos: Float,
         gutter: Wire.WindowGutter, xOffset: Float,
         signColWidth: Int,
         cellW: Float, cellH: Float, scale: Float,
@@ -2548,7 +2551,10 @@ final class CoreTextMetalRenderer {
         guard entry.displayType == .foldOpen else { return }
         guard let foldEndLine = entry.foldEndLine, foldEndLine > entry.bufLine else { return }
 
-        let rowsInRange = Int(foldEndLine - entry.bufLine + 1)
+        let rowsInRange = Self.foldRangeRowCount(
+            headerLine: entry.bufLine, foldEndLine: foldEndLine, headerRank: rowIndex, store: store
+        )
+        guard rowsInRange > 0 else { return }
 
         let gutterWidth = Float(gutter.lineNumberWidth) + Float(signColWidth)
         let contentX = xOffset + gutterWidth * cellW * scale + gutterPaddingPx
@@ -2557,6 +2563,17 @@ final class CoreTextMetalRenderer {
         guard width > 0 else { return }
 
         appendClippedGutterQuad(x: contentX, y: yPos, width: width, height: Float(rowsInRange) * cellH * scale, color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)), alpha: 0.10, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
+    }
+
+    /// Rows an open fold's range highlight covers, from its header at `headerRank` through the last row of `foldEndLine`.
+    ///
+    /// A resident store counts ranks, so a nested closed fold, a wrap continuation or a virtual row inside the range is measured as drawn. A windowed store counts lines.
+    nonisolated static func foldRangeRowCount(
+        headerLine: UInt32, foldEndLine: UInt32, headerRank: Int, store: ResidentRowStore
+    ) -> Int {
+        guard store.mode.isResident else { return Int(foldEndLine) - Int(headerLine) + 1 }
+        let endRank = store.lowerBound(bufferLine: UInt32(clamping: Int(foldEndLine) + 1))
+        return endRank - headerRank
     }
 
     static func foldColumnOffset(lineNumberWidth: UInt8) -> Int {
@@ -2713,7 +2730,7 @@ final class CoreTextMetalRenderer {
 
     /// Renders a line number for one gutter row.
     private func renderGutterLineNumber(
-        entry: Wire.GutterEntry, gutter: Wire.WindowGutter,
+        entry: Wire.GutterEntry, gutter: Wire.WindowGutter, cursorLine: UInt32,
         atlasRow: UInt16, yPos: Float, xOffset: Float,
         cellW: Float, cellH: Float, scale: Float,
         frameState: FrameState,
@@ -2724,7 +2741,7 @@ final class CoreTextMetalRenderer {
     ) {
         let (numberStr, isCurrent) = gutterNumberString(
             bufLine: entry.bufLine,
-            cursorLine: gutter.cursorLine,
+            cursorLine: cursorLine,
             style: gutter.lineNumberStyle
         )
 

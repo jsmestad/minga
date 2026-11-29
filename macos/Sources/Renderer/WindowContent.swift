@@ -234,6 +234,23 @@ public struct GUIVisualRow: Sendable, Equatable {
         }
     }
 
+    /// Whether the row shows source text: a normal row, a fold header or a wrap continuation. Virtual and block rows show none.
+    public var showsSourceText: Bool {
+        switch kind {
+        case .normal, .foldStart, .wrapContinuation: true
+        case .virtualLine, .block: false
+        }
+    }
+
+    /// Whether the row shows source line `line`. A fold header shows every line its closed fold covers, so a line hidden in the fold resolves to the header.
+    public func showsSource(line: UInt32) -> Bool {
+        switch kind {
+        case .normal, .wrapContinuation: line == bufLine
+        case .foldStart(let sourceLines): line >= bufLine && line - bufLine < sourceLines
+        case .virtualLine, .block: false
+        }
+    }
+
     /// The same row with a different buffer line, used to project a resident row onto its current line.
     public func placed(atBufferLine line: UInt32) -> GUIVisualRow {
         guard line != bufLine else { return self }
@@ -772,8 +789,15 @@ public final class GUIWindowContent: Sendable {
     public let paneGeometry: GUIPaneGeometry?
     public let cursorline: GUICursorline?
     public let scrollPresentation: GUIScrollPresentation?
-    /// Absolute visual anchor for wrapped residence. Nil for other modes or an invalid anchor.
-    public let wrappedResidentAnchor: Int?
+    /// Rank of the committed anchor in a resident store of either mode. Nil for a windowed store or an invalid anchor.
+    ///
+    /// Local scrolling in a resident store works in ranks, so this is the origin of every local top.
+    public let residentAnchorRank: Int?
+
+    /// The committed anchor's rank in a wrapped resident store. Paths that only wrapped residence takes gate on it.
+    public var wrappedResidentAnchor: Int? {
+        rowStore.mode == .residentWrapped ? residentAnchorRank : nil
+    }
 
     /// Row-store origin shared by rendering, pointer hits, and accessibility.
     public var presentationRowOrigin: Int {
@@ -783,16 +807,57 @@ public final class GUIWindowContent: Sendable {
         return anchored < rowStore.count ? anchored : rowStore.lowerBound(bufferLine: presentation.visibleStartLine)
     }
 
-    /// Last valid top when the complete wrapped document is resident.
-    public var wrappedResidentMaxTop: Int? {
-        guard rowStore.mode == .residentWrapped, let viewport = paneGeometry?.viewport else { return nil }
-        return max(Int(viewport.totalVisualRows) - Int(viewport.rows), 0)
+    /// Last top rank a local scroll may reach in a resident store.
+    ///
+    /// An unwrapped store may scroll past its end until its last row is at the top. A wrapped store stops when its last row reaches the bottom.
+    public var residentMaxTop: Int? {
+        guard let viewport = paneGeometry?.viewport else { return nil }
+        let rowCount = Int(viewport.totalVisualRows)
+        switch rowStore.mode {
+        case .windowed: return nil
+        case .resident: return max(rowCount - 1, 0)
+        case .residentWrapped: return max(rowCount - Int(viewport.rows), 0)
+        }
     }
 
-    private static func wrappedAnchor(in store: ResidentRowStore, presentation: GUIScrollPresentation?) -> Int? {
-        guard store.mode == .residentWrapped, let presentation, presentation.isWrapped else { return nil }
-        let line = presentation.anchorTop
-        let offset = Int(presentation.anchorVisualRowOffset)
+    /// Rank of a source anchor in this content's resident store, or nil for a windowed store or an anchor the store cannot place.
+    ///
+    /// Wheel reconciliation resolves both the previous and the new anchor here, so a fold that opens or closes above the viewport is not read as scroll movement.
+    public func residentRank(anchorLine line: UInt32, visualRowOffset offset: Int) -> Int? {
+        Self.residentRank(in: rowStore, line: line, offset: offset)
+    }
+
+    /// The row a presentation row shows, with its rank. `presentationRow` counts from the committed origin and includes any local scroll, so it may leave the committed viewport.
+    ///
+    /// The row's buffer line is its projected source line, so a fold header reports the fold's first line.
+    public func row(atPresentationRow presentationRow: Int) -> (rank: Int, row: GUIVisualRow)? {
+        let rank = presentationRowOrigin + presentationRow
+        return rowStore.row(at: rank).map { (rank, $0) }
+    }
+
+    /// Where a scroll to a source line lands for a top rank in an unwrapped resident store: the first rank of the rank's group and that group's line.
+    ///
+    /// The BEAM scrolls an unwrapped buffer by line, so a top on a group's later row snaps to the group's first row, which a scroll to its line commits exactly.
+    public func residentLineScrollTarget(nearRank rank: Int) -> (rank: Int, line: UInt32)? {
+        guard rowStore.mode == .resident, let row = rowStore.row(at: rank) else { return nil }
+        return (rowStore.lowerBound(bufferLine: row.bufLine), row.bufLine)
+    }
+
+    private static func residentAnchor(in store: ResidentRowStore, presentation: GUIScrollPresentation?) -> Int? {
+        guard let presentation else { return nil }
+        switch store.mode {
+        case .windowed:
+            return nil
+        case .resident:
+            guard !presentation.isWrapped else { return nil }
+        case .residentWrapped:
+            guard presentation.isWrapped else { return nil }
+        }
+        return residentRank(in: store, line: presentation.anchorTop, offset: Int(presentation.anchorVisualRowOffset))
+    }
+
+    private static func residentRank(in store: ResidentRowStore, line: UInt32, offset: Int) -> Int? {
+        guard store.mode.isResident else { return nil }
         if store.isEmpty { return line == 0 && offset == 0 ? 0 : nil }
         return store.anchorRank(sourceLine: Int(line), visualRowOffset: offset)
     }
@@ -856,7 +921,7 @@ public final class GUIWindowContent: Sendable {
         self.paneGeometry = paneGeometry
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
-        self.wrappedResidentAnchor = Self.wrappedAnchor(in: store, presentation: scrollPresentation)
+        self.residentAnchorRank = Self.residentAnchor(in: store, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
@@ -895,7 +960,7 @@ public final class GUIWindowContent: Sendable {
         self.paneGeometry = paneGeometry
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
-        self.wrappedResidentAnchor = Self.wrappedAnchor(in: rowStore, presentation: scrollPresentation)
+        self.residentAnchorRank = Self.residentAnchor(in: rowStore, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
