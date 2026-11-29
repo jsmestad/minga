@@ -88,8 +88,13 @@ pub fn main(init: std.process.Init) !void {
     // The writer lives in this frame. The start code logs an error that main returns after this frame is gone, so
     // main logs it here while the writer is valid, and clears the global before returning on every path.
     defer g_port_writer = null;
-    errdefer |err| std.log.err("{t}", .{err});
+    run(&hl, stdout, alloc) catch |err| {
+        std.log.err("{t}", .{err});
+        return err;
+    };
+}
 
+fn run(hl: *highlighter_mod.Highlighter, stdout: *std.Io.Writer, alloc: std.mem.Allocator) !void {
     const stdin_fd = std.posix.STDIN_FILENO;
 
     // Per-buffer state: each buffer_id maps to its own source mirror.
@@ -129,7 +134,7 @@ pub fn main(init: std.process.Init) !void {
 
             // edit_buffer needs special handling: decode full edits from raw payload.
             if (remaining[0] == protocol.OP_EDIT_BUFFER) {
-                handleEditBuffer(&hl, remaining[1..cmd_size], stdout, alloc, &buffers) catch |err| {
+                handleEditBuffer(hl, remaining[1..cmd_size], stdout, alloc, &buffers) catch |err| {
                     std.log.err("edit_buffer command failed: {}", .{err});
                 };
             } else if (remaining[0] == protocol.OP_CLOSE_BUFFER) {
@@ -139,7 +144,7 @@ pub fn main(init: std.process.Init) !void {
                     std.log.err("parser command decode failed: {}", .{err});
                     break;
                 };
-                handleCommand(&hl, cmd, stdout, alloc, &buffers) catch |err| {
+                handleCommand(hl, cmd, stdout, alloc, &buffers) catch |err| {
                     std.log.err("parser command failed: {}", .{err});
                 };
             }

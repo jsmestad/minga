@@ -34,7 +34,7 @@ The AGENTS.md ownership rules decide where those features live: cursor motion, s
 | 10k lines of scrollback | Host-stored; fine | Fine in memory, but invisible to BEAM semantics | Paged scrollback with line and byte limits; fine | Storage fine; parsing floods on BEAM schedulers is the bottleneck |
 | OSC 133 / OSC 7 | Not parsed; raw OSC fragments through a fallback callback | x/vt: OSC 7 only. SwiftTerm: OSC 7 delegate and an OSC 133 heuristic | Native: semantic prompt events with exit code, `pwd_changed`, per-row prompt marks | Whatever we write |
 | Licensing | MIT | MIT (charmbracelet/x, SwiftTerm) | MIT | Ours (MIT) |
-| Build cost | Low: a few C files in `zig/build.zig` on Zig 0.16 | Low per frontend, but two integrations to keep equal (three with GTK4) | Medium, once: needs Zig 0.17; Minga pins 0.16.0 | Very high: xterm compatibility in Elixir, plus the PTY helper |
+| Build cost | Low: a few C files in `zig/build.zig` | Low per frontend, but two integrations to keep equal (three with GTK4) | Medium, once: requires Zig 0.17 or later | Very high: xterm compatibility in Elixir, plus the PTY helper |
 
 ### libvterm in a helper process
 
@@ -54,7 +54,7 @@ libghostty-vt is Ghostty's emulator as a library. 1.0 shipped on 2026-11-06 with
 
 It covers the designed features directly. OSC 133 arrives as semantic prompt events (prompt start, input start, output start, command end with exit code), and rows carry prompt marks and soft-wrap flags, so the BEAM can join wrapped rows into logical lines and let its own wrapping handle width. OSC 7 arrives through `pwd_changed`. A render state reports dirty rows. Scrollback is paged, with line and byte limits and reflow on resize. Its key and mouse encoders follow the terminal's modes, including the Kitty keyboard protocol, so the BEAM never re-derives mode-dependent escape sequences.
 
-The costs are the toolchain and a young ABI. libghostty-vt 1.0.1 requires Zig 0.17.0 or later, and Minga pins Zig 0.16.0, so the parser and helpers move to 0.17 first. The previous minor bump (#1507) was a 16-file change that also carried the since-removed libvaxis. A Hex package wraps libghostty-vt as a Zigler NIF; Minga does not use NIFs ([ARCHITECTURE.md](../ARCHITECTURE.md#why-not-a-nif)), so the helper links the library directly.
+The costs are the toolchain and a young ABI. libghostty-vt 1.0.1 requires Zig 0.17.0 or later. The parser and native helpers use Zig 0.17.1 before the terminal helper links libghostty-vt. A Hex package wraps libghostty-vt as a Zigler NIF; Minga does not use NIFs ([ARCHITECTURE.md](../ARCHITECTURE.md#why-not-a-nif)), so the helper links the library directly.
 
 ### A BEAM-side parser
 

@@ -234,7 +234,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Cache deps
         uses: actions/cache@v4
@@ -318,7 +318,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Cache deps
         uses: actions/cache@v4
@@ -636,7 +636,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Install Neovim
         env:
@@ -675,7 +675,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Cache deps
         uses: actions/cache@v4
@@ -862,7 +862,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       # Builds only the clone helper, the way `mix compile.minga_zig` does, instead of the whole native support set.
       - name: Test real overlay clone helper against APFS
@@ -1017,7 +1017,7 @@ jobs:
 
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
 
       - name: Install pinned XcodeGen
         run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
