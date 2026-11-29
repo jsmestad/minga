@@ -843,6 +843,7 @@ test "applyEdits: returns StaleEdit when old_end_byte exceeds source length" {
 // Pull in tests from imported modules for the parser test step.
 comptime {
     _ = @import("highlighter.zig");
+    _ = @import("highlight_equivalence_test.zig");
     _ = @import("predicates.zig");
     _ = @import("posix_regex.zig");
 }

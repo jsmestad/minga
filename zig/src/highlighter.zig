@@ -2865,6 +2865,8 @@ test "highlighter: requests at the largest row and column answer without a resul
     try std.testing.expect(hl.findMatchingItem(0, max) == null);
     try std.testing.expect(hl.findMatchingItem(max, max) == null);
     try std.testing.expect(hl.structuralNav(max, max, .parent) == null);
+    try std.testing.expect(hl.findTextobject(max, max, "function.outer") == null);
+    try std.testing.expectEqualStrings("elixir", hl.languageAt(max).?);
 }
 
 test "highlighter: structural nav returns null when no target exists" {

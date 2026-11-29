@@ -1,0 +1,1916 @@
+//! Property tests for incremental highlighting (#4471).
+//!
+//! The parser process reparses an edited buffer incrementally and, for an edit confined to one line, re-queries only
+//! that line and reuses its cached spans for the rest of the file. Each defect in that path (#4454) produced spans that
+//! differ from a full parse of the same bytes, and only a comparison with a cold parse could see it. These tests apply
+//! generated edit sequences to a fixture for every grammar that has a highlight query and compare the spans after every
+//! edit with a cold parse of the same bytes.
+//!
+//! The edits are shaped like the defects: delimiter tokens of the grammar (quotes, comment openers and closers, block
+//! openers) inserted or deleted near line starts, line ends and just after block openers, newlines inserted, and line
+//! breaks deleted. Every case is generated from a fixed seed that the failure message prints, so one case replays alone.
+
+const std = @import("std");
+const highlighter_mod = @import("highlighter.zig");
+const protocol = @import("protocol.zig");
+
+const Highlighter = highlighter_mod.Highlighter;
+const HighlightResult = highlighter_mod.HighlightResult;
+const Span = protocol.Span;
+const c = highlighter_mod.c;
+
+/// Every case seed derives from this value, the grammar's position in `grammars` and the case index.
+const base_seed: u64 = 0x4471_0000_0000;
+const cases_per_grammar = 10;
+const min_edits_per_case = 5;
+const max_edits_per_case = 8;
+/// Steps in the two-buffer case. Each step edits one of the two buffers, chosen from the case's generator.
+const two_buffer_steps = 16;
+/// Lines prepended to the fixture to make the second buffer: every span sits at a different offset than in the first.
+const second_buffer_prefix = "\n\n\n";
+
+const EditKind = enum { insert_delimiter, delete_delimiter, insert_newline, join_lines, insert_identifier };
+
+const Edit = struct {
+    kind: EditKind,
+    start: usize,
+    old_end: usize,
+    text: []const u8,
+};
+
+const Grammar = struct {
+    name: []const u8,
+    /// About 20 lines of ASCII. Generated edits insert and delete ASCII only, so every position is a character boundary.
+    source: []const u8,
+    quotes: []const []const u8,
+    /// Comment openers and closers.
+    comments: []const []const u8,
+    /// Tokens that open a block; edits are biased to the position just after them.
+    openers: []const []const u8,
+};
+
+/// Why an incremental result differed from a cold parse.
+const MismatchClass = enum {
+    /// The incremental parse built a different syntax tree than a cold parse, and the highlighter turned that tree into
+    /// the same spans a full query gives. The difference comes from tree-sitter, not from the highlighter.
+    incremental_tree,
+    /// The changed-line query ran, and the only difference is missing spans that touch the edited line only at its
+    /// boundary: they end where the line starts or start where it ends. The merge drops such a cached span, and the
+    /// line's query, a half-open byte range, does not return it.
+    line_boundary,
+    /// The highlighter returned spans that a full query of its own tree does not give.
+    highlighter,
+};
+
+/// An incremental result that differs from a cold parse for a reason this ticket does not fix.
+/// The property tolerates a mismatch of that class for that grammar and edit kind only. The case then reparses the
+/// buffer from nothing, as the parser process does on the next full parse, and goes on with its remaining edits.
+/// Every entry must still reproduce: the test fails on an entry that no generated case reaches.
+const KnownFailure = struct {
+    scope: Scope,
+    language: []const u8,
+    kind: EditKind,
+    class: MismatchClass,
+};
+
+const Scope = enum { single_buffer, two_buffer };
+
+// Found by this property on main when #4471 landed. Each entry is the first generated case that reaches it; the
+// failure message of a removed entry prints the seed and the edit.
+//
+// incremental_tree: tree-sitter's error recovery after an incremental edit keeps a different ERROR structure than a
+// parse of the same bytes from nothing, so the highlights differ until the next full parse. The highlighter turns the
+// tree it has into the right spans; the difference is in the tree.
+//
+// line_boundary: `highlightChangedRange` drops every cached span that touches the edited line, but its query is a
+// half-open byte range that does not return a span that only ends where the line starts or only starts where it ends,
+// such as the XML text node of the line break, or the zero-width MISSING "," that tree-sitter inserts in Zig.
+const known_failures = [_]KnownFailure{
+    .{ .scope = .single_buffer, .language = "typescript", .kind = .insert_delimiter, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "bash", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "bash", .kind = .join_lines, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "c", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "dart", .kind = .join_lines, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "xml", .kind = .delete_delimiter, .class = .line_boundary },
+    .{ .scope = .single_buffer, .language = "xml", .kind = .insert_delimiter, .class = .line_boundary },
+    .{ .scope = .single_buffer, .language = "xml", .kind = .insert_identifier, .class = .line_boundary },
+    .{ .scope = .single_buffer, .language = "xml", .kind = .join_lines, .class = .line_boundary },
+    .{ .scope = .single_buffer, .language = "zig", .kind = .insert_identifier, .class = .line_boundary },
+    .{ .scope = .two_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
+    .{ .scope = .two_buffer, .language = "dart", .kind = .insert_delimiter, .class = .incremental_tree },
+    .{ .scope = .two_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .two_buffer, .language = "xml", .kind = .join_lines, .class = .line_boundary },
+};
+
+const Stats = struct {
+    /// Edits after which the changed-line query could run: a one-line change with a filled span cache and no active
+    /// injection, in a language with an injection query.
+    changed_line_shortcuts: [grammars.len]usize = @splat(0),
+    /// Two-buffer steps that switched buffers right before such an edit, while the span cache held the other buffer's
+    /// spans. A span cache shared by the two buffers would be merged into this one there.
+    buffer_switches_before_shortcut: [grammars.len]usize = @splat(0),
+    known_failures_seen: [known_failures.len]bool = @splat(false),
+};
+
+/// Grammars whose fixtures must reach the changed-line query and the buffer switch before it; without them the
+/// property says nothing about those paths.
+const shortcut_grammars = [_][]const u8{ "elixir", "rust", "javascript" };
+
+fn shortcutCouldRun(hl: *const Highlighter) bool {
+    return hl.injection_query != null and hl.has_changed_range and hl.cached_highlight_spans.len > 0 and !hl.cached_has_active_injections;
+}
+
+test "highlight equivalence: every grammar with a highlight query has a fixture" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    // Only grammars without a fixture are activated here: activation compiles every query of a grammar, which the
+    // property below does anyway for each fixture, and checks there.
+    var it = hl.languages.keyIterator();
+    while (it.next()) |name| {
+        if (grammarNamed(name.*) != null) continue;
+        try std.testing.expect(hl.setLanguage(name.*));
+        if (hl.query == null) continue;
+        std.debug.print("grammar {s} has a highlight query but no fixture in highlight_equivalence_test.zig\n", .{name.*});
+        return error.MissingFixture;
+    }
+}
+
+test "highlight equivalence: generated edits in one buffer and in two buffers highlight like a cold parse" {
+    const alloc = std.testing.allocator;
+    var stats: Stats = .{};
+
+    for (grammars, 0..) |grammar, grammar_index| {
+        // Activating a language compiles its queries, which costs far more than the parses. Each grammar gets one
+        // highlighter for the incremental path and one for the cold parses, and every case starts with a parse from
+        // nothing, so no case sees the tree or the span cache of the case before it.
+        var hl = try Highlighter.init(alloc);
+        defer hl.deinit();
+        var cold = try Highlighter.init(alloc);
+        defer cold.deinit();
+        try std.testing.expect(hl.setLanguage(grammar.name));
+        try std.testing.expect(cold.setLanguage(grammar.name));
+        if (cold.query == null) {
+            std.debug.print("fixture {s} names no grammar with a highlight query\n", .{grammar.name});
+            return error.FixtureWithoutQuery;
+        }
+
+        for (0..cases_per_grammar) |case_index| {
+            try runSingleBufferCase(alloc, &hl, grammar_index, case_index, &cold, &stats);
+        }
+        try runTwoBufferCase(alloc, &hl, grammar_index, &cold, &stats);
+    }
+
+    try expectKnownFailuresReproduce(stats);
+    for (shortcut_grammars) |name| {
+        const index = grammarIndex(name).?;
+        if (stats.changed_line_shortcuts[index] > 0 and stats.buffer_switches_before_shortcut[index] > 0) continue;
+        std.debug.print("generated edits of {s} no longer reach the changed-line query ({d} edits) or a buffer switch before it ({d} steps)\n", .{ name, stats.changed_line_shortcuts[index], stats.buffer_switches_before_shortcut[index] });
+        return error.VacuousProperty;
+    }
+}
+
+/// Case `cases_per_grammar` of each grammar is its two-buffer case.
+fn caseSeed(grammar_index: usize, case_index: usize) u64 {
+    return base_seed | (@as(u64, grammar_index) << 16) | @as(u64, case_index);
+}
+
+fn grammarNamed(name: []const u8) ?Grammar {
+    return grammars[grammarIndex(name) orelse return null];
+}
+
+fn grammarIndex(name: []const u8) ?usize {
+    for (grammars, 0..) |grammar, index| {
+        if (std.mem.eql(u8, grammar.name, name)) return index;
+    }
+    return null;
+}
+
+fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: usize, case_index: usize, cold: *Highlighter, stats: *Stats) !void {
+    const grammar = grammars[grammar_index];
+    const seed = caseSeed(grammar_index, case_index);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const rng = prng.random();
+
+    var source = try alloc.dupe(u8, grammar.source);
+    defer alloc.free(source);
+    try parseFromNothing(hl, source);
+
+    const edit_count = rng.intRangeAtMost(usize, min_edits_per_case, max_edits_per_case);
+    for (0..edit_count) |edit_index| {
+        const edit = generateEdit(rng, grammar, source);
+        const edited = try applyEdit(alloc, source, edit);
+
+        try hl.parseIncremental(&.{editDelta(source, edited, edit)}, edited);
+        if (shortcutCouldRun(hl)) stats.changed_line_shortcuts[grammar_index] += 1;
+        var incremental = try hl.highlightWithInjections();
+        defer incremental.deinit();
+
+        const before = source;
+        source = edited;
+        defer alloc.free(before);
+
+        const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = case_index, .edit_index = edit_index, .edit = edit, .before = before, .buffer = null };
+        switch (try compareWithColdParse(hl, &incremental, cold, source, failure, stats)) {
+            .equal => {},
+            .known_failure => try parseFromNothing(hl, source),
+        }
+    }
+}
+
+/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight that fills the
+/// span cache.
+fn parseFromNothing(hl: *Highlighter, source: []const u8) !void {
+    try hl.parse(source);
+    var result = try hl.highlightWithInjections();
+    result.deinit();
+}
+
+const BufferSlot = struct {
+    id: u32,
+    source: []u8,
+    tree: ?*c.TSTree = null,
+
+    /// Installs this buffer in the highlighter the way the parser process does before every command.
+    fn install(self: *BufferSlot, hl: *Highlighter) void {
+        hl.tree = self.tree;
+        self.tree = null;
+        hl.current_source = self.source;
+        hl.useHighlightCacheFor(self.id);
+    }
+
+    fn save(self: *BufferSlot, hl: *Highlighter) void {
+        self.tree = hl.tree;
+        hl.tree = null;
+    }
+};
+
+fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: usize, cold: *Highlighter, stats: *Stats) !void {
+    const grammar = grammars[grammar_index];
+    const seed = caseSeed(grammar_index, cases_per_grammar);
+    var prng = std.Random.DefaultPrng.init(seed);
+    const rng = prng.random();
+
+    // The buffers below bring their own trees.
+    if (hl.tree) |tree| c.ts_tree_delete(tree);
+    hl.tree = null;
+
+    var slots = [2]BufferSlot{
+        .{ .id = 1, .source = try alloc.dupe(u8, grammar.source) },
+        .{ .id = 2, .source = try std.mem.concat(alloc, u8, &.{ second_buffer_prefix, grammar.source }) },
+    };
+    defer for (&slots) |*slot| {
+        if (slot.tree) |tree| c.ts_tree_delete(tree);
+        alloc.free(slot.source);
+    };
+
+    for (&slots) |*slot| {
+        slot.install(hl);
+        try parseFromNothing(hl, slot.source);
+        slot.save(hl);
+    }
+
+    // The buffer of each step comes from the generator, so some steps stay on one buffer and reuse its span cache and
+    // others switch buffers right before an edit that may use the changed-line query.
+    var previous: usize = slots.len - 1;
+    for (0..two_buffer_steps) |step| {
+        const index = rng.uintLessThan(usize, slots.len);
+        const slot = &slots[index];
+        const edit = generateEdit(rng, grammar, slot.source);
+        const edited = try applyEdit(alloc, slot.source, edit);
+        const before = slot.source;
+
+        // Whether the cache still holds the other buffer's spans in a form the changed-line query would merge.
+        const other_buffer_cache = index != previous and hl.cached_highlight_spans.len > 0 and !hl.cached_has_active_injections;
+        slot.install(hl);
+        defer slot.save(hl);
+        try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited);
+        slot.source = edited;
+        defer alloc.free(before);
+        if (shortcutCouldRun(hl)) stats.changed_line_shortcuts[grammar_index] += 1;
+        if (other_buffer_cache and hl.has_changed_range and hl.injection_query != null) stats.buffer_switches_before_shortcut[grammar_index] += 1;
+        previous = index;
+
+        var incremental = try hl.highlightWithInjections();
+        defer incremental.deinit();
+
+        const failure: Failure = .{ .grammar = grammar, .seed = seed, .case_index = cases_per_grammar, .edit_index = step, .edit = edit, .before = before, .buffer = slot.id };
+        switch (try compareWithColdParse(hl, &incremental, cold, slot.source, failure, stats)) {
+            .equal => {},
+            .known_failure => try parseFromNothing(hl, slot.source),
+        }
+    }
+}
+
+/// Everything needed to replay a failing edit.
+const Failure = struct {
+    grammar: Grammar,
+    seed: u64,
+    case_index: usize,
+    edit_index: usize,
+    edit: Edit,
+    before: []const u8,
+    /// The buffer id in the two-buffer case.
+    buffer: ?u32,
+};
+
+const Comparison = enum { equal, known_failure };
+
+fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, cold: *Highlighter, source: []const u8, failure: Failure, stats: *Stats) !Comparison {
+    // `parse` discards the previous tree and has no changed range, so the cold highlighter runs the full query on a
+    // tree built from nothing. Only the compiled queries survive between parses, and they do not depend on the source.
+    try cold.parse(source);
+    var expected = try cold.highlightWithInjections();
+    defer expected.deinit();
+
+    if (sameResult(&expected, incremental)) return .equal;
+
+    const class: MismatchClass = if (sameTree(hl.tree.?, cold.tree.?))
+        (if (onlyLineBoundarySpansMissing(hl, expected.spans, incremental.spans)) .line_boundary else .highlighter)
+    else class: {
+        // The trees differ. A full query of the incremental tree tells whether the highlighter is also wrong about it.
+        c.ts_tree_delete(cold.tree.?);
+        cold.tree = c.ts_tree_copy(hl.tree.?);
+        var reference = try cold.highlightWithInjections();
+        defer reference.deinit();
+        break :class if (sameResult(&reference, incremental)) .incremental_tree else .highlighter;
+    };
+
+    for (known_failures, 0..) |known, i| {
+        const scope: Scope = if (failure.buffer == null) .single_buffer else .two_buffer;
+        if (known.scope == scope and known.class == class and known.kind == failure.edit.kind and std.mem.eql(u8, known.language, failure.grammar.name)) {
+            stats.known_failures_seen[i] = true;
+            return .known_failure;
+        }
+    }
+
+    try cold.parse(source);
+    var cold_again = try cold.highlightWithInjections();
+    defer cold_again.deinit();
+    reportMismatch(class, &cold_again, incremental, source, failure);
+    return error.IncrementalHighlightDiffersFromColdParse;
+}
+
+/// True when the changed-line query ran and every span the incremental result lacks touches the edited line only at
+/// its boundary, with nothing extra in its place. Both results are sorted the same way, so one pass finds the gaps.
+fn onlyLineBoundarySpansMissing(hl: *const Highlighter, expected: []const Span, actual: []const Span) bool {
+    if (!hl.has_changed_range or expected.len <= actual.len) return false;
+    var e: usize = 0;
+    for (actual) |span| {
+        while (e < expected.len and !std.meta.eql(expected[e], span)) : (e += 1) {
+            if (!touchesLineBoundary(hl, expected[e])) return false;
+        }
+        if (e == expected.len) return false;
+        e += 1;
+    }
+    for (expected[e..]) |span| {
+        if (!touchesLineBoundary(hl, span)) return false;
+    }
+    return true;
+}
+
+fn touchesLineBoundary(hl: *const Highlighter, span: Span) bool {
+    return span.end_byte == hl.changed_new_start_byte or span.start_byte == hl.changed_new_end_byte;
+}
+
+fn sameResult(expected: *const HighlightResult, actual: *const HighlightResult) bool {
+    return sameSpans(expected.spans, actual.spans) and sameConceals(expected.conceal_spans, actual.conceal_spans);
+}
+
+/// Compares field by field: `Span` has padding bytes, so a byte comparison of two slices is not meaningful.
+fn sameSpans(expected: []const Span, actual: []const Span) bool {
+    if (expected.len != actual.len) return false;
+    for (expected, actual) |e, a| {
+        if (!std.meta.eql(e, a)) return false;
+    }
+    return true;
+}
+
+fn sameConceals(expected: []const highlighter_mod.ConcealSpan, actual: []const highlighter_mod.ConcealSpan) bool {
+    if (expected.len != actual.len) return false;
+    for (expected, actual) |e, a| {
+        if (e.start_byte != a.start_byte or e.end_byte != a.end_byte) return false;
+        if (!std.mem.eql(u8, e.replacement, a.replacement)) return false;
+    }
+    return true;
+}
+
+fn sameTree(a: *c.TSTree, b: *c.TSTree) bool {
+    const left = c.ts_node_string(c.ts_tree_root_node(a));
+    defer std.c.free(left);
+    const right = c.ts_node_string(c.ts_tree_root_node(b));
+    defer std.c.free(right);
+    return std.mem.eql(u8, std.mem.span(left), std.mem.span(right));
+}
+
+fn reportMismatch(class: MismatchClass, expected: *const HighlightResult, actual: *const HighlightResult, source: []const u8, failure: Failure) void {
+    std.debug.print(
+        \\
+        \\incremental highlights differ from a cold parse
+        \\  language: {s}
+        \\  seed: 0x{x} (case {d}{s}), edit {d}{s}
+        \\  edit: {s} at byte {d}, replaces {d} bytes with "{f}"
+        \\  {s}
+        \\  spans: cold {d}, incremental {d}; conceals: cold {d}, incremental {d}
+        \\
+    , .{
+        failure.grammar.name,
+        failure.seed,
+        failure.case_index,
+        if (failure.buffer != null) ", two-buffer case" else "",
+        failure.edit_index,
+        if (failure.buffer) |id| (if (id == 1) " on buffer 1" else " on buffer 2") else "",
+        @tagName(failure.edit.kind),
+        failure.edit.start,
+        failure.edit.old_end - failure.edit.start,
+        std.zig.fmtString(failure.edit.text),
+        switch (class) {
+            .highlighter => "class highlighter: the spans differ from a full query of the incremental tree",
+            .line_boundary => "class line_boundary: only spans that end where the edited line starts or start where it ends are missing",
+            .incremental_tree => "class incremental_tree: the incremental parse built a different tree than a cold parse",
+        },
+        expected.spans.len,
+        actual.spans.len,
+        expected.conceal_spans.len,
+        actual.conceal_spans.len,
+    });
+    const shown = @max(expected.spans.len, actual.spans.len);
+    for (0..shown) |i| {
+        const e: ?Span = if (i < expected.spans.len) expected.spans[i] else null;
+        const a: ?Span = if (i < actual.spans.len) actual.spans[i] else null;
+        if (e != null and a != null and std.meta.eql(e.?, a.?)) continue;
+        std.debug.print("  first differing span #{d}: cold {any}, incremental {any}\n", .{ i, e, a });
+        break;
+    }
+    std.debug.print("  source before the edit:\n{s}\n  source after the edit:\n{s}\n", .{ failure.before, source });
+}
+
+/// Fails on a known failure that no case reached.
+fn expectKnownFailuresReproduce(stats: Stats) !void {
+    for (known_failures, stats.known_failures_seen) |known, seen| {
+        if (seen) continue;
+        std.debug.print("known failure no longer reproduces, remove it: {s} {s} {s}\n", .{ known.language, @tagName(known.kind), @tagName(known.class) });
+        return error.StaleKnownFailure;
+    }
+}
+
+// ── Edit generation ──────────────────────────────────────────────────────
+
+fn generateEdit(rng: std.Random, grammar: Grammar, source: []const u8) Edit {
+    const kind = rng.enumValue(EditKind);
+    switch (kind) {
+        .insert_delimiter => {
+            const at = pickPosition(rng, grammar, source);
+            return .{ .kind = kind, .start = at, .old_end = at, .text = pickDelimiter(rng, grammar) };
+        },
+        .delete_delimiter => if (pickDelimiterOccurrence(rng, grammar, source)) |found| {
+            return .{ .kind = kind, .start = found.start, .old_end = found.start + found.len, .text = "" };
+        },
+        .join_lines => if (pickLineBreak(rng, source)) |at| {
+            return .{ .kind = kind, .start = at, .old_end = at + 1, .text = "" };
+        },
+        .insert_newline => {
+            const at = pickPosition(rng, grammar, source);
+            return .{ .kind = kind, .start = at, .old_end = at, .text = "\n" };
+        },
+        .insert_identifier => {},
+    }
+    // No delimiter or line break left to delete: insert an identifier character instead.
+    const at = pickPosition(rng, grammar, source);
+    return .{ .kind = .insert_identifier, .start = at, .old_end = at, .text = "x" };
+}
+
+/// Line starts, line ends and the position just after a block opener, with an occasional position anywhere.
+fn pickPosition(rng: std.Random, grammar: Grammar, source: []const u8) usize {
+    const line = rng.uintLessThan(usize, lineCount(source));
+    return switch (rng.uintLessThan(u8, 10)) {
+        0...2 => lineStart(source, line),
+        3...5 => lineEnd(source, line),
+        6...8 => afterOpener(rng, grammar, source) orelse lineStart(source, line),
+        else => rng.uintAtMost(usize, source.len),
+    };
+}
+
+fn pickDelimiter(rng: std.Random, grammar: Grammar) []const u8 {
+    const total = grammar.quotes.len + grammar.comments.len + grammar.openers.len;
+    var index = rng.uintLessThan(usize, total);
+    for ([_][]const []const u8{ grammar.quotes, grammar.comments, grammar.openers }) |tokens| {
+        if (index < tokens.len) return tokens[index];
+        index -= tokens.len;
+    }
+    unreachable;
+}
+
+const Occurrence = struct { start: usize, len: usize };
+
+fn pickDelimiterOccurrence(rng: std.Random, grammar: Grammar, source: []const u8) ?Occurrence {
+    const lists = [_][]const []const u8{ grammar.quotes, grammar.comments, grammar.openers };
+    const total = countOccurrences(&lists, source);
+    if (total == 0) return null;
+    return nthOccurrence(&lists, source, rng.uintLessThan(usize, total));
+}
+
+fn afterOpener(rng: std.Random, grammar: Grammar, source: []const u8) ?usize {
+    const lists = [_][]const []const u8{grammar.openers};
+    const total = countOccurrences(&lists, source);
+    if (total == 0) return null;
+    const found = nthOccurrence(&lists, source, rng.uintLessThan(usize, total)).?;
+    return found.start + found.len;
+}
+
+fn countOccurrences(lists: []const []const []const u8, source: []const u8) usize {
+    var total: usize = 0;
+    for (lists) |tokens| {
+        for (tokens) |token| total += std.mem.count(u8, source, token);
+    }
+    return total;
+}
+
+fn nthOccurrence(lists: []const []const []const u8, source: []const u8, n: usize) ?Occurrence {
+    var remaining = n;
+    for (lists) |tokens| {
+        for (tokens) |token| {
+            var from: usize = 0;
+            while (std.mem.indexOfPos(u8, source, from, token)) |at| : (from = at + token.len) {
+                if (remaining == 0) return .{ .start = at, .len = token.len };
+                remaining -= 1;
+            }
+        }
+    }
+    return null;
+}
+
+fn pickLineBreak(rng: std.Random, source: []const u8) ?usize {
+    const total = std.mem.count(u8, source, "\n");
+    if (total == 0) return null;
+    var remaining = rng.uintLessThan(usize, total);
+    for (source, 0..) |byte, i| {
+        if (byte != '\n') continue;
+        if (remaining == 0) return i;
+        remaining -= 1;
+    }
+    unreachable;
+}
+
+fn lineCount(source: []const u8) usize {
+    return std.mem.count(u8, source, "\n") + 1;
+}
+
+fn lineStart(source: []const u8, line: usize) usize {
+    var at: usize = 0;
+    for (0..line) |_| at = (std.mem.indexOfScalarPos(u8, source, at, '\n') orelse return source.len) + 1;
+    return at;
+}
+
+fn lineEnd(source: []const u8, line: usize) usize {
+    const start = lineStart(source, line);
+    return std.mem.indexOfScalarPos(u8, source, start, '\n') orelse source.len;
+}
+
+fn applyEdit(alloc: std.mem.Allocator, source: []const u8, edit: Edit) ![]u8 {
+    return std.mem.concat(alloc, u8, &.{ source[0..edit.start], edit.text, source[edit.old_end..] });
+}
+
+/// The delta the BEAM sends for `edit`; all three points are derived from the bytes before and after it.
+fn editDelta(before: []const u8, after: []const u8, edit: Edit) protocol.EditDelta {
+    const start = pointAt(before, edit.start);
+    const old_end = pointAt(before, edit.old_end);
+    const new_end = pointAt(after, edit.start + edit.text.len);
+    return .{
+        .start_byte = @intCast(edit.start),
+        .old_end_byte = @intCast(edit.old_end),
+        .new_end_byte = @intCast(edit.start + edit.text.len),
+        .start_row = start.row,
+        .start_col = start.column,
+        .old_end_row = old_end.row,
+        .old_end_col = old_end.column,
+        .new_end_row = new_end.row,
+        .new_end_col = new_end.column,
+        .inserted_text = edit.text,
+    };
+}
+
+const Point = struct { row: u32, column: u32 };
+
+fn pointAt(source: []const u8, byte: usize) Point {
+    const prefix = source[0..byte];
+    const line_start = if (std.mem.lastIndexOfScalar(u8, prefix, '\n')) |at| at + 1 else 0;
+    return .{ .row = @intCast(std.mem.count(u8, prefix, "\n")), .column = @intCast(byte - line_start) };
+}
+
+test "highlight equivalence: edit deltas carry the rows and columns of a line join" {
+    const before = "ab\ncd\n";
+    const edit: Edit = .{ .kind = .join_lines, .start = 2, .old_end = 3, .text = "" };
+    const after = try applyEdit(std.testing.allocator, before, edit);
+    defer std.testing.allocator.free(after);
+
+    const delta = editDelta(before, after, edit);
+    try std.testing.expectEqualStrings("abcd\n", after);
+    try std.testing.expectEqual(@as(u32, 0), delta.start_row);
+    try std.testing.expectEqual(@as(u32, 2), delta.start_col);
+    try std.testing.expectEqual(@as(u32, 1), delta.old_end_row);
+    try std.testing.expectEqual(@as(u32, 0), delta.old_end_col);
+    try std.testing.expectEqual(@as(u32, 0), delta.new_end_row);
+    try std.testing.expectEqual(@as(u32, 2), delta.new_end_col);
+}
+
+// ── Fixtures ─────────────────────────────────────────────────────────────
+
+const c_style_comments = &[_][]const u8{ "//", "/*", "*/" };
+const hash_comments = &[_][]const u8{"#"};
+const double_quote = &[_][]const u8{"\""};
+const both_quotes = &[_][]const u8{ "\"", "'" };
+const brackets = &[_][]const u8{ "{", "(", "[" };
+
+const grammars = [_]Grammar{
+    .{
+        .name = "elixir",
+        .source =
+        \\defmodule Shop.Cart do
+        \\  @moduledoc """
+        \\  Keeps the items of one cart.
+        \\  """
+        \\
+        \\  # Adds an item and returns the new cart.
+        \\  def add(cart, item) do
+        \\    items = [item | cart.items]
+        \\    %{cart | items: items, note: "added #{item.name}"}
+        \\  end
+        \\
+        \\  def total(cart) do
+        \\    Enum.reduce(cart.items, 0, fn item, acc ->
+        \\      acc + item.price * item.count
+        \\    end)
+        \\  end
+        \\
+        \\  defp label(:empty), do: 'none'
+        \\  defp label(_), do: :some
+        \\end
+        \\
+        ,
+        .quotes = &.{ "\"", "\"\"\"", "'" },
+        .comments = &.{"#"},
+        .openers = &.{ " do", "fn ", "{", "(", "[", "#{" },
+    },
+    .{
+        .name = "json",
+        .source =
+        \\{
+        \\  "name": "minga",
+        \\  "version": "0.1.0",
+        \\  "private": true,
+        \\  "count": 42,
+        \\  "ratio": -1.5e3,
+        \\  "tags": ["editor", "beam", "tree-sitter"],
+        \\  "nested": {
+        \\    "empty": {},
+        \\    "list": [],
+        \\    "nothing": null,
+        \\    "escaped": "a \"quoted\" \\ word"
+        \\  },
+        \\  "items": [
+        \\    {"id": 1, "label": "one"},
+        \\    {"id": 2, "label": "two"}
+        \\  ],
+        \\  "last": false
+        \\}
+        \\
+        ,
+        .quotes = double_quote,
+        .comments = &.{"//"},
+        .openers = &.{ "{", "[" },
+    },
+    .{
+        .name = "yaml",
+        .source =
+        \\# Build settings
+        \\name: minga
+        \\version: "0.1.0"
+        \\enabled: true
+        \\count: 3
+        \\paths:
+        \\  - lib
+        \\  - 'test'
+        \\matrix:
+        \\  os: [ubuntu, macos]
+        \\  otp: {major: 29, minor: 1}
+        \\script: |
+        \\  mix deps.get
+        \\  mix test
+        \\notes: >
+        \\  folded text
+        \\  on two lines
+        \\anchor: &base
+        \\  key: value
+        \\copy: *base
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = hash_comments,
+        .openers = &.{ ": ", "- ", "[", "{", "|" },
+    },
+    .{
+        .name = "toml",
+        .source =
+        \\# Project settings
+        \\title = "Minga"
+        \\version = '0.1.0'
+        \\
+        \\[owner]
+        \\name = "editor"
+        \\born = 2024-01-02T03:04:05Z
+        \\
+        \\[build]
+        \\jobs = 4
+        \\ratio = 0.5
+        \\debug = false
+        \\targets = ["macos", "linux"]
+        \\inline = { a = 1, b = "two" }
+        \\
+        \\[[plugins]]
+        \\name = "git"
+        \\doc = """
+        \\multi line
+        \\"""
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "\"\"\"" },
+        .comments = hash_comments,
+        .openers = &.{ "[", "{", "= " },
+    },
+    .{
+        .name = "markdown",
+        .source =
+        \\# Minga
+        \\
+        \\A *modal* editor on the **BEAM** with `native` frontends.
+        \\
+        \\## Install
+        \\
+        \\1. Clone the [repository](https://example.com).
+        \\2. Run the build:
+        \\
+        \\```elixir
+        \\defmodule A do
+        \\  def f(x), do: x + 1
+        \\end
+        \\```
+        \\
+        \\> A quoted line
+        \\> with _emphasis_.
+        \\
+        \\- one
+        \\- two
+        \\
+        ,
+        .quotes = &.{ "`", "```", "\"" },
+        .comments = &.{ "<!--", "-->" },
+        .openers = &.{ "# ", "> ", "- ", "[", "(", "*", "_" },
+    },
+    .{
+        .name = "markdown_inline",
+        .source =
+        \\Plain text with *emphasis* and **strong** words.
+        \\Inline `code spans` and ``double ticks``.
+        \\A [link](https://example.com "title") and ![image](a.png).
+        \\An autolink <https://example.com> and a footnote[^1].
+        \\Escaped \* star and \_ underscore.
+        \\Mixed *nested **strong** inside* text.
+        \\Strike ~~through~~ text.
+        \\Trailing text without markup.
+        \\Another *line* with `code`.
+        \\Last line with [ref][id].
+        \\
+        ,
+        .quotes = &.{ "`", "``", "\"" },
+        .comments = &.{ "<!--", "-->" },
+        .openers = &.{ "[", "(", "*", "**", "_", "~~" },
+    },
+    .{
+        .name = "ruby",
+        .source =
+        \\# A small cart
+        \\module Shop
+        \\  class Cart
+        \\    attr_reader :items
+        \\
+        \\    def initialize(items = [])
+        \\      @items = items
+        \\    end
+        \\
+        \\    def add(item)
+        \\      @items << item
+        \\      puts "added #{item.name}"
+        \\      self
+        \\    end
+        \\
+        \\    def total
+        \\      @items.sum { |item| item.price * 2 }
+        \\    end
+        \\  end
+        \\end
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "%w(" },
+        .comments = &.{ "#", "=begin", "=end" },
+        .openers = &.{ "def ", "class ", " do", "{", "(", "[", "#{" },
+    },
+    .{
+        .name = "javascript",
+        .source =
+        \\// A small cart
+        \\import { sum } from './math.js';
+        \\
+        \\/* Keeps the items. */
+        \\export class Cart {
+        \\  constructor(items = []) {
+        \\    this.items = items;
+        \\  }
+        \\
+        \\  add(item) {
+        \\    this.items.push(item);
+        \\    return `added ${item.name}`;
+        \\  }
+        \\
+        \\  total() {
+        \\    return sum(this.items.map((item) => item.price * 2));
+        \\  }
+        \\}
+        \\
+        \\const pattern = /cart\d+/g;
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "`", "/" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "${", "=> " },
+    },
+    .{
+        .name = "typescript",
+        .source =
+        \\// A small cart
+        \\interface Item {
+        \\  name: string;
+        \\  price: number;
+        \\}
+        \\
+        \\/* Keeps the items. */
+        \\export class Cart<T extends Item> {
+        \\  private items: T[] = [];
+        \\
+        \\  add(item: T): string {
+        \\    this.items.push(item);
+        \\    return `added ${item.name}`;
+        \\  }
+        \\
+        \\  total(): number {
+        \\    return this.items.reduce((acc, item) => acc + item.price, 0);
+        \\  }
+        \\}
+        \\
+        \\type Label = 'empty' | "full";
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "`" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "<", "${" },
+    },
+    .{
+        .name = "tsx",
+        .source =
+        \\// A small component
+        \\import React from 'react';
+        \\
+        \\type Props = { name: string; count: number };
+        \\
+        \\/* Renders one cart line. */
+        \\export function Line({ name, count }: Props) {
+        \\  const label = `${name} x ${count}`;
+        \\  return (
+        \\    <div className="line">
+        \\      <span title={label}>{name}</span>
+        \\      {count > 1 && <b>many</b>}
+        \\    </div>
+        \\  );
+        \\}
+        \\
+        \\export const Empty = () => <p>none</p>;
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "`" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "<", "${" },
+    },
+    .{
+        .name = "go",
+        .source =
+        \\// Package cart keeps items.
+        \\package cart
+        \\
+        \\import "fmt"
+        \\
+        \\/* Item is one entry. */
+        \\type Item struct {
+        \\    Name  string
+        \\    Price int
+        \\}
+        \\
+        \\func Total(items []Item) int {
+        \\    total := 0
+        \\    for _, item := range items {
+        \\        total += item.Price * 2
+        \\    }
+        \\    fmt.Println("total", total, 'x', `raw`)
+        \\    return total
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "`" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[" },
+    },
+    .{
+        .name = "rust",
+        .source =
+        \\// A small cart.
+        \\use std::fmt;
+        \\
+        \\/// One entry.
+        \\#[derive(Debug, Clone)]
+        \\pub struct Item {
+        \\    name: String,
+        \\    price: u32,
+        \\}
+        \\
+        \\/* Sums the prices. */
+        \\pub fn total(items: &[Item]) -> u32 {
+        \\    let label = "total";
+        \\    let raw = r#"raw "text""#;
+        \\    let c = 'x';
+        \\    println!("{} {} {}", label, raw, c);
+        \\    items.iter().map(|item| item.price * 2).sum()
+        \\}
+        \\
+        \\impl fmt::Display for Item { fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{}", self.name) } }
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "r#\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "|" },
+    },
+    .{
+        .name = "zig",
+        .source =
+        \\//! A small cart.
+        \\const std = @import("std");
+        \\
+        \\/// One entry.
+        \\pub const Item = struct {
+        \\    name: []const u8,
+        \\    price: u32,
+        \\};
+        \\
+        \\// Sums the prices.
+        \\pub fn total(items: []const Item) u32 {
+        \\    var sum: u32 = 0;
+        \\    for (items) |item| {
+        \\        sum += item.price * 2;
+        \\    }
+        \\    std.debug.print("total {d} {c}\n", .{ sum, 'x' });
+        \\    const text =
+        \\        \\multi line
+        \\    ;
+        \\    _ = text;
+        \\    return sum;
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "\\\\" },
+        .comments = &.{ "//", "///" },
+        .openers = &.{ "{", "(", "[", "|" },
+    },
+    .{
+        .name = "erlang",
+        .source =
+        \\%% A small cart.
+        \\-module(cart).
+        \\-export([add/2, total/1]).
+        \\
+        \\-record(item, {name = "" :: string(), price = 0 :: integer()}).
+        \\
+        \\% Adds an item.
+        \\add(Cart, Item) ->
+        \\    [Item | Cart].
+        \\
+        \\total(Items) ->
+        \\    lists:foldl(fun(#item{price = P}, Acc) ->
+        \\        Acc + P * 2
+        \\    end, 0, Items).
+        \\
+        \\label(empty) -> 'none';
+        \\label(_) -> <<"some">>.
+        \\
+        ,
+        .quotes = &.{ "\"", "'" },
+        .comments = &.{"%"},
+        .openers = &.{ "->", "fun(", "(", "[", "{", "<<" },
+    },
+    .{
+        .name = "bash",
+        .source =
+        \\#!/usr/bin/env bash
+        \\# Builds the project.
+        \\set -euo pipefail
+        \\
+        \\name="minga"
+        \\count=3
+        \\
+        \\build() {
+        \\  local target=$1
+        \\  echo "building ${target} for $name"
+        \\  if [ "$count" -gt 2 ]; then
+        \\    echo 'many'
+        \\  fi
+        \\  for f in lib/*.ex; do
+        \\    wc -l "$f"
+        \\  done
+        \\}
+        \\
+        \\result=$(build macos)
+        \\cat <<EOF
+        \\$result
+        \\EOF
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "$(" },
+        .comments = hash_comments,
+        .openers = &.{ "{", "(", "[", "then", "do", "${" },
+    },
+    .{
+        .name = "c",
+        .source =
+        \\/* A small cart. */
+        \\#include <stdio.h>
+        \\#define MAX 16
+        \\
+        \\// One entry.
+        \\struct item {
+        \\    const char *name;
+        \\    int price;
+        \\};
+        \\
+        \\static int total(const struct item *items, int count) {
+        \\    int sum = 0;
+        \\    for (int i = 0; i < count; i++) {
+        \\        sum += items[i].price * 2;
+        \\    }
+        \\    printf("total %d %c\n", sum, 'x');
+        \\    return sum;
+        \\}
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = c_style_comments,
+        .openers = brackets,
+    },
+    .{
+        .name = "cpp",
+        .source =
+        \\/* A small cart. */
+        \\#include <string>
+        \\#include <vector>
+        \\
+        \\namespace shop {
+        \\// One entry.
+        \\struct Item {
+        \\    std::string name;
+        \\    int price = 0;
+        \\};
+        \\
+        \\template <typename T>
+        \\int total(const std::vector<T>& items) {
+        \\    int sum = 0;
+        \\    for (const auto& item : items) { sum += item.price * 2; }
+        \\    auto label = std::string("total") + 'x';
+        \\    auto raw = R"(raw "text")";
+        \\    return sum;
+        \\}
+        \\}  // namespace shop
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "R\"(" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "<" },
+    },
+    .{
+        .name = "html",
+        .source =
+        \\<!DOCTYPE html>
+        \\<html lang="en">
+        \\<head>
+        \\  <title>Minga</title>
+        \\  <style>
+        \\    body { color: red; }
+        \\  </style>
+        \\</head>
+        \\<body>
+        \\  <!-- the main list -->
+        \\  <ul class='items'>
+        \\    <li id="one">One &amp; two</li>
+        \\    <li>Three</li>
+        \\  </ul>
+        \\  <script>
+        \\    const x = "text";
+        \\  </script>
+        \\</body>
+        \\</html>
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "<!--", "-->" },
+        .openers = &.{ "<", "<li>", "<ul " },
+    },
+    .{
+        .name = "css",
+        .source =
+        \\/* Editor theme */
+        \\@import url("base.css");
+        \\
+        \\:root {
+        \\  --accent: #ff8800;
+        \\}
+        \\
+        \\body, .editor > .line {
+        \\  color: var(--accent);
+        \\  font-family: "Iosevka", 'Menlo', monospace;
+        \\  margin: 0 auto;
+        \\}
+        \\
+        \\@media (max-width: 600px) {
+        \\  .sidebar { display: none; }
+        \\}
+        \\
+        \\a:hover::after { content: "x"; width: calc(100% - 2px); }
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "/*", "*/" },
+        .openers = &.{ "{", "(", ": " },
+    },
+    .{
+        .name = "lua",
+        .source =
+        \\-- A small cart.
+        \\local Cart = {}
+        \\Cart.__index = Cart
+        \\
+        \\--[[ Creates a cart. ]]
+        \\function Cart.new(items)
+        \\  return setmetatable({ items = items or {} }, Cart)
+        \\end
+        \\
+        \\function Cart:total()
+        \\  local sum = 0
+        \\  for _, item in ipairs(self.items) do
+        \\    sum = sum + item.price * 2
+        \\  end
+        \\  print("total", sum, 'x', [[long string]])
+        \\  return sum
+        \\end
+        \\
+        \\return Cart
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "[[" },
+        .comments = &.{ "--", "--[[", "]]" },
+        .openers = &.{ "function", " do", "{", "(", "then" },
+    },
+    .{
+        .name = "python",
+        .source =
+        \\# A small cart.
+        \\from dataclasses import dataclass
+        \\
+        \\
+        \\@dataclass
+        \\class Item:
+        \\    """One entry."""
+        \\    name: str
+        \\    price: int = 0
+        \\
+        \\
+        \\def total(items: list[Item]) -> int:
+        \\    sum = 0
+        \\    for item in items:
+        \\        sum += item.price * 2
+        \\    label = f"total {sum}"
+        \\    print(label, 'x', [i for i in range(3)])
+        \\    return sum
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "\"\"\"", "f\"" },
+        .comments = hash_comments,
+        .openers = &.{ ":", "(", "[", "{" },
+    },
+    .{
+        .name = "kotlin",
+        .source =
+        \\// A small cart.
+        \\package shop
+        \\
+        \\/* One entry. */
+        \\data class Item(val name: String, val price: Int = 0)
+        \\
+        \\class Cart(private val items: MutableList<Item> = mutableListOf()) {
+        \\    fun add(item: Item): String {
+        \\        items.add(item)
+        \\        return "added ${item.name}"
+        \\    }
+        \\
+        \\    fun total(): Int = items.sumOf { it.price * 2 }
+        \\
+        \\    fun label(): Char = 'x'
+        \\}
+        \\
+        \\val raw = """raw "text""""
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "\"\"\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "<", "${" },
+    },
+    .{
+        .name = "gleam",
+        .source =
+        \\//// A small cart.
+        \\import gleam/int
+        \\import gleam/list
+        \\
+        \\/// One entry.
+        \\pub type Item {
+        \\  Item(name: String, price: Int)
+        \\}
+        \\
+        \\// Sums the prices.
+        \\pub fn total(items: List(Item)) -> Int {
+        \\  items
+        \\  |> list.map(fn(item) { item.price * 2 })
+        \\  |> int.sum
+        \\}
+        \\
+        \\pub fn label(count: Int) -> String {
+        \\  case count {
+        \\    0 -> "none"
+        \\    _ -> "some"
+        \\  }
+        \\}
+        \\
+        ,
+        .quotes = double_quote,
+        .comments = &.{ "//", "///" },
+        .openers = &.{ "{", "(", "fn(", "-> " },
+    },
+    .{
+        .name = "java",
+        .source =
+        \\// A small cart.
+        \\package shop;
+        \\
+        \\import java.util.List;
+        \\
+        \\/** One cart. */
+        \\public class Cart {
+        \\    private final List<Item> items;
+        \\
+        \\    public Cart(List<Item> items) {
+        \\        this.items = items;
+        \\    }
+        \\
+        \\    /* Sums the prices. */
+        \\    public int total() {
+        \\        int sum = 0;
+        \\        for (Item item : items) { sum += item.price() * 2; }
+        \\        System.out.println("total " + sum + 'x');
+        \\        return sum;
+        \\    }
+        \\}
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "//", "/*", "*/", "/**" },
+        .openers = &.{ "{", "(", "<" },
+    },
+    .{
+        .name = "c_sharp",
+        .source =
+        \\// A small cart.
+        \\using System;
+        \\using System.Collections.Generic;
+        \\
+        \\namespace Shop
+        \\{
+        \\    /* One cart. */
+        \\    public class Cart
+        \\    {
+        \\        private readonly List<Item> items = new();
+        \\
+        \\        public int Total()
+        \\        {
+        \\            var sum = 0;
+        \\            foreach (var item in items) { sum += item.Price * 2; }
+        \\            Console.WriteLine($"total {sum} {'x'}");
+        \\            return sum;
+        \\        }
+        \\    }
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "$\"", "@\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "<" },
+    },
+    .{
+        .name = "php",
+        .source =
+        \\// A small cart.
+        \\namespace Shop;
+        \\
+        \\/* One cart. */
+        \\class Cart
+        \\{
+        \\    private array $items = [];
+        \\
+        \\    public function add(Item $item): string
+        \\    {
+        \\        $this->items[] = $item;
+        \\        return "added {$item->name}";
+        \\    }
+        \\
+        \\    # Sums the prices.
+        \\    public function total(): int
+        \\    {
+        \\        return array_sum(array_map(fn($i) => $i->price * 2, $this->items)) + strlen('x');
+        \\    }
+        \\}
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "//", "#", "/*", "*/" },
+        .openers = &.{ "{", "(", "[" },
+    },
+    .{
+        .name = "dockerfile",
+        .source =
+        \\# Build image
+        \\FROM elixir:1.20 AS build
+        \\ARG MIX_ENV=prod
+        \\ENV LANG=C.UTF-8 \
+        \\    HOME="/app"
+        \\WORKDIR /app
+        \\
+        \\COPY mix.exs mix.lock ./
+        \\RUN mix deps.get && \
+        \\    mix compile
+        \\
+        \\# Runtime image
+        \\FROM debian:bookworm-slim
+        \\COPY --from=build /app/_build /app
+        \\EXPOSE 4000
+        \\HEALTHCHECK CMD curl -f http://localhost:4000/ || exit 1
+        \\CMD ["/app/bin/minga", 'start']
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = hash_comments,
+        .openers = &.{ "[", "RUN ", "\\" },
+    },
+    .{
+        .name = "hcl",
+        .source =
+        \\# Infrastructure
+        \\variable "region" {
+        \\  type    = string
+        \\  default = "us-east-1"
+        \\}
+        \\
+        \\/* The bucket */
+        \\resource "aws_s3_bucket" "logs" {
+        \\  bucket = "minga-${var.region}"
+        \\  tags = {
+        \\    Name = "logs"
+        \\    Env  = 3
+        \\  }
+        \\  // keep forever
+        \\  lifecycle { prevent_destroy = true }
+        \\}
+        \\
+        \\output "names" { value = [for b in [1, 2] : b * 2] }
+        \\
+        ,
+        .quotes = double_quote,
+        .comments = &.{ "#", "//", "/*", "*/" },
+        .openers = &.{ "{", "[", "${", "(" },
+    },
+    .{
+        .name = "scss",
+        .source =
+        \\// Editor theme
+        \\@use "sass:math";
+        \\$accent: #ff8800;
+        \\
+        \\@mixin rounded($radius: 4px) {
+        \\  border-radius: $radius;
+        \\}
+        \\
+        \\/* The editor */
+        \\.editor {
+        \\  color: $accent;
+        \\  font-family: "Iosevka", 'Menlo';
+        \\  &:hover { color: darken($accent, 10%); }
+        \\  .line {
+        \\    @include rounded(2px);
+        \\    width: math.div(100%, 3);
+        \\  }
+        \\}
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", ": " },
+    },
+    .{
+        .name = "graphql",
+        .source =
+        \\# The schema
+        \\type Item {
+        \\  id: ID!
+        \\  name: String
+        \\  price(currency: String = "EUR"): Int
+        \\}
+        \\
+        \\"""
+        \\A cart.
+        \\"""
+        \\type Cart {
+        \\  items(first: Int = 10): [Item!]!
+        \\}
+        \\
+        \\query Totals($id: ID!) {
+        \\  cart(id: $id) {
+        \\    items { name price }
+        \\  }
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "\"\"\"" },
+        .comments = hash_comments,
+        .openers = &.{ "{", "(", "[" },
+    },
+    .{
+        .name = "nix",
+        .source =
+        \\# A package
+        \\{ pkgs ? import <nixpkgs> { } }:
+        \\
+        \\let
+        \\  version = "0.1.0";
+        \\  /* The source */
+        \\  src = ./.;
+        \\in
+        \\pkgs.stdenv.mkDerivation {
+        \\  pname = "minga";
+        \\  inherit version src;
+        \\  buildInputs = [ pkgs.elixir pkgs.zig ];
+        \\  buildPhase = ''
+        \\    mix compile
+        \\    echo ${version}
+        \\  '';
+        \\  meta = { description = "editor-${version}"; };
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "''" },
+        .comments = &.{ "#", "/*", "*/" },
+        .openers = &.{ "{", "[", "(", "${", "let" },
+    },
+    .{
+        .name = "ocaml",
+        .source =
+        \\(* A small cart. *)
+        \\type item = { name : string; price : int }
+        \\
+        \\let total items =
+        \\  List.fold_left (fun acc item -> acc + item.price * 2) 0 items
+        \\
+        \\let label = function
+        \\  | [] -> "none"
+        \\  | _ -> "some"
+        \\
+        \\module Cart = struct
+        \\  let empty = []
+        \\  let add item cart = item :: cart
+        \\  let first = 'x'
+        \\end
+        \\
+        \\let () = print_endline (label [])
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "(*", "*)" },
+        .openers = &.{ "(", "[", "{", "struct", "fun " },
+    },
+    .{
+        .name = "haskell",
+        .source =
+        \\-- A small cart.
+        \\module Cart where
+        \\
+        \\import Data.List (foldl')
+        \\
+        \\{- One entry. -}
+        \\data Item = Item
+        \\  { name :: String
+        \\  , price :: Int
+        \\  }
+        \\
+        \\total :: [Item] -> Int
+        \\total items = foldl' (\acc item -> acc + price item * 2) 0 items
+        \\
+        \\label :: [Item] -> String
+        \\label [] = "none"
+        \\label _ = case 'x' of
+        \\  _ -> "some"
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "--", "{-", "-}" },
+        .openers = &.{ "(", "[", "{", "where", "of" },
+    },
+    .{
+        .name = "scala",
+        .source =
+        \\// A small cart.
+        \\package shop
+        \\
+        \\/* One entry. */
+        \\case class Item(name: String, price: Int = 0)
+        \\
+        \\object Cart {
+        \\  def total(items: List[Item]): Int =
+        \\    items.map(item => item.price * 2).sum
+        \\
+        \\  def label(count: Int): String = count match {
+        \\    case 0 => "none"
+        \\    case _ => s"some $count"
+        \\  }
+        \\
+        \\  val first: Char = 'x'
+        \\  val raw = """raw "text""""
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "\"\"\"", "s\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "=> " },
+    },
+    .{
+        .name = "r",
+        .source =
+        \\# A small cart.
+        \\library(stats)
+        \\
+        \\item <- function(name, price = 0) {
+        \\  list(name = name, price = price)
+        \\}
+        \\
+        \\total <- function(items) {
+        \\  sum <- 0
+        \\  for (item in items) {
+        \\    sum <- sum + item$price * 2
+        \\  }
+        \\  if (sum > 10) "many" else 'few'
+        \\  sum
+        \\}
+        \\
+        \\items <- list(item("a", 1), item("b", 2))
+        \\print(total(items))
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = hash_comments,
+        .openers = &.{ "{", "(", "[" },
+    },
+    .{
+        .name = "dart",
+        .source =
+        \\// A small cart.
+        \\import 'dart:math';
+        \\
+        \\/* One entry. */
+        \\class Item {
+        \\  final String name;
+        \\  final int price;
+        \\  const Item(this.name, [this.price = 0]);
+        \\}
+        \\
+        \\/// Sums the prices.
+        \\int total(List<Item> items) {
+        \\  var sum = 0;
+        \\  for (final item in items) {
+        \\    sum += item.price * 2;
+        \\  }
+        \\  print("total $sum ${max(sum, 1)}");
+        \\  return sum;
+        \\}
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "//", "///", "/*", "*/" },
+        .openers = &.{ "{", "(", "[", "<", "${" },
+    },
+    .{
+        .name = "make",
+        .source = "# Build rules\n" ++
+            "NAME := minga\n" ++
+            "SOURCES = $(wildcard lib/*.ex)\n" ++
+            "FLAGS ?= -O2\n" ++
+            "\n" ++
+            ".PHONY: all test\n" ++
+            "\n" ++
+            "all: build test\n" ++
+            "\n" ++
+            "build: $(SOURCES)\n" ++
+            "\tmix compile\n" ++
+            "\t@echo \"built $(NAME)\"\n" ++
+            "\n" ++
+            "test:\n" ++
+            "\tmix test || echo 'failed'\n" ++
+            "\n" ++
+            "ifeq ($(CI),true)\n" ++
+            "FLAGS += -g\n" ++
+            "endif\n",
+        .quotes = both_quotes,
+        .comments = hash_comments,
+        .openers = &.{ "$(", ": ", "ifeq" },
+    },
+    .{
+        .name = "diff",
+        .source =
+        \\diff --git a/lib/cart.ex b/lib/cart.ex
+        \\index 1234567..89abcde 100644
+        \\--- a/lib/cart.ex
+        \\+++ b/lib/cart.ex
+        \\@@ -1,7 +1,8 @@ defmodule Cart do
+        \\ defmodule Cart do
+        \\-  def add(cart, item) do
+        \\+  def add(cart, item, count) do
+        \\     items = [item | cart.items]
+        \\+    count = count + 1
+        \\     %{cart | items: items}
+        \\   end
+        \\@@ -20,3 +21,3 @@ end
+        \\-  def total(cart), do: 0
+        \\+  def total(cart), do: 1
+        \\ end
+        \\
+        ,
+        .quotes = double_quote,
+        .comments = &.{"#"},
+        .openers = &.{ "@@ ", "+", "-", " " },
+    },
+    .{
+        .name = "elisp",
+        .source =
+        \\;;; cart.el --- A small cart -*- lexical-binding: t -*-
+        \\
+        \\(defvar cart-items nil
+        \\  "The items in the cart.")
+        \\
+        \\;; Adds an item.
+        \\(defun cart-add (item)
+        \\  "Add ITEM to the cart."
+        \\  (push item cart-items)
+        \\  (message "added %s" item))
+        \\
+        \\(defun cart-total ()
+        \\  (let ((sum 0))
+        \\    (dolist (item cart-items sum)
+        \\      (setq sum (+ sum (* 2 (plist-get item :price)))))))
+        \\
+        \\(provide 'cart)
+        \\
+        ,
+        .quotes = &.{ "\"", "'" },
+        .comments = &.{ ";", ";;" },
+        .openers = &.{ "(", "[" },
+    },
+    .{
+        .name = "sql",
+        .source =
+        \\-- Cart totals
+        \\CREATE TABLE items (
+        \\  id INTEGER PRIMARY KEY,
+        \\  name TEXT NOT NULL,
+        \\  price INTEGER DEFAULT 0
+        \\);
+        \\
+        \\/* Totals per name */
+        \\SELECT name, SUM(price * 2) AS total
+        \\FROM items
+        \\WHERE name <> 'none' AND price > 1.5
+        \\GROUP BY name
+        \\ORDER BY total DESC;
+        \\
+        \\INSERT INTO items (name, price) VALUES ('one', 1), ("two", 2);
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "--", "/*", "*/" },
+        .openers = &.{ "(", "SELECT ", "WHERE " },
+    },
+    .{
+        .name = "xml",
+        .source =
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!-- A small cart -->
+        \\<cart id="one" xmlns:x="urn:x">
+        \\  <item name='first' price="1">
+        \\    <note>Text &amp; more</note>
+        \\  </item>
+        \\  <item name="second" price="2"/>
+        \\  <x:extra>
+        \\    <![CDATA[raw <text>]]>
+        \\  </x:extra>
+        \\  <empty></empty>
+        \\</cart>
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ "<!--", "-->" },
+        .openers = &.{ "<", "<item ", "<![CDATA[" },
+    },
+    .{
+        .name = "ini",
+        .source =
+        \\; Editor settings
+        \\[core]
+        \\editor = minga
+        \\theme = "dark"
+        \\
+        \\# Fonts
+        \\[font]
+        \\family = 'Iosevka'
+        \\size = 14
+        \\
+        \\[paths]
+        \\home = /usr/local
+        \\cache = ~/.cache/minga
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = &.{ ";", "#" },
+        .openers = &.{ "[", "= " },
+    },
+    .{
+        .name = "swift",
+        .source =
+        \\// A small cart.
+        \\import Foundation
+        \\
+        \\/* One entry. */
+        \\struct Item {
+        \\    let name: String
+        \\    var price: Int = 0
+        \\}
+        \\
+        \\final class Cart {
+        \\    private var items: [Item] = []
+        \\
+        \\    func add(_ item: Item) -> String {
+        \\        items.append(item)
+        \\        return "added \(item.name)"
+        \\    }
+        \\
+        \\    func total() -> Int { items.reduce(0) { $0 + $1.price * 2 } }
+        \\    let raw = """
+        \\    multi line
+        \\    """
+        \\}
+        \\
+        ,
+        .quotes = &.{ "\"", "\"\"\"" },
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[", "\\(" },
+    },
+    .{
+        .name = "vim",
+        .source =
+        \\" Editor settings
+        \\set number
+        \\set tabstop=4
+        \\let g:name = 'minga'
+        \\
+        \\function! Total(items) abort
+        \\  let l:sum = 0
+        \\  for item in a:items
+        \\    let l:sum += item.price * 2
+        \\  endfor
+        \\  echo "total " . l:sum
+        \\  return l:sum
+        \\endfunction
+        \\
+        \\if has('nvim')
+        \\  nnoremap <leader>t :call Total([])<CR>
+        \\endif
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = double_quote,
+        .openers = &.{ "function!", "for ", "if ", "(", "[" },
+    },
+    .{
+        .name = "protobuf",
+        .source =
+        \\// Cart messages.
+        \\syntax = "proto3";
+        \\
+        \\package shop;
+        \\
+        \\import "google/protobuf/timestamp.proto";
+        \\
+        \\/* One entry. */
+        \\message Item {
+        \\  string name = 1;
+        \\  int32 price = 2 [deprecated = true];
+        \\  repeated string tags = 3;
+        \\}
+        \\
+        \\enum Kind {
+        \\  KIND_UNSPECIFIED = 0;
+        \\  KIND_FOOD = 1;
+        \\}
+        \\
+        \\service Carts { rpc Total(Item) returns (Item); }
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = c_style_comments,
+        .openers = &.{ "{", "(", "[" },
+    },
+    .{
+        .name = "fish",
+        .source =
+        \\# Builds the project.
+        \\set -l name minga
+        \\set -x count 3
+        \\
+        \\function build --argument target
+        \\    echo "building $target for $name"
+        \\    if test $count -gt 2
+        \\        echo 'many'
+        \\    end
+        \\    for f in lib/*.ex
+        \\        wc -l $f
+        \\    end
+        \\end
+        \\
+        \\set result (build macos)
+        \\switch $result
+        \\    case '*done*'
+        \\        echo ok
+        \\end
+        \\
+        ,
+        .quotes = both_quotes,
+        .comments = hash_comments,
+        .openers = &.{ "function ", "if ", "for ", "(", "switch " },
+    },
+    .{
+        .name = "perl",
+        .source =
+        \\#!/usr/bin/perl
+        \\# A small cart.
+        \\use strict;
+        \\use warnings;
+        \\
+        \\my @items = ({ name => 'one', price => 1 }, { name => "two", price => 2 });
+        \\
+        \\sub total {
+        \\    my ($items) = @_;
+        \\    my $sum = 0;
+        \\    for my $item (@$items) {
+        \\        $sum += $item->{price} * 2;
+        \\    }
+        \\    print "total $sum\n" if $sum =~ /\d+/;
+        \\    return $sum;
+        \\}
+        \\
+        \\total(\@items);
+        \\
+        ,
+        .quotes = &.{ "\"", "'", "/" },
+        .comments = hash_comments,
+        .openers = &.{ "{", "(", "[", "sub " },
+    },
+};
