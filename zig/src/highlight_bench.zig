@@ -26,6 +26,7 @@ const highlighter_mod = @import("highlighter.zig");
 const protocol = @import("protocol.zig");
 
 const Highlighter = highlighter_mod.Highlighter;
+const InjectionLayers = highlighter_mod.InjectionLayers;
 const Work = highlighter_mod.Work;
 const WorkQuery = highlighter_mod.WorkQuery;
 
@@ -217,9 +218,18 @@ fn applyDelta(alloc: std.mem.Allocator, source: *std.ArrayListUnmanaged(u8), del
 const Counts = struct {
     work: [@typeInfo(WorkQuery).@"enum".field_names.len]highlighter_mod.QueryWork = undefined,
     injection_regions: u64 = 0,
+    /// Injected layers parsed, with or without the layer's previous tree; of those, the ones parsed with no old
+    /// tree; and the layers kept from the previous highlight without a parse.
     injected_parses: u64 = 0,
-    /// Regions per injected language, in parse order; the names are in `Sample.injected_languages`.
+    injected_cold_parses: u64 = 0,
+    injected_layers_kept: u64 = 0,
+    /// Injected trees the buffer holds after the parse.
+    injected_layers: u64 = 0,
+    /// Regions, layers, parses and cold parses per injected language, in the order the languages were first
+    /// highlighted; the names are in `Sample.injected_languages`.
     injected_language_regions: [8]u64 = @splat(0),
+    injected_language_parses: [8]u64 = @splat(0),
+    injected_language_cold_parses: [8]u64 = @splat(0),
     spans: u64 = 0,
     conceal_spans: u64 = 0,
     injection_ranges: u64 = 0,
@@ -270,18 +280,20 @@ const Sample = struct {
 
 const frame_prefix = 4;
 
-/// Runs what `handleEditBuffer` in parser_main.zig runs after the source is patched. `edits` is null for a cold
-/// parse of the current source.
-fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edits: ?[]const protocol.EditDelta) !Sample {
+/// Runs what `handleEditBuffer` in parser_main.zig runs after the source is patched, or what `parse_buffer` runs when
+/// `edits` is null. `injections` are the buffer's injected trees, which the parser keeps per buffer: the same two
+/// highlighter calls as parser_main.zig give them the edits (or discard them on a parse from nothing) and the
+/// highlight reuses them, so the benchmark measures the retained-tree path the parser runs.
+fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edits: ?[]const protocol.EditDelta, injections: *InjectionLayers) !Sample {
     var counts = Counts{};
     var ns: [stage_count]u64 = @splat(0);
     hl.resetWork();
 
     const started = nanos();
-    if (edits) |deltas| try hl.parseIncremental(deltas, source) else try hl.parse(source);
+    if (edits) |deltas| try hl.parseIncremental(deltas, source, injections) else try hl.parseFull(source, injections);
     const parsed = nanos();
 
-    var result = try hl.highlightWithInjections();
+    var result = try hl.highlightWithInjections(injections);
     defer result.deinit();
     const highlighted = nanos();
 
@@ -294,9 +306,9 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
         counts.bytes.conceal = conceal.len + frame_prefix;
     }
     if (result.injection_ranges.len > 0) {
-        const injections = try protocol.encodeInjectionRanges(alloc, 1, result.injection_ranges);
-        alloc.free(injections);
-        counts.bytes.injections = injections.len + frame_prefix;
+        const injection_frame = try protocol.encodeInjectionRanges(alloc, 1, result.injection_ranges);
+        alloc.free(injection_frame);
+        counts.bytes.injections = injection_frame.len + frame_prefix;
     }
     const encoded = nanos();
 
@@ -321,7 +333,14 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     for (std.enums.values(WorkQuery), 0..) |query, i| counts.work[i] = work.queries.get(query);
     counts.injection_regions = work.injection_regions;
     counts.injected_parses = work.injected_parses;
-    for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| counts.injected_language_regions[i] = entry.regions;
+    counts.injected_cold_parses = work.injected_cold_parses;
+    counts.injected_layers_kept = work.injected_layers_kept;
+    counts.injected_layers = injections.count();
+    for (work.injected_languages[0..work.injected_language_count], 0..) |entry, i| {
+        counts.injected_language_regions[i] = entry.regions;
+        counts.injected_language_parses[i] = entry.parses;
+        counts.injected_language_cold_parses[i] = entry.cold_parses;
+    }
     counts.spans = result.spans.len;
     counts.conceal_spans = result.conceal_spans.len;
     counts.injection_ranges = result.injection_ranges.len;
@@ -409,9 +428,11 @@ fn measureCold(alloc: std.mem.Allocator, options: Options, fixture: []const u8, 
 
     var hl = try newHighlighter(alloc, options.language);
     defer hl.deinit();
+    var injections: InjectionLayers = .{};
+    defer injections.deinit();
 
-    for (0..options.warmup) |_| _ = try runParse(&hl, alloc, fixture, null);
-    for (samples) |*sample| sample.* = try runParse(&hl, alloc, fixture, null);
+    for (0..options.warmup) |_| _ = try runParse(&hl, alloc, fixture, null, &injections);
+    for (samples) |*sample| sample.* = try runParse(&hl, alloc, fixture, null, &injections);
     try report(out, options, name, line_count, fixture.len, "cold", samples);
 }
 
@@ -423,19 +444,21 @@ fn measureEdit(alloc: std.mem.Allocator, options: Options, fixture: []const u8, 
 
     var hl = try newHighlighter(alloc, options.language);
     defer hl.deinit();
+    var injections: InjectionLayers = .{};
+    defer injections.deinit();
 
     var source: std.ArrayListUnmanaged(u8) = .empty;
     defer source.deinit(alloc);
     try source.appendSlice(alloc, fixture);
-    _ = try runParse(&hl, alloc, source.items, null);
+    _ = try runParse(&hl, alloc, source.items, null, &injections);
 
     for (0..options.warmup + options.iterations) |i| {
         try applyDelta(alloc, &source, edit.insert);
-        const sample = try runParse(&hl, alloc, source.items, &.{edit.insert});
+        const sample = try runParse(&hl, alloc, source.items, &.{edit.insert}, &injections);
         if (i >= options.warmup) samples[i - options.warmup] = sample;
 
         try applyDelta(alloc, &source, edit.revert);
-        _ = try runParse(&hl, alloc, source.items, &.{edit.revert});
+        _ = try runParse(&hl, alloc, source.items, &.{edit.revert}, &injections);
     }
     if (!std.mem.eql(u8, source.items, fixture)) return error.RevertDidNotRestoreFixture;
     try report(out, options, name, line_count, fixture.len, edit.name, samples);
@@ -458,7 +481,9 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         const separator = if (i + 1 == counts.work.len) "" else ",";
         try out.print("\"{s}\":{{\"cursors\":{d},\"matches\":{d},\"captures\":{d}}}{s}", .{ @tagName(query), work.cursors, work.matches, work.captures, separator });
     }
-    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},", .{ counts.injection_regions, counts.injected_parses });
+    try out.print("}},\"injection_regions\":{d},\"injected_parses\":{d},\"injected_cold_parses\":{d},\"injected_layers_kept\":{d},\"injected_layers\":{d},", .{
+        counts.injection_regions, counts.injected_parses, counts.injected_cold_parses, counts.injected_layers_kept, counts.injected_layers,
+    });
     try out.print("\"spans\":{d},\"conceal_spans\":{d},\"injection_ranges\":{d},\"folds\":{d},", .{
         counts.spans, counts.conceal_spans, counts.injection_ranges, counts.folds,
     });
@@ -492,8 +517,8 @@ fn report(out: *std.Io.Writer, options: Options, name: []const u8, line_count: u
         for (samples, 0..) |sample, i| values[i] = if (l < sample.injected_language_count) sample.injected_languages[l].query_ns else 0;
         std.mem.sortUnstable(u64, values, {}, std.sort.asc(u64));
         const separator = if (l + 1 == first.injected_language_count) "" else ",";
-        try out.print("{{\"language\":\"{s}\",\"regions\":{d},\"parse_us\":{{\"min\":{d:.1},\"median\":{d:.1}}},\"query_us\":{{\"min\":{d:.1},\"median\":{d:.1}}}}}{s}", .{
-            entry.language, entry.regions, micros(parse_min), micros(parse_median), micros(values[0]), micros(values[values.len / 2]), separator,
+        try out.print("{{\"language\":\"{s}\",\"regions\":{d},\"parses\":{d},\"cold_parses\":{d},\"parse_us\":{{\"min\":{d:.1},\"median\":{d:.1}}},\"query_us\":{{\"min\":{d:.1},\"median\":{d:.1}}}}}{s}", .{
+            entry.language, entry.regions, first.counts.injected_language_parses[l], first.counts.injected_language_cold_parses[l], micros(parse_min), micros(parse_median), micros(values[0]), micros(values[values.len / 2]), separator,
         });
     }
     try out.print("]}}\n", .{});
@@ -526,12 +551,14 @@ fn runSynthetic(alloc: std.mem.Allocator) !void {
     defer hl.deinit();
 
     if (!hl.setLanguage("elixir")) return error.LanguageUnavailable;
-    try hl.parse(source.items);
+    var injections: InjectionLayers = .{};
+    defer injections.deinit();
+    try hl.parseFull(source.items, &injections);
 
     for (0..warmup_iterations) |i| {
         const edit = try mutateOneLine(alloc, &source, i);
-        try hl.parseIncremental(&.{edit}, source.items);
-        var result = try hl.highlightWithInjections();
+        try hl.parseIncremental(&.{edit}, source.items, &injections);
+        var result = try hl.highlightWithInjections(&injections);
         result.deinit();
     }
 
@@ -548,10 +575,10 @@ fn runSynthetic(alloc: std.mem.Allocator) !void {
         const edit = try mutateOneLine(alloc, &source, i + warmup_iterations);
 
         const start_ns = nanos();
-        try hl.parseIncremental(&.{edit}, source.items);
+        try hl.parseIncremental(&.{edit}, source.items, &injections);
         const parse_ns = nanos();
 
-        var result = try hl.highlightWithInjections();
+        var result = try hl.highlightWithInjections(&injections);
         const end_ns = nanos();
 
         parse_times[i] = micros(parse_ns - start_ns);

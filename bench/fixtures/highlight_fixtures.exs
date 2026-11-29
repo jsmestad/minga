@@ -11,12 +11,13 @@ defmodule Minga.Bench.HighlightFixtures do
 
     * `elixir` has an injection query, but these fixtures contain no `~H` or `~LVN` sigil, so it finds no region.
     * `markdown` has an injection query with active injections on every paragraph (`markdown_inline`) and on the
-      fenced Elixir code blocks, so every edit also parses the injected languages again.
+      fenced Elixir code blocks. Every edit highlights them all again, and reparses only the injected regions it
+      touched (#4487).
     * `go` has no injection query.
 
   Every fixture repeats one unit of code, so an edit at the start, middle and end of the file meets the same
-  syntax. Each unit has an anchor line, `total = ... + 42` in some form, and every edit is an insertion on an
-  anchor line:
+  syntax. Each unit has an anchor line, `total = ... + 42` in some form, and every edit but `paragraph` is an
+  insertion on an anchor line:
 
     * `start`, `middle`, `end`: insert `x` before `42` in the first, middle and last unit. The literal becomes an
       identifier, so highlights change on exactly one line.
@@ -25,9 +26,11 @@ defmodule Minga.Bench.HighlightFixtures do
     * `open_string`: open a string before the first operand of the middle unit's anchor: `"` in Elixir and in
       Markdown's fenced Elixir, a backquote (a raw string, the only kind that crosses lines) in Go. Every unit
       has an even number of quotes and no interpolation, so every later quote could pair the other way. In Go
-      the raw string runs to the end of the file, so highlights change on every line below. In Markdown the
-      fenced blocks are parsed as one injected tree, so they change in every fenced block below. The Elixir
+      the raw string runs to the end of the file, so highlights change on every line below. In Markdown every
+      fenced block is its own injected tree (#4487), so the string stays inside the edited block. The Elixir
       parser recovers from the stray quote within two lines, so the Elixir edit changes two lines.
+    * `paragraph` (Markdown only): insert `x` before `has` in the middle unit's paragraph. The anchor edits all
+      land in fenced Elixir; this one lands in a paragraph, whose inline Markdown is one injected region.
 
   Each unit also has one line longer than 140 columns, so a 140-column window with wrapping on wraps it.
 
@@ -153,8 +156,17 @@ defmodule Minga.Bench.HighlightFixtures do
         col: first_operand(middle_line),
         text: string_opener(language)
       }
-    ]
+    ] ++ paragraph_edit(language, lines, middle)
   end
+
+  # The paragraph of the unit whose anchor is `anchor`: the nearest line above it that starts with "Paragraph ".
+  defp paragraph_edit(:markdown, lines, anchor) do
+    line = Enum.find(anchor..0//-1, &String.starts_with?(Enum.at(lines, &1), "Paragraph "))
+    {col, _len} = :binary.match(Enum.at(lines, line), " has ")
+    [%{name: "paragraph", line: line, col: col + 1, text: "x"}]
+  end
+
+  defp paragraph_edit(_language, _lines, _anchor), do: []
 
   defp literal_edit(name, lines, line) do
     {col, _len} = :binary.match(Enum.at(lines, line), "42")

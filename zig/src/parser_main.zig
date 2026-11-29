@@ -156,10 +156,10 @@ fn run(hl: *highlighter_mod.Highlighter, stdout: *std.Io.Writer, alloc: std.mem.
 /// Map from buffer_id to per-buffer state.
 const BufferMap = std.AutoHashMapUnmanaged(u32, BufferState);
 
-/// Per-buffer state: keeps a mutable copy of the source, the parse tree,
-/// the language name and the injection ranges. Each buffer owns its tree
-/// and ranges independently so parsing buffer A never destroys buffer B's
-/// tree or answers a language query for B with A's embedded languages.
+/// Per-buffer state: keeps a mutable copy of the source, the parse tree, the injected-language trees, the language
+/// name and the injection ranges. Each buffer owns its trees and ranges independently so parsing buffer A never
+/// destroys buffer B's tree, reparses B's code blocks with A's trees, or answers a language query for B with A's
+/// embedded languages.
 const BufferState = struct {
     source: std.ArrayListUnmanaged(u8) = .empty,
     /// Owned copy of the language name (allocated from `alloc`).
@@ -172,6 +172,11 @@ const BufferState = struct {
     /// Whether the last injection ranges sent to the BEAM for this buffer were non-empty. The BEAM keeps the last
     /// ranges it received per buffer, so ranges that become empty must be sent once to replace them.
     injection_ranges_reported: bool = false,
+    /// The injected-language trees of this buffer's last highlight (#4487), in step with `tree`: every edit `tree`
+    /// receives, they receive too, and they go whenever `tree` is parsed from nothing or the injection ranges are
+    /// dropped. Unlike `tree`, they are never installed in the highlighter: every parse and highlight of this buffer
+    /// passes them explicitly, so no command can pair them with another buffer's text.
+    injections: highlighter_mod.InjectionLayers = .{},
 
     /// Replace the entire source (used by parse_buffer).
     fn setSource(self: *BufferState, alloc: std.mem.Allocator, content: []const u8) !void {
@@ -199,7 +204,7 @@ const BufferState = struct {
     }
 
     /// Install the owned name only after Tree-sitter accepts the grammar.
-    /// A different name drops the injection ranges produced using the old name's queries.
+    /// A different name drops the injection ranges and injected trees produced using the old name's queries.
     fn setLanguage(self: *BufferState, hl: *highlighter_mod.Highlighter, alloc: std.mem.Allocator, name: []const u8) !void {
         const changed = if (self.language_name) |old| !std.mem.eql(u8, old, name) else true;
         const copy = try alloc.dupe(u8, name);
@@ -207,12 +212,10 @@ const BufferState = struct {
         if (!hl.setLanguage(name)) return error.LanguageRejected;
         if (self.language_name) |old| alloc.free(old);
         self.language_name = copy;
-        if (changed) self.clearInjectionRanges(alloc);
+        if (changed) self.discardInjections(alloc);
         if (self.tree) |tree| {
-            if (c.ts_tree_language(tree) != hl.current_language) {
-                c.ts_tree_delete(tree);
-                self.tree = null;
-            }
+            // The injected trees are in step with the outer tree, so they go with it.
+            if (c.ts_tree_language(tree) != hl.current_language) self.discardTrees(alloc);
         }
     }
 
@@ -222,15 +225,29 @@ const BufferState = struct {
         self.injection_ranges = ranges;
     }
 
-    /// Drops the injection ranges when the buffer's text or language changed and no highlight describes it.
-    fn clearInjectionRanges(self: *BufferState, alloc: std.mem.Allocator) void {
+    /// Drops the injection ranges and the injected trees when the buffer's text or language changed and no highlight
+    /// describes it. The next highlight parses every injected layer from nothing.
+    fn discardInjections(self: *BufferState, alloc: std.mem.Allocator) void {
         self.replaceInjectionRanges(alloc, &.{});
+        self.injections.discard();
+    }
+
+    /// Drops the outer tree with the injected trees and injection ranges once they no longer describe the source,
+    /// as after an edit that could not be applied: nothing is reparsed from them, and the next parse starts from
+    /// nothing.
+    fn discardTrees(self: *BufferState, alloc: std.mem.Allocator) void {
+        if (self.tree) |t| {
+            c.ts_tree_delete(t);
+            self.tree = null;
+        }
+        self.discardInjections(alloc);
     }
 
     fn deinit(self: *BufferState, alloc: std.mem.Allocator) void {
         if (self.tree) |t| c.ts_tree_delete(t);
         if (self.language_name) |name| alloc.free(name);
-        self.clearInjectionRanges(alloc);
+        self.discardInjections(alloc);
+        self.injections.deinit();
         self.source.deinit(alloc);
     }
 };
@@ -310,7 +327,7 @@ fn handleCommand(
                 return;
             }
 
-            hl.parse(bs.source.items) catch |err| {
+            hl.parseFull(bs.source.items, &bs.injections) catch |err| {
                 std.log.err("parse_buffer: parse failed for buffer {d}: {}", .{ pb.buffer_id, err });
                 saveTreeToBuffer(hl, bs);
                 sendEmptyHighlight(bs, pb.buffer_id, pb.version, stdout, alloc) catch {};
@@ -507,27 +524,21 @@ fn handleEditBuffer(
     const bs = try getOrCreateBuffer(buffers, alloc, decoded.buffer_id);
 
     // Apply edits to stored source. If the deltas are stale (byte offsets
-    // don't match our source), discard the tree and ask the BEAM to send
-    // a full parse_buffer. Attempting to parse with mismatched source and
-    // tree causes memory corruption in tree-sitter.
+    // don't match our source), or an edit failed partway, discard the trees
+    // and ask the BEAM to send a full parse_buffer. Attempting to parse with
+    // mismatched source and tree causes memory corruption in tree-sitter.
     bs.applyEdits(alloc, decoded.edits) catch |err| {
-        if (err == error.StaleEdit) {
-            // Source and tree are out of sync. Delete the tree so the next
-            // parse_buffer from the BEAM starts fresh.
-            if (bs.tree) |t| {
-                c.ts_tree_delete(t);
-                bs.tree = null;
-            }
-            bs.source.clearRetainingCapacity();
-            bs.clearInjectionRanges(alloc);
-            std.log.warn("edit_buffer: stale deltas for buffer {d}, requesting full reparse", .{decoded.buffer_id});
+        // Source and trees are out of sync. Delete the trees so the next
+        // parse_buffer from the BEAM starts fresh.
+        bs.discardTrees(alloc);
+        bs.source.clearRetainingCapacity();
+        std.log.warn("edit_buffer: {s} for buffer {d}, requesting full reparse", .{ if (err == error.StaleEdit) "stale deltas" else @errorName(err), decoded.buffer_id });
 
-            // Tell the BEAM to resend the full buffer content.
-            var reparse_buf: [5]u8 = undefined;
-            const len = protocol.encodeRequestReparse(&reparse_buf, decoded.buffer_id) catch return;
-            protocol.writeMessage(stdout, reparse_buf[0..len]) catch return;
-            stdout.flush() catch {};
-        }
+        // Tell the BEAM to resend the full buffer content.
+        var reparse_buf: [5]u8 = undefined;
+        const len = protocol.encodeRequestReparse(&reparse_buf, decoded.buffer_id) catch return;
+        protocol.writeMessage(stdout, reparse_buf[0..len]) catch return;
+        stdout.flush() catch {};
         return;
     };
 
@@ -537,14 +548,16 @@ fn handleEditBuffer(
     // Activate this buffer (sets language, installs its tree for incremental parsing).
     if (!activateBuffer(hl, bs)) {
         std.log.err("edit_buffer: activation failed for buffer {d}", .{decoded.buffer_id});
+        // The source took the edits and neither tree did, so neither describes the source any more.
+        bs.discardTrees(alloc);
         sendEmptyHighlight(bs, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
         return;
     }
 
-    // Incremental parse using the patched source.
-    hl.parseIncremental(decoded.edits, bs.source.items) catch {
-        // Fallback: full parse on the patched source.
-        hl.parse(bs.source.items) catch |err| {
+    // Incremental parse using the patched source. The buffer's injected trees take the same edits.
+    hl.parseIncremental(decoded.edits, bs.source.items, &bs.injections) catch {
+        // Fallback: full parse on the patched source, which discards the injected trees.
+        hl.parseFull(bs.source.items, &bs.injections) catch |err| {
             std.log.err("edit_buffer: incremental and full parse failed for buffer {d}: {}", .{ decoded.buffer_id, err });
             saveTreeToBuffer(hl, bs);
             sendEmptyHighlight(bs, decoded.buffer_id, decoded.version, stdout, alloc) catch {};
@@ -561,7 +574,7 @@ fn handleEditBuffer(
     saveTreeToBuffer(hl, bs);
 }
 
-/// Handle a close_buffer command: free the buffer's state, tree and injection ranges.
+/// Handle a close_buffer command: free the buffer's state, trees and injection ranges.
 fn handleCloseBuffer(
     data: []const u8,
     alloc: std.mem.Allocator,
@@ -572,7 +585,7 @@ fn handleCloseBuffer(
 
     if (buffers.fetchRemove(buffer_id)) |kv| {
         var bs = kv.value;
-        // BufferState.deinit frees the tree (if any), injection ranges and source.
+        // BufferState.deinit frees the tree (if any), the injected trees, injection ranges and source.
         bs.deinit(alloc);
     }
 }
@@ -650,7 +663,8 @@ fn sendFoldResults(
 }
 
 /// Sends highlight results when configured, or an empty completion when highlighting is unavailable.
-/// The highlighted buffer `bs` takes the injection ranges of the result, or none when nothing was highlighted.
+/// The highlighted buffer `bs` takes the injection ranges and injected trees of the result, or none when nothing was
+/// highlighted.
 fn sendHighlightCompletion(
     hl: *highlighter_mod.Highlighter,
     bs: *BufferState,
@@ -661,7 +675,7 @@ fn sendHighlightCompletion(
 ) !void {
     if (hl.query == null) return sendEmptyHighlight(bs, buffer_id, version, stdout, alloc);
 
-    var result = hl.highlightWithInjections() catch |err| {
+    var result = hl.highlightWithInjections(&bs.injections) catch |err| {
         std.log.err("highlight generation failed for buffer {d}: {}", .{ buffer_id, err });
         return sendEmptyHighlight(bs, buffer_id, version, stdout, alloc);
     };
@@ -675,8 +689,8 @@ fn sendHighlightCompletion(
     try sendInjectionRanges(bs, buffer_id, stdout, alloc);
 }
 
-/// Sends an empty highlight for a buffer whose text was not highlighted, and drops the buffer's injection ranges,
-/// which no longer describe its text.
+/// Sends an empty highlight for a buffer whose text was not highlighted, and drops the buffer's injection ranges and
+/// injected trees, which no longer describe its text.
 fn sendEmptyHighlight(
     bs: *BufferState,
     buffer_id: u32,
@@ -684,7 +698,7 @@ fn sendEmptyHighlight(
     stdout: *std.Io.Writer,
     alloc: std.mem.Allocator,
 ) !void {
-    bs.clearInjectionRanges(alloc);
+    bs.discardInjections(alloc);
     try sendEmptyLineSpans(bs.source.items, buffer_id, version, stdout, alloc);
     try sendInjectionRanges(bs, buffer_id, stdout, alloc);
 }
@@ -1224,6 +1238,148 @@ test "parser: closing a buffer frees its injection ranges and keeps the other bu
     try testing.expectEqualStrings("elixir", try p.languageAt(2, offset));
 }
 
+// ── Injected trees per buffer (#4487) ───────────────────────────────────────
+
+const two_markdown_buffers_source =
+    \\# Notes
+    \\
+    \\A paragraph with *emphasis* and `code`.
+    \\
+    \\```elixir
+    \\x = "one"
+    \\```
+    \\
+    \\Last paragraph.
+    \\
+;
+
+/// Offsets in this text lie past the end of `two_markdown_buffers_source`, so deltas computed on it are stale there.
+const longer_than_two_markdown_buffers_source = two_markdown_buffers_source ++ @as([200]u8, @splat('\n'));
+
+/// Fails unless every live injected tree belongs to a buffer of `p`: no tree outlives the buffer state that held it.
+fn expectInjectedTreesOwnedByBuffers(p: *TestParser) !void {
+    var held: usize = 0;
+    var it = p.buffers.valueIterator();
+    while (it.next()) |bs| held += bs.injections.count();
+    try testing.expectEqual(held, highlighter_mod.live_injected_trees);
+}
+
+/// The highlight the last operation sent for `buffer_id` must describe a cold parse of `source` in a separate
+/// highlighter. A highlight builds its capture names from the source alone, so equal sources number them alike.
+fn expectSentSpansLikeColdParse(p: *TestParser, buffer_id: u32, source: []const u8) !void {
+    var cold = try highlighter_mod.Highlighter.init(testing.allocator);
+    defer cold.deinit();
+    try testing.expect(cold.setLanguage("markdown"));
+    try cold.parse(source);
+    var expected = try cold.highlightWithInjections(null);
+    defer expected.deinit();
+
+    var messages = MessageIterator{ .bytes = p.out.written() };
+    while (messages.next()) |payload| {
+        if (payload[0] != protocol.OP_HIGHLIGHT_LINE_SPANS) continue;
+        try testing.expectEqual(buffer_id, std.mem.readInt(u32, payload[1..5], .big));
+        try line_spans_test.expectFrameMatchesSpans(testing.allocator, payload, source, expected.spans);
+        return;
+    }
+    return error.NoLineSpans;
+}
+
+test "parser: two Markdown buffers edited alternately each keep their own injected trees" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const alloc = testing.allocator;
+
+    // The second buffer is the first with lines in front, so its regions sit at other offsets.
+    var sources = [2][]u8{
+        try alloc.dupe(u8, two_markdown_buffers_source),
+        try std.mem.concat(alloc, u8, &.{ "Intro.\n\n", two_markdown_buffers_source }),
+    };
+    defer for (sources) |source| alloc.free(source);
+    try p.open(1, "markdown", sources[0]);
+    try p.open(2, "markdown", sources[1]);
+    try testing.expectEqual(@as(usize, 4), p.buffers.getPtr(1).?.injections.count());
+    try testing.expectEqual(@as(usize, 5), p.buffers.getPtr(2).?.injections.count());
+    try expectInjectedTreesOwnedByBuffers(&p);
+
+    // Each step types one character into a paragraph or the code block of one buffer, alternating buffers.
+    const Step = struct { buffer: u32, at: []const u8 };
+    const steps = [_]Step{
+        .{ .buffer = 1, .at = "paragraph with" },
+        .{ .buffer = 2, .at = "one\"" },
+        .{ .buffer = 1, .at = "one\"" },
+        .{ .buffer = 2, .at = "Last paragraph" },
+        .{ .buffer = 1, .at = "Last paragraph" },
+        .{ .buffer = 2, .at = "paragraph with" },
+    };
+    for (steps) |step| {
+        const index = step.buffer - 1;
+        const other = p.buffers.getPtr(if (step.buffer == 1) 2 else 1).?;
+        // The other buffer's trees, which this edit must leave alone.
+        var other_trees: [8]*c.TSTree = undefined;
+        for (other.injections.layers.items, 0..) |layer, i| other_trees[i] = layer.tree;
+        const other_count = other.injections.count();
+
+        const source = sources[index];
+        const at: u32 = @intCast(std.mem.indexOf(u8, source, step.at).?);
+        try p.edit(step.buffer, source, at, "", "x");
+        const edited = try std.mem.concat(alloc, u8, &.{ source[0..at], "x", source[at..] });
+        alloc.free(source);
+        sources[index] = edited;
+
+        try expectSentSpansLikeColdParse(&p, step.buffer, edited);
+        const bs = p.buffers.getPtr(step.buffer).?;
+        // One layer took the edit and was reparsed with its own old tree; the others were kept.
+        try testing.expectEqual(highlighter_mod.LayerWork{ .kept = @intCast(bs.injections.count() - 1), .reparsed = 1, .parsed_cold = 0 }, bs.injections.last);
+        try testing.expectEqual(other_count, other.injections.count());
+        for (other.injections.layers.items, 0..) |layer, i| try testing.expectEqual(other_trees[i], layer.tree);
+        try expectInjectedTreesOwnedByBuffers(&p);
+    }
+}
+
+test "parser: injected trees are freed on close, language change, full parse, lost regions, stale edits and exit" {
+    {
+        var p = try TestParser.init();
+        defer p.deinit();
+        try p.open(1, "markdown", two_markdown_buffers_source);
+        try p.open(2, "markdown", two_markdown_buffers_source);
+        try testing.expect(highlighter_mod.live_injected_trees == 8);
+
+        // A full parse builds every layer again from nothing and frees the trees it replaces.
+        try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 3, .source = two_markdown_buffers_source } });
+        try testing.expectEqual(highlighter_mod.LayerWork{ .parsed_cold = 4 }, p.buffers.getPtr(1).?.injections.last);
+        try expectInjectedTreesOwnedByBuffers(&p);
+
+        // An edit that turns the code block into a paragraph drops its layer.
+        const fence: u32 = @intCast(std.mem.indexOf(u8, two_markdown_buffers_source, "```elixir").?);
+        try p.edit(1, two_markdown_buffers_source, fence, "```", "");
+        try testing.expect(p.buffers.getPtr(1).?.injections.count() < 4);
+        try expectInjectedTreesOwnedByBuffers(&p);
+
+        // Deltas that do not fit the source drop the buffer's trees.
+        try p.edit(2, longer_than_two_markdown_buffers_source, 200, "", "x");
+        try testing.expectEqual(@as(usize, 0), p.buffers.getPtr(2).?.injections.count());
+        try expectInjectedTreesOwnedByBuffers(&p);
+        try p.command(.{ .parse_buffer = .{ .buffer_id = 2, .version = 4, .source = two_markdown_buffers_source } });
+        try testing.expectEqual(@as(usize, 4), p.buffers.getPtr(2).?.injections.count());
+
+        // A buffer that changes language drops its injected trees with its injection ranges.
+        try p.command(.{ .set_language = .{ .buffer_id = 2, .name = "json" } });
+        try testing.expectEqual(@as(usize, 0), p.buffers.getPtr(2).?.injections.count());
+        try expectInjectedTreesOwnedByBuffers(&p);
+
+        // Closing a buffer frees its trees and leaves the other buffer's.
+        try p.open(2, "markdown", two_markdown_buffers_source);
+        const kept = p.buffers.getPtr(1).?.injections.count();
+        var id: [4]u8 = undefined;
+        std.mem.writeInt(u32, &id, 2, .big);
+        handleCloseBuffer(&id, testing.allocator, &p.buffers);
+        try testing.expectEqual(kept, highlighter_mod.live_injected_trees);
+        try expectInjectedTreesOwnedByBuffers(&p);
+    }
+    // At exit, every buffer is freed, and every tree with it.
+    try testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
+}
+
 // ── highlight_line_spans, the one highlight message of a parse (#4475) ───────
 
 const line_spans_test = @import("line_spans_test.zig");
@@ -1249,7 +1405,7 @@ fn expectOneLineSpans(p: *TestParser, buffer_id: u32, version: u32, source: []co
 fn highlightAgain(p: *TestParser, buffer_id: u32) !highlighter_mod.HighlightResult {
     const bs = p.buffers.getPtr(buffer_id) orelse return error.NoBuffer;
     try testing.expect(activateBuffer(&p.hl, bs));
-    return p.hl.highlightWithInjections();
+    return p.hl.highlightWithInjections(null);
 }
 
 test "parser: a parse and an edit each send one highlight_line_spans, matching the spans in memory" {
