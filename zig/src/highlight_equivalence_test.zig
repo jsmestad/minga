@@ -2552,3 +2552,87 @@ test "highlight equivalence: a highlight that runs out of memory partway frees e
     // The sweep reached allocations before, among and after the injected parses.
     try std.testing.expect(failures > 10);
 }
+
+/// Fails unless two trees have the same nodes at the same byte offsets and rows and columns, node for node.
+fn expectSameNodes(expected: c.TSNode, actual: c.TSNode) !void {
+    try std.testing.expectEqual(c.ts_node_symbol(expected), c.ts_node_symbol(actual));
+    try std.testing.expectEqual(c.ts_node_start_byte(expected), c.ts_node_start_byte(actual));
+    try std.testing.expectEqual(c.ts_node_end_byte(expected), c.ts_node_end_byte(actual));
+    try std.testing.expectEqual(c.ts_node_start_point(expected), c.ts_node_start_point(actual));
+    try std.testing.expectEqual(c.ts_node_end_point(expected), c.ts_node_end_point(actual));
+    const count = c.ts_node_child_count(expected);
+    try std.testing.expectEqual(count, c.ts_node_child_count(actual));
+    for (0..count) |i| try expectSameNodes(c.ts_node_child(expected, @intCast(i)), c.ts_node_child(actual, @intCast(i)));
+}
+
+test "highlight equivalence: a kept injected tree has the positions of a cold parse after edits that only move it" {
+    // A layer no edit touched is kept without a reparse; only `ts_tree_edit` moves it. Text typed earlier on the
+    // region's own line moves its columns, and new lines above it move its rows. Its nodes must then sit exactly
+    // where a cold parse puts them, not only produce the same spans.
+    const alloc = std.testing.allocator;
+    const original =
+        \\# Title *one*
+        \\
+        \\- item with *emphasis*
+        \\- another `item`
+        \\
+        \\> quoted *text*
+        \\
+    ;
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try std.testing.expect(cold.setLanguage("markdown"));
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    try hl.parseFull(original, &layers);
+    {
+        var first = try hl.highlightWithInjections(&layers);
+        defer first.deinit();
+    }
+    const layer_count = layers.count();
+    try std.testing.expectEqual(@as(usize, 4), layer_count);
+
+    const Step = struct { at: usize, text: []const u8 };
+    const steps = [_]Step{
+        // A second `#` before the heading's text: same line, the inline region moves one column right.
+        .{ .at = 0, .text = "#" },
+        // Two spaces before a list item's marker: the item's inline region moves two columns right.
+        .{ .at = std.mem.indexOf(u8, original, "- another").?, .text = "  " },
+        // A second quote marker right after the first: the quoted text moves one column right.
+        .{ .at = std.mem.indexOf(u8, original, "> quoted").? + 1, .text = ">" },
+        // New lines at the top move every region down two rows.
+        .{ .at = 0, .text = "\n\n" },
+    };
+    var source = try alloc.dupe(u8, original);
+    defer alloc.free(source);
+    for (steps) |step| {
+        // Offsets were taken in the original text, and every earlier insertion lies before them, except at offset 0.
+        const shift: usize = source.len - original.len;
+        const at = if (step.at == 0) 0 else step.at + shift;
+        const edit: Edit = .{ .kind = .insert_identifier, .start = at, .old_end = at, .text = step.text };
+        const edited = try applyEdit(alloc, source, edit);
+        try hl.parseIncremental(&.{editDelta(source, edited, edit)}, edited, &layers);
+        alloc.free(source);
+        source = edited;
+
+        var incremental = try hl.highlightWithInjections(&layers);
+        defer incremental.deinit();
+        try cold.parse(source);
+        var cold_layers: InjectionLayers = .{};
+        defer cold_layers.deinit();
+        var expected = try cold.highlightWithInjections(&cold_layers);
+        defer expected.deinit();
+        try std.testing.expect(sameResult(&expected, &incremental));
+
+        // Every layer was kept, and every kept tree has the cold parse's nodes, positions included.
+        try std.testing.expectEqual(highlighter_mod.LayerWork{ .kept = @intCast(layer_count) }, layers.last);
+        try std.testing.expectEqual(cold_layers.count(), layers.count());
+        for (layers.layers.items, cold_layers.layers.items) |kept, fresh| {
+            try std.testing.expectEqualStrings(fresh.language, kept.language);
+            try expectSameNodes(c.ts_tree_root_node(fresh.tree), c.ts_tree_root_node(kept.tree));
+        }
+    }
+}

@@ -98,7 +98,7 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
 
   defp parser_manager_loop(test_pid, generation) do
     receive do
-      {:"$gen_call", from, {:register_buffer_correlated, _buffer, _config}} ->
+      {:"$gen_call", from, {:register_buffer_correlated, _buffer, _config, _label}} ->
         GenServer.reply(from, EventCorrelation.new(generation, 0))
         parser_manager_loop(test_pid, generation)
 

@@ -24,10 +24,23 @@ defmodule Minga.Language.Highlight.LineSpans do
   Within a line, records keep the order of the spans in `highlight_spans`, which are sorted by start byte: the records of spans that started on earlier lines come first, then those of spans starting on the line.
 
   `Minga.Language.Highlight.LineSpans.Record` is the decoded form of one record.
+
+  ## The store
+
+  A `t()` holds one buffer's line binaries between results, so the editor can tell which lines changed without building styled segments for every line. Each line carries a revision stamp, and the store a revision counter that every change advances:
+
+    * `replace/2` takes the next result for the same text and stamps only the lines whose bytes differ, plus every line past the shorter of the two line counts.
+    * `reset/2` takes a result that cannot be compared line by line, and stamps every line.
+    * `splice/2` follows a buffer edit: the lines an edit replaced become new lines, the first of them keeping its old records as a stale stand-in until the next result, and every one of them stamped.
+
+  `changed_since/2` returns the lines stamped after a revision. It reads the stamp tuple once, so it costs one comparison per line and allocates only the lines it returns. The store keeps no history: a revision older than a line's stamp only means that line changed at some point since then.
+
+  The store always keeps the newest line binaries, even when they equal the old bytes, so only the newest result's binary stays referenced.
   """
 
   import Bitwise
 
+  alias Minga.Buffer.EditDelta
   alias Minga.Language.Highlight.LineSpans.Record
   alias Minga.Language.Highlight.Span
 
@@ -39,6 +52,216 @@ defmodule Minga.Language.Highlight.LineSpans do
 
   @typedoc "Every line's records, in line order, as `Minga.Parser.Protocol` slices them from one message."
   @type lines :: tuple()
+
+  @typedoc "A point in the store's history. Every change to the store moves to a later revision."
+  @type revision :: non_neg_integer()
+
+  @typedoc """
+  One buffer's line binaries, each line's revision stamp, the newest revision, and how many lines have at least one record.
+  """
+  @type t :: %__MODULE__{
+          lines: lines(),
+          stamps: tuple(),
+          revision: revision(),
+          record_lines: non_neg_integer()
+        }
+
+  @enforce_keys [:lines, :stamps, :revision, :record_lines]
+  defstruct @enforce_keys
+
+  @doc "Returns a store of `line_count` lines with no records, every line stamped with revision 0."
+  @spec new(non_neg_integer()) :: t()
+  def new(line_count) when is_integer(line_count) and line_count >= 0 do
+    %__MODULE__{
+      lines: :erlang.make_tuple(line_count, <<>>),
+      stamps: :erlang.make_tuple(line_count, 0),
+      revision: 0,
+      record_lines: 0
+    }
+  end
+
+  @doc """
+  Takes the next result for the text the store describes.
+
+  A line is stamped with the new revision when its bytes differ from the stored line, and so is every line past the shorter of the two line counts. Other lines keep their stamps. Every line takes the new binary.
+  """
+  @spec replace(t(), lines()) :: t()
+  def replace(%__MODULE__{lines: old, stamps: stamps, revision: revision}, lines)
+      when is_tuple(lines) do
+    next = revision + 1
+    common = min(tuple_size(old), tuple_size(lines))
+    {new_stamps, record_lines} = compare_lines(old, stamps, lines, common, next, 0, [], 0)
+
+    %__MODULE__{
+      lines: lines,
+      stamps: new_stamps,
+      revision: next,
+      record_lines: record_lines
+    }
+  end
+
+  @doc "Takes a result that cannot be compared with the stored lines, and stamps every line with the new revision."
+  @spec reset(t(), lines()) :: t()
+  def reset(%__MODULE__{revision: revision}, lines) when is_tuple(lines) do
+    next = revision + 1
+
+    %__MODULE__{
+      lines: lines,
+      stamps: :erlang.make_tuple(tuple_size(lines), next),
+      revision: next,
+      record_lines: count_record_lines(lines, tuple_size(lines) - 1, 0)
+    }
+  end
+
+  @doc """
+  Follows a buffer edit given as ascending, disjoint line splices that address the lines before it (`Minga.Buffer.EditDelta.line_splices/1`).
+
+  Each splice's `delete_count` lines become `insert_count` lines. The first new line keeps the records of the first line it replaced, as a stale stand-in until the next result; the others have no records. Every new line is stamped with the new revision. A splice that reaches past the stored lines replaces only the lines there are.
+  """
+  @spec splice(t(), [EditDelta.line_splice()]) :: t()
+  def splice(%__MODULE__{} = store, []), do: store
+
+  def splice(%__MODULE__{} = store, splices) when is_list(splices) do
+    next = store.revision + 1
+
+    {spliced, _shift} =
+      Enum.reduce(splices, {%{store | revision: next}, 0}, fn splice, {store, shift} ->
+        splice_one(store, splice, shift)
+      end)
+
+    spliced
+  end
+
+  @doc "Returns the lines stamped after `revision`, ascending."
+  @spec changed_since(t(), revision()) :: [non_neg_integer()]
+  def changed_since(%__MODULE__{stamps: stamps}, revision) when is_integer(revision),
+    do: stamped_after(stamps, revision, tuple_size(stamps) - 1, [])
+
+  @doc "Decodes the records of the line at `index`. A line past the stored lines has none."
+  @spec records(t(), non_neg_integer()) :: [Record.t()]
+  def records(%__MODULE__{} = store, index), do: records(line_binary(store, index))
+
+  @doc "Returns the binary of the line at `index`, or an empty binary past the stored lines."
+  @spec line_binary(t(), non_neg_integer()) :: line()
+  def line_binary(%__MODULE__{lines: lines}, index)
+      when is_integer(index) and index >= 0 and index < tuple_size(lines),
+      do: elem(lines, index)
+
+  def line_binary(%__MODULE__{}, index) when is_integer(index) and index >= 0, do: <<>>
+
+  @doc "Returns every stored line binary, in line order."
+  @spec lines(t()) :: lines()
+  def lines(%__MODULE__{lines: lines}), do: lines
+
+  @doc "Returns the newest revision."
+  @spec revision(t()) :: revision()
+  def revision(%__MODULE__{revision: revision}), do: revision
+
+  @doc "Returns the number of stored lines."
+  @spec line_count(t()) :: non_neg_integer()
+  def line_count(%__MODULE__{lines: lines}), do: tuple_size(lines)
+
+  @doc "Returns whether any line has a record, without reading the lines."
+  @spec any_records?(t()) :: boolean()
+  def any_records?(%__MODULE__{record_lines: record_lines}), do: record_lines > 0
+
+  @spec compare_lines(
+          lines(),
+          tuple(),
+          lines(),
+          non_neg_integer(),
+          revision(),
+          non_neg_integer(),
+          [revision()],
+          non_neg_integer()
+        ) :: {tuple(), non_neg_integer()}
+  defp compare_lines(_old, _stamps, lines, _common, _next, index, acc, record_lines)
+       when index == tuple_size(lines),
+       do: {acc |> :lists.reverse() |> List.to_tuple(), record_lines}
+
+  defp compare_lines(old, stamps, lines, common, next, index, acc, record_lines) do
+    line = elem(lines, index)
+
+    stamp =
+      if index < common and elem(old, index) == line, do: elem(stamps, index), else: next
+
+    compare_lines(
+      old,
+      stamps,
+      lines,
+      common,
+      next,
+      index + 1,
+      [stamp | acc],
+      record_lines + record_line(line)
+    )
+  end
+
+  @spec count_record_lines(lines(), integer(), non_neg_integer()) :: non_neg_integer()
+  defp count_record_lines(_lines, -1, count), do: count
+
+  defp count_record_lines(lines, index, count),
+    do: count_record_lines(lines, index - 1, count + record_line(elem(lines, index)))
+
+  @spec record_line(line()) :: 0 | 1
+  defp record_line(<<>>), do: 0
+  defp record_line(_line), do: 1
+
+  # Applies one splice, addressed in the lines before the edit, to a store that took the splices before it.
+  # `shift` is the net number of lines those splices added.
+  @spec splice_one(t(), EditDelta.line_splice(), integer()) :: {t(), integer()}
+  defp splice_one(%__MODULE__{lines: lines} = store, {start, delete_count, insert_count}, shift) do
+    at = min(start + shift, tuple_size(lines))
+    delete_count = min(delete_count, tuple_size(lines) - at)
+    removed = for index <- at..(at + delete_count - 1)//1, do: elem(lines, index)
+    inserted = inserted_lines(removed, insert_count)
+
+    record_lines =
+      store.record_lines - Enum.sum_by(removed, &record_line/1) +
+        Enum.sum_by(inserted, &record_line/1)
+
+    spliced = %{
+      store
+      | lines: replace_range(lines, at, delete_count, inserted),
+        stamps:
+          replace_range(
+            store.stamps,
+            at,
+            delete_count,
+            List.duplicate(store.revision, insert_count)
+          ),
+        record_lines: record_lines
+    }
+
+    {spliced, shift + insert_count - delete_count}
+  end
+
+  # The first new line stands in with the records of the first line it replaced; the others have none.
+  @spec inserted_lines([line()], non_neg_integer()) :: [line()]
+  defp inserted_lines(_removed, 0), do: []
+
+  defp inserted_lines([stand_in | _rest], insert_count),
+    do: [stand_in | List.duplicate(<<>>, insert_count - 1)]
+
+  defp inserted_lines([], insert_count), do: List.duplicate(<<>>, insert_count)
+
+  # A keystroke replaces one line with one line, which needs one element written instead of a rebuilt tuple.
+  @spec replace_range(tuple(), non_neg_integer(), non_neg_integer(), list()) :: tuple()
+  defp replace_range(tuple, at, 1, [item]), do: put_elem(tuple, at, item)
+
+  defp replace_range(tuple, at, delete_count, items) do
+    {before, rest} = tuple |> Tuple.to_list() |> Enum.split(at)
+    List.to_tuple(before ++ items ++ Enum.drop(rest, delete_count))
+  end
+
+  @spec stamped_after(tuple(), revision(), integer(), [non_neg_integer()]) :: [non_neg_integer()]
+  defp stamped_after(_stamps, _revision, -1, acc), do: acc
+
+  defp stamped_after(stamps, revision, index, acc) when elem(stamps, index) > revision,
+    do: stamped_after(stamps, revision, index - 1, [index | acc])
+
+  defp stamped_after(stamps, revision, index, acc),
+    do: stamped_after(stamps, revision, index - 1, acc)
 
   @doc "Bytes of one record on the wire."
   @spec record_size() :: pos_integer()

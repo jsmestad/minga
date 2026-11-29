@@ -8,7 +8,9 @@ defmodule Minga.Parser.ParseSyncTest do
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
+  alias Minga.Parser.InFlight
   alias Minga.Parser.ParseScheduler
+  alias Minga.Parser.PortLifecycle
   alias Minga.Parser.ParseSync
   alias Minga.Parser.Protocol
   alias Minga.Parser.RequestHandler
@@ -47,10 +49,10 @@ defmodule Minga.Parser.ParseSyncTest do
       |> ParseSync.put_requests(requests)
       |> ParseSync.handle_snapshot(port, full_snapshot(buffer, request_token))
 
-    parse_timeout = work.scheduler.timeout_token
-    assert {:parse, _ref} = parse_timeout
+    # The written parse is watched by the stall timer of its unit, not by an admission timeout.
+    assert work.scheduler.timeout_token == nil
+    assert {_barrier, {:parse, ^buffer, _generation, 1, 1}} = InFlight.head(work.in_flight)
     assert ParseSync.handle_timeout(work, buffer, {:snapshot, token}) == :ok
-    assert ParseSync.handle_timeout(work, buffer, parse_timeout) == :restart_port
     assert ParseSync.complete_parse(work, port, buffer, 2) == :stale
     refute_received {:request_sync_snapshot, _, ^buffer, _}
 
@@ -65,9 +67,8 @@ defmodule Minga.Parser.ParseSyncTest do
     assert {:ok, %BufferRegistration{phase: {:awaiting_snapshot, ^next_token}}} =
              BufferRegistry.fetch(work.buffers, buffer)
 
-    assert ParseSync.handle_timeout(work, buffer, parse_timeout) == :ok
     assert ParseSync.complete_parse(work, port, buffer, 1) == :stale
-    ParseSync.reset_admission(work)
+    ParseSync.port_lost(work)
     Port.close(port)
   end
 
@@ -112,18 +113,25 @@ defmodule Minga.Parser.ParseSyncTest do
     closed_port = open_port()
     Port.close(closed_port)
 
-    requests = RequestHandler.flush_buffer(closed_port, requests, work.buffers, buffer)
+    {requests, in_flight} =
+      RequestHandler.flush_buffer(closed_port, requests, work.in_flight, work.buffers, buffer)
+
     assert_receive {^failed_tag, nil}
+    refute InFlight.busy?(in_flight)
     requests = RequestHandler.timeout(requests, failed_token)
     refute_received {^failed_tag, _}
 
     port = open_port()
     tag = make_ref()
     requests = fenced_request(requests, buffer, make_ref(), tag)
-    requests = RequestHandler.flush_buffer(port, requests, work.buffers, buffer)
+
+    {requests, in_flight} =
+      RequestHandler.flush_buffer(port, requests, in_flight, work.buffers, buffer)
 
     expected = Protocol.encode_request_indent(id, 1, 0)
     assert_receive {^port, {:data, ^expected}}
+    assert {_barrier, {:request, ^buffer, _generation, 0}} = InFlight.head(in_flight)
+    PortLifecycle.reset_units(in_flight)
 
     assert {:noreply, _} = RequestHandler.reply(requests, 1, :answer)
     assert_receive {^tag, :answer}

@@ -38,4 +38,41 @@ defmodule Minga.Parser.BufferRegistryTest do
     assert {^new_id, ^monitor, registry} = BufferRegistry.unregister(registry, buffer)
     assert BufferRegistry.resolve(registry, new_id) == nil
   end
+
+  test "eviction keeps held registrations, with their holds and strikes, and evicts the rest" do
+    config = %BufferConfig{language: "elixir"}
+    [quarantined, refused, idle] = for _ <- 1..3, do: spawn(fn -> :ok end)
+
+    registry =
+      Enum.reduce([quarantined, refused, idle], BufferRegistry.new(), fn pid, registry ->
+        {_id, :new, registry} = BufferRegistry.register(registry, pid, config, 0)
+        registry
+      end)
+
+    registry = update(registry, quarantined, &held/1)
+    registry = update(registry, refused, &BufferRegistration.refuse_requests/1)
+
+    {evicted, registry} = BufferRegistry.evict_inactive(registry, [], 10, 1_000)
+
+    assert [{^idle, _id, nil}] = evicted
+
+    assert {:ok, %BufferRegistration{phase: {:quarantined, :until_restart}} = kept} =
+             BufferRegistry.fetch(registry, quarantined)
+
+    assert kept.strikes == BufferRegistration.max_strikes()
+
+    assert {:ok, %BufferRegistration{requests: :refused}} =
+             BufferRegistry.fetch(registry, refused)
+  end
+
+  defp update(registry, pid, transition) do
+    {:ok, registration} = BufferRegistry.fetch(registry, pid)
+    BufferRegistry.put(registry, pid, transition.(registration))
+  end
+
+  defp held(registration) do
+    Enum.reduce(1..BufferRegistration.max_strikes(), registration, fn strike, registration ->
+      BufferRegistration.quarantine(registration, strike)
+    end)
+  end
 end
