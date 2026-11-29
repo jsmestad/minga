@@ -205,10 +205,7 @@ public final class ThemeColors {
     public var treeSecondaryFg: Color { treeFg.opacity(0.78) }
     public var treeMutedFg: Color { treeFg.opacity(0.62) }
     public var treeDisabledFg: Color { treeFg.opacity(0.42) }
-    // Inactive tab content derives from the active tab foreground so it stays
-    // legible and theme-correct. The active/inactive distinction is carried by
-    // the active tab's background fill and top accent bar, so the inactive
-    // label sits at the "secondary" tier rather than the darkest flat color.
+    // Inactive tab icons use secondary ink. Labels use full ink; the fill and top accent bar mark the active tab.
     public var tabSecondaryFg: Color { tabActiveFg.opacity(0.78) }
     public var agentSecondaryFg: Color { agentTextFg.opacity(0.78) }
     public var agentMutedFg: Color { agentTextFg.opacity(0.62) }
