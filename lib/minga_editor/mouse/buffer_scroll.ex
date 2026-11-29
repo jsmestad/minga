@@ -93,7 +93,9 @@ defmodule MingaEditor.Mouse.BufferScroll do
 
   @spec advance_logical(Window.t(), pid(), integer()) :: {Window.t(), Buffer.position()}
   defp advance_logical(window, buffer, delta) do
-    {Window.scroll_viewport(window, delta, Buffer.line_count(buffer)), Buffer.cursor(buffer)}
+    # An unwrapped viewport counts rows, and a closed fold shows one row for all the lines it covers.
+    rows = MingaEditor.FoldMap.visible_line_count(window.fold_map, Buffer.line_count(buffer))
+    {Window.scroll_viewport(window, delta, rows), Buffer.cursor(buffer)}
   end
 
   @spec advance_wrapped(State.t(), Window.t(), pid(), integer()) ::

@@ -1093,6 +1093,279 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
   end
 
+  describe "closed folds (#4388)" do
+    # Closes the fold over `first..last` in the active window, as `zc` on its first line does.
+    defp close_fold(state, first, last), do: close_folds(state, [{first, last}])
+
+    defp close_folds(%{editor: editor} = state, folds) do
+      ranges = Enum.map(folds, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
+
+      update_active_window(state, editor, fn window ->
+        Enum.reduce(folds, MingaEditor.Window.set_fold_ranges(window, ranges), fn {first, _last},
+                                                                                  window ->
+          MingaEditor.Window.fold_at(window, first)
+        end)
+      end)
+    end
+
+    defp open_fold(%{editor: editor} = state, line),
+      do: update_active_window(state, editor, &MingaEditor.Window.unfold_at(&1, line))
+
+    defp update_active_window(state, editor, fun) do
+      windows = editor.workspace.windows
+      window = fun.(Map.fetch!(windows.map, windows.active))
+      windows = %{windows | map: Map.put(windows.map, windows.active, window)}
+      %{state | editor: %{editor | workspace: %{editor.workspace | windows: windows}}}
+    end
+
+    defp count_full_hydrations(fun) do
+      test_pid = self()
+      handler = {__MODULE__, :fold_hydration, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :full_hydration],
+        fn _event, _measurements, metadata, _config ->
+          # Telemetry runs in the process that emits it; other tests hydrate concurrently.
+          if self() == test_pid, do: send(test_pid, {:hydrated, metadata.reason})
+        end,
+        nil
+      )
+
+      result = fun.()
+      :telemetry.detach(handler)
+      {result, hydration_reasons([])}
+    end
+
+    defp hydration_reasons(acc) do
+      receive do
+        {:hydrated, reason} -> hydration_reasons([reason | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+
+    defp splice_shapes(model),
+      do:
+        Enum.map(
+          model.row_delta.splices,
+          &{&1.start_index, &1.delete_count, length(&1.insert_rows)}
+        )
+
+    test "closing a fold in a resident window is one splice, and the window stays resident" do
+      state = warm(resident_state(300))
+      plain_rows = fresh_resident_frame(state.editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> build_frame(close_fold(state, 100, 180)) end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 220}
+      assert splice_shapes(model) == [{100, 81, 1}]
+
+      [%Row{row_type: :fold_start, source_lines: 81} = header] =
+        hd(model.row_delta.splices).insert_rows
+
+      assert header.text =~ "80 lines"
+
+      # The store holds the rows before the fold, its header, and the rows after it, unchanged.
+      folded_rows = fresh_resident_frame(state.editor).rows
+      assert Enum.count(folded_rows) == 220
+      assert Enum.take(folded_rows, 100) == Enum.take(plain_rows, 100)
+      assert Enum.at(folded_rows, 100).row_id == header.row_id
+
+      assert Enum.map(Enum.drop(folded_rows, 101), &{&1.row_id, &1.content_hash}) ==
+               Enum.map(Enum.drop(plain_rows, 181), &{&1.row_id, &1.content_hash})
+    end
+
+    # What a frontend shows from a windowed frame: the rows it was sent, its cursor, and its gutter marks.
+    defp windowed_view(model) do
+      %{
+        rows: Enum.map(model.rows, &{&1.buf_line, &1.row_type, &1.row_id, &1.text}),
+        cursor: if(model.cursor_visible, do: {model.cursor_row, model.cursor_col}),
+        gutter: Enum.map(model.gutter.entries, &{&1.buf_line, &1.display_type})
+      }
+    end
+
+    # What a frontend shows from a resident frame. It holds every row, finds each row's line by adding up the
+    # counts before it, finds its top row from the committed anchor line, and draws a gutter mark on each row
+    # that stands for a line: the override for that line, or a plain mark.
+    defp resident_view(model) do
+      {rows, _next_line} =
+        Enum.map_reduce(model.rows, 0, fn row, next_line ->
+          {{next_line, row}, next_line + Row.source_lines(row)}
+        end)
+
+      viewport = model.geometry.viewport
+
+      top =
+        Enum.find_index(rows, fn {line, row} -> line + Row.source_lines(row) > viewport.top end)
+
+      shown = Enum.slice(rows, top, viewport.rows)
+      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
+      cursor = model.resident_semantics.cursor
+
+      %{
+        rows: Enum.map(shown, fn {line, row} -> {line, row.row_type, row.row_id, row.text} end),
+        cursor:
+          if(cursor.eligible and cursor.row >= top and cursor.row < top + viewport.rows,
+            do: {cursor.row - top, cursor.col}
+          ),
+        gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
+      }
+    end
+
+    # The first frame of a fresh state is windowed and the second is resident, for the same editor state.
+    defp both_views(line_count, folds, cursor) do
+      editor = resident_state(line_count)
+      :ok = BufferProcess.move_to(editor.workspace.buffers.active, cursor)
+
+      state = %{
+        editor: editor,
+        renderer: RendererState.new(editor_pid: nil, pipeline: &RenderPipeline.run/1)
+      }
+
+      state = close_folds(state, folds)
+
+      {windowed, state} = build_frame(state)
+      {resident, _state} = build_frame(state)
+      assert windowed.row_store_mode == :windowed
+      assert {:resident, _rows} = resident.row_store_mode
+      {windowed_view(windowed), resident_view(resident), resident, windowed}
+    end
+
+    for {name, folds, cursors} <- [
+          {"a fold in the middle", [{100, 180}], [0, 95, 100, 181, 200, 299]},
+          {"a fold on the first line", [{0, 40}], [0, 41, 150]},
+          {"a fold that ends on the last line", [{250, 299}], [0, 240, 250]},
+          {"two folds next to each other", [{100, 120}, {121, 140}], [99, 100, 121, 141, 250]},
+          {"a fold that hides one line", [{100, 101}], [99, 100, 102]}
+        ],
+        cursor <- cursors do
+      test "#{name}, cursor on line #{cursor}: the resident frame shows what the windowed frame shows" do
+        {windowed, resident, model, windowed_model} =
+          both_views(300, unquote(folds), {unquote(cursor), 3})
+
+        # The top a frontend is told is the source line of its first row, in both kinds of frame.
+        {first_line, _type, _id, _text} = hd(windowed.rows)
+        assert windowed_model.geometry.viewport.top == first_line
+        assert model.geometry.viewport.top == first_line
+
+        assert resident.rows == windowed.rows
+        assert resident.cursor == windowed.cursor
+        assert resident.gutter == windowed.gutter
+
+        hidden = Enum.sum_by(unquote(folds), fn {first, last} -> last - first end)
+        assert model.row_store_mode == {:resident, 300 - hidden}
+        assert model.geometry.viewport.total_lines == 300
+        assert model.geometry.viewport.total_visual_rows == 300 - hidden
+        assert model.gutter.entries.line_count == 300
+      end
+    end
+
+    # Fetches and hydrations made by this process while `fun` runs.
+    defp measure_frame(fun) do
+      owner = self()
+      handler = {__MODULE__, :fold_gate, make_ref()}
+
+      :ok =
+        :telemetry.attach_many(
+          handler,
+          [[:minga, :render, :line_fetch], [:minga, :render, :full_hydration]],
+          fn event, measurements, metadata, _config ->
+            if self() == owner,
+              do: send(owner, {:render_measurement, event, measurements, metadata})
+          end,
+          nil
+        )
+
+      result = fun.()
+      :telemetry.detach(handler)
+      measurements = drain_render_measurements([])
+
+      {result,
+       %{
+         fetched: sum_measurement(measurements, [:minga, :render, :line_fetch], :lines_fetched),
+         hydrations: sum_measurement(measurements, [:minga, :render, :full_hydration], :count)
+       }}
+    end
+
+    defp rows_composed(model),
+      do: model.row_delta.splices |> Enum.map(&length(&1.insert_rows)) |> Enum.sum()
+
+    test "with 50 closed folds in 5,000 lines, an edit costs one row and a fold change costs its own rows" do
+      # A 20-line fold every 100 lines: lines 10 to 29, 110 to 129, and so on.
+      folds = for index <- 0..49, do: {index * 100 + 10, index * 100 + 29}
+      rows = 5_000 - 50 * 19
+
+      state = resident_state(5_000)
+
+      state = %{
+        editor: state,
+        renderer: RendererState.new(editor_pid: nil, pipeline: &RenderPipeline.run/1)
+      }
+
+      state = warm(close_folds(state, folds))
+      buffer = state.editor.workspace.buffers.active
+
+      # A typed character on a visible line between two folds.
+      BufferProcess.move_to(buffer, {2_555, 0})
+      BufferProcess.insert_text(buffer, "Z")
+      {{model, state}, cost} = measure_frame(fn -> build_frame(state) end)
+
+      assert model.row_store_mode == {:resident, rows}
+      assert cost.hydrations == 0
+      assert rows_composed(model) == 1
+      assert cost.fetched <= 2
+
+      # Opening one fold builds the 20 rows of its lines and reads no more than those lines and the viewport's.
+      open = %{state | editor: open_fold(%{editor: state.editor}, 2_510).editor}
+      {{model, state}, cost} = measure_frame(fn -> build_frame(open) end)
+
+      assert model.row_store_mode == {:resident, rows + 19}
+      assert cost.hydrations == 0
+      assert rows_composed(model) == 20
+      assert cost.fetched <= 20 + 12
+
+      # Closing it again builds one header.
+      closed = %{state | editor: close_folds(%{editor: state.editor}, folds).editor}
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(closed) end)
+
+      assert model.row_store_mode == {:resident, rows}
+      assert cost.hydrations == 0
+      assert rows_composed(model) == 1
+      assert cost.fetched <= 20 + 12
+    end
+
+    test "the wheel stops at the last page of rows, not of lines" do
+      state = warm(close_fold(warm(resident_state(300)), 100, 180))
+      id = state.editor.workspace.windows.active
+
+      # 300 lines show as 220 rows. A long wheel scroll must stop where the last 220th row is at the bottom.
+      editor = Mouse.handle_scroll_batch(state.editor, id, 5_000, :down)
+      {model, _state} = build_frame(%{state | editor: editor})
+
+      viewport = model.geometry.viewport
+      assert viewport.total_visual_rows == 220
+      shown = resident_view(fresh_resident_frame(editor)).rows
+      assert length(shown) == viewport.rows
+      assert {299, :normal, _id, _text} = Enum.at(shown, viewport.rows - 1)
+    end
+
+    test "opening the fold puts its lines back with one splice" do
+      state = warm(close_fold(warm(resident_state(300)), 100, 180))
+      plain_rows = fresh_resident_frame(open_fold(state, 100).editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> build_frame(open_fold(state, 100)) end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 300}
+      assert splice_shapes(model) == [{100, 1, 81}]
+      assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+  end
+
   defp fresh_resident_frame(editor) do
     {_arming_frame, state} = build_frame(editor)
     {model, _state} = build_frame(Map.put(state, :keyframe?, true))
@@ -2108,6 +2381,23 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert stored_rows(state) == fresh_rows(state)
     end
 
+    for {name, lines} <- [
+          {"above the fold", [5]},
+          {"below the fold", [20]},
+          {"on both sides of it", [20, 5]}
+        ] do
+      test "a folded window: an edit #{name} drawn before its buffer change paints every row as a fresh frame does" do
+        state = lettered_state(false, fold: {8, 10})
+        edits = insert_lines(state, unquote(lines))
+
+        {edit_frame, state} = build_frame(state)
+        assert {:resident, _rows} = edit_frame.row_store_mode
+
+        state = state |> follow_edits(edits) |> settled_rows()
+        assert stored_rows(state) == fresh_rows(state)
+      end
+    end
+
     test "the same edits drawn after their buffer changes paint every row as a fresh frame does" do
       state = lettered_state(false)
       edits = insert_lines(state, @eighteen)
@@ -2183,10 +2473,10 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {"a pasted block", {1, 2, 1, 2, "x\ny\nz"}, 1..3}
     ]
 
-    # Each window the windowed path paints: past the residence limit, folded, and folded with wrapping.
+    # Each window the windowed path paints: past the residence limit, and folded with wrapping. An unwrapped
+    # folded window is resident (#4388); its case is with the resident ones above.
     @windowed_windows [
       {"a buffer too large for residence", [lines: 65_600, width: 4], false},
-      {"a folded window", [width: 4, fold: {8, 10}], false},
       {"a folded wrapped window", [width: 4, fold: {8, 10}], true}
     ]
 
