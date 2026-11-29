@@ -215,11 +215,11 @@ fn applyDelta(alloc: std.mem.Allocator, source: *std.ArrayListUnmanaged(u8), del
 
 /// Deterministic work of one parse: query-cursor work per query, results produced, and bytes the parser writes.
 const Counts = struct {
-    work: [std.meta.fields(WorkQuery).len]highlighter_mod.QueryWork = undefined,
+    work: [@typeInfo(WorkQuery).@"enum".field_names.len]highlighter_mod.QueryWork = undefined,
     injection_regions: u64 = 0,
     injected_parses: u64 = 0,
     /// Regions per injected language, in parse order; the names are in `Sample.injected_languages`.
-    injected_language_regions: [8]u64 = [_]u64{0} ** 8,
+    injected_language_regions: [8]u64 = @splat(0),
     spans: u64 = 0,
     conceal_spans: u64 = 0,
     injection_ranges: u64 = 0,
@@ -260,7 +260,7 @@ const Bytes = struct {
 
 /// `total` is the edit's parser work. The two request stages are the on-request queries, measured after it.
 const Stage = enum { parse, highlights, injected_parse, injected_query, encode_highlights, encode_line_spans, folds, total, request_textobject_target, request_document_symbols };
-const stage_count = std.meta.fields(Stage).len;
+const stage_count = @typeInfo(Stage).@"enum".field_names.len;
 
 const Sample = struct {
     counts: Counts,
@@ -275,7 +275,7 @@ const frame_prefix = 4;
 /// parse of the current source.
 fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edits: ?[]const protocol.EditDelta) !Sample {
     var counts = Counts{};
-    var ns = [_]u64{0} ** stage_count;
+    var ns: [stage_count]u64 = @splat(0);
     hl.resetWork();
 
     const started = nanos();
@@ -330,14 +330,14 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     counts.conceal_spans = result.conceal_spans.len;
     counts.injection_ranges = result.injection_ranges.len;
 
-    ns[@intFromEnum(Stage.parse)] = parsed - started;
-    ns[@intFromEnum(Stage.highlights)] = highlighted - parsed;
-    ns[@intFromEnum(Stage.injected_parse)] = work.injected_parse_ns;
-    ns[@intFromEnum(Stage.injected_query)] = work.injected_query_ns;
-    ns[@intFromEnum(Stage.encode_highlights)] = encoded - highlighted;
-    ns[@intFromEnum(Stage.encode_line_spans)] = line_encoded - encoded;
-    ns[@intFromEnum(Stage.folds)] = finished - line_encoded;
-    ns[@intFromEnum(Stage.total)] = finished - started;
+    ns[@backingInt(Stage.parse)] = parsed - started;
+    ns[@backingInt(Stage.highlights)] = highlighted - parsed;
+    ns[@backingInt(Stage.injected_parse)] = work.injected_parse_ns;
+    ns[@backingInt(Stage.injected_query)] = work.injected_query_ns;
+    ns[@backingInt(Stage.encode_highlights)] = encoded - highlighted;
+    ns[@backingInt(Stage.encode_line_spans)] = line_encoded - encoded;
+    ns[@backingInt(Stage.folds)] = finished - line_encoded;
+    ns[@backingInt(Stage.total)] = finished - started;
 
     var sample = Sample{ .counts = counts, .ns = ns, .injected_languages = work.injected_languages, .injected_language_count = work.injected_language_count };
     try runRequests(hl, alloc, source, &sample);
@@ -369,8 +369,8 @@ fn runRequests(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, s
     sample.counts.requests.symbols = symbols.len;
     sample.counts.requests.symbols_bytes = symbol_bytes.len + frame_prefix;
 
-    sample.ns[@intFromEnum(Stage.request_textobject_target)] = targeted - started;
-    sample.ns[@intFromEnum(Stage.request_document_symbols)] = finished - targeted;
+    sample.ns[@backingInt(Stage.request_textobject_target)] = targeted - started;
+    sample.ns[@backingInt(Stage.request_document_symbols)] = finished - targeted;
 }
 
 // ── Fixture benchmark ──────────────────────────────────────────────────────
@@ -579,8 +579,7 @@ fn buildElixirSource(alloc: std.mem.Allocator) !std.ArrayListUnmanaged(u8) {
     errdefer source.deinit(alloc);
 
     for (0..line_count_synthetic) |i| {
-        const line = try std.fmt.allocPrint(
-            alloc,
+        const line = try alloc.print(
             "def render_row_{d}(value), do: value |> Kernel.+({d}) |> Integer.to_string() # benchmark line {d}\n",
             .{ i, i, i },
         );

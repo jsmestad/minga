@@ -214,7 +214,7 @@ fn runOwnedShell(args: []const [:0]const u8) !u8 {
         if (waitid(1, @intCast(pid), &info, wait_options) != 0) {
             return error.ShellWaitFailed;
         }
-        if (output_drained and @intFromEnum(info.signo) != 0) break;
+        if (output_drained and @backingInt(info.signo) != 0) break;
     }
 
     // Ensure the entire process group is dead before reaping the leader.
@@ -231,7 +231,7 @@ fn runOwnedShell(args: []const [:0]const u8) !u8 {
     }
     const raw: u32 = @bitCast(status);
     if (posix.W.IFEXITED(raw)) return posix.W.EXITSTATUS(raw);
-    return 128 + @as(u8, @intCast(@intFromEnum(posix.W.TERMSIG(raw))));
+    return 128 + @as(u8, @intCast(@backingInt(posix.W.TERMSIG(raw))));
 }
 
 fn runHook(alloc: std.mem.Allocator, command: []const u8, payload: []const u8, timeout_ms: u64) !RunResult {
@@ -244,7 +244,7 @@ fn runHook(alloc: std.mem.Allocator, command: []const u8, payload: []const u8, t
     const devnull = try posix.openatZ(posix.AT.FDCWD, "/dev/null", .{ .ACCMODE = .WRONLY }, 0);
     defer closeFd(devnull);
 
-    const command_z = try alloc.dupeZ(u8, command);
+    const command_z = try alloc.dupeSentinel(u8, command, 0);
     defer alloc.free(command_z);
 
     const pid = try forkPid();
@@ -471,9 +471,9 @@ test "stderr capture appends truncation marker once" {
     var cap = StderrCapture.init();
     defer cap.deinit(std.testing.allocator);
 
-    const chunk = "0123456789abcdef" ** 5000;
-    try cap.append(std.testing.allocator, chunk);
-    try cap.append(std.testing.allocator, chunk);
+    const chunk: [80_000]u8 = @splat('x');
+    try cap.append(std.testing.allocator, &chunk);
+    try cap.append(std.testing.allocator, &chunk);
 
     try std.testing.expect(cap.truncated);
     try std.testing.expect(cap.buf.items.len <= stderr_limit + truncation_marker.len);

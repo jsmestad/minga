@@ -101,7 +101,7 @@ const Stats = struct {
     /// Edits whose parse reused an old tree, the way the parser process handles `edit_buffer`.
     incremental_parses: usize = 0,
     edits: usize = 0,
-    edits_by_kind: [@typeInfo(EditKind).@"enum".fields.len]usize = @splat(0),
+    edits_by_kind: [@typeInfo(EditKind).@"enum".field_names.len]usize = @splat(0),
     known_failures_seen: [known_failures.len]bool = @splat(false),
     /// Results whose highlight_line_spans frame was checked against their spans.
     line_span_checks: usize = 0,
@@ -156,7 +156,7 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     try std.testing.expect(stats.line_span_checks > stats.edits);
     for (stats.edits_by_kind, 0..) |count, kind| {
         if (count > 0) continue;
-        std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @enumFromInt(kind)))});
+        std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @fromBackingInt(@intCast(kind))))});
         return error.VacuousProperty;
     }
 }
@@ -165,7 +165,7 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
 /// tree, so the reparse is incremental.
 fn reparse(hl: *Highlighter, before: []const u8, edited: []const u8, edit: Edit, stats: *Stats) !void {
     stats.edits += 1;
-    stats.edits_by_kind[@intFromEnum(edit.kind)] += 1;
+    stats.edits_by_kind[@backingInt(edit.kind)] += 1;
     if (hl.tree != null) stats.incremental_parses += 1;
     try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited);
 }

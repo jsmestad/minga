@@ -3,15 +3,9 @@
 /// Available on macOS and Linux via libc. Used by the predicate evaluator
 /// for `#match?` / `#not-match?` predicates in tree-sitter queries.
 ///
-/// On Linux/glibc, `regex_t` is opaque to Zig's `@cImport` (`@sizeOf`
-/// fails). The real size comes from `regex_sizeof.c`, a tiny C file that
-/// the C compiler resolves from system headers. This is the idiomatic Zig
-/// pattern for opaque C struct allocation.
+/// When the translated libc leaves `regex_t` opaque, the C compiler supplies its size from `<regex.h>` in `regex_sizeof.c`.
 const std = @import("std");
-const c = @cImport({
-    @cInclude("regex.h");
-    @cInclude("stdlib.h");
-});
+const c = @import("parser_c");
 
 pub const CompiledRegex = c.regex_t;
 

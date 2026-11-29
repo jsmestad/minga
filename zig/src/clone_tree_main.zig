@@ -364,14 +364,14 @@ pub const PathBuf = struct {
 };
 
 fn errno() c.E {
-    return @enumFromInt(c._errno().*);
+    return @fromBackingInt(@intCast(c._errno().*));
 }
 
 /// Writes one diagnostic line and returns the classified failure.
 fn fail(operation: Operation, path: *const PathBuf, err: ?c.E) Failure {
     var line: [path_max + 128]u8 = undefined;
     const message = if (err) |code|
-        std.fmt.bufPrint(&line, "minga-clone-tree: {s} {s}: {s} ({d})\n", .{ @tagName(operation), path.z(), errnoName(code), @intFromEnum(code) })
+        std.fmt.bufPrint(&line, "minga-clone-tree: {s} {s}: {s} ({d})\n", .{ @tagName(operation), path.z(), errnoName(code), @backingInt(code) })
     else
         std.fmt.bufPrint(&line, "minga-clone-tree: {s} {s}\n", .{ @tagName(operation), path.z() });
     writeStderr(message catch "minga-clone-tree: failed\n");
@@ -382,7 +382,7 @@ fn fail(operation: Operation, path: *const PathBuf, err: ?c.E) Failure {
 /// A `clonefile(2)` failure names both paths, because either one can be the cause.
 fn failClone(source: *const PathBuf, target: *const PathBuf, err: c.E) Failure {
     var line: [2 * path_max + 128]u8 = undefined;
-    const message = std.fmt.bufPrint(&line, "minga-clone-tree: clonefile {s} -> {s}: {s} ({d})\n", .{ source.z(), target.z(), errnoName(err), @intFromEnum(err) });
+    const message = std.fmt.bufPrint(&line, "minga-clone-tree: clonefile {s} -> {s}: {s} ({d})\n", .{ source.z(), target.z(), errnoName(err), @backingInt(err) });
     writeStderr(message catch "minga-clone-tree: clonefile failed\n");
 
     return classify(.clonefile, err);

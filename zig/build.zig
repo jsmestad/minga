@@ -17,7 +17,8 @@ fn ensureGeneratedZigArtifacts(b: *std.Build) void {
     var missing_count: usize = 0;
 
     for (generated_zig_artifacts) |artifact| {
-        if (b.build_root.handle.access(b.graph.io, artifact.path, .{})) |_| {} else |err| switch (err) {
+        b.dependOnFileMetadata(b.path(artifact.path));
+        if (b.root.access(b.graph.io, artifact.path, .{})) |_| {} else |err| switch (err) {
             error.FileNotFound => {
                 missing[missing_count] = artifact;
                 missing_count += 1;
@@ -145,6 +146,13 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
 
+    // Translate the same platform headers with the pinned Zig toolchain, without a separate build dependency.
+    const parser_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/parser_bindings.h"),
+        .target = target,
+        .optimize = optimize,
+    }).createModule();
+
     // ── Parser executable (tree-sitter only) ──────────────────────────────
     // The Zig renderer (libvaxis/zigzag) was removed in #2223. This build now
     // produces the parser, POSIX transport helpers, and highlight benchmark.
@@ -159,7 +167,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     parser_exe.root_module.addOptions("build_options", parser_options);
-    parser_exe.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
+    parser_exe.root_module.addImport("parser_c", parser_c);
     parser_exe.root_module.link_libc = true;
     parser_exe.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
     parser_exe.root_module.linkLibrary(ts_lib);
@@ -192,6 +200,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     shell_output_reader_exe.root_module.link_libc = true;
+    if (target.result.os.tag == .macos) {
+        const darwin_select = b.addTranslateC(.{
+            .root_source_file = b.path("src/shell_output_reader_darwin.h"),
+            .target = target,
+            .optimize = optimize,
+        });
+        shell_output_reader_exe.root_module.addImport("darwin_select", darwin_select.createModule());
+    }
     b.installArtifact(shell_output_reader_exe);
 
     // ── Clone tree (copy-on-write clone for agent overlays) ──────────────
@@ -233,7 +249,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     parser_tests.root_module.addOptions("build_options", parser_options);
-    parser_tests.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
+    parser_tests.root_module.addImport("parser_c", parser_c);
     parser_tests.root_module.link_libc = true;
     parser_tests.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
     parser_tests.root_module.linkLibrary(ts_lib);
@@ -262,7 +278,7 @@ pub fn build(b: *std.Build) void {
         .filters = &.{"query guard:"},
     });
     query_check_tests.root_module.addOptions("build_options", parser_options);
-    query_check_tests.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
+    query_check_tests.root_module.addImport("parser_c", parser_c);
     query_check_tests.root_module.link_libc = true;
     query_check_tests.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
     query_check_tests.root_module.linkLibrary(ts_lib);
@@ -311,14 +327,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     highlight_bench.root_module.addOptions("build_options", bench_options);
-    highlight_bench.root_module.addIncludePath(b.path("vendor/tree-sitter/include"));
+    highlight_bench.root_module.addImport("parser_c", parser_c);
     highlight_bench.root_module.link_libc = true;
     highlight_bench.root_module.addCSourceFile(.{ .file = b.path("src/regex_sizeof.c"), .flags = &.{"-std=c11"} });
     highlight_bench.root_module.linkLibrary(ts_lib);
     for (grammar_libs) |gl| highlight_bench.root_module.linkLibrary(gl);
 
     const run_highlight_bench = b.addRunArtifact(highlight_bench);
-    if (b.args) |args| run_highlight_bench.addArgs(args);
+    run_highlight_bench.addPassthruArgs();
     const highlight_bench_step = b.step("highlight-bench", "Run tree-sitter highlight benchmark");
     highlight_bench_step.dependOn(&run_highlight_bench.step);
 

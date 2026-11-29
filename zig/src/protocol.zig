@@ -559,7 +559,7 @@ pub const StructuralNavAction = enum(u8) {
 
     /// Returns the ancestor depth this action names, or null for the four relative moves.
     pub fn ancestorDepth(self: StructuralNavAction) ?u8 {
-        const value = @intFromEnum(self);
+        const value = @backingInt(self);
         if (value < ancestor_base) return null;
         return value - ancestor_base;
     }
@@ -1109,7 +1109,7 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
         OP_SET_CURSOR_SHAPE => {
             if (rest.len < 1) return error.Malformed;
             switch (rest[0]) {
-                inline CURSOR_BLOCK, CURSOR_BEAM, CURSOR_UNDERLINE => |v| return .{ .set_cursor_shape = @enumFromInt(v) },
+                inline CURSOR_BLOCK, CURSOR_BEAM, CURSOR_UNDERLINE => |v| return .{ .set_cursor_shape = @fromBackingInt(@intCast(v)) },
                 else => return error.Malformed,
             }
         },
@@ -1382,7 +1382,7 @@ fn decodeStructuralNavAction(action: u8) !StructuralNavAction {
         1 => .first_child,
         2 => .next_sibling,
         3 => .prev_sibling,
-        StructuralNavAction.ancestor_base...255 => @enumFromInt(action),
+        StructuralNavAction.ancestor_base...255 => @fromBackingInt(@intCast(action)),
         else => error.Malformed,
     };
 }
@@ -2295,7 +2295,7 @@ test "all generated GUI render opcodes are accounted for by TUI semantic noops" 
         &[_]u8{ OP_GUI_SIGNATURE_HELP, 0 },
         &[_]u8{ OP_GUI_FLOAT_POPUP, 0 },
         &[_]u8{ OP_GUI_SPLIT_SEPARATORS, 0, 0, 0, 0 },
-        &([_]u8{OP_GUI_GIT_STATUS} ++ ([_]u8{0} ** 38)),
+        &([_]u8{OP_GUI_GIT_STATUS} ++ @as([38]u8, @splat(0))),
         &[_]u8{ OP_GUI_AGENT_CONTEXT, 0, 0 },
         &[_]u8{ OP_GUI_HOVER_ACTION, 0, 1, 0 },
         &[_]u8{ OP_GUI_CONFIG_STATE, 0, 0 },
@@ -2945,7 +2945,7 @@ test "commandSize: gui_git_status packet" {
 }
 
 test "commandSize: minimal gui_git_status packet" {
-    const data = [_]u8{OP_GUI_GIT_STATUS} ++ ([_]u8{0} ** 38) ++ [_]u8{OP_COMMIT_FRAME};
+    const data = [_]u8{OP_GUI_GIT_STATUS} ++ @as([38]u8, @splat(0)) ++ [_]u8{OP_COMMIT_FRAME};
     try std.testing.expectEqual(data.len - 1, commandSize(&data));
 }
 
@@ -3445,7 +3445,7 @@ test "decode request_textobject_target" {
 }
 
 test "decode request_textobject_target rejects an unknown direction" {
-    var data: [21]u8 = [_]u8{0} ** 21;
+    var data: [21]u8 = @splat(0);
     data[0] = OP_REQUEST_TEXTOBJECT_TARGET;
     data[18] = 2;
 
@@ -3572,7 +3572,7 @@ fn expectBorrowsFrame(payload: anytype, frame: []const u8) !void {
         return;
     }
     switch (@typeInfo(T)) {
-        .@"struct" => |info| inline for (info.fields) |field| try expectBorrowsFrame(@field(payload, field.name), frame),
+        .@"struct" => |info| inline for (info.field_names) |name| try expectBorrowsFrame(@field(payload, name), frame),
         .@"union" => switch (payload) {
             inline else => |inner| try expectBorrowsFrame(inner, frame),
         },
@@ -4087,7 +4087,7 @@ const FramingContract = struct {
     /// it rather than returning error.UnknownOpcode. Probed with a generous zero
     /// body so length guards do not falsely report Malformed for a framed opcode.
     fn isFramed(op: u8) bool {
-        var buf: [1 + max_probe]u8 = [_]u8{0} ** (1 + max_probe);
+        var buf: [1 + max_probe]u8 = @splat(0);
         buf[0] = op;
         if (decodeCommand(&buf)) |_| {
             return true;
@@ -4129,9 +4129,9 @@ test "framing contract: every parser-stream opcode is exactly framed" {
     // The comptime walk over every opcode export grows with the protocol; give it headroom.
     @setEvalBranchQuota(10_000);
     var framed: usize = 0;
-    inline for (@typeInfo(opcodes).@"struct".decls) |decl| {
-        comptime if (decl.name.len < 3 or !std.mem.eql(u8, decl.name[0..3], "OP_")) continue;
-        const value = @field(opcodes, decl.name);
+    inline for (@typeInfo(opcodes).@"struct".decl_names) |name| {
+        comptime if (name.len < 3 or !std.mem.eql(u8, name[0..3], "OP_")) continue;
+        const value = @field(opcodes, name);
         comptime if (@TypeOf(value) != u8) continue;
 
         if (FramingContract.isFramed(value)) {
@@ -4144,7 +4144,7 @@ test "framing contract: every parser-stream opcode is exactly framed" {
                         "zero-filled body within {d} bytes frames exactly; its sizer/decoder " ++
                         "likely mis-frames or needs nonzero structure. Fix the framing or add " ++
                         "a FramingContract override.\n",
-                    .{ decl.name, value, FramingContract.max_probe },
+                    .{ name, value, FramingContract.max_probe },
                 );
                 return error.UnframedOpcode;
             };
