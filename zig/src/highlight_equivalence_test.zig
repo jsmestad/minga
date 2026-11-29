@@ -1,14 +1,15 @@
 //! Property tests for incremental highlighting (#4471).
 //!
-//! The parser process reparses an edited buffer incrementally and, for an edit confined to one line, re-queries only
-//! that line and reuses its cached spans for the rest of the file. Each defect in that path (#4454) produced spans that
-//! differ from a full parse of the same bytes, and only a comparison with a cold parse could see it. These tests apply
-//! generated edit sequences to a fixture for every grammar that has a highlight query and compare the spans after every
-//! edit with a cold parse of the same bytes.
+//! The parser process reparses an edited buffer incrementally, reusing the buffer's old tree, and then runs the full
+//! highlight query on the new tree. It used to re-query only the edited line and reuse cached spans for the rest; each
+//! defect of that shortcut (#4454, #4471) produced spans that differ from a full parse of the same bytes, and only a
+//! comparison with a cold parse could see them. These tests apply generated edit sequences to a fixture for every
+//! grammar that has a highlight query and compare the spans after every edit with a cold parse of the same bytes.
 //!
-//! The edits are shaped like the defects: delimiter tokens of the grammar (quotes, comment openers and closers, block
-//! openers) inserted or deleted near line starts, line ends and just after block openers, newlines inserted, and line
-//! breaks deleted. Every case is generated from a fixed seed that the failure message prints, so one case replays alone.
+//! The edits are shaped like those defects: delimiter tokens of the grammar (quotes, comment openers and closers, block
+//! openers) inserted or deleted near line starts, line ends and just after block openers, newlines inserted, line
+//! breaks deleted, and identifiers renamed in place, which changes no syntax but can flip a query predicate. Every case
+//! is generated from a fixed seed that the failure message prints, so one case replays alone.
 
 const std = @import("std");
 const highlighter_mod = @import("highlighter.zig");
@@ -29,7 +30,7 @@ const two_buffer_steps = 16;
 /// Lines prepended to the fixture to make the second buffer: every span sits at a different offset than in the first.
 const second_buffer_prefix = "\n\n\n";
 
-const EditKind = enum { insert_delimiter, delete_delimiter, insert_newline, join_lines, insert_identifier };
+const EditKind = enum { insert_delimiter, delete_delimiter, insert_newline, join_lines, insert_identifier, rename_identifier };
 
 const Edit = struct {
     kind: EditKind,
@@ -51,15 +52,11 @@ const Grammar = struct {
 
 /// Why an incremental result differed from a cold parse.
 const MismatchClass = enum {
-    /// The incremental parse built a different syntax tree than a cold parse, and the highlighter turned that tree into
-    /// the same spans a full query gives. The difference comes from tree-sitter, not from the highlighter.
+    /// The incremental reparse built a different syntax tree than a cold parse, and the spans equal a full query of
+    /// the incremental tree. The difference is tree-sitter's, not the highlighter's.
     incremental_tree,
-    /// The trees are equal and the changed-line query ran, and the only difference is zero-width spans outside the
-    /// edited line that cover zero-width nodes of the tree, such as a MISSING token. The edit added or removed such a
-    /// node there, `ts_tree_get_changed_ranges` did not report it, and so the guard in `parseIncremental` let the
-    /// changed-line query run. The highlighter is at fault: its guard trusts the changed ranges for zero-width nodes.
-    unreported_zero_width_node,
-    /// The highlighter returned spans that a full query of its own tree does not give.
+    /// The spans differ from a full query of the tree they came from. Every edit runs the full query, so this is a
+    /// highlighter defect.
     highlighter,
 };
 
@@ -76,50 +73,33 @@ const KnownFailure = struct {
 
 const Scope = enum { single_buffer, two_buffer };
 
-// Found by this property on main when #4471 landed, and re-derived after the fixes of the line boundary merge and the
-// injection predicates. Each entry is the first generated case that reaches it. A failure prints the entry to add, and
-// an entry that no case reproduces any more fails the test with the entry to delete.
-//
-// incremental_tree: tree-sitter's error recovery after an incremental edit keeps a different ERROR structure than a
-// parse of the same bytes from nothing, so the highlights differ until the next full parse. The test accepts an entry
-// only after it proves the class: the incremental spans must equal a full query of the incremental tree, so a
-// highlighter defect behind a tree difference still fails.
-//
-// unreported_zero_width_node: the edit added a zero-width node outside the edited line, which
-// `ts_tree_get_changed_ranges` does not report, so the changed-line query ran and missed the node's span. The test
-// accepts an entry only when the trees are equal and every differing span is zero-width and covers a zero-width node,
-// so the difference colors no text. The vim scanner adds a zero-width comment node at the start of the next line.
+// Places where tree-sitter's incremental reparse builds a different tree than a parse of the same bytes from nothing:
+// after an incremental edit, its error recovery can keep a different ERROR structure, so the highlights differ until
+// the next full parse of the buffer. Every edit runs the full highlight query, so for these cases the spans equal a
+// full query of the incremental tree by construction; the test still checks that, and what the property really
+// asserts for them is that nothing other than the tree differs. Each entry is the first generated case that reaches
+// it. A failure prints the entry to add, and an entry that no case reproduces any more fails with the entry to delete.
 const known_failures = [_]KnownFailure{
     .{ .scope = .single_buffer, .language = "typescript", .kind = .insert_delimiter, .class = .incremental_tree },
-    .{ .scope = .single_buffer, .language = "bash", .kind = .insert_identifier, .class = .incremental_tree },
-    .{ .scope = .single_buffer, .language = "bash", .kind = .join_lines, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "c", .kind = .delete_delimiter, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "c", .kind = .insert_identifier, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "dart", .kind = .insert_delimiter, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .single_buffer, .language = "dart", .kind = .insert_newline, .class = .incremental_tree },
     .{ .scope = .single_buffer, .language = "dart", .kind = .join_lines, .class = .incremental_tree },
-    .{ .scope = .single_buffer, .language = "vim", .kind = .delete_delimiter, .class = .unreported_zero_width_node },
+    .{ .scope = .single_buffer, .language = "sql", .kind = .insert_delimiter, .class = .incremental_tree },
     .{ .scope = .two_buffer, .language = "dart", .kind = .delete_delimiter, .class = .incremental_tree },
-    .{ .scope = .two_buffer, .language = "dart", .kind = .insert_delimiter, .class = .incremental_tree },
-    .{ .scope = .two_buffer, .language = "dart", .kind = .insert_identifier, .class = .incremental_tree },
+    .{ .scope = .two_buffer, .language = "dart", .kind = .rename_identifier, .class = .incremental_tree },
 };
 
 const Stats = struct {
-    /// Edits after which the changed-line query could run: a one-line change with a filled span cache and no active
-    /// injection, in a language with an injection query.
-    changed_line_shortcuts: [grammars.len]usize = @splat(0),
-    /// Two-buffer steps that switched buffers right before such an edit, while the span cache held the other buffer's
-    /// spans. A span cache shared by the two buffers would be merged into this one there.
-    buffer_switches_before_shortcut: [grammars.len]usize = @splat(0),
+    /// Edits whose parse reused an old tree, the way the parser process handles `edit_buffer`.
+    incremental_parses: usize = 0,
+    edits: usize = 0,
+    edits_by_kind: [@typeInfo(EditKind).@"enum".fields.len]usize = @splat(0),
     known_failures_seen: [known_failures.len]bool = @splat(false),
 };
-
-/// Grammars whose fixtures must reach the changed-line query and the buffer switch before it; without them the
-/// property says nothing about those paths.
-const shortcut_grammars = [_][]const u8{ "elixir", "rust", "javascript" };
-
-fn shortcutCouldRun(hl: *const Highlighter) bool {
-    return hl.injection_query != null and hl.has_changed_range and hl.cached_highlight_spans.len > 0 and !hl.cached_has_active_injections;
-}
 
 test "highlight equivalence: every grammar with a highlight query has a fixture" {
     var hl = try Highlighter.init(std.testing.allocator);
@@ -144,7 +124,7 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     for (grammars, 0..) |grammar, grammar_index| {
         // Activating a language compiles its queries, which costs far more than the parses. Each grammar gets one
         // highlighter for the incremental path and one for the cold parses, and every case starts with a parse from
-        // nothing, so no case sees the tree or the span cache of the case before it.
+        // nothing, so no case sees the tree of the case before it.
         var hl = try Highlighter.init(alloc);
         defer hl.deinit();
         var cold = try Highlighter.init(alloc);
@@ -163,12 +143,23 @@ test "highlight equivalence: generated edits in one buffer and in two buffers hi
     }
 
     try expectKnownFailuresReproduce(stats);
-    for (shortcut_grammars) |name| {
-        const index = grammarIndex(name).?;
-        if (stats.changed_line_shortcuts[index] > 0 and stats.buffer_switches_before_shortcut[index] > 0) continue;
-        std.debug.print("generated edits of {s} no longer reach the changed-line query ({d} edits) or a buffer switch before it ({d} steps)\n", .{ name, stats.changed_line_shortcuts[index], stats.buffer_switches_before_shortcut[index] });
+    // Every edit must have reached the incremental reparse; a parse from nothing would make the comparison vacuous.
+    try std.testing.expect(stats.edits > 0);
+    try std.testing.expectEqual(stats.edits, stats.incremental_parses);
+    for (stats.edits_by_kind, 0..) |count, kind| {
+        if (count > 0) continue;
+        std.debug.print("no generated edit is of kind {s}\n", .{@tagName(@as(EditKind, @enumFromInt(kind)))});
         return error.VacuousProperty;
     }
+}
+
+/// Applies `edit` through `parseIncremental` and counts it, after checking that the highlighter holds the buffer's old
+/// tree, so the reparse is incremental.
+fn reparse(hl: *Highlighter, before: []const u8, edited: []const u8, edit: Edit, stats: *Stats) !void {
+    stats.edits += 1;
+    stats.edits_by_kind[@intFromEnum(edit.kind)] += 1;
+    if (hl.tree != null) stats.incremental_parses += 1;
+    try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited);
 }
 
 /// Case `cases_per_grammar` of each grammar is its two-buffer case.
@@ -202,8 +193,7 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
         const edit = generateEdit(rng, grammar, source);
         const edited = try applyEdit(alloc, source, edit);
 
-        try hl.parseIncremental(&.{editDelta(source, edited, edit)}, edited);
-        if (shortcutCouldRun(hl)) stats.changed_line_shortcuts[grammar_index] += 1;
+        try reparse(hl, source, edited, edit, stats);
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
 
@@ -219,8 +209,7 @@ fn runSingleBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index
     }
 }
 
-/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight that fills the
-/// span cache.
+/// What the parser process does for `parse_buffer`: a parse without an old tree, then a full highlight.
 fn parseFromNothing(hl: *Highlighter, source: []const u8) !void {
     try hl.parse(source);
     var result = try hl.highlightWithInjections();
@@ -237,7 +226,6 @@ const BufferSlot = struct {
         hl.tree = self.tree;
         self.tree = null;
         hl.current_source = self.source;
-        hl.useHighlightCacheFor(self.id);
     }
 
     fn save(self: *BufferSlot, hl: *Highlighter) void {
@@ -271,9 +259,7 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
         slot.save(hl);
     }
 
-    // The buffer of each step comes from the generator, so some steps stay on one buffer and reuse its span cache and
-    // others switch buffers right before an edit that may use the changed-line query.
-    var previous: usize = slots.len - 1;
+    // The buffer of each step comes from the generator, so some steps stay on one buffer and others switch buffers.
     for (0..two_buffer_steps) |step| {
         const index = rng.uintLessThan(u64, slots.len);
         const slot = &slots[index];
@@ -281,16 +267,11 @@ fn runTwoBufferCase(alloc: std.mem.Allocator, hl: *Highlighter, grammar_index: u
         const edited = try applyEdit(alloc, slot.source, edit);
         const before = slot.source;
 
-        // Whether the cache still holds the other buffer's spans in a form the changed-line query would merge.
-        const other_buffer_cache = index != previous and hl.cached_highlight_spans.len > 0 and !hl.cached_has_active_injections;
         slot.install(hl);
         defer slot.save(hl);
-        try hl.parseIncremental(&.{editDelta(before, edited, edit)}, edited);
+        try reparse(hl, before, edited, edit, stats);
         slot.source = edited;
         defer alloc.free(before);
-        if (shortcutCouldRun(hl)) stats.changed_line_shortcuts[grammar_index] += 1;
-        if (other_buffer_cache and hl.has_changed_range and hl.injection_query != null) stats.buffer_switches_before_shortcut[grammar_index] += 1;
-        previous = index;
 
         var incremental = try hl.highlightWithInjections();
         defer incremental.deinit();
@@ -327,11 +308,9 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
     if (sameResult(&expected, incremental)) return .equal;
 
     const trees_equal = sameTree(hl.tree.?, cold.tree.?);
-    const class: MismatchClass = if (trees_equal)
-        (if (onlyUnreportedZeroWidthNodes(hl, expected.spans, incremental.spans)) .unreported_zero_width_node else .highlighter)
-    else class: {
-        // The trees differ. A full query of the incremental tree, with no changed range, is what the highlighter must
-        // have returned for that tree; only then is the difference tree-sitter's and not the highlighter's.
+    const class: MismatchClass = if (trees_equal) .highlighter else class: {
+        // The trees differ. A full query of a copy of the incremental tree in a second highlighter is what the
+        // highlighter must have returned for that tree; only then is the difference tree-sitter's.
         c.ts_tree_delete(cold.tree.?);
         cold.tree = c.ts_tree_copy(hl.tree.?);
         var reference = try cold.highlightWithInjections();
@@ -353,42 +332,6 @@ fn compareWithColdParse(hl: *Highlighter, incremental: *const HighlightResult, c
     reportMismatch(class, trees_equal, &cold_again, incremental, source, failure);
 
     return error.IncrementalHighlightDiffersFromColdParse;
-}
-
-/// True when the changed-line query ran and every span in one result but not the other is a zero-width span outside the
-/// edited line that covers a zero-width node of the tree both results come from.
-fn onlyUnreportedZeroWidthNodes(hl: *Highlighter, expected: []const Span, actual: []const Span) bool {
-    if (!hl.has_changed_range) return false;
-    const root = c.ts_tree_root_node(hl.tree.?);
-    for ([_][]const Span{ expected, actual }, [_][]const Span{ actual, expected }) |these, others| {
-        for (these) |span| {
-            if (containsSpan(others, span)) continue;
-            if (span.start_byte != span.end_byte) return false;
-            if (span.start_byte >= hl.changed_new_start_byte and span.start_byte <= hl.changed_new_end_byte) return false;
-            if (!hasZeroWidthNodeAt(root, span.start_byte)) return false;
-        }
-    }
-    return true;
-}
-
-fn containsSpan(spans: []const Span, span: Span) bool {
-    for (spans) |other| {
-        if (std.meta.eql(other, span)) return true;
-    }
-    return false;
-}
-
-fn hasZeroWidthNodeAt(node: c.TSNode, byte: u32) bool {
-    const start = c.ts_node_start_byte(node);
-    const end = c.ts_node_end_byte(node);
-    if (start == byte and end == byte) return true;
-    if (start > byte or end < byte) return false;
-    const count = c.ts_node_child_count(node);
-    var i: u32 = 0;
-    while (i < count) : (i += 1) {
-        if (hasZeroWidthNodeAt(c.ts_node_child(node, i), byte)) return true;
-    }
-    return false;
 }
 
 fn sameResult(expected: *const HighlightResult, actual: *const HighlightResult) bool {
@@ -448,7 +391,6 @@ fn reportMismatch(class: MismatchClass, trees_equal: bool, expected: *const High
             else
                 "class highlighter: the trees differ, and the spans also differ from a full query of the incremental tree",
             .incremental_tree => "class incremental_tree: the trees differ, and the spans equal a full query of the incremental tree",
-            .unreported_zero_width_node => "class unreported_zero_width_node: the trees are equal; only zero-width spans outside the edited line differ",
         },
         expected.spans.len,
         actual.spans.len,
@@ -466,7 +408,7 @@ fn reportMismatch(class: MismatchClass, trees_equal: bool, expected: *const High
     std.debug.print("  source before the edit:\n{s}\n  source after the edit:\n{s}\n", .{ failure.before, source });
     const entry_advice = switch (class) {
         .incremental_tree => "If this is a known tree-sitter difference, add this entry to `known_failures`:",
-        .highlighter, .unreported_zero_width_node => "This is a highlighter defect: fix it. Listing it would hide the defect, but the entry would be:",
+        .highlighter => "This is a highlighter defect: fix it. Listing it would hide the defect, but the entry would be:",
     };
     std.debug.print("  {s}\n    ", .{entry_advice});
     printEntry(.{ .scope = if (failure.buffer == null) .single_buffer else .two_buffer, .language = failure.grammar.name, .kind = failure.edit.kind, .class = class });
@@ -508,9 +450,12 @@ fn generateEdit(rng: std.Random, grammar: Grammar, source: []const u8) Edit {
             const at = pickPosition(rng, grammar, source);
             return .{ .kind = kind, .start = at, .old_end = at, .text = "\n" };
         },
+        .rename_identifier => if (pickIdentifierLetter(rng, source)) |at| {
+            return .{ .kind = kind, .start = at, .old_end = at + 1, .text = otherLetter(rng, source[at]) };
+        },
         .insert_identifier => {},
     }
-    // No delimiter or line break left to delete: insert an identifier character instead.
+    // No delimiter, line break or identifier to edit: insert an identifier character instead.
     const at = pickPosition(rng, grammar, source);
     return .{ .kind = .insert_identifier, .start = at, .old_end = at, .text = "x" };
 }
@@ -575,6 +520,39 @@ fn nthOccurrence(lists: []const []const []const u8, source: []const u8, n: usize
     return null;
 }
 
+/// A letter of an identifier-like token (letters, digits and `_`, starting with a letter or `_`), keywords included.
+fn pickIdentifierLetter(rng: std.Random, source: []const u8) ?usize {
+    var total: usize = 0;
+    for (source, 0..) |byte, i| {
+        if (isIdentifierLetter(source, i, byte)) total += 1;
+    }
+    if (total == 0) return null;
+    var remaining = rng.uintLessThan(u64, total);
+    for (source, 0..) |byte, i| {
+        if (!isIdentifierLetter(source, i, byte)) continue;
+        if (remaining == 0) return i;
+        remaining -= 1;
+    }
+    unreachable;
+}
+
+fn isIdentifierLetter(source: []const u8, at: usize, byte: u8) bool {
+    if (!std.ascii.isAlphabetic(byte)) return false;
+    var start = at;
+    while (start > 0 and (std.ascii.isAlphanumeric(source[start - 1]) or source[start - 1] == '_')) start -= 1;
+    return std.ascii.isAlphabetic(source[start]) or source[start] == '_';
+}
+
+const lowercase_letters = "abcdefghijklmnopqrstuvwxyz";
+
+/// One lowercase letter other than `original`, as a slice of a static string so the edit can keep it.
+fn otherLetter(rng: std.Random, original: u8) []const u8 {
+    const skip = std.ascii.toLower(original) - 'a';
+    var index = rng.uintLessThan(u64, lowercase_letters.len - 1);
+    if (index >= skip) index += 1;
+    return lowercase_letters[index..][0..1];
+}
+
 fn pickLineBreak(rng: std.Random, source: []const u8) ?usize {
     const total = std.mem.count(u8, source, "\n");
     if (total == 0) return null;
@@ -631,36 +609,6 @@ fn pointAt(source: []const u8, byte: usize) Point {
     const prefix = source[0..byte];
     const line_start = if (std.mem.lastIndexOfScalar(u8, prefix, '\n')) |at| at + 1 else 0;
     return .{ .row = @intCast(std.mem.count(u8, prefix, "\n")), .column = @intCast(byte - line_start) };
-}
-
-test "highlight equivalence: a zero-width node added on the next line differs only by its zero-width span" {
-    // Inserting `x` on the blank line makes tree-sitter add a MISSING "," after the doc comment on the next line, at
-    // byte 22, without reporting a changed range, so the changed-line query runs and misses that zero-width span.
-    // Remove the allowance below once the guard in `parseIncremental` sees changes to zero-width nodes.
-    const alloc = std.testing.allocator;
-    const before = "const a = 1;\n\n/// doc\nconst b = 2;\n";
-    const edit: Edit = .{ .kind = .insert_identifier, .start = 13, .old_end = 13, .text = "x" };
-    const after = try applyEdit(alloc, before, edit);
-    defer alloc.free(after);
-
-    var hl = try Highlighter.init(alloc);
-    defer hl.deinit();
-    try std.testing.expect(hl.setLanguage("zig"));
-    try parseFromNothing(&hl, before);
-    try hl.parseIncremental(&.{editDelta(before, after, edit)}, after);
-    var incremental = try hl.highlightWithInjections();
-    defer incremental.deinit();
-
-    var cold = try Highlighter.init(alloc);
-    defer cold.deinit();
-    try std.testing.expect(cold.setLanguage("zig"));
-    try cold.parse(after);
-    var expected = try cold.highlightWithInjections();
-    defer expected.deinit();
-
-    try std.testing.expect(sameTree(hl.tree.?, cold.tree.?));
-    if (sameResult(&expected, &incremental)) return;
-    try std.testing.expect(onlyUnreportedZeroWidthNodes(&hl, expected.spans, incremental.spans));
 }
 
 test "highlight equivalence: edit deltas carry the rows and columns of a line join" {
