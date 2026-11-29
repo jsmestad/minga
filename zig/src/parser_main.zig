@@ -649,9 +649,11 @@ fn sendDocumentSymbolsResult(
     try stdout.flush();
 }
 
-/// Sends every result of the parse of `bs` that just finished, then parse_complete. The fold query and the highlight
-/// queries all run before the first message is written, so a parse whose budget runs out in any of them sends
-/// `budget_exceeded` and no partial results (#4476).
+/// Sends every result of the parse of `bs` that just finished, then parse_complete, in the order the editor needs them:
+/// the highlight result is written as soon as the highlight queries finish, and the fold query runs after it, so
+/// highlights never wait for folds (#4314, #4476). A budget that runs out before the highlight result is complete
+/// sends `budget_exceeded` and nothing else. One that runs out in the fold query, after the highlights were written,
+/// sends `budget_exceeded` in place of the fold ranges and parse_complete; the BEAM clears that parse's highlights.
 fn sendParseResults(
     hl: *highlighter_mod.Highlighter,
     bs: *BufferState,
@@ -660,24 +662,27 @@ fn sendParseResults(
     stdout: *std.Io.Writer,
     alloc: std.mem.Allocator,
 ) void {
-    const folds: ?[]highlighter_mod.Highlighter.FoldRange = if (hl.fold_query == null) null else hl.runFoldQuery(alloc) catch |err| switch (err) {
-        error.BudgetExceeded => return stopParse(hl, bs, buffer_id, version, stdout, alloc),
-        else => null,
-    };
-    defer if (folds) |ranges| alloc.free(ranges);
-
     sendHighlightCompletion(hl, bs, buffer_id, version, stdout, alloc) catch |err| {
         if (err == error.BudgetExceeded) return stopParse(hl, bs, buffer_id, version, stdout, alloc);
     };
-    if (folds) |ranges| sendFoldRanges(ranges, buffer_id, version, stdout, alloc) catch {};
+    if (hl.fold_query != null) {
+        const folds = hl.runFoldQuery(alloc) catch |err| switch (err) {
+            error.BudgetExceeded => return stopParse(hl, bs, buffer_id, version, stdout, alloc),
+            else => null,
+        };
+        if (folds) |ranges| {
+            defer alloc.free(ranges);
+            sendFoldRanges(ranges, buffer_id, version, stdout, alloc) catch {};
+        }
+    }
     sendParseComplete(buffer_id, version, stdout);
 }
 
-/// Ends a parse its budget stopped (#4476). Nothing of the parse has been sent, and nothing is: no highlights, folds
-/// or parse_complete, only `budget_exceeded`. The buffer's tree, injected trees and injection ranges are dropped:
-/// the parse that would have replaced them did not finish, and `edit_buffer` has already patched the source, which
-/// keeps the text of the stopped command. `Minga.Parser.Manager` sends a full parse_buffer before anything else for
-/// the buffer, so its next parse starts from nothing. Other buffers' trees are untouched.
+/// Ends a parse its budget stopped (#4476) with `budget_exceeded`, in place of its parse_complete. No fold ranges are
+/// sent; highlights are sent only when the stop came after them, in the fold query. The buffer's tree, injected trees
+/// and injection ranges are dropped: a stopped parse may not have finished them, and `edit_buffer` has already patched
+/// the source, which keeps the text of the stopped command. `Minga.Parser.Manager` sends a full parse_buffer before
+/// anything else for the buffer, so its next parse starts from nothing. Other buffers' trees are untouched.
 fn stopParse(
     hl: *highlighter_mod.Highlighter,
     bs: *BufferState,
@@ -1717,6 +1722,14 @@ fn expectOnlyBudgetExceeded(p: *TestParser, subject: protocol.BudgetSubject, buf
 /// Fails unless the last operation sent the line spans of a cold parse of `source` for `buffer_id`, and ended with
 /// parse_complete.
 fn expectHighlightedLikeColdParse(p: *TestParser, buffer_id: u32, language: []const u8, source: []const u8) !void {
+    try expectLineSpansLikeColdParse(p, buffer_id, language, source);
+    const opcodes = try p.sentOpcodes();
+    defer testing.allocator.free(opcodes);
+    try testing.expectEqual(protocol.OP_PARSE_COMPLETE, opcodes[opcodes.len - 1]);
+}
+
+/// Fails unless the last operation sent the line spans of a cold parse of `source` for `buffer_id`.
+fn expectLineSpansLikeColdParse(p: *TestParser, buffer_id: u32, language: []const u8, source: []const u8) !void {
     var cold = try Highlighter.init(testing.allocator);
     defer cold.deinit();
     try testing.expect(cold.setLanguage(language));
@@ -1725,17 +1738,14 @@ fn expectHighlightedLikeColdParse(p: *TestParser, buffer_id: u32, language: []co
     defer expected.deinit();
 
     var found = false;
-    var last: u8 = 0;
     var messages = MessageIterator{ .bytes = p.out.written() };
     while (messages.next()) |payload| {
-        last = payload[0];
         if (payload[0] != protocol.OP_HIGHLIGHT_LINE_SPANS) continue;
         try testing.expectEqual(buffer_id, std.mem.readInt(u32, payload[1..5], .big));
         try line_spans_test.expectFrameMatchesSpans(testing.allocator, payload, source, expected.spans);
         found = true;
     }
     try testing.expect(found);
-    try testing.expectEqual(protocol.OP_PARSE_COMPLETE, last);
 }
 
 fn monotonicMillis() u64 {
@@ -1827,7 +1837,54 @@ test "parser: an edit over its budget keeps the patched source, drops the buffer
     try expectHighlightedLikeColdParse(&p, 1, "markdown", edited);
 }
 
-test "parser: a parse stopped in any stage sends only budget_exceeded, and the next full parse is like a cold one" {
+/// Fails unless the last operation sent what a parse stopped in `stage` sends. A stop before the highlight result is
+/// complete sends `budget_exceeded` alone. A stop in the fold query comes after the highlights were written: they are
+/// a cold parse's highlights, and `budget_exceeded` follows them in place of the fold ranges and parse_complete.
+fn expectStopShape(p: *TestParser, stage: Budget.Stage, buffer_id: u32, version: u32, language: []const u8, source: []const u8) !void {
+    if (stage != .folds) return expectOnlyBudgetExceeded(p, .parse, buffer_id, version);
+
+    const opcodes = try p.sentOpcodes();
+    defer testing.allocator.free(opcodes);
+    try testing.expectEqual(protocol.OP_HIGHLIGHT_NAMES, opcodes[0]);
+    try testing.expect(std.mem.indexOfScalar(u8, opcodes, protocol.OP_FOLD_RANGES) == null);
+    try testing.expect(std.mem.indexOfScalar(u8, opcodes, protocol.OP_PARSE_COMPLETE) == null);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, opcodes, &.{protocol.OP_BUDGET_EXCEEDED}));
+    try testing.expectEqual(protocol.OP_BUDGET_EXCEEDED, opcodes[opcodes.len - 1]);
+
+    var last: []const u8 = &.{};
+    var messages = MessageIterator{ .bytes = p.out.written() };
+    while (messages.next()) |payload| last = payload;
+    var expected: [10]u8 = undefined;
+    try testing.expectEqualSlices(u8, protocol.encodeBudgetExceeded(&expected, .parse, buffer_id, version), last);
+    try expectLineSpansLikeColdParse(p, buffer_id, language, source);
+}
+
+test "parser: a parse stopped in its fold query has sent its highlights, and ends with budget_exceeded" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const source = try bigElixir(testing.allocator, 200);
+    defer testing.allocator.free(source);
+    try p.command(.{ .set_language = .{ .buffer_id = 1, .name = "elixir" } });
+
+    p.hl.budget = .{ .checks_left = std.math.maxInt(u64) };
+    try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 1, .source = source } });
+    const checks = std.math.maxInt(u64) - p.hl.budget.checks_left.?;
+
+    // The fold query runs last, so the last check is in it.
+    p.out.clearRetainingCapacity();
+    p.hl.budget = .{ .checks_left = checks - 1 };
+    try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 2, .source = source } });
+    try testing.expectEqual(Budget.Stage.folds, p.hl.budget.stopped_in.?);
+    try expectStopShape(&p, .folds, 1, 2, "elixir", source);
+    try testing.expect(p.buffers.getPtr(1).?.tree == null);
+    p.hl.budget.clear();
+
+    p.out.clearRetainingCapacity();
+    try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 3, .source = source } });
+    try expectHighlightedLikeColdParse(&p, 1, "elixir", source);
+}
+
+test "parser: a parse stopped in any stage sends only what that stage allows, and the next full parse is like a cold one" {
     var p = try TestParser.init();
     defer p.deinit();
     const alloc = testing.allocator;
@@ -1848,8 +1905,9 @@ test "parser: a parse stopped in any stage sends only budget_exceeded, and the n
         p.out.clearRetainingCapacity();
         p.hl.budget = .{ .checks_left = stop_at };
         try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = version, .source = source } });
-        try expectOnlyBudgetExceeded(&p, .parse, 1, version);
-        stages.insert(p.hl.budget.stopped_in.?);
+        const stage = p.hl.budget.stopped_in.?;
+        try expectStopShape(&p, stage, 1, version, "markdown", source);
+        stages.insert(stage);
         try testing.expect(p.buffers.getPtr(1).?.tree == null);
         try testing.expectEqual(@as(usize, 0), p.buffers.getPtr(1).?.injections.count());
         try expectInjectedTreesOwnedByBuffers(&p);

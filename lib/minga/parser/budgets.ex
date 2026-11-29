@@ -12,9 +12,13 @@ defmodule Minga.Parser.Budgets do
 
   ## The defaults
 
-  Measured cold (a full parse with every query, `ReleaseSafe`, on an Apple M-series laptop), the slowest human-written files take 42 ms (`go_7000` from `bench/highlight_pipeline.exs`), 64 ms (`elixir_7000`), 114 ms (`lib/minga_agent/session.ex`, 12,190 lines) and 129 ms (`markdown_7000`, with its injected languages). Requests on those files take 5 to 22 ms. The parse budget of 2 seconds is 15 times the slowest of them, so a machine several times slower stays well inside it. It is kept near the editor's 2 second request wait: a parse that holds the parser much longer would time out another buffer's waiting requests behind it. At the measured rates (about 1.6 MB a second for Markdown, 4 to 5 MB a second for Elixir and C, with every query), 2 seconds stops a file of roughly 3 MB of Markdown or 8 MB of code on that machine, and less on a busy one; raise `:parse_budget_ms` to highlight larger files. Generated grammar tables are far slower: the vendored `c_sharp/src/parser.c` (29.7 MB) takes 5.7 seconds and `sql/src/parser.c` (41.6 MB) 17.7 seconds. Both are stopped at the budget and shown without highlighting; the second already exceeded the 10 second stall timer before budgets existed.
+  Measured cold (a full parse with every query, `ReleaseSafe`, on an Apple M-series laptop), the slowest human-written files take 42 ms (`go_7000` from `bench/highlight_pipeline.exs`), 64 ms (`elixir_7000`), 114 ms (`lib/minga_agent/session.ex`, 12,190 lines) and 129 ms (`markdown_7000`, with its injected languages). Requests on those files take 5 to 22 ms. The parse budget of 2 seconds is 15 times the slowest of them, so a machine several times slower stays well inside it. It is kept near the editor's 2 second request wait: a parse that holds the parser much longer would time out another buffer's waiting requests behind it.
 
-  The defaults can be changed with the manager's start options (`:parse_budget_ms`, `:request_budget_ms`, `:snippet_budget_ms`) or the `:parser_budgets` application setting, a keyword list with the same keys.
+  ## What it costs large files
+
+  At the measured rates (about 1.6 MB a second for Markdown and 4 to 5 MB a second for code, with every query), the 2 second default shows a file above roughly 3 MB of Markdown or 8 MB of code, less on a loaded machine, without syntax highlighting. Before budgets such a file was highlighted after blocking every buffer's parsing for seconds on each edit, and one past 10 seconds was killed by the stall timer. Files above `:max_file_size` (10 MB by default) are not opened into a buffer at all; the vendored 29.7 MB and 41.6 MB grammar tables (`c_sharp/src/parser.c` at 5.7 seconds, `sql/src/parser.c` at 17.7 seconds) are only reachable with a larger limit, and then lose highlighting at the budget.
+
+  To highlight larger files, raise the budget with the manager's start options (`:parse_budget_ms`, `:request_budget_ms`, `:snippet_budget_ms`) or the `:parser_budgets` application setting, a keyword list with the same keys: `config :minga, parser_budgets: [parse_budget_ms: 5_000]`.
   """
 
   alias Minga.Parser.Protocol

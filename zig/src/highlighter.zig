@@ -54,6 +54,9 @@ pub const InjectedLanguageWork = struct {
     query_ns: u64 = 0,
 };
 
+/// How many injected layers a highlight runs between its own budget checks.
+const layers_per_budget_check = 16;
+
 /// Monotonic nanoseconds, for the benchmark-only stage timers.
 fn workNanos() u64 {
     return monotonicNanos();
@@ -2049,10 +2052,11 @@ pub const Highlighter = struct {
         }
         var layer_work: LayerWork = .{};
 
-        for (specs) |spec| {
+        for (specs, 0..) |spec, layer_index| {
             // Every parse and query restarts tree-sitter's count to its next callback, so a document of many small
-            // layers (one per Markdown paragraph) could run them all without one. The loop checks once per layer.
-            if (self.budget.active()) {
+            // layers (one per Markdown paragraph) could run them all without one. The loop checks every 16th layer:
+            // a clock read per layer of a large Markdown file costs more than the layers it would stop early.
+            if (layer_index % layers_per_budget_check == 0 and self.budget.active()) {
                 self.budget.stage = .injected_layers;
                 if (self.budget.check()) return error.BudgetExceeded;
             }
