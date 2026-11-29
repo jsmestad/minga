@@ -233,13 +233,15 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  @spec open_file_by_path_result(state(), String.t()) :: {:ok, state()} | {:error, term()}
-  def open_file_by_path_result(state, abs_path) do
+  @doc "Opens a path in the active workspace. Explicit user file requests can pass `allow_missing: true`."
+  @spec open_file_by_path_result(state(), String.t(), allow_missing: boolean()) ::
+          {:ok, state()} | {:error, term()}
+  def open_file_by_path_result(state, abs_path, opts \\ []) do
     state = ShellWorkflow.ensure_available(state)
 
     case file_tab_for_path_in_active_workspace(state, abs_path) do
       %Tab{id: id} -> {:ok, TabWorkflow.switch(state, id)}
-      nil -> start_and_register_file(state, abs_path)
+      nil -> start_and_register_file(state, abs_path, opts)
     end
   end
 
@@ -269,11 +271,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   def open_or_activate_path(%EditorState{}, abs_path, _opts) when is_binary(abs_path),
     do: {:error, {:invalid_options, :not_a_keyword_list}}
 
-  @spec start_and_register_file(state(), String.t()) :: {:ok, state()} | {:error, term()}
-  def start_and_register_file(state, abs_path) do
-    case Commands.start_buffer(abs_path, state.interaction.options_server,
-           events_registry: state.extension_surfaces.events_registry
-         ) do
+  @spec start_and_register_file(state(), String.t(), keyword()) ::
+          {:ok, state()} | {:error, term()}
+  defp start_and_register_file(state, abs_path, opts) do
+    opts = Keyword.put(opts, :events_registry, state.extension_surfaces.events_registry)
+
+    case Commands.start_buffer(abs_path, state.interaction.options_server, opts) do
       {:ok, pid} ->
         new_state = register_buffer(state, pid, abs_path)
         {:ok, AgentLifecycle.maybe_set_auto_context(new_state, abs_path, pid)}

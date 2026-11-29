@@ -495,7 +495,9 @@ defmodule MingaEditor.Startup do
         state
 
       path ->
-        case MingaEditor.Handlers.BufferRegistry.open_file_by_path_result(state, path) do
+        case MingaEditor.Handlers.BufferRegistry.open_file_by_path_result(state, path,
+               allow_missing: true
+             ) do
           {:ok, state} ->
             state
 

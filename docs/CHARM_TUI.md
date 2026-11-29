@@ -31,6 +31,8 @@ Go is the default terminal frontend, so `bin/minga` launches it. Use `bin/minga`
 bin/minga path/to/file
 ```
 
+If the file does not exist, Minga opens an empty buffer for that path. `:e path/to/file` does the same from a running editor. Opening it does not write to disk. Use `:w` to create the file.
+
 `MingaEditor.Frontend.Manager` launches `priv/minga-renderer-go`. The Go renderer opens `/dev/tty` by default, or `MINGA_TTY` when it is set (the BEAM launch path sets `MINGA_TTY` automatically). `MINGA_FRONTEND` accepts only `go`; any other value (including the removed `zig`) is an error.
 
 ## Current Scope

@@ -7,6 +7,17 @@ defmodule MingaEditor.NativeOpenTest do
   alias Minga.Project.SlowFileFind
   alias MingaEditor.UI.Picker
 
+  test "a native file request can open a missing path without creating it", %{tmp_dir: tmp_dir} do
+    path = Path.join(tmp_dir, "new.txt")
+    ctx = start_editor("initial")
+
+    assert :ok = MingaEditor.open_native(path, false, ctx.editor)
+    buffer = active_window_buffer(ctx)
+    assert Minga.Buffer.file_path(buffer) == path
+    assert Minga.Buffer.content(buffer) == ""
+    refute File.exists?(path)
+  end
+
   test "opening a directory from Finder finds and opens files in the editor's project",
        %{tmp_dir: tmp_dir} do
     events = :"native_open_events_#{System.unique_integer([:positive])}"
