@@ -4,7 +4,9 @@ defmodule Minga.Parser.ParseSyncTest do
 
   @moduletag timeout: 10_000
 
+  alias Minga.Buffer.EditDelta
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
@@ -114,7 +116,7 @@ defmodule Minga.Parser.ParseSyncTest do
     Port.close(closed_port)
 
     {requests, in_flight} =
-      RequestHandler.flush_buffer(closed_port, requests, work.in_flight, work.buffers, buffer)
+      RequestHandler.flush_buffer(closed_port, requests, work.in_flight, work.buffers, buffer, 0)
 
     assert_receive {^failed_tag, nil}
     refute InFlight.busy?(in_flight)
@@ -126,7 +128,7 @@ defmodule Minga.Parser.ParseSyncTest do
     requests = fenced_request(requests, buffer, make_ref(), tag)
 
     {requests, in_flight} =
-      RequestHandler.flush_buffer(port, requests, in_flight, work.buffers, buffer)
+      RequestHandler.flush_buffer(port, requests, in_flight, work.buffers, buffer, 0)
 
     expected = Protocol.encode_request_indent(id, 1, 0)
     assert_receive {^port, {:data, ^expected}}
@@ -135,6 +137,57 @@ defmodule Minga.Parser.ParseSyncTest do
 
     assert {:noreply, _} = RequestHandler.reply(requests, 1, :answer)
     assert_receive {^tag, :answer}
+    Port.close(port)
+  end
+
+  test "a parse, an edit and a request are each written with the set_budget right before the command it covers" do
+    port = open_port()
+    buffer = self()
+    {id, work} = register_buffer(buffer)
+    budgets = Budgets.new([], [])
+
+    work = ParseSync.pump(work, port, buffer)
+    assert_receive {:request_sync_snapshot, :full, ^buffer, token}
+    work = ParseSync.handle_snapshot(work, port, full_snapshot(buffer, token))
+
+    # The language setup comes first, outside the budget.
+    budgeted_parse =
+      Protocol.encode_set_budget(budgets.parse_ms) <>
+        Protocol.encode_parse_buffer(id, 1, "content")
+
+    assert_receive {^port, {:data, parse_frame}}
+    assert String.ends_with?(parse_frame, budgeted_parse)
+    refute parse_frame == budgeted_parse
+    assert_receive {^port, {:data, _barrier}}
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, buffer, 1)
+
+    work = ParseSync.mark_dirty(work, port, buffer, 2)
+    assert_receive {:request_sync_snapshot, 1, ^buffer, token}
+    delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
+
+    snapshot = %{
+      full_snapshot(buffer, token)
+      | version: 2,
+        sequence: 2,
+        changes: {:edits, [delta]}
+    }
+
+    work = ParseSync.handle_snapshot(work, port, snapshot)
+
+    edit = Protocol.encode_edit_buffer(id, 2, [Map.from_struct(delta)])
+    assert_receive {^port, {:data, edit_frame}}
+    assert edit_frame == Protocol.encode_set_budget(budgets.parse_ms) <> edit
+    assert_receive {^port, {:data, _barrier}}
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, buffer, 2)
+
+    requests = fenced_request(work.requests, buffer, make_ref(), make_ref())
+
+    {_requests, in_flight} =
+      RequestHandler.flush_buffer(port, requests, work.in_flight, work.buffers, buffer, 750)
+
+    request_frame = Protocol.encode_set_budget(750) <> Protocol.encode_request_indent(id, 1, 0)
+    assert_receive {^port, {:data, ^request_frame}}
+    PortLifecycle.reset_units(in_flight)
     Port.close(port)
   end
 

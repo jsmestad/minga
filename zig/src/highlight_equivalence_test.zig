@@ -227,9 +227,10 @@ fn highlightIncremental(hl: *Highlighter, layers: *InjectionLayers, stats: *Stat
 /// highlight query, so its regions are reported but never parsed.
 const grammars_without_injected_layers = [_][]const u8{ "elixir", "zig", "xml", "swift", "protobuf", "fish" };
 
-/// Grammars whose injected layers always have a syntax error, so no tree of theirs is ever kept: Rust's macro token
-/// trees are injected as Rust source files, and a token tree such as `("{}", x)` is an expression statement with a
-/// missing `;`.
+/// Grammars whose injected layers usually have a syntax error, so the fixed seeds may keep none of their trees: Rust's
+/// macro token trees are injected as Rust source files, and a token tree such as `("{}", x)` is an expression statement
+/// with a missing `;`. Other edits keep some (a stress run kept 132 Rust layers), so these grammars must only have
+/// parsed layers; whether any was kept depends on the seed.
 const grammars_with_erroneous_layers = [_][]const u8{"rust"};
 
 /// A grammar whose fixture has injected layers must have kept some of them and parsed others again, or the property
@@ -239,12 +240,11 @@ fn expectRetainedLayersExercised(name: []const u8, before: highlighter_mod.Layer
     if (layers == 0) return;
     const kept = after.kept - before.kept;
     const parsed = after.parsed - before.parsed;
-    const always_erroneous = for (grammars_with_erroneous_layers) |listed| {
+    const mostly_erroneous = for (grammars_with_erroneous_layers) |listed| {
         if (std.mem.eql(u8, listed, name)) break true;
     } else false;
-    if (always_erroneous) {
-        // A kept tree here would mean the list is stale.
-        if (kept == 0 and parsed > 0) return;
+    if (mostly_erroneous) {
+        if (parsed > 0) return;
     } else if (kept > 0 and parsed > 0) return;
     std.debug.print("grammar {s}: generated edits kept {d} and parsed {d} injected trees\n", .{ name, kept, parsed });
     return error.VacuousProperty;

@@ -603,6 +603,14 @@ name = "request_document_symbols"
 value = 0x43
 direction = "beam_to_parser"
 
+# The time budget of the commands that follow it in the same frame (#4476). The parser stops a parse or query that
+# runs past it and answers budget_exceeded instead of the command's results.
+[[opcodes]]
+category = "parser_commands"
+name = "set_budget"
+value = 0x44
+direction = "beam_to_parser"
+
 # Parser responses.
 # 0x30 is unused: it carried a highlight result as absolute byte offsets until #4475 moved results to 0x41.
 [[opcodes]]
@@ -704,6 +712,14 @@ direction = "parser_to_beam"
 category = "parser_responses"
 name = "highlight_line_spans"
 value = 0x41
+direction = "parser_to_beam"
+
+# A parse or request stopped by its time budget (#4476). It replaces parse_complete or the request's answer, and no
+# other result of that work is sent.
+[[opcodes]]
+category = "parser_responses"
+name = "budget_exceeded"
+value = 0x45
 direction = "parser_to_beam"
 
 # Native GUI chrome and forward-compatible GUI commands.

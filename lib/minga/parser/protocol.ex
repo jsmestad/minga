@@ -52,6 +52,8 @@ defmodule Minga.Parser.Protocol do
   @op_node_info Opcodes.node_info()
   @op_document_symbols_result Opcodes.document_symbols_result()
   @op_parse_complete Opcodes.parse_complete()
+  @op_set_budget Opcodes.set_budget()
+  @op_budget_exceeded Opcodes.budget_exceeded()
 
   # Text-object kind ids: the TEXTOBJ_* constants in zig/src/highlighter.zig.
   @textobject_kind_ids %{function: 0, class: 1, parameter: 2, block: 3, comment: 4, test: 5}
@@ -284,6 +286,17 @@ defmodule Minga.Parser.Protocol do
     <<@op_query_language_at, buffer_id::32, request_id::32, byte_offset::32>>
   end
 
+  @doc """
+  Encodes a set_budget command: milliseconds(4).
+
+  The parser stops a parse or a query that runs past the budget and answers `budget_exceeded` instead of the results of the command. The budget covers every command after it in the same frame; a frame without one runs with no limit, and 0 means no limit (#4476).
+  """
+  @spec encode_set_budget(non_neg_integer()) :: binary()
+  def encode_set_budget(milliseconds)
+      when is_integer(milliseconds) and milliseconds >= 0 and milliseconds <= 0xFFFFFFFF do
+    <<@op_set_budget, milliseconds::32>>
+  end
+
   @doc "Encodes a close_buffer command: buffer_id(4)."
   @spec encode_close_buffer(non_neg_integer()) :: binary()
   def encode_close_buffer(buffer_id)
@@ -400,6 +413,14 @@ defmodule Minga.Parser.Protocol do
   def decode_event(<<@op_parse_complete, buffer_id::32, version::32>>) do
     {:ok, {:parse_complete, buffer_id, version}}
   end
+
+  # A parse or request its budget stopped (#4476): nothing else of that work is sent. A parse names its version, a
+  # request its request ID.
+  def decode_event(<<@op_budget_exceeded, 0, buffer_id::32, version::32>>),
+    do: {:ok, {:budget_exceeded, :parse, buffer_id, version}}
+
+  def decode_event(<<@op_budget_exceeded, 1, buffer_id::32, request_id::32>>),
+    do: {:ok, {:budget_exceeded, :request, buffer_id, request_id}}
 
   def decode_event(<<@op_document_symbols_result, request_id::32, count::32, rest::binary>>) do
     case decode_document_symbols(rest, count, []) do

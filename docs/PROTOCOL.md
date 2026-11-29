@@ -105,6 +105,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x2F` | request_structural_nav | 18 | Request parent, child, or sibling AST navigation |
 | `0x42` | request_textobject_target | 21 | Request the next or previous text object start of one kind |
 | `0x43` | request_document_symbols | 9 | Request the buffer's document symbols |
+| `0x44` | set_budget | 5 | Time budget of the commands after it in the frame |
 
 ### Frontend → BEAM (Input Events)
 
@@ -148,6 +149,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x3E` | document_symbols_result | 9 + variable | Document symbols of a buffer |
 | `0x3F` | parse_complete | 9 | The last message of a parse |
 | `0x41` | highlight_line_spans | 13 + line_count × 4 + records × 19 | A highlight result's spans grouped by line, each clipped to its line |
+| `0x45` | budget_exceeded | 10 | A parse or request stopped by its time budget; replaces `parse_complete` or the request's answer |
 
 ### Frontend → BEAM (Diagnostics)
 
@@ -657,6 +659,19 @@ Total size: 9 bytes.
 
 **Behavior:** Check the injection ranges from the most recent parse of this buffer. Another buffer's regions never apply. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the outer (root) language name. Respond with `language_at_response` (opcode `0x33`).
 
+### `0x44` set_budget
+
+A file whose text makes tree-sitter slow should cost that file its highlighting, not hold the parser for every other buffer. This command gives the work after it a wall-clock deadline ([#4476](https://github.com/jsmestad/minga/issues/4476)).
+
+```
+opcode:       u8  = 0x44
+milliseconds: u32          the budget; 0 means no limit
+```
+
+Total size: 5 bytes.
+
+**Behavior:** The deadline starts when the parser reads the command and covers every command after it in the same frame. Each frame starts with no deadline, so a budget never reaches later work, and a frame without `set_budget` runs without a limit. `Minga.Parser.Manager` writes it right before the command it covers: the `parse_buffer` or `edit_buffer` of a buffer's parse (after any language and query setup in the same frame), the request command of a request, and the `parse_buffer` of a snippet highlight. The parser checks the deadline from tree-sitter's progress callbacks, every 100 parse actions and every 100 steps of a query cursor, and every 16th injected layer. The parses and queries it covers are the outer parse, each injected layer's parse, the highlight, injection, injected highlight and fold queries, and the indent, text object, text object target and document symbols requests. `request_match_item` and `request_structural_nav` walk the tree without a query and are not checked. No callback runs inside an external scanner, the lexing of one token, a grammar initializer, `set_language` or query compilation; the BEAM's stall timer covers those. When the deadline passes, the parser stops the work and sends `budget_exceeded` (`0x45`) in place of `parse_complete` or the request's answer; that section says which results of a stopped parse may precede it.
+
 ---
 
 ## Highlight Responses (Frontend → BEAM)
@@ -931,7 +946,24 @@ version:    u32          version from the parse request
 
 Total size: 9 bytes.
 
-**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans, injection ranges and fold ranges follow, and `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)).
+**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans and injection ranges follow; the fold query runs only after they are written, and its fold ranges follow them. `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)). A parse stopped by its time budget ends with `budget_exceeded` instead of `parse_complete`.
+
+### `0x45` budget_exceeded
+
+The parser stopped a parse or a request because it ran past the budget `set_budget` gave it ([#4476](https://github.com/jsmestad/minga/issues/4476)). It replaces `parse_complete` for a parse and the answer for a request.
+
+```
+opcode:     u8  = 0x45
+subject:    u8           0 = parse, 1 = request
+buffer_id:  u32          the buffer of the parse or request
+id:         u32          the parse's version, or the request's request_id
+```
+
+Total size: 10 bytes.
+
+**What may precede it.** A parse stopped before its highlight result was complete (in the parse itself, an injected layer, or a highlight or injection query) sends `budget_exceeded` and nothing else. A parse stopped after its highlights were written, in the fold query, has already sent `highlight_names`, `highlight_line_spans`, its conceal spans and its injection ranges; it sends no fold ranges and no `parse_complete`, only `budget_exceeded`. Highlights are never held back for the fold query, because time to highlights is what the editor waits on. A stopped request sends no answer, only `budget_exceeded`.
+
+**Behavior:** After a stopped parse the parser holds no tree, injected trees or injection ranges for the buffer. Its source keeps the text of the stopped command, which for `edit_buffer` is the patched text, so the BEAM must send `parse_buffer` before any `edit_buffer` for that buffer. Every other buffer's state is untouched, and the parser answers the next command as usual. A stopped request leaves the buffer's tree as it was. `Minga.Parser.Manager` quarantines a buffer whose parse was stopped until its next edit and sends the editor `{:syntax_unavailable, buffer, generation}`, which reaches it after any highlight events of the stopped parse and clears them; it answers a stopped request `nil`, and refuses a buffer's requests after three stopped in a row; see "When the parser fails" in [ARCHITECTURE.md](ARCHITECTURE.md#when-the-parser-fails).
 
 ---
 
@@ -1003,7 +1035,7 @@ A frontend that receives `protocol_error` should display the message as a blocki
 
 ### Current design
 
-Tree-sitter parsing runs in a dedicated `minga-parser` Zig process, separate from the rendering frontend. The rendering frontend handles the surviving render-transport and lifecycle commands (`begin_frame`, `commit_frame`, `set_cursor_shape`, `set_title`, `set_window_bg`, `protocol_error`, `renderer_shutdown`, `application_quit_response`, `gui_request`) plus GUI chrome (`0x70+`). The parser process handles highlight commands (`0x20`-`0x2F`) and sends highlight responses (`0x31`-`0x3F` and `0x41`). Both use the same `{:packet, 4}` framing on their respective stdin/stdout pipes. The BEAM manages both Port processes, routing commands to the appropriate one. Zig is parser infrastructure only; the legacy Zig terminal renderer was removed in #2223.
+Tree-sitter parsing runs in a dedicated `minga-parser` Zig process, separate from the rendering frontend. The rendering frontend handles the surviving render-transport and lifecycle commands (`begin_frame`, `commit_frame`, `set_cursor_shape`, `set_title`, `set_window_bg`, `protocol_error`, `renderer_shutdown`, `application_quit_response`, `gui_request`) plus GUI chrome (`0x70+`). The parser process handles highlight commands (`0x20`-`0x2F`, `0x40` and `0x42`-`0x44`) and sends highlight responses (`0x31`-`0x3F`, `0x41` and `0x45`). Both use the same `{:packet, 4}` framing on their respective stdin/stdout pipes. The BEAM manages both Port processes, routing commands to the appropriate one. Zig is parser infrastructure only; the legacy Zig terminal renderer was removed in #2223.
 
 This separation means rendering frontends (Swift/Metal, GTK4, Go/Bubble Tea) only need to implement render commands. Tree-sitter parsing is handled by the shared parser process regardless of which frontend is active.
 
