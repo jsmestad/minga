@@ -3715,6 +3715,25 @@ test "highlighter: Elixir textobject selections skip calls that are not definiti
     try expectTextobjectRange(&hl, 19, 4, "class.around", .{ .start_row = 0, .start_col = 0, .end_row = 25, .end_col = 3 });
 }
 
+test "highlighter: an Elixir parameter is selectable in a definition head and in any call" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try hl.parse(
+        \\defmodule A do
+        \\  def run(x, y) do
+        \\    assert foo(x, y)
+        \\    bar(y)
+        \\  end
+        \\end
+        \\
+    );
+
+    try expectTextobjectRange(&hl, 1, 10, "parameter.inside", .{ .start_row = 1, .start_col = 10, .end_row = 1, .end_col = 11 });
+    try expectTextobjectRange(&hl, 2, 15, "parameter.inside", .{ .start_row = 2, .start_col = 15, .end_row = 2, .end_col = 16 });
+    try expectTextobjectRange(&hl, 3, 8, "parameter.inside", .{ .start_row = 3, .start_col = 8, .end_row = 3, .end_col = 9 });
+}
+
 fn elixirModuleWithDefinitions(allocator: std.mem.Allocator, definition_count: usize) ![]u8 {
     var source: std.ArrayListUnmanaged(u8) = .empty;
     errdefer source.deinit(allocator);
