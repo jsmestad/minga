@@ -56,8 +56,7 @@ defmodule MingaEditor.Commands.Launchpad do
     unsaved =
       state
       |> BufferRegistry.buffer_inventory()
-      |> Enum.flat_map(&file_buffer/1)
-      |> Enum.count(fn {_pid, _path, dirty?} -> dirty? end)
+      |> Enum.count(&(observe_file(&1) == :dirty))
 
     state
     |> MingaEditor.TabWorkflow.leave_to_home()
@@ -72,10 +71,18 @@ defmodule MingaEditor.Commands.Launchpad do
   """
   @spec activate(state(), String.t()) :: state()
   def activate(%{workspace: %{launchpad: %Launchpad{} = lp}} = state, item_id) do
-    do_activate(state, lp, item_id)
+    run_activation(state, Launchpad.activation(lp, item_id))
   end
 
   def activate(state, _item_id), do: state
+
+  @doc "Activates a numbered recent file or project without constructing a wire item ID."
+  @spec activate_number(state(), pos_integer()) :: state()
+  def activate_number(%{workspace: %{launchpad: %Launchpad{} = lp}} = state, number) do
+    run_activation(state, Launchpad.numbered_activation(lp, number))
+  end
+
+  def activate_number(state, _number), do: state
 
   @doc """
   Creates an `Untitled-N` buffer and enters insert mode.
@@ -125,14 +132,19 @@ defmodule MingaEditor.Commands.Launchpad do
     clean =
       state
       |> BufferRegistry.buffer_inventory()
-      |> Enum.flat_map(&file_buffer/1)
-      |> Enum.find(fn {_pid, _path, dirty?} -> not dirty? end)
+      |> Enum.reduce(nil, fn pid, first ->
+        # Retain the first clean file, but finish the ordered read pass before attempting a close.
+        case observe_file(pid) do
+          {:clean, _, _} = clean when is_nil(first) -> clean
+          _other -> first
+        end
+      end)
 
     case clean do
       nil ->
         state
 
-      {pid, path, _dirty?} ->
+      {:clean, pid, path} ->
         state |> show_buffer(pid, path) |> kill_shown(pid) |> close_clean_files(budget - 1)
     end
   end
@@ -153,14 +165,17 @@ defmodule MingaEditor.Commands.Launchpad do
 
   defp kill_shown(state, _pid), do: state
 
-  @spec file_buffer(pid()) :: [{pid(), String.t(), boolean()}]
-  defp file_buffer(pid) do
+  @spec observe_file(pid()) :: {:clean, pid(), String.t()} | :dirty | :skip
+  defp observe_file(pid) do
     case Buffer.file_path(pid) do
-      path when is_binary(path) -> [{pid, path, Buffer.dirty?(pid)}]
-      nil -> []
+      path when is_binary(path) ->
+        if Buffer.dirty?(pid), do: :dirty, else: {:clean, pid, path}
+
+      nil ->
+        :skip
     end
   catch
-    :exit, _ -> []
+    :exit, _ -> :skip
   end
 
   @spec kept_notice(state(), non_neg_integer()) :: state()
@@ -168,36 +183,15 @@ defmodule MingaEditor.Commands.Launchpad do
   defp kept_notice(state, 1), do: NoticeWorkflow.publish(state, "Kept 1 unsaved file open")
   defp kept_notice(state, n), do: NoticeWorkflow.publish(state, "Kept #{n} unsaved files open")
 
-  @spec do_activate(state(), Launchpad.t(), String.t()) :: state()
-  defp do_activate(state, home, "recent-" <> _ = item_id) do
-    case Launchpad.recent_path(home, item_id) do
-      nil -> state
-      path -> Commands.execute(state, {:execute_ex_command, {:edit, path}})
-    end
-  end
+  @spec run_activation(state(), Launchpad.activation() | nil) :: state()
+  defp run_activation(state, {:edit, path}),
+    do: Commands.execute(state, {:execute_ex_command, {:edit, path}})
 
-  defp do_activate(state, home, "project-" <> _ = item_id) do
-    case Launchpad.project_root(home, item_id) do
-      nil -> state
-      root -> open_project(state, root)
-    end
-  end
+  defp run_activation(state, {:open_project, root}), do: open_project(state, root)
 
-  defp do_activate(state, _home, "task-" <> _ = item_id) do
-    case Launchpad.task_workspace(item_id) do
-      nil -> state
-      workspace_id -> Commands.execute(state, {:workspace_goto, workspace_id})
-    end
-  end
-
-  defp do_activate(state, home, "action-" <> _ = item_id) do
-    case Launchpad.action_command(home, item_id) do
-      nil -> state
-      command -> Commands.execute(state, command)
-    end
-  end
-
-  defp do_activate(state, _home, _unknown), do: state
+  defp run_activation(state, {:workspace, id}), do: Commands.execute(state, {:workspace_goto, id})
+  defp run_activation(state, {:command, command}), do: Commands.execute(state, command)
+  defp run_activation(state, nil), do: state
 
   # Opening a recent project makes it the root, then picks up its saved session; without one its home shows.
   @spec open_project(state(), String.t()) :: state()
