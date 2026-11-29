@@ -136,6 +136,7 @@ jobs:
       - name: Capture after from the proposed checkout
         env:
           PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/after
+          MINGA_METAL_RECEIPT_TRACE: "1"
         run: |
           set -o pipefail
           bash after/scripts/preview.sh --all 2>&1 | tee "$RUNNER_TEMP/chrome-previews/after.log"

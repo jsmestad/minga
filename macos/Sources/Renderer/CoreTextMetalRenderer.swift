@@ -1980,10 +1980,12 @@ final class CoreTextMetalRenderer {
         let candidateQuadCapacity = bufferDemand.quadBytesPerBuffer / MemoryLayout<QuadGPU>.stride
         let surfaceIsCurrent: @MainActor @Sendable () -> Bool = {
             guard let reason = presentationDiscardReason() else { return true }
+            traceNativeReceipt("surface discarded generation=\(generation) reason=\(reason.rawValue)")
             latencyRecorder?.discard(seq: presentationInputSeq, reason: reason)
             return false
         }
         let finish: @MainActor @Sendable (NativeDrawAttemptOutcome) -> Void = { [weak self] outcome in
+            traceNativeReceipt("retire generation=\(generation) outcome=\(outcome)")
             self?.retirePresentationGeneration(generation)
             onAttemptFinished(outcome)
         }
@@ -1994,6 +1996,7 @@ final class CoreTextMetalRenderer {
             )
         }
         let receiveDrawable: NativeDrawableReply = { [weak self] drawable in
+            traceNativeReceipt("drawable generation=\(generation) acquired=\(drawable != nil)")
             var presentationSubmitted = false
             defer { if !presentationSubmitted { finish(.retired) } }
             guard let self else { return }
@@ -2069,6 +2072,7 @@ final class CoreTextMetalRenderer {
             }
 
             self.factories.observeCompletion(presentationBuffer) { [weak self] copied, _ in
+                traceNativeReceipt("copy generation=\(generation) completed=\(copied)")
                 var displayScheduled = false
                 var attemptOutcome = NativeDrawAttemptOutcome.retired
                 defer { if !displayScheduled { finish(attemptOutcome) } }
@@ -2112,6 +2116,7 @@ final class CoreTextMetalRenderer {
                 var settled = false
                 let recordsStartup = ProcessInfo.processInfo.environment["MINGA_STARTUP_TIMER"] == "1"
                 let receiveDisplay: NativeDisplayReceipt = { [weak self] timestamp in
+                    traceNativeReceipt("display generation=\(generation) timestamp=\(timestamp) scheduling_completed=\(schedulingCompleted) settled=\(settled)")
                     guard !settled else { return }
                     guard schedulingCompleted else {
                         reportedTime = timestamp
@@ -2139,6 +2144,7 @@ final class CoreTextMetalRenderer {
 
                 displayScheduled = true
                 self.factories.schedulePresentation(scheduleBuffer, drawable) { [weak self] completed, status in
+                    traceNativeReceipt("schedule generation=\(generation) completed=\(completed) status=\(status)")
                     guard !settled else { return }
                     guard let self, surfaceIsCurrent() else {
                         settled = true
@@ -2204,6 +2210,7 @@ final class CoreTextMetalRenderer {
                         presentationFrame.frameSeq)
         }
         factories.observeCompletion(cmdBuf) { [weak self] completed, status in
+            traceNativeReceipt("offscreen generation=\(generation) completed=\(completed) status=\(status)")
             var requestedDrawable = false
             defer { if !requestedDrawable { finish(.retired) } }
             guard let self, surfaceIsCurrent() else { return }

@@ -730,12 +730,14 @@ final class EditorNSView: MTKView {
         // Reject known non-presentable states before claiming an input sequence.
         // The renderer acquires a drawable only after its offscreen candidate completes.
         if let reason = presentationPreflightDiscardReason() {
+            traceNativeReceipt("preflight discarded=\(reason.rawValue) bounds=\(bounds)")
             handlePresentationPreflightFailure(reason)
             return
         }
         let surface = drawSurface
 
         guard let committedSnapshot = dispatcher.committedEditorSnapshot else {
+            traceNativeReceipt("preflight no committed frame")
             dispatcher.discardPendingPresentation(reason: .hidden)
             return
         }
@@ -815,6 +817,7 @@ final class EditorNSView: MTKView {
                 self.lastDisplayedTarget = retryTarget
             }
         )
+        traceNativeReceipt("draw frame=\(committedSnapshot.frameSeq) extent=\(surface.extent) prompt=\(promptPlacement != nil) outcome=\(submissionOutcome)")
         handleSubmissionOutcome(submissionOutcome, presentationInputSeq: presentationInputSeq)
         if coreTextRenderer.cursorAnimationGeneration != cursorAnimationGeneration {
             resetCursorBlink()
@@ -880,6 +883,7 @@ final class EditorNSView: MTKView {
     }
 
     private func finishDisplayAttempt(_ outcome: NativeDrawAttemptOutcome, target: DisplayRetryTarget) {
+        traceNativeReceipt("view finish frame=\(target.frame.frameSeq) outcome=\(outcome) in_flight=\(coreTextRenderer.inFlightPresentationCount)")
         if outcome == .displayFailed, needsDisplayRetry(target) {
             droppedPresentation = target
         }
@@ -893,6 +897,7 @@ final class EditorNSView: MTKView {
         } else if retriedPresentation == dropped {
             dispatcher.nativePresentationFailed(frame: dropped.frame, outcome: .presentationFailed)
         } else {
+            traceNativeReceipt("retry frame=\(dropped.frame.frameSeq)")
             retriedPresentation = dropped
             renderFrame()
         }

@@ -24,3 +24,14 @@ func recordStartupPhase(_ phase: String, frameSequence: UInt32 = 0, presentedTim
         _ = Darwin.write(STDERR_FILENO, bytes, strlen(bytes))
     }
 }
+
+// Diagnostic ref only: write receipt boundaries without changing renderer decisions.
+private let tracesNativeReceipts = ProcessInfo.processInfo.environment["MINGA_METAL_RECEIPT_TRACE"] == "1"
+
+func traceNativeReceipt(_ message: @autoclosure () -> String) {
+    guard tracesNativeReceipts else { return }
+    let line = "[native-receipt] \(message())\n"
+    line.withCString { bytes in
+        _ = Darwin.write(STDERR_FILENO, bytes, strlen(bytes))
+    }
+}
