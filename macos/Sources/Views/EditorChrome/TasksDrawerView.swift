@@ -220,12 +220,11 @@ struct TasksDrawerRowView: View {
 
     private var expanded: Bool { row.isSelected && !row.detail.isEmpty }
 
-    /// The selected row is a list selection, like the file tree's: its text takes the selection's own foreground so it
-    /// reads on the selection in every theme. The state mark keeps the state's colour.
+    // Focus changes the fill, not legibility. The mark and selection edge still show the state colour.
     private var barred: Bool { row.isSelected && focused }
     private var textColor: Color { barred ? theme.treeSelectionFg : theme.editorFg }
-    private var mutedColor: Color { barred ? theme.treeSelectionFg : theme.chromeMutedFg }
-    private var wordsColor: Color { barred ? theme.treeSelectionFg : stateColor }
+    private var mutedColor: Color { row.isSelected ? textColor : theme.chromeMutedFg }
+    private var wordsColor: Color { row.isSelected ? textColor : stateColor }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -315,7 +314,7 @@ struct TasksDrawerRowView: View {
             HStack(spacing: Spacing.xs) {
                 Text(action.key)
                     .font(Typography.font(.small, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(barred ? theme.treeSelectionFg : theme.accent)
+                    .foregroundStyle(row.isSelected ? textColor : theme.accent)
                 Text(action.label)
                     .font(Typography.font(.small))
                     .foregroundStyle(textColor)
