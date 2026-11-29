@@ -65,13 +65,12 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @max_view_lines 5_000
   @max_line_bytes 16_384
 
-  @doc "The drawer's model for this frame."
-  @spec build(Tasks.t(), Drawers.t(), integer()) :: TasksDrawer.t()
-  def build(%Tasks{} = tasks, %Drawers{} = drawers, now) when is_integer(now) do
+  @doc "Builds the drawer with the frame's effective keyboard focus."
+  @spec build(Tasks.t(), Drawers.t(), integer(), boolean()) :: TasksDrawer.t()
+  def build(%Tasks{} = tasks, %Drawers{} = drawers, now, focused?) when is_integer(now) do
     if Drawers.showing?(drawers, :tasks) do
       nodes = Tasks.tree(tasks)
       selected = selected_id(nodes, drawers.selected)
-      focused? = Drawers.focused?(drawers, :tasks)
 
       empty = if nodes == [], do: empty_list(drawers.empty_selected)
 

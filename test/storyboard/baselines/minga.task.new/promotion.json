@@ -1,40 +1,36 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "14c864b9e7d567c8c98a40d5e83c7e73bade8d9a",
     "files": {
-      "macos-astrodark-1280.json": "9e096f7f7803380cd0a1c6dbe44d21bb4ac1518fef70c9e8b56336c75714b108",
-      "macos-astrodark-1440.json": "a572ebb99586dd165a35279a1c879766d1a789e01ca9f0d898a6b8d6f78a3a8e",
-      "macos-catppuccin_frappe-1280.json": "097edfa2965a4417a8d2c0f901e54b864ffd9bac93e50bfaa9973f879eaa59dd",
-      "macos-catppuccin_frappe-1440.json": "ff2a4e2c1815879e1fe3fcbc90197a3913696f439c274a1f2824fb5b01a6b2d9",
-      "macos-catppuccin_latte-1280.json": "8a3ec41d5e9aa3233a06ba70c855afc86a7b4f6790fb6add59082725ca7c797e",
-      "macos-catppuccin_latte-1440.json": "8d54758e3e92bbff90eccf8c17257ef37c679a006039db1f6067975a110808b6"
+      "macos-astrodark-1280.json": "27b2cbb951ee17ba7468123879acf656ab740356406dec520bbe534d9547bc28",
+      "macos-astrodark-1440.json": "4f8fc6d7f8da0bc52726d4264ef6894ed0b6b66bf50c7a323c8e51dc43d3be29",
+      "macos-catppuccin_frappe-1280.json": "51dccc3e3ac096473f4b4a5340ca93588f2cc18f8307d6185cce375dc759d156",
+      "macos-catppuccin_frappe-1440.json": "f8bda68bb7a5925588c1c6e3152ce30598cc432e756ac1913f3defd6dd7c6fae",
+      "macos-catppuccin_latte-1280.json": "bd5134886bb07dec50c2a370da619595e314ab5e50db4177f1e0c28db6235b59",
+      "macos-catppuccin_latte-1440.json": "f3381ceef039492da1fa580b90fbe247e6bad45bcd8c40ab37432fdf76ae2520"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "0b1e674f3e15f47f9a20545ead7b0ee893ad477172e0f3697d5dba5ac809d9dd",
-      "macos-astrodark-1440.json": "e2e1bddafcc44f6bbc02161584c001582dc2177ed8dc77d46c492e46685f5ce1",
-      "macos-catppuccin_frappe-1280.json": "aefde5ed075a2719e32498bea5ac4250bdce7053f2fd5b2dbb25ecfd3749012b",
-      "macos-catppuccin_frappe-1440.json": "96437c1fbbbc05b0e29f54d6f6b559d98dc560d1fb883904c50d37df1180e04f",
-      "macos-catppuccin_latte-1280.json": "08c737445ecfb5ea2b8773453fed2d078f91e820985fc615ccee6afb86895d9c",
-      "macos-catppuccin_latte-1440.json": "a490eae6230aa83bb90dcbddca885b5eb616cc9666f4888087a5d1ca7600cd91"
+      "macos-astrodark-1280.json": "34dcea47d34dbccfca181a641a70844102af2e11abfaba5f255e1462bef051ac",
+      "macos-astrodark-1440.json": "b37d11efc559d0f462893440b59f06f1f8f28113c5332d3eabfb5c06746f817a",
+      "macos-catppuccin_frappe-1280.json": "c278ce295975c88cc0f3b79b4e14d44b1f80fc36a6d6177a7b8afd3adbf22d27",
+      "macos-catppuccin_frappe-1440.json": "58b3971dbc8c82679ced8e2f55f7bf197961a7ba38eb2c8242ed7b2c2ffaf59b",
+      "macos-catppuccin_latte-1280.json": "83367c46c6ed25b05e73eb6a705de48915215751160afd05ef091c04519dc555",
+      "macos-catppuccin_latte-1440.json": "dda60b364639c2d26d3bdf68f9e9d1894af5440205c944076dfddbe647d6a438"
     }
-  },
-  "platform_specific": {
-    "frontend": "tui",
-    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
   },
   "scenario": "minga.task.new",
   "tui": {
-    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
+    "commit": "14c864b9e7d567c8c98a40d5e83c7e73bade8d9a",
     "files": {
-      "tui-astrodark-120x40.txt": "1991f7b67fdecbc7e39599af17b619ce5e33f279a8c812bb1c65d5d944ec66d3",
-      "tui-astrodark-150x38.txt": "e4fdcc28cf24d528794248dfbbff802539c35fd62ab2c0afff6d9c25983830f0",
-      "tui-astrodark-80x24.txt": "aca432468cd92bf685eb8f72b11a933b958ea59509b53217b1c955369ec18b1b",
-      "tui-catppuccin_frappe-120x40.txt": "fcd1a7efedc961f694488259cac9bb3362098ec59cef6533a5ceed15d05c321a",
-      "tui-catppuccin_frappe-150x38.txt": "33726d757519db2d01a46fb0af7d86d2b6faf48cce22598060726661b71d5577",
-      "tui-catppuccin_frappe-80x24.txt": "2567f6babe3186e8b0d59df6d06ad9345116666fb38eb8d70c8b33c8623847be",
-      "tui-catppuccin_latte-120x40.txt": "a5d7c7d23807a7931ca60653e67c3307c41ec23de904513f06ae919260d4d00c",
-      "tui-catppuccin_latte-150x38.txt": "7915c86a7397dc3391655514ffc2735cbbf13dc4330ac236d1d8401eafb6f3b1",
-      "tui-catppuccin_latte-80x24.txt": "dbecc7f35a53222a4301f06eba8ff72ae345d65c94f65c668d348b6e6a5698d0"
+      "tui-astrodark-120x40.txt": "445249aecbe54360030cf3b0d60cc2440bbdbbcad975e8e97e0b9b3d14da68dd",
+      "tui-astrodark-150x38.txt": "8bfecac00429dac703f39a9ffc8315015c333b3fc99a0c2d192fd95f418656ac",
+      "tui-astrodark-80x24.txt": "00089f4792cf198aa36396daf102dd5886c85eda6bda82eb83ee0737f1f23e00",
+      "tui-catppuccin_frappe-120x40.txt": "225d91f8df3f7b9cbdd93c2b777e07cde9b784905af6ce3436d28b021e983c80",
+      "tui-catppuccin_frappe-150x38.txt": "302e46e0bf09d10811a0d00c4a75da747352e0fbc548c877a10ab4de5f0eca95",
+      "tui-catppuccin_frappe-80x24.txt": "8091f235c815c118d297dc7eab317ffc450b5fd7368a69ed2acb1512908bff1d",
+      "tui-catppuccin_latte-120x40.txt": "38d6d2acf488e58a5e473d048245d6315e5720756ed11cef810de4e278992b3a",
+      "tui-catppuccin_latte-150x38.txt": "37344900e6f8a9ee3841dfe17c83c32651c38eb292409a3104a53e0e4769fda1",
+      "tui-catppuccin_latte-80x24.txt": "f5c855d585856ff70dada4b5c6cf7550842252bc3002773093ac4246799fae16"
     }
   }
 }
