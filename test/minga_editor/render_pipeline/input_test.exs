@@ -56,6 +56,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
                [
                  :caches,
                  :composed_highlights,
+                 :edit_histories,
                  :focus_tree,
                  :font_registry,
                  :frame_admission,

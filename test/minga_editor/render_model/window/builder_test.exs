@@ -1526,15 +1526,18 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       buffer = state.workspace.buffers.active
       assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
       assert :ok = BufferProcess.move_to(buffer, {1, 0})
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+      spans = [HighlightSpan.new(3, 6, 0), HighlightSpan.new(16, 21, 0)]
 
       highlight =
         state.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [
-          HighlightSpan.new(3, 6, 0),
-          HighlightSpan.new(16, 21, 0)
-        ])
+        |> Highlight.put_spans(1, spans)
+        |> Highlight.put_line_spans(
+          Minga.Parser.EventCorrelation.new(make_ref(), 1, sequence),
+          Minga.Test.LineSpansEncoder.encode(spans, content)
+        )
 
       state =
         %{

@@ -646,6 +646,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_fp: composition_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
+      highlight_synced?: highlight_synced?(ctx.highlight, scroll.snapshot),
       reset?: scroll.full_refresh,
       hydration_reason: RendererWindow.hydration_reason(window),
       edit_deltas: RendererWindow.pending_edit_deltas(window),
@@ -681,10 +682,19 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_fp: retain_ctx.compose_fp,
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
-      line_hashes: fn ->
-        Minga.Telemetry.span([:minga, :render, :stage], %{stage: :restyle_hash}, fn ->
-          resident_line_hashes(lines, scroll.wrap_on, ctx, snapshot, retain_ctx)
-        end)
+      highlight_cursor: highlight_cursor(ctx.highlight),
+      highlight_synced?: highlight_synced?(ctx.highlight, snapshot),
+      candidate_hashes: fn cursor ->
+        Minga.Telemetry.span_with_stop_metadata(
+          [:minga, :render, :stage],
+          %{stage: :restyle_candidates},
+          fn ->
+            hashes =
+              resident_candidate_hashes(lines, scroll.wrap_on, ctx, snapshot, retain_ctx, cursor)
+
+            {hashes, %{count: length(hashes)}}
+          end
+        )
       end,
       reset?: scroll.full_refresh,
       hydration_reason: Keyword.get(opts, :hydration_reason),
@@ -906,7 +916,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        ) do
     local_dirty = MapSet.new(dirty, &(&1 - first_line))
     offsets = dirty_line_offsets(lines, first_byte_off, local_dirty)
-    masked = masked_highlight_by_index(ctx.highlight, lines, first_byte_off, local_dirty)
+    masked = masked_highlight_by_index(ctx.highlight, first_line, offsets)
 
     Enum.reduce(dirty, acc, fn absolute_index, {acc, registry} ->
       local_index = absolute_index - first_line
@@ -965,24 +975,18 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     dirty_line_offsets(rest, index + 1, offset + byte_size(line) + 1, dirty, offsets)
   end
 
-  # Masked highlight segments for exactly the dirty lines, keyed by index. With no
-  # tree-sitter highlight there is nothing to compute. With highlight, the batch
-  # walk keeps byte-offset watermarks correct but only produces segments for the
-  # dirty rows (#2658).
+  # Highlight segments for exactly the dirty lines, keyed by their index in the source range.
+  # Each line is painted from its own records, so no other line is read (#2658, #4475).
   @spec masked_highlight_by_index(
           Highlight.t() | nil,
-          [String.t()],
           non_neg_integer(),
-          MapSet.t(non_neg_integer())
+          %{non_neg_integer() => {String.t(), non_neg_integer()}}
         ) :: %{non_neg_integer() => [Highlight.styled_segment()]}
-  defp masked_highlight_by_index(nil, _lines, _first_byte_off, _dirty), do: %{}
+  defp masked_highlight_by_index(nil, _first_line, _offsets), do: %{}
 
-  defp masked_highlight_by_index(%Highlight{} = hl, lines, first_byte_off, dirty) do
-    hl
-    |> Highlight.styles_for_text_lines_masked(lines, first_byte_off, dirty)
-    |> Enum.with_index()
-    |> Enum.reduce(%{}, fn {segments, index}, acc ->
-      if is_nil(segments), do: acc, else: Map.put(acc, index, segments)
+  defp masked_highlight_by_index(%Highlight{} = hl, first_line, offsets) do
+    Map.new(offsets, fn {index, {line_text, line_byte_offset}} ->
+      {index, Highlight.styles_for_line(hl, first_line + index, line_text, line_byte_offset, nil)}
     end)
   end
 
@@ -994,55 +998,114 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp highlight_palette_fingerprint(nil), do: nil
   defp highlight_palette_fingerprint(%Highlight{} = hl), do: Highlight.palette_fingerprint(hl)
 
-  # One hash per line of a complete source, without composing any row: the row input hash of an unwrapped line, or
-  # the wrap hash of a wrapped line. The resident build compares these with the hashes its stored rows were painted
-  # from.
-  @spec resident_line_hashes([String.t()], boolean(), Context.t(), map(), retain_ctx()) ::
-          [non_neg_integer()]
-  defp resident_line_hashes(lines, wrapped?, ctx, snapshot, retain_ctx) do
-    lines_with_offsets = build_lines_with_offsets(lines, snapshot.first_line_byte_offset)
+  @spec highlight_cursor(Highlight.t() | nil) :: Highlight.cursor() | nil
+  defp highlight_cursor(nil), do: nil
+  defp highlight_cursor(%Highlight{} = hl), do: Highlight.cursor(hl)
+
+  # Whether the highlight's line store describes the snapshot's text.
+  # A snapshot without a change sequence cannot tell, and is taken to match.
+  @spec highlight_synced?(Highlight.t() | nil, map()) :: boolean()
+  defp highlight_synced?(%Highlight{} = hl, %{change_sequence: sequence})
+       when is_integer(sequence),
+       do: Highlight.syntax_matches?(hl, sequence)
+
+  defp highlight_synced?(_highlight, _snapshot), do: true
+
+  # One hash per candidate line of a complete source, without composing any row.
+  # A hash is the row input hash of an unwrapped line, or the wrap hash of a wrapped line.
+  # The candidates are the lines the highlight reports changed since `cursor`.
+  # The resident build compares these with the hashes its stored rows were painted from.
+  @spec resident_candidate_hashes(
+          [String.t()],
+          boolean(),
+          Context.t(),
+          map(),
+          retain_ctx(),
+          Highlight.cursor() | nil
+        ) :: [ResidentBuild.candidate_hash()]
+  defp resident_candidate_hashes(lines, wrapped?, ctx, snapshot, retain_ctx, cursor) do
     content_width = if wrapped?, do: wrap_content_width(ctx, snapshot.options)
+    candidates = candidate_lines(ctx.highlight, cursor)
 
-    segments =
-      if ctx.highlight do
-        Highlight.styles_for_visible_lines(ctx.highlight, lines_with_offsets)
-      else
-        List.duplicate(nil, length(lines))
-      end
-
-    lines_with_offsets
-    |> Enum.zip(segments)
-    |> Enum.map(fn {{line_text, line_byte_offset}, hl_segments} ->
-      key = resident_line_key(content_width, line_text, hl_segments, ctx, line_byte_offset)
-      row_input_hash(retain_ctx, key)
-    end)
+    for {line, line_text, line_byte_offset} <-
+          candidate_sources(lines, snapshot.first_line_byte_offset, candidates) do
+      hl_segments = line_segments(ctx.highlight, line, line_text, line_byte_offset)
+      key = resident_line_key(content_width, line, line_text, hl_segments, ctx, line_byte_offset)
+      {line, row_input_hash(retain_ctx, key)}
+    end
   end
+
+  @spec candidate_lines(Highlight.t() | nil, Highlight.cursor() | nil) ::
+          [non_neg_integer()] | :all
+  defp candidate_lines(nil, _cursor), do: :all
+  defp candidate_lines(%Highlight{} = hl, cursor), do: Highlight.lines_changed_since(hl, cursor)
+
+  # The candidate lines of a source that starts at line zero, with their text and byte offsets, ascending.
+  # Only the byte sizes of the lines before a candidate are read.
+  @spec candidate_sources([String.t()], non_neg_integer(), [non_neg_integer()] | :all) ::
+          [{non_neg_integer(), String.t(), non_neg_integer()}]
+  defp candidate_sources(lines, first_byte_off, :all) do
+    {sources, _next} =
+      lines
+      |> Enum.with_index()
+      |> Enum.map_reduce(first_byte_off, fn {line_text, line}, offset ->
+        {{line, line_text, offset}, offset + byte_size(line_text) + 1}
+      end)
+
+    sources
+  end
+
+  defp candidate_sources(lines, first_byte_off, candidates),
+    do: pick_sources(lines, 0, first_byte_off, candidates, [])
+
+  defp pick_sources(_lines, _line, _offset, [], acc), do: Enum.reverse(acc)
+  defp pick_sources([], _line, _offset, _candidates, acc), do: Enum.reverse(acc)
+
+  defp pick_sources([text | lines], line, offset, [line | candidates], acc),
+    do:
+      pick_sources(lines, line + 1, offset + byte_size(text) + 1, candidates, [
+        {line, text, offset} | acc
+      ])
+
+  defp pick_sources([text | lines], line, offset, candidates, acc),
+    do: pick_sources(lines, line + 1, offset + byte_size(text) + 1, candidates, acc)
+
+  @spec line_segments(Highlight.t() | nil, non_neg_integer(), String.t(), non_neg_integer()) ::
+          [Highlight.styled_segment()] | nil
+  defp line_segments(nil, _line, _line_text, _line_byte_offset), do: nil
+
+  defp line_segments(%Highlight{} = hl, line, line_text, line_byte_offset),
+    do: Highlight.styles_for_line(hl, line, line_text, line_byte_offset, nil)
 
   @spec resident_line_key(
           pos_integer() | nil,
+          non_neg_integer(),
           String.t(),
           [Highlight.styled_segment()] | nil,
           Context.t(),
           non_neg_integer()
         ) :: term()
-  defp resident_line_key(nil, line_text, hl_segments, ctx, line_byte_offset),
-    do: sequential_row_key(line_text, hl_segments, ctx, line_byte_offset)
+  defp resident_line_key(nil, buf_line, line_text, hl_segments, ctx, line_byte_offset),
+    do: sequential_row_key(buf_line, line_text, hl_segments, ctx, line_byte_offset)
 
-  defp resident_line_key(content_width, line_text, hl_segments, ctx, line_byte_offset),
-    do: wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset)
+  defp resident_line_key(content_width, buf_line, line_text, hl_segments, ctx, line_byte_offset),
+    do: wrapped_line_key(buf_line, line_text, hl_segments, content_width, ctx, line_byte_offset)
 
-  # What a sequential row is painted from. `compose_sequential_entry/7` and `resident_line_hashes/5` must agree.
+  # What a sequential row is painted from.
+  # `compose_sequential_entry/7` and `resident_candidate_hashes/6` must agree.
   #
-  # A TODO marker is painted only inside a comment, and which bytes are comments comes from the spans, not from
-  # the line's own segments. The markers in scope are therefore part of the key.
+  # A TODO marker is painted only inside a comment, and the line's records, not its segments, say which bytes are.
+  # The markers in scope are therefore part of the key.
   @spec sequential_row_key(
+          non_neg_integer(),
           String.t(),
           [Highlight.styled_segment()] | nil,
           Context.t(),
           non_neg_integer()
         ) :: term()
-  defp sequential_row_key(line_text, hl_segments, ctx, line_byte_offset) do
-    {:seq, line_text, hl_segments, todo_matches_in_scope(line_text, ctx, line_byte_offset)}
+  defp sequential_row_key(buf_line, line_text, hl_segments, ctx, line_byte_offset) do
+    {:seq, line_text, hl_segments,
+     todo_matches_in_scope(line_text, ctx, buf_line, line_byte_offset)}
   end
 
   @spec resolve_retained_and_digest(map() | nil, [visual_row_entry()], retain_ctx()) ::
@@ -1484,13 +1547,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     first_byte_off = snapshot.first_line_byte_offset
 
     lines_with_offsets = build_lines_with_offsets(lines, first_byte_off)
-
-    highlight_segments_list =
-      if ctx.highlight do
-        Highlight.styles_for_visible_lines(ctx.highlight, lines_with_offsets)
-      else
-        List.duplicate(nil, length(lines))
-      end
+    highlight_segments_list = visible_line_segments(ctx.highlight, first_line, lines_with_offsets)
 
     lines_with_offsets
     |> Enum.zip(highlight_segments_list)
@@ -1536,7 +1593,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_or_reuse(
         retain_ctx,
         row_id,
-        sequential_row_key(line_text, hl_segments, ctx, line_byte_offset),
+        sequential_row_key(buf_line, line_text, hl_segments, ctx, line_byte_offset),
         font_registry,
         fn registry ->
           {composed_text, spans, registry} =
@@ -1580,13 +1637,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        ) do
     first_byte_off = snapshot.first_line_byte_offset
     lines_with_offsets = build_lines_with_offsets(lines, first_byte_off)
-
-    highlight_segments_list =
-      if ctx.highlight do
-        Highlight.styles_for_visible_lines(ctx.highlight, lines_with_offsets)
-      else
-        List.duplicate(nil, length(lines))
-      end
+    highlight_segments_list = visible_line_segments(ctx.highlight, first_line, lines_with_offsets)
 
     wrap_opts = wrap_options(ctx, snapshot.options)
     content_width = Keyword.fetch!(wrap_opts, :content_width)
@@ -1635,7 +1686,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     wrap_line_hash =
       row_input_hash(
         retain_ctx,
-        wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset)
+        wrapped_line_key(buf_line, line_text, hl_segments, content_width, ctx, line_byte_offset)
       )
 
     source_id = durable_source_id(retain_ctx, buf_line)
@@ -1646,22 +1697,35 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end
   end
 
-  # What a wrapped line is painted from. `build_wrapped_logical_line/2` and `resident_line_hashes/5` must agree.
+  # What a wrapped line is painted from.
+  # `build_wrapped_logical_line/2` and `resident_candidate_hashes/6` must agree.
   #
-  # Wrap points depend on the content width, so it is part of the key. As in `sequential_row_key/4`, the TODO
-  # markers in scope are part of it too: which bytes are comments comes from the spans, not from the line's own
-  # segments.
+  # Wrap points depend on the content width, so it is part of the key.
+  # As in `sequential_row_key/5`, the TODO markers in scope are part of it too.
   @spec wrapped_line_key(
+          non_neg_integer(),
           String.t(),
           [Highlight.styled_segment()] | nil,
           pos_integer(),
           Context.t(),
           non_neg_integer()
         ) :: term()
-  defp wrapped_line_key(line_text, hl_segments, content_width, ctx, line_byte_offset) do
+  defp wrapped_line_key(buf_line, line_text, hl_segments, content_width, ctx, line_byte_offset) do
     {:wrap_line, line_text, hl_segments, content_width,
-     todo_matches_in_scope(line_text, ctx, line_byte_offset)}
+     todo_matches_in_scope(line_text, ctx, buf_line, line_byte_offset)}
   end
+
+  # Segments for consecutive buffer lines from `first_line`, painted from each line's own records.
+  @spec visible_line_segments(
+          Highlight.t() | nil,
+          non_neg_integer(),
+          [{String.t(), non_neg_integer()}]
+        ) :: [[Highlight.styled_segment()] | nil]
+  defp visible_line_segments(nil, _first_line, lines_with_offsets),
+    do: List.duplicate(nil, length(lines_with_offsets))
+
+  defp visible_line_segments(%Highlight{} = hl, first_line, lines_with_offsets),
+    do: Highlight.styles_for_visible_lines(hl, first_line, lines_with_offsets, nil)
 
   @spec compose_wrapped_logical_line(map(), non_neg_integer(), FontRegistry.t()) ::
           {[visual_row_entry()], FontRegistry.t()}
@@ -2035,9 +2099,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     )
   end
 
+  # The cursor is part of the key so a build painted before the highlight followed an edit is not reused after it has.
   defp mixed_style_key(%DisplayMap{wrap_basis: basis}, ctx) when is_tuple(basis) do
     {ctx.whitespace_face, ctx.hl_todo_faces,
-     if(ctx.highlight, do: Highlight.fingerprint(ctx.highlight))}
+     if(ctx.highlight,
+       do: {Highlight.fingerprint(ctx.highlight), Highlight.cursor(ctx.highlight)}
+     )}
   end
 
   defp mixed_style_key(_page, _ctx), do: nil
@@ -2200,7 +2267,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp compose_mixed_spans({text, offset, _, _, _}, line, ctx, registry) do
-    hl = if ctx.highlight, do: Highlight.styles_for_line(ctx.highlight, text, offset)
+    hl = line_segments(ctx.highlight, line, text, offset)
 
     {_styled_text, spans, registry} = compose_line(text, hl, ctx, line, offset, registry)
     {spans, registry}
@@ -2257,10 +2324,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         {line, source.(line)}
       end
 
-    highlights = Highlight.styles_for_visible_lines(hl, Enum.map(source_lines, &elem(&1, 1)))
-
-    Enum.zip_reduce(source_lines, highlights, %{}, fn {line, {text, offset}}, segments, acc ->
-      Map.put(acc, line, {text, offset, segments})
+    Map.new(source_lines, fn {line, {text, offset}} ->
+      {line, {text, offset, Highlight.styles_for_line(hl, line, text, offset, nil)}}
     end)
   end
 
@@ -2605,30 +2670,38 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         ]
   defp todo_highlight_ranges(line_text, buf_line, ctx, line_byte_offset) do
     line_text
-    |> todo_matches_in_scope(ctx, line_byte_offset)
+    |> todo_matches_in_scope(ctx, buf_line, line_byte_offset)
     |> Enum.map(&todo_highlight_range(&1, buf_line, ctx, line_text))
   end
 
-  @spec todo_matches_in_scope(String.t(), Context.t(), non_neg_integer()) :: [HlTodo.match()]
-  defp todo_matches_in_scope(line_text, ctx, line_byte_offset) do
+  @spec todo_matches_in_scope(String.t(), Context.t(), non_neg_integer(), non_neg_integer()) ::
+          [HlTodo.match()]
+  defp todo_matches_in_scope(line_text, ctx, buf_line, line_byte_offset) do
     line_text
     |> HlTodo.scan_line()
-    |> Enum.filter(&todo_match_in_scope?(&1, ctx, line_text, line_byte_offset))
+    |> Enum.filter(&todo_match_in_scope?(&1, ctx, buf_line, line_text, line_byte_offset))
   end
 
-  @spec todo_match_in_scope?(HlTodo.match(), Context.t(), String.t(), non_neg_integer()) ::
-          boolean()
-  defp todo_match_in_scope?(_match, %{highlight: nil}, _line_text, _line_byte_offset), do: true
+  @spec todo_match_in_scope?(
+          HlTodo.match(),
+          Context.t(),
+          non_neg_integer(),
+          String.t(),
+          non_neg_integer()
+        ) :: boolean()
+  defp todo_match_in_scope?(_match, %{highlight: nil}, _buf_line, _line_text, _line_byte_offset),
+    do: true
 
   defp todo_match_in_scope?(
          {start_byte, end_byte, _keyword},
          %{highlight: highlight},
+         buf_line,
          line_text,
          line_byte_offset
        ) do
-    if Highlight.has_spans?(highlight) do
+    if Highlight.has_line_spans?(highlight) do
       highlight
-      |> Highlight.comment_ranges_for_line(line_text, line_byte_offset)
+      |> Highlight.comment_ranges_for_line(buf_line, line_text, line_byte_offset)
       |> Enum.any?(fn {comment_start, comment_end} ->
         start_byte >= comment_start and end_byte <= comment_end
       end)
