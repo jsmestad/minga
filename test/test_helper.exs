@@ -47,6 +47,35 @@ swift_exclude =
       [:swift_harness]
   end
 
+# The parser fault corpus runs the real tree-sitter parser, which `mix native.build.support` builds into priv/.
+# Outside CI a missing binary skips the corpus with a notice. In CI it must run, so the module fails instead.
+parser_path = Path.join(:code.priv_dir(:minga), "minga-parser")
+
+parser_exclude =
+  cond do
+    File.exists?(parser_path) ->
+      []
+
+    System.get_env("CI") ->
+      []
+
+    true ->
+      IO.puts(
+        "Skipping :parser_binary tests: #{parser_path} is missing. Run `mix native.build.support`."
+      )
+
+      [:parser_binary]
+  end
+
+# The fault corpus builds hostile grammar libraries with the system C compiler.
+c_compiler_exclude =
+  if System.find_executable("cc") do
+    []
+  else
+    IO.puts("Skipping :c_compiler tests: no `cc` on PATH to build the hostile grammar libraries.")
+    [:c_compiler]
+  end
+
 # The packaged native IPC helper exists only after the macOS Xcode app build.
 macos_ipc_exclude = if System.get_env("MINGA_IPC_HELPER"), do: [], else: [:macos_ipc_helper]
 
@@ -74,7 +103,10 @@ ExUnit.start(
   assert_receive_timeout: 30_000,
   exclude:
     [:pi, :distributed, :perf] ++
-      swift_exclude ++ macos_ipc_exclude ++ apple_inference_exclude ++ overlay_clone_exclude
+      swift_exclude ++
+      macos_ipc_exclude ++
+      apple_inference_exclude ++
+      overlay_clone_exclude ++ parser_exclude ++ c_compiler_exclude
 )
 
 # A test that leaves `:standard_error` unregistered makes a later write by Mix kill the VM with no test result (#4289).

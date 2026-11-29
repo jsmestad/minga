@@ -161,6 +161,10 @@ fn queryLookup(comptime name: []const u8, comptime qtype: QueryType) ?[]const u8
         .tags => @embedFile(query_dir ++ "c_sharp/tags.scm"),
         else => null,
     };
+    if (comptime std.mem.eql(u8, name, "clojure")) return switch (qtype) {
+        .highlights => @embedFile(query_dir ++ "clojure/highlights.scm"),
+        else => null,
+    };
     if (comptime std.mem.eql(u8, name, "cpp")) return switch (qtype) {
         .highlights => @embedFile(query_dir ++ "cpp/highlights.scm"),
         .injections => @embedFile(query_dir ++ "cpp/injections.scm"),
@@ -316,6 +320,10 @@ fn queryLookup(comptime name: []const u8, comptime qtype: QueryType) ?[]const u8
         .indents => @embedFile(query_dir ++ "nix/indents.scm"),
         .textobjects => @embedFile(query_dir ++ "nix/textobjects.scm"),
         .tags => @embedFile(query_dir ++ "nix/tags.scm"),
+        else => null,
+    };
+    if (comptime std.mem.eql(u8, name, "objc")) return switch (qtype) {
+        .highlights => @embedFile(query_dir ++ "objc/highlights.scm"),
         else => null,
     };
     if (comptime std.mem.eql(u8, name, "ocaml")) return switch (qtype) {

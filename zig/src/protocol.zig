@@ -3250,6 +3250,176 @@ test "decode rejects query and name commands whose length field exceeds the fram
     try std.testing.expectError(error.Malformed, decodeCommand(&language));
 }
 
+/// Big-endian bytes of `value`, for building test frames at compile time.
+fn be(comptime T: type, comptime value: T) [@sizeOf(T)]u8 {
+    var bytes: [@sizeOf(T)]u8 = undefined;
+    std.mem.writeInt(T, &bytes, value, .big);
+    return bytes;
+}
+
+/// Fails unless every byte slice in `payload` points into `frame`: a decoded command borrows its strings from the frame.
+fn expectBorrowsFrame(payload: anytype, frame: []const u8) !void {
+    const T = @TypeOf(payload);
+    if (T == []const u8) {
+        const start = @intFromPtr(payload.ptr);
+        const frame_start = @intFromPtr(frame.ptr);
+        try std.testing.expect(payload.len == 0 or (start >= frame_start and start + payload.len <= frame_start + frame.len));
+        return;
+    }
+    switch (@typeInfo(T)) {
+        .@"struct" => |info| inline for (info.fields) |field| try expectBorrowsFrame(@field(payload, field.name), frame),
+        .@"union" => switch (payload) {
+            inline else => |inner| try expectBorrowsFrame(inner, frame),
+        },
+        else => {},
+    }
+}
+
+test "decode boundaries: every integer field of every parser command at 0, its maximum, and its maximum minus the header" {
+    const Field = struct {
+        name: []const u8,
+        offset: usize,
+        width: usize,
+        /// A length or count is checked against the frame: at the maximum or the maximum minus the header it must be
+        /// rejected, and at 0 it may decode or be rejected by a later length. Any other field is a value the decoder
+        /// passes through, so every value must decode.
+        length: bool = false,
+        /// Bytes of the command before the data this length describes, including the opcode.
+        header: usize,
+    };
+    const Command = struct { name: []const u8, frame: []const u8, fields: []const Field };
+
+    const id = comptime be(u32, 7);
+    const query = comptime be(u32, 1) ++ be(u32, 5) ++ "(x) @".*;
+    const query_fields: []const Field = &.{
+        .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 9 },
+        .{ .name = "query_len", .offset = 5, .width = 4, .length = true, .header = 9 },
+    };
+    const commands = comptime [_]Command{
+        .{ .name = "set_language", .frame = &([_]u8{OP_SET_LANGUAGE} ++ id ++ be(u16, 4) ++ "json".*), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 7 },
+            .{ .name = "name_len", .offset = 5, .width = 2, .length = true, .header = 7 },
+        } },
+        .{ .name = "parse_buffer", .frame = &([_]u8{OP_PARSE_BUFFER} ++ id ++ be(u32, 2) ++ be(u32, 3) ++ "abc".*), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 13 },
+            .{ .name = "version", .offset = 5, .width = 4, .header = 13 },
+            .{ .name = "source_len", .offset = 9, .width = 4, .length = true, .header = 13 },
+        } },
+        .{ .name = "set_highlight_query", .frame = &([_]u8{OP_SET_HIGHLIGHT_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "set_injection_query", .frame = &([_]u8{OP_SET_INJECTION_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "set_fold_query", .frame = &([_]u8{OP_SET_FOLD_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "set_indent_query", .frame = &([_]u8{OP_SET_INDENT_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "set_textobject_query", .frame = &([_]u8{OP_SET_TEXTOBJECT_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "set_tags_query", .frame = &([_]u8{OP_SET_TAGS_QUERY} ++ query), .fields = query_fields },
+        .{ .name = "load_grammar", .frame = &([_]u8{OP_LOAD_GRAMMAR} ++ be(u16, 3) ++ "abc".* ++ be(u16, 6) ++ "/x.dll".*), .fields = &.{
+            .{ .name = "name_len", .offset = 1, .width = 2, .length = true, .header = 3 },
+            .{ .name = "path_len", .offset = 6, .width = 2, .length = true, .header = 8 },
+        } },
+        .{ .name = "query_language_at", .frame = &([_]u8{OP_QUERY_LANGUAGE_AT} ++ id ++ be(u32, 9) ++ be(u32, 4)), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 13 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 13 },
+            .{ .name = "byte_offset", .offset = 9, .width = 4, .header = 13 },
+        } },
+        .{
+            .name = "edit_buffer",
+            .frame = &([_]u8{OP_EDIT_BUFFER} ++ id ++ be(u32, 2) ++ be(u16, 1) ++
+                be(u32, 1) ++ be(u32, 2) ++ be(u32, 3) ++ be(u32, 0) ++ be(u32, 1) ++ be(u32, 0) ++ be(u32, 2) ++ be(u32, 0) ++ be(u32, 3) ++
+                be(u32, 2) ++ "xy".*),
+            .fields = &.{
+                .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 11 },
+                .{ .name = "version", .offset = 5, .width = 4, .header = 11 },
+                .{ .name = "edit_count", .offset = 9, .width = 2, .length = true, .header = 11 },
+                .{ .name = "start_byte", .offset = 11, .width = 4, .header = 51 },
+                .{ .name = "old_end_byte", .offset = 15, .width = 4, .header = 51 },
+                .{ .name = "new_end_byte", .offset = 19, .width = 4, .header = 51 },
+                .{ .name = "start_row", .offset = 23, .width = 4, .header = 51 },
+                .{ .name = "start_col", .offset = 27, .width = 4, .header = 51 },
+                .{ .name = "old_end_row", .offset = 31, .width = 4, .header = 51 },
+                .{ .name = "old_end_col", .offset = 35, .width = 4, .header = 51 },
+                .{ .name = "new_end_row", .offset = 39, .width = 4, .header = 51 },
+                .{ .name = "new_end_col", .offset = 43, .width = 4, .header = 51 },
+                .{ .name = "text_len", .offset = 47, .width = 4, .length = true, .header = 51 },
+            },
+        },
+        .{ .name = "request_indent", .frame = &([_]u8{OP_REQUEST_INDENT} ++ id ++ be(u32, 9) ++ be(u32, 3)), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 13 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 13 },
+            .{ .name = "line", .offset = 9, .width = 4, .header = 13 },
+        } },
+        .{ .name = "request_textobject", .frame = &([_]u8{OP_REQUEST_TEXTOBJECT} ++ id ++ be(u32, 9) ++ be(u32, 1) ++ be(u32, 2) ++ be(u16, 14) ++ "function.outer".*), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 19 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 19 },
+            .{ .name = "row", .offset = 9, .width = 4, .header = 19 },
+            .{ .name = "col", .offset = 13, .width = 4, .header = 19 },
+            .{ .name = "name_len", .offset = 17, .width = 2, .length = true, .header = 19 },
+        } },
+        .{ .name = "request_match_item", .frame = &([_]u8{OP_REQUEST_MATCH_ITEM} ++ id ++ be(u32, 9) ++ be(u32, 1) ++ be(u32, 2)), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 17 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 17 },
+            .{ .name = "row", .offset = 9, .width = 4, .header = 17 },
+            .{ .name = "col", .offset = 13, .width = 4, .header = 17 },
+        } },
+        // The action byte is an enum with its own rejection test; its 0, 255 and 255 - 18 are all valid actions.
+        .{ .name = "request_structural_nav", .frame = &([_]u8{OP_REQUEST_STRUCTURAL_NAV} ++ id ++ be(u32, 9) ++ be(u32, 1) ++ be(u32, 2) ++ [_]u8{0}), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 18 },
+            .{ .name = "request_id", .offset = 5, .width = 4, .header = 18 },
+            .{ .name = "row", .offset = 9, .width = 4, .header = 18 },
+            .{ .name = "col", .offset = 13, .width = 4, .header = 18 },
+            .{ .name = "action", .offset = 17, .width = 1, .header = 18 },
+        } },
+        .{ .name = "close_buffer", .frame = &([_]u8{OP_CLOSE_BUFFER} ++ id), .fields = &.{
+            .{ .name = "buffer_id", .offset = 1, .width = 4, .header = 5 },
+        } },
+    };
+
+    const alloc = std.testing.allocator;
+    for (commands) |command| {
+        const frame = try alloc.dupe(u8, command.frame);
+        defer alloc.free(frame);
+
+        for (command.fields) |field| {
+            const max = (@as(u64, 1) << @intCast(field.width * 8)) - 1;
+            for ([_]u64{ 0, max, max - field.header }) |value| {
+                @memcpy(frame, command.frame);
+                switch (field.width) {
+                    1 => frame[field.offset] = @intCast(value),
+                    2 => std.mem.writeInt(u16, frame[field.offset..][0..2], @intCast(value), .big),
+                    4 => std.mem.writeInt(u32, frame[field.offset..][0..4], @intCast(value), .big),
+                    else => unreachable,
+                }
+                errdefer std.debug.print("decode boundary failed: {s}.{s} = {d}\n", .{ command.name, field.name, value });
+
+                // The command loop advances by this size, and slices the payload after the opcode with it.
+                const size = commandSize(frame);
+                try std.testing.expect(size >= 1 and size <= frame.len);
+
+                const must_reject = field.length and value != 0;
+                const may_reject = field.length;
+                if (frame[0] == OP_EDIT_BUFFER) {
+                    // decodeCommand checks only the edit_buffer header; the command loop decodes the deltas.
+                    _ = try decodeCommand(frame);
+                    const decoded = decodeEditBuffer(frame[1..], alloc) catch |err| {
+                        try std.testing.expect(may_reject);
+                        try std.testing.expectEqual(error.Malformed, err);
+                        continue;
+                    };
+                    defer alloc.free(decoded.edits);
+                    try std.testing.expect(!must_reject);
+                    for (decoded.edits) |edit| try expectBorrowsFrame(edit.inserted_text, frame);
+                } else {
+                    const decoded = decodeCommand(frame) catch |err| {
+                        try std.testing.expect(may_reject);
+                        try std.testing.expectEqual(error.Malformed, err);
+                        continue;
+                    };
+                    try std.testing.expect(!must_reject);
+                    try expectBorrowsFrame(decoded, frame);
+                }
+            }
+        }
+    }
+}
+
 test "commandSize: parse_buffer" {
     // opcode(1) + buffer_id(4) + version(4) + source_len(4) + "abc"(3) = 16 bytes
     var data: [16]u8 = undefined;
