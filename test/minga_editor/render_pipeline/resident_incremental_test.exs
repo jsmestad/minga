@@ -4083,4 +4083,81 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       _, total -> total
     end)
   end
+
+  describe "semantic tokens on a pane with virtual lines and a decoration fold (#4388, #4475)" do
+    # The semantic fixture with a lens above line 0 and line 100, a row below line 150, and lines 21 to 30 folded.
+    # So row ranks and line numbers differ: line 100 is row 92.
+    defp decorated_semantic_state do
+      semantic_state()
+      |> decorate([
+        {:above, 0, "lens zero"},
+        {:above, 100, "lens hundred"},
+        {:below, 150, "under"},
+        {:fold, 20, 30}
+      ])
+      |> warm()
+    end
+
+    defp shown_with_spans(rows),
+      do: Enum.map(rows, &{&1.row_type, &1.text, &1.spans, Row.source_lines(&1)})
+
+    defp resident_rows_of(state),
+      do: for(%VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)), do: row)
+
+    test "a token change repaints the rows of its visible lines and no row for a line a fold hides" do
+      state = decorated_semantic_state()
+
+      # Line 100 loses its token, line 200 gains one, and line 25, inside the fold, gains one.
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {25, 0, 1}, {150, 0, 1}, {200, 4, 0}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [3]
+      assert Enum.map(model.row_delta.splices, &splice_shape/1) == [{92, 1, 1}, {193, 1, 1}]
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "a token change, a lens change and a fold opening in one frame draw as a fresh frame does" do
+      state = decorated_semantic_state()
+
+      state =
+        state
+        |> clear_group(:lens)
+        |> clear_group(:folds)
+        |> decorate([
+          {:above, 0, "lens zero changed"},
+          {:above, 101, "lens moved"},
+          {:below, 150, "under"}
+        ])
+        |> deliver_tokens([{5, 0, 0}, {22, 0, 1}, {100, 4, 0}, {150, 0, 1}])
+
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit above the lenses and the token answer for the new text draw as a fresh frame does" do
+      state = decorated_semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+      {{_edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+      {{_model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+
+      # The answer moves every token down a line and adds one on line 0, whose row sits under a lens.
+      state = deliver_tokens(state, [{0, 0, 1}, {6, 0, 0}, {11, 2, 1}, {101, 4, 0}, {151, 0, 1}])
+      {{_model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [3]
+
+      # An inserted line has a new identity, so rows are compared by what they show.
+      assert shown_with_spans(resident_rows_of(state)) ==
+               shown_with_spans(fresh_resident_frame(state.editor).rows)
+    end
+  end
 end
