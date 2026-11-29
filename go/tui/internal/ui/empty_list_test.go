@@ -57,6 +57,47 @@ func TestEmptyPickerShowsWhatHappenedAboveItsNextStepRows(t *testing.T) {
 	}
 }
 
+func TestEmptyPickerNextStepsKeepWholeShortcutsOnTheTrailingEdge(t *testing.T) {
+	model := New(80, 24, nil)
+	for _, test := range []struct {
+		name   string
+		prefix string
+		label  string
+	}{
+		{"wide letters", "界界", strings.Repeat("界", 20)},
+		{"joined emoji query", "Create ", "Create " + strings.Repeat("👩‍👩‍👧‍👦", 7)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			picker := protocol.Picker{
+				Visible: true,
+				Title:   "Switch project",
+				Items: []protocol.PickerItem{
+					{ActivationID: 1, Label: test.label, Annotation: "SPC p a"},
+					{ActivationID: 2, Label: "Open file", Annotation: "↩"},
+				},
+				Empty: &generated.EmptyList{Title: "No projects yet."},
+			}
+
+			for _, width := range []int{26, 60} {
+				rows := stripLines(model.renderPickerList(picker.Title, picker, 10, width))
+				chord := pickerRow(t, rows, test.prefix)
+				enter := pickerRow(t, rows, "Open file")
+				wantEdge := width - listRowTrailingInset.cols()
+				if !strings.HasSuffix(chord, "SPC p a") || !strings.HasSuffix(enter, "↩") ||
+					ansi.StringWidth(chord) != wantEdge || ansi.StringWidth(enter) != wantEdge {
+					t.Fatalf("width %d: shortcuts must stay whole and end at column %d:\n%q\n%q", width, wantEdge, chord, enter)
+				}
+				if !strings.HasPrefix(chord, " ▌ ") || !strings.HasSuffix(strings.TrimSuffix(chord, "SPC p a"), gap(listRowTitleToMeta)) {
+					t.Fatalf("width %d: selected label and shortcut must remain separate: %q", width, chord)
+				}
+				if width == 26 && !strings.Contains(chord, "…") || width == 60 && !strings.Contains(chord, test.label) {
+					t.Fatalf("width %d: fit the label before the shortcut: %q", width, chord)
+				}
+			}
+		})
+	}
+}
+
 func TestEmptyPickerFooterDrawsTheHintsTheBEAMSends(t *testing.T) {
 	model := New(80, 24, nil)
 	picker := protocol.Picker{
