@@ -232,7 +232,7 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 					plain := protocol.GutterEntry{BufferLine: 8}
 					folded := protocol.GutterEntry{BufferLine: 8, DisplayType: fold.display}
 					paint := func(entry protocol.GutterEntry) *lipgloss.Canvas {
-						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, entry, true, 0, current, 0x223344)))
+						return lipgloss.NewCanvas(width, 1).Compose(lipgloss.NewLayer(model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, current, 0x223344)))
 					}
 					want, got := paint(plain), paint(folded)
 					sign := got.CellAt(foldCol, 0)
@@ -267,7 +267,7 @@ func TestDiagnosticGutterSignsUseSeverityGlyphAndColor(t *testing.T) {
 		color string
 	}{{4, "E", "#C04020"}, {5, "W", "#E0B040"}} {
 		entry := protocol.GutterEntry{BufferLine: 1, DisplayType: 1, SignType: tc.sign}
-		line := model.renderGutterEntry(gutter, entry, true, 0, false, 0)
+		line := model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, false, 0)
 		canvas := lipgloss.NewCanvas(gutterRenderWidth(gutter), 1).Compose(lipgloss.NewLayer(line))
 		sign := canvas.CellAt(4, 0)
 		if fold := canvas.CellAt(3, 0); fold == nil || fold.Content != "▸" {

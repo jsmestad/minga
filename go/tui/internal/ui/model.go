@@ -935,7 +935,7 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		if col < 0 {
 			continue
 		}
-		width, _, _ = windowRowComposition(window, width, height, start)
+		width, _, _ = m.windowRowComposition(window, width, height, start)
 		textWidth := windowTextWidth(width, gutter)
 		if authoredWidth := int(window.Geometry.TextRect.Width); authoredWidth > 0 {
 			textWidth = min(textWidth, authoredWidth)

@@ -240,9 +240,14 @@ func (m Model) renderWindowRows(window protocol.WindowContent) []string {
 
 func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int, gutterHits *[]gutterActHit) []string {
 	gutter, hasGutter := m.windowGutter(window.ID)
+	cursor := wireGutterCursor(gutter)
+	if store, ok := m.residentRows[window.ID]; ok {
+		// The cursor line shows on its group's count-bearing row, so a line hidden in a closed fold shows on the fold header.
+		cursor.row = uint32(store.groupLine(int(cursor.line)))
+	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	sourceStart := m.presentationSourceStart(window, height)
-	width, margin, sb := windowRowComposition(window, width, height, sourceStart)
+	width, margin, sb := m.windowRowComposition(window, width, height, sourceStart)
 	blankMargin, marginPrefix := "", ""
 	if margin > 0 && !sb.active {
 		blankMargin = lipgloss.NewStyle().Background(m.editorBackground()).Render(strings.Repeat(" ", margin))
@@ -322,7 +327,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			cacheable = false
 		}
 		diagnostic := ""
-		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == gutter.CursorLine &&
+		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == cursor.row &&
 			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
 			next, ok := rowAt(painted, sourceStart, sourceRowIndex+1)
 			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
@@ -345,7 +350,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			if !trackFolds {
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
-			gutterText = m.renderGutterEntry(gutter, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
+			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
 		}
 
 		var content string
@@ -385,6 +390,13 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 		}
 		return start
 	}
+	if bounds, ok := m.unwrappedResidentScroll(window); ok {
+		offset := 0
+		if scroll, ok := m.localPresentation.scrolls[window.ID]; ok && scroll.keysMatch(window.Scroll) {
+			offset = scroll.rowOffset
+		}
+		return bounds.top(offset)
+	}
 	before, _ := m.presentationPayloadOverscanBounds(window, height)
 	// Scroll-past-end: the last document line can reach the top of the
 	// viewport, so maxStart is rows-1 (not rows-height). Rows past the
@@ -402,6 +414,31 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 
 func (m Model) wrappedResidentMaxTop(window protocol.WindowContent, height int) int {
 	return max(m.windowRowCount(window)-max(height, 1), 0)
+}
+
+// residentScroll holds the local scroll bounds of an unwrapped resident store, in ranks.
+type residentScroll struct {
+	// anchor is the rank of the committed anchor in the current store.
+	anchor int
+	// maxTop is the last top local motion may reach: scroll-past-end lets the last row come to the top.
+	maxTop int
+}
+
+// top applies a pending local row offset to the committed anchor.
+// The offset is relative to the anchor's rank, so a commit that moves rows above the anchor re-bases it.
+// A committed anchor past maxTop still paints where the BEAM put it.
+func (r residentScroll) top(offset int) int {
+	return clampInt(r.anchor+offset, 0, max(r.maxTop, r.anchor))
+}
+
+// unwrappedResidentScroll returns the local scroll bounds of an unwrapped resident store.
+// It reports false for every other store, which keeps its own bounds.
+func (m Model) unwrappedResidentScroll(window protocol.WindowContent) (residentScroll, bool) {
+	store, ok := m.residentRows[window.ID]
+	if !ok || store.mode != residentMode || !window.ScrollSet {
+		return residentScroll{}, false
+	}
+	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.count()-1, 0)}, true
 }
 
 func scrollOverscanBefore(scroll protocol.ScrollPresentation) int {
@@ -434,22 +471,22 @@ func (m Model) presentationScrollRowBounds(window protocol.WindowContent, visibl
 	return m.presentationPayloadOverscanBounds(window, visibleRows)
 }
 
-// windowCoversDocument reports whether the resident row payload spans the whole
+// windowCoversDocument reports whether the row payload spans the whole
 // document, i.e. the store holds every laid-out row (full-document residence).
-// The BEAM emitter reports this by anchoring the overscan range at line 0 and
+// A complete resident store holds every row by construction.
+// A windowed payload reports this by anchoring the overscan range at line 0 and
 // extending it to (or past) the document's total line count. The row-count check
 // verifies the payload actually delivers those lines: a truncated or stale frame
 // that still advertises full coverage degrades to the windowed overscan clamp
 // instead of promising document rows it does not hold.
-func windowCoversDocument(window protocol.WindowContent) bool {
-	if !window.ScrollSet || !window.GeometrySet || window.Geometry.TotalLines == 0 {
+func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
+	if !window.ScrollSet || !window.GeometrySet {
 		return false
 	}
-	return window.Scroll.OverscanStartLine == 0 && window.Scroll.OverscanEndLine >= window.Geometry.TotalLines && len(window.Rows) >= int(window.Geometry.TotalLines)
-}
-
-func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
-	if !window.ScrollSet || !window.GeometrySet || window.Geometry.TotalLines == 0 {
+	if store, ok := m.residentRows[window.ID]; ok && store.complete() {
+		return true
+	}
+	if window.Geometry.TotalLines == 0 {
 		return false
 	}
 	return window.Scroll.OverscanStartLine == 0 &&
@@ -457,14 +494,14 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 		m.windowRowCount(window) >= int(window.Geometry.TotalLines)
 }
 
-// presentationDocumentRowBounds clamps the local offset to the resident document.
-// Scroll-past-end: the last line can reach the top of the viewport (VSCode
+// presentationDocumentRowBounds clamps the local offset to a windowed payload that covers the document.
+// Scroll-past-end: the last row can reach the top of the viewport (VSCode
 // default), so the max forward offset is documentRows - 1 - before rather than
 // documentRows - visibleRows - before. Rows past the document end render as
 // tilde fills.
 func (m Model) presentationDocumentRowBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
-	documentRows := int(window.Geometry.TotalLines)
+	documentRows := m.windowRowCount(window)
 	return before, max(documentRows-1-before, 0)
 }
 
@@ -523,8 +560,8 @@ func (m Model) windowRenderDimensions(window protocol.WindowContent, hasGutter b
 const scrollbarCells = 1
 
 // windowRowComposition honors an authored trailing margin without reserving a second scrollbar cell.
-func windowRowComposition(window protocol.WindowContent, paneWidth, viewportHeight, sourceStart int) (width, margin int, sb scrollbarState) {
-	sb = computeScrollbar(window, viewportHeight, sourceStart)
+func (m Model) windowRowComposition(window protocol.WindowContent, paneWidth, viewportHeight, sourceStart int) (width, margin int, sb scrollbarState) {
+	sb = m.computeScrollbar(window, viewportHeight, sourceStart)
 	if paneWidth <= 1 {
 		sb.active = false
 		return max(paneWidth, 1), 0, sb
@@ -570,7 +607,7 @@ type scrollbarState struct {
 // computeScrollbar derives scrollbar geometry from the window's pane geometry
 // and scroll presentation. The scrollbar is active only when total content
 // exceeds the rendered viewport height.
-func computeScrollbar(window protocol.WindowContent, viewportHeight, sourceStart int) scrollbarState {
+func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, sourceStart int) scrollbarState {
 	if !window.GeometrySet || viewportHeight <= 0 {
 		return scrollbarState{}
 	}
@@ -588,12 +625,18 @@ func computeScrollbar(window protocol.WindowContent, viewportHeight, sourceStart
 		return scrollbarState{active: true, thumbTop: thumbTop, thumbBot: thumbTop + thumbSize}
 	}
 	totalRows := int(window.Geometry.TotalLines)
+	scrollTop := int(window.Geometry.ViewportTop)
+	if store, ok := m.residentRows[window.ID]; ok && store.mode == residentMode {
+		// A resident store has fewer rows than lines when a fold is closed, so its extent and position are ranks.
+		totalRows, scrollTop = store.count(), store.lowerBoundBufferLine(window.Geometry.ViewportTop)
+		if window.ScrollSet {
+			scrollTop = m.presentationPayloadStart(window)
+		}
+	} else if window.ScrollSet {
+		scrollTop = int(window.Scroll.VisibleStartLine)
+	}
 	if totalRows <= viewportHeight {
 		return scrollbarState{}
-	}
-	scrollTop := int(window.Geometry.ViewportTop)
-	if window.ScrollSet {
-		scrollTop = int(window.Scroll.VisibleStartLine)
 	}
 	thumbSize := max(viewportHeight*viewportHeight/totalRows, 1)
 	thumbPos := scrollTop * viewportHeight / totalRows
@@ -1243,8 +1286,9 @@ func resolveGutterTwist(region protocol.AuthoredGutterRegion, line uint32, head,
 	return twist
 }
 
+// gutterSourceRow reports a row that shows source text: a fold header shows its own line.
 func gutterSourceRow(row protocol.WindowRow) bool {
-	return row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowWrapContinuation
+	return row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation
 }
 
 // Leading virtual rows do not own any source lines. A continuing region on
@@ -1293,7 +1337,20 @@ func gutterRenderWidth(gutter protocol.Gutter) int {
 	return width
 }
 
-func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEntry, hasEntry bool, twist uint8, cursorline bool, cursorlineBG uint32) string {
+// gutterCursor is the cursor as the gutter draws it.
+type gutterCursor struct {
+	// line is the cursor line from the wire. Relative numbers count from it.
+	line uint32
+	// row is the first line of the cursor line's group: the line whose row is styled as the current line.
+	// It differs from line only when the cursor line is hidden in a closed fold.
+	row uint32
+}
+
+func wireGutterCursor(gutter protocol.Gutter) gutterCursor {
+	return gutterCursor{line: gutter.CursorLine, row: gutter.CursorLine}
+}
+
+func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry, hasEntry bool, twist uint8, cursorline bool, cursorlineBG uint32) string {
 	width := gutterRenderWidth(gutter)
 	if width == 0 {
 		return ""
@@ -1333,11 +1390,11 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, entry protocol.GutterEn
 	if !hasEntry {
 		return style.Render(strings.Repeat(" ", width)) + mark
 	}
-	if entry.BufferLine == gutter.CursorLine && gutter.LineNumberStyle != 2 {
+	if entry.BufferLine == cursor.row && gutter.LineNumberStyle != 2 {
 		style = style.Foreground(m.palette().GutterCurrentText()).Bold(true)
 	}
 	cellStyle := style.Width(0)
-	content := cellStyle.Render(m.gutterLineNumber(gutter, entry))
+	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
 	signWidth := int(gutter.SignColWidth)
 	if signWidth > gutterSignCells {
 		fold := gutterFoldGlyph(entry)
@@ -1387,14 +1444,16 @@ func gutterNumberCells(gutter protocol.Gutter) int {
 	return max(int(gutter.LineNumberWidth)-1, 0)
 }
 
-func (m Model) gutterLineNumber(gutter protocol.Gutter, entry protocol.GutterEntry) string {
+// gutterLineNumber shows a hybrid gutter's current row absolute and every relative distance from the real cursor line.
+// A fold header that stands for the cursor's hidden line is the current row.
+func (m Model) gutterLineNumber(gutter protocol.Gutter, cursor gutterCursor, entry protocol.GutterEntry) string {
 	width := gutterNumberCells(gutter)
 	if width == 0 || gutter.LineNumberStyle == 3 || entry.DisplayType == 3 || entry.DisplayType == 5 {
 		return strings.Repeat(" ", width)
 	}
 	value := int(entry.BufferLine) + 1
-	if gutter.LineNumberStyle == 2 || (gutter.LineNumberStyle == 0 && entry.BufferLine != gutter.CursorLine) {
-		value = abs(int(entry.BufferLine) - int(gutter.CursorLine))
+	if gutter.LineNumberStyle == 2 || (gutter.LineNumberStyle == 0 && entry.BufferLine != cursor.row) {
+		value = abs(int(entry.BufferLine) - int(cursor.line))
 	}
 	text := fmt.Sprintf("%d", value)
 	if len(text) > width {

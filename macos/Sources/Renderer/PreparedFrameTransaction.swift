@@ -865,7 +865,7 @@ struct PreparedFrameTransactionBuilder {
             guard let scroll = content.scrollPresentation,
                   scroll.belongsTo(windowId: content.windowId, contentEpoch: content.contentEpoch),
                   viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
-                  let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else {
+                  let anchor = content.wrappedResidentAnchor, let maxTop = content.residentMaxTop else {
                 return false
             }
             return anchor <= maxTop
