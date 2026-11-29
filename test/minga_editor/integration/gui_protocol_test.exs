@@ -2002,10 +2002,12 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert r1["row_type"] == 0
       assert r1["row_id"] == Row.stable_id(:normal, 0)
       assert r1["buf_line"] == 0
+      assert r1["source_lines"] == 1
       assert Enum.count(r1["spans"]) == 1
       assert hd(r1["spans"])["fg"] == 0x51AFEF
       assert r2["row_type"] == 1
       assert r2["row_id"] == Row.stable_id(:fold_start, 1)
+      assert r2["source_lines"] == 4
       assert r2["text"] == "  :ok"
 
       assert decoded["selection"]["type"] == 1

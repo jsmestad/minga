@@ -4346,7 +4346,8 @@ private func decodeWindowContentRows(data: Data, start: Int, end: Int) throws ->
     guard start + 4 <= end else { throw ProtocolDecodeError.malformed }
     let rowCount = Int(try readU32(data, start))
     var pos = start + 4
-    guard rowCount <= (end - pos) / 23 else { throw ProtocolDecodeError.malformed }
+    // The smallest row is its 25-byte fixed header plus a 2-byte span count.
+    guard rowCount <= (end - pos) / 27 else { throw ProtocolDecodeError.malformed }
     // Resolve the accounting builder once for the section instead of once per reservation.
     let usage = FrameDecodeAccounting.currentUsage
     try usage?.reserve(.rows, rowCount)
