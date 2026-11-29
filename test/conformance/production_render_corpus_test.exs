@@ -366,8 +366,8 @@ defmodule Minga.Conformance.ProductionRenderCorpusTest do
   end
 
   defp take_rows(
-         <<1, _type, _id::64, _line::32, _hash::32, text_len::32, _text::binary-size(text_len),
-           span_count::16, rest::binary>>,
+         <<1, _type, _id::64, _line::32, _hash::32, _source_lines::32, text_len::32,
+           _text::binary-size(text_len), span_count::16, rest::binary>>,
          count
        ) do
     span_bytes = span_count * 12

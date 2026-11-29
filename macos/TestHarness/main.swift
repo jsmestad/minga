@@ -81,6 +81,7 @@ func visualRowJSON(_ row: GUIVisualRow) -> [String: Any] {
     result["row_id"] = jsonUInt64(row.rowId)
     result["buf_line"] = Int(row.bufLine)
     result["content_hash"] = Int(row.contentHash)
+    result["source_lines"] = row.sourceLineCount
     result["text"] = row.text
     result["spans"] = spans
     return result

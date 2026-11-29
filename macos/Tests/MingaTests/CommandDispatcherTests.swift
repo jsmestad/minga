@@ -1760,8 +1760,8 @@ struct CommandDispatcherRoutingTests {
     @Test("guiWindowRowsDelta updates retained rows and marks window live")
     @MainActor func guiWindowRowsDeltaRouting() throws {
         let (dispatcher, gui) = makeDispatcher()
-        let retained = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
-        let replacement = GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 1, contentHash: 22, text: "new", spans: [])
+        let retained = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
+        let replacement = GUIVisualRow(kind: .normal, rowId: 2, bufLine: 1, contentHash: 22, text: "new", spans: [])
         gui.windowContents[7] = try GUIWindowContent(
             windowId: 7, fullRefresh: false, contentEpoch: 42,
             cursorRow: 5, cursorCol: 10, cursorShape: .block,
@@ -1797,7 +1797,7 @@ struct CommandDispatcherRoutingTests {
     @Test("guiWindowViewportDelta updates retained rows and marks window live")
     @MainActor func guiWindowViewportDeltaRouting() throws {
         let (dispatcher, gui) = makeDispatcher()
-        let retained = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
+        let retained = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
         gui.windowContents[7] = try GUIWindowContent(
             windowId: 7, fullRefresh: false, contentEpoch: 42,
             cursorRow: 5, cursorCol: 10, cursorShape: .block,
@@ -1833,7 +1833,7 @@ struct CommandDispatcherRoutingTests {
     @Test("stale guiWindowRowsDelta is ignored without clearing current content")
     @MainActor func staleGuiWindowRowsDeltaIgnored() throws {
         let (dispatcher, gui) = makeDispatcher()
-        let retained = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
+        let retained = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
         let content = try GUIWindowContent(
             windowId: 7, fullRefresh: false, contentEpoch: 42,
             cursorRow: 5, cursorCol: 10, cursorShape: .block,
@@ -1867,7 +1867,7 @@ struct CommandDispatcherRoutingTests {
     @Test("guiWindowRowsDelta missing retained ref clears content for full-refresh recovery")
     @MainActor func guiWindowRowsDeltaMissingRefClearsContent() throws {
         let (dispatcher, gui) = makeDispatcher()
-        let retained = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
+        let retained = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 11, text: "old", spans: [])
         gui.windowContents[7] = try GUIWindowContent(
             windowId: 7, fullRefresh: false, contentEpoch: 42,
             cursorRow: 5, cursorCol: 10, cursorShape: .block,
@@ -2278,7 +2278,7 @@ fileprivate func editorContentRequiringFont(fontId: UInt8) throws -> GUIWindowCo
         attrs: 0, fontWeight: 0, fontId: fontId
     )
     let row = GUIVisualRow(
-        rowType: .normal, rowId: 1, bufLine: 0,
+        kind: .normal, rowId: 1, bufLine: 0,
         contentHash: 11, text: "old", spans: [span]
     )
     return try GUIWindowContent(
@@ -2366,7 +2366,7 @@ struct CommandDispatcherStagingTests {
             attrs: 0, fontWeight: 0, fontId: fontId
         )
         let row = GUIVisualRow(
-            rowType: .normal, rowId: 1, bufLine: 0,
+            kind: .normal, rowId: 1, bufLine: 0,
             contentHash: 11, text: "old", spans: [span]
         )
         return try GUIWindowContent(
@@ -2383,7 +2383,7 @@ struct CommandDispatcherStagingTests {
         epoch: UInt32,
         rowCount: Int = 24,
         totalLines: UInt32 = 24,
-        mode: ResidentRowStoreMode = .sequential
+        mode: ResidentRowStoreMode = .resident
     ) throws -> GUIWindowContent {
         var rows: [GUIVisualRow] = []
         rows.reserveCapacity(rowCount)
@@ -2392,7 +2392,7 @@ struct CommandDispatcherStagingTests {
             let bufferLine = UInt32(index)
             let contentHash = UInt32(index + 1)
             let row = GUIVisualRow(
-                rowType: .normal, rowId: rowId, bufLine: bufferLine,
+                kind: .normal, rowId: rowId, bufLine: bufferLine,
                 contentHash: contentHash, text: "row \(index)", spans: []
             )
             rows.append(row)
@@ -2606,7 +2606,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.guiGutter(data: try residentGutter(epoch: 42, overrides: [])))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         #expect(dispatcher.lastCommittedFrameSeq == 2)
-        #expect(dispatcher.committedEditorSnapshot?.windowContents[7]?.rowStore.mode == .sequential)
+        #expect(dispatcher.committedEditorSnapshot?.windowContents[7]?.rowStore.mode == .resident)
     }
 
     @Test("wrapped residence hydrates, shares rows on an echo, and commits a matching A2/A9")
@@ -2627,7 +2627,7 @@ struct CommandDispatcherStagingTests {
         )))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         let initial = try #require(dispatcher.committedEditorSnapshot?.content(for: 1))
-        #expect(initial.rowStore.mode == .sequentialWrapped)
+        #expect(initial.rowStore.mode == .residentWrapped)
         #expect(initial.wrappedResidentAnchor == 2)
 
         dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
@@ -2638,7 +2638,7 @@ struct CommandDispatcherStagingTests {
         #expect(echoed.rowStore.sharesStorage(with: initial.rowStore))
         #expect(echoed.rowStoreOperationCounters == ResidentRowStoreCounters())
 
-        let insert = GUIVisualRow(rowType: .wrapContinuation, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
+        let insert = GUIVisualRow(kind: .wrapContinuation, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
         var resultingRows = fixture.rows
         resultingRows.insert(insert, at: 3)
         let grown = WrappedScrollFixture(groups: [4, 1, 4])
@@ -2662,7 +2662,7 @@ struct CommandDispatcherStagingTests {
     }
 
     enum InvalidWrappedUpdate: CaseIterable, Sendable {
-        case missingSemantics, mismatchedSemantics, staleReference, unsupportedKind, invalidAnchor, mismatchedTotals, leadingContinuation
+        case missingSemantics, mismatchedSemantics, staleReference, foldBeyondTotals, detachedContinuation, invalidAnchor, mismatchedTotals, leadingContinuation
     }
 
     @Test("invalid wrapped transactions preserve the last-good presentation", arguments: InvalidWrappedUpdate.allCases)
@@ -2697,10 +2697,25 @@ struct CommandDispatcherStagingTests {
             rows.swapAt(0, 1)
             dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: 0, continuation: 0, rowPayload: rows)))
             dispatcher.dispatch(.guiResidentSemantics(data: fixture.semantics(rows: rows)))
-        case .missingSemantics, .mismatchedSemantics, .staleReference, .unsupportedKind:
+        case .foldBeyondTotals, .detachedContinuation:
+            // Each splice is legal on its own; the final store breaks the source-line rule.
+            let (kind, start): (GUIVisualRow.Kind, Int) = invalid == .foldBeyondTotals
+                ? (.foldStart(sourceLines: 2), 3)
+                : (.virtualLine, 1)
+            let insert = GUIVisualRow(kind: kind, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
+            var rows = fixture.rows
+            rows.insert(insert, at: start)
+            let grown = WrappedScrollFixture(groups: [4, 1, 4])
+            dispatcher.dispatch(.guiWindowRowsDelta(data: grown.delta(
+                top: 0, continuation: 0, baseRowCount: 8,
+                rowSplices: [GUIWindowRowSplice(startIndex: UInt32(start), deleteCount: 0, insertEntries: [.full(insert)])]
+            )))
+            dispatcher.dispatch(.guiResidentSemantics(data: grown.semantics(
+                rows: rows, splices: [GUIResidentRowSplice(start: UInt32(start), deleteCount: 0, insertCount: 1)]
+            )))
+        case .missingSemantics, .mismatchedSemantics, .staleReference:
             let insert = GUIVisualRow(
-                rowType: invalid == .unsupportedKind ? .foldStart : .wrapContinuation,
-                rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: []
+                kind: .wrapContinuation, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: []
             )
             let entry: GUIWindowRowDeltaEntry = invalid == .staleReference
                 ? .reference(rowId: 2, contentHash: 999)
@@ -2718,11 +2733,6 @@ struct CommandDispatcherStagingTests {
                 )))
             } else if invalid == .staleReference {
                 expected = .windowRefMiss(generation: 1, frameSeq: 2, lastAppliedFrameSeq: 1, windowId: 1)
-            } else if invalid == .unsupportedKind {
-                expected = .rejected(
-                    generation: 1, frameSeq: 2, lastAppliedFrameSeq: 1,
-                    reason: .invalidRowSplice(windowId: 1, contentEpoch: 8)
-                )
             }
         }
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
@@ -2753,7 +2763,7 @@ struct CommandDispatcherStagingTests {
         for index in 0..<3 {
             let rowNumber: Int = 100 + index
             let row = GUIVisualRow(
-                rowType: .normal, rowId: UInt64(rowNumber), bufLine: UInt32(index),
+                kind: .normal, rowId: UInt64(rowNumber), bufLine: UInt32(index),
                 contentHash: UInt32(rowNumber), text: "review \(index)", spans: []
             )
             reviewRows.append(row)
@@ -2762,7 +2772,7 @@ struct CommandDispatcherStagingTests {
         let review = try GUIWindowContent(
             windowId: 1, fullRefresh: true, contentEpoch: 9,
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            rowStoreMode: .sequential, rows: reviewRows,
+            rowStoreMode: .resident, rows: reviewRows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: GUIPaneGeometry(
                 windowId: 1, totalRect: rect, contentRect: rect, textRect: rect,
@@ -2800,14 +2810,202 @@ struct CommandDispatcherStagingTests {
         #expect(dispatcher.lastCommittedFrameSeq == 0)
     }
 
-    @Test("incomplete sequential document rejects even without a gutter")
-    @MainActor func incompleteSequentialStoreWithoutGutterRejects() throws {
+    @Test("incomplete resident document rejects even without a gutter")
+    @MainActor func incompleteResidentStoreWithoutGutterRejects() throws {
         let (dispatcher, _) = makeDispatcher()
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiWindowContent(data: try residentWindowContent(epoch: 42, rowCount: 12, totalLines: 300)))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         #expect(dispatcher.lastCommittedFrameSeq == 0)
+    }
+
+    /// One final resident store per source-line invariant. Only the two valid stores commit.
+    enum FinalResidentStore: CaseIterable, Sendable {
+        case valid, validAnchorInsideFoldGroup, linesBeyondCounts, linesBelowCounts, rowsBeyondVisualRows, noCountBearingRow,
+             wrappedScrollPresentation, anchorBeyondLines, anchorOutsideGroup, countsBeyondUInt32,
+             wrappedValid, wrappedDetachedContinuation, wrappedLeadingContinuation, wrappedAnchorOutsideGroup
+    }
+
+    @Test("final resident stores satisfy the source-line rule or the frame rejects", arguments: FinalResidentStore.allCases)
+    @MainActor func finalResidentStoreValidation(store: FinalResidentStore) throws {
+        let (dispatcher, _) = makeDispatcher()
+        var results: [FrameTransactionResult] = []
+        dispatcher.onTransactionResult = { results.append($0) }
+        // Line 0, a fold over lines 1 to 4, a virtual row, then line 5: four rows, six lines.
+        let folded: [GUIVisualRow.Kind] = [.normal, .foldStart(sourceLines: 4), .virtualLine, .normal]
+        let wrapped: [GUIVisualRow.Kind] = [.normal, .wrapContinuation, .foldStart(sourceLines: 3), .wrapContinuation, .normal]
+        let content: GUIWindowContent
+        switch store {
+        case .valid:
+            content = try sourceLineContent(folded, totalLines: 6)
+        case .linesBeyondCounts:
+            content = try sourceLineContent(folded, totalLines: 7)
+        case .linesBelowCounts:
+            content = try sourceLineContent(folded, totalLines: 4)
+        case .rowsBeyondVisualRows:
+            content = try sourceLineContent(folded, totalLines: 6, totalVisualRows: 5)
+        case .noCountBearingRow:
+            content = try sourceLineContent([.virtualLine, .block], totalLines: 1)
+        case .wrappedScrollPresentation:
+            content = try sourceLineContent(folded, totalLines: 6, wrappedScroll: true)
+        case .anchorBeyondLines:
+            content = try sourceLineContent(folded, totalLines: 6, top: 6)
+        case .validAnchorInsideFoldGroup:
+            // Line 3 is hidden in the fold, whose group is the fold header and the virtual row.
+            content = try sourceLineContent(folded, totalLines: 6, top: 3, offset: 1)
+        case .anchorOutsideGroup:
+            content = try sourceLineContent(folded, totalLines: 6, top: 1, offset: 2)
+        case .countsBeyondUInt32:
+            // 66 maximal folds sum past UInt32.max. Projection must not trap, and no viewport total can match.
+            let kinds = [GUIVisualRow.Kind](repeating: .foldStart(sourceLines: GUIVisualRow.maxFoldSourceLines), count: 66)
+            content = try sourceLineContent(kinds, totalLines: .max)
+            #expect(content.rowStore.row(at: 65)?.bufLine == .max)
+        case .wrappedValid:
+            content = try sourceLineContent(wrapped, totalLines: 5, mode: .residentWrapped, top: 1, offset: 1)
+        case .wrappedDetachedContinuation:
+            content = try sourceLineContent(
+                [.normal, .virtualLine, .wrapContinuation, .normal], totalLines: 2, mode: .residentWrapped
+            )
+        case .wrappedLeadingContinuation:
+            content = try sourceLineContent([.virtualLine, .wrapContinuation, .normal], totalLines: 1, mode: .residentWrapped)
+        case .wrappedAnchorOutsideGroup:
+            // The fold's group holds two rows, so offset 2 reaches the next line.
+            content = try sourceLineContent(wrapped, totalLines: 5, mode: .residentWrapped, top: 1, offset: 2)
+        }
+
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: content))
+        if content.rowStore.mode == .residentWrapped {
+            // A wrapped keyframe needs its semantics hydration, so only the store can cause a rejection.
+            dispatcher.dispatch(.guiResidentSemantics(data: WrappedScrollFixture().semantics(rows: content.rows)))
+        }
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+
+        if store == .valid || store == .validAnchorInsideFoldGroup || store == .wrappedValid {
+            #expect(dispatcher.lastCommittedFrameSeq == 1)
+        } else {
+            #expect(results.last == .rejected(
+                generation: 1, frameSeq: 1, lastAppliedFrameSeq: 0,
+                reason: .invalidRetainedRows(windowId: 1, contentEpoch: 8)
+            ))
+        }
+    }
+
+    @Test("an A2 splice of a wrap continuation into an unwrapped resident store rejects the frame")
+    @MainActor func unwrappedResidentSpliceRejectsContinuation() throws {
+        let (dispatcher, _) = makeDispatcher()
+        var results: [FrameTransactionResult] = []
+        dispatcher.onTransactionResult = { results.append($0) }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try residentWindowContent(epoch: 42)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        #expect(dispatcher.lastCommittedFrameSeq == 1)
+
+        let continuation = GUIVisualRow(kind: .wrapContinuation, rowId: 500, bufLine: 3, contentHash: 500, text: "wrap", spans: [])
+        let delta = GUIWindowRowsDelta(
+            windowId: 7, contentEpoch: 42, cursorVisible: true,
+            cursorRow: 0, cursorCol: 0, cursorShape: .block, scrollLeft: 0,
+            baseRowCount: 24, resultRowCount: 25,
+            rowSplices: [GUIWindowRowSplice(startIndex: 4, deleteCount: 0, insertEntries: [.full(continuation)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [],
+            documentHighlights: [], lineAnnotations: [],
+            paneGeometry: residentGeometry(totalLines: 24), cursorline: nil
+        )
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: delta))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+
+        #expect(results.last == .rejected(
+            generation: 1, frameSeq: 2, lastAppliedFrameSeq: 1,
+            reason: .invalidRowSplice(windowId: 7, contentEpoch: 42)
+        ))
+        #expect(dispatcher.lastCommittedFrameSeq == 1)
+    }
+
+    @Test("a wrapped A2 splice admits a virtual row and a fold header that keep the source-line rule", arguments: [
+        (kind: GUIVisualRow.Kind.virtualLine, start: 3),
+        (kind: .foldStart(sourceLines: 1), start: 3),
+    ])
+    @MainActor func wrappedSpliceAdmitsNonNormalRows(kind: GUIVisualRow.Kind, start: Int) throws {
+        let (dispatcher, _) = makeDispatcher()
+        let fixture = WrappedScrollFixture()
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try fixture.content(top: 0, continuation: 0)))
+        dispatcher.dispatch(.guiResidentSemantics(data: fixture.semantics(rows: fixture.rows)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        #expect(dispatcher.lastCommittedFrameSeq == 1)
+
+        // A virtual row joins line 0's group. A one-line fold header adds a line, so the fixture grows a group.
+        let insert = GUIVisualRow(kind: kind, rowId: 20, bufLine: 0, contentHash: 20, text: "added", spans: [])
+        var rows = fixture.rows
+        rows.insert(insert, at: start)
+        let grown = WrappedScrollFixture(groups: insert.sourceLineCount == 0 ? [4, 1, 4] : [3, 1, 1, 4])
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: grown.delta(
+            top: 0, continuation: 0, baseRowCount: 8,
+            rowSplices: [GUIWindowRowSplice(startIndex: UInt32(start), deleteCount: 0, insertEntries: [.full(insert)])]
+        )))
+        dispatcher.dispatch(.guiResidentSemantics(data: grown.semantics(
+            rows: rows, splices: [GUIResidentRowSplice(start: UInt32(start), deleteCount: 0, insertCount: 1)]
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+
+        #expect(dispatcher.lastCommittedFrameSeq == 2)
+        let store = try #require(dispatcher.committedEditorSnapshot?.content(for: 1)?.rowStore)
+        #expect(store.row(at: start)?.kind == kind)
+        #expect(store.sourceLineCount == grown.groups.count)
+    }
+
+    @Test("a folded resident store projects lines and draws the gutter on count-bearing rows")
+    @MainActor func foldedResidentStoreProjection() throws {
+        let content = try sourceLineContent(
+            [.virtualLine, .normal, .foldStart(sourceLines: 4), .virtualLine, .normal], totalLines: 6
+        )
+        #expect(content.rowStore.rows(in: 0..<5).rows.map(\.bufLine) == [0, 0, 1, 1, 5])
+        #expect(content.presentationRowOrigin == 0)
+
+        let entries = (UInt32(0)..<6).map { Wire.GutterEntry(bufLine: $0, displayType: .normal, signType: .diagWarning) }
+        let gutter = try residentGutter(windowId: 1, epoch: 8, lineCount: 6, overrides: entries)
+        let drawn = content.rowStore.rows(in: 0..<5).rows.enumerated().map { rank, row in
+            gutter.entries.entry(visualRow: row, rowIndex: rank)?.bufLine
+        }
+        #expect(drawn == [nil, 0, 1, nil, 5])
+    }
+
+    private func sourceLineContent(
+        _ kinds: [GUIVisualRow.Kind], totalLines: UInt32, totalVisualRows: UInt32? = nil,
+        mode: ResidentRowStoreMode = .resident, top: UInt32 = 0, offset: UInt16 = 0, wrappedScroll: Bool = false
+    ) throws -> GUIWindowContent {
+        let rows = kinds.enumerated().map { index, kind in
+            GUIVisualRow(kind: kind, rowId: UInt64(index + 1), bufLine: 0, contentHash: UInt32(index + 1),
+                         text: "row \(index)", spans: [])
+        }
+        let rect = GUICellRect(row: 0, col: 0, width: 80, height: 2)
+        let geometry = GUIPaneGeometry(
+            windowId: 1, totalRect: rect, contentRect: rect, textRect: rect,
+            gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: 2), clipRect: rect,
+            viewport: GUIViewportSummary(
+                top: top, left: 0, rows: 2, cols: 80, totalLines: totalLines,
+                visualRowOffset: UInt32(offset), totalVisualRows: totalVisualRows ?? UInt32(rows.count)
+            ),
+            gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
+        )
+        let scroll = GUIScrollPresentation(
+            windowId: 1, resetRequired: false, anchorTop: top, anchorLeft: 0, anchorVisualRowOffset: offset,
+            visibleStartLine: top, visibleEndLine: totalLines, overscanStartLine: 0, overscanEndLine: totalLines,
+            contentEpoch: 8, layoutGeneration: 1, scrollSeq: 0, isWrapped: mode == .residentWrapped || wrappedScroll
+        )
+        return try GUIWindowContent(
+            windowId: 1, fullRefresh: true, contentEpoch: 8,
+            cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            rowStoreMode: mode, rows: rows,
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            paneGeometry: geometry, scrollPresentation: scroll
+        )
     }
 
     @Test("resident gutter retains a matching base and explicit empty replacement clears overrides")
@@ -2937,8 +3135,8 @@ struct CommandDispatcherStagingTests {
         #expect(dispatcher.committedEditorSnapshot == nil)
     }
 
-    @Test("sequential A2 insert and delete project retained suffix rows by final index")
-    @MainActor func sequentialStructuralEditProjectsSuffixRows() throws {
+    @Test("resident A2 insert and delete project retained suffix rows by final index")
+    @MainActor func residentStructuralEditProjectsSuffixRows() throws {
         let (dispatcher, _) = makeDispatcher()
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
@@ -2953,7 +3151,7 @@ struct CommandDispatcherStagingTests {
 
         let inserted: [GUIWindowRowDeltaEntry] = (0..<3).map { (offset: Int) in
             let row = GUIVisualRow(
-                rowType: .normal, rowId: UInt64(1_001 + offset),
+                kind: .normal, rowId: UInt64(1_001 + offset),
                 bufLine: UInt32(50 + offset), contentHash: UInt32(1_001 + offset),
                 text: "inserted \(offset)", spans: []
             )
@@ -2982,14 +3180,14 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
 
         let insertedSnapshot = try #require(dispatcher.committedEditorSnapshot)
-        #expect(insertedSnapshot.windowContents[7]?.rowStore.mode == .sequential)
+        #expect(insertedSnapshot.windowContents[7]?.rowStore.mode == .resident)
         let shiftedSuffix = try #require(insertedSnapshot.windowContents[7]?.rowStore.row(at: 53))
         #expect(shiftedSuffix.text == "row 51")
         #expect(shiftedSuffix.bufLine == 53)
         #expect(insertedSnapshot.windowGutters[7]?.entries.entry(rowIndex: 53)?.signType == .diagWarning)
 
         let restoredLine = GUIWindowRowDeltaEntry.full(GUIVisualRow(
-            rowType: .normal, rowId: 51, bufLine: 50,
+            kind: .normal, rowId: 51, bufLine: 50,
             contentHash: 51, text: "row 50", spans: []
         ))
         let deleteDelta = GUIWindowRowsDelta(
@@ -4374,9 +4572,9 @@ struct CommandDispatcherStagingTests {
             windowId: 1, fullRefresh: true, cursorRow: 0, cursorCol: 0,
             cursorShape: .block,
             rows: [
-                GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0,
+                GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0,
                              contentHash: 1, text: "one", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 1,
+                GUIVisualRow(kind: .normal, rowId: 2, bufLine: 1,
                              contentHash: 2, text: "two", spans: [])
             ],
             selection: nil, searchMatches: [], diagnosticUnderlines: [],
@@ -4786,9 +4984,9 @@ struct CommandDispatcherStagingTests {
     @Test("unsorted full content fails before resident construction or publication")
     @MainActor func unsortedContentIsTransactional() throws {
         let (dispatcher, gui) = makeDispatcher()
-        let high = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 2,
+        let high = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 2,
             contentHash: 11, text: "high", spans: [])
-        let low = GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 1,
+        let low = GUIVisualRow(kind: .normal, rowId: 2, bufLine: 1,
             contentHash: 22, text: "low", spans: [])
 
         #expect(throws: ResidentRowStoreError.unsortedBufferLine(previous: 2, next: 1)) {
@@ -4862,7 +5060,7 @@ struct CommandDispatcherStagingTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         let replacement = GUIVisualRow(
-            rowType: .normal, rowId: 2, bufLine: 0, contentHash: 22,
+            kind: .normal, rowId: 2, bufLine: 0, contentHash: 22,
             text: "new", spans: [GUIHighlightSpan(
                 startCol: 0, endCol: 3, fg: 0xFFFFFF, bg: 0,
                 attrs: 0, fontWeight: 0, fontId: 3

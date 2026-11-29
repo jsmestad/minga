@@ -721,7 +721,7 @@ Per entry:
 
 `window_id` identifies the corresponding `gui_window_content` (0x80). `content_row` and `content_col` give the zero-based screen origin of the window's content area; `content_height` and `content_width` are its size in rows and columns. The frontend clips gutter effects to that pane. `is_active` is 1 for the focused window. `cursor_line` is the zero-based source line. `line_number_width` reserves the line-number cells, including one spacing cell when numbers are shown. `sign_col_width` reserves 0 cells for no signs, 2 for signs, or 3 for signs and a dedicated fold control. Render the number first, then the fold control if present, then the sign and the authorship mark nearest the text. The dense `line_count` is the number of visible entries. `fold_end_line` is the inclusive zero-based source end line, or `0xFFFFFFFF` when there is no fold range.
 
-Content header flag `0x04` marks a sequential resident row store. Its current buffer-line positions equal row indexes; embedded positions on retained suffix payloads are historical after structural splices. Frontends validate splice bounds, identity, and counts and project current positions from indexes without rewriting the suffix. Windowed stores keep explicit buffer-line positions and ordering checks. Each full `0x80` snapshot replaces the row-store mode, including windowed-to-resident promotion within the same durable content epoch. `A1` and `A2` deltas inherit the committed mode and cannot change it. Final sequential stores must contain exactly `viewport.total_lines` rows, with `total_visual_rows == total_lines`, even when the gutter is hidden.
+Content header flags `0x04` and `0x08` mark a resident row store: the complete document in visual-row order. A row's current buffer line is the sum of the source-line counts of the rows before it (see [the resident source-line rule](#resident-source-lines)); embedded `buf_line` positions on retained payloads are historical after structural splices. Frontends validate splice bounds, identity, and counts and project current positions from the counts without rewriting retained rows. Windowed stores keep explicit buffer-line positions and ordering checks. Each full `0x80` snapshot replaces the row-store mode, including windowed-to-resident promotion within the same durable content epoch. `A1` and `A2` deltas inherit the committed mode and cannot change it. In a final resident store the source-line counts sum to `viewport.total_lines` and the row count equals `viewport.total_visual_rows`, even when the gutter is hidden. Flag `0x04` claims an unwrapped presentation, so a `wrap_continuation` row under it rejects the frame.
 
 Resident gutters use sections `0x04` and `0x05` instead of dense section `0x03`. They require a complete resident row store and use its source-line extent, not its visual row count. For example, a three-line buffer that wraps to five visual rows still sends `line_count = 3`. Every source line below `line_count` has an implicit normal entry with no sign or fold. Overrides carry the complete set of exceptional entries, keyed by source line. Each section payload is limited to 65,535 bytes; producers split larger override sets into repeated `0x05` chunks without dropping entries.
 
@@ -886,9 +886,9 @@ Header section:
 
 Flags:
   bit 0: full_refresh (1 = all rows changed, 0 = incremental)
-  bit 2: sequential resident rows (buffer line equals row-store index; full 0x80 replaces mode, A1/A2 inherit it)
+  bit 2: resident rows (a row's source line is the sum of the source-line counts before it; full 0x80 replaces mode, A1/A2 inherit it)
   bit 1: cursor_visible (1 = show cursor, 0 = hide cursor)
-  bit 3: wrapped resident rows (mutually exclusive with bit 2; full 0x80 replaces mode, A1/A2 inherit it)
+  bit 3: resident rows with wrapped presentation (mutually exclusive with bit 2; same source-line rule; full 0x80 replaces mode, A1/A2 inherit it)
 
 Cursor shape: 0 = block, 1 = beam, 2 = underline
 
@@ -899,10 +899,17 @@ content past the viewport's left edge becomes visible. The gutter stays fixed.
 content_epoch: BEAM-authored version for retained frontend resources owned by this window. A frontend must discard retained row state for a window when the epoch changes or when `full_refresh` is set.
 
 Per visual row:
-  row_type(1) + row_id(8) + buf_line(4) + content_hash(4) + text_len(4) + text(text_len) + span_count(2) + spans...
+  row_type(1) + row_id(8) + buf_line(4) + content_hash(4) + source_lines(4) + text_len(4) + text(text_len) + span_count(2) + spans...
 
 Row types:
   0 = normal, 1 = fold_start, 2 = virtual_line, 3 = block_decoration, 4 = wrap_continuation
+
+source_lines (protocol_version 64): the number of buffer lines a row stands for. Every full row carries it, in every store mode.
+  normal = 1; wrap_continuation, virtual_line and block_decoration = 0.
+  fold_start = at least 1 and at most 67,108,862: the header's own line plus the lines the closed fold hides.
+  Lines hidden by a fold have no rows. A decoder rejects a row whose count does not fit its row type.
+
+content_hash covers what a row reference (`row_id + content_hash`) leaves out and the row id does not fix: the text, the spans, and a fold_start row's source_lines. A row id never changes its row type, so two rows with the same row_id and content_hash are the same row.
 
 Per highlight span:
   start_col(2) + end_col(2) + fg(3) + bg(3) + attrs(1) + font_weight(1) + font_id(1)
@@ -1396,7 +1403,7 @@ opcode(1) + action_type(1) + payload...
 
 ### Retained multiline agent prompt
 
-The editable draft lives only in the BEAM PromptBuffer. Window 65534 uses the existing styled window transport as a **windowed**, soft-wrapped row store, never a sequential resident document. Logical positions are UTF-8 byte positions; `buf_line` is a logical line and `visual_index` is its continuation index. The viewport top names the logical source line, with `visual_row_offset` naming its continuation. Cursor and selection overlays are viewport-relative display cells. Source-backed `gui_text_presentation` identities support the ordinary retained text-input lifecycle.
+The editable draft lives only in the BEAM PromptBuffer. Window 65534 uses the existing styled window transport as a **windowed**, soft-wrapped row store, never a resident document. Logical positions are UTF-8 byte positions; `buf_line` is a logical line and `visual_index` is its continuation index. The viewport top names the logical source line, with `visual_row_offset` naming its continuation. Cursor and selection overlays are viewport-relative display cells. Source-backed `gui_text_presentation` identities support the ordinary retained text-input lifecycle.
 
 Prompt accessibility section `0x0C` names the surface **Agent prompt** and uses its retained TextPresentation ID as the accessibility generation. Cursor and selection ranges use row-local composed UTF-16 offsets mapped from canonical source bytes, including wrapped rows and paste replacements. `focus_window` for the prompt validates that generation against the exact active lease and current prompt owner before focusing the real agent pane; it never creates a WindowTree buffer or replaces a draft from a stale accessibility observation.
 
@@ -1812,7 +1819,24 @@ A client reports text hits using that presentation ID, the absolute row-store ra
 
 For a windowed wrapped payload, `ScrollPresentation.anchor_visual_row_offset` counts continuation rows retained before the visible anchor in that payload. Rows already trimmed from the payload are not counted again. The document viewport's visual-row offset can therefore differ from the payload-relative offset.
 
-In a wrapped resident store, each source line starts with a normal row followed by its continuation rows. Count normal rows to recover current source line numbers after a splice; the embedded `buf_line` can be historical. A2 splices and A9 layers use visual ranks, while sparse gutter overrides use source lines. The viewport's logical top selects the group's first rank, and `anchor_visual_row_offset` advances within that full group. Clamp local movement to `max(total_visual_rows - viewport_rows, 0)`. Elastic presentation must not add pending row motion beyond that bound.
+<a id="resident-source-lines"></a>
+**Resident source lines (protocol_version 64).** Both resident modes use one rule. Every row stands for the number of source lines in its `source_lines` field: 1 for a normal row, the fold's length for a `fold_start` row, and 0 for every other row. A row that stands for at least one line starts a group, and the rows after it that stand for none (its wrap continuations, virtual lines and block rows) belong to that group. A row's current source line is the sum of the counts before its group's count-bearing row, so the embedded `buf_line` can be historical. A source line inside a closed fold resolves to that fold's group. The frontend never decides what a fold hides: it holds the rows it was sent and sums their counts.
+
+A resident store may begin with virtual or block rows that stand for no line (for example a virtual line above line 0). That leading run belongs to line 0's group, so line 0's group begins at rank 0 and its count-bearing row is not its first rank. A frontend draws a gutter entry and matches the cursor line on the count-bearing row of a group, never on the group's first rank, and gives virtual and block rows neither.
+
+A final resident store must satisfy all of the following, or the frame is rejected without publishing any of it:
+
+- every `fold_start` count is in range, and the sum of all counts equals `viewport.total_lines` (checked without integer overflow);
+- the row count equals `viewport.total_visual_rows`;
+- a `wrap_continuation` row follows a normal, `fold_start` or `wrap_continuation` row;
+- a leading run of rows that stand for no line contains only virtual and block rows, and a store with `total_lines > 0` has at least one count-bearing row;
+- row ids are unique;
+- the resident gutter's `line_count` equals the sum of the counts;
+- the anchor line is below `total_lines`, and `anchor_visual_row_offset` is less than the row count of the anchor's group.
+
+These are checks on the final store. A splice does not have to be aligned to a group boundary; the BEAM aligns its splices, and a frontend judges only the store that results. A fold opening or closing is an ordinary A2 splice: it never changes the row-store mode.
+
+A2 splices and A9 layers use visual ranks, while sparse gutter overrides use source lines. The viewport's logical top selects the group's first rank, and `anchor_visual_row_offset` advances within that full group. Clamp local movement to `max(total_visual_rows - viewport_rows, 0)`. Elastic presentation must not add pending row motion beyond that bound.
 
 ## Resident Semantics (0xA9)
 

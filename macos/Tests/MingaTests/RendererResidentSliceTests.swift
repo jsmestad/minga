@@ -14,7 +14,7 @@ struct RendererResidentSliceTests {
         ))
 
         let retainedSuffixRow = GUIVisualRow(
-            rowType: .normal, rowId: 42, bufLine: 41,
+            kind: .normal, rowId: 42, bufLine: 41,
             contentHash: 42, text: "retained suffix", spans: []
         )
         let finalRowStoreIndex = 42
@@ -203,7 +203,7 @@ struct RendererResidentSliceTests {
         for rowCount in [5_000, 65_536] {
             let content = try content(rowCount: rowCount, visibleStart: 2_000, visibleRows: visibleRows)
             let replacement = GUIVisualRow(
-                rowType: .normal, rowId: 2_001, bufLine: 2_000,
+                kind: .normal, rowId: 2_001, bufLine: 2_000,
                 contentHash: 999_001, text: "edited", spans: []
             )
             let delta = GUIWindowRowsDelta(
@@ -257,7 +257,7 @@ struct RendererResidentSliceTests {
         #expect(prepared.decorationsVisited == 2)
 
         let styled = GUIVisualRow(
-            rowType: .normal, rowId: 1, bufLine: 7, contentHash: 9,
+            kind: .normal, rowId: 1, bufLine: 7, contentHash: 9,
             text: "abcdef", spans: [GUIHighlightSpan(
                 startCol: 1, endCol: 5, fg: 1, bg: 2,
                 attrs: 0, fontWeight: 0, fontId: 0
@@ -380,7 +380,7 @@ struct RendererResidentSliceTests {
 
     @Test("clipping preserves grapheme and wide-character boundaries", arguments: ["abcdef", "a界b", "é🙂z", "", "界界abc"])
     func clippingBoundaries(text: String) {
-        let source = GUIVisualRow(rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: [])
+        let source = GUIVisualRow(kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: [])
         // Explicit expected display columns include duplicate indices for wide glyphs.
         let columns: [String]
         switch text {
@@ -393,7 +393,7 @@ struct RendererResidentSliceTests {
         }
         #expect(ResidentRenderPreparation.clip(row: source, scrollLeft: 0, viewportCols: 0).text.isEmpty)
         #expect(ResidentRenderPreparation.clip(row: source, scrollLeft: 100, viewportCols: 4).text.isEmpty)
-        let wide = GUIVisualRow(rowType: .normal, rowId: 2, bufLine: 0, contentHash: 2, text: "a界b", spans: [])
+        let wide = GUIVisualRow(kind: .normal, rowId: 2, bufLine: 0, contentHash: 2, text: "a界b", spans: [])
         #expect(ResidentRenderPreparation.clip(row: wide, scrollLeft: 0, viewportCols: 2).text == "a")
         #expect(ResidentRenderPreparation.clip(row: wide, scrollLeft: 0, viewportCols: 3).text == "a界")
     }
@@ -401,7 +401,7 @@ struct RendererResidentSliceTests {
     @Test("a slice starting inside a wide glyph keeps its original display origin and style")
     func horizontalSlicePreservesWideGlyphOrigin() throws {
         let row = GUIVisualRow(
-            rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "a界bc",
+            kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: "a界bc",
             spans: [GUIHighlightSpan(startCol: 1, endCol: 3, fg: 1, bg: 2, attrs: 0, fontWeight: 0, fontId: 0)]
         )
         let content = try GUIWindowContent(
@@ -442,7 +442,7 @@ struct RendererResidentSliceTests {
     func residentSemanticPresentationAfterLocalScroll() throws {
         let content = try content(
             rowCount: 8, visibleStart: 0, visibleRows: 3,
-            rowStoreMode: .sequential
+            rowStoreMode: .resident
         )
         let update = GUIResidentSemanticsUpdate(
             version: 1, mode: 0, windowId: 1, contentEpoch: 8,
@@ -533,9 +533,9 @@ struct RendererResidentSliceTests {
             lineNumberWidth: 5, signColWidth: 2, entries: entries)
     }
 
-    private func row(id: UInt64, line: UInt32, type: GUIVisualRowType = .normal) -> GUIVisualRow {
+    private func row(id: UInt64, line: UInt32, type: GUIVisualRow.Kind = .normal) -> GUIVisualRow {
         GUIVisualRow(
-            rowType: type, rowId: id, bufLine: line,
+            kind: type, rowId: id, bufLine: line,
             contentHash: UInt32(truncatingIfNeeded: id), text: "row \(id)", spans: []
         )
     }
@@ -552,7 +552,7 @@ struct WrappedScrollFixture {
             for ordinal in 0..<groupCount {
                 let id = result.count + 1
                 result.append(GUIVisualRow(
-                    rowType: ordinal == 0 ? .normal : .wrapContinuation,
+                    kind: ordinal == 0 ? .normal : .wrapContinuation,
                     rowId: UInt64(id), bufLine: UInt32(line), contentHash: UInt32(id),
                     text: "row \(id)", spans: []
                 ))
@@ -588,7 +588,7 @@ struct WrappedScrollFixture {
         return try GUIWindowContent(
             windowId: 1, fullRefresh: true, contentEpoch: 8,
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            rowStoreMode: resident ? .sequentialWrapped : .windowed, rows: Array(payload.dropFirst(start)),
+            rowStoreMode: resident ? .residentWrapped : .windowed, rows: Array(payload.dropFirst(start)),
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: geometry(top: top, continuation: continuation),
             scrollPresentation: scroll(top: top, continuation: resident ? continuation : 0)

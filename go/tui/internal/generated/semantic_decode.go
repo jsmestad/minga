@@ -191,6 +191,11 @@ func DecodeRow(data []byte, offset int, windowEnd int) (Row, int, error) {
 	}
 	contentHash := decodeU32(data, pos)
 	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "source_lines"); err != nil {
+		return Row{}, offset, err
+	}
+	sourceLines := decodeU32(data, pos)
+	pos += 4
 	text, pos, err := decodeString32Window(data, pos, windowEnd)
 	if err != nil {
 		return Row{}, offset, err
@@ -217,6 +222,7 @@ func DecodeRow(data []byte, offset int, windowEnd int) (Row, int, error) {
 		RowID:       rowID,
 		BufLine:     bufLine,
 		ContentHash: contentHash,
+		SourceLines: sourceLines,
 		Text:        text,
 		Spans:       spans,
 	}, pos, nil

@@ -431,14 +431,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @doc """
   Builds the store entry for a visual row, with the number of source lines the row stands for.
 
-  A wrap continuation belongs to the line its first row starts, so it stands for none. Every other row stands for one line.
+  The row owns that count (`Row.source_lines/1`): one for a line's first row, a fold header's own count, and
+  none for a row that belongs to the line before it.
   """
   @spec store_entry(VisualRow.t()) :: ResidentStore.entry()
-  def store_entry(%VisualRow{row: %Row{row_type: :wrap_continuation} = row} = payload),
-    do: ResidentStore.entry(row.row_id, row.content_hash, payload, 0)
-
   def store_entry(%VisualRow{row: %Row{} = row} = payload),
-    do: ResidentStore.entry(row.row_id, row.content_hash, payload, 1)
+    do: ResidentStore.entry(row.row_id, row.content_hash, payload, Row.source_lines(row))
 
   defp retained_of(payloads),
     do: Map.new(payloads, &VisualRow.retained_row/1)

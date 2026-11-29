@@ -71,7 +71,7 @@ struct TemporalOffscreenMetalTests {
             startCol: 0, endCol: UInt16(text.count),
             fg: bg, bg: 0, attrs: 0, fontWeight: 0, fontId: 0
         )
-        return GUIVisualRow(rowType: .normal, rowId: rowId, bufLine: UInt32(rowId),
+        return GUIVisualRow(kind: .normal, rowId: rowId, bufLine: UInt32(rowId),
                             contentHash: UInt32(truncatingIfNeeded: rowId &* 2_654_435_761),
                             text: text, spans: [span])
     }
@@ -113,7 +113,7 @@ struct TemporalOffscreenMetalTests {
         (0..<Int(count)).map { offset -> GUIVisualRow in
             let rowId = firstRowId + UInt64(offset)
             return GUIVisualRow(
-                rowType: .normal, rowId: rowId, bufLine: UInt32(offset),
+                kind: .normal, rowId: rowId, bufLine: UInt32(offset),
                 contentHash: UInt32(truncatingIfNeeded: rowId), text: "", spans: []
             )
         }
@@ -215,7 +215,7 @@ struct TemporalOffscreenMetalTests {
         frameState.lineSpacing = 1.6
         let width = Int(ceil(Float(cols) * cellW))
         let height = Int(ceil(Float(rows) * cellH * frameState.lineSpacing))
-        let row = GUIVisualRow(rowType: .foldStart, rowId: 1, bufLine: 0, contentHash: 1, text: "H", spans: [])
+        let row = GUIVisualRow(kind: .foldStart(sourceLines: 3), rowId: 1, bufLine: 0, contentHash: 1, text: "H", spans: [])
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: 1, cursorCol: 0, cursorShape: .block,
             scrollLeft: 0, rows: [row], selection: nil, searchMatches: [],
@@ -433,7 +433,7 @@ struct TemporalOffscreenMetalTests {
         let row = bandRow(rowId: 1, text: String(repeating: " ", count: 32), bg: Self.neutral)
         let content = try GUIWindowContent(windowId: 1, fullRefresh: true, contentEpoch: 1,
             cursorVisible: false, cursorRow: 0, cursorCol: 0, cursorShape: .block, scrollLeft: left,
-            rowStoreMode: .sequential, rows: [row], selection: nil, searchMatches: [], diagnosticUnderlines: [],
+            rowStoreMode: .resident, rows: [row], selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], paneGeometry: horizontalGeometry(cols: cols, rows: rowCount, left: left))
         let selection = GUIResidentSelection(type: .char, startRow: 0, startCol: direction > 0 ? 11 : 0,
             endRow: 0, endCol: direction > 0 ? 23 : 8)
@@ -512,12 +512,12 @@ struct TemporalOffscreenMetalTests {
                 overscanStartLine: 0, overscanEndLine: totalRows, contentEpoch: 1, layoutGeneration: 1)
         }
         let allRows = (0..<totalRows).map { line in
-            GUIVisualRow(rowType: .normal, rowId: UInt64(line + 1), bufLine: line,
+            GUIVisualRow(kind: .normal, rowId: UInt64(line + 1), bufLine: line,
                 contentHash: line + 1, text: "Resident line \(line + 1): already loaded in memory", spans: [])
         }
         let initial = try GUIWindowContent(windowId: 1, fullRefresh: true, contentEpoch: 1,
             cursorVisible: false, cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            rowStoreMode: .sequential,
+            rowStoreMode: .resident,
             rows: allRows, selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], paneGeometry: geometry(100), scrollPresentation: scroll(100))
         let echoed = try #require(initial.applyingRowsDelta(GUIWindowRowsDelta(
@@ -797,9 +797,9 @@ struct TemporalOffscreenMetalTests {
             waiter.reset()
             let sequence = line + 1
             let visible = [
-                GUIVisualRow(rowType: .virtualLine, rowId: UInt64(sequence * 2), bufLine: line,
+                GUIVisualRow(kind: .virtualLine, rowId: UInt64(sequence * 2), bufLine: line,
                              contentHash: sequence, text: "annotation", spans: []),
-                GUIVisualRow(rowType: .normal, rowId: UInt64(sequence * 2 + 1), bufLine: line,
+                GUIVisualRow(kind: .normal, rowId: UInt64(sequence * 2 + 1), bufLine: line,
                              contentHash: sequence, text: "code", spans: [])
             ]
             let content = try windowWithGutter(windowId: 1, rows: visible)

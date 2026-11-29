@@ -352,7 +352,8 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjection do
 
           row = %Row{
             row_id: Row.stable_id(:normal, 0, slot),
-            row_type: row_type(index),
+            # A review addresses rows by rank, so each physical row is one line of its resident store.
+            row_type: :normal,
             buf_line: 0,
             visual_index: index,
             text: text,
@@ -415,10 +416,6 @@ defmodule MingaEditor.RenderModel.Window.ReviewProjection do
       do: Composition.present_whitespace(styled, tab_width, false, nil),
       else: styled
   end
-
-  @spec row_type(non_neg_integer()) :: Row.row_type()
-  defp row_type(0), do: :normal
-  defp row_type(_index), do: :wrap_continuation
 
   @spec fragment_key(term(), non_neg_integer()) :: RowSlotAllocator.key()
   defp fragment_key({:baseline, line}, offset), do: {:baseline, line, offset}

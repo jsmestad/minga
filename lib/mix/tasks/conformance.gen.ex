@@ -163,6 +163,9 @@ defmodule Mix.Tasks.Conformance.Gen do
       keyframe_decode(),
       rows_delta_ref_resolution(),
       structural_insert_preserves_identity(),
+      resident_fold_source_lines(),
+      resident_leading_virtual_rows(),
+      wrapped_resident_fold_source_lines(),
       ref_miss_full_recovery(),
       cursor_only_overlay_delta(),
       layout_generation_full_replace(),
@@ -298,6 +301,154 @@ defmodule Mix.Tasks.Conformance.Gen do
           "store_present" => true,
           "rows" => rows_expect(rows2)
         })
+      ]
+    )
+  end
+
+  # ── Resident source-line counts (#4388, protocol version 64) ─────────────
+  #
+  # A resident row's source line is the sum of the counts before it. These transcripts give every row its
+  # current line (`rows`) and, for chosen lines, the first rank of the line's group and the rank of the row that
+  # carries the group's count (`line_ranks`). Retained rows keep the `buf_line` they were first sent with, so a
+  # frontend that reads the embedded position instead of summing counts fails them.
+
+  @spec resident_fold_source_lines() :: transcript()
+  defp resident_fold_source_lines do
+    header = "def run do ··· folded"
+
+    closed = [
+      source_row(0, 0, "alpha"),
+      fold_row(1, header, 4),
+      source_row(5, 5, "omega"),
+      source_row(6, 6, "tail")
+    ]
+
+    # The fold now also hides line 5. Its header text and spans are unchanged; only its count differs.
+    grown = [source_row(0, 0, "alpha"), fold_row(1, header, 5), source_row(6, 6, "tail")]
+
+    opened =
+      for line <- 0..6 do
+        source_row(line, line, Enum.at(~w(alpha run one two three omega tail), line))
+      end
+
+    win1 = resident_window(closed, 7, full_refresh: true)
+    win2 = resident_window(grown, 7, full_refresh: false)
+    win3 = resident_window(opened, 7, full_refresh: false)
+
+    {grow_delta, _refs?} =
+      WindowEncoder.encode_rows_delta(
+        win2,
+        RowDelta.from_snapshots(closed, grown),
+        hashes(closed)
+      )
+
+    {open_delta, _refs?} =
+      WindowEncoder.encode_rows_delta(win3, RowDelta.from_snapshots(grown, opened), hashes(grown))
+
+    transcript(
+      "resident_fold_source_lines",
+      "store",
+      %{swift: true, go: true},
+      "A resident store with a closed fold: the fold header stands for four lines, so the rows after it take their lines from the counts before them and a hidden line resolves to the header. The fold then hides one more line while its text and spans stay the same, which must arrive as a whole row with a new content hash, and then opens as an ordinary splice.",
+      [
+        frame(
+          @op_window_content,
+          "resident keyframe with a closed fold over lines 1 to 4",
+          WindowEncoder.encode_window_content(win1),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(closed),
+            "line_ranks" => [
+              line_rank(0, 0, 0),
+              line_rank(1, 1, 1),
+              line_rank(3, 1, 1),
+              line_rank(4, 1, 1),
+              line_rank(5, 2, 2),
+              line_rank(6, 3, 3)
+            ]
+          }
+        ),
+        frame(@op_rows_delta, "the fold hides line 5 too; header text unchanged", grow_delta, %{
+          "store_present" => true,
+          "rows" => rows_expect(grown),
+          "line_ranks" => [line_rank(5, 1, 1), line_rank(6, 2, 2)]
+        }),
+        frame(@op_rows_delta, "the fold opens", open_delta, %{
+          "store_present" => true,
+          "rows" => rows_expect(opened),
+          "line_ranks" => [line_rank(1, 1, 1), line_rank(5, 5, 5), line_rank(6, 6, 6)]
+        })
+      ]
+    )
+  end
+
+  @spec resident_leading_virtual_rows() :: transcript()
+  defp resident_leading_virtual_rows do
+    rows = [
+      virtual_row(0, 0, "lens above the first line"),
+      virtual_row(0, 1, "second lens"),
+      source_row(0, 0, "first"),
+      source_row(1, 1, "second"),
+      virtual_row(1, 0, "note under the second line"),
+      source_row(2, 2, "third")
+    ]
+
+    win = resident_window(rows, 3, full_refresh: true)
+
+    transcript(
+      "resident_leading_virtual_rows",
+      "store",
+      %{swift: true, go: true},
+      "A resident store that begins with two virtual rows. They belong to line 0's group, so that group starts at rank 0 while the row that carries its count, and its gutter entry, is at rank 2. A virtual row after a line belongs to that line.",
+      [
+        frame(
+          @op_window_content,
+          "resident keyframe with virtual rows above line 0",
+          WindowEncoder.encode_window_content(win),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(rows),
+            "anchor" => anchor(win),
+            "line_ranks" => [line_rank(0, 0, 2), line_rank(1, 3, 3), line_rank(2, 5, 5)]
+          }
+        )
+      ]
+    )
+  end
+
+  @spec wrapped_resident_fold_source_lines() :: transcript()
+  defp wrapped_resident_fold_source_lines do
+    rows = [
+      source_row(0, 0, "a long first line that"),
+      continuation_row(0, 1, "wraps once"),
+      fold_row(1, "def run do ··· folded", 3),
+      continuation_row(1, 1, "and its header wraps"),
+      source_row(4, 4, "tail")
+    ]
+
+    win = resident_window(rows, 5, full_refresh: true, wrapped: true)
+
+    transcript(
+      "wrapped_resident_fold_source_lines",
+      "store",
+      %{swift: true, go: true},
+      "The wrapped resident mode uses the same source-line rule as the unwrapped one: a fold header counts for the lines it stands for, and a wrap continuation belongs to the row before it.",
+      [
+        frame(
+          @op_window_content,
+          "wrapped resident keyframe with a closed fold over lines 1 to 3",
+          WindowEncoder.encode_window_content(win),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(rows),
+            "line_ranks" => [
+              line_rank(0, 0, 0),
+              line_rank(1, 2, 2),
+              line_rank(3, 2, 2),
+              line_rank(4, 4, 4)
+            ]
+          }
+        )
       ]
     )
   end
@@ -506,7 +657,7 @@ defmodule Mix.Tasks.Conformance.Gen do
     rows = [
       accessibility_row(0, :normal, "a\tb"),
       accessibility_row(1, :wrap_continuation, "wrapped 🙂"),
-      accessibility_row(2, :fold_start, "folded ··· 3 lines"),
+      fold_row(2, "folded ··· 3 lines", 4),
       accessibility_row(3, :virtual_line, "virtual note")
     ]
 
@@ -1608,6 +1759,77 @@ defmodule Mix.Tasks.Conformance.Gen do
       content_hash: Row.compute_hash(text, [])
     }
   end
+
+  # A closed fold's header: it stands for its own line and the lines the fold hides.
+  @spec fold_row(non_neg_integer(), String.t(), pos_integer()) :: Row.t()
+  defp fold_row(buf_line, text, source_lines) do
+    %Row{
+      row_id: Row.stable_id(:fold_start, buf_line),
+      row_type: :fold_start,
+      buf_line: buf_line,
+      visual_index: buf_line,
+      text: text,
+      spans: [],
+      source_lines: source_lines,
+      content_hash: Row.compute_fold_hash(text, [], source_lines)
+    }
+  end
+
+  # A complete resident store: `total_lines` source lines shown as exactly these rows.
+  @spec resident_window([Row.t()], non_neg_integer(), keyword()) :: RW.t()
+  defp resident_window(rows, total_lines, opts) do
+    win =
+      window([window_id: 1, rows: rows, top: 0, epoch: 1] ++ Keyword.take(opts, [:full_refresh]))
+
+    viewport = %{
+      win.geometry.viewport
+      | total_lines: total_lines,
+        total_visual_rows: length(rows)
+    }
+
+    %{
+      win
+      | row_store_mode: {:resident, length(rows)},
+        wrapped: Keyword.get(opts, :wrapped, false),
+        contiguous_rows: false,
+        geometry: %{win.geometry | viewport: viewport}
+    }
+  end
+
+  @spec virtual_row(non_neg_integer(), non_neg_integer(), String.t()) :: Row.t()
+  defp virtual_row(buf_line, slot, text) do
+    %Row{
+      row_id: Row.stable_decoration_id(:virtual_line, buf_line, slot),
+      row_type: :virtual_line,
+      buf_line: buf_line,
+      visual_index: 0,
+      text: text,
+      spans: [],
+      content_hash: Row.compute_hash(text, [])
+    }
+  end
+
+  @spec continuation_row(non_neg_integer(), pos_integer(), String.t()) :: Row.t()
+  defp continuation_row(buf_line, slot, text) do
+    %Row{
+      row_id: Row.stable_id(:wrap_continuation, buf_line, slot),
+      row_type: :wrap_continuation,
+      buf_line: buf_line,
+      visual_index: 0,
+      text: text,
+      spans: [],
+      content_hash: Row.compute_hash(text, [])
+    }
+  end
+
+  # For one source line: the first rank of its group, and the rank of the row that carries the group's count.
+  @spec line_rank(non_neg_integer(), non_neg_integer(), non_neg_integer()) :: map()
+  defp line_rank(line, group_first_rank, count_row_rank),
+    do: %{
+      "line" => line,
+      "group_first_rank" => group_first_rank,
+      "count_row_rank" => count_row_rank
+    }
 
   @spec source_row(non_neg_integer(), non_neg_integer(), String.t()) :: Row.t()
   defp source_row(source_id, buf_line, text) do

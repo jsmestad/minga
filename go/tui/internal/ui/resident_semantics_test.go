@@ -16,11 +16,11 @@ func residentSemanticFixture(t *testing.T) (Model, protocol.WindowContent) {
 	t.Helper()
 	rows := make([]protocol.WindowRow, 8)
 	for i := range rows {
-		rows[i] = protocol.WindowRow{ID: uint64(i + 1), BufferLine: uint32(i), ContentHash: uint32(i + 11), Text: "  row"}
+		rows[i] = protocol.WindowRow{ID: uint64(i + 1), BufferLine: uint32(i), ContentHash: uint32(i + 11), SourceLines: 1, Text: "  row"}
 	}
 	rows[4].Spans = []generated.Span{{StartCol: 0, EndCol: 1, BG: 0x112233}}
 	window := protocol.WindowContent{
-		ID: 7, ContentEpoch: 9, CursorShape: 1, SequentialRows: true,
+		ID: 7, ContentEpoch: 9, CursorShape: 1, ResidentRows: true,
 		Rows: rows, GeometrySet: true,
 		Geometry:  protocol.PaneGeometry{WindowID: 7, ContentRect: protocol.Rect{Width: 12, Height: 3}, TextRect: protocol.Rect{Width: 12, Height: 3}, ViewportRows: 3, TotalLines: 8, TotalVisualRows: 8},
 		ScrollSet: true,
@@ -221,7 +221,7 @@ func TestResidentSemanticOnlyUpdatePreservesRowsAndRejectedUpdatePreservesStore(
 func TestResidentTextChangeRequiresMatchingSemanticCandidateAfterInitialization(t *testing.T) {
 	model, _ := residentSemanticFixture(t)
 	beforeRows := model.residentRows[7].materialize()
-	replacement := protocol.WindowRow{ID: 99, BufferLine: 4, ContentHash: 99, Text: "replacement"}
+	replacement := protocol.WindowRow{ID: 99, BufferLine: 4, ContentHash: 99, SourceLines: 1, Text: "replacement"}
 	textDelta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 		ID: 7, ContentEpoch: 9, RowSplicesSet: true, BaseRowCount: 8, ResultRowCount: 8,
 		RowSplices: []protocol.WindowRowSplice{{StartIndex: 4, DeleteCount: 1, InsertRows: []protocol.WindowRow{replacement}}},
@@ -261,7 +261,7 @@ func TestResidentTextChangeRequiresMatchingSemanticCandidateAfterInitialization(
 func TestResidentStructuralSpliceAndSparseDiagnosticReplacement(t *testing.T) {
 	model, window := residentSemanticFixture(t)
 	base := model.residentSemantics[7]
-	inserted := protocol.WindowRow{ID: 99, BufferLine: 2, ContentHash: 99, Text: "new"}
+	inserted := protocol.WindowRow{ID: 99, BufferLine: 2, ContentHash: 99, SourceLines: 1, Text: "new"}
 	rows, _, err := model.residentRows[7].splice(protocol.WindowContent{BaseRowCount: 8, ResultRowCount: 9, RowSplices: []protocol.WindowRowSplice{{StartIndex: 2, InsertRows: []protocol.WindowRow{inserted}}}}, model.renderWork)
 	if err != nil {
 		t.Fatalf("row splice: %v", err)

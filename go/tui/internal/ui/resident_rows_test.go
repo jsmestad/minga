@@ -14,7 +14,7 @@ func TestResidentRowsRandomizedSplicesMatchSliceModel(t *testing.T) {
 	for i := range model {
 		model[i] = protocol.WindowRow{ID: uint64(i + 1), ContentHash: uint32(i + 1), Text: "base"}
 	}
-	store, err := newResidentRows(model, windowedRows)
+	store, err := newResidentRows(model, windowedMode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestResidentRowsApplyUnequalSplicesAgainstTheBase(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store, err := newResidentRows(base, windowedRows)
+			store, err := newResidentRows(base, windowedMode)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestResidentRowsApplyUnequalSplicesAgainstTheBase(t *testing.T) {
 
 func TestResidentRowsRefMissAndInvalidSplicePreserveValue(t *testing.T) {
 	rows := []protocol.WindowRow{{ID: 1, ContentHash: 1, Text: "one"}, {ID: 2, ContentHash: 2, Text: "two"}}
-	store, _ := newResidentRows(rows, windowedRows)
+	store, _ := newResidentRows(rows, windowedMode)
 	cases := []protocol.WindowContent{
 		{BaseRowCount: 2, ResultRowCount: 2, RowSplices: []protocol.WindowRowSplice{{StartIndex: 0, DeleteCount: 1, InsertRows: []protocol.WindowRow{{Ref: true, ID: 99, ContentHash: 99}}}}},
 		{BaseRowCount: 2, ResultRowCount: 2, RowSplices: []protocol.WindowRowSplice{{StartIndex: 3, DeleteCount: 1}}},
@@ -131,7 +131,7 @@ func TestResidentRowsRefMissAndInvalidSplicePreserveValue(t *testing.T) {
 
 func TestResidentRowsRejectsDuplicateInsertionStartsTransactionally(t *testing.T) {
 	rows := []protocol.WindowRow{{ID: 1, ContentHash: 1, Text: "one"}, {ID: 2, ContentHash: 2, Text: "two"}}
-	store, err := newResidentRows(rows, windowedRows)
+	store, err := newResidentRows(rows, windowedMode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,18 +155,18 @@ func TestNewResidentRowsRejectsDecreasingBufferLines(t *testing.T) {
 		{ID: 1, BufferLine: 10, Text: "ten"},
 		{ID: 2, BufferLine: 9, Text: "nine"},
 	}
-	if _, err := newResidentRows(rows, windowedRows); err == nil {
+	if _, err := newResidentRows(rows, windowedMode); err == nil {
 		t.Fatal("decreasing buffer-line order accepted")
 	}
 }
 
-func TestSequentialResidentRowsProjectBufferLinesAcrossStructuralSplices(t *testing.T) {
+func TestUnwrappedResidentRowsProjectBufferLinesAcrossStructuralSplices(t *testing.T) {
 	rows := []protocol.WindowRow{
-		{ID: 1, BufferLine: 0, Text: "zero"},
-		{ID: 2, BufferLine: 1, Text: "one"},
-		{ID: 3, BufferLine: 2, Text: "two"},
+		{ID: 1, BufferLine: 0, SourceLines: 1, Text: "zero"},
+		{ID: 2, BufferLine: 1, SourceLines: 1, Text: "one"},
+		{ID: 3, BufferLine: 2, SourceLines: 1, Text: "two"},
 	}
-	store, err := newResidentRows(rows, sequentialRows)
+	store, err := newResidentRows(rows, residentMode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,12 +174,12 @@ func TestSequentialResidentRowsProjectBufferLinesAcrossStructuralSplices(t *test
 		BaseRowCount: 3, ResultRowCount: 5,
 		RowSplices: []protocol.WindowRowSplice{{
 			StartIndex: 1,
-			InsertRows: []protocol.WindowRow{{ID: 4, BufferLine: 1, Text: "inserted one"}, {ID: 5, BufferLine: 2, Text: "inserted two"}},
+			InsertRows: []protocol.WindowRow{{ID: 4, BufferLine: 1, SourceLines: 1, Text: "inserted one"}, {ID: 5, BufferLine: 2, SourceLines: 1, Text: "inserted two"}},
 		}},
 	}
 	store, miss, err := store.splice(insert, nil)
 	if err != nil || miss {
-		t.Fatalf("sequential insert failed: miss=%v err=%v", miss, err)
+		t.Fatalf("unwrapped resident insert failed: miss=%v err=%v", miss, err)
 	}
 	for index, row := range store.materialize() {
 		if row.BufferLine != uint32(index) {
@@ -192,10 +192,10 @@ func TestSequentialResidentRowsProjectBufferLinesAcrossStructuralSplices(t *test
 	}
 	store, miss, err = store.splice(deleteInserted, nil)
 	if err != nil || miss {
-		t.Fatalf("sequential deletion failed: miss=%v err=%v", miss, err)
+		t.Fatalf("unwrapped resident deletion failed: miss=%v err=%v", miss, err)
 	}
 	if got := store.materialize(); !reflect.DeepEqual(got, rows) {
-		t.Fatalf("sequential deletion did not restore projected rows: %+v", got)
+		t.Fatalf("unwrapped resident deletion did not restore projected rows: %+v", got)
 	}
 }
 
@@ -208,9 +208,9 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 		rows[i] = protocol.WindowRow{ID: uint64(i + 1), ContentHash: uint32(i + 1), BufferLine: uint32(total - i), Kind: protocol.WindowRowWrapContinuation}
 	}
 	for _, rank := range []int{0, firstGroup, firstGroup + 1} {
-		rows[rank].Kind = protocol.WindowRowNormal
+		rows[rank].Kind, rows[rank].SourceLines = protocol.WindowRowNormal, 1
 	}
-	store, err := newResidentRows(rows, wrappedRows)
+	store, err := newResidentRows(rows, residentWrappedMode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 				{Ref: true, ID: rows[1].ID, ContentHash: rows[1].ContentHash},
 				{ID: uint64(total + 1), Kind: protocol.WindowRowWrapContinuation},
 			}},
-			{StartIndex: uint32(firstGroup), InsertRows: []protocol.WindowRow{{ID: uint64(total + 2)}}},
+			{StartIndex: uint32(firstGroup), InsertRows: []protocol.WindowRow{{ID: uint64(total + 2), SourceLines: 1}}},
 		},
 	}
 	next, miss, err := store.splice(delta, nil)
@@ -243,7 +243,7 @@ func TestWrappedRowsRankSelectAndRefsAcrossLeaves(t *testing.T) {
 			t.Fatalf("slice row %d projects line %d, want %d", i, row.BufferLine, want)
 		}
 	}
-	anchor, ok := next.wrappedAnchor(protocol.ScrollPresentation{AnchorTop: 3, AnchorVisualRowOffset: 4_999})
+	anchor, ok := next.anchorRank(protocol.ScrollPresentation{AnchorTop: 3, AnchorVisualRowOffset: 4_999})
 	last, _ := next.get(anchor)
 	originalLast, _ := store.get(total - 1)
 	if !ok || anchor != next.count()-1 || last.ID != originalLast.ID || last.BufferLine != 3 || originalLast.BufferLine != 2 {

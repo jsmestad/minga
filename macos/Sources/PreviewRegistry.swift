@@ -495,7 +495,7 @@ enum PreviewRegistry {
             lineNumberStyle: .absolute, lineNumberWidth: 0, signColWidth: 0, entries: []
         )
         let row = GUIVisualRow(
-            rowType: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: state.prompt,
+            kind: .normal, rowId: 1, bufLine: 0, contentHash: 1, text: state.prompt,
             spans: [span(0, UInt16(clamping: state.prompt.utf16.count), 0xBBC2CF)]
         )
         guard let content = try? GUIWindowContent(
@@ -615,7 +615,7 @@ enum PreviewRegistry {
         return rows.enumerated().map { index, row in
             let bufLine = UInt32(38 + index)
             let rowId = (UInt64(1) << 60) | (UInt64(bufLine) << 28)
-            return GUIVisualRow(rowType: .normal, rowId: rowId, bufLine: bufLine, contentHash: UInt32(index + 1), text: row.0, spans: row.1)
+            return GUIVisualRow(kind: .normal, rowId: rowId, bufLine: bufLine, contentHash: UInt32(index + 1), text: row.0, spans: row.1)
         }
     }
 

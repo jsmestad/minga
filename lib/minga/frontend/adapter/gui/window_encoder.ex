@@ -23,7 +23,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
                                   3=block, 4=wrap_continuation)
     row_id:             u64      (stable retained-render identity)
     buf_line:           u32
-    content_hash:       u32      (for CTLine cache invalidation)
+    content_hash:       u32      (covers text, spans and a fold header's source_lines)
+    source_lines:       u32      (the source lines the row stands for; fixed by row_type except for fold_start)
     text_len:           u32
     text:               [text_len]  UTF-8
     span_count:         u16
@@ -497,7 +498,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @spec encode_window_content_with_metrics(RenderWindow.t()) :: {binary(), metrics()}
   def encode_window_content_with_metrics(%RenderWindow{} = sw) do
     command = :gui_window_content
-    # Bits 2 and 3 distinguish sequential source rows from grouped wrapped rows.
+    # Bits 2 and 3 mark a resident store; bit 3 adds the wrapped presentation rules.
     flags =
       if(sw.full_refresh, do: 1, else: 0) |||
         if(legacy_cursor_visible?(sw), do: 0x02, else: 0) |||
@@ -990,6 +991,8 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     |> Writer.uint64(:row_id, row.row_id)
     |> Writer.uint32(:buf_line, row.buf_line)
     |> Writer.uint32(:content_hash, row.content_hash)
+    # `Row.source_lines/1` owns the count and raises on a fold header without one in range.
+    |> Writer.uint32(:source_lines, Row.source_lines(row))
     |> Writer.string32(:row_text, row.text)
     |> Writer.uint16(:span_count, Enum.count(row.spans))
     |> Writer.append(Enum.map(row.spans, &encode_span(&1, command)))

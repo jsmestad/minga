@@ -2712,7 +2712,7 @@ final class EditorNSView: MTKView {
         guard let anchor = Self.wheelAnchor(content) else { return }
         if let previous = scrollLastConfirmedAnchor, previous != anchor {
             let delta = Int(anchor) - Int(previous)
-            if content.rowStore.mode == .sequentialWrapped {
+            if content.rowStore.mode == .residentWrapped {
                 // A same-authority echo can land beyond the predicted target when
                 // it acknowledges only the outward part of a mid-flight reversal.
                 scrollUnconfirmedLines = isSelectionDragActive ? 0 : scrollUnconfirmedLines - delta

@@ -168,13 +168,15 @@ struct WindowRowDecodeTests {
         let valid = WindowContentBuilder(rows: [Row(rowId: 1, text: "abc", spans: [Span(endCol: 3)])]).build()
         // Byte offsets inside the rows section: section id(1) + length(4), row_count(4), then the row.
         let rowStart = try rowsSectionStart(valid) + 5 + 4
+        // Low byte of text_len, after row_type(1) + row_id(8) + buf_line(4) + content_hash(4) + source_lines(4).
+        let textLengthEnd = rowStart + 21 + 3
 
         var badType = valid
         badType[rowStart] = 0xEE
         var longText = valid
-        longText[rowStart + 20] = 0x40
+        longText[textLengthEnd] = 0x40
         var manySpans = valid
-        manySpans[rowStart + 21 + 3 + 1] = 0x02
+        manySpans[textLengthEnd + 1 + 3 + 1] = 0x02
 
         for packet in [badType, longText, manySpans] {
             #expect(throws: ProtocolDecodeError.self) { _ = try decodeCommand(data: packet, offset: 0) }
@@ -266,6 +268,7 @@ struct WindowRowDecodeTests {
         append(&data, row.rowId, bytes: 8)
         append(&data, UInt64(row.bufLine), bytes: 4)
         append(&data, UInt64(row.contentHash), bytes: 4)
+        append(&data, UInt64(row.rowType <= 1 ? 1 : 0), bytes: 4) // Source lines: normal rows and these fixtures' fold headers stand for 1, other rows for 0.
         append(&data, UInt64(text.count), bytes: 4)
         data.append(contentsOf: text)
         append(&data, UInt64(row.spans.count), bytes: 2)
