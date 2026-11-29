@@ -346,7 +346,12 @@ defmodule MingaEditor.Window do
     }
   end
 
-  @doc "Records the full committed pane position as an echo of frontend scroll input."
+  @doc """
+  Records the full committed pane position as one that is not a jump.
+
+  It is an echo of frontend scroll input, or the same top line under a new row number after a fold change.
+  The scroll sequence does not advance for a position recorded here.
+  """
   @spec mark_scroll_echo(t()) :: t()
   def mark_scroll_echo(%__MODULE__{viewport: viewport} = window) do
     %{window | scroll_echo_anchor: Viewport.scroll_anchor(viewport)}
@@ -458,17 +463,15 @@ defmodule MingaEditor.Window do
     top_line = FoldMap.visible_to_buffer(old, viewport.top)
     top = FoldMap.buffer_to_visible(new, top_line)
 
-    viewport =
-      if FoldMap.shown_line(new, top_line) == top_line,
-        do: Viewport.renumber_top(viewport, top),
-        else: Viewport.put_top(viewport, top)
+    window = %{window | fold_map: new, cursor: {FoldMap.shown_line(new, line), col}}
 
-    %{
-      window
-      | fold_map: new,
-        viewport: viewport,
-        cursor: {FoldMap.shown_line(new, line), col}
-    }
+    if FoldMap.shown_line(new, top_line) == top_line do
+      # The same line is on top under a new number. That is not a jump, so the pane position is recorded as an
+      # echo: the scroll sequence does not advance and a frontend keeps its scroll gesture and local offset.
+      mark_scroll_echo(%{window | viewport: Viewport.renumber_top(viewport, top)})
+    else
+      %{window | viewport: Viewport.put_top(viewport, top)}
+    end
   end
 
   @doc "Updates the available fold ranges (from a provider). Preserves existing folds that still exist in the new ranges."
