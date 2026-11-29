@@ -189,6 +189,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       content_w: scroll.content_w,
       has_sign_column: scroll.has_sign_column,
       file_path: scroll.snapshot.file_path,
+      change_sequence: scroll.snapshot.change_sequence,
       options: scroll.snapshot.options,
       visible_line_map: scroll.visible_line_map,
       decorations: scroll.snapshot.decorations,

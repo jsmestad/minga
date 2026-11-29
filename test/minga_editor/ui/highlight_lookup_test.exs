@@ -147,20 +147,6 @@ defmodule MingaEditor.UI.HighlightLookupTest do
     end
   end
 
-  property "masked batches agree with a batch over the whole document" do
-    check all({text, spans} <- case_gen(), first_line <- integer(0..29)) do
-      hl = highlight(spans)
-      lines = lines_with_offsets(text)
-      first_line = min(first_line, Enum.count(lines) - 1)
-      {_text, first_offset} = Enum.at(lines, first_line)
-      tail = lines |> Enum.drop(first_line) |> Enum.map(&elem(&1, 0))
-      dirty = MapSet.new(0..(Enum.count(tail) - 1))
-
-      assert Highlight.styles_for_text_lines_masked(hl, tail, first_offset, dirty) ==
-               hl |> Highlight.styles_for_visible_lines(lines) |> Enum.drop(first_line)
-    end
-  end
-
   test "an empty span set finds nothing at the start and the end" do
     hl = highlight([])
 

@@ -23,7 +23,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         compose_fp: 1,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
-        line_hashes: fn -> flunk("hydration must not compare rows") end,
+        highlight_cursor: nil,
+        highlight_synced?: true,
+        candidate_hashes: fn _cursor -> flunk("hydration must not compare rows") end,
         reset?: false,
         hydration_reason: nil,
         keyframe?: false,
@@ -204,9 +206,23 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       ]
 
       for {name, stored, edits, current, expected} <- cases do
-        assert ResidentBuild.restyle_splices(painted_store(stored), edits, current) == expected,
+        assert ResidentBuild.restyle_splices(painted_store(stored), edits, every_line(current)) ==
+                 expected,
                name
       end
+    end
+
+    test "reads only the candidate lines, in any order, and skips those inside an edit" do
+      store = painted_store([1, 2, 3, 4, 5])
+
+      # Line 4 would differ, but it is not a candidate.
+      assert ResidentBuild.restyle_splices(store, [], [{3, 9}, {1, 2}]) == [{3, 1, 1}]
+      assert ResidentBuild.restyle_splices(store, [], [{2, 8}, {1, 9}, {1, 9}]) == [{1, 2, 2}]
+      assert ResidentBuild.restyle_splices(store, [], []) == []
+
+      # Line 1 becomes three lines: a candidate among them is the edit's, a later one maps past it.
+      assert ResidentBuild.restyle_splices(store, [{1, 1, 3}], [{2, 0}, {5, 9}, {0, 1}]) ==
+               [{1, 1, 3}, {3, 1, 1}]
     end
 
     test "compares a wrapped line once, by the hash on the row that starts it" do
@@ -238,7 +254,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       ]
 
       for {name, edits, current, expected} <- cases do
-        assert ResidentBuild.restyle_splices(store, edits, current) == expected, name
+        assert ResidentBuild.restyle_splices(store, edits, every_line(current)) == expected, name
       end
     end
   end
@@ -281,7 +297,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         run_groups(base, {:restyle, []}, 6, [repainted], %{
           highlight_fp: 2,
           build_all: fn _ -> flunk("a restyle must not rebuild the document") end,
-          line_hashes: fn -> [100, 101, 999, 103, 104, 105] end
+          candidate_hashes: fn _cursor -> every_line([100, 101, 999, 103, 104, 105]) end
         })
 
       assert %{base_row_count: 6, result_row_count: 6, splices: [splice]} = result.row_delta
@@ -302,7 +318,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {updated, result, _} =
         run_groups(base, {:restyle, []}, 6, [], %{
           highlight_fp: 2,
-          line_hashes: fn -> [100, 101, 102, 103, 104, 105] end
+          candidate_hashes: fn _cursor -> every_line([100, 101, 102, 103, 104, 105]) end
         })
 
       assert %{base_row_count: 6, result_row_count: 6, splices: []} = result.row_delta
@@ -318,7 +334,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {updated, result, _} =
         run_groups(base, {:restyle, [{1, 1, 2}]}, 7, inserted, %{
           highlight_fp: 2,
-          line_hashes: fn -> [100, 201, 202, 102, 103, 999, 105] end
+          candidate_hashes: fn _cursor -> every_line([100, 201, 202, 102, 103, 999, 105]) end
         })
 
       assert result.source_splices == [{1, 1, 2}, {4, 1, 1}]
@@ -334,7 +350,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {_updated, result, _} =
         run_groups(base, {:restyle, [{2, 1, 2}]}, 7, inserted, %{
           highlight_fp: 2,
-          line_hashes: fn -> [100, 999, 201, 202, 103, 104, 105] end
+          candidate_hashes: fn _cursor -> every_line([100, 999, 201, 202, 103, 104, 105]) end
         })
 
       # An in-place splice tells every consumer the line is still there, so its diagnostics are re-projected.
@@ -356,7 +372,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {updated, result, _} =
         run_groups(base, {:restyle, []}, 3, [rewrapped], %{
           highlight_fp: 2,
-          line_hashes: fn -> [10, 99, 12] end
+          candidate_hashes: fn _cursor -> every_line([10, 99, 12]) end
         })
 
       # The source splice replaces one line with one line; the rows it stands for grow from two to three.
@@ -369,6 +385,89 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert ResidentStore.entry_at(base.store, 0) == ResidentStore.entry_at(updated.store, 0)
       assert ResidentStore.entry_at(base.store, 3) == ResidentStore.entry_at(updated.store, 4)
       assert ResidentStore.line_count(updated.store) == 3
+    end
+
+    test "a restyle asks for the lines changed since the cursor it last painted from, then keeps the new one",
+         %{base: base} do
+      test = self()
+
+      {updated, _result, _} =
+        run_groups(base, {:restyle, []}, 6, [], %{
+          highlight_fp: 2,
+          highlight_cursor: :next_cursor,
+          candidate_hashes: fn cursor ->
+            send(test, {:candidates_since, cursor})
+            []
+          end
+        })
+
+      assert_received {:candidates_since, :current_cursor}
+      assert updated.highlight_cursor == :next_cursor
+    end
+
+    test "edit splices keep the cursor, so the lines the edit stamped are compared at the next restyle",
+         %{base: base} do
+      {updated, _result, _} =
+        run_groups(base, {:splices, [{1, 1, 1}]}, 6, [painted(1, 201)], %{
+          highlight_cursor: :later_cursor
+        })
+
+      assert updated.highlight_cursor == :current_cursor
+      assert updated.highlight_fp == base.highlight_fp
+    end
+
+    test "a highlight that does not describe the frame's text waits for a frame where it does",
+         %{base: base} do
+      stale = %{highlight_fp: 2, highlight_synced?: false}
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, stale)) == :reuse
+
+      assert ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 1)], 6, stale)) ==
+               {:splices, [{1, 1, 1}]}
+
+      {updated, _result, _} =
+        run_groups(base, {:splices, [{1, 1, 1}]}, 6, [painted(1, 201)], stale)
+
+      assert updated.highlight_fp == 1
+      assert ResidentBuild.plan(updated, plan_inputs([], 6, %{highlight_fp: 2})) == {:restyle, []}
+    end
+
+    test "rows hydrated from a highlight that does not describe the text are all compared at the next frame that does" do
+      original = for line <- 0..5, do: painted(line, 100 + line)
+
+      {base, _, _} =
+        run_groups(nil, {:hydrate, :initial}, 6, original, %{
+          highlight_fp: 1,
+          highlight_synced?: false
+        })
+
+      assert base.highlight_cursor == nil
+      assert ResidentBuild.plan(base, plan_inputs([], 6, %{highlight_fp: 1})) == {:restyle, []}
+    end
+
+    test "a restyle that repaints no row keeps the resident revision a frontend holds", %{
+      base: base
+    } do
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, 6, [], %{
+          highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{2, 102}] end
+        })
+
+      assert result.row_delta.splices == []
+      assert updated.revision == base.revision
+      assert updated.highlight_fp == 2
+
+      # A restyle that does repaint a row moves it on by one.
+      repainted = painted(2, 999, "line 2 restyled")
+
+      {next, _result, _} =
+        run_groups(updated, {:restyle, []}, 6, [repainted], %{
+          highlight_fp: 3,
+          candidate_hashes: fn _cursor -> [{2, 999}] end
+        })
+
+      assert next.revision == base.revision + 1
     end
 
     test "a palette is hashed only when the highlight fingerprint changed", %{base: base} do
@@ -393,6 +492,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     end
   end
 
+  # Every current line is a candidate, as after a full compare.
+  defp every_line(hashes),
+    do: hashes |> Enum.with_index() |> Enum.map(fn {hash, line} -> {line, hash} end)
+
   defp line_delta(start, old_end, new_end) do
     Minga.Buffer.EditDelta.replacement(0, 0, {start, 0}, {old_end, 0}, "", {new_end, 0})
   end
@@ -403,6 +506,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         compose_fp: 1,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
+        highlight_synced?: true,
         reset?: false,
         hydration_reason: nil,
         edit_deltas: deltas,
@@ -426,7 +530,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           compose_fp: 1,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
-          line_hashes: fn -> flunk("only a restyle plan compares rows") end,
+          highlight_cursor: :current_cursor,
+          highlight_synced?: true,
+          candidate_hashes: fn _cursor -> flunk("only a restyle plan compares rows") end,
           reset?: false,
           hydration_reason: nil,
           retained_rows: %{},

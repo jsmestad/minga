@@ -40,6 +40,7 @@ defmodule MingaEditor.RenderPipeline.Input do
     :message_store,
     :frame_seq,
     :composed_highlights,
+    edit_histories: %{},
     prompt: nil,
     frame_admission: nil
   ]
@@ -55,6 +56,7 @@ defmodule MingaEditor.RenderPipeline.Input do
           message_store: MessageStore.t(),
           frame_seq: non_neg_integer() | nil,
           composed_highlights: HighlightCache.highlights(),
+          edit_histories: %{optional(pid()) => MingaEditor.Renderer.EditHistory.t()},
           prompt: MingaEditor.Agent.View.PromptFrame.t() | nil,
           frame_admission: MingaEditor.Frontend.Adapter.frame_admission() | nil
         }
@@ -103,6 +105,12 @@ defmodule MingaEditor.RenderPipeline.Input do
     }
     |> sync_active_window_cursor()
   end
+
+  @doc "Attaches the renderer's recent edits per buffer, which painting uses to follow edits the highlight has not."
+  @spec with_edit_histories(t(), %{optional(pid()) => MingaEditor.Renderer.EditHistory.t()}) ::
+          t()
+  def with_edit_histories(%__MODULE__{} = input, histories) when is_map(histories),
+    do: %{input | edit_histories: histories}
 
   @spec from_editor_state(MingaEditor.State.t()) :: t()
   def from_editor_state(%MingaEditor.State{} = state) do

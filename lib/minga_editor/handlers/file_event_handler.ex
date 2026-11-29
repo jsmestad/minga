@@ -16,6 +16,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.FileTree.Freshness, as: FileTreeFreshness
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.GuiSearchWorkflow
+  alias MingaEditor.HighlightSync
   alias MingaEditor.LspActions
   alias MingaEditor.PickerUI
   alias MingaEditor.Shell.Runtime
@@ -24,6 +25,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.LSP, as: LSPState
+  alias MingaEditor.UI.Highlight
 
   @typedoc "Effects that the file event handler may return."
   @type file_effect ::
@@ -207,6 +209,7 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
     state = %{state | lsp: LSPState.clear_semantic_tokens(state.lsp, buffer)}
     {state, folds_moved?} = move_folds(state, event)
+    state = move_line_highlights(state, event)
 
     if folds_moved? or redraw_shown_buffer?(state, event) or
          FileTreeFreshness.buffer_under_tree?(state, buffer) do
@@ -232,6 +235,22 @@ defmodule MingaEditor.Handlers.FileEventHandler do
       {changed, moved?} ->
         workspace = MingaEditor.Session.State.set_windows(state.workspace, changed)
         {%{state | workspace: workspace}, moved?}
+    end
+  end
+
+  # The buffer's line highlights follow the edit as its folds do.
+  # A frame drawn before the next parse result then paints the lines below the edit from their own records.
+  # The edited lines keep stale records until that result.
+  @spec move_line_highlights(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
+          EditorState.t()
+  defp move_line_highlights(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
+    case HighlightSync.fetch_highlight(state, buffer) do
+      {:ok, highlight} ->
+        moved = Highlight.apply_buffer_change(highlight, event.delta, event.sequence)
+        HighlightSync.put_highlight(state, buffer, moved)
+
+      :error ->
+        state
     end
   end
 
