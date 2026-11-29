@@ -1171,6 +1171,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec start_file_buffer(state(), String.t()) :: state()
   defp start_file_buffer(state, file_path) do
     case Commands.start_buffer(file_path, state.interaction.options_server,
+           allow_missing: true,
            events_registry: state.extension_surfaces.events_registry
          ) do
       {:ok, pid} ->
@@ -1178,7 +1179,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
       {:error, reason} ->
         Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
-        state
+        NoticeWorkflow.publish(state, "Could not open #{file_path}: #{inspect(reason)}")
     end
   end
 

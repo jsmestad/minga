@@ -367,4 +367,85 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
   end
 
   defp lines(range), do: Enum.map_join(range, "\n", &"line #{&1}")
+
+  describe "with a closed fold" do
+    alias Minga.Editing.Fold.Range, as: FoldRange
+    alias MingaEditor.FoldMap
+
+    # The viewport counts visible lines, so a 100-line buffer with lines 11 to 30 hidden must scroll exactly as an
+    # 80-line buffer does. Each command runs on both, from the same top and with the cursor on the same row.
+    @folded_lines 100
+    @fold {10, 30}
+    @hidden 20
+
+    defp at_top(state, top) do
+      window = MingaEditor.Session.State.active_window_struct(state.workspace)
+      window = %{window | viewport: Viewport.put_top(window.viewport, top)}
+      windows = %{state.workspace.windows | map: %{window.id => window}}
+      %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+    end
+
+    defp folded_state(row, top) do
+      {first, last} = @fold
+
+      buffer =
+        start_supervised!({BufferProcess, content: lines(0..(@folded_lines - 1))}, id: make_ref())
+
+      BufferProcess.set_option(buffer, :wrap, false)
+      state = build_state(buffer)
+      window = MingaEditor.Session.State.active_window_struct(state.workspace)
+
+      window =
+        window |> Window.set_fold_ranges([FoldRange.new!(first, last)]) |> Window.fold_at(first)
+
+      windows = %{state.workspace.windows | map: %{window.id => window}}
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      BufferProcess.move_to(buffer, {FoldMap.visible_to_buffer(window.fold_map, row), 0})
+      {at_top(state, top), buffer, window.fold_map}
+    end
+
+    defp plain_state(row, top) do
+      buffer =
+        start_supervised!({BufferProcess, content: lines(0..(@folded_lines - @hidden - 1))},
+          id: make_ref()
+        )
+
+      BufferProcess.set_option(buffer, :wrap, false)
+      BufferProcess.move_to(buffer, {row, 0})
+      {at_top(build_state(buffer), top), buffer}
+    end
+
+    commands = [
+      :scroll_down_line,
+      :scroll_up_line,
+      :scroll_center,
+      :scroll_cursor_top,
+      :scroll_cursor_bottom,
+      {:move_to_screen, :top},
+      {:move_to_screen, :middle},
+      {:move_to_screen, :bottom}
+    ]
+
+    # {cursor row, viewport top}: above the fold, on its header, below it, and at the end of the buffer.
+    places = [{3, 0}, {10, 2}, {12, 8}, {40, 30}, {79, 60}, {79, 70}, {30, 30}]
+
+    for command <- commands do
+      test "#{inspect(command)} moves the view and the cursor as it does over the same rows without a fold" do
+        for {row, top} <- unquote(places) do
+          {folded, folded_buffer, folds} = folded_state(row, top)
+          {plain, plain_buffer} = plain_state(row, top)
+
+          folded = Movement.execute(folded, unquote(Macro.escape(command)))
+          plain = Movement.execute(plain, unquote(Macro.escape(command)))
+
+          {plain_row, _col} = BufferProcess.cursor(plain_buffer)
+          {folded_line, _col} = BufferProcess.cursor(folded_buffer)
+          place = "cursor row #{row}, top #{top}"
+
+          assert active_viewport(folded).top == active_viewport(plain).top, place
+          assert folded_line == FoldMap.visible_to_buffer(folds, plain_row), place
+        end
+      end
+    end
+  end
 end

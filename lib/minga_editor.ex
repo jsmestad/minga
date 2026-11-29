@@ -109,6 +109,7 @@ defmodule MingaEditor do
           | {:home, keyword()}
           | {:suppress_tool_prompts, boolean()}
           | {:agent_arrival_budget_ms, non_neg_integer()}
+          | {:agent_task_clock, MingaEditor.State.AgentConnection.task_clock() | nil}
           | {:pane_generation_allocator, (-> pos_integer())}
 
   alias MingaEditor.State, as: EditorState
@@ -585,7 +586,7 @@ defmodule MingaEditor do
       new_state = apply_native_editor_mode(new_state, editor_mode?)
       {:reply, :ok, Renderer.render_or_async(new_state)}
     else
-      case BufferRegistry.open_file_by_path_result(state, path) do
+      case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
         {:ok, new_state} ->
           new_state = apply_native_editor_mode(new_state, editor_mode?)
           {:reply, :ok, Renderer.render_or_async(new_state)}
@@ -604,7 +605,7 @@ defmodule MingaEditor do
           GenServer.server()
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp handle_open_native_receipt(state, path, editor_mode?, receipt, receipt_server) do
-    case BufferRegistry.open_file_by_path_result(state, path) do
+    case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
       {:ok, opened_state} ->
         opened_state = apply_native_editor_mode(opened_state, editor_mode?)
         apply_open_receipt(opened_state, receipt, receipt_server)
@@ -805,7 +806,7 @@ defmodule MingaEditor do
           GenServer.server()
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp open_wait_target(state, path, editor_mode?, request_id, waiter, wait_tracker) do
-    case BufferRegistry.open_file_by_path_result(state, path) do
+    case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
       {:ok, %{workspace: %{buffers: %{active: buffer}}} = new_state} when is_pid(buffer) ->
         new_state = apply_native_editor_mode(new_state, editor_mode?)
         register_open_wait(state, new_state, buffer, path, request_id, waiter, wait_tracker)
