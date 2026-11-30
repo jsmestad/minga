@@ -503,7 +503,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
                )
     end
 
-    test "a restyle of most of a large document rebuilds it once instead of splicing every row" do
+    test "a restyle of every line of a large document splices the rows instead of rebuilding the store" do
       count = 300
       original = for line <- 0..(count - 1), do: painted(line, 1_000 + line)
       {base, _, _} = run_groups(nil, {:hydrate, :initial}, count, original, %{highlight_fp: 1})
@@ -512,10 +512,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {updated, result, _} =
         run_groups(base, {:restyle, []}, count, repainted, %{
           highlight_fp: 2,
+          build_all: fn _ ->
+            flunk("a parse result restyles rows and never rebuilds the document")
+          end,
           candidate_hashes: fn _cursor -> Enum.map(0..(count - 1), &{&1, 5_000 + &1}) end
         })
 
-      assert result.row_delta == nil
+      assert %{base_row_count: ^count, result_row_count: ^count, splices: [splice]} =
+               result.row_delta
+
+      assert {splice.start_index, splice.delete_count} == {0, count}
       assert result.inserted_payloads == List.flatten(repainted)
       assert updated.highlight_fp == 2
     end

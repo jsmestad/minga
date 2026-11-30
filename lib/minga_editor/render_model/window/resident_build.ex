@@ -111,15 +111,11 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           candidates = inputs.candidate_hashes.(prev.highlight_cursor)
           restyled = restyle_splices(prev.store, edit_splices, candidates)
 
-          if bulk_restyle?(restyled, inputs.line_count) do
-            hydrate(prev, inputs, :bulk_restyle)
-          else
-            source_splices =
-              with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
+          source_splices =
+            with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
 
-            lines = line_splices(source_splices, restyled, prev, inputs)
-            splice(prev, inputs, source_splices, lines, :restyle)
-          end
+          lines = line_splices(source_splices, restyled, prev, inputs)
+          splice(prev, inputs, source_splices, lines, :restyle)
       end
 
     {state, result} =
@@ -622,19 +618,6 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @spec awaiting_first_highlight?(t(), map()) :: boolean()
   defp awaiting_first_highlight?(prev, inputs),
     do: prev.compose_base_fp == inputs.compose_base_fp and inputs.highlight_pending?
-
-  # A row splice costs several times what building the same row in a hydration costs, on the BEAM and in every
-  # frontend that applies it, so a restyle that replaces a large share of the store rebuilds it whole instead. A
-  # document's first colors repaint nearly every line. Small documents keep their splices: hydrating them saves
-  # little, and their frames stay small.
-  @bulk_restyle_min_lines 256
-  @bulk_restyle_share 4
-
-  @spec bulk_restyle?([source_splice()], non_neg_integer()) :: boolean()
-  defp bulk_restyle?(splices, line_count) do
-    replaced = Enum.reduce(splices, 0, fn {_start, removed, _inserted}, acc -> acc + removed end)
-    replaced >= @bulk_restyle_min_lines and replaced * @bulk_restyle_share >= line_count
-  end
 
   defp hydration_reason(_previous, %{hydration_reason: reason}) when reason != nil, do: reason
   defp hydration_reason(nil, _), do: :initial
