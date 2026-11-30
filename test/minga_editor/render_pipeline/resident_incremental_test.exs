@@ -1484,6 +1484,22 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp shown_count(%Row{row_type: :fold_start}), do: :header
     defp shown_count(row), do: Row.source_lines(row)
 
+    # A windowed header stands for its own line and every line it hides, so the next row that stands for a line is
+    # that many lines further on. A resident header stands for its own line only.
+    defp assert_header_counts(windowed, resident) do
+      counted = Enum.filter(windowed.rows, &(Row.source_lines(&1) > 0))
+
+      for {row, next} <- Enum.zip(counted, Enum.drop(counted, 1)) do
+        assert next.buf_line - row.buf_line == Row.source_lines(row)
+      end
+
+      {visible, _top, _visible_rank} = resident_shown(resident)
+
+      for {_line, %Row{row_type: :fold_start} = row} <- visible do
+        assert Row.source_lines(row) == 1
+      end
+    end
+
     # The windowed frame places its caret by counting visible lines from its top, which misses the virtual rows and
     # closed decoration folds above the caret. So the caret's row here is the row that shows the cursor's line, found
     # among the rows the windowed frame sends; its column is the column on that line.
@@ -1568,6 +1584,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         assert {:resident, rows} = resident.row_store_mode
 
         assert resident_content(resident) == windowed_content(windowed, {unquote(cursor), 3})
+        assert_header_counts(windowed, resident)
 
         # The frontend holds every row, and shows those outside the hidden ranges: the windowed frame shows them all
         # from the top.

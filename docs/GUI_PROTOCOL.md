@@ -1823,7 +1823,7 @@ The frontend uses this to compute `displayCellH = cellH * (spacing_x100 / 100.0)
 
 `gui_text_presentation` binds a window's committed row store to an immutable input presentation. Fixed 11 bytes: `opcode:u8 = 0xA8, window_id:u16, presentation_id:u64`, all integers big endian. The command is staged inside a frame transaction after window data. Each frame supplies the current ID for every source-backed editor window; unchanged interaction data may reuse its ID.
 
-A client reports text hits using that presentation ID, the absolute row-store rank, the row ID, and row-local composed UTF-16 offset. See `editor_text_event` and `text_presentation_state` in [PROTOCOL.md](PROTOCOL.md). Native drawing must publish its row hit geometry together with the exact snapshot that produced the displayed pixels. Committing a newer snapshot does not replace the input geometry of an older visible snapshot.
+A client reports text hits using that presentation ID, the row's store index, the row ID, and row-local composed UTF-16 offset. See `editor_text_event` and `text_presentation_state` in [PROTOCOL.md](PROTOCOL.md). Native drawing must publish its row hit geometry together with the exact snapshot that produced the displayed pixels. Committing a newer snapshot does not replace the input geometry of an older visible snapshot.
 
 For a windowed wrapped payload, `ScrollPresentation.anchor_visual_row_offset` counts continuation rows retained before the visible anchor in that payload. Rows already trimmed from the payload are not counted again. The document viewport's visual-row offset can therefore differ from the payload-relative offset.
 
