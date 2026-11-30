@@ -31,7 +31,7 @@ defmodule Minga.Parser.BufferRegistry do
   @doc """
   Registers a buffer, preserving identity only while its inert configuration is unchanged.
 
-  `label` names the buffer in user-visible messages. It is not part of the identity: a new label on an unchanged configuration only renames the existing registration.
+  `label` names the buffer in user-visible messages. It is not part of the identity: a new label on an unchanged configuration only renames the existing registration. A registration is a file event, so it always has syntax on: an existing registration with syntax off has it turned back on (`BufferRegistration.turn_syntax_on/1`).
   """
   @spec register(t(), pid(), BufferConfig.t(), integer(), String.t() | nil) ::
           {pos_integer(), register_status(), t()}
@@ -42,7 +42,10 @@ defmodule Minga.Parser.BufferRegistry do
           registry
           | entries: %{
               registry.entries
-              | buffer_pid => BufferRegistration.relabel(existing, label)
+              | buffer_pid =>
+                  existing
+                  |> BufferRegistration.relabel(label)
+                  |> BufferRegistration.turn_syntax_on()
             },
             last_active_at: Map.put(registry.last_active_at, buffer_pid, now)
         }
@@ -143,7 +146,7 @@ defmodule Minga.Parser.BufferRegistry do
   @doc """
   Evicts stale unprotected buffers and returns their identities.
 
-  A held registration (`BufferRegistration.held?/1`) is never evicted: eviction would forget the hold and its strikes, and the next visit would send the parser the work that killed it as if it were new.
+  A registration with syntax off is evicted like any other. The editor registers the buffer again only on a file event, which turns syntax on in any case.
   """
   @spec evict_inactive(t(), [pid()], non_neg_integer(), integer()) ::
           {[{pid(), pos_integer(), reference() | nil}], t()}
@@ -153,8 +156,7 @@ defmodule Minga.Parser.BufferRegistry do
     stale_pids =
       registry.last_active_at
       |> Enum.filter(fn {pid, active_at} ->
-        now - active_at > ttl_ms and not MapSet.member?(protected, pid) and
-          not BufferRegistration.held?(Map.fetch!(registry.entries, pid))
+        now - active_at > ttl_ms and not MapSet.member?(protected, pid)
       end)
       |> Enum.map(&elem(&1, 0))
 
@@ -173,20 +175,20 @@ defmodule Minga.Parser.BufferRegistry do
   @spec count(t()) :: non_neg_integer()
   def count(%__MODULE__{entries: entries}), do: map_size(entries)
 
-  @doc "Returns the quarantined registrations."
-  @spec quarantined(t()) :: [{pid(), meta()}]
-  def quarantined(%__MODULE__{entries: entries}) do
+  @doc "Returns the registrations with syntax off."
+  @spec syntax_off(t()) :: [{pid(), meta()}]
+  def syntax_off(%__MODULE__{entries: entries}) do
     Enum.filter(entries, fn {_pid, registration} ->
-      BufferRegistration.quarantined?(registration)
+      BufferRegistration.syntax_off?(registration)
     end)
   end
 
-  @doc "Releases every hold for a manual parser restart."
-  @spec release_holds(t()) :: t()
-  def release_holds(%__MODULE__{} = registry) do
+  @doc "Turns syntax back on for every registration, for a manual parser restart."
+  @spec turn_syntax_on(t()) :: t()
+  def turn_syntax_on(%__MODULE__{} = registry) do
     entries =
       Map.new(registry.entries, fn {pid, registration} ->
-        {pid, BufferRegistration.release_holds(registration)}
+        {pid, BufferRegistration.turn_syntax_on(registration)}
       end)
 
     %{registry | entries: entries}

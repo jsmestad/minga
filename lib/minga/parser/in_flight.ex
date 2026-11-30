@@ -12,7 +12,7 @@ defmodule Minga.Parser.InFlight do
 
   The stall timer is the backstop for work a time budget (`Minga.Parser.Budgets`) cannot stop, such as an external scanner, so it must never fire while a unit is still inside its budget. Each unit's stall deadline is the stall timeout, or its budget plus `stall_margin_ms/0` (5 seconds) when that is later; raising a budget raises the stall deadline of the units it covers with it. The margin covers how late a stop can land (measured at 0 to 45 ms past the deadline), freeing the stopped buffer's trees, the encoding of any results already computed, and the barrier, on a loaded machine.
 
-  When the parser reports that a unit ran past its budget, it has just proved it is alive, and only that unit's barrier answer is outstanding. The unit becomes `{:reported, owner}` and its stall deadline drops back to the plain stall timeout. A failure after the report is not that unit's work: the buffer was already held for it, so it is restarted around without a second strike.
+  When the parser reports that a unit ran past its budget, it has just proved it is alive, and only that unit's barrier answer is outstanding. The unit becomes `{:reported, owner}` and its stall deadline drops back to the plain stall timeout. A failure after the report is not that unit's work: the stop was already handled, so the failure is a plain restart.
   """
 
   alias Minga.Buffer.ChangeLog

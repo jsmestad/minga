@@ -23,7 +23,7 @@ defmodule Minga.Parser.RequestHandler do
   @doc """
   Begins an atomic sequence fence for a synchronous parser-backed request.
 
-  A quarantined buffer has no tree in the parser, and a buffer whose request killed the parser refuses requests, so both are answered `nil` at once instead of waiting out their timeout or reaching the parser.
+  A buffer with syntax off has no tree in the parser, so its requests are answered `nil` at once instead of waiting out their timeout or reaching the parser. Every other request is tried, including one for a buffer whose last request ran past its budget or killed the parser.
   """
   @spec enqueue(
           port() | nil,

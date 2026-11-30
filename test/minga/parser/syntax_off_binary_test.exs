@@ -1,6 +1,6 @@
-defmodule Minga.Parser.QuarantineBinaryTest do
+defmodule Minga.Parser.SyntaxOffBinaryTest do
   @moduledoc """
-  Quarantine end to end against the real `minga-parser` binary (#4476).
+  Syntax off end to end against the real `minga-parser` binary (#4476, #4553).
 
   The buffer at fault uses a TOML grammar built with a hostile external scanner (`hostile_scanner.c`), loaded the way a user-installed grammar is. Its scanner aborts the parser, or never returns, on text that contains `!`, so one buffer's content kills the process while another buffer is waiting to be parsed.
   """
@@ -29,7 +29,7 @@ defmodule Minga.Parser.QuarantineBinaryTest do
       flunk("Parser binary not found at #{@parser_path}. Run: mix native.build.support")
     end
 
-    dir = Path.join(System.tmp_dir!(), "minga-quarantine-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "minga-syntax-off-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
 
@@ -40,13 +40,13 @@ defmodule Minga.Parser.QuarantineBinaryTest do
   end
 
   setup do
-    events = :"quarantine_binary_events_#{System.unique_integer([:positive])}"
+    events = :"syntax_off_binary_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
     :ok = Events.subscribe(:log_message, events)
     %{events: events}
   end
 
-  test "a buffer whose text kills the parser is quarantined and the other buffers keep highlighting",
+  test "a buffer whose text kills the parser loses its colors alone, after exactly one restart",
        %{aborts: library, events: events} do
     server = start_manager(events)
     load_grammar(server, "tomlabort", library)
@@ -65,6 +65,7 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     assert_receive {:minga_highlight, :parser_crashed}
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
     assert text =~ "Parser crashed while parsing bad.toml"
+    assert text =~ "until it is reopened or :reload-highlights runs"
     assert_receive {:minga_highlight, :parser_restarted}
 
     assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
@@ -77,23 +78,31 @@ defmodule Minga.Parser.QuarantineBinaryTest do
       assert records?(lines)
     end
 
-    assert quarantined?(server, bad)
-    assert :sys.get_state(server).port.restart_timestamps == []
+    assert syntax_off?(server, bad)
 
-    # Removing the '!' is the next edit: the buffer is parsed again, with no command, and highlights again.
-    :ok = Minga.Buffer.apply_edit(bad, 1, 0, 1, 1, "")
+    # An edit that keeps the fatal text is not parsed, so the parser does not die on it again.
+    :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, 0, "# still bad\n")
+    refute_receive {:minga_highlight, :parser_crashed}, 1_000
+    refute_received {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}
+    refute_received {:minga_event, :log_message, _}
+    assert syntax_off?(server, bad)
+
+    # With the '!' removed, registering the buffer again, as reopening it or :reload-highlights does, colors it.
+    :ok = Minga.Buffer.apply_edit(bad, 2, 0, 3, 0, "")
+    _ = Manager.register_buffer(bad, hostile, server: server, label: "bad.toml")
 
     assert_receive {:minga_highlight,
                     {:buffer_event, ^bad, %EventCorrelation{version: version},
                      {:highlight_line_spans, lines}}}
-                   when version > 0
+                   when version > 0,
+                   5_000
 
     assert records?(lines)
-
-    refute quarantined?(server, bad)
+    refute syntax_off?(server, bad)
+    refute_received {:minga_highlight, :parser_crashed}
   end
 
-  test "a scanner that never returns has its OS process killed, and the bad buffer is quarantined",
+  test "a scanner that never returns has its OS process killed, the bad buffer loses its colors, and the others are colored again",
        %{hangs: library, events: events} do
     server = start_manager(events, stall_timeout_ms: 5_000)
     load_grammar(server, "tomlhang", library)
@@ -101,6 +110,7 @@ defmodule Minga.Parser.QuarantineBinaryTest do
     port_ref = :erlang.monitor(:port, port)
 
     bad = start_buffer(events, @fatal_toml)
+    good = start_buffer(events, @healthy_json)
 
     _ =
       Manager.register_buffer(bad, %BufferConfig{language: "tomlhang"},
@@ -108,13 +118,22 @@ defmodule Minga.Parser.QuarantineBinaryTest do
         label: "hang.toml"
       )
 
+    _ = Manager.register_buffer(good, %BufferConfig{language: "json"}, server: server)
+
     assert_receive {:DOWN, ^port_ref, :port, ^port, _reason}
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
     assert text =~ "Parser stopped answering while parsing hang.toml"
     assert_gone(os_pid)
 
     assert_receive {:minga_highlight, :parser_restarted}
-    assert quarantined?(server, bad)
+    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+
+    assert_receive {:minga_highlight,
+                    {:buffer_event, ^good, _correlation, {:highlight_line_spans, lines}}},
+                   5_000
+
+    assert records?(lines)
+    assert syntax_off?(server, bad)
     assert %{port: %{os_pid: new_os_pid}} = :sys.get_state(server)
     refute new_os_pid == os_pid
     assert Manager.available?(server)
@@ -152,9 +171,9 @@ defmodule Minga.Parser.QuarantineBinaryTest do
 
   defp records?(lines), do: lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
 
-  defp quarantined?(server, buffer) do
+  defp syntax_off?(server, buffer) do
     {:ok, registration} = BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
-    BufferRegistration.quarantined?(registration)
+    BufferRegistration.syntax_off?(registration)
   end
 
   # A killed process is a zombie until its parent reaps it, and `kill -0` still finds a zombie.
