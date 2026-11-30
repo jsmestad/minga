@@ -19,6 +19,7 @@ defmodule MingaEditor.FileTree.Refresh do
   alias MingaEditor.FileTree.Freshness
   alias MingaEditor.FileTree.Refresh.FilesystemScanner
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.FileTree.Refresh, as: RefreshState
 
   @enforce_keys [:root, :tree, :events_registry, :scanner, :scanner_context]
   defstruct [
@@ -59,10 +60,17 @@ defmodule MingaEditor.FileTree.Refresh do
   manual refresh needs. `reload: :requested` reads only the listings the tree
   reports through `FileTree.load_requests/1`, as an expand or reveal needs.
   """
-  @spec request(FileTree.t(), Minga.Events.registry(), keyword()) :: Request.t()
-  def request(%FileTree{root: root} = tree, events_registry, opts \\ []) when is_binary(root) do
+  @spec request(FileTree.t(), Minga.Events.registry(), keyword(), RefreshState.t()) :: Request.t()
+  def request(
+        %FileTree{root: root} = tree,
+        events_registry,
+        opts \\ [],
+        %RefreshState{} = retained \\ %RefreshState{}
+      )
+      when is_binary(root) do
     expanded_root = Path.expand(root)
     scanner = Keyword.get(opts, :scanner, FilesystemScanner)
+    previous_root = retained.previous_root || Keyword.get(opts, :previous_root)
     reload = Keyword.get(opts, :reload, :all)
 
     effect = %__MODULE__{
@@ -71,9 +79,9 @@ defmodule MingaEditor.FileTree.Refresh do
       events_registry: events_registry,
       scanner: scanner,
       scanner_context: Keyword.get(opts, :scanner_context),
-      previous_root: expanded_optional_root(Keyword.get(opts, :previous_root)),
-      selection_path: Keyword.get(opts, :selection_path),
-      creation: Keyword.get(opts, :creation),
+      previous_root: expanded_optional_root(previous_root),
+      selection_path: retained.selection_path || Keyword.get(opts, :selection_path),
+      creation: retained.creation || Keyword.get(opts, :creation),
       watcher_backend: Keyword.get(opts, :watcher_backend),
       watcher_context: Keyword.get(opts, :watcher_context),
       synchronize_watchers?: Keyword.get(opts, :synchronize_watchers?, true)
@@ -87,8 +95,12 @@ defmodule MingaEditor.FileTree.Refresh do
   def run(%__MODULE__{} = effect) do
     case effect.scanner.scan(effect.tree, effect.scanner_context) do
       %FileTree{} = refreshed_tree ->
-        refreshed_tree = select_path(refreshed_tree, effect.selection_path)
-        {:ok, with_cached_git_status(refreshed_tree, effect.events_registry)}
+        refreshed_tree =
+          refreshed_tree
+          |> FileTree.select_path_or_keep(effect.selection_path)
+          |> with_cached_git_status(effect.events_registry)
+
+        {:ok, refreshed_tree}
 
       {:error, reason} ->
         {:error, reason}
@@ -99,18 +111,11 @@ defmodule MingaEditor.FileTree.Refresh do
   end
 
   @spec scan_tree(FileTree.t(), module(), :all | :requested) :: FileTree.t()
-  defp scan_tree(tree, FilesystemScanner, :all), do: FileTree.mark_all_stale(tree)
+  defp scan_tree(tree, FilesystemScanner, :all),
+    do: tree |> FileTree.mark_all_stale() |> FileTree.invalidate_entries()
+
+  defp scan_tree(tree, FilesystemScanner, :requested), do: FileTree.invalidate_entries(tree)
   defp scan_tree(tree, _scanner, _reload), do: tree
-
-  @spec select_path(FileTree.t(), String.t() | nil) :: FileTree.t()
-  defp select_path(tree, nil), do: tree
-
-  defp select_path(tree, path) do
-    case FileTree.select_path(tree, path) do
-      {:ok, selected} -> selected
-      :error -> tree
-    end
-  end
 
   @impl true
   @spec coalesce(t(), t()) :: t()

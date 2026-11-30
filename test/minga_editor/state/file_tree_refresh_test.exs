@@ -81,6 +81,10 @@ defmodule MingaEditor.State.FileTree.RefreshTest do
     third = FileTreeState.begin_loading_scan(second, tree(root, []), selection_path: parent)
     assert third.refresh.selection_path == parent
     assert third.refresh.creation == {:new_file, parent}
+
+    fourth = FileTreeState.begin_loading_scan(third, tree(root, []), selection_path: nil)
+    assert fourth.refresh.selection_path == nil
+    assert fourth.refresh.creation == {:new_file, parent}
   end
 
   test "an admission retry keeps one correlated pending intent and advances backoff" do
@@ -214,13 +218,16 @@ defmodule MingaEditor.State.FileTree.RefreshTest do
       |> FileTreeState.track_refresh_request(root, request)
       |> FileTreeState.set_project_root(other_root)
 
-    result = tree(root, [entry(root, "stale.ex")])
+    result = tree(other_root, [entry(other_root, "stale.ex")])
 
     assert {:rerooted, unchanged} =
              FileTreeState.accept_refresh_result(file_tree, root, request, result)
 
     assert FileTreeState.tree(unchanged) == FileTreeState.tree(file_tree)
     assert unchanged.project_root == Path.expand(other_root)
+
+    assert {:stale, ^unchanged} =
+             FileTreeState.accept_refresh_result(unchanged, root, request, result)
   end
 
   test "closing and reopening the same root invalidates the old result" do
@@ -376,7 +383,13 @@ defmodule MingaEditor.State.FileTree.RefreshTest do
     refreshed_tree = tree(root, Enum.map(["a copy.ex", "a.ex", "m.ex", "z.ex"], &entry(root, &1)))
 
     assert {:accepted, accepted} =
-             FileTreeState.accept_refresh_result(current, root, request, refreshed_tree)
+             FileTreeState.accept_refresh_result(
+               current,
+               root,
+               request,
+               refreshed_tree,
+               Path.join(root, "a.ex")
+             )
 
     assert FileTree.selected_entry(FileTreeState.tree(accepted)).path == Path.join(root, "z.ex")
     assert FileTreeState.tree(accepted).cursor == 3

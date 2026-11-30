@@ -301,16 +301,14 @@ defmodule MingaEditor.FileTree.Freshness do
   end
 
   defp schedule_refresh(state, %FileTree{} = tree, opts) do
-    opts = Keyword.merge(opts, FileTreeState.refresh_scan_options(file_tree_state(state)))
+    file_tree = file_tree_state(state)
 
-    request = Refresh.request(tree, state.extension_surfaces.events_registry, opts)
+    request =
+      Refresh.request(tree, state.extension_surfaces.events_registry, opts, file_tree.refresh)
 
     case EffectScheduler.schedule(state.effect_scheduler, request) do
       {:ok, _request_id, _disposition} ->
-        file_tree =
-          state
-          |> file_tree_state()
-          |> FileTreeState.track_refresh_request(tree.root, request.id)
+        file_tree = FileTreeState.track_refresh_request(file_tree, tree.root, request.id)
 
         set_file_tree(state, file_tree)
 

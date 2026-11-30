@@ -359,7 +359,11 @@ defmodule Minga.Project.FileTree do
   """
   @spec load_checked(t()) :: {:ok, t()} | {:error, File.posix()}
   def load_checked(%__MODULE__{root: root} = tree) do
-    if root in load_requests(tree) do
+    needs_root? =
+      not active_filter?(tree) and
+        (not Map.has_key?(tree.listings, root) or MapSet.member?(tree.stale, root))
+
+    if needs_root? do
       with {:ok, names} <- File.ls(root) do
         tree = put_listing(tree, root, listing_from_names(root, names))
         {:ok, walk_span(tree, &load_listings/1)}
@@ -401,12 +405,13 @@ defmodule Minga.Project.FileTree do
   """
   @spec merge_scan(t(), t()) :: t()
   def merge_scan(%__MODULE__{root: root} = live, %__MODULE__{root: root} = scanned) do
-    {listings, read} =
-      Enum.reduce(scanned.listings, {live.listings, []}, fn {dir, listing}, {acc, read} ->
-        case Map.fetch(acc, dir) do
-          {:ok, %{read_at: read_at}} when read_at >= listing.read_at -> {acc, read}
-          _older_or_missing -> {Map.put(acc, dir, listing), [dir | read]}
-        end
+    {listings, stale} =
+      Enum.reduce(scanned.listings, {live.listings, live.stale}, fn
+        {dir, listing}, {listings, stale} = acc ->
+          case Map.fetch(listings, dir) do
+            {:ok, %{read_at: read_at}} when read_at >= listing.read_at -> acc
+            _older_or_missing -> {Map.put(listings, dir, listing), MapSet.delete(stale, dir)}
+          end
       end)
 
     selected = selected_path(live)
@@ -414,11 +419,27 @@ defmodule Minga.Project.FileTree do
     %{
       live
       | listings: listings,
-        stale: MapSet.difference(live.stale, MapSet.new(read)),
+        stale: stale,
         git_status: scanned.git_status
     }
     |> relayout()
-    |> select_optional_path(selected)
+    |> select_path_or_keep(selected)
+  end
+
+  @doc """
+  Reconciles an authorized scan against the live tree.
+
+  Mergeable listings preserve the live topology and apply a pending selection if it is now visible. A filtered or row-only result replaces the tree and keeps the live selection if it still exists, otherwise retaining the scan's cursor.
+  """
+  @spec reconcile_scan(t(), t(), String.t() | nil) :: t()
+  def reconcile_scan(%__MODULE__{} = live, %__MODULE__{} = scanned, selection_path) do
+    if active_filter?(live) or not resident?(scanned) do
+      select_path_or_keep(scanned, selected_path(live))
+    else
+      live
+      |> merge_scan(scanned)
+      |> select_path_or_keep(selection_path)
+    end
   end
 
   @doc "Whether the complete resident rows exceed the sidebar's supported size."
@@ -711,20 +732,10 @@ defmodule Minga.Project.FileTree do
   defp layout_siblings([], _depth, _guides, _tree, _context, entries), do: entries
 
   defp layout_siblings([child | rest], depth, guides, tree, context, entries) do
-    {name, full, dir?, _symlink?, identity} = child
+    {_name, full, _dir?, _symlink?, _identity} = child
     last? = rest == []
 
-    entry = %{
-      path: full,
-      name: name,
-      dir?: dir?,
-      identity: identity,
-      depth: depth,
-      last_child?: last?,
-      guides: guides
-    }
-
-    entries = [entry | entries]
+    entries = [row(child, depth, guides, last?) | entries]
 
     entries =
       if descend?(child, tree),
@@ -764,9 +775,13 @@ defmodule Minga.Project.FileTree do
   @spec visible_children([child()], listing_context()) :: [child()]
   defp visible_children(children, context) do
     Enum.filter(children, fn {name, _full, _dir?, _symlink?, _identity} ->
-      not MapSet.member?(context.excludes, name) and
-        (context.show_hidden or not String.starts_with?(name, "."))
+      visible_name?(name, context)
     end)
+  end
+
+  @spec visible_name?(String.t(), listing_context() | walk_context()) :: boolean()
+  defp visible_name?(name, %{excludes: excludes, show_hidden: show_hidden}) do
+    not MapSet.member?(excludes, name) and (show_hidden or not String.starts_with?(name, "."))
   end
 
   @spec put_listing(t(), String.t(), [child()]) :: t()
@@ -812,10 +827,6 @@ defmodule Minga.Project.FileTree do
   end
 
   defp selected_path(%__MODULE__{}), do: nil
-
-  @spec select_optional_path(t(), String.t() | nil) :: t()
-  defp select_optional_path(tree, nil), do: tree
-  defp select_optional_path(tree, path), do: select_path_or_keep(tree, path)
 
   @typep walk_context :: %{
            root: String.t(),
@@ -870,9 +881,7 @@ defmodule Minga.Project.FileTree do
         ) :: [entry()]
   defp walk_listed(names, dir_path, depth, context, guides, entries) do
     children =
-      for name <- names,
-          not MapSet.member?(context.excludes, name),
-          context.show_hidden or not String.starts_with?(name, ".") do
+      for name <- names, visible_name?(name, context) do
         stat_child(dir_path, name)
       end
 
@@ -929,7 +938,7 @@ defmodule Minga.Project.FileTree do
           [entry()]
         ) :: [entry()]
   defp walk_entry(
-         {name, full, dir?, symlink?, identity},
+         {name, full, dir?, symlink?, _identity} = child,
          depth,
          context,
          parent_guides,
@@ -938,17 +947,7 @@ defmodule Minga.Project.FileTree do
        ) do
     entries =
       if filter_match?(name, full, context) do
-        entry = %{
-          path: full,
-          name: name,
-          dir?: dir?,
-          identity: identity,
-          depth: depth,
-          last_child?: is_last,
-          guides: parent_guides
-        }
-
-        [entry | entries]
+        [row(child, depth, parent_guides, is_last) | entries]
       else
         entries
       end
@@ -965,6 +964,19 @@ defmodule Minga.Project.FileTree do
     end
   end
 
+  @spec row(child(), non_neg_integer(), [boolean()], boolean()) :: entry()
+  defp row({name, path, dir?, _symlink?, identity}, depth, guides, last?) do
+    %{
+      path: path,
+      name: name,
+      dir?: dir?,
+      identity: identity,
+      depth: depth,
+      last_child?: last?,
+      guides: guides
+    }
+  end
+
   @spec filter_match?(String.t(), String.t(), walk_context()) :: boolean()
   defp filter_match?(_name, _full, %{needle: nil}), do: true
 
@@ -977,8 +989,11 @@ defmodule Minga.Project.FileTree do
   defp active_filter?(%__MODULE__{filter: filter}) when is_binary(filter), do: filter != ""
   defp active_filter?(%__MODULE__{}), do: false
 
-  @spec select_path_or_keep(t(), String.t()) :: t()
-  defp select_path_or_keep(tree, path) do
+  @doc "Selects a path in the existing rows, keeping the cursor when the path is absent or not visible."
+  @spec select_path_or_keep(t(), String.t() | nil) :: t()
+  def select_path_or_keep(%__MODULE__{} = tree, nil), do: tree
+
+  def select_path_or_keep(%__MODULE__{} = tree, path) do
     case select_path(tree, path) do
       {:ok, selected} -> selected
       :error -> tree

@@ -219,6 +219,30 @@ defmodule Minga.Project.FileTreeTest do
     end
 
     @tag :tmp_dir
+    test "an equal listing does not clear a live stale mark", %{tmp_dir: tmp_dir} do
+      snapshot = tmp_dir |> FileTree.new() |> FileTree.ensure_entries()
+      stale = FileTree.mark_stale(snapshot, snapshot.root)
+
+      assert stale |> FileTree.merge_scan(snapshot) |> FileTree.load_requests() == [snapshot.root]
+    end
+
+    @tag :tmp_dir
+    test "a missing root only fails a checked listing load when it needs to be read",
+         %{tmp_dir: tmp_dir} do
+      project = Path.join(tmp_dir, "project")
+      mkdir(project)
+      touch(Path.join(project, "cached.ex"))
+      loaded = project |> FileTree.new() |> FileTree.ensure_entries()
+      File.rm_rf!(project)
+
+      assert {:ok, retained} = FileTree.load_checked(loaded)
+      assert names(retained) == ["cached.ex"]
+
+      assert {:error, :enoent} =
+               loaded |> FileTree.mark_stale(loaded.root) |> FileTree.load_checked()
+    end
+
+    @tag :tmp_dir
     test "toggle_expand is a no-op on files", %{tmp_dir: tmp_dir} do
       touch(Path.join(tmp_dir, "readme.md"))
 
