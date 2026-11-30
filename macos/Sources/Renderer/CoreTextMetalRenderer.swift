@@ -766,6 +766,8 @@ final class CoreTextMetalRenderer {
         // their line textures come from WindowContentRenderer instead.
         // Selection, search, and diagnostic overlays are drawn as Metal quads.
         var semanticOverlayQuads: [QuadGPU] = []
+        // A closed fold's capsule draws after the cursor line and the selection, so neither hides it.
+        var foldCapsuleQuads: [QuadGPU] = []
         var textMarkQuads: [QuadGPU] = []
 
         if let wcr = windowContentRenderer {
@@ -998,7 +1000,7 @@ final class CoreTextMetalRenderer {
                                     textHeight: cellH * scale,
                                     clipLeft: contentColOffset, clipRight: contentRightPx,
                                     clipTop: contentTopPx, clipBottom: contentBottomPx,
-                                    color: colorFromU24(span.bg, default: defaultBg), quads: &bgQuads
+                                    color: colorFromU24(span.bg, default: defaultBg), quads: &foldCapsuleQuads
                                 )
                                 continue
                             }
@@ -1291,7 +1293,7 @@ final class CoreTextMetalRenderer {
             smoothScrollOffsetPx: smoothScrollOffsetPx
         )
         let quadPassCounts = [bgQuads.count] + guidePassCounts
-            + [semanticOverlayQuads.count, textMarkQuads.count, gutterChromeQuads.count]
+            + [semanticOverlayQuads.count, foldCapsuleQuads.count, textMarkQuads.count, gutterChromeQuads.count]
             + [gutterMarkQuads.count]
         let bufferDemand: NativeDrawBufferDemand
         do {
@@ -1591,6 +1593,15 @@ final class CoreTextMetalRenderer {
         if !semanticOverlayQuads.isEmpty {
             encoder.setRenderPipelineState(bgPipeline)
             drawQuadBatches(semanticOverlayQuads, buffer: candidateQuadBuffer,
+                                            writeOffset: &candidateQuadWriteOffset,
+                                            encoder: encoder, uniforms: &uniforms)
+        }
+
+        // Pass 1.6: Closed folds' capsules, over the cursor line and the selection and under the text, so the
+        // capsule shows whether or not its header row is selected.
+        if !foldCapsuleQuads.isEmpty {
+            encoder.setRenderPipelineState(bgPipeline)
+            drawQuadBatches(foldCapsuleQuads, buffer: candidateQuadBuffer,
                                             writeOffset: &candidateQuadWriteOffset,
                                             encoder: encoder, uniforms: &uniforms)
         }
@@ -2276,7 +2287,11 @@ final class CoreTextMetalRenderer {
             guard CoreTextMetalRenderer.clipVerticalQuad(y: rowY, height: cellH * scale, top: clipTop, bottom: clipBottom) != nil else { continue }
             let yPos = rowY
             let xOffset = Float(baseCol) * cellW * scale + gutterLeftMarginPx
-            let numberEndX = xOffset + Float(max(Int(gutter.lineNumberWidth) - 1, 0)) * cellW * scale
+            // With a fold cell the sign starts right after the line-number cells, or at the gutter's edge with
+            // numbers off, so the columns read number, sign, mark. Without one it keeps its older place.
+            let signX = signColWidth >= 3
+                ? xOffset + Float(gutter.lineNumberWidth) * cellW * scale
+                : xOffset + Float(max(Int(gutter.lineNumberWidth) - 1, 0)) * cellW * scale
             let foldX = xOffset + Float(Self.foldColumnOffset(gutter)) * cellW * scale
 
             // Use the code-facing point gap without moving the sign, line number or text rectangles.
@@ -2336,7 +2351,7 @@ final class CoreTextMetalRenderer {
             if signColWidth > 0 {
                 renderGutterSign(
                     entry: entry, windowId: gutter.windowId, atlasRow: atlasRow, yPos: yPos,
-                    xOffset: numberEndX + (signColWidth >= 3 ? cellW * scale : 0),
+                    xOffset: signX,
                     cellW: cellW, cellH: cellH, scale: scale,
                     frameState: frameState,
                     clipTop: clipTop, clipBottom: clipBottom,

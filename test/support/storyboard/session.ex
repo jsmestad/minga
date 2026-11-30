@@ -100,6 +100,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:diagnostics` publishes diagnostic records for the fixture file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
 
+  `:open_file` (default false) opens the fixture file and waits for its parse, so fold ranges and highlights are in place before the first key. `:decoration_folds` opens it too and closes a decoration fold region over each `{first_line, last_line}`, the kind of fold an agent block or a run drawer makes.
+
   `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
@@ -171,6 +173,8 @@ defmodule Minga.Test.Storyboard.Session do
 
     session = seed_review(session, Keyword.get(opts, :review_edits, []))
     session = seed_review_neighbor(session, Keyword.get(opts, :review_neighbor))
+    session = seed_open_file(session, Keyword.get(opts, :open_file, false))
+    session = seed_decoration_folds(session, Keyword.get(opts, :decoration_folds, []))
     session = %{session | home_window: window_id(session)}
     session = seed_review_task(session, Keyword.get(opts, :review_task))
     install_minga_status(ctx, file, Keyword.get(opts, :minga))
@@ -476,6 +480,29 @@ defmodule Minga.Test.Storyboard.Session do
   @doc "Opens the project's file from the home with `1`, the way `edit.plain` is reached, and waits for its highlights."
   @spec open_file(t()) :: t()
   def open_file(%__MODULE__{} = session), do: session |> press("1") |> settle()
+
+  @spec seed_open_file(t(), boolean()) :: t()
+  defp seed_open_file(session, false), do: session
+  defp seed_open_file(session, true), do: open_file(session)
+
+  @spec seed_decoration_folds(t(), [{non_neg_integer(), non_neg_integer()}]) :: t()
+  defp seed_decoration_folds(session, []), do: session
+
+  defp seed_decoration_folds(session, ranges) do
+    session = if file_open?(session), do: session, else: open_file(session)
+
+    :ok =
+      session.ctx
+      |> EditorCase.active_buffer()
+      |> BufferProcess.batch_decorations(fn decorations ->
+        Enum.reduce(ranges, decorations, fn {first, last}, acc ->
+          {_id, acc} = Minga.Core.Decorations.add_fold_region(acc, first, last, closed: true)
+          acc
+        end)
+      end)
+
+    settle(session)
+  end
 
   @spec seed_review(t(), [review_edit()]) :: t()
   defp seed_review(session, []), do: session

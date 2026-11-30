@@ -92,10 +92,10 @@ defmodule MingaEditor.Mouse do
           state()
   def handle_text_event(
         state,
-        %TextEvent{button: :left, event_type: :press, mods: 0, click_count: 1},
+        %TextEvent{button: :left, event_type: :press, mods: 0} = event,
         {:fold_capsule, %TextTarget{} = target}
       ),
-      do: toggle_fold_at_capsule(state, target)
+      do: press_fold_capsule(state, event, target)
 
   # Every other pointer event on the capsule acts on the end of the header's line, as it did before the capsule.
   def handle_text_event(state, %TextEvent{} = event, {:fold_capsule, %TextTarget{} = target}),
@@ -146,12 +146,35 @@ defmodule MingaEditor.Mouse do
 
   # A click on a closed fold's capsule opens the fold whose header it is: the window's closed fold on that line, else
   # the closed decoration region that starts there. The header line is checked against the buffer's current version,
-  # so a stale presentation never toggles a moved line.
-  @spec toggle_fold_at_capsule(state(), TextTarget.t()) :: state()
-  defp toggle_fold_at_capsule(state, %TextTarget{window_id: window_id, line: line} = target) do
+  # so a stale presentation never toggles a moved line. Only the first press of a click series opens the fold; the
+  # rest of a double or triple click on the capsule, or on the header the opened fold leaves there, does nothing.
+  @spec press_fold_capsule(state(), TextEvent.t(), TextTarget.t()) :: state()
+  defp press_fold_capsule(
+         state,
+         %TextEvent{click_count: click_count},
+         %TextTarget{window_id: window_id, buffer: buffer, line: line} = target
+       ) do
     with {:ok, _position} <- validate_target(target),
          %Window{fold_map: fold_map} <- Map.get(state.workspace.windows.map, window_id) do
-      open_capsule_fold(state, target, MingaEditor.FoldMap.fold_start?(fold_map, line))
+      {press, mouse} =
+        MouseState.press_fold_capsule(
+          state.workspace.mouse,
+          window_id,
+          buffer,
+          line,
+          click_count,
+          System.monotonic_time(:millisecond)
+        )
+
+      state = %{state | workspace: MingaEditor.Session.State.set_mouse(state.workspace, mouse)}
+
+      case press do
+        :first ->
+          open_capsule_fold(state, target, MingaEditor.FoldMap.fold_start?(fold_map, line))
+
+        :repeat ->
+          state
+      end
     else
       _stale_or_closed_window -> state
     end
@@ -224,12 +247,35 @@ defmodule MingaEditor.Mouse do
   @spec handle_text_left_press(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp handle_text_left_press(original, event, target) do
     case validate_target(target) do
-      {:ok, _position} -> record_and_apply_text_press(original, event, target)
+      {:ok, _position} -> continue_or_apply_text_press(original, event, target)
       {:error, _reason} -> original
     end
   catch
     :exit, _reason -> original
   end
+
+  # Opening a fold from its capsule replaces the row under the pointer, so the rest of that click series lands on the
+  # header's own text. It belongs to the capsule click and must not select a word or the line.
+  @spec continue_or_apply_text_press(state(), TextEvent.t(), TextTarget.t()) :: state()
+  defp continue_or_apply_text_press(original, %TextEvent{mods: 0} = event, target) do
+    case MouseState.continue_fold_capsule_series(
+           original.workspace.mouse,
+           target.window_id,
+           target.buffer,
+           target.line,
+           event.click_count,
+           System.monotonic_time(:millisecond)
+         ) do
+      {:repeat, mouse} ->
+        %{original | workspace: MingaEditor.Session.State.set_mouse(original.workspace, mouse)}
+
+      :new_press ->
+        record_and_apply_text_press(original, event, target)
+    end
+  end
+
+  defp continue_or_apply_text_press(original, event, target),
+    do: record_and_apply_text_press(original, event, target)
 
   @spec record_and_apply_text_press(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp record_and_apply_text_press(original, event, target) do

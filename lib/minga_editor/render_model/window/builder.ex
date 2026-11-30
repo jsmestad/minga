@@ -1199,7 +1199,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          ctx,
          retain_ctx
        ) do
-    {text, spans} = FoldSummary.append("", [], hidden, ctx.fold_summary_colors)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
     line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx)
 
     %Row{
@@ -2944,7 +2944,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          font_registry
        ) do
     hidden = FoldRegion.hidden_count(fold)
-    {text, spans} = FoldSummary.append("", [], hidden, ctx.fold_summary_colors)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
 
     {%Row{
        row_id:
@@ -3655,7 +3655,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          {row, col, width, height} = gutter_rect,
          %GutterMetrics{} = metrics
        ) do
-    fold_col = col + max(metrics.sign_col_width - 1, 0)
+    # The gutter reads number, sign, fold mark: the fold control is the last sign-and-fold cell, after the number.
+    fold_col = col + metrics.line_number_width + max(metrics.sign_col_width - 1, 0)
     fold_width = if metrics.sign_col_width > 0 and fold_col < col + width, do: 1, else: 0
 
     [

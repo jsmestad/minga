@@ -820,6 +820,88 @@ defmodule MingaEditor.MouseTest do
       assert BufferProcess.cursor(buffer) == {0, 7}
     end
 
+    test "a native double or triple click on a closed capsule toggles nothing and selects nothing" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+
+      for count <- [2, 3] do
+        event = %{text_event(state, :press) | click_count: count}
+        clicked = Mouse.handle_text_event(state, event, capsule_target(state, buffer, 0))
+
+        assert FoldMap.fold_start?(
+                 SessionState.active_window_struct(clicked.workspace).fold_map,
+                 0
+               )
+
+        assert clicked.workspace.editing.mode == :normal
+        assert BufferProcess.cursor(buffer) == {3, 0}
+      end
+    end
+
+    # The first press opens the fold, so the next frame shows the header as a normal row and the rest of the click
+    # series lands on the header's own text: natively counted on macOS, counted by the BEAM in the terminal.
+    for {frontend, counts} <- [macos: [1, 2, 3], tui: [1, 1, 1]] do
+      test "a #{frontend} triple click on the capsule opens the fold once and selects nothing" do
+        {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+
+        state =
+          state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+
+        :ok = BufferProcess.move_to(buffer, {3, 0})
+        [first, second, third] = unquote(counts)
+        press = text_event(state, :press)
+
+        state =
+          Mouse.handle_text_event(
+            state,
+            %{press | click_count: first},
+            capsule_target(state, buffer, 0)
+          )
+
+        refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+
+        header_end = text_target(state, buffer, BufferProcess.version(buffer), {0, 7})
+        state = Mouse.handle_text_event(state, %{press | click_count: second}, header_end)
+        state = Mouse.handle_text_event(state, %{press | click_count: third}, header_end)
+
+        refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+        assert state.workspace.editing.mode == :normal
+        assert BufferProcess.cursor(buffer) == {3, 0}
+      end
+    end
+
+    test "a repeat press that still lands on the capsule, before the opened frame arrives, does not close it again" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      target = capsule_target(state, buffer, 0)
+      press = text_event(state, :press)
+
+      state = Mouse.handle_text_event(state, press, target)
+      state = Mouse.handle_text_event(state, press, target)
+
+      refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+    end
+
+    for {frontend, counts} <- [macos: [1, 2], tui: [1, 1]] do
+      test "a #{frontend} double click on a folded header's own text still selects a word" do
+        {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+
+        state =
+          state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+
+        [first, second] = unquote(counts)
+        press = text_event(state, :press)
+        word = text_target(state, buffer, BufferProcess.version(buffer), {0, 1})
+
+        state = Mouse.handle_text_event(state, %{press | click_count: first}, word)
+        state = Mouse.handle_text_event(state, %{press | click_count: second}, word)
+
+        assert state.workspace.editing.mode == :visual
+        assert BufferProcess.cursor(buffer) == {0, 2}
+      end
+    end
+
     test "a capsule from an older buffer version toggles nothing" do
       {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
       state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)

@@ -352,7 +352,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 						glyph = " "
 					}
 					*gutterHits = append(*gutterHits, gutterActHit{
-						x: x + gutterNumberCells(gutter), y: y + rowIndex, glyph: glyph,
+						x: x + gutterFoldCell(gutter), y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
 					})
 				}
@@ -1437,14 +1437,10 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 	}
 	cellStyle := style.Width(0)
 	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
+	// The columns read number, sign, fold mark on every frontend: the mark sits in the cell beside the text's padding.
 	signWidth := int(gutter.SignColWidth)
-	if signWidth > gutterSignCells {
-		fold := gutterFoldMark(entry, cursor)
-		if fold == "" {
-			content += cellStyle.Render(" ")
-		} else {
-			content += cellStyle.Foreground(m.palette().GutterFold()).Render(fold)
-		}
+	hasFoldCell := signWidth > gutterSignCells
+	if hasFoldCell {
 		signWidth--
 	}
 	if signWidth > 0 {
@@ -1452,7 +1448,22 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 		if signColor, ok := m.gutterSignColor(entry); ok {
 			signStyle = lipgloss.NewStyle().Foreground(signColor).Background(bg)
 		}
-		content += signStyle.Render(fit(m.gutterSign(entry), signWidth))
+		sign := fit(m.gutterSign(entry), signWidth)
+		if hasFoldCell {
+			// Beside a fold cell the sign's glyph takes the last of its cells, so a blank cell keeps it clear of the
+			// digits, in the same cell as on macOS.
+			sign = strings.TrimRight(sign, " ")
+			sign = strings.Repeat(" ", signWidth-displayWidth(sign)) + sign
+		}
+		content += signStyle.Render(sign)
+	}
+	if hasFoldCell {
+		fold := gutterFoldMark(entry, cursor)
+		if fold == "" {
+			content += cellStyle.Render(" ")
+		} else {
+			content += cellStyle.Foreground(m.palette().GutterFold()).Render(fold)
+		}
 	}
 	return style.Render(fitStyled(content, width)) + mark
 }
@@ -1484,6 +1495,13 @@ func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 
 func gutterNumberCells(gutter protocol.Gutter) int {
 	return max(int(gutter.LineNumberWidth)-1, 0)
+}
+
+// gutterFoldCell is the gutter cell, counted from the gutter's left edge, that holds the fold mark and its click
+// target: the last of the sign-and-fold cells, after the line number and the sign. The cell after it is the padding
+// before the text, where the authorship twist draws.
+func gutterFoldCell(gutter protocol.Gutter) int {
+	return gutterNumberCells(gutter) + max(int(gutter.SignColWidth)-1, 0)
 }
 
 // gutterLineNumber shows a hybrid gutter's current row absolute and every relative distance from the real cursor line.

@@ -446,12 +446,27 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert model.geometry.gutter_metrics.line_number_width == 3
       assert model.geometry.gutter_metrics.sign_col_width == 3
 
+      # Number (3 cells), sign (2 cells), then the fold control in the gutter's last cell.
       assert Enum.find(model.geometry.hit_regions, &(&1.kind == :fold_control)).rect ==
-               {0, 2, 1, 24}
+               {0, 5, 1, 24}
 
       assert Enum.map(model.geometry.hit_regions, & &1.kind) == [:text, :gutter, :fold_control]
       assert is_integer(model.content_epoch)
       assert model.full_refresh == true
+    end
+
+    test "with line numbers off the fold control is still the gutter's last cell" do
+      state = gui_state(content: "hello\nworld")
+
+      assert {:ok, :none} =
+               BufferProcess.set_option(state.workspace.buffers.active, :line_numbers, :none)
+
+      {[wf], _cursor, _state} = build_content(state)
+
+      assert wf.window_model.geometry.gutter_rect == {0, 0, 3, 24}
+
+      assert Enum.find(wf.window_model.geometry.hit_regions, &(&1.kind == :fold_control)).rect ==
+               {0, 2, 1, 24}
     end
 
     test "split pane geometry includes divider hit regions" do
@@ -1652,6 +1667,39 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       assert {:ok, {:fold_capsule, %{line: 0}}} =
                TextPresentation.resolve(presentation, 0, fold_row.row_id, 0)
+    end
+
+    test "a window fold on an empty line keeps the line's cell, so only the capsule opens it" do
+      state = gui_state(content: "top\n\n  body\n  more\nend")
+      assert {:ok, false} = BufferProcess.set_option(state.workspace.buffers.active, :wrap, false)
+      win_id = state.workspace.windows.active
+
+      window =
+        state.workspace.windows.map
+        |> Map.fetch!(win_id)
+        |> EditorWindow.set_fold_ranges([FoldRange.new!(1, 3)])
+        |> EditorWindow.fold_at(1)
+
+      windows =
+        Windows.set_map(
+          state.workspace.windows,
+          Map.put(state.workspace.windows.map, win_id, window)
+        )
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      {[wf], _cursor, input} = build_content(state)
+
+      [fold_row] = Enum.filter(wf.window_model.rows, &(&1.row_type == :fold_start))
+      assert fold_row.text == "  ⋯  2 lines"
+      assert fold_summary_spans(fold_row) == expected_fold_spans(state, 1)
+
+      presentation = RenderWindow.text_presentation(Map.fetch!(input.windows.map, win_id))
+
+      assert {:ok, %TextTarget{line: 1, byte: 0}} =
+               TextPresentation.resolve(presentation, 1, fold_row.row_id, 0)
+
+      assert {:ok, {:fold_capsule, %{line: 1}}} =
+               TextPresentation.resolve(presentation, 1, fold_row.row_id, 1)
     end
 
     test "a fold that hides one line names one line" do

@@ -16,15 +16,25 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
   @capsule " ⋯ "
 
   @doc """
-  Appends a closed fold's tail to the composed text and spans of its header.
+  Appends a closed window fold's tail to the composed text and spans of its header line.
 
-  Pass empty text and no spans for a decoration fold, whose row is the tail alone.
+  The unpainted cell before the capsule belongs to the line even when the line is empty, so a click there places the
+  cursor on the header instead of opening the fold.
   """
   @spec append(String.t(), [Span.t()], pos_integer(), Theme.fold_summary_colors()) ::
           {String.t(), [Span.t()]}
-  def append(composed, spans, hidden, colors) when is_integer(hidden) and hidden > 0 do
-    lead = if composed == "", do: "", else: " "
-    capsule_start = Unicode.display_width(composed) + Unicode.display_width(lead)
+  def append(composed, spans, hidden, colors) when is_integer(hidden) and hidden > 0,
+    do: compose(composed <> " ", spans, hidden, colors)
+
+  @doc "Returns the row of a closed decoration fold, which has no line text: the tail alone, starting with the capsule."
+  @spec decoration(pos_integer(), Theme.fold_summary_colors()) :: {String.t(), [Span.t()]}
+  def decoration(hidden, colors) when is_integer(hidden) and hidden > 0,
+    do: compose("", [], hidden, colors)
+
+  @spec compose(String.t(), [Span.t()], pos_integer(), Theme.fold_summary_colors()) ::
+          {String.t(), [Span.t()]}
+  defp compose(prefix, spans, hidden, colors) do
+    capsule_start = Unicode.display_width(prefix)
     capsule_end = capsule_start + Unicode.display_width(@capsule)
     count = Plural.count(hidden, "line", "lines")
     count_start = capsule_end + 1
@@ -39,7 +49,7 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
 
     count_span = Span.from_face(Face.new(fg: colors.count_fg), count_start, count_end)
 
-    {composed <> lead <> @capsule <> " " <> count, Enum.concat(spans, [capsule_span, count_span])}
+    {prefix <> @capsule <> " " <> count, Enum.concat(spans, [capsule_span, count_span])}
   end
 
   @doc """

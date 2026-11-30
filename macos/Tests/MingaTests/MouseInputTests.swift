@@ -715,17 +715,25 @@ struct MouseInputTests {
         #expect(spy.mouseEventCalls.isEmpty)
     }
 
-    @Test("the fold mark's click target is the last sign-and-fold cell, clear of the line number")
-    @MainActor func foldMarkClickTargetFollowsItsCell() throws {
+    @Test("the fold mark's click target is the last sign-and-fold cell, clear of the line number", arguments: [
+        // Line numbers on: number, padding, sign, then the mark in cell 6.
+        (UInt8(4), 6, [(6.5, true), (3.5, false), (4.5, false)]),
+        // Line numbers off: sign, then the mark in cell 2, with no empty cell before the sign.
+        (UInt8(0), 2, [(2.5, true), (0.5, false), (1.5, false)]),
+    ])
+    @MainActor func foldMarkClickTargetFollowsItsCell(
+        lineNumberWidth: UInt8, markCell: Int, presses: [(Double, Bool)]
+    ) throws {
         let gutter = Wire.WindowGutter(
             windowId: 7, contentRow: 0, contentCol: 0, contentHeight: 24,
-            isActive: true, contentWidth: 80, cursorLine: 0, lineNumberStyle: .absolute,
-            lineNumberWidth: 4, signColWidth: 3,
+            isActive: true, contentWidth: 80, cursorLine: 0,
+            lineNumberStyle: lineNumberWidth == 0 ? .none : .absolute,
+            lineNumberWidth: lineNumberWidth, signColWidth: 3,
             entries: [Wire.GutterEntry(bufLine: 0, displayType: .foldStart, signType: .none, foldEndLine: 5)]
         )
-        #expect(CoreTextMetalRenderer.foldColumnOffset(gutter) == 6)
+        #expect(CoreTextMetalRenderer.foldColumnOffset(gutter) == markCell)
 
-        for (column, toggles) in [(6.5, true), (3.5, false), (4.5, false)] {
+        for (column, toggles) in presses {
             let spy = SpyEncoder()
             let view = try #require(makeView(spy: spy, factories: offscreenNativeTestFactories()))
             let header = GUIVisualRow(kind: .foldStart(sourceLines: 6), rowId: 1, bufLine: 0, contentHash: 1,

@@ -21,9 +21,73 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   end
   """
 
+  # A closed fold needs a block a few lines from the top. Its header reads "def merge(a, b) do  ⋯  6 lines".
+  @fold_content """
+  defmodule Merge do
+    @moduledoc "Merges two maps and keeps the result in key order."
+
+    def merge(a, b) do
+      a
+      |> Map.merge(b)
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+      |> Enum.sort()
+      |> Map.new()
+    end
+
+    def empty, do: %{}
+  end
+  """
+  @fold_file "lib/merge.ex"
+  # The source line of `def merge`, whose do block the parser folds through its `end`.
+  @fold_header 3
+
   @doc "Every `edit` entry."
   @spec entries() :: [Entry.t()]
   def entries do
+    # The fold scenarios come before plain editing, which recognizes every resting view: each one is plain editing
+    # in its own file, told apart by the file and the cursor's line.
+    fold_entries() ++ editing_entries()
+  end
+
+  @spec fold_entries() :: [Entry.t()]
+  defp fold_entries do
+    [
+      # The window fold closes from the keyboard after the parse delivers fold ranges; the cursor then leaves it.
+      Entry.built("edit.fold.closed",
+        start: [content: @fold_content, file_name: @fold_file, open_file: true],
+        reach: "#{@fold_header + 1} G z c g g",
+        recognize: &fold_file_at?(&1, 0),
+        checks: [
+          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
+        ]
+      ),
+      # The same block open, with the cursor on its first line, where ▾ shows.
+      Entry.built("edit.fold.open",
+        start: [content: @fold_content, file_name: @fold_file, open_file: true],
+        reach: "#{@fold_header + 1} G",
+        recognize: &fold_file_at?(&1, @fold_header),
+        checks: [
+          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
+        ]
+      ),
+      # A decoration fold over the same block: its row is the capsule and the count, with no line text.
+      Entry.built("edit.fold.decoration",
+        start: [
+          content: @fold_content,
+          file_name: @fold_file,
+          decoration_folds: [{@fold_header, @fold_header + 6}]
+        ],
+        reach: "G",
+        recognize: &fold_file_at?(&1, @fold_header + 10),
+        checks: [
+          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
+        ]
+      )
+    ]
+  end
+
+  @spec editing_entries() :: [Entry.t()]
+  defp editing_entries do
     [
       Entry.built("edit.plain",
         reach: "1",
@@ -128,6 +192,16 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
       )
     ]
   end
+
+  # The fold scenarios' file with the cursor on source line `line`, as plain editing.
+  @spec fold_file_at?(Model.t(), non_neg_integer()) :: boolean()
+  defp fold_file_at?(
+         %Model{ui: %{status_bar: %{data: %{file: %{name: name}, cursor: %{line: line}}}}} = model,
+         line
+       ),
+       do: name == Path.basename(@fold_file) and plain?(model)
+
+  defp fold_file_at?(%Model{}, _line), do: false
 
   @spec plain?(Model.t()) :: boolean()
   defp plain?(%Model{} = model) do

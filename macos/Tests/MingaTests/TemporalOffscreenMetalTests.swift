@@ -290,7 +290,7 @@ struct TemporalOffscreenMetalTests {
     @MainActor
     private func renderFoldFixture(
         name: String, rows: [GUIVisualRow], entries: [Wire.GutterEntry], cursorLine: UInt32, cursorRow: UInt16,
-        scale: Float = 2, lineSpacing: Float = 1
+        scale: Float = 2, lineSpacing: Float = 1, selection: GUISelectionOverlay? = nil
     ) async throws -> FoldFixture? {
         guard let (device, queue) = requireDevice() else { return nil }
         let font = FontManager(name: "Menlo", size: 13, scale: CGFloat(scale))
@@ -306,7 +306,7 @@ struct TemporalOffscreenMetalTests {
         frameState.gutterColors.foldFg = Self.frappeMuted
         let content = try GUIWindowContent(
             windowId: 1, fullRefresh: true, cursorRow: cursorRow, cursorCol: 0, cursorShape: .beam,
-            scrollLeft: 0, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [],
+            scrollLeft: 0, rows: rows, selection: selection, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], cursorline: GUICursorline(row: cursorRow, bg: Self.frappeCursorline)
         )
         let gutter = Wire.WindowGutter(
@@ -424,6 +424,35 @@ struct TemporalOffscreenMetalTests {
         #expect(!ink(small, row: 1, x: small.foldX, color: Self.frappeMuted).isEmpty)
     }
 
+    @Test("a closed fold's capsule stays visible on the cursor line under a selection that covers its header")
+    @MainActor
+    func closedFoldCapsuleOverSelection() async throws {
+        let header = "def merge(a, b) do  ⋯  6 lines"
+        let rows = [
+            GUIVisualRow(kind: .normal, rowId: 1, bufLine: 28, contentHash: 1, text: "@spec merge(t(), t()) :: t()", spans: []),
+            GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 29, contentHash: 2, text: header,
+                         spans: foldTailSpans(capsule: 19, count: "6 lines")),
+            GUIVisualRow(kind: .normal, rowId: 3, bufLine: 36, contentHash: 3, text: "@doc false", spans: []),
+        ]
+        let entries: [Wire.GutterEntry] = [
+            .init(bufLine: 28, displayType: .normal, signType: .none),
+            .init(bufLine: 29, displayType: .foldStart, signType: .none, foldEndLine: 35),
+            .init(bufLine: 36, displayType: .normal, signType: .none),
+        ]
+        let selection = GUISelectionOverlay(type: .line, startRow: 0, startCol: 0, endRow: 2, endCol: 0)
+        guard let fixture = try await renderFoldFixture(
+            name: "macos-closed-fold-selected-2x", rows: rows, entries: entries, cursorLine: 29, cursorRow: 1,
+            selection: selection) else { return }
+
+        // The selection paints the whole row; the capsule draws after it, so its tint still spans the capsule's cells.
+        let tint = Self.expectedColor(Self.frappeCapsule)
+        let centerY = Int(1.5 * fixture.cellH - 0.15 * fixture.textH)
+        let tinted = (0..<fixture.image.width).filter {
+            fixture.image.pixel(x: $0, y: centerY).rgbDistanceSquared(to: tint) < 0.002
+        }
+        #expect(Float(tinted.count) >= 2 * fixture.cellW, "only \(tinted.count) capsule pixels on the selected header")
+    }
+
     @Test("an open fold shows ▾ only on the cursor's row")
     @MainActor
     func openFoldMarkFollowsTheCursor() async throws {
@@ -454,14 +483,23 @@ struct TemporalOffscreenMetalTests {
         let topRow = cursorMark.filter { $0.y == ys.min()! + 1 }.count, bottomRow = cursorMark.filter { $0.y == ys.max()! - 1 }.count
         #expect(topRow > bottomRow * 2)
 
-        // With wide line spacing the mark grows with the row but stays inside its cell.
+        // Line spacing adds air around the row, not size to the mark: at 1.6 the ▾ is as big as at 1.0
+        // and stays in its cell.
         guard let spaced = try await renderFoldFixture(
             name: "macos-open-fold-cursor-2x-spacing-1.6", rows: rows, entries: entries, cursorLine: 29, cursorRow: 0,
             lineSpacing: 1.6) else { return }
         let spacedMark = ink(spaced, row: 0, x: spaced.foldX - Int(spaced.cellW), color: Self.frappeMuted)
             + ink(spaced, row: 0, x: spaced.foldX + Int(spaced.cellW), color: Self.frappeMuted)
-        #expect(!ink(spaced, row: 0, x: spaced.foldX, color: Self.frappeMuted).isEmpty)
+        let spacedCell = ink(spaced, row: 0, x: spaced.foldX, color: Self.frappeMuted)
+        #expect(!spacedCell.isEmpty)
         #expect(spacedMark.isEmpty, "the ▾ spills out of its cell at 1.6 line spacing")
+        func extent(_ points: [(x: Int, y: Int)]) -> (width: Int, height: Int) {
+            let xs = points.map(\.x), ys = points.map(\.y)
+            return ((xs.max() ?? 0) - (xs.min() ?? 0) + 1, (ys.max() ?? 0) - (ys.min() ?? 0) + 1)
+        }
+        let plainSize = extent(cursorMark), spacedSize = extent(spacedCell)
+        #expect(abs(plainSize.width - spacedSize.width) <= 1 && abs(plainSize.height - spacedSize.height) <= 1,
+                "the ▾ is \(plainSize) at 1.0 and \(spacedSize) at 1.6 line spacing")
     }
 
     @Test("a decoration fold's row starts with its capsule")

@@ -66,9 +66,14 @@ func TestFoldCapsuleIsATintedThreeCellBlockBeforeAMutedCount(t *testing.T) {
 	// The cursor sits on the closed header, as it does right after zc, so the capsule must keep its tint on the cursor line.
 	canvas := renderFoldWindow(t, "tui-closed-fold", rows, entries, 29, 1)
 
-	text := gutterRenderWidth(protocol.Gutter{LineNumberWidth: 3, SignColWidth: 3})
-	if fold := canvas.CellAt(2, 1); fold == nil || fold.Content != "▸" {
+	gutter := protocol.Gutter{LineNumberWidth: 3, SignColWidth: 3}
+	text := gutterRenderWidth(gutter)
+	if fold := canvas.CellAt(gutterFoldCell(gutter), 1); fold == nil || fold.Content != "▸" {
 		t.Fatalf("the closed fold's mark is %+v; want ▸", fold)
+	}
+	// Number, sign, fold mark, then the padding cell before the text, as on macOS.
+	if got, want := canvasRowText(canvas, 1, text+len([]rune(header))), "30  ▸ "+header; got != want {
+		t.Fatalf("the closed fold's row reads %q; want %q", got, want)
 	}
 	for col := 0; col < 3; col++ {
 		cell := canvas.CellAt(text+19+col, 1)
@@ -105,10 +110,11 @@ func TestOpenFoldShowsItsMarkOnTheCursorRowOnly(t *testing.T) {
 		{BufferLine: 31}, {BufferLine: 32}, {BufferLine: 33},
 	}
 	canvas := renderFoldWindow(t, "tui-open-fold-cursor", rows, entries, 29, 0)
-	if cell := canvas.CellAt(2, 0); cell == nil || cell.Content != "▾" {
+	fold := gutterFoldCell(protocol.Gutter{LineNumberWidth: 3, SignColWidth: 3})
+	if cell := canvas.CellAt(fold, 0); cell == nil || cell.Content != "▾" {
 		t.Fatalf("the cursor row's open fold shows %+v; want ▾", cell)
 	}
-	if cell := canvas.CellAt(2, 1); cell == nil || cell.Content != " " {
+	if cell := canvas.CellAt(fold, 1); cell == nil || cell.Content != " " {
 		t.Fatalf("an open fold off the cursor row shows %+v; want a blank cell", cell)
 	}
 }
@@ -125,4 +131,15 @@ func TestDecorationFoldRowStartsWithItsCapsule(t *testing.T) {
 	if cell := canvas.CellAt(text, 1); cell == nil || effectiveStyle(cell.Style, "", "").bg != "#4e5369" {
 		t.Fatalf("the decoration fold's first cell is %+v; want the capsule tint", cell)
 	}
+}
+
+// canvasRowText reads the first width cells of a canvas row as text.
+func canvasRowText(canvas *lipgloss.Canvas, y, width int) string {
+	var row strings.Builder
+	for x := 0; x < width; x++ {
+		if cell := canvas.CellAt(x, y); cell != nil {
+			row.WriteString(cell.Content)
+		}
+	}
+	return row.String()
 }
