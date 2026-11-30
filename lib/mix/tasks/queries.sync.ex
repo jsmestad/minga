@@ -34,8 +34,6 @@ defmodule Mix.Tasks.Queries.Sync do
     scala scss toml tsx typescript yaml zig
   )
 
-  @skip_languages ~w(elisp)
-
   @lua_replacements [
     {"%d", "[0-9]"},
     {"%l", "[a-z]"},
@@ -59,10 +57,6 @@ defmodule Mix.Tasks.Queries.Sync do
     {synced, skipped} =
       Enum.reduce(@languages, {0, 0}, fn lang, {s, sk} ->
         cond do
-          lang in @skip_languages ->
-            Mix.shell().info([:yellow, "SKIP (not in nvim-ts): #{lang}", :reset])
-            {s, sk + 1}
-
           not File.exists?(Path.join([nvim_queries, lang, "highlights.scm"])) ->
             Mix.shell().info([:yellow, "SKIP (not found): #{lang}", :reset])
             {s, sk + 1}

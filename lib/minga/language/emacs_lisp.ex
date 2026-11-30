@@ -11,8 +11,7 @@ defmodule Minga.Language.EmacsLisp do
       comment_token: ";; ",
       extensions: ["el"],
       icon: "\u{E632}",
-      icon_color: 0x7F5AB6,
-      grammar: "elisp"
+      icon_color: 0x7F5AB6
     }
   end
 end

@@ -39,7 +39,6 @@ grammar|r|r-lib/tree-sitter-r|v1.3.0|c|src|queries
 grammar|dart|UserNobody14/tree-sitter-dart|master|c|src|-
 grammar|make|tree-sitter-grammars/tree-sitter-make|v1.1.1|-|src|-
 grammar|diff|tree-sitter-grammars/tree-sitter-diff|v0.2.0|-|src|-
-grammar|elisp|Wilfred/tree-sitter-elisp|1.6.1|-|src|queries
 grammar|clojure|sogaiu/tree-sitter-clojure|e43eff8|-|src|-
 grammar|objc|amaanq/tree-sitter-objc|181a81b|-|src|-
 grammar|sql|DerekStride/tree-sitter-sql|c2e1e08|c|src|-
