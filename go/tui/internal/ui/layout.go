@@ -52,8 +52,14 @@ func (m Model) computeLayout() uiLayout {
 		}
 	}
 	var drawer uiRect
-	if _, visible := m.tasksDrawer(); visible {
-		if rect, placed := m.surfaceRectOnGrid(surfaceIDTasksDrawer, grid); placed {
+	var drawerID uint16
+	if _, visible := m.diagnosticsDrawer(); visible {
+		drawerID = surfaceIDDiagnostics
+	} else if _, visible := m.tasksDrawer(); visible {
+		drawerID = surfaceIDTasksDrawer
+	}
+	if drawerID != 0 {
+		if rect, placed := m.surfaceRectOnGrid(drawerID, grid); placed {
 			rect.Height = min(rect.Height, bodyBottom-rect.Y)
 			if rect.Width > 0 && rect.Height > 0 {
 				drawer = rect

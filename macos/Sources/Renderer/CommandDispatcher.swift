@@ -1188,6 +1188,9 @@ final class CommandDispatcher {
         case .guiTasksDrawer(let drawer):
             guiState.tasksDrawerState.update(drawer)
 
+        case .guiDiagnosticsDrawer(let drawer):
+            guiState.diagnosticsDrawerState.update(drawer)
+
         case .guiTheme(let slots):
             guiState.replaceTheme(slots: slots)
             let tc = guiState.themeColors

@@ -13,6 +13,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   alias Minga.Buffer
   alias Minga.Mode.CommandState
+  alias MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.Observatory, as: ObservatoryState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
@@ -182,6 +183,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:tasks_drawer_action, row_id, action}),
     do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action)
+
+  defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
+    do: DiagnosticsDrawerWorkflow.click(state, offer, action)
 
   defp dispatch_action(state, {:agent_notification_open, alert}),
     do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.open_alert(state, alert)

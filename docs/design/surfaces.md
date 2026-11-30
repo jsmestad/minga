@@ -210,9 +210,9 @@ See [marks](marks.md#diagnostics) for underlines and signs.
 
 - Only the cursor line shows its message, as quiet italic text after the code.
 - Hover the underline or press `K` for a popover: severity, message, source, and "Fix", "Ask Minga to Fix", "Copy".
-- `]e` and `[e` move between diagnostics (Doom's next-error); `g.` opens the act menu, which includes code actions; `SPC c x` opens the list as a buffer.
+- `]e` and `[e` move between diagnostics (Doom's next-error); `g.` opens the act menu, which includes code actions; `SPC c x` or a click on the modeline's diagnostic count opens the current file's Diagnostics drawer. Enter or a click on a row visits its exact location. Close with `q`, `esc`, or a click back in the editor.
 - The modeline shows counts only when there is something to report.
-- **Empty answers stay in the echo area.** When there are no code actions or no references, the echo area says so and names the next step ("No code actions at 3:7 · SPC a ? ask Minga", "No references to parse · SPC c d go to definition"; without a language server, "No references to parse (no server) · SPC s p search the project", which carries the word). An empty list never opens an empty drawer.
+- **Empty answers stay in the echo area.** When there are no code actions or no references, the echo area says so and names the next step ("No code actions at 3:7 · SPC a ? ask Minga", "No references to parse · SPC c d go to definition"; without a language server, "No references to parse (no server) · SPC s p search the project", which carries the word). When you open Diagnostics explicitly, an empty drawer explains what it knows and offers actions you can select with the keyboard or mouse.
 - If a change Minga is making produces an error, Minga fixes it as part of its work and says so in a tool step.
 
 ## Subagent peek

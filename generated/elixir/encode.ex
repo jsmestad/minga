@@ -628,6 +628,20 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_diagnostics_drawer_row(map()) :: iodata()
+  def encode_diagnostics_drawer_row(model), do: encode_diagnostics_drawer_row(model, :diagnostics_drawer_row, [])
+
+  @spec encode_diagnostics_drawer_row(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_diagnostics_drawer_row(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :id)),
+      (fn value -> validate_uint!(command, [:severity | path], value, 255); <<value::8>> end).(Map.fetch!(model, :severity)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:message | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :message)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:location | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :location)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:producer | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :producer)),
+    ]
+  end
+
   @spec encode_tasks_drawer_line(map()) :: iodata()
   def encode_tasks_drawer_line(model), do: encode_tasks_drawer_line(model, :tasks_drawer_line, [])
 
@@ -1808,6 +1822,23 @@ defmodule Minga.Protocol.Encode do
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:prompt | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :prompt)),
       (fn value -> validate_uint!(command, [:has_empty | path], value, 255); <<value::8>> end).(Map.fetch!(model, :has_empty)),
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
+    ]
+  end
+
+  @spec encode_gui_diagnostics_drawer(map()) :: iodata()
+  def encode_gui_diagnostics_drawer(model), do: encode_gui_diagnostics_drawer(model, :gui_diagnostics_drawer, [])
+
+  @spec encode_gui_diagnostics_drawer(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_diagnostics_drawer(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer)),
+      (fn value -> validate_uint!(command, [:focused | path], value, 255); <<value::8>> end).(Map.fetch!(model, :focused)),
+      (fn value -> validate_uint!(command, [:selected_id | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :selected_id)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:hints | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_tasks_drawer_hint(value, command, [index | [:hints | path]]) end)] end).(Map.fetch!(model, :hints)),
+      encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
+      (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_diagnostics_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
     ]
   end
 

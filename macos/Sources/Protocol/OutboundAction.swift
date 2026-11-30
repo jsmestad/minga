@@ -102,6 +102,8 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case emptyStateActivate(id: String)
     /// A click in the tasks drawer: the row's identity and what the click did there.
     case tasksDrawerAction(rowID: String, action: String)
+    /// A visit, dismissal or recovery from the exact Diagnostics offer.
+    case diagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64)
     /// A click on a "needs you" notification: the BEAM opens the tasks drawer on the alert's task.
     case agentNotificationOpen(alert: UUID)
     case tabCopyPath(id: UInt32)

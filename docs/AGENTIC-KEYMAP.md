@@ -95,7 +95,7 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | `SPC c k` | Hover documentation |
 | `SPC c r` | Rename the symbol |
 | `SPC c f` | Format the buffer |
-| `SPC c x` | List diagnostics |
+| `SPC c x` | Open the current file's Diagnostics drawer |
 | `SPC c h` | Call hierarchy, incoming |
 | `SPC c H` | Call hierarchy, outgoing |
 | `SPC c v` | Expand the selection to the enclosing syntax node |

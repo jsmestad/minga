@@ -30,6 +30,7 @@ defmodule Minga.Test.Storyboard.Model do
           | :bottom_panel
           | :edit_timeline
           | :tasks_drawer
+          | :diagnostics_drawer
           | :task_review
           | :observatory
           | :extension_overlay
@@ -104,7 +105,8 @@ defmodule Minga.Test.Storyboard.Model do
     :hover_popup,
     :float_popup,
     :extension_overlay,
-    :tasks_drawer
+    :tasks_drawer,
+    :diagnostics_drawer
   ]
 
   @doc """
@@ -265,6 +267,7 @@ defmodule Minga.Test.Storyboard.Model do
       bottom_panel: visible?(ui.bottom_panel),
       edit_timeline: visible?(ui.edit_timeline),
       tasks_drawer: visible?(ui.tasks_drawer),
+      diagnostics_drawer: match?(%{offer: offer} when offer > 0, ui.diagnostics_drawer),
       observatory: visible?(ui.observatory),
       extension_overlay: visible?(ui.extension_overlay)
     ]
