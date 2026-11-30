@@ -768,6 +768,7 @@ final class CoreTextMetalRenderer {
         var semanticOverlayQuads: [QuadGPU] = []
         // A closed fold's capsule draws after the cursor line and the selection, so neither hides it.
         var foldCapsuleQuads: [QuadGPU] = []
+        var foldSummaries: [PresentedEditorGeometry.FoldSummary] = []
         var textMarkQuads: [QuadGPU] = []
 
         if let wcr = windowContentRenderer {
@@ -995,13 +996,20 @@ final class CoreTextMetalRenderer {
                             let right = min(rawRight, contentRightPx)
                             guard right > left else { continue }
                             if let capsule, span.startCol == capsule.startCol, span.endCol == capsule.endCol {
-                                appendFoldCapsule(
+                                if let drawn = appendFoldCapsule(
                                     left: rawLeft, right: rawRight, rowY: yPos, rowHeight: displayCellH * scale,
                                     textHeight: cellH * scale,
                                     clipLeft: contentColOffset, clipRight: contentRightPx,
                                     clipTop: contentTopPx, clipBottom: contentBottomPx,
                                     color: colorFromU24(span.bg, default: defaultBg), quads: &foldCapsuleQuads
-                                )
+                                ), let summary = Self.foldSummary(
+                                    capsule: drawn, row: sourceRow, rowOriginX: rowOriginX, rowY: yPos,
+                                    rowHeight: displayCellH * scale, cellWidth: cellW * scale,
+                                    clipLeft: contentColOffset, clipRight: contentRightPx,
+                                    clipTop: contentTopPx, clipBottom: contentBottomPx, scale: scale
+                                ) {
+                                    foldSummaries.append(summary)
+                                }
                                 continue
                             }
                             var quad = QuadGPU()
@@ -1632,7 +1640,8 @@ final class CoreTextMetalRenderer {
             return visible.isNull || visible.isEmpty ? nil : visible
         }
         let candidateGeometry = PresentedEditorGeometry(
-            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks
+            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks,
+            foldSummaries: renderingPrompt ? [] : foldSummaries
         )
         let renderCursor = animatedCursor(for: resolvedCursor, teleportLineThresholdPx: displayCellH * scale * 50.0)
         if let renderCursor, cursorBlinkVisible, renderCursor.shape == .block {
@@ -2707,15 +2716,16 @@ final class CoreTextMetalRenderer {
 
     /// Draws a closed fold's capsule: a pill 0.62 of a text line tall, centred on the row, as wide as its span's cells.
     /// A capsule cut by the pane edge draws as a flat tint, because the pill's shape needs its whole quad.
+    /// Returns the drawn quad in pixels, or nil when the capsule is outside the clip.
     private func appendFoldCapsule(
         left: Float, right: Float, rowY: Float, rowHeight: Float, textHeight: Float,
         clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float,
         color: SIMD3<Float>, quads: inout [QuadGPU]
-    ) {
+    ) -> CGRect? {
         let height = Self.snapToPixel(textHeight * Self.foldCapsuleHeightRatio)
         let y = Self.snapToPixel(rowY + (rowHeight - height) / 2)
         guard let vertical = Self.clipVerticalQuad(y: y, height: height, top: clipTop, bottom: clipBottom),
-              let horizontal = Self.clipHorizontalRect(x: left, width: right - left, left: clipLeft, right: clipRight) else { return }
+              let horizontal = Self.clipHorizontalRect(x: left, width: right - left, left: clipLeft, right: clipRight) else { return nil }
         let whole = vertical.height == height && horizontal.width == right - left
         var quad = QuadGPU()
         quad.position = SIMD2<Float>(horizontal.x, vertical.y)
@@ -2724,6 +2734,32 @@ final class CoreTextMetalRenderer {
         quad.alpha = 1.0
         quad.paint = (whole ? QuadPaint.capsule : .solid).rawValue
         quads.append(quad)
+        return CGRect(x: CGFloat(horizontal.x), y: CGFloat(vertical.y),
+                      width: CGFloat(horizontal.width), height: CGFloat(vertical.height))
+    }
+
+    /// A drawn capsule and the hidden-line count after it, in view points: the count is its span's cells over the row,
+    /// clipped to the pane. The capsule's span is the row's last but one, the count's its last (`foldCapsuleSpan`).
+    nonisolated static func foldSummary(
+        capsule: CGRect, row: GUIVisualRow, rowOriginX: Float, rowY: Float, rowHeight: Float,
+        cellWidth: Float, clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float, scale: Float
+    ) -> PresentedEditorGeometry.FoldSummary? {
+        guard let capsuleSpan = foldCapsuleSpan(of: row), let count = row.spans.last, count.endCol > count.startCol,
+              let vertical = clipVerticalQuad(y: rowY, height: rowHeight, top: clipTop, bottom: clipBottom),
+              let horizontal = clipHorizontalRect(
+                  x: rowOriginX + Float(count.startCol) * cellWidth,
+                  width: Float(count.endCol - count.startCol) * cellWidth, left: clipLeft, right: clipRight
+              ) else { return nil }
+        let points = CGFloat(scale)
+        return PresentedEditorGeometry.FoldSummary(
+            capsule: CGRect(x: capsule.minX / points, y: capsule.minY / points,
+                            width: capsule.width / points, height: capsule.height / points),
+            count: CGRect(x: CGFloat(horizontal.x) / points, y: CGFloat(vertical.y) / points,
+                          width: CGFloat(horizontal.width) / points, height: CGFloat(vertical.height) / points),
+            rowText: row.text,
+            capsuleColumns: Int(capsuleSpan.startCol)..<Int(capsuleSpan.endCol),
+            countColumns: Int(count.startCol)..<Int(count.endCol)
+        )
     }
 
     private func indentGuideQuadCounts(

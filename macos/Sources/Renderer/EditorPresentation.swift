@@ -37,9 +37,33 @@ struct PresentedEditorGeometry: Sendable {
         case head(OutboundAction)
     }
 
+    /// A closed fold's capsule and hidden-line count as drawn, in view points. Nothing hit-tests them (the BEAM decides
+    /// a capsule click from the row it sent); the storyboard's layout audit measures them (docs/design/anatomy.md, Folds).
+    struct FoldSummary: Sendable, Equatable {
+        /// The capsule's pill, clipped to the pane.
+        let capsule: CGRect
+        /// The count's cells over the full row height, clipped to the pane.
+        let count: CGRect
+        /// The header row's text and the display columns of its capsule and count, read only when a text is asked for.
+        let rowText: String
+        let capsuleColumns: Range<Int>
+        let countColumns: Range<Int>
+
+        var capsuleText: String { text(capsuleColumns) }
+        var countText: String { text(countColumns) }
+
+        private func text(_ columns: Range<Int>) -> String {
+            let map = GUIDisplayColumnMap(rowText)
+            let utf16 = Array(rowText.utf16)
+            let range = map.utf16Offset(at: columns.lowerBound)..<map.utf16Offset(at: columns.upperBound)
+            return String(decoding: utf16[range], as: UTF16.self).trimmingCharacters(in: .whitespaces)
+        }
+    }
+
     let cellSize: CGSize
     let caret: CGRect?
     let ribbonMarks: [RibbonMark]
+    var foldSummaries: [FoldSummary] = []
 
     func ribbonHit(at point: CGPoint) -> RibbonHit? {
         guard let mark = ribbonMarks.last(where: { $0.rect.contains(point) }) else { return nil }

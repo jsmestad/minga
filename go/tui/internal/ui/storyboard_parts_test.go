@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
@@ -106,7 +107,87 @@ func storyboardParts(model Model, grid cellGrid) []storyboardPart {
 	if model.actMenu().Visible == 1 {
 		parts = append(parts, storyboardActMenuPart(model, grid))
 	}
+	parts = append(parts, storyboardFoldParts(model, grid)...)
 	return parts
+}
+
+// storyboardFoldParts finds the capsule and count of every closed fold header a window shows. The semantic row says it
+// is a fold header and carries the capsule's and count's text and columns (the row's last two spans); the tail is found
+// in the cells by that text. A header the window shows whose tail is not in the cells (cut by the pane edge, say) is
+// reported missing.
+func storyboardFoldParts(model Model, grid cellGrid) []storyboardPart {
+	var parts []storyboardPart
+	used := map[[2]int]bool{}
+	for _, id := range model.windowOrder {
+		window := model.windows[id]
+		gutter, hasGutter := model.windowGutter(id)
+		_, height := model.windowRenderDimensions(window, hasGutter, gutter)
+		painted := model.windowVisibleRows(window, model.presentationSourceStart(window, height), height)
+		for _, row := range painted.rows {
+			capsule, gap, count, ok := storyboardFoldTail(row)
+			if !ok {
+				continue
+			}
+			x, y := findFoldTail(grid, capsule+strings.Repeat(" ", gap)+count, used)
+			if x < 0 {
+				parts = append(parts,
+					storyboardPart{Part: "editor.foldCapsule", Text: strings.TrimSpace(capsule), Missing: true},
+					storyboardPart{Part: "editor.foldCount", Text: count, Missing: true})
+				continue
+			}
+			used[[2]int{x, y}] = true
+			width := displayWidth(capsule)
+			parts = append(parts,
+				storyboardPart{Part: "editor.foldCapsule", Frame: [4]int{x, y, width, 1}, Text: strings.TrimSpace(capsule)},
+				storyboardPart{Part: "editor.foldCount", Frame: [4]int{x + width + gap, y, displayWidth(count), 1}, Text: count})
+		}
+	}
+	return parts
+}
+
+// storyboardFoldTail returns a closed fold header's capsule text, the blank cells after it, and its count, as the BEAM composed
+// them: the capsule is the row's last span but one, painted on a tint, and the count is its last span.
+func storyboardFoldTail(row protocol.WindowRow) (capsule string, gap int, count string, ok bool) {
+	if row.Kind != protocol.WindowRowFoldStart || len(row.Spans) < 2 {
+		return "", 0, "", false
+	}
+	capsuleSpan, countSpan := row.Spans[len(row.Spans)-2], row.Spans[len(row.Spans)-1]
+	if capsuleSpan.BG == 0 || countSpan.StartCol < capsuleSpan.EndCol {
+		return "", 0, "", false
+	}
+	capsule = columnText(row.Text, int(capsuleSpan.StartCol), int(capsuleSpan.EndCol))
+	count = columnText(row.Text, int(countSpan.StartCol), int(countSpan.EndCol))
+	return capsule, int(countSpan.StartCol - capsuleSpan.EndCol), count, capsule != "" && count != ""
+}
+
+// columnText is the text between two display columns.
+func columnText(text string, start, end int) string {
+	var out strings.Builder
+	column := 0
+	for _, r := range text {
+		if column >= start && column < end {
+			out.WriteRune(r)
+		}
+		column += displayWidth(string(r))
+	}
+	return out.String()
+}
+
+// findFoldTail is the first cell, row by row, where a fold's tail starts and no other fold's tail was found.
+func findFoldTail(grid cellGrid, tail string, used map[[2]int]bool) (int, int) {
+	for y := range grid {
+		for from := 0; from < len(grid[y]); {
+			x := grid.find(y, from, len(grid[y]), tail)
+			if x < 0 {
+				break
+			}
+			if !used[[2]int{x, y}] {
+				return x, y
+			}
+			from = x + 1
+		}
+	}
+	return -1, -1
 }
 
 func storyboardActMenuPart(model Model, grid cellGrid) storyboardPart {
@@ -426,5 +507,55 @@ func TestStoryboardWhichKeyKeepsLabelsWithSharedPrefixesOnTheirOwnRows(t *testin
 	}
 	if len(rows) != 2 || rows["Files ›"] != 2 || rows["Filetype ›"] != 1 {
 		t.Fatalf("label rows = %v, want Files in row 2 and Filetype in row 1", rows)
+	}
+}
+
+// The layout audit measures a closed fold's capsule and count where the semantic row says they are; a header whose tail
+// the window does not draw is reported missing.
+func TestStoryboardFoldPartsFindTheCapsuleAndCountOfEachClosedHeader(t *testing.T) {
+	header := "def merge(a, b) do  ⋯  6 lines"
+	rows := []protocol.WindowRow{
+		{ID: 1, ContentHash: 1, BufferLine: 28, SourceLines: 1, Text: "@spec merge(t(), t()) :: t()"},
+		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header, Spans: foldTail(19, "6 lines")},
+		{ID: 3, ContentHash: 3, BufferLine: 36, SourceLines: 1, Text: "@doc false"},
+	}
+	entries := []protocol.GutterEntry{{BufferLine: 28}, {BufferLine: 29, DisplayType: 1, FoldEndLine: 35}, {BufferLine: 36}}
+	model := applyTo(t, New(48, uint16(len(rows)+2), nil), beginFrame(1, 0), testThemeCommand(), commitFrame(1))
+	gutter := protocol.Gutter{WindowID: 7, ContentHeight: uint16(len(rows)), CursorLine: 28, LineNumberStyle: 1,
+		LineNumberWidth: 3, SignColWidth: 3, Entries: entries}
+	model.gutters = map[uint16]protocol.Gutter{7: gutter}
+	model.putWindow(protocol.WindowContent{ID: 7, Rows: rows})
+	grid := cellGrid{}
+	for _, line := range model.renderWindowRows(model.windows[7]) {
+		canvas := lipgloss.NewCanvas(48, 1).Compose(lipgloss.NewLayer(line))
+		row := make([]string, 48)
+		for x := range row {
+			row[x] = " "
+			if cell := canvas.CellAt(x, 0); cell != nil && cell.Content != "" {
+				row[x] = cell.Content
+			}
+		}
+		grid = append(grid, row)
+	}
+
+	parts := storyboardFoldParts(model, grid)
+	text := gutterRenderWidth(gutter)
+	want := []storyboardPart{
+		{Part: "editor.foldCapsule", Frame: [4]int{text + 19, 1, 3, 1}, Text: "⋯"},
+		{Part: "editor.foldCount", Frame: [4]int{text + 23, 1, 7, 1}, Text: "6 lines"},
+	}
+	if len(parts) != len(want) || parts[0] != want[0] || parts[1] != want[1] {
+		t.Fatalf("fold parts = %+v; want %+v", parts, want)
+	}
+
+	// A narrower pane cuts the tail off, so the parts the row promises are missing.
+	narrow := cellGrid{}
+	for _, row := range grid {
+		narrow = append(narrow, row[:text+21])
+	}
+	for _, part := range storyboardFoldParts(model, narrow) {
+		if !part.Missing {
+			t.Fatalf("a cut tail is found: %+v", part)
+		}
 	}
 }

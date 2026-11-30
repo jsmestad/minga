@@ -283,6 +283,8 @@ struct TemporalOffscreenMetalTests {
         /// The height of a text line, without line spacing.
         let textH: Float
         let foldX: Int
+        /// The closed folds' capsules and counts the renderer reported with the frame, in view points.
+        let foldSummaries: [PresentedEditorGeometry.FoldSummary]
     }
 
     /// Renders rows and their gutter entries, at 2x unless told otherwise, in Frappé colours, and writes a PNG when
@@ -320,11 +322,17 @@ struct TemporalOffscreenMetalTests {
         let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
         let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
         let drawable = ReadbackDrawable(texture: texture)
+        let snapshot = rendererSnapshot(frameState: frameState, windowContents: [1: content], windowGutters: [1: gutter])
+        var geometry: PresentedEditorGeometry?
         let outcome = await waiter.awaitOutcome {
             renderer.render(
-                frameState: frameState, fontManager: font, windowContents: [1: content], windowGutters: [1: gutter],
+                snapshot: snapshot, fontManager: font,
                 drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
-                contentScale: scale, onPresented: { waiter.succeed($0) }
+                contentScale: scale, presentationInputSeq: 1,
+                onInteractionPresented: { presented, _, presentedGeometry in
+                    geometry = presentedGeometry
+                    waiter.succeed(presented)
+                }
             )
         }
         guard case .presented = outcome else {
@@ -335,7 +343,8 @@ struct TemporalOffscreenMetalTests {
         try writeEvidence(image, name: name)
         let foldX = Int((Float(CoreTextMetalRenderer.gutterLeftMarginPt) * scale).rounded()
             + Float(CoreTextMetalRenderer.foldColumnOffset(gutter)) * cellW)
-        return FoldFixture(image: image, cellW: cellW, cellH: cellH, textH: cellH / lineSpacing, foldX: foldX)
+        return FoldFixture(image: image, cellW: cellW, cellH: cellH, textH: cellH / lineSpacing, foldX: foldX,
+                           foldSummaries: geometry?.foldSummaries ?? [])
     }
 
     private func writeEvidence(_ image: ReadbackImage, name: String) throws {
@@ -417,6 +426,22 @@ struct TemporalOffscreenMetalTests {
         while tinted(midX, bottom + 1) { bottom += 1 }
         #expect(abs(Float(bottom - top + 1) - fixture.textH * 0.62) <= 3, "capsule is \(bottom - top + 1) px tall")
         #expect(!tinted(pill.lowerBound, top), "the capsule's corner is square")
+
+        // The renderer reports the pill it drew and the count after it, for the storyboard's layout audit.
+        let summary = try #require(fixture.foldSummaries.first)
+        #expect(fixture.foldSummaries.count == 1)
+        #expect(summary.capsuleText == "⋯")
+        #expect(summary.countText == "6 lines")
+        let scale = CGFloat(2)
+        #expect(abs(summary.capsule.minX * scale - CGFloat(pill.lowerBound)) <= 1, "reported capsule \(summary.capsule)")
+        #expect(abs(summary.capsule.width * scale - CGFloat(pill.count)) <= 2)
+        #expect(abs(summary.capsule.minY * scale - CGFloat(top)) <= 1)
+        #expect(abs(summary.capsule.maxY * scale - CGFloat(bottom + 1)) <= 1)
+        #expect(abs(summary.count.minX - summary.capsule.maxX - CGFloat(fixture.cellW) / scale) <= 0.5,
+                "one unpainted cell between the capsule and the count")
+        #expect(abs(summary.count.width - 7 * CGFloat(fixture.cellW) / scale) <= 0.5)
+        #expect(abs(summary.count.minY - CGFloat(fixture.cellH) / scale) <= 0.5 && abs(summary.count.height - CGFloat(fixture.cellH) / scale) <= 0.5,
+                "the count spans its row")
 
         // At 1x the mark and the capsule still land on whole pixels in their cells.
         guard let small = try await renderFoldFixture(
