@@ -946,7 +946,6 @@ final class EditorNSView: MTKView {
 
     /// The transition in progress, or nil once its time is up or newer content arrived for its window.
     ///
-    /// These steps are separate functions with plain locals on purpose: one function that read and wrote `foldTransition` inside the loop crashed the optimizer of Swift 6.2.4 (the CopyToBorrowOptimization pass) in optimized builds.
     private func runningFoldTransition(in snapshot: CommittedEditorSnapshot, at now: CFTimeInterval) -> FoldTransition? {
         guard let transition = foldTransition else { return nil }
         if transition.isFinished(at: now) { return nil }
@@ -956,6 +955,9 @@ final class EditorNSView: MTKView {
     }
 
     /// A new transition for a window whose content changed since its last draw, when the change is one fold opening or closing.
+    ///
+    /// Compiled without optimization on purpose: the Swift 6.2.4 optimizer (CopyToBorrowOptimization) crashes on this function in optimized builds, here and when its body was inline in the caller. It runs once per window per draw, so the cost is nothing. Remove the attribute when CI's compiler no longer needs it.
+    @_optimize(none)
     private func startedFoldTransition(
         windowId: UInt16, content: GUIWindowContent, at now: CFTimeInterval, localScroll: LocalScrollPresentation?
     ) -> FoldTransition? {
