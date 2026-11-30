@@ -4,7 +4,7 @@ import Config
 # Allocate a fresh root rather than adopting an older test namespace or inherited XDG state.
 test_profile =
   Path.join(
-    System.tmp_dir!(),
+    Path.expand(System.tmp_dir!()),
     "minga-test-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
   )
 

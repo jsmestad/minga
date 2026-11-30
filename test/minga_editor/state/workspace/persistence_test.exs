@@ -28,6 +28,52 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
 
   @moduletag :tmp_dir
 
+  test "projects with the same name keep separate saved workspaces outside both checkouts",
+       %{tmp_dir: dir} do
+    first = Path.join(dir, "first/shared")
+    second = Path.join(dir, "second/shared")
+    data = Path.join(Minga.UserPaths.data_dir(), "workspaces")
+
+    for {root, label} <- [{first, "First"}, {second, "Second"}] do
+      File.mkdir_p!(root)
+      workspace = root |> Workspace.new_manual() |> Workspace.rename(label)
+      assert :ok = Persistence.write(workspace, root)
+    end
+
+    assert [%Workspace{label: "First"}] = Persistence.scan(first)
+    assert [%Workspace{label: "Second"}] = Persistence.scan(second)
+
+    for root <- [first, second] do
+      assert String.starts_with?(Persistence.path_for(root, 0), data <> "/")
+      refute File.exists?(Path.join(root, ".minga"))
+    end
+  end
+
+  test "saving and deleting through a chained project alias affects only the resolved project",
+       %{tmp_dir: dir} do
+    first = Path.join(dir, "a/repo")
+    second = Path.join(dir, "b/repo")
+    through_alias = Path.join(dir, "a/alias")
+
+    File.mkdir_p!(first)
+    File.mkdir_p!(second)
+    File.mkdir_p!(Path.join(dir, "b/sub"))
+    File.ln_s!("../b/sub", Path.join(dir, "a/jump"))
+    File.ln_s!("jump/../repo", through_alias)
+
+    first_workspace = first |> Workspace.new_manual() |> Workspace.rename("First")
+    second_workspace = through_alias |> Workspace.new_manual() |> Workspace.rename("Second")
+    assert :ok = Persistence.write(first_workspace, first)
+    assert :ok = Persistence.write(second_workspace, through_alias)
+
+    assert [%Workspace{label: "First"}] = Persistence.scan(first)
+    assert [%Workspace{label: "Second"}] = Persistence.scan(second)
+
+    assert :ok = Persistence.delete(second_workspace.id, through_alias)
+    assert Persistence.scan(second) == []
+    assert [%Workspace{label: "First"}] = Persistence.scan(first)
+  end
+
   test "round-trips the manual workspace with files", %{tmp_dir: dir} do
     {:ok, file_ref} = FileRef.from_path(dir, "lib/a.ex")
 
@@ -338,7 +384,7 @@ defmodule MingaEditor.State.Workspace.PersistenceTest do
   end
 
   test "scan warns when the workspace directory cannot be listed", %{tmp_dir: dir} do
-    workspace_dir = Path.join([dir, ".minga", "workspaces"])
+    workspace_dir = Path.dirname(Persistence.path_for(dir, 0))
     File.mkdir_p!(Path.dirname(workspace_dir))
     File.write!(workspace_dir, "not a directory")
 
