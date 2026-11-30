@@ -186,14 +186,22 @@ jobs:
           version-file: .tool-versions
           version-type: strict
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
+      - &linux-deps-platform
+        name: Identify Linux dependency cache platform
+        id: linux-deps-platform
+        run: |
+          . /etc/os-release
+          printf 'image=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
+
+      - &restore-linux-test-deps
+        name: Restore compiled Linux test dependencies
+        id: linux-test-deps
+        uses: actions/cache/restore@v4
+        with: &linux-test-deps-cache
           path: |
             deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+            _build/test/lib
+          key: beam-test-deps-v1-${{ steps.linux-deps-platform.outputs.image }}-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'mix.exs', 'mix.lock', 'config/**/*.exs') }}
 
       - name: Check real-session evidence integrity
         run: python3 -m unittest discover -s test/scripts -p collect_rejection_sessions_test.py
@@ -236,17 +244,19 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
-      - run: mix deps.compile
+      - name: Load or compile test dependencies
+        run: mix deps.loadpaths
+
+      # Only the main-branch test job writes this cache, before any Minga code is compiled.
+      - name: Save compiled Linux test dependencies
+        if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: *linux-test-deps-cache
+
       - name: Reject stale or uncommitted generated sources
         run: |
           mix codegen
@@ -320,17 +330,10 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
-      - run: mix deps.compile
       - run: mix native.build.support
       - name: Run the storyboard suite
         run: mix test --warnings-as-errors --only storyboard test/storyboard
@@ -646,14 +649,8 @@ jobs:
           tar xzf nvim-linux-x86_64.tar.gz
           echo "$PWD/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
       - run: nvim --version
@@ -677,14 +674,8 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: zig-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: zig-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
       - run: mix language_aliases.gen
@@ -755,14 +746,8 @@ jobs:
           go-version-file: go/tui/go.mod
           cache-dependency-path: go/tui/go.sum
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
 
