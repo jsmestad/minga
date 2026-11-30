@@ -168,5 +168,21 @@ class RenderGateTest(unittest.TestCase):
             renders.cmd_promote(args)
         self.assertFalse((self.baselines / "s" / "tui-a-80x24.txt").exists())
 
+    def test_transcript_check_requires_every_declared_target_even_without_a_baseline(self):
+        manifest = self.out / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["themes"] = ["a"]
+        data["targets"] = [{"frontend": "macos", "size": "1440"}, {"frontend": "tui", "size": "80x24"}]
+        manifest.write_text(json.dumps(data))
+        directory = self.out / "transcripts" / "s"
+        directory.mkdir(parents=True)
+        (directory / "macos-a-1440.json").touch()
+        (directory / "tui-a-120x40.json").touch()
+        with self.assertRaisesRegex(renders.Failure, r"missing .*tui-a-80x24\.json.*unexpected .*tui-a-120x40\.json"):
+            renders.check_scenario_transcripts(self.out)
+        (directory / "tui-a-120x40.json").rename(directory / "tui-a-80x24.json")
+        renders.check_scenario_transcripts(self.out)
+
+
 if __name__ == "__main__":
     unittest.main()

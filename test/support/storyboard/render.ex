@@ -237,9 +237,9 @@ defmodule Minga.Test.Storyboard.Render do
     end)
   end
 
-  @doc "Writes one scenario's transcripts for every target under `dir/transcripts/<id>/`."
-  @spec export_scenario!(Path.t(), Entry.t()) :: :ok
-  def export_scenario!(dir, %Entry{} = entry) do
+  @doc "Writes one scenario's transcripts for the given targets under `dir/transcripts/<id>/`."
+  @spec export_scenario!(Path.t(), Entry.t(), [target()]) :: :ok
+  def export_scenario!(dir, %Entry{} = entry, targets \\ targets()) do
     transcripts = Path.join(dir, "transcripts")
 
     source =
@@ -248,7 +248,7 @@ defmodule Minga.Test.Storyboard.Render do
         :built -> entry
       end
 
-    Enum.each(targets(), &capture!(transcripts, entry.id, source, [], &1))
+    Enum.each(targets, &capture!(transcripts, entry.id, source, [], &1))
   end
 
   @doc "Writes the journey strips' transcripts and the manifest under `dir`."
@@ -262,10 +262,21 @@ defmodule Minga.Test.Storyboard.Render do
 
   @spec capture!(Path.t(), String.t(), String.t() | Entry.t(), [String.t()], target()) :: :ok
   defp capture!(transcripts, name, scenario, keys, target) do
-    {session, target} = scenario |> drive(target, keys, name) |> fit_native_chrome(target)
+    session = drive(scenario, target, keys, name)
+
+    try do
+      export_capture!(transcripts, name, session, target)
+    after
+      Session.stop(session)
+    end
+  end
+
+  @doc "Writes a session's packets after relaying the frontend's actual grid fit. The caller owns the session."
+  @spec export_capture!(Path.t(), String.t(), Session.t(), target()) :: :ok
+  def export_capture!(transcripts, name, session, target) do
+    {session, target} = fit_native_chrome(session, target)
     packets = session |> Session.packets() |> Enum.map(&pin_session_start/1)
     target = %{target | grid_rows: grid_rows(session, target)}
-    Session.stop(session)
     path = Path.join([transcripts, name, file_name(target)])
     File.mkdir_p!(Path.dirname(path))
     write_json!(path, transcript(name, target, packets))
