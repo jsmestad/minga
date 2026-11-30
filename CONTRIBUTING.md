@@ -75,6 +75,8 @@ Use `--output-dir PATH` to retain evidence elsewhere (default: `macos-unit-evide
 
 Run the focused tests and static checks that cover your change and its callers, then request review. For a change limited to buffer documents, for example, run `mix test.llm test/minga/buffer/document_test.exs`. Include any required native or visual evidence. Open or update the PR without waiting for an optional local full suite. All required hosted checks must pass on the exact PR head before merge. See [local validation and the hosted merge gate](AGENTS.md#local-validation-and-hosted-merge-gate) for the review order.
 
+For PRs that change Elixir, review the diff with the [Minga Elixir review skill](.agents/skills/minga-elixir-review/SKILL.md) before the acceptance verdict. Use the normal review to record substantive improvements and the behavior each refactor must preserve. This is a review step, not a new CI check.
+
 ```bash
 make lint                         # Optional local static checks, including changed-file Credo and incremental Dialyzer
 make done                         # Optional broader local run: lint, non-heavy tests, and applicable site/macOS checks
@@ -93,7 +95,7 @@ Swift correctness CI restores only Xcode's compilation cache. It builds fresh ap
 See `AGENTS.md` (in the repo root) for the full project structure, coding standards, and conventions. The highlights:
 
 - **`@spec` on every public function**: Elixir 1.20's type system is strict
-- **Pattern matching over `if`/`cond`**: multi-clause functions preferred
+- **Control flow follows the decision**: match value shapes, use `if` for one predicate, and use `cond` for ordered predicates.
 - **Test files mirror `lib/`**: `lib/minga/buffer/document.ex` → `test/minga/buffer/document_test.exs`
 - **Property-based tests** with StreamData for data structures
 

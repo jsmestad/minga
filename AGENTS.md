@@ -361,11 +361,15 @@ You do NOT have the option to:
 
 **Bug hunting is separate from acceptance review.** Use bug-hunting passes after code exists for large, cross-module, stateful, async, rendering, protocol, or agent-tooling diffs, or after a prior pass found a real correctness bug. Bug hunting should look for logic errors, state/data-flow mistakes, race conditions, silent failures, and drift from AGENTS.md or Developer Notes. Prefer focused PR Toolkit agents such as `prtk-code-reviewer` for logic errors and AGENTS.md deviations, plus narrower PR Toolkit agents when the risk is specific. If a bug-hunting pass finds a real correctness, data-loss, concurrency, rendering, security, or acceptance bug, another broad bug-hunting pass is justified after the fix. If it finds only process, style, or small mechanical issues, use a targeted re-check or self-check instead.
 
+**Elixir craftsmanship review.** Before the acceptance verdict on a PR that changes `.ex` or `.exs` code, read and apply the [Minga Elixir review skill](.agents/skills/minga-elixir-review/SKILL.md) to the diff. If a focused Elixir reviewer already applied it to the same diff, use those findings instead of running it again. Resolve or decline findings in the normal review notes before merge. Craftsmanship advice alone does not block a merge; the existing hard rules and hosted checks still do. Skip this pass on PRs without Elixir changes.
+
 **Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite:
 
 ```
-subagent({ agent: "reviewer", task: "Review the focused checks and diff for this pull request. Ticket: #{N}. Run: git diff main", agentScope: "both" })
+subagent({ agent: "reviewer", task: "Review the focused checks and diff for this pull request. Ticket: #{N}. Compare BASE_SHA to HEAD_SHA, or to the current working tree if uncommitted, including new files.", agentScope: "both" })
 ```
+
+Use the PR's actual comparison base, not the name of an unrelated or stale local branch. For a published PR, give the reviewer its exact head SHA.
 
 The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers and run one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
 
