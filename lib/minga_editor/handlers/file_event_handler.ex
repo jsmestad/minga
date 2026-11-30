@@ -239,8 +239,8 @@ defmodule MingaEditor.Handlers.FileEventHandler do
 
   # The buffer's line highlights, parser fold ranges and semantic tokens follow the edit as its folds do.
   # A frame drawn before the next parse result or token response then paints the lines below the edit from their own
-  # records. The edited lines keep stale records until that result. Returns whether the fold ranges moved, so the
-  # gutter's fold marks are drawn where they now are.
+  # records. The edited lines keep stale records until that result. Returns whether the fold ranges of a buffer a
+  # window shows moved, so the gutter's fold marks are drawn where they now are.
   @spec move_line_highlights(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
           {EditorState.t(), boolean()}
   defp move_line_highlights(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
@@ -254,8 +254,14 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     case HighlightSync.fetch_highlight(state, buffer) do
       {:ok, highlight} ->
         moved = Highlight.apply_buffer_change(highlight, event.delta, event.sequence)
-        fold_ranges_moved? = Highlight.fold_ranges(moved) != Highlight.fold_ranges(highlight)
-        {HighlightSync.put_highlight(state, buffer, moved), fold_ranges_moved?}
+        state = HighlightSync.put_highlight(state, buffer, moved)
+
+        # Only a window draws fold marks; a hidden buffer's copy follows its edits without a frame.
+        fold_ranges_moved? =
+          Highlight.fold_ranges(moved) != Highlight.fold_ranges(highlight) and
+            MingaEditor.State.Windows.find_by_buffer(state.workspace.windows, buffer) != nil
+
+        {state, fold_ranges_moved?}
 
       :error ->
         {state, false}

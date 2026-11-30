@@ -515,6 +515,41 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       end
     end
 
+    # The user types `O` above the fold while the new registration's first parse is in flight. The buffer handles the
+    # edit before the queued parse output, so both publications carry the edit's delta and reach the Editor before the
+    # edit's :buffer_changed does.
+    test "an edit racing the first parse moves the fold once, and the parse closes it again" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      assert closed_folds(state, id) == []
+
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy's ranges describe the text the window's folds have followed, so the fold closes again at once.
+      assert closed_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      assert closed_folds(state, id) == [{11, 21}]
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
     test "a file type change whose ranges do not name the fold opens it for good" do
       {state, buffer, id, _generation, _result} = closed_fold_state([{0, 1}])
       generation = make_ref()

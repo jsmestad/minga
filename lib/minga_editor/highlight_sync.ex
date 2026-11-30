@@ -465,14 +465,16 @@ defmodule MingaEditor.HighlightSync do
   @doc """
   Stores the Editor's copy of a buffer's syntax.
 
+  A new copy that replaces one (a new registration, syntax turned off) continues from the buffer change the old one last heard, so its first parse's fold ranges are carried to the change the windows' closed folds have followed (`Minga.Buffer.Syntax.continue_from/2`).
+
   When its parser fold ranges, or whether a completed parse settled them, differ from the copy it replaces, the closed folds of every window showing the buffer are fitted to the new ranges (`MingaEditor.State.Windows.reconcile_folds/4`): a completed parse's ranges close the folds they name and open the rest, and withdrawn ranges (a new registration, a parser restart, syntax off) only suspend the closed folds until the next completed parse.
   """
   @spec put_highlight(EditorState.t(), pid(), Highlight.t()) :: EditorState.t()
   def put_highlight(%EditorState{} = state, buf_pid, hl_data) do
-    previous =
+    {hl_data, previous} =
       case fetch_highlight(state, buf_pid) do
-        {:ok, highlight} -> fold_state(highlight)
-        :error -> {[], false}
+        {:ok, highlight} -> {Highlight.continue_from(hl_data, highlight), fold_state(highlight)}
+        :error -> {hl_data, {[], false}}
       end
 
     state = %{

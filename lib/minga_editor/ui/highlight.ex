@@ -178,6 +178,16 @@ defmodule MingaEditor.UI.Highlight do
   @spec fold_ranges(t()) :: [Minga.Editing.Fold.Range.t()]
   def fold_ranges(%__MODULE__{syntax: syntax}), do: Syntax.folds(syntax)
 
+  @doc "Starts a new copy at the buffer change `previous`, the copy it replaces, last heard (`Minga.Buffer.Syntax.continue_from/2`). A copy that already heard a change keeps its own."
+  @spec continue_from(t(), t()) :: t()
+  def continue_from(
+        %__MODULE__{syntax: %Syntax{folds_sequence: nil} = syntax} = hl,
+        %__MODULE__{} = previous
+      ),
+      do: %{hl | syntax: Syntax.continue_from(syntax, previous.syntax)}
+
+  def continue_from(%__MODULE__{} = hl, %__MODULE__{}), do: hl
+
   @doc "Returns whether a completed parse settled the fold ranges (`Minga.Buffer.Syntax.folds_settled?/1`)."
   @spec folds_settled?(t()) :: boolean()
   def folds_settled?(%__MODULE__{syntax: syntax}), do: Syntax.folds_settled?(syntax)

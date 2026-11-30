@@ -615,6 +615,55 @@ defmodule Minga.Buffer.SyntaxTest do
       assert adopted.result == copy.result
     end
 
+    # A new registration replaced the copy after it heard change 5; the user's edit (change 6, a line above every range)
+    # reaches the buffer while the first parse is in flight, and the buffer's publications reach the Editor before the
+    # edit's :buffer_changed does.
+    test "a new copy keeps its ranges at the change it heard, and moves them once when that edit arrives" do
+      generation = make_ref()
+      heard = Syntax.continue_from(Syntax.new(), follower(settled_with_folds(generation, []), []))
+      assert heard.folds_sequence == 5
+
+      published = settled_with_folds(make_ref(), [{10, 20}])
+
+      # The parse read change 5; the publication carries the edit since.
+      assert {:adopted, adopted} = Syntax.adopt(heard, published, [line_break(0)])
+      assert Syntax.sequence(adopted) == 6
+      assert spans(adopted) == [{10, 20}]
+
+      moved = Syntax.apply_buffer_change(adopted, line_break(0), 6)
+      assert spans(moved) == [{11, 21}]
+      assert Syntax.line_store(moved) == Syntax.line_store(adopted)
+      assert Syntax.apply_buffer_change(moved, line_break(0), 6) == moved
+    end
+
+    test "ranges parsed from a change the copy has not heard wait for it, and are not moved by it" do
+      generation = make_ref()
+      heard = Syntax.continue_from(Syntax.new(), follower(settled_with_folds(generation, []), []))
+
+      # The parse read change 6, the edit the copy has not heard yet.
+      published =
+        make_ref()
+        |> settled_with_folds([])
+        |> then(fn old ->
+          parse = {old.generation, 4, 6}
+
+          old
+          |> Syntax.accept_result(parse, lines([nil, 1, 2, 3, 4]), 6)
+          |> accepted!()
+          |> Syntax.accept_folds(parse, folds([{11, 21}]))
+          |> accepted!()
+          |> Syntax.accept_completion(parse)
+          |> accepted!()
+        end)
+
+      assert {:adopted, adopted} = Syntax.adopt(heard, published, [])
+      assert spans(adopted) == []
+
+      arrived = Syntax.apply_buffer_change(adopted, line_break(0), 6)
+      assert spans(arrived) == [{11, 21}]
+      assert Syntax.folds_settled?(arrived)
+    end
+
     test "a later parse's records keep the copy's own ranges until that parse's ranges arrive" do
       generation = make_ref()
       old = settled_with_folds(generation, [{1, 3}])

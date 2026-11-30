@@ -16,7 +16,7 @@ defmodule Minga.Buffer.Syntax do
 
   A parse also reports which embedded language is where (injection ranges), which characters tree-sitter conceals, and which line ranges fold (`folds`). `accept_injections/3`, `accept_conceals/2` and `accept_folds/3` take them only from the parse whose records the store holds, so they describe the text at the store's sequence; the parser always sends a parse's line spans first. Each keeps the parse it came from (`injected`, `concealed`, `folded`), so when a later parse's records replace the store before its own outputs arrive, they still say which text they describe. A completed parse that holds the records and sent none of one kind has none, so its completion withdraws the old ones. A registration, an unregistration, a cleared syntax and a parser restart withdraw them too.
 
-  Injection ranges stay with the buffer and are never published: `for_publication/1` strips them from what the buffer publishes, and `injected_language_at/4` maps a position of the current text back through the buffer's edits to the text they describe. The buffer applies the conceals to its own decorations; this syntax remembers only the parse they came from. Fold ranges are published: the Editor's copy follows them through each buffer change, as it follows its line records, and every window showing the buffer reads them from the copy.
+  Injection ranges stay with the buffer and are never published: `for_publication/1` strips them from what the buffer publishes, and `injected_language_at/4` maps a position of the current text back through the buffer's edits to the text they describe. The buffer applies the conceals to its own decorations; this syntax remembers only the parse they came from. Fold ranges are published: the Editor's copy follows them through each buffer change, and every window showing the buffer reads them from the copy. A window's closed folds are compared with these ranges, so the copy keeps its ranges at the last buffer change it heard (`folds_sequence`), the change the windows' folds have followed too, even when its line store took a publication carried ahead of it. Ranges published for a change it has not heard yet wait in `pending_folds` until it hears that change.
 
   ## Parser correlation
 
@@ -44,7 +44,9 @@ defmodule Minga.Buffer.Syntax do
             injected: nil,
             concealed: nil,
             folds: [],
-            folded: nil
+            folded: nil,
+            folds_sequence: nil,
+            pending_folds: nil
 
   @typedoc "The parse a result belongs to: its registration generation, its version, and the buffer change sequence it read."
   @type parse :: {generation :: reference(), version :: non_neg_integer(), ChangeLog.sequence()}
@@ -75,7 +77,9 @@ defmodule Minga.Buffer.Syntax do
           injected: parse() | nil,
           concealed: parse() | nil,
           folds: [FoldRange.t()],
-          folded: parse() | nil
+          folded: parse() | nil,
+          folds_sequence: ChangeLog.sequence() | nil,
+          pending_folds: {[FoldRange.t()], parse(), ChangeLog.sequence()} | nil
         }
 
   @doc "Returns syntax with no capture names, no line store and no parser correlation."
@@ -365,17 +369,21 @@ defmodule Minga.Buffer.Syntax do
 
   A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity.
 
-  The fold ranges follow the change with the records (`Minga.Editing.Fold.Range.apply_edits/2`). A change with no delta leaves them where they were until the next result, so a closed fold that still matches is kept.
+  The fold ranges follow every change the copy hears (`Minga.Editing.Fold.Range.apply_edits/2`), also one the store skips, since the windows' closed folds follow it too; `folds_sequence` records the last. A change with no delta leaves them where they were until the next result, so a closed fold that still matches is kept. Ranges waiting for this change (`pending_folds`) take over when it arrives.
   """
   @spec apply_buffer_change(t(), EditDelta.t() | nil, ChangeLog.sequence()) :: t()
-  def apply_buffer_change(%__MODULE__{sequence: seen} = syntax, _delta, sequence)
-      when sequence <= seen,
-      do: syntax
+  def apply_buffer_change(%__MODULE__{} = syntax, delta, sequence),
+    do: syntax |> follow_store(delta, sequence) |> follow_fold_ranges(delta, sequence)
 
-  def apply_buffer_change(%__MODULE__{lines: nil} = syntax, _delta, sequence),
+  @spec follow_store(t(), EditDelta.t() | nil, ChangeLog.sequence()) :: t()
+  defp follow_store(%__MODULE__{sequence: seen} = syntax, _delta, sequence)
+       when sequence <= seen,
+       do: syntax
+
+  defp follow_store(%__MODULE__{lines: nil} = syntax, _delta, sequence),
     do: %{syntax | sequence: sequence}
 
-  def apply_buffer_change(%__MODULE__{lines: %LineSpans{} = store} = syntax, nil, sequence),
+  defp follow_store(%__MODULE__{lines: %LineSpans{} = store} = syntax, nil, sequence),
     do: %{
       syntax
       | lines: LineSpans.reset(store, {}),
@@ -384,13 +392,46 @@ defmodule Minga.Buffer.Syntax do
         source: nil
     }
 
-  def apply_buffer_change(%__MODULE__{lines: %LineSpans{} = store} = syntax, delta, sequence),
-    do: %{
-      syntax
-      | lines: splice_through(store, delta),
-        sequence: sequence,
-        folds: follow_folds(syntax.folds, delta)
-    }
+  defp follow_store(%__MODULE__{lines: %LineSpans{} = store} = syntax, delta, sequence),
+    do: %{syntax | lines: splice_through(store, delta), sequence: sequence}
+
+  # The fold ranges follow every change the copy hears, whether or not the store already reflects it, because the
+  # windows' closed folds follow the same changes. Ranges waiting for this change describe its text, so they replace
+  # the followed ones; ranges waiting for a change the copy passed are dropped.
+  @spec follow_fold_ranges(t(), EditDelta.t() | nil, ChangeLog.sequence()) :: t()
+  defp follow_fold_ranges(%__MODULE__{folds_sequence: heard} = syntax, _delta, sequence)
+       when is_integer(heard) and sequence <= heard,
+       do: syntax
+
+  defp follow_fold_ranges(
+         %__MODULE__{pending_folds: {folds, folded, sequence}} = syntax,
+         _delta,
+         sequence
+       ),
+       do: put_folds(syntax, folds, folded, sequence)
+
+  defp follow_fold_ranges(%__MODULE__{} = syntax, delta, sequence) do
+    folds = if delta, do: follow_folds(syntax.folds, delta), else: syntax.folds
+
+    pending =
+      case syntax.pending_folds do
+        {_folds, _folded, waiting} when waiting < sequence -> nil
+        pending -> pending
+      end
+
+    %{syntax | folds: folds, folds_sequence: sequence, pending_folds: pending}
+  end
+
+  @spec put_folds(t(), [FoldRange.t()], parse() | nil, ChangeLog.sequence()) :: t()
+  defp put_folds(syntax, folds, folded, sequence),
+    do: %{syntax | folds: folds, folded: folded, folds_sequence: sequence, pending_folds: nil}
+
+  @doc """
+  Starts `syntax`, a new copy of a buffer's syntax, at the buffer change the copy it replaces last heard, so the fold ranges of its first parse are carried to the change the windows' folds have followed. With no previous copy the change is unknown, and the first publication's ranges are carried to the buffer's change then.
+  """
+  @spec continue_from(t(), t()) :: t()
+  def continue_from(%__MODULE__{} = syntax, %__MODULE__{folds_sequence: heard}),
+    do: %{syntax | folds_sequence: heard}
 
   # An edit that starts and ends on one line, which is nearly every keystroke, leaves every line where it was.
   @spec follow_folds([FoldRange.t()], EditDelta.t()) :: [FoldRange.t()]
@@ -447,7 +488,7 @@ defmodule Minga.Buffer.Syntax do
 
   A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records, whether or not it aligns: every line is repainted under a new identity, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates the names, the parse correlation and the fold ranges.
 
-  The fold ranges are carried the same way as the records, to the copy's sequence. When the publication's ranges came from an earlier parse than its records, because the parse that replaced the records has not sent its own yet, the copy keeps the ranges it has followed. A publication without ranges (none sent by its completed parse, or withdrawn) empties them. A publication the copy cannot align leaves them as they are.
+  The fold ranges are carried the same way as the records, to the last buffer change the copy heard (`folds_sequence`), which may be behind the store of a copy that took a publication carried ahead of it; ranges for a change it has not heard yet wait for it. When the publication's ranges came from an earlier parse than its records, because the parse that replaced the records has not sent its own yet, the copy keeps the ranges it has followed. A publication without ranges (none sent by its completed parse, or withdrawn) empties them. A publication the copy cannot align leaves them as they are.
   """
   @spec adopt(t(), t(), deltas()) :: adoption()
   def adopt(%__MODULE__{} = copy, %__MODULE__{lines: nil} = publication, _deltas),
@@ -459,7 +500,9 @@ defmodule Minga.Buffer.Syntax do
            result: copy.result + 1,
            source: nil,
            folds: [],
-           folded: nil
+           folded: nil,
+           folds_sequence: copy.folds_sequence,
+           pending_folds: nil
        }}
 
   def adopt(
@@ -523,7 +566,7 @@ defmodule Minga.Buffer.Syntax do
         copy
         |> adopt_correlation(publication)
         |> put_lines(replaced, seen)
-        |> adopt_folds(publication, carried)
+        |> adopt_folds(publication, deltas)
 
       {:adopted, adopted}
     else
@@ -558,28 +601,50 @@ defmodule Minga.Buffer.Syntax do
   # taken. Ranges from an earlier parse than the publication's records wait for their own parse's ranges, and ranges
   # that cannot be carried leave the copy's own.
   @spec adopt_folds(t(), t(), deltas()) :: t()
-  defp adopt_folds(adopted, %__MODULE__{folded: nil}, _deltas),
-    do: %{adopted | folds: [], folded: nil}
+  defp adopt_folds(adopted, publication, deltas),
+    do: adopted |> assume_heard(publication, deltas) |> take_folds(publication, deltas)
 
-  defp adopt_folds(adopted, %__MODULE__{folded: {_, _, at}, sequence: published}, _deltas)
+  # A copy that has heard no change yet takes the buffer's change when it published as the one it heard.
+  @spec assume_heard(t(), t(), deltas()) :: t()
+  defp assume_heard(%__MODULE__{folds_sequence: nil} = adopted, publication, deltas)
+       when is_list(deltas),
+       do: %{adopted | folds_sequence: publication.sequence + length(deltas)}
+
+  defp assume_heard(adopted, _publication, _deltas), do: adopted
+
+  @spec take_folds(t(), t(), deltas()) :: t()
+  defp take_folds(adopted, %__MODULE__{folded: nil}, _deltas),
+    do: %{adopted | folds: [], folded: nil, pending_folds: nil}
+
+  defp take_folds(adopted, %__MODULE__{folded: {_, _, at}, sequence: published}, _deltas)
        when at != published,
        do: adopted
 
-  defp adopt_folds(%__MODULE__{sequence: seen} = adopted, publication, deltas)
-       when is_list(deltas) and seen >= publication.sequence do
-    followed = seen - publication.sequence
+  # The copy has not heard the change the ranges describe yet; they wait for it.
+  defp take_folds(%__MODULE__{folds_sequence: heard} = adopted, publication, _deltas)
+       when is_integer(heard) and heard < publication.sequence,
+       do: %{
+         adopted
+         | pending_folds: {publication.folds, publication.folded, publication.sequence}
+       }
+
+  defp take_folds(%__MODULE__{folds_sequence: heard} = adopted, publication, deltas)
+       when is_integer(heard) and is_list(deltas) do
+    followed = heard - publication.sequence
     {carried, _rest} = Enum.split(deltas, followed)
 
     if length(carried) == followed,
-      do: %{
-        adopted
-        | folds: Enum.reduce(carried, publication.folds, &follow_folds(&2, &1)),
-          folded: publication.folded
-      },
+      do:
+        put_folds(
+          adopted,
+          Enum.reduce(carried, publication.folds, &follow_folds(&2, &1)),
+          publication.folded,
+          heard
+        ),
       else: adopted
   end
 
-  defp adopt_folds(adopted, _publication, _deltas), do: adopted
+  defp take_folds(adopted, _publication, _deltas), do: adopted
 
   @spec source(t()) :: {reference() | nil, non_neg_integer()}
   defp source(%__MODULE__{identity: identity, result: result}), do: {identity, result}

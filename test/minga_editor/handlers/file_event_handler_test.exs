@@ -549,6 +549,29 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       end
     end
 
+    test "an edit that moves the fold ranges of a buffer no window shows schedules no frame" do
+      state = base_state()
+      {:ok, hidden} = BufferProcess.start_link(content: Enum.map_join(0..30, "\n", &"line #{&1}"))
+      state = with_parser_folds(state, hidden, [{10, 20}], 0)
+
+      event = %Minga.Events.BufferChangedEvent{
+        sequence: 1,
+        buffer: hidden,
+        source: {:lsp, :elixir_ls},
+        delta: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      }
+
+      assert {new_state, []} =
+               FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      # The copy still followed the edit.
+      assert Enum.map(
+               MingaEditor.HighlightSync.parser_fold_ranges(new_state, hidden),
+               &{&1.start_line, &1.end_line}
+             ) ==
+               [{11, 21}]
+    end
+
     test "an edit moves an extension's fold ranges in the window that holds them" do
       state = base_state()
       windows = state.workspace.windows
