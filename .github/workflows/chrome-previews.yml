@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       base_ref:
-        description: "Main/base revision to capture before the migration"
+        description: "Baseline revision on the default branch's history"
         required: true
         default: "main"
 
@@ -22,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       capture_required: ${{ steps.paths.outputs.capture_required }}
-      base_sha: ${{ steps.paths.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -30,6 +29,7 @@ jobs:
           # Compare the tested merge tree with its first parent, not a newer base tip with the raw PR branch.
           ref: ${{ github.sha }}
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Decide whether captures are required
         id: paths
@@ -78,8 +78,6 @@ jobs:
           value = "true" if required else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"capture_required={value}\n")
-              if event == "pull_request":
-                  output.write(f"base_sha={base_sha}\n")
           print(f"Preview capture required: {value}")
           PY
 
@@ -97,13 +95,30 @@ jobs:
         with:
           path: after
           ref: ${{ github.sha }}
+          # PRs need only the merge commit and its parents. Dispatch validates against the default branch's history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
 
-      # A separate base checkout preserves actual before production views.
-      # Fixtures and the preview-only target-membership repair are installed below.
-      - uses: actions/checkout@v4
-        with:
-          path: before
-          ref: ${{ needs.detect-changes.outputs.base_sha || inputs.base_ref }}
+      - name: Prepare the baseline worktree
+        working-directory: after
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Use the exact first parent that change detection compared against.
+            base_sha=$(git rev-parse --verify HEAD^1)
+          else
+            # An input can select an older trusted commit, but cannot introduce code outside default-branch history.
+            if ! base_sha=$(git rev-parse --verify "refs/remotes/origin/${BASE_REF#refs/heads/}^{commit}" 2>/dev/null); then
+              base_sha=$(git rev-parse --verify --end-of-options "$BASE_REF^{commit}")
+            fi
+            if ! git merge-base --is-ancestor "$base_sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
+              echo "Baseline revision must be in the default branch's history." >&2
+              exit 1
+            fi
+          fi
+          git worktree add --detach "$GITHUB_WORKSPACE/before" "$base_sha"
 
       - uses: erlef/setup-beam@v1
         with:
