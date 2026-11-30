@@ -243,12 +243,18 @@ defmodule MingaEditor.StatusBar.Data do
   defp minga_file(_state, _buf), do: {nil, false}
 
   @spec config_problem(EditorState.t() | map()) :: String.t() | nil
-  defp config_problem(%{feedback: %{config_problem: problem}}), do: problem
+  defp config_problem(%{feedback: %{config_problem: {%Minga.Config.LoadFailure{} = failure, _}}}),
+    do: failure.message
+
   defp config_problem(_state), do: nil
 
   @spec failed_language_servers(EditorState.t() | map()) :: [String.t()]
-  defp failed_language_servers(%{lsp: %{server_statuses: statuses}}) do
-    for {name, :crashed} <- statuses, do: to_string(name)
+  defp failed_language_servers(%{lsp: %MingaEditor.State.LSP{status: :error} = lsp}) do
+    lsp
+    |> MingaEditor.State.LSP.failed_servers()
+    |> Enum.map(fn {{name, _root}, _reason} -> Atom.to_string(name) end)
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   defp failed_language_servers(_state), do: []

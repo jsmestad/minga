@@ -969,7 +969,7 @@ title = "Blame for the current line or file"
 surfaces = ["editor", "gutter"]
 states = []
 frontends = ["macos", "tui"]
-status = "designed"
+status = "deferred"
 boards = { macos = "Batch4_git_blame.dc.html", tui = "Batch4_git_blame.dc.html" }
 exits = [
   { key = "K", click = "hover", to = "git.blame" },
@@ -978,7 +978,7 @@ exits = [
   { key = "SPC g B", click = "Close blame button in the column header", to = "edit.plain" },
   { key = "q", click = "close", to = "edit.plain" },
 ]
-notes = "One continuous column on the left, grouped by commit: author and relative age on each group's first line, a hairline between groups, every line (blank ones included) belongs to a commit. Lines Minga wrote form a group labelled Minga in the minga role, with the task in the K detail; uncommitted lines read You · now in the you role."
+notes = "Deferred to jsmestad/minga-git-extended#4. One continuous column on the left, grouped by commit: author and relative age on each group's first line, a hairline between groups, every line (blank ones included) belongs to a commit. Lines Minga wrote form a group labelled Minga in the minga role, with the task in the K detail; uncommitted lines read You · now in the you role."
 
 [[scenario]]
 id = "git.log"

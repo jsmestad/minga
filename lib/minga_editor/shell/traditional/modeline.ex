@@ -677,6 +677,8 @@ defmodule MingaEditor.Shell.Traditional.Modeline do
   # Errors never drop; warnings give way after Minga's words.
   # The count is the text; each frontend draws the severity's mark before it (SF Symbols on macOS, E and W in the TUI).
   @spec diagnostic_segments(context()) :: [Segment.t()]
+  defp diagnostic_segments(%{data: %{lsp_status: :error}}), do: []
+
   defp diagnostic_segments(%{data: %{diagnostic_counts: {errors, warnings, _info, _hints}}} = ctx) do
     [
       diagnostic_segment(ctx, :errors, errors, :failure, @never, "error"),

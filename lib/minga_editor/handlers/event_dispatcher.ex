@@ -13,6 +13,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   alias Minga.Events
   alias Minga.FileWatcher.ReadyEvent
   alias Minga.LSP.DocumentSyncedEvent
+  alias Minga.LSP.SyncServer
   alias Minga.Mode.ExtensionConfirmState
   alias MingaAgent.InferenceRoute.StatusChangedEvent
   alias MingaAgent.Session.ConnectionSnapshot
@@ -112,13 +113,19 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   def dispatch(
         state,
         :lsp_status_changed,
-        %Events.LspStatusEvent{name: name, status: status},
+        %Events.LspStatusEvent{} = event,
         _msg
       ) do
-    old_status = state.lsp.status
-    new_lsp = LSPState.update_server_status(state.lsp, name, status)
-    state = %{state | lsp: new_lsp}
-    if new_lsp.status != old_status, do: MingaEditor.schedule_render(state, 16), else: state
+    # A fresh crash needs a new offer even if the previous restart failed for the same reason.
+    case apply_lsp_status(state, event) do
+      new_lsp when new_lsp == state.lsp and event.status != :crashed ->
+        state
+
+      new_lsp ->
+        %{state | lsp: new_lsp}
+        |> Notifications.report_lsp_status(event)
+        |> MingaEditor.schedule_render(16)
+    end
   end
 
   # A language server's copy of a buffer's document advanced: its semantic tokens can be requested for that text.
@@ -492,6 +499,27 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   end
 
   # ── Private helpers ──────────────────────────────────────────────────────────
+
+  @spec apply_lsp_status(EditorState.t(), Events.LspStatusEvent.t()) :: LSPState.t()
+  defp apply_lsp_status(
+         state,
+         %Events.LspStatusEvent{
+           name: name,
+           status: :ready,
+           uri: "file://" <> root = uri,
+           reconciliation_ref: nil
+         } = event
+       ) do
+    if LSPState.failed_server?(state.lsp, {name, uri}) do
+      ref = make_ref()
+      SyncServer.reconcile_recovery({name, root}, ref)
+      LSPState.begin_reconciliation(state.lsp, {name, uri}, ref)
+    else
+      LSPState.update_server_status(state.lsp, event)
+    end
+  end
+
+  defp apply_lsp_status(state, event), do: LSPState.update_server_status(state.lsp, event)
 
   @spec option_source_matches?(GenServer.server(), GenServer.server()) :: boolean()
   defp option_source_matches?(source, server) when source == server, do: true
