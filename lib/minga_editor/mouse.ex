@@ -141,8 +141,29 @@ defmodule MingaEditor.Mouse do
       else: state
   end
 
+  def handle_text_event(state, %TextEvent{event_type: :press} = event, %TextTarget{} = target) do
+    if hidden_line?(state, target), do: state, else: apply_text_event(state, event, target)
+  end
+
   def handle_text_event(state, %TextEvent{} = event, %TextTarget{} = target),
     do: apply_text_event(state, event, target)
+
+  # A frontend sliding a fold shut still draws its lines, so a press can name a line the window has just hidden.
+  # Such a press is stale: acting on it would put the cursor on a line with no row.
+  @spec hidden_line?(state(), TextTarget.t()) :: boolean()
+  defp hidden_line?(state, %TextTarget{window_id: window_id, buffer: buffer, line: line}) do
+    case Map.get(state.workspace.windows.map, window_id) do
+      %Window{fold_map: fold_map} ->
+        fold_map
+        |> MingaEditor.DisplayMap.closed_folds(BufferDecorations.compose(state, buffer))
+        |> Enum.any?(fn {first, last} -> line > first and line <= last end)
+
+      _no_window ->
+        false
+    end
+  catch
+    :exit, _reason -> false
+  end
 
   # A click on a closed fold's capsule opens the fold whose header it is: the window's closed fold on that line, else
   # the closed decoration region that starts there. The header line is checked against the buffer's current version,

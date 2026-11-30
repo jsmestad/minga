@@ -830,6 +830,16 @@ public struct HiddenRowRanges: Sendable, Equatable {
         max(storeRowCount - hiddenRowCount, 0)
     }
 
+    /// This list without the range `removed`, if it holds it, and with `added` hidden as well, if it is not empty. Both must keep the list's spacing: `added` may not touch another range or the store's first row.
+    public func replacing(_ removed: Range<Int>, with added: Range<Int>) -> HiddenRowRanges {
+        var ranges = storeRanges.filter { $0 != removed }
+        if !added.isEmpty {
+            ranges.append(added)
+            ranges.sort { $0.lowerBound < $1.lowerBound }
+        }
+        return HiddenRowRanges(starts: ranges.map(\.lowerBound), ends: ranges.map(\.upperBound))
+    }
+
     /// Whether the row at `storeIndex` is hidden.
     public func isHidden(storeIndex: Int) -> Bool {
         let range = rangesStarting(atOrBefore: storeIndex)
@@ -958,6 +968,19 @@ public final class GUIWindowContent: Sendable {
     public let scrollPresentation: GUIScrollPresentation?
     /// Hidden store-row ranges of an unwrapped resident store. `.empty` for every other store, where store index and visible rank coincide.
     public let hiddenRows: HiddenRowRanges
+
+    /// The kind of frame that last wrote this window's rows. It never reaches the wire; the frontend reads it to tell a row splice from a replacement.
+    public enum RowsUpdate: Sendable, Equatable {
+        /// A complete 0x80 window content.
+        case keyframe
+        /// An A1 or legacy A2 complete row snapshot.
+        case snapshot
+        /// An A2 row splice against the previous store.
+        case splices
+    }
+
+    /// The frame that last wrote this window's rows. An A0 cursor delta keeps the rows, so it keeps this value.
+    public let rowsUpdate: RowsUpdate
 
     /// Rows the store presents: its size less the rows closed folds hide. Scroll bounds, the scrollbar and the rows drawn for a viewport count these.
     public var presentationRowCount: Int { hiddenRows.visibleRowCount(storeRowCount: rowStore.count) }
@@ -1179,6 +1202,7 @@ public final class GUIWindowContent: Sendable {
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
         self.hiddenRows = hiddenRows
+        self.rowsUpdate = .keyframe
         self.residentAnchorRank = Self.residentAnchor(in: store, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
@@ -1199,6 +1223,7 @@ public final class GUIWindowContent: Sendable {
          accessibilityCursor: GUIAccessibilityCursor?,
          accessibilitySelectionRanges: [GUIAccessibilityRange],
          hiddenRows: HiddenRowRanges,
+         rowsUpdate: RowsUpdate,
          resourceWeight: FrameResourceWeight) {
         self.renderIdentity = renderIdentity
         self.windowId = windowId
@@ -1220,6 +1245,7 @@ public final class GUIWindowContent: Sendable {
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
         self.hiddenRows = hiddenRows
+        self.rowsUpdate = rowsUpdate
         self.residentAnchorRank = Self.residentAnchor(in: rowStore, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
@@ -1245,6 +1271,27 @@ public final class GUIWindowContent: Sendable {
             accessibilityCursor: accessibilityCursor,
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
+            rowsUpdate: rowsUpdate,
+            resourceWeight: resourceWeight
+        )
+    }
+
+    /// The same rows and overlays with another hidden-row list, for a frontend-local presentation such as a fold that is still opening or closing. Nothing reads it as editor state.
+    public func presenting(hiddenRows presentedRows: HiddenRowRanges) -> GUIWindowContent {
+        GUIWindowContent(
+            windowId: windowId, fullRefresh: fullRefresh, contentEpoch: contentEpoch,
+            cursorVisible: cursorVisible, cursorRow: cursorRow, cursorCol: cursorCol,
+            cursorShape: cursorShape, scrollLeft: scrollLeft, rowStore: rowStore,
+            rowStoreOperationCounters: .init(), selection: selection,
+            searchMatches: searchMatches, diagnosticUnderlines: diagnosticUnderlines,
+            documentHighlights: documentHighlights, lineAnnotations: lineAnnotations,
+            paneGeometry: paneGeometry, cursorline: cursorline,
+            scrollPresentation: scrollPresentation, accessibilityLabel: accessibilityLabel,
+            accessibilityGeneration: accessibilityGeneration,
+            accessibilityCursor: accessibilityCursor,
+            accessibilitySelectionRanges: accessibilitySelectionRanges,
+            hiddenRows: presentedRows,
+            rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
     }
@@ -1294,6 +1341,7 @@ public final class GUIWindowContent: Sendable {
             },
             accessibilitySelectionRanges: accessibilitySelectionRanges,
             hiddenRows: hiddenRows,
+            rowsUpdate: rowsUpdate,
             resourceWeight: nextWeight
         )
     }
@@ -1546,6 +1594,7 @@ public final class GUIWindowContent: Sendable {
             accessibilitySelectionRanges: delta.accessibilitySelectionRanges,
             // An A1 or A2 frame names the complete list; an absent section means no hidden rows.
             hiddenRows: delta.hiddenRows ?? .empty,
+            rowsUpdate: delta.rowSplices == nil ? .snapshot : .splices,
             resourceWeight: resultingWeight
         )
     }

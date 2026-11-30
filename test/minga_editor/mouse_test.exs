@@ -902,6 +902,54 @@ defmodule MingaEditor.MouseTest do
       end
     end
 
+    # A frontend sliding a fold shut still draws its lines, so a press can name a line the window has just hidden.
+    test "a press on a line a closed window fold hides does nothing" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      hidden = text_target(state, buffer, BufferProcess.version(buffer), {1, 2})
+
+      for button <- [:left, :right, :middle] do
+        event = %{text_event(state, :press) | button: button}
+        pressed = Mouse.handle_text_event(state, event, hidden)
+
+        assert BufferProcess.cursor(buffer) == {3, 0}, "after a #{button} press"
+
+        assert FoldMap.fold_start?(
+                 SessionState.active_window_struct(pressed.workspace).fold_map,
+                 0
+               )
+      end
+    end
+
+    test "a press on a line a closed decoration fold hides does nothing, and its first line still takes one" do
+      {state, buffer} = start_mouse_state("agent output\nline two\nline three\nafter")
+
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, 0, 2, closed: true)
+        decs
+      end)
+
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      version = BufferProcess.version(buffer)
+
+      Mouse.handle_text_event(
+        state,
+        text_event(state, :press),
+        text_target(state, buffer, version, {2, 1})
+      )
+
+      assert BufferProcess.cursor(buffer) == {3, 0}
+
+      Mouse.handle_text_event(
+        state,
+        text_event(state, :press),
+        text_target(state, buffer, version, {0, 1})
+      )
+
+      assert BufferProcess.cursor(buffer) == {0, 1}
+    end
+
     test "a capsule from an older buffer version toggles nothing" do
       {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
       state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
