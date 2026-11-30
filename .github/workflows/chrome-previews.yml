@@ -22,19 +22,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       capture_required: ${{ steps.paths.outputs.capture_required }}
+      base_sha: ${{ steps.paths.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          # Compare the tested merge tree with its first parent, not a newer base tip with the raw PR branch.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
 
       - name: Decide whether captures are required
         id: paths
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 - <<'PY'
           import os
@@ -44,11 +44,22 @@ jobs:
           if event == "workflow_dispatch":
               required = True
           elif event == "pull_request":
+              parents = subprocess.check_output(["git", "show", "-s", "--format=%P", "HEAD"], text=True).split()
+              if len(parents) != 2:
+                  raise SystemExit("Expected the tested PR merge commit to have two parents")
+              base_sha = parents[0]
               changed = subprocess.check_output([
                   "git", "diff", "--name-only", "--no-renames", "-z",
-                  f'{os.environ["BASE_SHA"]}..{os.environ["HEAD_SHA"]}', "--",
+                  f"{base_sha}..HEAD", "--",
               ]).split(b"\0")
               relevant_files = {
+                  b".tool-versions",
+                  b"mix.exs",
+                  b"mix.lock",
+                  b"docs/protocol_schema.toml",
+                  b"mix/protocol_generator.ex",
+                  b"mix/tasks/protocol.gen.ex",
+                  b"scripts/install_xcodegen",
                   b"scripts/preview.sh",
                   b"scripts/preview_capture.py",
                   b"scripts/chrome_preview_evidence.py",
@@ -67,6 +78,8 @@ jobs:
           value = "true" if required else "false"
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"capture_required={value}\n")
+              if event == "pull_request":
+                  output.write(f"base_sha={base_sha}\n")
           print(f"Preview capture required: {value}")
           PY
 
@@ -83,14 +96,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: after
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
 
       # A separate base checkout preserves actual before production views.
       # Fixtures and the preview-only target-membership repair are installed below.
       - uses: actions/checkout@v4
         with:
           path: before
-          ref: ${{ github.event.pull_request.base.sha || inputs.base_ref }}
+          ref: ${{ needs.detect-changes.outputs.base_sha || inputs.base_ref }}
 
       - uses: erlef/setup-beam@v1
         with:
