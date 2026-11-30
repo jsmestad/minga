@@ -969,7 +969,7 @@ defmodule Minga.Buffer.Process do
   What the parser tells a buffer about its syntax, as plain data (`Syntax.parse()` names a parse):
 
     * `{:registered, generation}`: a new parser registration; the syntax starts over empty.
-    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, {:injections, ranges}}`, `{:result, parse, {:conceals, conceals}}`, `{:result, parse, :parse_complete}`: output of one parse. Line spans come first; a parse that sends no injection ranges or no conceals has none.
+    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, {:injections, ranges}}`, `{:result, parse, {:conceals, conceals}}`, `{:result, parse, {:folds, ranges}}`, `{:result, parse, :parse_complete}`: output of one parse. Line spans come first; a parse that sends no injection ranges, no conceals or no fold ranges has none.
     * `{:unavailable, generation}`: the parser turned the registration's syntax off.
     * `:parser_restarted`: a new parser program counts versions from 1 again.
     * `:unregistered`: the parser forgot the buffer.
@@ -981,6 +981,7 @@ defmodule Minga.Buffer.Process do
              | {:line_spans, Minga.Language.Highlight.LineSpans.lines()}
              | {:injections, [Minga.Language.Highlight.InjectionRange.t()]}
              | {:conceals, [conceal()]}
+             | {:folds, [Minga.Editing.Fold.Range.t()]}
              | :parse_complete}
           | {:unavailable, reference()}
           | :parser_restarted
@@ -989,7 +990,7 @@ defmodule Minga.Buffer.Process do
   @doc """
   Delivers parser output for the buffer's syntax. The buffer decides what is current and publishes `:buffer_syntax_changed` when its syntax changes.
 
-  Injection ranges stay with the buffer and publish nothing. Tree-sitter conceals go to the buffer's own `:ts_conceal` decorations, and a change to them publishes `:buffer_conceals_changed` so a frame shows it.
+  Injection ranges stay with the buffer and publish nothing. Tree-sitter conceals go to the buffer's own `:ts_conceal` decorations, and a change to them publishes `:buffer_conceals_changed` so a frame shows it. Fold ranges are published with the syntax, but taking them publishes nothing at once: the parse's completion, which follows them, publishes them.
 
   One sender delivers in order, so a registration reaches the buffer before the results of the parse it schedules.
   """
@@ -4642,14 +4643,14 @@ defmodule Minga.Buffer.Process do
 
   # The buffer alone decides which parse result is current. A syntax that changed is published at once: this is a
   # handle_info turn, so no caller waits on it, and every :buffer_changed of the edits up to now was queued before it.
-  # Injection ranges change nothing a subscriber holds, so they are not published.
+  # Injection ranges change nothing a subscriber holds, so they are not published. Fold ranges are published by the
+  # parse's completion, which follows them, so taking them adds no publication of its own.
   @spec receive_syntax(state(), syntax_delivery()) :: state()
-  defp receive_syntax(state, {:result, parse, {:injections, ranges}}) do
-    case Syntax.accept_injections(state.syntax, parse, ranges) do
-      {:accepted, syntax} -> %{state | syntax: syntax}
-      :stale -> state
-    end
-  end
+  defp receive_syntax(state, {:result, parse, {:injections, ranges}}),
+    do: take_silently(state, Syntax.accept_injections(state.syntax, parse, ranges))
+
+  defp receive_syntax(state, {:result, parse, {:folds, ranges}}),
+    do: take_silently(state, Syntax.accept_folds(state.syntax, parse, ranges))
 
   defp receive_syntax(state, {:result, parse, {:conceals, conceals}}) do
     case Syntax.accept_conceals(state.syntax, parse) do
@@ -4678,6 +4679,10 @@ defmodule Minga.Buffer.Process do
         state
     end
   end
+
+  @spec take_silently(state(), {:accepted, Syntax.t()} | :stale) :: state()
+  defp take_silently(state, {:accepted, syntax}), do: %{state | syntax: syntax}
+  defp take_silently(state, :stale), do: state
 
   # Places the conceals of `parse`, read from the text at its sequence, on the text now. A conceal an edit since
   # touched is dropped; with those edits gone from the log, none is placed. The next parse places them again.

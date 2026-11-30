@@ -674,8 +674,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       win_id = state.workspace.windows.active
       window = Map.fetch!(state.workspace.windows.map, win_id)
-      window = EditorWindow.set_fold_ranges(window, [FoldRange.new!(5, 20)])
-      window = EditorWindow.fold_at(window, 5)
+      window = EditorWindow.set_extension_fold_ranges(window, [FoldRange.new!(5, 20)], [])
+      window = EditorWindow.fold_at(window, 5, [])
 
       state =
         %{
@@ -701,8 +701,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       win_id = state.workspace.windows.active
       window = Map.fetch!(state.workspace.windows.map, win_id)
-      window = EditorWindow.set_fold_ranges(window, [FoldRange.new!(5, 20)])
-      window = EditorWindow.fold_at(window, 5)
+      window = EditorWindow.set_extension_fold_ranges(window, [FoldRange.new!(5, 20)], [])
+      window = EditorWindow.fold_at(window, 5, [])
 
       state =
         %{
@@ -876,7 +876,9 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       window = Map.fetch!(state.workspace.windows.map, id)
 
       window =
-        window |> EditorWindow.set_fold_ranges([FoldRange.new!(0, 2)]) |> EditorWindow.fold_at(0)
+        window
+        |> EditorWindow.set_extension_fold_ranges([FoldRange.new!(0, 2)], [])
+        |> EditorWindow.fold_at(0, [])
 
       windows = %{state.workspace.windows | map: Map.put(state.workspace.windows.map, id, window)}
 
@@ -1476,8 +1478,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     test "fold-start rows use stable ids for window folds" do
       state = gui_state(content: "line 1\nline 2\nline 3")
       window = Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
-      window = EditorWindow.set_fold_ranges(window, [FoldRange.new!(0, 2)])
-      window = EditorWindow.fold_at(window, 0)
+      window = EditorWindow.set_extension_fold_ranges(window, [FoldRange.new!(0, 2)], [])
+      window = EditorWindow.fold_at(window, 0, [])
 
       windows =
         Windows.set_map(
@@ -1508,8 +1510,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       window =
         state.workspace.windows.map
         |> Map.fetch!(active)
-        |> EditorWindow.set_fold_ranges([FoldRange.new!(0, 2)])
-        |> EditorWindow.fold_at(0)
+        |> EditorWindow.set_extension_fold_ranges([FoldRange.new!(0, 2)], [])
+        |> EditorWindow.fold_at(0, [])
 
       windows =
         Windows.set_map(
@@ -1528,8 +1530,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       state = gui_state(content: "line 1\nline 2\nline 3")
       buffer = state.workspace.buffers.active
       window = Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
-      window = EditorWindow.set_fold_ranges(window, [FoldRange.new!(0, 2)])
-      window = EditorWindow.fold_at(window, 0)
+      window = EditorWindow.set_extension_fold_ranges(window, [FoldRange.new!(0, 2)], [])
+      window = EditorWindow.fold_at(window, 0, [])
 
       windows =
         Windows.set_map(
@@ -1587,8 +1589,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       win_id = state.workspace.windows.active
       window = Map.fetch!(state.workspace.windows.map, win_id)
-      window = EditorWindow.set_fold_ranges(window, [FoldRange.new!(1, 3)])
-      window = EditorWindow.fold_at(window, 1)
+      window = EditorWindow.set_extension_fold_ranges(window, [FoldRange.new!(1, 3)], [])
+      window = EditorWindow.fold_at(window, 1, [])
 
       windows =
         Windows.set_map(
@@ -1677,8 +1679,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       window =
         state.workspace.windows.map
         |> Map.fetch!(win_id)
-        |> EditorWindow.set_fold_ranges([FoldRange.new!(1, 3)])
-        |> EditorWindow.fold_at(1)
+        |> EditorWindow.set_extension_fold_ranges([FoldRange.new!(1, 3)], [])
+        |> EditorWindow.fold_at(1, [])
 
       windows =
         Windows.set_map(

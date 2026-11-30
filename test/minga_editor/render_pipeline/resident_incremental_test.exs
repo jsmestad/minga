@@ -1093,10 +1093,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       ranges = Enum.map(folds, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
 
       update_active_window(state, editor, fn window ->
-        Enum.reduce(folds, MingaEditor.Window.set_fold_ranges(window, ranges), fn {first, _last},
-                                                                                  window ->
-          MingaEditor.Window.fold_at(window, first)
-        end)
+        Enum.reduce(
+          folds,
+          MingaEditor.Window.set_extension_fold_ranges(window, ranges, []),
+          fn {first, _last}, window ->
+            MingaEditor.Window.fold_at(window, first, [])
+          end
+        )
       end)
     end
 
@@ -3020,8 +3023,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       window =
         editor.workspace.windows.map
         |> Map.fetch!(id)
-        |> MingaEditor.Window.set_fold_ranges([Minga.Editing.Fold.Range.new!(first, last)])
-        |> MingaEditor.Window.fold_at(first)
+        |> MingaEditor.Window.set_extension_fold_ranges(
+          [Minga.Editing.Fold.Range.new!(first, last)],
+          []
+        )
+        |> MingaEditor.Window.fold_at(first, [])
 
       windows = MingaEditor.State.Windows.replace_window(editor.workspace.windows, id, window)
       %{editor | workspace: SessionState.set_windows(editor.workspace, windows)}

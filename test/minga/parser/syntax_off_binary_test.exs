@@ -69,7 +69,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     assert text =~ "until it is reopened or :reload-highlights runs"
     assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
 
-    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+    await_withdrawn(bad)
 
     # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
     for good <- [good_json, good_toml], do: await_records(good)
@@ -81,7 +81,6 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, 0, "# still bad\n")
     refute_receive {:minga_highlight, {:parser_crashed, _index, _buffers}}, 1_000
-    refute_received {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}
 
     refute_received {:minga_event, :buffer_syntax_changed,
                      %Events.BufferSyntaxEvent{buffer: ^bad}}
@@ -123,7 +122,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     assert_gone(os_pid)
 
     assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
-    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+    await_withdrawn(bad)
 
     await_records(good)
     assert syntax_off?(server, bad)
@@ -169,6 +168,16 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
                    5_000
 
     if Syntax.has_records?(syntax), do: syntax, else: await_records(buffer)
+  end
+
+  # The buffer's publication of the syntax the parser turned off: settled, with no records.
+  defp await_withdrawn(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
+                   5_000
+
+    unless Syntax.parse_settled?(syntax) and not Syntax.has_records?(syntax),
+      do: await_withdrawn(buffer)
   end
 
   # Every publication the buffer has made so far; the call returns after the buffer sent them.

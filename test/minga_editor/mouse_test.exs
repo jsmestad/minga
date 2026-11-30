@@ -1508,10 +1508,11 @@ defmodule MingaEditor.MouseTest do
             then(state.workspace, fn workspace ->
               MingaEditor.Session.State.set_windows(
                 workspace,
-                MingaEditor.State.Windows.set_fold_ranges(
+                MingaEditor.State.Windows.set_extension_fold_ranges(
                   state.workspace.windows,
                   state.workspace.windows.active,
-                  ranges
+                  ranges,
+                  []
                 )
               )
             end)
@@ -1530,7 +1531,8 @@ defmodule MingaEditor.MouseTest do
                 MingaEditor.State.Windows.fold_at(
                   state.workspace.windows,
                   state.workspace.windows.active,
-                  line
+                  line,
+                  []
                 )
               )
             end)

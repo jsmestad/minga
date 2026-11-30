@@ -226,7 +226,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
         )
       end
 
-      send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}, {50, 70}]}})
+      Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}, {50, 70}])
       send_keys_sync(ctx, "121Gzzlh")
       ctx
     end

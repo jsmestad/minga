@@ -21,7 +21,7 @@ defmodule Minga.Storyboard.SessionParserTest do
     state = Minga.Test.EditorCase.editor_state(session.ctx)
     window = Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
 
-    assert window.fold_ranges != [],
+    assert MingaEditor.HighlightSync.fold_ranges(state, window) != [],
            "the session settled before the parse's fold ranges arrived; its frames draw no fold marks"
 
     Session.stop(session)

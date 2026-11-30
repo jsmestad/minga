@@ -127,12 +127,16 @@ window_id = active_window.().id
 step = if folds > 0, do: div(line_count, folds), else: line_count
 ranges = for index <- 0..(folds - 1)//1, do: {index * step + 10, index * step + 10 + hidden}
 
-# Dropping every fold range opens every fold, so a second run in the same editor starts from no folds.
-send(editor, {:minga_highlight, {:fold_ranges, buffer, []}})
-:sys.get_state(editor)
+# The ranges are given as an extension gives them. Dropping every range first opens every fold, so a second run in
+# the same editor starts from no folds.
+Minga.API.set_fold_ranges([], editor)
 Process.sleep(300)
-send(editor, {:minga_highlight, {:fold_ranges, buffer, ranges}})
-:sys.get_state(editor)
+
+Minga.API.set_fold_ranges(
+  Enum.map(ranges, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end),
+  editor
+)
+
 Process.sleep(300)
 
 for {first, _last} <- ranges do

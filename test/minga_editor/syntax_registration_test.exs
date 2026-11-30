@@ -95,6 +95,65 @@ defmodule MingaEditor.SyntaxRegistrationTest do
     end
   end
 
+  describe "fold ranges come from the buffer" do
+    test "a new split shows the buffer's fold ranges at once, without waiting for a parse" do
+      ctx = open_file("sample.ex", @source)
+
+      state =
+        wait_until(ctx, &(fold_ranges(&1, ctx.buffer) != []),
+          message: "the parse never reported folds"
+        )
+
+      ranges = fold_ranges(state, ctx.buffer)
+
+      send_ex_sync(ctx, "vsplit")
+      state = editor_state(ctx)
+
+      showing =
+        for {_id, %MingaEditor.Window{content: {:buffer, buffer}} = window} <-
+              state.workspace.windows.map,
+            buffer == ctx.buffer,
+            do: HighlightSync.fold_ranges(state, window)
+
+      assert showing == [ranges, ranges]
+    end
+
+    test ":reload-highlights reparses the same text and keeps a closed fold closed" do
+      ctx = open_file("sample.ex", @source)
+
+      wait_until(ctx, &(fold_ranges(&1, ctx.buffer) != []),
+        message: "the parse never reported folds"
+      )
+
+      send_keys_sync(ctx, "gg")
+      send_keys_sync(ctx, "zc")
+      [closed] = closed_folds(ctx)
+
+      send_ex_sync(ctx, "reload-highlights")
+      await_colors(ctx)
+
+      wait_until(ctx, fn state -> closed_folds(state) == [closed] end,
+        message: "the reparse did not close the fold again"
+      )
+    end
+
+    test "a file type change never shows a fold range of the old language" do
+      ctx = open_file("sample.ex", @source)
+
+      wait_until(ctx, &(fold_ranges(&1, ctx.buffer) != []),
+        message: "the parse never reported folds"
+      )
+
+      old_generation = Syntax.parser_generation(Minga.Buffer.syntax(ctx.buffer))
+
+      send_ex_sync(ctx, "setf ruby")
+      copy = Highlight.syntax(highlight(ctx))
+
+      # The copy is empty until the new registration's first parse publishes; any ranges it has are that parse's.
+      refute Syntax.parser_generation(copy) == old_generation
+    end
+  end
+
   describe "tree-sitter conceals" do
     test "conceals the buffer places draw a frame, and show at the characters they name" do
       ctx = open_file("sample.ex", @source)
@@ -175,6 +234,10 @@ defmodule MingaEditor.SyntaxRegistrationTest do
       send(editor, {:minga_input, {:ready, ctx.width, ctx.height}})
 
       await_colors(restarted)
+
+      wait_until(restarted, &(fold_ranges(&1, ctx.buffer) != []),
+        message: "the restarted Editor never got the buffer's fold ranges back"
+      )
     end
   end
 
@@ -259,11 +322,13 @@ defmodule MingaEditor.SyntaxRegistrationTest do
     Highlight.has_line_spans?(highlight) and Highlight.parse_settled?(highlight)
   end
 
-  defp fold_ranges(state, buffer) do
-    Enum.find_value(state.workspace.windows.map, [], fn
-      {_id, %MingaEditor.Window{content: {:buffer, ^buffer}, fold_ranges: ranges}} -> ranges
-      _other -> nil
-    end)
+  defp fold_ranges(state, buffer), do: HighlightSync.parser_fold_ranges(state, buffer)
+
+  defp closed_folds(%{editor: _} = ctx), do: closed_folds(editor_state(ctx))
+
+  defp closed_folds(state) do
+    window = MingaEditor.State.Windows.active_struct(state.workspace.windows)
+    Enum.map(MingaEditor.FoldMap.folds(window.fold_map), &{&1.start_line, &1.end_line})
   end
 
   defp stop_buffer(pid) do

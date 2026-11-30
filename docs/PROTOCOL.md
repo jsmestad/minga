@@ -611,7 +611,7 @@ Total size: 13 + source_len bytes.
 
 A parse that produces no highlight (no language, no highlight query, or a failed parse or highlight query) sends `highlight_line_spans` with every line empty and no `highlight_names`. The other messages follow as above, except that fold ranges need a tree: a buffer with no language, or a parse that failed, sends none. A parse that its time budget stopped ends with `budget_exceeded` instead; see that section.
 
-**Staleness.** `Minga.Parser.Manager` drops a `highlight_line_spans`, `conceal_spans` or `fold_ranges` for a version that is neither in flight nor the last one completed. `highlight_names` and `injection_ranges` carry no version, so the Manager gives them the version of the parse in flight, or of the last one completed. The editor accepts an event only for the buffer's current registration generation and a version no older than the last one it accepted. It then accepts a highlight result only when its line store has not already moved past the buffer change sequence that the parse read. See [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
+**Staleness.** `Minga.Parser.Manager` drops a `highlight_line_spans`, `conceal_spans` or `fold_ranges` for a version that is neither in flight nor the last one completed. `highlight_names` and `injection_ranges` carry no version, so the Manager gives them the version of the parse in flight, or of the last one completed. Every other event of a buffer's parse goes to the buffer process, which accepts it only for its current registration generation, a parse version no older than the last one it accepted, and a buffer change sequence no older than the one its records were parsed from. See [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 ### `0x22` set_highlight_query
 
@@ -826,7 +826,7 @@ ranges:    [count]       start_line:u32, end_line:u32 for each range
 
 Total size: 13 + count × 8 bytes.
 
-**Behavior:** The parser runs the fold query after it has written the highlight result, so folds never delay highlights, and sends this message before `parse_complete`. Each range covers a captured node that spans at least two lines: `start_line` and `end_line` are the node's first and last line, 0-indexed and inclusive. A language without a fold query sends no fold ranges. Because the ranges are line numbers in the text the parse read, the editor gives them to every window that shows the buffer together with that text's buffer change sequence, and a window that has already followed a newer change keeps what it has. A parse its budget stopped in the fold query sends no fold ranges.
+**Behavior:** The parser runs the fold query after it has written the highlight result, so folds never delay highlights, and sends this message before `parse_complete`. Each range covers a captured node that spans at least two lines: `start_line` and `end_line` are the node's first and last line, 0-indexed and inclusive. A language without a fold query sends no fold ranges. Because the ranges are line numbers in the text the parse read, the buffer process takes them only from the parse whose records it holds, and publishes them with the parse's completion; the editor carries them through the edits since to the text it has, and every window that shows the buffer folds by them. A parse its budget stopped in the fold query sends no fold ranges.
 
 ### `0x3A` conceal_spans
 
@@ -850,7 +850,7 @@ replacement:     [replacement_len]u8  text shown in place of the range; empty hi
 
 Total size: 13 bytes plus 10 + replacement_len for each span.
 
-**Behavior:** A conceal span comes from a `@conceal` capture of the outer language's highlight query whose pattern sets `#set! conceal "X"`; that capture makes no highlight span. The parser sends this message after `highlight_line_spans`, and only when the result has at least one conceal span. The buffer process replaces its tree-sitter conceals with the new ones, carried through the edits made since the parse read the text (see [Injected regions and conceals stay in the buffer](ARCHITECTURE.md#highlighting-and-edits)). A result with no conceal spans sends nothing, so the buffer takes a `parse_complete` without them as a parse with no conceals and removes the earlier ones.
+**Behavior:** A conceal span comes from a `@conceal` capture of the outer language's highlight query whose pattern sets `#set! conceal "X"`; that capture makes no highlight span. The parser sends this message after `highlight_line_spans`, and only when the result has at least one conceal span. The buffer process replaces its tree-sitter conceals with the new ones, carried through the edits made since the parse read the text (see [Injected regions, conceals and fold ranges come from the buffer](ARCHITECTURE.md#highlighting-and-edits)). A result with no conceal spans sends nothing, so the buffer takes a `parse_complete` without them as a parse with no conceals and removes the earlier ones.
 
 ### `0x42` request_textobject_target
 
@@ -1015,7 +1015,7 @@ version:    u32          version from the parse request
 
 Total size: 9 bytes.
 
-**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans and injection ranges follow; the fold query runs only after they are written, and its fold ranges follow them. `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the editor records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)). A parse stopped by its time budget ends with `budget_exceeded` instead of `parse_complete`.
+**Behavior:** A parse sends `highlight_names` and `highlight_line_spans` first, so highlights reach the screen as early as possible. Its conceal spans and injection ranges follow; the fold query runs only after they are written, and its fold ranges follow them. `parse_complete` comes last. Text object targets and document symbols are not part of a parse: the BEAM asks for them with `request_textobject_target` and `request_document_symbols`. The BEAM admits the buffer's next parse only after `parse_complete`, and the buffer process records the parse as complete, so it knows no more results of that version are on their way. Before this message existed, the highlights ended a parse and the fold ranges that followed could miss the frame the highlights scheduled ([#4314](https://github.com/jsmestad/minga/issues/4314)). A parse stopped by its time budget ends with `budget_exceeded` instead of `parse_complete`.
 
 ### `0x45` budget_exceeded
 
@@ -1032,7 +1032,7 @@ Total size: 10 bytes.
 
 **What may precede it.** A parse stopped before its highlight result was complete (in the parse itself, an injected layer, or a highlight or injection query) sends `budget_exceeded` and nothing else. A parse stopped after its highlights were written, in the fold query, has already sent `highlight_names`, `highlight_line_spans`, its conceal spans and its injection ranges; it sends no fold ranges and no `parse_complete`, only `budget_exceeded`. Highlights are never held back for the fold query, because time to highlights is what the editor waits on. A stopped request sends no answer, only `budget_exceeded`.
 
-**Behavior:** After a stopped parse the parser holds no tree, injected trees or injection ranges for the buffer. Its source keeps the text of the stopped command, which for `edit_buffer` is the patched text, so the BEAM must send `parse_buffer` before any `edit_buffer` for that buffer. Every other buffer's state is untouched, and the parser answers the next command as usual. A stopped request leaves the buffer's tree as it was. `Minga.Parser.Manager` turns syntax off for a buffer whose parse was stopped, so it is not parsed again until it is registered again or `:parser-restart` runs, and sends the editor `{:syntax_unavailable, buffer, generation}`, which reaches it after any highlight events of the stopped parse and clears them. It answers a stopped request `nil` and remembers nothing, so the next request is sent as usual; see "When the parser fails" in [ARCHITECTURE.md](ARCHITECTURE.md#when-the-parser-fails).
+**Behavior:** After a stopped parse the parser holds no tree, injected trees or injection ranges for the buffer. Its source keeps the text of the stopped command, which for `edit_buffer` is the patched text, so the BEAM must send `parse_buffer` before any `edit_buffer` for that buffer. Every other buffer's state is untouched, and the parser answers the next command as usual. A stopped request leaves the buffer's tree as it was. `Minga.Parser.Manager` turns syntax off for a buffer whose parse was stopped, so it is not parsed again until it is registered again or `:parser-restart` runs, and tells the buffer its syntax is off for the registration's generation, which reaches it after any highlight events of the stopped parse and clears them. It answers a stopped request `nil` and remembers nothing, so the next request is sent as usual; see "When the parser fails" in [ARCHITECTURE.md](ARCHITECTURE.md#when-the-parser-fails).
 
 ---
 
@@ -1070,7 +1070,7 @@ Total size: 4 + msg_len bytes.
 
 **Malformed payloads:** If a payload is too short for its opcode's expected format, the receiver should log a warning and discard the message.
 
-**Stale highlight results:** The BEAM checks a parser event's registration generation and parse version first, then compares a highlight result's buffer change sequence with the editor's line store, so a result for text the buffer has left never replaces current highlights. See `parse_buffer` and [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
+**Stale highlight results:** The buffer process checks a parser event's registration generation, the buffer change sequence the parse read and its parse version, so a result for text the buffer has left never replaces current highlights. See `parse_buffer` and [Following edits before the result arrives](ARCHITECTURE.md#highlighting-and-edits).
 
 **Protocol version mismatches:** If a frontend's handshake `protocol_version` does not match the BEAM's compiled-in version, the BEAM does not mark the frontend ready and sends a single `protocol_error` (0x18) instead of streaming render frames. See "Protocol Version Negotiation".
 

@@ -7,6 +7,7 @@ defmodule Minga.Parser.ManagerTest do
 
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Buffer.Syntax
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Events.BufferSyntaxEvent
   alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
@@ -88,35 +89,38 @@ defmodule Minga.Parser.ManagerTest do
     end
   end
 
-  # The buffer takes a parse's highlights, and subscribers its fold ranges; parse_complete is the last message of every
-  # parse, so the editor has the parse's fold ranges and conceals when it learns the parse is done (#4314).
+  # Every output of a parse goes to the buffer, and parse_complete is the last message of every parse, so the buffer
+  # has the parse's fold ranges and conceals when it learns the parse is done and publishes them (#4314). Subscribers
+  # hear nothing of a buffer's parse.
   describe "parse completion" do
-    test "a full parse gives the buffer its line spans and subscribers its fold ranges, and parse_complete comes last" do
+    test "a full parse gives the buffer its line spans and fold ranges, and its completion publishes them" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, "defmodule Foo do\n  def bar do\n    :ok\n  end\nend\n")
-
-      kinds = parse_results(buffer)
-      assert :fold_ranges in kinds
-      refute :highlight_line_spans in kinds
-      refute :highlight_names in kinds
 
       # One highlight result per parse (#4475), which the buffer publishes as it takes it.
       syntax = await_syntax(buffer, &Syntax.parse_settled?/1)
       assert syntax.result == 1
       assert Syntax.has_records?(syntax)
+      assert Syntax.folds(syntax) != []
+      refute_received {:minga_highlight, {:buffer_event, _buffer, _correlation, _payload}}
     end
 
-    test "an edit's parse ends with parse_complete after its fold ranges" do
+    test "an edit's parse publishes its fold ranges with its completion" do
       server = start_parser_manager()
-      :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, "defmodule Foo do\n  def foo do\n    :ok\n  end\nend\n")
-      _first = parse_results(buffer)
+      first = await_syntax(buffer, &Syntax.parse_settled?/1)
 
-      :ok = Minga.Buffer.apply_edit(buffer, 1, 6, 1, 8, "bar")
+      :ok = Minga.Buffer.apply_edit(buffer, 0, 0, 0, 0, "\n")
 
-      kinds = parse_results(buffer)
-      assert :fold_ranges in kinds
+      edited =
+        await_syntax(
+          buffer,
+          &(Syntax.parse_settled?(&1) and Syntax.sequence(&1) > Syntax.sequence(first))
+        )
+
+      assert Enum.map(Syntax.folds(edited), &(&1.start_line - 1)) ==
+               Enum.map(Syntax.folds(first), & &1.start_line)
     end
 
     test "a parse's line spans reach the buffer with the parse's correlation, one per line of its text" do
@@ -235,15 +239,10 @@ defmodule Minga.Parser.ManagerTest do
 
       send_parse_complete(manager, port, first_id, 1)
 
-      # Both messages come from Manager to this test; match either to check their actual order.
-      assert_receive message when elem(message, 0) in [:request_sync_snapshot, :minga_highlight],
-                     2_000
+      assert_receive {:request_sync_snapshot, :full, ^manager, second_token}, 2_000
 
-      assert {:request_sync_snapshot, :full, ^manager, second_token} = message
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^first,
-                       %EventCorrelation{generation: ^generation, version: 1}, :parse_complete}},
+      assert_receive {:syntax_delivered, ^first,
+                      {:result, {^generation, 1, _sequence}, :parse_complete}},
                      2_000
 
       send_snapshot(manager, second, second_token, "defmodule Second do\nend\n")
@@ -253,7 +252,7 @@ defmodule Minga.Parser.ManagerTest do
                      2_000
     end
 
-    test "a parse's injection ranges and conceals reach the buffer with its correlation, before its completion" do
+    test "a parse's injection ranges, conceals and fold ranges reach the buffer with its correlation, before its completion" do
       # cat accepts writes without completing a parse, so the test sends each parser event.
       server = start_parser_manager(parser_path: System.find_executable("cat"))
       :ok = Manager.subscribe(server)
@@ -283,6 +282,13 @@ defmodule Minga.Parser.ManagerTest do
          {:data, <<Opcodes.conceal_spans(), id::32, 1::32, 1::32, 0::32, 1::32, 1::16, "y">>}}
       )
 
+      # Two fold ranges, the second a single line that folds nothing.
+      send(
+        manager,
+        {port,
+         {:data, <<Opcodes.fold_ranges(), id::32, 1::32, 2::32, 0::32, 2::32, 3::32, 3::32>>}}
+      )
+
       send_parse_complete(manager, port, id, 1)
 
       parse = {generation, 1, 1}
@@ -299,16 +305,12 @@ defmodule Minga.Parser.ManagerTest do
                        {:conceals, [%{start_byte: 0, end_byte: 1, replacement: "y"}]}}},
                      2_000
 
-      assert_receive {:syntax_delivered, ^buffer, {:result, ^parse, :parse_complete}}, 2_000
-
-      assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+      assert_receive {:syntax_delivered, ^buffer,
+                      {:result, ^parse, {:folds, [%FoldRange{start_line: 0, end_line: 2}]}}},
                      2_000
 
-      refute_received {:minga_highlight,
-                       {:buffer_event, ^buffer, _correlation, {:injection_ranges, _}}}
-
-      refute_received {:minga_highlight,
-                       {:buffer_event, ^buffer, _correlation, {:conceal_spans, _}}}
+      assert_receive {:syntax_delivered, ^buffer, {:result, ^parse, :parse_complete}}, 2_000
+      refute_received {:minga_highlight, {:buffer_event, ^buffer, _correlation, _payload}}
     end
 
     test "parser-side parse failure emits completion and leaves the registration pumpable" do
@@ -323,16 +325,12 @@ defmodule Minga.Parser.ManagerTest do
 
       # A language the parser lacks gives one line with no records.
       assert LineSpans.lines(Syntax.line_store(await_lines(buffer))) == {""}
-
-      assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
-                     2_000
+      settled = await_syntax(buffer, &Syntax.parse_settled?/1)
 
       assert :ok = Manager.request_parse(buffer, server)
 
       assert LineSpans.lines(Syntax.line_store(await_lines(buffer))) == {""}
-
-      assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
-                     2_000
+      assert await_syntax(buffer, &Syntax.parse_settled?/1).version > settled.version
     end
 
     test "parser-requested recovery autonomously forces a fresh full parse" do
@@ -427,8 +425,7 @@ defmodule Minga.Parser.ManagerTest do
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
 
       # The buffer is told it has no highlights, and it is not parsed again until it is registered again.
-      assert_receive {:syntax_delivered, ^buffer, {:unavailable, generation}}
-      assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, ^generation}}
+      assert_receive {:syntax_delivered, ^buffer, {:unavailable, _generation}}
 
       :sys.get_state(server)
       refute_received {:snapshot_requested, ^buffer, _, _, _}
@@ -770,21 +767,5 @@ defmodule Minga.Parser.ManagerTest do
 
   defp parser_path do
     Path.expand("../../../zig/zig-out/bin/minga-parser", __DIR__)
-  end
-
-  # The kinds of this buffer's parser events, in arrival order, through the parse_complete that ends one parse.
-  defp parse_results(buffer, kinds \\ []) do
-    receive do
-      {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}} ->
-        Enum.reverse(kinds)
-
-      {:minga_highlight, {:buffer_event, ^buffer, _correlation, {kind, _payload}}} ->
-        parse_results(buffer, [kind | kinds])
-    after
-      2_000 ->
-        flunk(
-          "no parse_complete ended the parse; results so far: #{inspect(Enum.reverse(kinds))}"
-        )
-    end
   end
 end

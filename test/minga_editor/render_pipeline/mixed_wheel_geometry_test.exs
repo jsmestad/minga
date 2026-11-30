@@ -48,7 +48,11 @@ defmodule MingaEditor.RenderPipeline.MixedWheelGeometryTest do
     assert {:ok, :none} = BufferProcess.set_option(buffer, :line_numbers, :none)
 
     window = editor.workspace.windows.map[id]
-    window = window |> Window.set_fold_ranges([FoldRange.new!(3, 30)]) |> Window.fold_at(3)
+
+    window =
+      window
+      |> Window.set_extension_fold_ranges([FoldRange.new!(3, 30)], [])
+      |> Window.fold_at(3, [])
 
     workspace =
       SessionState.set_windows(

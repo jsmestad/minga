@@ -12,9 +12,11 @@ defmodule Minga.Buffer.Syntax do
 
   The copy follows each buffer change with `apply_buffer_change/3`, so its lines stay on their characters between results. `adopt/3` takes a publication of the buffer's syntax together with the buffer's edits since the publication's sequence: it carries the published records through those edits to the copy's sequence and compares them with the copy line by line, so only lines whose records changed are stamped. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. Every adopted result advances `result`, and a store that no longer has a line for each line of the text takes a new `identity`, so a renderer can tell which lines to repaint.
 
-  ## Injection ranges and conceals
+  ## Injection ranges, conceals and fold ranges
 
-  A parse also reports which embedded language is where (injection ranges) and which characters tree-sitter conceals. Both stay with the buffer and are never published: `for_publication/1` strips the ranges from what the buffer publishes. `accept_injections/3` and `accept_conceals/2` take them only from the parse whose records the store holds, so they describe the text at the store's sequence; the parser always sends a parse's line spans first. The ranges keep the sequence of the parse they came from (`injected`), and `injected_language_at/4` maps a position of the current text back through the buffer's edits to that text. The buffer applies the conceals to its own decorations; this syntax remembers only the parse they came from (`concealed`). A completed parse that holds the records and sent neither has none, so its completion withdraws the old ones. A registration, an unregistration, a cleared syntax and a parser restart withdraw them too.
+  A parse also reports which embedded language is where (injection ranges), which characters tree-sitter conceals, and which line ranges fold (`folds`). `accept_injections/3`, `accept_conceals/2` and `accept_folds/3` take them only from the parse whose records the store holds, so they describe the text at the store's sequence; the parser always sends a parse's line spans first. Each keeps the parse it came from (`injected`, `concealed`, `folded`), so when a later parse's records replace the store before its own outputs arrive, they still say which text they describe. A completed parse that holds the records and sent none of one kind has none, so its completion withdraws the old ones. A registration, an unregistration, a cleared syntax and a parser restart withdraw them too.
+
+  Injection ranges stay with the buffer and are never published: `for_publication/1` strips them from what the buffer publishes, and `injected_language_at/4` maps a position of the current text back through the buffer's edits to the text they describe. The buffer applies the conceals to its own decorations; this syntax remembers only the parse they came from. Fold ranges are published: the Editor's copy follows them through each buffer change, as it follows its line records, and every window showing the buffer reads them from the copy.
 
   ## Parser correlation
 
@@ -23,6 +25,7 @@ defmodule Minga.Buffer.Syntax do
 
   alias Minga.Buffer.ChangeLog
   alias Minga.Buffer.EditDelta
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.LineSpans.Record
@@ -39,7 +42,9 @@ defmodule Minga.Buffer.Syntax do
             source: nil,
             injections: [],
             injected: nil,
-            concealed: nil
+            concealed: nil,
+            folds: [],
+            folded: nil
 
   @typedoc "The parse a result belongs to: its registration generation, its version, and the buffer change sequence it read."
   @type parse :: {generation :: reference(), version :: non_neg_integer(), ChangeLog.sequence()}
@@ -68,7 +73,9 @@ defmodule Minga.Buffer.Syntax do
           source: {reference() | nil, non_neg_integer()} | nil,
           injections: [InjectionRange.t()],
           injected: parse() | nil,
-          concealed: parse() | nil
+          concealed: parse() | nil,
+          folds: [FoldRange.t()],
+          folded: parse() | nil
         }
 
   @doc "Returns syntax with no capture names, no line store and no parser correlation."
@@ -118,7 +125,7 @@ defmodule Minga.Buffer.Syntax do
   @doc """
   Records that the parser finished `parse`, every result of it delivered, or returns `:stale`.
 
-  When the store holds the records of `parse`, every output of it has arrived: injection ranges and conceals that came from an earlier parse are withdrawn, because the parser sends none for a parse that has none.
+  When the store holds the records of `parse`, every output of it has arrived: injection ranges, conceals and fold ranges that came from an earlier parse are withdrawn, because the parser sends none for a parse that has none. A parse that sent no fold ranges has none of its own (`folds_settled?/1` holds), which differs from withdrawn ranges.
   """
   @spec accept_completion(t(), parse()) :: {:accepted, t()} | :stale
   def accept_completion(%__MODULE__{} = syntax, parse) do
@@ -134,7 +141,8 @@ defmodule Minga.Buffer.Syntax do
          {_, _, sequence} = parse
        ) do
     syntax = if syntax.injected == parse, do: syntax, else: without_injections(syntax)
-    if syntax.concealed == parse, do: syntax, else: without_conceals(syntax)
+    syntax = if syntax.concealed == parse, do: syntax, else: without_conceals(syntax)
+    if syntax.folded == parse, do: syntax, else: %{syntax | folds: [], folded: parse}
   end
 
   defp settle_outputs(%__MODULE__{} = syntax, _parse), do: syntax
@@ -145,11 +153,8 @@ defmodule Minga.Buffer.Syntax do
   The ranges describe the text at the store's sequence and keep that sequence when a later parse's records replace them; the next parse's own ranges, or its completion, replace them in turn.
   """
   @spec accept_injections(t(), parse(), [InjectionRange.t()]) :: {:accepted, t()} | :stale
-  def accept_injections(%__MODULE__{} = syntax, parse, ranges) when is_list(ranges) do
-    if holds_records?(syntax, parse),
-      do: {:accepted, %{syntax | injections: ranges, injected: parse}},
-      else: :stale
-  end
+  def accept_injections(%__MODULE__{} = syntax, parse, ranges) when is_list(ranges),
+    do: accept_output(syntax, parse, &%{&1 | injections: ranges, injected: parse})
 
   @doc """
   Records that the buffer shows the conceals of `parse`, or returns `:stale` unless the store holds the records of `parse` and the parse has not completed.
@@ -157,10 +162,22 @@ defmodule Minga.Buffer.Syntax do
   The conceals themselves are decorations the buffer places; this syntax keeps only the parse they came from, so the parse's completion knows whether it sent any.
   """
   @spec accept_conceals(t(), parse()) :: {:accepted, t()} | :stale
-  def accept_conceals(%__MODULE__{} = syntax, parse) do
-    if holds_records?(syntax, parse),
-      do: {:accepted, %{syntax | concealed: parse}},
-      else: :stale
+  def accept_conceals(%__MODULE__{} = syntax, parse),
+    do: accept_output(syntax, parse, &%{&1 | concealed: parse})
+
+  @doc """
+  Takes the fold ranges of `parse`, or returns `:stale` unless the store holds the records of `parse` and the parse has not completed.
+
+  The ranges are line numbers in the text at the store's sequence, and keep the parse they came from (`folded`) when a later parse's records replace the store, until that parse's own ranges, or its completion, replace them in turn.
+  """
+  @spec accept_folds(t(), parse(), [FoldRange.t()]) :: {:accepted, t()} | :stale
+  def accept_folds(%__MODULE__{} = syntax, parse, ranges) when is_list(ranges),
+    do: accept_output(syntax, parse, &%{&1 | folds: ranges, folded: parse})
+
+  # An output of a parse other than its records is taken only from the parse whose records the store holds.
+  @spec accept_output(t(), parse(), (t() -> t())) :: {:accepted, t()} | :stale
+  defp accept_output(syntax, parse, put) do
+    if holds_records?(syntax, parse), do: {:accepted, put.(syntax)}, else: :stale
   end
 
   # The newest parse this syntax heard from, whose records the store holds at the sequence it read, and which has not
@@ -179,6 +196,22 @@ defmodule Minga.Buffer.Syntax do
 
   @spec without_conceals(t()) :: t()
   defp without_conceals(syntax), do: %{syntax | concealed: nil}
+
+  @spec without_folds(t()) :: t()
+  defp without_folds(syntax), do: %{syntax | folds: [], folded: nil}
+
+  @doc """
+  Returns whether the fold ranges are a parse's own, possibly none, rather than withdrawn or not known yet.
+
+  A new registration, an unregistration, a cleared syntax and a parser restart withdraw the ranges, and a copy that adopted such a publication has none until the next completed parse says which ranges exist. A caller can tell "this parse has no fold here" from "no parse has spoken yet".
+  """
+  @spec folds_settled?(t()) :: boolean()
+  def folds_settled?(%__MODULE__{folded: nil}), do: false
+  def folds_settled?(%__MODULE__{}), do: true
+
+  @doc "Returns the fold ranges, line numbers in the text this syntax describes, or `[]`."
+  @spec folds(t()) :: [FoldRange.t()]
+  def folds(%__MODULE__{folds: folds}), do: folds
 
   @doc "Returns whether the buffer shows the tree-sitter conceals of a parse."
   @spec concealed?(t()) :: boolean()
@@ -212,7 +245,7 @@ defmodule Minga.Buffer.Syntax do
 
   def injected_language_at(%__MODULE__{}, _offset, _sequence, _edits), do: nil
 
-  @doc "Returns the syntax to publish: everything but the injection ranges, which stay with the buffer."
+  @doc "Returns the syntax to publish: everything but the injection ranges, which stay with the buffer. The fold ranges are published."
   @spec for_publication(t()) :: t()
   def for_publication(%__MODULE__{} = syntax), do: %{syntax | injections: []}
 
@@ -264,7 +297,7 @@ defmodule Minga.Buffer.Syntax do
   @doc """
   Resets only the parser version while preserving the registration generation.
 
-  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses its version is not settled until it completes. The injection ranges and conceals of the old parser are withdrawn, because a new parse could reuse their parse's correlation. Syntax with no correlation is returned as it is.
+  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses its version is not settled until it completes. The injection ranges, conceals and fold ranges of the old parser are withdrawn, because a new parse could reuse their parse's correlation. Syntax with no correlation is returned as it is.
   """
   @spec reset_parser_version(t()) :: t()
   def reset_parser_version(%__MODULE__{generation: generation} = syntax)
@@ -331,6 +364,8 @@ defmodule Minga.Buffer.Syntax do
   Carries the Editor's copy of the line store through one buffer change, numbered `sequence`.
 
   A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity.
+
+  The fold ranges follow the change with the records (`Minga.Editing.Fold.Range.apply_edits/2`). A change with no delta leaves them where they were until the next result, so a closed fold that still matches is kept.
   """
   @spec apply_buffer_change(t(), EditDelta.t() | nil, ChangeLog.sequence()) :: t()
   def apply_buffer_change(%__MODULE__{sequence: seen} = syntax, _delta, sequence)
@@ -350,7 +385,25 @@ defmodule Minga.Buffer.Syntax do
     }
 
   def apply_buffer_change(%__MODULE__{lines: %LineSpans{} = store} = syntax, delta, sequence),
-    do: %{syntax | lines: splice_through(store, delta), sequence: sequence}
+    do: %{
+      syntax
+      | lines: splice_through(store, delta),
+        sequence: sequence,
+        folds: follow_folds(syntax.folds, delta)
+    }
+
+  # An edit that starts and ends on one line, which is nearly every keystroke, leaves every line where it was.
+  @spec follow_folds([FoldRange.t()], EditDelta.t()) :: [FoldRange.t()]
+  defp follow_folds([], _delta), do: []
+
+  defp follow_folds(folds, %EditDelta{
+         start_position: {line, _},
+         old_end_position: {line, _},
+         new_end_position: {line, _}
+       }),
+       do: folds
+
+  defp follow_folds(folds, delta), do: FoldRange.apply_edits(folds, delta)
 
   @doc """
   Returns the syntax a frame of the text at buffer change `sequence` paints from, without changing this one.
@@ -392,11 +445,22 @@ defmodule Minga.Buffer.Syntax do
     * P above M: `:ahead`. The copy has not followed the edits up to P yet; the caller holds the publication and adopts it again after following them.
     * M above S, or `:unavailable` deltas: `:unaligned`. The copy is left as it is, never blanked.
 
-  A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records, whether or not it aligns: every line is repainted under a new identity, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates only the names and the parse correlation.
+  A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records, whether or not it aligns: every line is repainted under a new identity, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates the names, the parse correlation and the fold ranges.
+
+  The fold ranges are carried the same way as the records, to the copy's sequence. When the publication's ranges came from an earlier parse than its records, because the parse that replaced the records has not sent its own yet, the copy keeps the ranges it has followed. A publication without ranges (none sent by its completed parse, or withdrawn) empties them. A publication the copy cannot align leaves them as they are.
   """
   @spec adopt(t(), t(), deltas()) :: adoption()
   def adopt(%__MODULE__{} = copy, %__MODULE__{lines: nil} = publication, _deltas),
-    do: {:adopted, %{publication | sequence: copy.sequence, result: copy.result + 1, source: nil}}
+    do:
+      {:adopted,
+       %{
+         publication
+         | sequence: copy.sequence,
+           result: copy.result + 1,
+           source: nil,
+           folds: [],
+           folded: nil
+       }}
 
   def adopt(
         %__MODULE__{source: source} = copy,
@@ -404,9 +468,14 @@ defmodule Minga.Buffer.Syntax do
         deltas
       ) do
     cond do
-      source == source(publication) -> {:adopted, adopt_correlation(copy, publication)}
-      withdraws?(copy, published) -> {:adopted, adopt_withdrawn(copy, publication)}
-      true -> adopt_records(copy, publication, deltas)
+      source == source(publication) ->
+        {:adopted, copy |> adopt_correlation(publication) |> adopt_folds(publication, deltas)}
+
+      withdraws?(copy, published) ->
+        {:adopted, copy |> adopt_withdrawn(publication) |> adopt_folds(publication, deltas)}
+
+      true ->
+        adopt_records(copy, publication, deltas)
     end
   end
 
@@ -429,6 +498,7 @@ defmodule Minga.Buffer.Syntax do
       adopted =
         %{adopt_correlation(copy, publication) | identity: make_ref()}
         |> put_lines(lines, published_through)
+        |> adopt_folds(publication, deltas)
 
       {:adopted, adopted}
     else
@@ -448,7 +518,14 @@ defmodule Minga.Buffer.Syntax do
     if length(carried) == followed do
       store = Enum.reduce(carried, publication.lines, &splice_through(&2, &1))
       replaced = LineSpans.replace(copy.lines, LineSpans.lines(store))
-      {:adopted, put_lines(adopt_correlation(copy, publication), replaced, seen)}
+
+      adopted =
+        copy
+        |> adopt_correlation(publication)
+        |> put_lines(replaced, seen)
+        |> adopt_folds(publication, carried)
+
+      {:adopted, adopted}
     else
       :unaligned
     end
@@ -477,13 +554,40 @@ defmodule Minga.Buffer.Syntax do
     }
   end
 
+  # The publication's fold ranges carried through its first deltas to `adopted`'s sequence, which the copy has already
+  # taken. Ranges from an earlier parse than the publication's records wait for their own parse's ranges, and ranges
+  # that cannot be carried leave the copy's own.
+  @spec adopt_folds(t(), t(), deltas()) :: t()
+  defp adopt_folds(adopted, %__MODULE__{folded: nil}, _deltas),
+    do: %{adopted | folds: [], folded: nil}
+
+  defp adopt_folds(adopted, %__MODULE__{folded: {_, _, at}, sequence: published}, _deltas)
+       when at != published,
+       do: adopted
+
+  defp adopt_folds(%__MODULE__{sequence: seen} = adopted, publication, deltas)
+       when is_list(deltas) and seen >= publication.sequence do
+    followed = seen - publication.sequence
+    {carried, _rest} = Enum.split(deltas, followed)
+
+    if length(carried) == followed,
+      do: %{
+        adopted
+        | folds: Enum.reduce(carried, publication.folds, &follow_folds(&2, &1)),
+          folded: publication.folded
+      },
+      else: adopted
+  end
+
+  defp adopt_folds(adopted, _publication, _deltas), do: adopted
+
   @spec source(t()) :: {reference() | nil, non_neg_integer()}
   defp source(%__MODULE__{identity: identity, result: result}), do: {identity, result}
 
   @doc """
   Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.
 
-  Every line's records go, and so do the injection ranges and conceals; the result counter advances, the store takes a new identity so every line is repainted, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The newest parse counts as completed, since nothing more is coming for it. Syntax correlated with another generation, or with none, is left alone (`:foreign`).
+  Every line's records go, and so do the injection ranges, conceals and fold ranges; the result counter advances, the store takes a new identity so every line is repainted, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The newest parse counts as completed, since nothing more is coming for it. Syntax correlated with another generation, or with none, is left alone (`:foreign`).
   """
   @spec clear_syntax(t(), reference()) :: {:ok, t()} | :foreign
   def clear_syntax(%__MODULE__{generation: generation} = syntax, generation)
@@ -495,7 +599,8 @@ defmodule Minga.Buffer.Syntax do
   def clear_syntax(%__MODULE__{}, _generation), do: :foreign
 
   @spec without_outputs(t()) :: t()
-  defp without_outputs(syntax), do: syntax |> without_injections() |> without_conceals()
+  defp without_outputs(syntax),
+    do: syntax |> without_injections() |> without_conceals() |> without_folds()
 
   @spec clear_line_store(t()) :: t()
   defp clear_line_store(%__MODULE__{lines: nil} = syntax),

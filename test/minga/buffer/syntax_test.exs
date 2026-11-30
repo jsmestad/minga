@@ -3,6 +3,7 @@ defmodule Minga.Buffer.SyntaxTest do
 
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Syntax
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
 
@@ -41,13 +42,18 @@ defmodule Minga.Buffer.SyntaxTest do
 
   @ranges [%InjectionRange{start_byte: 4, end_byte: 9, language: "markdown"}]
 
-  # The stored syntax with the injection ranges and conceals of its parse.
+  defp folds(spans), do: Enum.map(spans, fn {first, last} -> FoldRange.new!(first, last) end)
+  defp spans(syntax), do: Enum.map(Syntax.folds(syntax), &{&1.start_line, &1.end_line})
+
+  # The stored syntax with the injection ranges, conceals and fold ranges of its parse.
   defp with_outputs(generation) do
     generation
     |> stored()
     |> Syntax.accept_injections({generation, 3, 5}, @ranges)
     |> accepted!()
     |> Syntax.accept_conceals({generation, 3, 5})
+    |> accepted!()
+    |> Syntax.accept_folds({generation, 3, 5}, folds([{0, 2}]))
     |> accepted!()
   end
 
@@ -226,14 +232,14 @@ defmodule Minga.Buffer.SyntaxTest do
     end
   end
 
-  describe "injection ranges and conceals" do
+  describe "injection ranges, conceals and fold ranges" do
     # Deltas that stand for buffer edits: `from` and `to` name the change sequences.
     defp edits_from(log), do: fn from, to -> Map.get(log, {from, to}, :unavailable) end
 
     defp byte_delta(start, remove, text),
       do: EditDelta.replacement(start, start + remove, {0, 0}, {0, 0}, text, {0, 0})
 
-    test "only the parse whose records the store holds, before it completes, gives ranges and conceals, in every state" do
+    test "only the parse whose records the store holds, before it completes, gives ranges, conceals and folds, in every state" do
       # Each row is a parse of the current generation, {version, parsed sequence}, or one of another generation.
       rows = [
         same_parse: {3, 5},
@@ -263,15 +269,20 @@ defmodule Minga.Buffer.SyntaxTest do
 
         injected = Syntax.accept_injections(syntax, parse, ranges)
         concealed = Syntax.accept_conceals(syntax, parse)
+        folded = Syntax.accept_folds(syntax, parse, folds([{1, 2}]))
 
-        assert {tag, row, outcome_of(injected), outcome_of(concealed)} ==
-                 {tag, row, expected, expected}
+        assert {tag, row, outcome_of(injected), outcome_of(concealed), outcome_of(folded)} ==
+                 {tag, row, expected, expected, expected}
 
-        with {:accepted, injected} <- injected, {:accepted, concealed} <- concealed do
-          assert {tag, row, injected.injections, Syntax.concealed?(concealed)} ==
-                   {tag, row, ranges, true}
+        with {:accepted, injected} <- injected,
+             {:accepted, concealed} <- concealed,
+             {:accepted, folded} <- folded do
+          assert {tag, row, injected.injections, Syntax.concealed?(concealed), spans(folded)} ==
+                   {tag, row, ranges, true, [{1, 2}]}
 
           assert Syntax.line_store(injected) == Syntax.line_store(syntax)
+          assert Syntax.line_store(folded) == Syntax.line_store(syntax)
+          assert folded.result == syntax.result
         end
       end
     end
@@ -282,11 +293,22 @@ defmodule Minga.Buffer.SyntaxTest do
       next = {generation, 4, 6}
       next_stored = earlier |> Syntax.accept_result(next, lines([1]), 6) |> accepted!()
 
-      # Before the next parse completes, the earlier parse's ranges and conceals stay.
-      assert {next_stored.injections, Syntax.concealed?(next_stored)} == {@ranges, true}
+      # Before the next parse completes, the earlier parse's ranges, conceals and folds stay.
+      assert {next_stored.injections, Syntax.concealed?(next_stored), spans(next_stored)} ==
+               {@ranges, true, [{0, 2}]}
 
       none = next_stored |> Syntax.accept_completion(next) |> accepted!()
-      assert {none.injections, Syntax.concealed?(none)} == {[], false}
+      assert {none.injections, Syntax.concealed?(none), spans(none)} == {[], false, []}
+
+      only_folds =
+        next_stored
+        |> Syntax.accept_folds(next, folds([{1, 3}]))
+        |> accepted!()
+        |> Syntax.accept_completion(next)
+        |> accepted!()
+
+      assert {only_folds.injections, Syntax.concealed?(only_folds), spans(only_folds)} ==
+               {[], false, [{1, 3}]}
 
       ranges = [%InjectionRange{start_byte: 0, end_byte: 3, language: "css"}]
 
@@ -310,10 +332,10 @@ defmodule Minga.Buffer.SyntaxTest do
 
       # A completion whose records never reached the store says nothing about the outputs the store's parse sent.
       kept = earlier |> Syntax.accept_completion(next) |> accepted!()
-      assert {kept.injections, Syntax.concealed?(kept)} == {@ranges, true}
+      assert {kept.injections, Syntax.concealed?(kept), spans(kept)} == {@ranges, true, [{0, 2}]}
     end
 
-    test "a registration, an unregistration, a cleared syntax and a parser restart withdraw ranges and conceals" do
+    test "a registration, an unregistration, a cleared syntax and a parser restart withdraw ranges, conceals and folds" do
       generation = make_ref()
       outputs = with_outputs(generation)
       {:ok, cleared} = Syntax.clear_syntax(outputs, generation)
@@ -324,8 +346,8 @@ defmodule Minga.Buffer.SyntaxTest do
             cleared: cleared,
             restarted: Syntax.reset_parser_version(outputs)
           ] do
-        assert {transition, syntax.injections, Syntax.concealed?(syntax)} ==
-                 {transition, [], false}
+        assert {transition, syntax.injections, Syntax.concealed?(syntax), spans(syntax)} ==
+                 {transition, [], false, []}
       end
     end
 
@@ -360,10 +382,11 @@ defmodule Minga.Buffer.SyntaxTest do
       assert Syntax.injected_language_at(syntax, 7, 6, edits) == "markdown"
     end
 
-    test "the publication carries no injection ranges" do
+    test "the publication carries no injection ranges, and carries the fold ranges" do
       published = Syntax.for_publication(with_outputs(make_ref()))
       assert published.injections == []
       assert Syntax.concealed?(published)
+      assert spans(published) == [{0, 2}]
     end
   end
 
@@ -482,6 +505,139 @@ defmodule Minga.Buffer.SyntaxTest do
       assert Syntax.parse_settled?(adopted)
       assert Syntax.line_store(adopted) == Syntax.line_store(copy)
       assert adopted.result == copy.result
+    end
+  end
+
+  describe "fold ranges in the Editor's copy" do
+    # The settled syntax of version 3, parsed from change 5, with fold ranges `spans`.
+    defp settled_with_folds(generation, spans) do
+      generation
+      |> stored([1, 2, 3, 4])
+      |> Syntax.accept_folds({generation, 3, 5}, folds(spans))
+      |> accepted!()
+      |> Syntax.accept_completion({generation, 3, 5})
+      |> accepted!()
+    end
+
+    # A copy that adopted `published` and then followed `edits`, numbered from the publication's sequence.
+    defp follower(published, edits) do
+      {:adopted, copy} = Syntax.adopt(Syntax.new(), published, [])
+
+      edits
+      |> Enum.with_index(Syntax.sequence(published) + 1)
+      |> Enum.reduce(copy, fn {delta, sequence}, copy ->
+        Syntax.apply_buffer_change(copy, delta, sequence)
+      end)
+    end
+
+    test "the copy carries its fold ranges through each buffer change" do
+      copy = follower(settled_with_folds(make_ref(), [{1, 3}, {5, 8}]), [])
+
+      # A line break above both ranges moves them; one inside the first moves only its last line.
+      assert spans(Syntax.apply_buffer_change(copy, line_break(0), 6)) == [{2, 4}, {6, 9}]
+      assert spans(Syntax.apply_buffer_change(copy, line_break(2), 6)) == [{1, 4}, {6, 9}]
+
+      # Typing on one line leaves the very same ranges.
+      typing = EditDelta.insertion(0, {2, 1}, "x", {2, 2})
+      assert Syntax.apply_buffer_change(copy, typing, 6).folds === copy.folds
+
+      # Deleting the first line of a range removes it.
+      deletion = EditDelta.deletion(0, 4, {1, 0}, {2, 0})
+      assert spans(Syntax.apply_buffer_change(copy, deletion, 6)) == [{4, 7}]
+
+      # A change with no delta leaves them where they were, and a change the copy already reflects is skipped.
+      assert spans(Syntax.apply_buffer_change(copy, nil, 6)) == [{1, 3}, {5, 8}]
+      assert Syntax.apply_buffer_change(copy, line_break(0), 5) == copy
+    end
+
+    test "adopt carries the publication's fold ranges to the copy's sequence in every branch" do
+      generation = make_ref()
+      old = settled_with_folds(generation, [{1, 3}])
+      edits = [line_break(0), line_break(0)]
+
+      # The next parse read change 6 (one line break after 5) and reported the range one line down, then completed.
+      next = {generation, 4, 6}
+
+      newer =
+        old
+        |> Syntax.accept_result(next, lines([nil, 1, 2, 3, 4]), 7)
+        |> accepted!()
+        |> Syntax.accept_folds(next, folds([{2, 4}, {6, 7}]))
+        |> accepted!()
+        |> Syntax.accept_completion(next)
+        |> accepted!()
+
+      {:ok, cleared} = Syntax.clear_syntax(newer, generation)
+
+      rows = [
+        # P < M: the copy followed both line breaks; the publication is at 6 with one edit since.
+        behind: {follower(old, edits), newer, [Enum.at(edits, 1)], {:adopted, [{3, 5}, {7, 8}]}},
+        # P = M.
+        equal: {follower(old, Enum.take(edits, 1)), newer, [], {:adopted, [{2, 4}, {6, 7}]}},
+        # P > M: held until the copy follows the edits up to it.
+        ahead: {follower(old, []), newer, [Enum.at(edits, 1)], :ahead},
+        # The copy cannot align the publication, so it keeps the ranges it followed.
+        unaligned: {follower(old, edits), newer, :unavailable, :unaligned},
+        # A withdrawn store and a new registration have no ranges.
+        withdrawn: {follower(old, edits), cleared, :unavailable, {:adopted, []}},
+        registered:
+          {follower(old, edits), Syntax.for_registration(generation), [], {:adopted, []}}
+      ]
+
+      for {row, {copy, publication, deltas, expected}} <- rows do
+        case {Syntax.adopt(copy, publication, deltas), expected} do
+          {{:adopted, adopted}, {:adopted, expected_spans}} ->
+            assert {row, spans(adopted)} == {row, expected_spans}
+
+          {outcome, expected} ->
+            assert {row, outcome} == {row, expected}
+        end
+      end
+    end
+
+    test "a publication of records the copy already took takes its new fold ranges with the correlation" do
+      generation = make_ref()
+      parse = {generation, 3, 5}
+      published = stored(generation, [1, 2, 3, 4])
+      copy = follower(published, [line_break(0)])
+      assert spans(copy) == []
+
+      completed =
+        published
+        |> Syntax.accept_folds(parse, folds([{1, 3}]))
+        |> accepted!()
+        |> Syntax.accept_completion(parse)
+        |> accepted!()
+
+      assert {:adopted, adopted} = Syntax.adopt(copy, completed, [line_break(0)])
+      assert spans(adopted) == [{2, 4}]
+      assert Syntax.line_store(adopted) == Syntax.line_store(copy)
+      assert adopted.result == copy.result
+    end
+
+    test "a later parse's records keep the copy's own ranges until that parse's ranges arrive" do
+      generation = make_ref()
+      old = settled_with_folds(generation, [{1, 3}])
+      # A line added above the range, which the copy follows.
+      copy = follower(old, [line_break(0)])
+      assert spans(copy) == [{2, 4}]
+
+      # The next parse's line spans arrive; its fold ranges have not, so the published ranges are the old parse's.
+      next = {generation, 4, 6}
+      records = old |> Syntax.accept_result(next, lines([nil, 1, 2, 3, 4]), 6) |> accepted!()
+      assert {:adopted, adopted} = Syntax.adopt(copy, records, [])
+      assert spans(adopted) == [{2, 4}]
+
+      # Its ranges and completion follow.
+      done =
+        records
+        |> Syntax.accept_folds(next, folds([{2, 5}]))
+        |> accepted!()
+        |> Syntax.accept_completion(next)
+        |> accepted!()
+
+      assert {:adopted, adopted} = Syntax.adopt(adopted, done, [])
+      assert spans(adopted) == [{2, 5}]
     end
   end
 

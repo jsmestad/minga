@@ -174,8 +174,16 @@ defmodule MingaEditor.UI.Highlight do
       when is_struct(semantic, SemanticLayer) or is_nil(semantic),
       do: %{hl | semantic: semantic}
 
+  @doc "Returns the parser's fold ranges of the buffer, line numbers in the text the copy describes (`Minga.Buffer.Syntax.folds/1`)."
+  @spec fold_ranges(t()) :: [Minga.Editing.Fold.Range.t()]
+  def fold_ranges(%__MODULE__{syntax: syntax}), do: Syntax.folds(syntax)
+
+  @doc "Returns whether a completed parse settled the fold ranges (`Minga.Buffer.Syntax.folds_settled?/1`)."
+  @spec folds_settled?(t()) :: boolean()
+  def folds_settled?(%__MODULE__{syntax: syntax}), do: Syntax.folds_settled?(syntax)
+
   @doc """
-  Carries the line store through one buffer change, numbered `sequence`.
+  Carries the line store and the parser's fold ranges through one buffer change, numbered `sequence`.
 
   A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity and `lines_changed_since/2` reports every line.
   """

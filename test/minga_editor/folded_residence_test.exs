@@ -20,7 +20,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     ctx = start_editor(Enum.map_join(0..(lines - 1), "\n", &"line #{&1}"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
     BufferProcess.set_option(buffer, :wrap, false)
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}])
     send_keys_sync(ctx, "zMlh")
     ctx
   end
@@ -280,7 +280,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       ctx = start_editor(Enum.map_join(0..199, "\n", &"line #{&1}"), height: 24)
       buffer = editor_state(ctx).workspace.buffers.active
       BufferProcess.set_option(buffer, :wrap, false)
-      send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}, {50, 70}]}})
+      Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}, {50, 70}])
       send_keys_sync(ctx, "121Gzzlh")
       ctx
     end
@@ -322,7 +322,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     long = String.duplicate("w", 300)
     ctx = start_editor(Enum.join([long | Enum.map(1..59, &"line #{&1}")], "\n"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}])
 
     # Scroll one row, so the top of the pane is the second row of the wrapped first line.
     send_keys_sync(ctx, ":13<CR><C-e>")

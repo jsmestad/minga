@@ -29,7 +29,7 @@ defmodule MingaEditor.RenderModel.UI.EmptyStateBuilderTest do
   end
 
   defp render_window(window) do
-    RenderWindow.materialize(window.id, WindowIntent.from_window(window), WindowCache.reset())
+    RenderWindow.materialize(window.id, WindowIntent.from_window(window, []), WindowCache.reset())
   end
 
   defp home(opts) do

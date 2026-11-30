@@ -126,7 +126,7 @@ defmodule MingaEditor.Commands.FoldingTest do
     window =
       1
       |> Window.new(buffer, 24, 80)
-      |> Window.set_fold_ranges([range])
+      |> Window.set_extension_fold_ranges([range], [])
 
     windows =
       %Windows{}
@@ -147,12 +147,12 @@ defmodule MingaEditor.Commands.FoldingTest do
     active_window =
       1
       |> Window.new(buffer, 24, 80)
-      |> Window.set_fold_ranges([range])
+      |> Window.set_extension_fold_ranges([range], [])
 
     clicked_window =
       2
       |> Window.new(buffer, 24, 80)
-      |> Window.set_fold_ranges([range])
+      |> Window.set_extension_fold_ranges([range], [])
 
     windows =
       %Windows{}

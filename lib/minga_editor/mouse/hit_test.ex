@@ -8,6 +8,7 @@ defmodule MingaEditor.Mouse.HitTest do
   alias MingaEditor.DisplayMap
   alias MingaEditor.FoldMap
   alias MingaEditor.Frontend.Capabilities
+  alias MingaEditor.HighlightSync
   alias MingaEditor.Layout
   alias MingaEditor.Mouse.Target.Buffer, as: BufferTarget
   alias MingaEditor.RenderModel.Window.Builder, as: WindowModelBuilder
@@ -173,7 +174,8 @@ defmodule MingaEditor.Mouse.HitTest do
       display_col: display_col,
       text_width: text_width,
       total_lines: total_lines,
-      fold_gutter?: fold_gutter?
+      fold_gutter?: fold_gutter?,
+      fold_ranges: available_fold_ranges(state, window, fold_gutter?)
     }
 
     cond do
@@ -238,7 +240,7 @@ defmodule MingaEditor.Mouse.HitTest do
       %DisplayMap{entries: entries} ->
         entries
         |> Enum.at(params.local_row)
-        |> entry_position(buf, window, visible_col, params)
+        |> entry_position(buf, visible_col, params)
     end
   end
 
@@ -262,7 +264,7 @@ defmodule MingaEditor.Mouse.HitTest do
     layout
     |> RowLayout.row_at(rank)
     |> layout_entry(layout, decs)
-    |> entry_position(buf, window, visible_col, params)
+    |> entry_position(buf, visible_col, params)
   end
 
   # The display map entry a row layout's row stands for, so both layouts resolve a row the same way.
@@ -295,14 +297,13 @@ defmodule MingaEditor.Mouse.HitTest do
   @spec entry_position(
           DisplayMap.entry() | :virtual_row | nil,
           pid(),
-          Window.t() | nil,
           non_neg_integer(),
           position_params()
         ) :: row_result()
-  defp entry_position(:virtual_row, _buf, _window, _visible_col, _params), do: :miss
+  defp entry_position(:virtual_row, _buf, _visible_col, _params), do: :miss
 
-  defp entry_position(entry, buf, window, visible_col, params) do
-    fold_position(entry, window, params.fold_gutter?) ||
+  defp entry_position(entry, buf, visible_col, params) do
+    fold_position(entry, params) ||
       display_map_position(
         entry,
         buf,
@@ -399,20 +400,19 @@ defmodule MingaEditor.Mouse.HitTest do
   defp display_map_scroll_top(fold_map, scroll_top),
     do: FoldMap.visible_to_buffer(fold_map, scroll_top)
 
-  @spec fold_position(DisplayMap.entry() | nil, Window.t() | nil, boolean()) ::
-          fold_position() | nil
-  defp fold_position({line, {:fold_start, _hidden}}, _window, true),
+  @spec fold_position(DisplayMap.entry() | nil, position_params()) :: fold_position() | nil
+  defp fold_position({line, {:fold_start, _hidden}}, %{fold_gutter?: true}),
     do: {:window_fold, line}
 
-  defp fold_position({_line, {:decoration_fold, %{id: id}}}, _window, true),
+  defp fold_position({_line, {:decoration_fold, %{id: id}}}, %{fold_gutter?: true}),
     do: {:decoration_fold, id}
 
-  defp fold_position({line, kind}, %Window{fold_ranges: ranges}, true)
+  defp fold_position({line, kind}, %{fold_gutter?: true, fold_ranges: ranges})
        when kind == :normal or kind == {:wrapped, 0} do
     if Enum.any?(ranges, &(&1.start_line == line)), do: {:window_fold, line}
   end
 
-  defp fold_position(_entry, _window, _fold_gutter?), do: nil
+  defp fold_position(_entry, _params), do: nil
 
   defp display_map_position(
          entry,
@@ -453,8 +453,17 @@ defmodule MingaEditor.Mouse.HitTest do
            required(:display_col) => non_neg_integer(),
            required(:text_width) => pos_integer(),
            required(:total_lines) => non_neg_integer(),
-           required(:fold_gutter?) => boolean()
+           required(:fold_gutter?) => boolean(),
+           required(:fold_ranges) => [Minga.Editing.Fold.Range.t()]
          }
+
+  # Only a press in the fold gutter reads the ranges a line can fold by.
+  @spec available_fold_ranges(state() | nil, Window.t() | nil, boolean()) ::
+          [Minga.Editing.Fold.Range.t()]
+  defp available_fold_ranges(%EditorState{} = state, %Window{} = window, true),
+    do: HighlightSync.fold_ranges(state, window)
+
+  defp available_fold_ranges(_state, _window, _fold_gutter?), do: []
 
   defp mixed_position(state, buffer, window, visible_col, params) do
     snapshot = Buffer.render_snapshot(buffer, 0, 0)
@@ -475,7 +484,7 @@ defmodule MingaEditor.Mouse.HitTest do
       {:ok, page, viewport, _bottom?, _matches} ->
         entry = Enum.at(page.entries, params.local_row)
 
-        case fold_position(entry, window, params.fold_gutter?) do
+        case fold_position(entry, params) do
           nil ->
             ctx = %Context{
               viewport: viewport,
@@ -556,7 +565,7 @@ defmodule MingaEditor.Mouse.HitTest do
 
       target =
         if params.fold_gutter? and line < params.total_lines,
-          do: fold_position({line, :normal}, window, true)
+          do: fold_position({line, :normal}, params)
 
       target ||
         direct_position(
@@ -593,7 +602,7 @@ defmodule MingaEditor.Mouse.HitTest do
     snapshot = Buffer.render_snapshot(buf, params.scroll_top, fetch_count)
     ctx = wrapped_position_context(state, buf, window, snapshot, params.text_width)
 
-    case wrapped_fold_position(window, params, visual_row, snapshot, ctx) do
+    case wrapped_fold_position(params, visual_row, snapshot, ctx) do
       nil ->
         case WindowModelBuilder.wrapped_source_position(
                snapshot.lines,
@@ -616,8 +625,7 @@ defmodule MingaEditor.Mouse.HitTest do
   end
 
   defp wrapped_fold_position(
-         %Window{fold_ranges: [_ | _]} = window,
-         %{fold_gutter?: true, scroll_top: top},
+         %{fold_gutter?: true, fold_ranges: [_ | _], scroll_top: top} = params,
          visual_row,
          snapshot,
          ctx
@@ -625,10 +633,10 @@ defmodule MingaEditor.Mouse.HitTest do
     opts = WrapLayout.options(ctx.content_w, ctx.width_oracle, snapshot.options)
     cursor_line = ctx.cursor_line || snapshot.line_count
     entry = wrapped_first_segment(snapshot.lines, top, visual_row, {ctx, opts, cursor_line})
-    fold_position(entry, window, true)
+    fold_position(entry, params)
   end
 
-  defp wrapped_fold_position(_window, _params, _visual_row, _snapshot, _ctx), do: nil
+  defp wrapped_fold_position(_params, _visual_row, _snapshot, _ctx), do: nil
 
   defp wrapped_first_segment([], _line, _visual_row, _layout), do: nil
   defp wrapped_first_segment([_ | _], line, 0, _layout), do: {line, {:wrapped, 0}}

@@ -208,9 +208,9 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     state = GuiSearchWorkflow.buffer_changed(state, event)
     state = MingaEditor.Agent.DraftWorkflow.edited(state, buffer)
     {state, folds_moved?} = move_folds(state, event)
-    state = move_line_highlights(state, event)
+    {state, fold_ranges_moved?} = move_line_highlights(state, event)
 
-    if folds_moved? or redraw_shown_buffer?(state, event) or
+    if folds_moved? or fold_ranges_moved? or redraw_shown_buffer?(state, event) or
          FileTreeFreshness.buffer_under_tree?(state, buffer) do
       {state, [{:render, 16}]}
     else
@@ -237,11 +237,12 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     end
   end
 
-  # The buffer's line highlights and semantic tokens follow the edit as its folds do.
+  # The buffer's line highlights, parser fold ranges and semantic tokens follow the edit as its folds do.
   # A frame drawn before the next parse result or token response then paints the lines below the edit from their own
-  # records. The edited lines keep stale records until that result.
+  # records. The edited lines keep stale records until that result. Returns whether the fold ranges moved, so the
+  # gutter's fold marks are drawn where they now are.
   @spec move_line_highlights(EditorState.t(), Minga.Events.BufferChangedEvent.t()) ::
-          EditorState.t()
+          {EditorState.t(), boolean()}
   defp move_line_highlights(state, %Minga.Events.BufferChangedEvent{buffer: buffer} = event) do
     state = %{
       state
@@ -253,10 +254,11 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     case HighlightSync.fetch_highlight(state, buffer) do
       {:ok, highlight} ->
         moved = Highlight.apply_buffer_change(highlight, event.delta, event.sequence)
-        HighlightSync.put_highlight(state, buffer, moved)
+        fold_ranges_moved? = Highlight.fold_ranges(moved) != Highlight.fold_ranges(highlight)
+        {HighlightSync.put_highlight(state, buffer, moved), fold_ranges_moved?}
 
       :error ->
-        state
+        {state, false}
     end
   end
 

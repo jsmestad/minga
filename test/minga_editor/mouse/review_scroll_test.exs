@@ -66,7 +66,7 @@ defmodule MingaEditor.Mouse.ReviewScrollTest do
       updated_window = Map.fetch!(scrolled.workspace.windows.map, 1)
       assert updated_window.scroll_echo_anchor == {updated_window.viewport.top, 0, 0}
 
-      intent = WindowIntent.from_window(updated_window)
+      intent = WindowIntent.from_window(updated_window, [])
       render_window = RenderWindow.materialize(1, intent, cached.render_cache)
 
       assert {:ok, next, _cache} =
@@ -110,7 +110,7 @@ defmodule MingaEditor.Mouse.ReviewScrollTest do
     window = Map.fetch!(state.workspace.windows.map, 1)
 
     render_window =
-      RenderWindow.materialize(1, WindowIntent.from_window(window), WindowCache.reset())
+      RenderWindow.materialize(1, WindowIntent.from_window(window, []), WindowCache.reset())
 
     {:ok, model, cached} =
       ReviewBuilder.build(
