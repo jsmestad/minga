@@ -42,12 +42,11 @@ defmodule Minga.Editing.CommentTest do
     end
 
     test "an injected language no module knows falls back to the buffer's own token" do
-      assert Comment.comment_prefix_in(
-               "<!-- ",
-               "nonexistent_language_xyz",
-               &stub_token_resolver/1
-             ) ==
-               "<!-- "
+      # Built at runtime so no module can have created the atom: an atom literal anywhere in the suite would make the
+      # name "known" and the result would depend on which test modules loaded first.
+      unknown = "unknown_language_#{System.unique_integer([:positive])}"
+
+      assert Comment.comment_prefix_in("<!-- ", unknown, &stub_token_resolver/1) == "<!-- "
     end
   end
 
