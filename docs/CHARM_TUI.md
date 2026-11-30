@@ -138,6 +138,27 @@ The guard reads call shapes, not data flow. It does not check a budget computed 
 2. Change `ChromeTokens.swift` and `chrome_tokens.go` in the same pull request. The parity test fails if only one side moves.
 3. Add or update the part metric and its row in `TestChromeTokenPartMetricsMatchAnatomy`, then record the frames that changed.
 
+## Motion
+
+An animation that picks its own timer, curve and reduced-motion check drifts from every other one, and a timer that keeps ticking after the motion ends costs a redraw per frame forever. So every animation in the terminal frontend goes through one small helper, `go/tui/internal/ui/motion.go`. New animation code uses it; it does not call `tea.Tick` or keep its own easing.
+
+The helper owns four things:
+
+- **The spring.** A run drives a progress value from 0 to 1 on a critically damped [Harmonica](https://github.com/charmbracelet/harmonica) spring (damping ratio 1, angular frequency 48 rad/s). It never overshoots and settles on its 9th frame, 133 ms after the first.
+- **The frame rate.** `motionClock.schedule` returns a 60 fps `tea.Tick` only for a run that still moves and has no tick pending, so nothing ticks while nothing animates. Each tick carries its run's generation, and `motionRun.receive` ignores a tick from an earlier, interrupted run.
+- **The end.** A run ends when it is within 1% of the end and nearly at rest, or after 30 frames whatever happens, and then sits at exactly 1.
+- **Reduced motion.** `MINGA_REDUCE_MOTION` (`1`, `true`, `yes` or `on`) is read once at startup. With it set, `motionClock.enabled` is false and a started run has already settled, so a surface shows its final state at once. The agent working mark holds its first frame under the same switch.
+
+A surface keeps everything else: what the progress means, when to start, and when to stop. The fold reveal (`fold_motion.go`) is the first user and the pattern to copy:
+
+```go
+// The frame that starts a run already moves; Update schedules the next tick.
+motion.run = m.motion.start()
+m.foldMotion = motion.paint(store.hidden)
+```
+
+An animation here is a local presentation transform (see [Ownership](https://github.com/jsmestad/minga/blob/main/AGENTS.md#ownership-what-the-beam-decides-vs-what-frontends-decide)). It never changes committed state, and the surface ends it before anything acts on the screen: a new committed frame for its window, a key, a pointer press or wheel, or a resize. The fold reveal paints a different hidden list over the committed store for a few frames. It fetches only the rows the viewport can show, offers no pointer target on a row that is still moving, and keeps its fading header out of the line cache. Wider adoption across the TUI is tracked in #4554.
+
 ## Editor pointer input
 
 The TUI resolves text clicks and drags from the committed row store, terminal grapheme widths, clipping, and local scroll transform used to render the editor. It sends `editor_text_event` with the presentation ID, absolute row-store rank, row ID, and composed UTF-16 offset. The renderer maps that position to source bytes; the BEAM owns selection and editing behavior.

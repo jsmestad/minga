@@ -158,8 +158,12 @@ type Model struct {
 	// surfacePlacements is the BEAM's per-frame rect+z list from gui_surface_layout.
 	// The BEAM hit-tests these rects in primary-grid coordinates. The frontend
 	// translates them to screen coordinates for compositing and pointer input.
-	surfacePlacements     []generated.SurfacePlacement
-	localPresentation     localPresentation
+	surfacePlacements []generated.SurfacePlacement
+	localPresentation localPresentation
+	// motion starts animations and schedules their frames; it holds the reduced-motion choice.
+	motion motionClock
+	// foldMotion is the running fold reveal, if any: a discardable presentation over the committed store.
+	foldMotion            foldMotion
 	pickerPendingInputSeq uint32
 	pickerAwaitingPaste   bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
@@ -241,6 +245,7 @@ func NewWithTransport(width, height uint16, out chan<- []byte, done <-chan struc
 		lineCache:                      newLineCache(),
 		renderWork:                     &renderWorkCollector{},
 		localPresentation:              newLocalPresentation(),
+		motion:                         newMotionClock(os.Getenv),
 		textPresentations:              map[uint16]uint64{},
 		pendingTextPresentationDiscard: map[textPresentationRef]struct{}{},
 		transcript:                     newResidentTranscript(),
@@ -403,6 +408,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	msg = normalizeTerminalInput(msg)
 	m.pendingClipboard = ""
 	m.observeTerminal(msg)
+	m.endFoldMotionForInput(msg)
+	heldFold, holdingFold := m.setFoldMotionAside(msg)
 	var cmd tea.Cmd
 	transitionNow := time.Time{}
 	switch msg := msg.(type) {
@@ -615,6 +622,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.agent.animationRunning = false
 		}
+	case motionTickMsg:
+		m.advanceFoldMotion(msg)
 	case feedbackTickMsg:
 		// The command that produced this message owns the frame timestamp. Using
 		// it here keeps every threshold deterministic and lets a final late tick
@@ -629,6 +638,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reportGridResize()
 	case port.LogMsg:
 		m.send(protocol.EncodeLogMessage(msg.Level, msg.Text))
+	}
+	if holdingFold {
+		m.foldMotion = heldFold
 	}
 
 	if chat, ok := m.agentChat(); ok && m.agentAnimating(chat) && !m.agent.animationRunning {
@@ -651,6 +663,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if delay, needsTick := m.feedback.nextTick(transitionNow, pickerLoading); needsTick && !m.feedback.ticking {
 		m.feedback.ticking = true
 		cmd = tea.Batch(cmd, feedbackTick(delay))
+	}
+
+	if tick := m.motion.schedule(&m.foldMotion.run); tick != nil {
+		cmd = tea.Batch(cmd, tick)
 	}
 
 	m.refreshAgentQueueViewport()
@@ -927,7 +943,8 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
 		// The cursor names a store index; a hidden row has no rank and draws no cursor.
-		row, shown := m.residentRows[id].hidden.rankOf(int(semantics.cursor.Row))
+		store, _ := m.paintedStore(id)
+		row, shown := store.hidden.rankOf(int(semantics.cursor.Row))
 		if !shown || row < start || row >= start+height {
 			continue
 		}
@@ -1204,7 +1221,9 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	generation, seq := m.staging.generation, m.staging.seq
 	nextTextPresentations, unusedTextPresentations := stagedTextPresentations(m.staging.commands)
 	for id := range windowSnapshot.updated {
+		before := m.foldBasis(id)
 		m.publishWindow(windowSnapshot.windows[id], windowSnapshot.stores[id])
+		m.beginFoldMotion(before, windowSnapshot.windows[id], !windowSnapshot.replaced[id])
 	}
 	if len(windowSnapshot.updated) > 0 {
 		m.refreshCursorFromWindows()
@@ -1347,6 +1366,8 @@ type windowReferenceSnapshot struct {
 	stores    map[uint16]residentRows
 	semantics map[uint16]*residentSemanticStore
 	updated   map[uint16]bool
+	// replaced marks a window whose rows this frame replaced (0x80 or A1) rather than only spliced (A2).
+	replaced map[uint16]bool
 }
 
 type wrappedSemanticBasis struct {
@@ -1374,6 +1395,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 	initializedSemantics := make(map[uint16]bool, retained)
 	pendingSemantics := make(map[uint16]bool)
 	updated := make(map[uint16]bool)
+	replaced := make(map[uint16]bool)
 	wrappedUpdates := make(map[uint16]wrappedSemanticBasis)
 	if m.staging.base != 0 {
 		for id, window := range m.windows {
@@ -1397,7 +1419,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 			id := command.Window.ID
 			window := command.Window
 			window.Rows = compatibilityRows(store)
-			working[id], stores[id], updated[id] = window, store, true
+			working[id], stores[id], updated[id], replaced[id] = window, store, true, true
 			if store.mode == residentWrappedMode {
 				wrappedUpdates[id] = wrappedSemanticBasis{hydration: true}
 			} else {
@@ -1458,6 +1480,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				if err != nil {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: refMiss}
 				}
+				replaced[command.Window.ID] = true
 				if next, err = next.withHiddenRows(command.Window); err != nil {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
 				}
@@ -1533,7 +1556,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 	if hasPendingWindow {
 		return nil, &windowReferenceFailure{windowID: pendingWindowID, reason: protocol.RejectInvalidRetainedRows}
 	}
-	return &windowReferenceSnapshot{windows: working, stores: stores, semantics: semantics, updated: updated}, nil
+	return &windowReferenceSnapshot{windows: working, stores: stores, semantics: semantics, updated: updated, replaced: replaced}, nil
 }
 
 func residentSplicesMatch(text []protocol.WindowRowSplice, semantics []protocol.ResidentRowSplice) bool {
@@ -1778,6 +1801,11 @@ func (m *Model) publishWindow(window protocol.WindowContent, store residentRows)
 	if hadWindow && (previous.mode != store.mode || (store.mode == residentWrappedMode && previous.root != store.root)) {
 		m.localPresentation.removeWindow(window.ID)
 		m.lineCache.dropWindow(window.ID)
+	}
+	// Any new store, hidden list or scroll for a window ends its fold reveal; the frame shows as committed.
+	if m.foldMotion.animates(window.ID) && (!hadWindow || previous.root != store.root ||
+		previous.hidden.digest != store.hidden.digest || !sameScrollBasis(m.windows[window.ID], window)) {
+		m.endFoldMotion()
 	}
 	m.residentRows[window.ID] = store
 	if _, ok := m.windows[window.ID]; !ok {

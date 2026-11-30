@@ -19,7 +19,8 @@ type agentPanel struct {
 }
 
 func (m Model) agentAnimating(chat protocol.AgentChat) bool {
-	if !chat.Visible || chat.Lifecycle != protocol.AgentChatConversation {
+	// Under reduced motion the working mark holds its first frame.
+	if !m.motion.enabled() || !chat.Visible || chat.Lifecycle != protocol.AgentChatConversation {
 		return false
 	}
 	if chat.Status == 5 {

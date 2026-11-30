@@ -235,7 +235,7 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 		}
 		// Without resident semantics a row's overlays follow its offset from the visible top, which a hidden-list change moves.
 		// Resident semantics name store indices, which the list never moves, so those rows stay cached.
-		if store, ok := m.residentRows[window.ID]; ok {
+		if store, ok := m.paintedStore(window.ID); ok {
 			writeUint(store.hidden.digest)
 		}
 		writeUint(uint64(window.Cursorline.Row))
@@ -291,7 +291,7 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 		writeUint(uint64(gutter.LineNumberStyle))
 		writeUint(uint64(gutter.CursorLine))
 		// A hidden-list change can move the row that presents the cursor line without changing that row.
-		if store, ok := m.residentRows[window.ID]; ok {
+		if store, ok := m.paintedStore(window.ID); ok {
 			writeUint(uint64(store.shownLine(int(gutter.CursorLine))))
 		}
 		writeUint(uint64(gutter.ContentHeight))

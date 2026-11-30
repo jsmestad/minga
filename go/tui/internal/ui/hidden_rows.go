@@ -145,6 +145,45 @@ func (h hiddenRows) runs(rank, count int) []visibleRun {
 	return runs
 }
 
+// withRange returns the list with the range that starts at start hiding only the rows from from to end.
+// A list without a range at start gains one, and from == end leaves no range there.
+// The caller keeps the list's rules: a visible row between two ranges and none past the store.
+func (h hiddenRows) withRange(start, from, end int) hiddenRows {
+	ranges := make([]protocol.HiddenRowRange, 0, len(h.starts)+1)
+	pending := from < end
+	for i, first := range h.starts {
+		if first == start {
+			continue
+		}
+		if pending && first > start {
+			ranges = append(ranges, protocol.HiddenRowRange{StartRow: uint32(from), RowCount: uint32(end - from)})
+			pending = false
+		}
+		ranges = append(ranges, protocol.HiddenRowRange{StartRow: uint32(first), RowCount: uint32(h.ends[i] - first)})
+	}
+	if pending {
+		ranges = append(ranges, protocol.HiddenRowRange{StartRow: uint32(from), RowCount: uint32(end - from)})
+	}
+	return newHiddenRows(ranges)
+}
+
+// oneRangeAdded returns the one range that more holds and fewer lacks, when every other range is the same in both.
+func oneRangeAdded(more, fewer hiddenRows) (start, end int, ok bool) {
+	if len(more.starts) != len(fewer.starts)+1 {
+		return 0, 0, false
+	}
+	i := 0
+	for i < len(fewer.starts) && more.starts[i] == fewer.starts[i] && more.ends[i] == fewer.ends[i] {
+		i++
+	}
+	for j := i; j < len(fewer.starts); j++ {
+		if more.starts[j+1] != fewer.starts[j] || more.ends[j+1] != fewer.ends[j] {
+			return 0, 0, false
+		}
+	}
+	return more.starts[i], more.ends[i], true
+}
+
 // validate checks the list against the store that holds it: every range ends inside the store.
 func (h hiddenRows) validate(storeCount int) error {
 	if h.lastEnd() > storeCount {
