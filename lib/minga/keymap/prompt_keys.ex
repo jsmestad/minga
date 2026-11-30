@@ -48,7 +48,8 @@ defmodule Minga.Keymap.PromptKeys do
     {[{@tab, 0}], :picker_complete, "Complete"},
     {[{@page_down, 0}], :picker_page_down, "Page down"},
     {[{@page_up, 0}], :picker_page_up, "Page up"},
-    {[{?., @ctrl}], :picker_act_menu, "Act on the highlighted row"}
+    {[{?., @ctrl}], :picker_act_menu, "Act on the highlighted row"},
+    {[{?q, @ctrl}], :picker_quickfix, "Send matches to Quickfix"}
   ]
 
   @picker_split {[{?v, @ctrl}], :picker_open_split, "Open in a split"}

@@ -95,7 +95,8 @@ defmodule MingaEditor.QuickfixWorkflow do
     visit_unit(state, window_id, buffer, unit)
   end
 
-  defp visit(state, {_path, _position, {:captured_file, _observation}} = entry) do
+  defp visit(state, {_path, _position, {kind, _target}} = entry)
+       when kind in [:captured_file, :picker_file] do
     case ResultListWorkflow.open_location(state, entry) do
       {:ok, opened} -> {:ok, opened}
       {:unavailable, retained} -> {:error, retained}

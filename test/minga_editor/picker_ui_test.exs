@@ -910,7 +910,13 @@ defmodule MingaEditor.PickerUITest do
 
       model = menu_state |> ActMenuWorkflow.current() |> ActMenu.model()
       assert [%{label: "Open"}] = model.lead
-      assert Enum.map(model.rows, & &1.label) == ["Open all 1 matches", "Export 1 to a buffer"]
+
+      assert Enum.map(model.rows, & &1.label) == [
+               "Open all 1 matches",
+               "Export 1 to a buffer",
+               "Send matches to Quickfix"
+             ]
+
       assert File.read!(path) == bytes
 
       assert {:handled, opened_state} = ActMenuInput.handle_key(menu_state, 13, 0)

@@ -4,11 +4,13 @@ defmodule MingaEditor.Quickfix do
   alias Minga.Buffer.Document
   alias Minga.Buffer.UndoHistory
   alias MingaAgent.Session.ConnectionTarget
+  alias MingaEditor.UI.Picker.{FilesystemCandidate, ProjectFileCandidate}
 
   @type observation :: {binary(), {pid(), non_neg_integer()} | nil}
   @type destination ::
           {:review_unit, pid(), UndoHistory.review_location()}
           | {:captured_file, observation()}
+          | {:picker_file, FilesystemCandidate.t() | ProjectFileCandidate.t()}
           | :file
   @type entry :: {Path.t(), Document.position(), destination()}
   @type source ::

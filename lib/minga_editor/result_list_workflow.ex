@@ -170,8 +170,9 @@ defmodule MingaEditor.ResultListWorkflow do
 
   @doc "Visits a captured location in its exact file without falling through to a different row."
   @spec open_location(State.t(), Quickfix.entry()) :: {:ok, State.t()} | unavailable()
-  def open_location(state, {_path, _position, {:captured_file, _observation}} = location),
-    do: open_target(state, :locations, {location, "", nil})
+  def open_location(state, {_path, _position, {kind, _target}} = location)
+      when kind in [:captured_file, :picker_file],
+      do: open_target(state, :locations, {location, ""})
 
   @doc "Presents the act menu on one row or the existing Vim selection."
   @spec open_menu(State.t(), Minga.RenderModel.UI.ActMenu.anchor() | nil, ActMenu.file_source()) ::
@@ -257,9 +258,7 @@ defmodule MingaEditor.ResultListWorkflow do
       ResultList.new(
         :locations,
         "Result list selection",
-        Enum.map(entries, fn {target, _, candidate} ->
-          {target, location_text(target), candidate}
-        end)
+        Enum.map(entries, fn {target, _description} -> {target, location_text(target)} end)
       )
 
     {next, _result} = export(state, list, ResultList.content(list))
@@ -267,12 +266,12 @@ defmodule MingaEditor.ResultListWorkflow do
   end
 
   defp run_action(state, _source, _list, entries, :copy) do
-    Minga.Clipboard.write_async(Enum.map_join(entries, "\n", fn {{path, _, _}, _, _} -> path end))
+    Minga.Clipboard.write_async(Enum.map_join(entries, "\n", fn {{path, _, _}, _} -> path end))
     NoticeWorkflow.publish(state, "Copied #{length(entries)} paths")
   end
 
   defp run_action(state, {_, buffer, _, first, last}, _list, entries, :ask) do
-    details = Enum.map_join(entries, "\n", fn {target, _, _} -> location_text(target) end)
+    details = Enum.map_join(entries, "\n", fn {target, _} -> location_text(target) end)
 
     InlineAsk.open_with_context(
       state,
@@ -482,8 +481,8 @@ defmodule MingaEditor.ResultListWorkflow do
 
   @spec prepare_target(State.t(), ResultList.kind(), ResultList.entry()) ::
           {:ok, destination()} | unavailable()
-  defp prepare_target(state, kind, {{path, position, target}, _, candidate}) do
-    with {:ok, ^path} <- current_path(path, candidate),
+  defp prepare_target(state, kind, {{path, position, target}, _description}) do
+    with {:ok, ^path} <- current_path(path, target),
          {:ok, buffer, origin} <- acquire_target(state, kind, path) do
       case resolve_point(buffer, kind, position, target) do
         {:ok, point} -> {:ok, {buffer, point, origin}}
@@ -520,7 +519,7 @@ defmodule MingaEditor.ResultListWorkflow do
 
   @spec resolve_point(pid(), ResultList.kind(), SessionState.position(), Quickfix.destination()) ::
           {:ok, {non_neg_integer(), SessionState.position()} | nil} | {:error, term()}
-  defp resolve_point(_buffer, :files, _position, :file), do: {:ok, nil}
+  defp resolve_point(_buffer, :files, _position, {:picker_file, _candidate}), do: {:ok, nil}
 
   defp resolve_point(buffer, :locations, position, target) do
     with {:ok, version} <- target_version(buffer, target),
@@ -533,7 +532,7 @@ defmodule MingaEditor.ResultListWorkflow do
 
   @spec target_version(pid(), Quickfix.destination()) ::
           {:ok, non_neg_integer()} | {:error, :stale}
-  defp target_version(buffer, :file), do: {:ok, Buffer.version(buffer)}
+  defp target_version(buffer, {:picker_file, _candidate}), do: {:ok, Buffer.version(buffer)}
 
   defp target_version(buffer, {:captured_file, {fingerprint, observed}}) do
     case observed do
@@ -606,13 +605,12 @@ defmodule MingaEditor.ResultListWorkflow do
     with {:ok, ^position} <- Buffer.move_to_if_version(buffer, version, position), do: :ok
   end
 
-  @spec current_path(String.t(), ResultList.file_candidate() | nil) ::
-          {:ok, String.t()} | {:error, term()}
-  defp current_path(path, nil), do: {:ok, path}
+  @spec current_path(String.t(), Quickfix.destination()) :: {:ok, String.t()} | {:error, term()}
+  defp current_path(path, {:captured_file, _observation}), do: {:ok, path}
 
-  defp current_path(_path, %ProjectFileCandidate{} = candidate),
+  defp current_path(_path, {:picker_file, %ProjectFileCandidate{} = candidate}),
     do: ProjectFileCandidate.resolve(candidate)
 
-  defp current_path(_path, %FilesystemCandidate{} = candidate),
+  defp current_path(_path, {:picker_file, %FilesystemCandidate{} = candidate}),
     do: FilesystemCandidate.resolve_file(candidate)
 end

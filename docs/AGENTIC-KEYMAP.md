@@ -528,9 +528,10 @@ Find file, project search, the buffer switcher and every other list with a query
 | `Tab` | Complete the query from the highlighted row without opening it |
 | `⌃.` | Open the shared act menu for the highlighted row |
 | `⌃V` | Open the highlighted buffer in a split (buffer switcher only) |
+| `⌃Q` | Send file or location matches to `*quickfix*` |
 | `esc` | Close the picker |
 
-Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`.
+Find file and file-location pickers put bulk actions in the same menu. Use `A` to open every match or `E` to export the results. File results open in `*file-list*`; locations open in `*quickfix*`. To send file matches directly to `*quickfix*`, press `⌃Q` or choose **Send matches to Quickfix**.
 
 In the exported buffer, `↩` opens the current row and `q` or `esc` closes the list. Select rows with `V` and a motion, then use `g.` or right-click inside the selection to act on those rows only. `Q` sends the selected rows to quickfix.
 
