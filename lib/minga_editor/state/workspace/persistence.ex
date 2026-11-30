@@ -1,27 +1,28 @@
 defmodule MingaEditor.State.Workspace.Persistence do
   @moduledoc """
-  Persists editor workspaces under the active project root.
+  Persists editor workspaces in the current profile's data directory.
 
-  Workspace persistence is per project and current-state oriented: each workspace gets one JSON file in `.minga/workspaces/`. Writes are atomic, using a sibling `.tmp` file followed by `File.rename/2`, so a crash leaves either the previous complete file or the new complete file.
+  Each canonical project root has its own directory, and each workspace has one JSON file. Writes use a sibling temporary file and rename it into place. Workspace records do not modify the project checkout.
   """
 
+  alias Minga.Project.Root
+  alias Minga.UserPaths
   alias MingaEditor.State.Workspace
-
-  @workspace_dir [".minga", "workspaces"]
 
   @type write_opt :: {:rename, (Path.t(), Path.t() -> :ok | {:error, term()})}
 
-  @doc "Writes a workspace JSON file under the project root. Returns `:ok` when persistence is disabled with a nil project root."
+  @doc "Writes a workspace JSON file in the profile's data directory. A nil project root disables persistence."
   @spec write(Workspace.t(), String.t() | nil) :: :ok | {:error, term()}
   def write(workspace, project_root), do: write(workspace, project_root, [])
 
   @spec write(Workspace.t(), String.t() | nil, [write_opt()]) :: :ok | {:error, term()}
   def write(%Workspace{} = workspace, project_root, opts) do
     with {:ok, root} <- normalize_project_root(project_root),
-         :ok <- File.mkdir_p(workspace_dir(root)),
+         path = path_for(root, workspace.id),
+         :ok <- File.mkdir_p(Path.dirname(path)),
          :ok <-
            atomic_write(
-             path_for(root, workspace.id),
+             path,
              JSON.encode!(Workspace.to_persisted_map(workspace)),
              opts
            ) do
@@ -41,7 +42,7 @@ defmodule MingaEditor.State.Workspace.Persistence do
     end
   end
 
-  @doc "Scans `.minga/workspaces/*.json` and returns valid workspaces sorted by id. Corrupt files are skipped with a warning."
+  @doc "Lists valid saved workspaces for this project, sorted by ID. Corrupt files are skipped with a warning."
   @spec scan(String.t() | nil) :: [Workspace.t()]
   def scan(project_root) do
     case normalize_project_root(project_root) do
@@ -61,6 +62,7 @@ defmodule MingaEditor.State.Workspace.Persistence do
     end
   end
 
+  @doc "Returns the location of a saved workspace in the current profile."
   @spec path_for(String.t(), non_neg_integer()) :: Path.t()
   def path_for(project_root, id) when is_binary(project_root) and is_integer(id) and id >= 0 do
     project_root
@@ -97,7 +99,16 @@ defmodule MingaEditor.State.Workspace.Persistence do
   end
 
   @spec workspace_dir(String.t()) :: Path.t()
-  defp workspace_dir(project_root), do: Path.join([project_root | @workspace_dir])
+  defp workspace_dir(project_root) do
+    root =
+      case Root.canonical_path(project_root) do
+        {:ok, canonical} -> canonical
+        {:error, _reason} -> Path.expand(project_root)
+      end
+
+    key = :crypto.hash(:sha256, root) |> Base.url_encode64(padding: false)
+    Path.join([UserPaths.data_dir(), "workspaces", key])
+  end
 
   @spec atomic_write(Path.t(), binary(), [write_opt()]) :: :ok | {:error, term()}
   defp atomic_write(path, content, opts) do
