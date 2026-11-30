@@ -1211,7 +1211,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       [%Row{row_type: :fold_start, source_lines: 1} = header] =
         hd(model.row_delta.splices).insert_rows
 
-      assert header.text =~ "80 lines"
+      # A window fold's header ends with its capsule: it draws no count.
+      assert String.ends_with?(header.text, "  ⋯ ")
 
       # The store holds every row it held before, with the fold's first row replaced by its header.
       folded_rows = fresh_resident_frame(state.editor).rows
@@ -1487,9 +1488,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state
     end
 
-    test "a closed fold's header shows its closing word, and counts only the lines the reader cannot see" do
+    test "a closed fold's header shows its closing word and no count" do
       {model, _state} = build_frame(close_fold(function_editor(), 100, 180))
-      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end  79 lines"
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end"
     end
 
     test "an edit of a closed fold's closing line sends the header again with the new closer, or without one" do
@@ -1500,15 +1501,15 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert cost.hydrations == 0
       assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
-      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end)  79 lines"
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end)"
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
 
-      # Indented deeper than its header, the line no longer closes the fold, so the count takes it back.
+      # Indented deeper than its header, the line no longer closes the fold, so the header ends at its capsule.
       {{model, state}, _cost} =
         measure_frame(fn -> build_frame(edit_line(state, {180, 0}, "  ")) end)
 
       assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
-      assert header_text(model, 100) == "def merge(a, b) do  ⋯  80 lines"
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯ "
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
     end
 
@@ -1533,7 +1534,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {{model, _state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
       assert cost.hydrations == 0
       assert splice_shapes(model) == [{1, 1, 1}]
-      assert header_text(model, 1) == "line 1  ⋯  end  9996 lines"
+      assert header_text(model, 1) == "line 1  ⋯  end"
       assert cost.fetched <= 1 + 12
     end
 
@@ -1916,8 +1917,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert fresh_resident_frame(state.editor).rows == plain_rows
     end
 
+    # A decoration fold, because only its row keeps a count.
     test "a new theme repaints a closed fold's capsule and count in its colours" do
-      state = 300 |> resident_state() |> fresh_state() |> warm() |> close_fold(100, 180)
+      state = 300 |> resident_state() |> fresh_state() |> warm() |> decorate([{:fold, 100, 180}])
       {_model, state} = build_frame(state)
       held = fresh_resident_frame(state.editor).rows
       theme = Theme.OneLight.theme()
@@ -2874,7 +2876,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       # The closer starts after the line, one cell, the three-cell capsule and one cell, and takes the span's colour.
       [%{insert_rows: [header]} | _] = model.row_delta.splices
-      assert header.text == "ordinary line  ⋯  end  79 lines"
+      assert header.text == "ordinary line  ⋯  end"
       assert Enum.any?(header.spans, &(&1.start_col == 18 and &1.end_col == 21 and &1.fg != 0))
     end
 

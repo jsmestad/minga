@@ -25,15 +25,17 @@ struct QuadInstance {
     /// Alpha (1.0 for opaque fills, < 1.0 for blended overlays).
     float alpha;
     uint paint;
+    /// Offset of the drawn quad inside the quad its paint fills, for a quad cut by a clip. A fold mark is cut only
+    /// vertically, so `x` carries its turn in radians instead (see `foldMarkDistance`).
     float2 paintOffset;
 };
 
 // Shared with QuadPaint in CoreTextMetalRenderer.swift.
-enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign, Capsule, TriangleRight, TriangleDown };
+enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign, Capsule, FoldMark };
 
-/// Inset in points between a fold triangle and the edges of its quad, so the anti-aliased edge is never cut.
+/// Inset in points between the fold mark's farthest corner and the edges of its quad, so the anti-aliased edge is never cut.
 constant float foldTriangleInset = 1.0;
-/// Width over height of the closed fold triangle; the open one is the same triangle turned down.
+/// Short side over long side of the fold mark's triangle.
 constant float foldTriangleAspect = 0.75;
 
 /// Signed distance from `p` to the triangle `a b c`, negative inside (Inigo Quilez's exact form).
@@ -50,16 +52,22 @@ inline float triangleDistance(float2 p, float2 a, float2 b, float2 c) {
     return -sqrt(d.x) * sign(d.y);
 }
 
-/// The fold mark: a solid triangle pointing right (closed) or down (open) inside its inset quad.
-/// The quad is clipped only vertically, so its width fixes the triangle's size.
-inline float foldTriangleDistance(float2 p, float quadWidth, bool open) {
-    float w = quadWidth - 2.0 * foldTriangleInset;
-    float h = open ? w * foldTriangleAspect : w / foldTriangleAspect;
-    float2 o = float2(foldTriangleInset);
-    if (open) {
-        return triangleDistance(p, o, o + float2(w, 0.0), o + float2(w * 0.5, h));
-    }
-    return triangleDistance(p, o, o + float2(w, h * 0.5), o + float2(0.0, h));
+/// Distance from the fold mark's turning point to its farthest corner, as a share of the triangle's long side; matches
+/// `foldMarkReach` in CoreTextMetalRenderer.swift. The ▸'s corners sit at (-0.3, ±0.5) and (0.45, 0) of the long side.
+constant float foldMarkReach = 0.58309518948;
+
+/// The fold mark: ▸ turned clockwise by `turn` radians about its turning point at the centre of a square quad, so a
+/// quarter turn is ▾. The turning point sits 0.1 of the short side behind ▸'s box centre, the nudge that makes a
+/// resting ▸ and ▾ look centred, so the turn starts on the resting ▸ and lands on the resting ▾. The quad's side
+/// fixes the triangle's size.
+inline float foldMarkDistance(float2 p, float quadSide, float turn) {
+    float lng = (quadSide * 0.5 - foldTriangleInset) / foldMarkReach;
+    float shrt = lng * foldTriangleAspect;
+    float2 q = p - float2(quadSide * 0.5);
+    float c = cos(turn), s = sin(turn);
+    // Turn the point back into ▸'s frame rather than turning the triangle.
+    q = float2(c * q.x + s * q.y, -s * q.x + c * q.y);
+    return triangleDistance(q, float2(-0.4 * shrt, -0.5 * lng), float2(0.6 * shrt, 0.0), float2(-0.4 * shrt, 0.5 * lng));
 }
 
 /// Per-line instance data for the texture blit pass.
@@ -153,20 +161,23 @@ fragment float4 ct_bg_fragment(
     if (in.paint != Solid) {
         float2 point = (in.localPos * in.quadSize + in.paintOffset) / params.scale;
         float distance;
-        if (in.paint == Wave) {
+        if (in.paint == FoldMark) {
+            // The turn rides in paintOffset.x; the quad is never cut sideways, so only y offsets the paint.
+            point = (in.localPos * in.quadSize + float2(0.0, in.paintOffset.y)) / params.scale;
+            distance = foldMarkDistance(point, in.quadSize.x / params.scale, in.paintOffset.x);
+        } else if (in.paint == Wave) {
             float wave = 1.5 + 0.72 * sin(point.x * 1.5707963);
             distance = abs(point.y - wave) - 0.55;
         } else if (in.paint == Dots) {
             float dotX = fmod(point.x, 3.0) - 1.5;
             distance = length(float2(dotX, point.y - 1.5)) - 0.65;
         } else if (in.paint == Capsule) {
-            // A pill filling an unclipped quad: its radius is half its height.
+            // A pill filling an unclipped quad: its radius is half its shorter side, so a capsule narrowed
+            // below its height while a fold opens stays round instead of losing its ends.
             float2 size = in.quadSize / params.scale;
-            float r = size.y * 0.5;
+            float r = min(size.x, size.y) * 0.5;
             float2 d = abs(point - size * 0.5) - (size * 0.5 - float2(r));
             distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
-        } else if (in.paint == TriangleRight || in.paint == TriangleDown) {
-            distance = foldTriangleDistance(point, in.quadSize.x / params.scale, in.paint == TriangleDown);
         } else {
             float2 halfSize = float2(in.quadSize.x / params.scale * 0.5, 6.0);
             float2 d = abs(point - halfSize) - (halfSize - 1.5);

@@ -25,14 +25,24 @@ struct FoldMotionFrame: Sendable {
     let committedBodyRows: Int
     /// Height of the gap in rows, from 0 (closed) to `bodyRows` (open).
     let gapRows: Float
-    /// The closed fold's header row, whose capsule and count fade.
+    /// The closed fold's header row, whose capsule and closing word fade.
     let closedHeader: GUIVisualRow
-    /// Opacity of the capsule and the count: 1 closed, 0 open.
+    /// Opacity of the capsule, its ellipsis, the closer and the count: 1 closed, 0 open.
     let capsuleOpacity: Float
-    /// Size of the capsule against its full size: 1 closed, 0.6 open.
+    /// Size of the capsule and its ellipsis against their full size: 1 closed, 0.6 open.
     let capsuleScale: Float
-    /// How far the gutter mark has changed from ▸ (0) to ▾ (1). The two marks cross-fade by this weight.
+    /// Share of its cells the capsule and the unpainted cell on each side of it still take: 1 closed, 0 open.
+    /// The closer and the count follow the capsule's right edge, so the tail closes up toward the line's text.
+    let capsuleWidth: Float
+    /// How far the gutter mark has turned from ▸ (0) to ▾ (1).
     let markTurn: Float
+
+    /// The gutter mark's turn in radians, clockwise from ▸: 0 closed, a quarter turn open.
+    var markAngle: Float { Self.markAngle(turn: markTurn) }
+
+    /// The mark's angle in radians for `turn`, its share of the quarter turn from ▸ (0) to ▾ (1). The resting marks use it
+    /// too, so a mark at rest and a mark at either end of a motion draw the same angle.
+    static func markAngle(turn: Float) -> Float { turn * .pi / 2 }
 
     /// Whether `row` is one of the fold's rows, which show only inside the gap.
     func isBodyRow(_ row: Int) -> Bool {
@@ -74,7 +84,36 @@ struct FoldMotionFrame: Sendable {
     }
 }
 
-/// A fold opening or closing in one window: 160 ms, ease-out cubic.
+/// A cubic Bézier timing curve from (0, 0) to (1, 1), as CSS `cubic-bezier(x1, y1, x2, y2)` defines it.
+struct CubicBezierEasing: Sendable, Equatable {
+    let x1: Double, y1: Double, x2: Double, y2: Double
+
+    /// CSS `ease-out`: `cubic-bezier(0, 0, 0.58, 1)`.
+    static let cssEaseOut = CubicBezierEasing(x1: 0, y1: 0, x2: 0.58, y2: 1)
+
+    /// The curve's height where its x is `t`, for `t` from 0 to 1; values outside clamp to the ends.
+    ///
+    /// The curve is a function of its parameter, not of x, so this first finds the parameter whose x is `t`. Both control x values lie in [0, 1], so x rises with the parameter and bisection always converges. Newton's method would not: `cssEaseOut`'s slope in x is 0 at the start.
+    func value(at t: Double) -> Double {
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        var low = 0.0, high = 1.0
+        // 40 halvings place the parameter within 1e-12, far below one frame's step.
+        for _ in 0..<40 {
+            let mid = (low + high) / 2
+            if Self.coordinate(mid, x1, x2) < t { low = mid } else { high = mid }
+        }
+        return Self.coordinate((low + high) / 2, y1, y2)
+    }
+
+    /// One coordinate of the curve at parameter `s`, from its two control values; the end points are 0 and 1.
+    private static func coordinate(_ s: Double, _ c1: Double, _ c2: Double) -> Double {
+        let r = 1 - s
+        return 3 * r * r * s * c1 + 3 * r * s * s * c2 + s * s * s
+    }
+}
+
+/// A fold opening or closing in one window: 160 ms on CSS `ease-out`, the curve of the approved mock-up.
 ///
 /// A frontend-local presentation: the committed content is already final, this only decides where its rows draw for a moment. Any newer content for the window, scroll or resize ends it at its final state; a pointer press ends it after acting on the row the frame on screen drew under it. `frame(at:)` is a pure function of time.
 struct FoldTransition: Sendable {
@@ -111,20 +150,19 @@ struct FoldTransition: Sendable {
         content?.renderIdentity == targetIdentity
     }
 
-    /// Ease-out cubic: fast start, gentle landing.
-    static func easeOut(_ t: Double) -> Double {
-        1 - pow(1 - t, 3)
-    }
+    /// The one curve the slide, the fades, the capsule's shrink and the mark's turn share.
+    static let easing = CubicBezierEasing.cssEaseOut
 
     /// The frame to draw at `now`.
     func frame(at now: CFTimeInterval) -> FoldMotionFrame {
-        let eased = Self.easeOut(progress(at: now))
+        let eased = Self.easing.value(at: progress(at: now))
         let openness = Float(opens ? eased : 1 - eased)
         return FoldMotionFrame(
             windowId: windowId, content: content, headerRow: headerRow, bodyRows: bodyRows,
             committedBodyRows: committedBodyRows, gapRows: Float(bodyRows) * openness, closedHeader: closedHeader,
             capsuleOpacity: 1 - openness,
             capsuleScale: Self.openCapsuleScale + (1 - Self.openCapsuleScale) * (1 - openness),
+            capsuleWidth: 1 - openness,
             markTurn: openness
         )
     }
@@ -249,15 +287,18 @@ struct PresentedEditorGeometry: Sendable {
     }
 
     /// A closed fold's capsule, closing word and hidden-line count as the committed frame draws them, in view points, even while a fold is
-    /// in motion. A header keeps its fold's closing word when the fold has one, and a fold that hides only that line has no count.
-    /// Nothing hit-tests them (the BEAM decides a capsule click from the row it sent); the storyboard's layout audit measures them
+    /// in motion. A header keeps its fold's closing word when the fold has one, and only a decoration fold, whose row has no line text, has a count.
+    /// No click hit-tests them (the BEAM decides a capsule click from the row it sent); the storyboard's layout audit measures them
     /// (docs/design/anatomy.md, Folds).
     struct FoldSummary: Sendable, Equatable {
         /// The capsule's pill, clipped to the pane.
         let capsule: CGRect
+        /// Whether this is a decoration fold's row, which starts with its capsule and is the only fold with a count.
+        let decoration: Bool
         /// The closing word's cells over the full row height, clipped to the pane, or nil when the header has none.
         let closer: CGRect?
-        /// The count's cells over the full row height, clipped to the pane, or nil when the header has none.
+        /// The count's cells over the full row height, clipped to the pane, or nil when the header has none: only a
+        /// decoration fold has a count.
         let count: CGRect?
         /// The header row's text and the display columns of its tail's parts, read only when a text is asked for.
         let rowText: String
@@ -274,6 +315,13 @@ struct PresentedEditorGeometry: Sendable {
     let caret: CGRect?
     let ribbonMarks: [RibbonMark]
     var foldSummaries: [FoldSummary] = []
+    /// Every closed fold capsule this frame drew at rest, in view points. A capsule in motion is left out, because hover ends with the slide.
+    var foldCapsules: [CGRect] = []
+
+    /// The capsule under `point`, which takes the hover tint and the pointing hand, or nil.
+    func foldCapsuleHit(at point: CGPoint) -> CGRect? {
+        foldCapsules.last { $0.contains(point) }
+    }
 
     func ribbonHit(at point: CGPoint) -> RibbonHit? {
         guard let mark = ribbonMarks.last(where: { $0.rect.contains(point) }) else { return nil }

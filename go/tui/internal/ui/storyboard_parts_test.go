@@ -28,6 +28,8 @@ type storyboardPart struct {
 	// Missing marks a part the semantic model says is on screen but the locator could not find in the cells, so
 	// the audit fails it instead of skipping the rules it would have measured.
 	Missing bool `json:"missing,omitempty"`
+	// Fold is "decoration" on a decoration fold's capsule, the only fold whose capsule the audit expects a count after.
+	Fold string `json:"fold,omitempty"`
 }
 
 // cellGrid is the drawn buffer as one cell per column: wide glyphs keep their first cell and leave an empty one after.
@@ -159,7 +161,8 @@ var foldCountText = regexp.MustCompile(`^[0-9]+ lines?$`)
 
 // storyboardFoldTail reads a closed fold header's tail by span: the capsule is the tinted span that holds the row's last
 // ⋯ (foldCapsuleColumn), the count is the last span after it when its text is a count, and the closer, when the fold has
-// one, is every span between them.
+// one, is every span between them. A window fold ends with its capsule or its closer; a decoration fold's row starts
+// with its capsule, which is marked so, and ends with its count.
 func storyboardFoldTail(row protocol.WindowRow) (foldTailParts, bool) {
 	start, ok := foldCapsuleColumn(row)
 	if !ok {
@@ -180,7 +183,11 @@ func storyboardFoldTail(row protocol.WindowRow) (foldTailParts, bool) {
 			Text: strings.TrimSpace(columnText(row.Text, int(first), int(last)))}
 	}
 	tail := foldTailParts{text: columnText(row.Text, int(start), displayWidth(row.Text))}
-	tail.parts = append(tail.parts, part("editor.foldCapsule", capsule.StartCol, capsule.EndCol))
+	capsulePart := part("editor.foldCapsule", capsule.StartCol, capsule.EndCol)
+	if start == 0 {
+		capsulePart.Fold = "decoration"
+	}
+	tail.parts = append(tail.parts, capsulePart)
 	var count *protocol.Span
 	if n := len(after); n > 0 && foldCountText.MatchString(columnText(row.Text, int(after[n-1].StartCol), int(after[n-1].EndCol))) {
 		count, after = &after[n-1], after[:n-1]
@@ -191,7 +198,7 @@ func storyboardFoldTail(row protocol.WindowRow) (foldTailParts, bool) {
 	if count != nil {
 		tail.parts = append(tail.parts, part("editor.foldCount", count.StartCol, count.EndCol))
 	}
-	return tail, len(tail.parts) > 1
+	return tail, capsule.EndCol > capsule.StartCol
 }
 
 // columnText is the text between two display columns.
@@ -544,13 +551,14 @@ func TestStoryboardWhichKeyKeepsLabelsWithSharedPrefixesOnTheirOwnRows(t *testin
 	}
 }
 
-// The layout audit measures a closed fold's capsule and count where the semantic row says they are; a header whose tail
+// The layout audit measures a closed fold's capsule and closer where the semantic row says they are; a header whose tail
 // the window does not draw is reported missing.
-func TestStoryboardFoldPartsFindTheCapsuleAndCountOfEachClosedHeader(t *testing.T) {
-	header := "def merge(a, b) do  ⋯  6 lines"
+func TestStoryboardFoldPartsFindTheCapsuleAndCloserOfEachClosedHeader(t *testing.T) {
+	header := "def merge(a, b) do  ⋯  end"
 	rows := []protocol.WindowRow{
 		{ID: 1, ContentHash: 1, BufferLine: 28, SourceLines: 1, Text: "@spec merge(t(), t()) :: t()"},
-		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header, Spans: foldTail(19, "6 lines")},
+		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header,
+			Spans: append(foldTail(19, ""), protocol.Span{StartCol: 23, EndCol: 26, FG: 0xCA9EE6})},
 		{ID: 3, ContentHash: 3, BufferLine: 36, SourceLines: 1, Text: "@doc false"},
 	}
 	entries := []protocol.GutterEntry{{BufferLine: 28}, {BufferLine: 29, DisplayType: 1, FoldEndLine: 35}, {BufferLine: 36}}
@@ -576,7 +584,7 @@ func TestStoryboardFoldPartsFindTheCapsuleAndCountOfEachClosedHeader(t *testing.
 	text := gutterRenderWidth(gutter)
 	want := []storyboardPart{
 		{Part: "editor.foldCapsule", Frame: [4]int{text + 19, 1, 3, 1}, Text: "⋯"},
-		{Part: "editor.foldCount", Frame: [4]int{text + 23, 1, 7, 1}, Text: "6 lines"},
+		{Part: "editor.foldCloser", Frame: [4]int{text + 23, 1, 3, 1}, Text: "end"},
 	}
 	if len(parts) != len(want) || parts[0] != want[0] || parts[1] != want[1] {
 		t.Fatalf("fold parts = %+v; want %+v", parts, want)
@@ -594,21 +602,29 @@ func TestStoryboardFoldPartsFindTheCapsuleAndCountOfEachClosedHeader(t *testing.
 	}
 }
 
-// A header that keeps its fold's closing word shows it between the capsule and the count, in its own colours; a fold
-// that hides only its closing line draws no count. The audit finds each part where the row's spans put it.
-func TestStoryboardFoldTailReadsTheCloserBetweenTheCapsuleAndTheCount(t *testing.T) {
+// A window fold's header keeps its closing word after the capsule, in its own colours, or ends with the capsule; only a
+// decoration fold's row, which starts with its capsule, draws a count. The audit finds each part where the row's spans
+// put it.
+func TestStoryboardFoldTailReadsTheCloserOrTheDecorationCount(t *testing.T) {
 	keyword := protocol.Span{StartCol: 23, EndCol: 26, FG: 0xCA9EE6}
 	for _, tc := range []struct {
 		name string
 		row  protocol.WindowRow
 		want []storyboardPart
 	}{
-		{"closer and count", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end  6 lines",
-			Spans: append(foldTail(19, "")[:1], keyword, protocol.Span{StartCol: 28, EndCol: 35, FG: foldTestMuted})},
+		{"closer", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end",
+			Spans: append(foldTail(19, ""), keyword)},
 			[]storyboardPart{
 				{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯"},
 				{Part: "editor.foldCloser", Frame: [4]int{4, 0, 3, 1}, Text: "end"},
-				{Part: "editor.foldCount", Frame: [4]int{9, 0, 7, 1}, Text: "6 lines"},
+			}},
+		{"capsule alone", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯ ",
+			Spans: foldTail(19, "")},
+			[]storyboardPart{{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯"}}},
+		{"decoration count", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: " ⋯  6 lines", Spans: foldTail(0, "6 lines")},
+			[]storyboardPart{
+				{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯", Fold: "decoration"},
+				{Part: "editor.foldCount", Frame: [4]int{4, 0, 7, 1}, Text: "6 lines"},
 			}},
 		{"closer alone", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "a = [ ⋯ ]  ⋯  ]",
 			Spans: []protocol.Span{{StartCol: 10, EndCol: 13, FG: foldTestText, BG: foldTestCapsule}, {StartCol: 14, EndCol: 15}}},

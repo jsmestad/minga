@@ -2,9 +2,11 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
   @moduledoc """
   The tail a closed fold's header row draws after its line's text.
 
-  The tail is one unpainted cell, the capsule, one unpainted cell and the number of lines the fold hides. The capsule is a midline ellipsis with one padding cell on each side, drawn on a tint; a click on it opens the fold. A decoration fold has no line text, so its row starts with the capsule.
+  A window fold's tail is one unpainted cell and the capsule: a midline ellipsis with one padding cell on each side, drawn on a tint; a click on it opens the fold. A window fold draws no line count, because the header's line and the line numbers that jump past the fold already say what it hides.
 
-  A window fold whose last line closes it, such as `end` or `}`, keeps that line's word after the capsule, so the header still reads as code: one unpainted cell, the closer in its own colours, two unpainted cells and the count. The count then leaves out the closing line, because the reader sees it, and a fold that hides nothing else draws no count. `closer/2` decides which last lines close a fold.
+  A window fold whose last line closes it, such as `end` or `}`, keeps that line's word after the capsule, so the header still reads as code: one unpainted cell, then the closer in its own colours, and nothing after it. `closer/2` decides which last lines close a fold.
+
+  A decoration fold (an agent block, a collapsed region) has no line text, so its row starts with the capsule and keeps the number of lines it hides after it, because that row has nothing else to say.
 
   Every producer of a fold header composes its tail here, and the pointer finds the capsule here, so the text, the spans and the click read one layout.
   """
@@ -120,22 +122,20 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
   Appends a closed window fold's tail to the composed text and spans of its header line.
 
   The unpainted cell before the capsule belongs to the line even when the line is empty, so a click there places the
-  cursor on the header instead of opening the fold. With a closer, the count leaves out the closing line, and a fold
-  that hides only that line draws no count.
+  cursor on the header instead of opening the fold. The row ends with the capsule, or with the closer when the fold has
+  one.
   """
-  @spec append(String.t(), [Span.t()], pos_integer(), Theme.fold_summary_colors(), closer() | nil) ::
+  @spec append(String.t(), [Span.t()], Theme.fold_summary_colors(), closer() | nil) ::
           {String.t(), [Span.t()]}
-  def append(composed, spans, hidden, colors, closer \\ nil)
+  def append(composed, spans, colors, closer \\ nil)
 
-  def append(composed, spans, hidden, colors, nil) when is_integer(hidden) and hidden > 0 do
+  def append(composed, spans, colors, nil) do
     prefix = composed <> " "
-    {capsule_span, capsule_end} = capsule(prefix, colors)
-    {count_text, count_spans} = count(" ", capsule_end + 1, hidden, colors)
-    {prefix <> @capsule <> count_text, Enum.concat(spans, [capsule_span | count_spans])}
+    {capsule_span, _capsule_end} = capsule(prefix, colors)
+    {prefix <> @capsule, spans ++ [capsule_span]}
   end
 
-  def append(composed, spans, hidden, colors, {word, word_spans})
-      when is_integer(hidden) and hidden > 0 do
+  def append(composed, spans, colors, {word, word_spans}) do
     prefix = composed <> " "
     {capsule_span, capsule_end} = capsule(prefix, colors)
     word_start = capsule_end + 1
@@ -144,10 +144,7 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
     word_spans =
       Enum.flat_map(word_spans, &Span.rebase_to_visual_row(&1, 0, word_width, word_start))
 
-    {count_text, count_spans} = count("  ", word_start + word_width + 2, hidden - 1, colors)
-
-    {prefix <> @capsule <> " " <> word <> count_text,
-     Enum.concat([spans, [capsule_span | word_spans], count_spans])}
+    {prefix <> @capsule <> " " <> word, Enum.concat([spans, [capsule_span | word_spans]])}
   end
 
   @doc "Returns the row of a closed decoration fold, which has no line text: the tail alone, starting with the capsule."
@@ -174,11 +171,9 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
     {capsule_span, capsule_end}
   end
 
-  # The count of `lines` at column `count_start`, after the unpainted `gap` that leads to it. No line, no count.
-  @spec count(String.t(), non_neg_integer(), non_neg_integer(), Theme.fold_summary_colors()) ::
+  # The count of `lines` at column `count_start`, after the unpainted `gap` that leads to it.
+  @spec count(String.t(), non_neg_integer(), pos_integer(), Theme.fold_summary_colors()) ::
           {String.t(), [Span.t()]}
-  defp count(_gap, _count_start, 0, _colors), do: {"", []}
-
   defp count(gap, count_start, lines, colors) do
     count = Plural.count(lines, "line", "lines")
 
@@ -195,8 +190,8 @@ defmodule MingaEditor.RenderModel.Window.FoldSummary do
   @doc """
   Returns the display column a fold header's capsule starts at, or nil for text with no capsule.
 
-  The capsule is the last one in the row: a closer and a count hold no ellipsis, so a capsule in the line's own text
-  comes first.
+  The capsule is the last one in the row: a closer and a decoration fold's count hold no ellipsis, so a capsule in the
+  line's own text comes first.
   """
   @spec capsule_column(String.t()) :: non_neg_integer() | nil
   def capsule_column(text) when is_binary(text) do

@@ -54,7 +54,7 @@ func (f foldMotion) paint(committed hiddenRows) foldMotion {
 	return f
 }
 
-// headerRow returns the row the header paints this frame. With blending, the capsule and count fade toward the row
+// headerRow returns the row the header paints this frame. With blending, the capsule and its tail fade toward the row
 // background as an opening fold advances, and out of it as a closing fold advances. Without blending (a terminal that
 // cannot draw the blend exactly) the capsule leaves at the start of an opening and arrives at the end of a closing.
 func (f foldMotion) headerRow(committed protocol.WindowRow, tones foldTones, blend bool) protocol.WindowRow {

@@ -2081,38 +2081,38 @@ struct ContentViewTests {
         #expect(view.foldTransition == nil, "the press ends the slide")
     }
 
-    @Test("a fold header's capsule is the tinted span with its last ellipsis, and its closer and count follow it")
-    func foldTailPartsReadTheCloserBetweenTheCapsuleAndTheCount() throws {
+    @Test("a fold header's capsule is the tinted span with its last ellipsis; a window fold's closer or a decoration fold's count follows it")
+    func foldTailPartsReadTheCloserOrTheDecorationCount() throws {
         func span(_ start: UInt16, _ end: UInt16, fg: UInt32 = 0, bg: UInt32 = 0) -> GUIHighlightSpan {
             GUIHighlightSpan(startCol: start, endCol: end, fg: fg, bg: bg, attrs: 0, fontWeight: 0, fontId: 0)
         }
         // The line's own text holds an ellipsis on a tint; the capsule is the last one.
         let header = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1, bufLine: 0, contentHash: 1,
-                                  text: "a = [\" ⋯ \"  ⋯  ]  3 lines",
-                                  spans: [span(6, 9, bg: 0x444444), span(11, 14, fg: 0xFFFFFF, bg: 0x333333), span(15, 16),
-                                          span(18, 25, fg: 0x999999)])
+                                  text: "a = [\" ⋯ \"  ⋯  ]",
+                                  spans: [span(6, 9, bg: 0x444444), span(11, 14, fg: 0xFFFFFF, bg: 0x333333), span(15, 16)])
         let capsule = try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: header))
         #expect(capsule.startCol == 11)
         let tail = CoreTextMetalRenderer.foldTailParts(of: header, after: capsule)
         #expect(tail.closer == 15..<16)
-        #expect(tail.count == 18..<25)
+        #expect(tail.count == nil, "a window fold draws no count")
 
-        // A fold that hides only its closing line draws no count.
-        let closerOnly = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 2, bufLine: 0, contentHash: 2,
-                                      text: "def a do  ⋯  end", spans: [span(9, 12, fg: 0xFFFFFF, bg: 0x333333), span(13, 16, fg: 0xCA9EE6)])
-        let only = CoreTextMetalRenderer.foldTailParts(of: closerOnly, after: try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: closerOnly)))
-        #expect(only.closer == 13..<16)
-        #expect(only.count == nil)
+        // A decoration fold's row starts with its capsule and ends with its count.
+        let decoration = GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 0, contentHash: 2,
+                                      text: " ⋯  6 lines", spans: [span(0, 3, fg: 0xFFFFFF, bg: 0x333333), span(4, 11, fg: 0x999999)])
+        let counted = CoreTextMetalRenderer.foldTailParts(of: decoration, after: try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: decoration)))
+        #expect(counted.closer == nil)
+        #expect(counted.count == 4..<11)
     }
 
     @Test("a press at a row's start only places the cursor on a line's row or a fold header whose capsule follows its text")
     func rowStartPressPlacesCursorOnlyWhereALineStarts() {
         func row(_ kind: GUIVisualRow.Kind, capsuleStart: UInt16? = nil) -> GUIVisualRow {
             let spans = capsuleStart.map { start in
-                [GUIHighlightSpan(startCol: start, endCol: start + 3, fg: 0xFFFFFF, bg: 0x333333, attrs: 0, fontWeight: 0, fontId: 0),
-                 GUIHighlightSpan(startCol: start + 4, endCol: start + 11, fg: 0x999999, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)]
+                // A decoration fold's row starts with its capsule and keeps a count; a window fold's row ends with its capsule.
+                [GUIHighlightSpan(startCol: start, endCol: start + 3, fg: 0xFFFFFF, bg: 0x333333, attrs: 0, fontWeight: 0, fontId: 0)]
+                    + (start == 0 ? [GUIHighlightSpan(startCol: 4, endCol: 11, fg: 0x999999, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)] : [])
             } ?? []
-            let text = capsuleStart == 0 ? " ⋯  6 lines" : "def f  ⋯  6 lines"
+            let text = capsuleStart == 0 ? " ⋯  6 lines" : "def f  ⋯ "
             return GUIVisualRow(kind: kind, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: spans)
         }
         #expect(EditorNSView.rowStartPressPlacesCursor(row(.normal)))
