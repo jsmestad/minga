@@ -52,6 +52,32 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     assert BufferProcess.content(buffer) == "outside\n  // alpha\n  // beta\nuntouched"
   end
 
+  test "commenting a line inside nested embedded languages uses the innermost language's comment" do
+    # CSS in the <style> of an HTML block in Markdown.
+    # The ranges are in the order the parser sends them: deepest first.
+    text = "<div>\n<style>\np { color: red; }\n</style>\n</div>\n\nAfter.\n"
+    buffer = start_buffer(text, filetype: :markdown)
+    css_start = BufferProcess.byte_offset_for_line(buffer, 2)
+    html_end = BufferProcess.byte_offset_for_line(buffer, 5)
+
+    ranges = [
+      InjectionRange.new(css_start, BufferProcess.byte_offset_for_line(buffer, 3), "css"),
+      InjectionRange.new(0, html_end, "html")
+    ]
+
+    BufferProcess.move_to(buffer, {2, 0})
+    state = buffer |> command_state() |> with_injection_ranges(buffer, ranges)
+    assert Editing.execute(state, :comment_line) == state
+
+    assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(2) ==
+             "/* p { color: red; }"
+
+    BufferProcess.move_to(buffer, {0, 0})
+    state = buffer |> command_state() |> with_injection_ranges(buffer, ranges)
+    assert Editing.execute(state, :comment_line) == state
+    assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(0) == "<!-- <div>"
+  end
+
   test "a missing motion target keeps parser preparation but does not edit or move the cursor" do
     buffer = start_buffer("  word\n  tail", filetype: :text)
     BufferProcess.move_to(buffer, {0, 2})
@@ -77,4 +103,10 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     assert BufferProcess.content(buffer) == "  parent\n  child\nleaf"
     assert BufferProcess.cursor(buffer) == {1, 2}
   end
+
+  defp with_injection_ranges(state, buffer, ranges),
+    do: %{
+      state
+      | parser: ParserState.accept_injection_ranges(state.parser, %{buffer => ranges})
+    }
 end

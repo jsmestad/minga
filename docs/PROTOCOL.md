@@ -137,7 +137,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x31` | highlight_names | 7 + variable | Capture name list for spans |
 | `0x32` | grammar_loaded | 4 + name_len | Grammar load success/failure |
 | `0x33` | language_at_response | 7 + name_len | Language at a byte offset |
-| `0x34` | injection_ranges | 7 + variable | Injection language regions |
+| `0x34` | injection_ranges | 9 + variable | Injection language regions |
 | `0x35` | text_width | 7 | Display width of measured text |
 | `0x36` | fold_ranges | 13 + count × 8 | Fold range results from tree-sitter |
 | `0x37` | indent_result | 13 | Indent level result for a line |
@@ -794,7 +794,7 @@ Language injection regions found during parsing.
 ```
 opcode:    u8  = 0x34
 buffer_id: u32           the buffer that was parsed
-count:     u16           number of ranges
+count:     u32           number of ranges
 ranges:    [variable]    array of injection ranges
 ```
 
@@ -806,7 +806,9 @@ name_len:   u16           byte length of language name
 name:       [name_len]u8  language name for this region
 ```
 
-Total size: 7 bytes plus the ranges.
+Total size: 9 bytes plus the ranges.
+
+The count is a u32 because nested regions are all reported: a Markdown file of 3,300 paragraphs with 20 inline HTML tags each reports one range per paragraph and one per tag, 69,300 in all, more than a u16 counts. The parser never wraps a count or a length into a field too small for it: a response whose value would not fit is not sent in that form, and the handler sends a smaller correct answer instead (an empty `injection_ranges`, or an empty highlight). The BEAM rejects a frame whose ranges do not match its count as malformed.
 
 **Behavior:** Sent after `highlight_line_spans` and any `conceal_spans` when the parse found embedded language regions (e.g., JSON inside a Markdown fenced code block). The BEAM can use these ranges for injection-aware features like line comment toggling. Regions nest (Markdown in an Elixir doc string, Elixir in that Markdown's fenced block), and the ranges come innermost first: every region before the regions it is embedded in, so the first range that holds a position names the innermost language there. A range is a region's extent; a region can leave bytes inside it out, such as a doc string's heredoc indentation. The ranges describe only the buffer that was parsed. When a buffer's regions disappear (an edit, a language change, or a parse that produced no highlight), the parser sends `count = 0` once, so the BEAM replaces its copy for that buffer.
 

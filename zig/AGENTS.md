@@ -109,7 +109,7 @@ The parser routes `std.log` calls through the port protocol to the BEAM. Message
 
 - Parse or interpret text content beyond tree-sitter highlighting (the BEAM owns all editing logic)
 - Track editor mode or buffer state beyond what each buffer's parse needs: its source text, its tree, its injected-language trees, and the injection ranges of its last highlight
-- Keep highlight results between parses. Every parse runs the full highlight query. A retained injected tree is reused only by keeping it unchanged, when no edit touched it and it has no syntax error. Do not add a path that reuses spans, queries only the changed lines, or reparses an injected region from its old tree. See [Highlighting and edits](../docs/ARCHITECTURE.md#highlighting-and-edits).
+- Keep highlight results between parses. Every parse runs the full highlight query. A retained injected tree is reused only by keeping it unchanged, when no edit touched it and it has no syntax error. The rule is the same at every depth: injected layers nest (each layer's own injection query finds the layers inside it, to `max_injection_depth`), the buffer holds them in one flat list, and a nested tree may be kept when its parent was parsed again. A language injects itself only once in a row, and at most `max_nested_layers` layers are built at depth 2 or deeper. Do not add a path that reuses spans, queries only the changed lines, or reparses an injected region from its old tree. See [Highlighting and edits](../docs/ARCHITECTURE.md#highlighting-and-edits).
 - Make product decisions (parse and highlight exactly what the BEAM sends)
 - Communicate with anything other than the BEAM via stdin/stdout
 - Access the filesystem (except `query_loader.zig` reading user query overrides)

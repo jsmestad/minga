@@ -47,6 +47,23 @@ defmodule Minga.Editing.CommentTest do
       assert Comment.comment_prefix_at("<!-- ", 50, ranges, &stub_token_resolver/1) == "<!-- "
     end
 
+    test "the innermost of nested injection ranges decides, in the parser's deepest-first order" do
+      # A Markdown HTML block (depth 1) whose <style> holds CSS (depth 2): the parser sends the CSS range first.
+      ranges = [
+        %{start_byte: 13, end_byte: 32, language: "css"},
+        %{start_byte: 0, end_byte: 48, language: "html"}
+      ]
+
+      resolver = fn
+        :css -> "/* "
+        lang -> stub_token_resolver(lang)
+      end
+
+      assert Comment.comment_prefix_at(nil, 14, ranges, resolver) == "/* "
+      assert Comment.comment_prefix_at(nil, 2, ranges, resolver) == "<!-- "
+      assert Comment.comment_prefix_at(nil, 60, ranges, resolver) == "# "
+    end
+
     test "falls back to default for unknown injection language" do
       ranges = [
         %{start_byte: 0, end_byte: 100, language: "nonexistent_language_xyz"}

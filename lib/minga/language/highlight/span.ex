@@ -6,9 +6,7 @@ defmodule Minga.Language.Highlight.Span do
   semantic tokens. They share this common shape so the highlight sweep
   can merge them by layer priority without caring about the source.
 
-  The `layer` field controls precedence: higher layers override lower ones
-  when spans overlap. Tree-sitter uses layer 0-1, LSP semantic tokens
-  use layer 2.
+  The `layer` field controls precedence: higher layers override lower ones when spans overlap. A tree-sitter span's layer is its injection depth, 0 for the file's own language up to 8 for the most deeply embedded one. LSP semantic tokens use `Minga.LSP.SemanticTokens.layer/0`, above every tree-sitter layer.
   """
 
   @typedoc "A highlight span."

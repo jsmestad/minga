@@ -38,7 +38,7 @@ defmodule Minga.Bench.HighlightPipeline do
     * `--profile full|ci`: repetitions. `full` (default) repeats every parser edit 20 times and every editor
       edit 5 times; `ci` runs 5 and 2, and one burst per fixture. The count gate needs at least two
       repetitions of every record, because each record's `stable` flag compares its own repetitions.
-    * `--only NAME,...`: fixtures to run, such as `elixir_7000`. Default: all nine.
+    * `--only NAME,...`: fixtures to run, such as `elixir_7000`. Default: all ten.
     * `--skip-parser`, `--skip-editor`, `--skip-burst`: leave out a layer.
     * `--output PATH`: where the JSON result goes. Default `_build/highlight_bench/highlight_pipeline.json`.
     * `--update-baseline`: also write the gated counts and fixture digests to

@@ -768,7 +768,16 @@ fn sendEmptyHighlight(
 fn sendInjectionRanges(bs: *BufferState, buffer_id: u32, stdout: *std.Io.Writer, alloc: std.mem.Allocator) !void {
     if (bs.injection_ranges.len == 0 and !bs.injection_ranges_reported) return;
 
-    const inj_buf = try protocol.encodeInjectionRanges(alloc, buffer_id, bs.injection_ranges);
+    const inj_buf = protocol.encodeInjectionRanges(alloc, buffer_id, bs.injection_ranges) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        // Ranges that do not fit one frame are dropped, and the BEAM is sent an empty list, so its copy never
+        // describes another text: the language at a position falls back to the buffer's own.
+        error.FrameTooLarge => {
+            std.log.err("injection ranges of buffer {d} do not fit one frame: {d} ranges", .{ buffer_id, bs.injection_ranges.len });
+            bs.replaceInjectionRanges(alloc, &.{});
+            return sendInjectionRanges(bs, buffer_id, stdout, alloc);
+        },
+    };
     defer alloc.free(inj_buf);
     try protocol.writeMessage(stdout, inj_buf);
     try stdout.flush();
@@ -1149,13 +1158,13 @@ const TestParser = struct {
     }
 
     /// The number of ranges in the injection_ranges message the last operation sent for a buffer, or null if none.
-    fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u16 {
-        var count: ?u16 = null;
+    fn sentInjectionRangeCount(self: *TestParser, buffer_id: u32) ?u32 {
+        var count: ?u32 = null;
         var messages = MessageIterator{ .bytes = self.out.written() };
         while (messages.next()) |payload| {
             if (payload[0] != protocol.OP_INJECTION_RANGES) continue;
             if (std.mem.readInt(u32, payload[1..5], .big) != buffer_id) continue;
-            count = std.mem.readInt(u16, payload[5..7], .big);
+            count = std.mem.readInt(u32, payload[5..9], .big);
         }
         return count;
     }
@@ -1240,12 +1249,12 @@ test "parser: a buffer of another language reports its own language, not an earl
     const json = "{\"key\": \"value\", \"other\": [1, 2, 3]}\n";
 
     try p.open(1, "markdown", fenced_markdown);
-    try testing.expectEqual(@as(?u16, 1), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 1), p.sentInjectionRangeCount(1));
 
     try p.open(2, "json", json);
     // JSON has no injection query, so its highlight takes the path without injections.
     try testing.expect(p.hl.injection_query == null);
-    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(2));
+    try testing.expectEqual(@as(?u32, null), p.sentInjectionRangeCount(2));
     try testing.expectEqual(@as(usize, 0), p.buffers.get(2).?.injection_ranges.len);
     try testing.expectEqualStrings("json", try p.languageAt(2, offset));
     try testing.expectEqualStrings("elixir", try p.languageAt(1, offset));
@@ -1262,12 +1271,12 @@ test "parser: an edit that removes a code block's language makes its old offsets
     const info_string: u32 = @intCast(std.mem.indexOf(u8, fenced_markdown, "elixir").?);
     try p.edit(1, fenced_markdown, info_string, "elixir", "");
     // The BEAM holds the ranges it was sent last, so the edit sends the empty list that replaces them.
-    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 0), p.sentInjectionRangeCount(1));
     try testing.expectEqualStrings("markdown", try p.languageAt(1, offset));
 
     // An empty list is sent once; later highlights without injections send nothing.
     try p.edit(1, "\n\n```\nx = 1\n```\n", 0, "", " ");
-    try testing.expectEqual(@as(?u16, null), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, null), p.sentInjectionRangeCount(1));
 }
 
 test "parser: a buffer that changes language drops the injection ranges of its old language" {
@@ -1281,7 +1290,7 @@ test "parser: a buffer that changes language drops the injection ranges of its o
     try testing.expectEqualStrings("json", try p.languageAt(1, offset));
 
     try p.open(1, "json", fenced_markdown);
-    try testing.expectEqual(@as(?u16, 0), p.sentInjectionRangeCount(1));
+    try testing.expectEqual(@as(?u32, 0), p.sentInjectionRangeCount(1));
 }
 
 test "parser: closing a buffer frees its injection ranges and keeps the other buffer's" {
@@ -1505,6 +1514,185 @@ test "parser: injected trees are freed on close, language change, full parse, lo
         try expectInjectedTreesOwnedByBuffers(&p);
     }
     // At exit, every buffer is freed, and every tree with it.
+    try testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
+}
+
+// ── Injected layers at every depth (#4524) ──────────────────────────────────
+
+const nested_markdown_source =
+    \\Intro with <b>bold</b> HTML.
+    \\
+    \\````markdown
+    \\Inner *text* with <i>tag</i>.
+    \\
+    \\```elixir
+    \\x = :ok
+    \\```
+    \\````
+    \\
+;
+
+/// Appends to `layers` the layer of every record that starts at byte `byte_offset` of `source`.
+/// The records come from the last highlight_line_spans message the last operation sent for `buffer_id`.
+fn sentRecordLayersAt(p: *TestParser, buffer_id: u32, source: []const u8, byte_offset: usize, layers: *std.ArrayListUnmanaged(u16)) !void {
+    const line: usize = std.mem.count(u8, source[0..byte_offset], "\n");
+    const line_start = if (std.mem.lastIndexOfScalar(u8, source[0..byte_offset], '\n')) |i| i + 1 else 0;
+    var last: ?[]const u8 = null;
+    var messages = MessageIterator{ .bytes = p.out.written() };
+    while (messages.next()) |payload| {
+        if (payload[0] == protocol.OP_HIGHLIGHT_LINE_SPANS and std.mem.readInt(u32, payload[1..5], .big) == buffer_id) last = payload;
+    }
+    var frame = try line_spans_test.decodeFrame(testing.allocator, last orelse return error.NoLineSpans);
+    defer frame.deinit(testing.allocator);
+    for (frame.lines[line]) |record| {
+        if (record.start_col == byte_offset - line_start) try layers.append(testing.allocator, record.layer);
+    }
+}
+
+/// How many injected layers buffer `buffer_id` holds in `language`.
+fn bufferLayerCount(p: *TestParser, buffer_id: u32, language: []const u8) usize {
+    var count: usize = 0;
+    for (p.buffers.getPtr(buffer_id).?.injections.layers.items) |layer| count += @intFromBool(std.mem.eql(u8, layer.language, language));
+    return count;
+}
+
+test "parser: nested languages reach the editor as records at their depth, and the language at a byte is the innermost" {
+    var p = try TestParser.init();
+    defer p.deinit();
+    const source = nested_markdown_source;
+    try p.open(1, "markdown", source);
+    try expectLineSpansLikeColdParse(&p, 1, "markdown", source);
+
+    // `b` of the intro's tag is HTML at depth 2, `i` of the fenced Markdown's tag HTML at depth 3, and `:ok` Elixir at depth 2.
+    const Probe = struct { text: []const u8, layer: u16, language: []const u8 };
+    const probes = [_]Probe{
+        .{ .text = "b>bold", .layer = 2, .language = "html" },
+        .{ .text = "i>tag", .layer = 3, .language = "html" },
+        .{ .text = ":ok", .layer = 2, .language = "elixir" },
+        .{ .text = "*text*", .layer = 2, .language = "markdown_inline" },
+    };
+    for (probes) |probe| {
+        const at = std.mem.indexOf(u8, source, probe.text).?;
+        var layers: std.ArrayListUnmanaged(u16) = .empty;
+        defer layers.deinit(testing.allocator);
+        try sentRecordLayersAt(&p, 1, source, at, &layers);
+        errdefer std.debug.print("records at \"{s}\": layers {any}\n", .{ probe.text, layers.items });
+        try testing.expect(std.mem.indexOfScalar(u16, layers.items, probe.layer) != null);
+    }
+    // The language-at answers read the buffer's ranges, which the last operation replaced; ask after it.
+    for (probes) |probe| {
+        const at: u32 = @intCast(std.mem.indexOf(u8, source, probe.text).?);
+        try testing.expectEqualStrings(probe.language, try p.languageAt(1, at));
+    }
+    try testing.expectEqualStrings("markdown", try p.languageAt(1, @intCast(std.mem.indexOf(u8, source, "````").?)));
+
+    // An edit at the start of the intro reparses its inline layer alone: that layer's HTML, which the edit only moved, and every tree inside the fence are kept.
+    const at: u32 = @intCast(std.mem.indexOf(u8, source, "Intro").?);
+    try p.edit(1, source, at, "", "x");
+    const edited = try std.mem.concat(testing.allocator, u8, &.{ source[0..at], "x", source[at..] });
+    defer testing.allocator.free(edited);
+    try expectLineSpansLikeColdParse(&p, 1, "markdown", edited);
+    try testing.expectEqual(highlighter_mod.LayerWork{ .kept = 5, .parsed = 1 }, p.buffers.getPtr(1).?.injections.last);
+    try testing.expectEqualStrings("elixir", try p.languageAt(1, @intCast(std.mem.indexOf(u8, edited, ":ok").?)));
+    try expectInjectedTreesOwnedByBuffers(&p);
+}
+
+/// The ranges of the last injection_ranges message the last operation sent for `buffer_id`, decoded.
+/// The caller owns the slice; its language names point into the sent bytes.
+/// Fails unless the message's length matches its count.
+fn sentInjectionRanges(p: *TestParser, buffer_id: u32) ![]protocol.InjectionRange {
+    var last: ?[]const u8 = null;
+    var messages = MessageIterator{ .bytes = p.out.written() };
+    while (messages.next()) |payload| {
+        if (payload[0] == protocol.OP_INJECTION_RANGES and std.mem.readInt(u32, payload[1..5], .big) == buffer_id) last = payload;
+    }
+    const payload = last orelse return error.NoInjectionRanges;
+    const count = std.mem.readInt(u32, payload[5..9], .big);
+    const ranges = try testing.allocator.alloc(protocol.InjectionRange, count);
+    errdefer testing.allocator.free(ranges);
+    var off: usize = protocol.injection_ranges_header_size;
+    for (ranges) |*range| {
+        const name_len = std.mem.readInt(u16, payload[off + 8 ..][0..2], .big);
+        range.* = .{
+            .start_byte = std.mem.readInt(u32, payload[off..][0..4], .big),
+            .end_byte = std.mem.readInt(u32, payload[off + 4 ..][0..4], .big),
+            .language = payload[off + 10 .. off + 10 + name_len],
+        };
+        off += 10 + name_len;
+    }
+    try testing.expectEqual(payload.len, off);
+    return ranges;
+}
+
+test "parser: a Markdown file of 22,000 paragraphs with inline HTML sends its injection ranges, and nests no further than the layer limit" {
+    // A build with nesting and a u16 count reported 66,000 ranges for this file and panicked the parser.
+    // The count is a u32 now, and the nested-layer limit leaves the HTML of the last 12,000 paragraphs unbuilt.
+    const alloc = testing.allocator;
+    var text: std.ArrayListUnmanaged(u8) = .empty;
+    defer text.deinit(alloc);
+    for (0..22_000) |n| try text.print(alloc, "<a id=\"v{d}\"></a> Entry {d}.\n\n", .{ n, n });
+
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "markdown", text.items);
+    const opcodes = try p.sentOpcodes();
+    defer alloc.free(opcodes);
+    try testing.expectEqual(protocol.OP_PARSE_COMPLETE, opcodes[opcodes.len - 1]);
+
+    const ranges = try sentInjectionRanges(&p, 1);
+    defer alloc.free(ranges);
+    // Every paragraph's inline text, and the two tags of the first 10,000 paragraphs' HTML.
+    var html: usize = 0;
+    for (ranges) |range| html += @intFromBool(std.mem.eql(u8, range.language, "html"));
+    try testing.expectEqual(@as(usize, 2 * highlighter_mod.max_nested_layers), html);
+    try testing.expectEqual(@as(usize, 22_000), ranges.len - html);
+    // The only layers at depth 2 are the paragraphs' HTML.
+    try testing.expectEqual(highlighter_mod.max_nested_layers, bufferLayerCount(&p, 1, "html"));
+    try testing.expectEqual(@as(usize, 22_000), bufferLayerCount(&p, 1, "markdown_inline"));
+    try expectInjectedTreesOwnedByBuffers(&p);
+}
+
+test "parser: more injection ranges than a u16 counts reach the BEAM in one message" {
+    // 3,300 paragraphs of twenty inline tags: 3,300 inline regions and 66,000 HTML ranges, within the layer limit.
+    const alloc = testing.allocator;
+    var text: std.ArrayListUnmanaged(u8) = .empty;
+    defer text.deinit(alloc);
+    for (0..3_300) |_| try text.appendSlice(alloc, "<b>1</b><b>2</b><b>3</b><b>4</b><b>5</b><b>6</b><b>7</b><b>8</b><b>9</b><b>0</b>\n\n");
+
+    var p = try TestParser.init();
+    defer p.deinit();
+    try p.open(1, "markdown", text.items);
+    const ranges = try sentInjectionRanges(&p, 1);
+    defer alloc.free(ranges);
+    try testing.expectEqual(@as(usize, 3_300 + 3_300 * 20), ranges.len);
+    try testing.expect(ranges.len > std.math.maxInt(u16));
+    try testing.expectEqualStrings("html", ranges[0].language);
+    try testing.expectEqualStrings("markdown_inline", ranges[ranges.len - 1].language);
+}
+
+test "parser: nested injected trees are freed on close, language change, full parse and exit" {
+    {
+        var p = try TestParser.init();
+        defer p.deinit();
+        try p.open(1, "markdown", nested_markdown_source);
+        try p.open(2, "markdown", nested_markdown_source);
+        // Per buffer: the intro, its HTML, the fenced Markdown, its paragraph, that paragraph's HTML, the Elixir.
+        try testing.expectEqual(@as(usize, 12), highlighter_mod.live_injected_trees);
+
+        try p.command(.{ .parse_buffer = .{ .buffer_id = 1, .version = 3, .source = nested_markdown_source } });
+        try testing.expectEqual(highlighter_mod.LayerWork{ .parsed = 6 }, p.buffers.getPtr(1).?.injections.last);
+        try expectInjectedTreesOwnedByBuffers(&p);
+
+        try p.command(.{ .set_language = .{ .buffer_id = 2, .name = "json" } });
+        try testing.expectEqual(@as(usize, 0), p.buffers.getPtr(2).?.injections.count());
+        try expectInjectedTreesOwnedByBuffers(&p);
+
+        var id: [4]u8 = undefined;
+        std.mem.writeInt(u32, &id, 1, .big);
+        handleCloseBuffer(&id, testing.allocator, &p.buffers);
+        try testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
+        try p.open(1, "markdown", nested_markdown_source);
+    }
     try testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
 }
 
