@@ -1384,10 +1384,10 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   # The parser answers asynchronously: the buffer takes the spans and publishes its syntax, the editor adopts it and
-  # schedules a render; fold ranges and conceals follow, and parse_complete ends the parse. A session is ready when the
-  # newest parse is complete and, when it renders, the frame that shows all of it has reached the headless frontend
-  # (#4314). Parser events and the buffer's publications wake the wait early; the short timeout only re-checks a
-  # render that is still in flight.
+  # schedules a render; conceals and fold ranges follow, and the parse's completion, which the buffer publishes with its
+  # fold ranges, ends the parse. A session is ready when the newest parse is complete and, when it renders, the frame
+  # that shows all of it has reached the headless frontend (#4314). Parser events and the buffer's publications wake the
+  # wait early; the short timeout only re-checks a render that is still in flight.
   @spec await_highlights!(EditorCase.editor_ctx(), GenServer.server()) :: :ok
   defp await_highlights!(ctx, parser) do
     :ok = Minga.Parser.Manager.subscribe(parser)

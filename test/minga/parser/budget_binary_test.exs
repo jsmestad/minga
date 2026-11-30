@@ -56,7 +56,8 @@ defmodule Minga.Parser.BudgetBinaryTest do
 
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}, 30_000
     assert text =~ "Parser took longer than 0.3 seconds to parse deep.json and stopped"
-    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+    withdrawn = await_settled(bad)
+    refute Syntax.has_records?(withdrawn)
 
     # The good buffer is parsed next, from its edit, by the same process: nothing restarted.
     assert_highlighted(good)
@@ -68,10 +69,10 @@ defmodule Minga.Parser.BudgetBinaryTest do
     # An edit does not hold the parser for another full budget: the buffer is not parsed again.
     flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, byte_size(@deep_json), "[1, 2]\n")
-    refute_receive {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}, 1_000
 
-    refute_received {:minga_event, :buffer_syntax_changed,
-                     %Events.BufferSyntaxEvent{buffer: ^bad}}
+    refute_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^bad}},
+                   1_000
 
     assert syntax_off?(server, bad)
 
@@ -153,12 +154,8 @@ defmodule Minga.Parser.BudgetBinaryTest do
     )
   end
 
-  # The parse_complete that says the parse delivered all of its results, and the buffer's syntax settled on it with
-  # highlight records.
+  # The buffer's syntax settled on a parse that delivered all of its results, with highlight records.
   defp assert_highlighted(buffer) do
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
-                   30_000
-
     syntax = await_settled(buffer)
     assert Syntax.has_records?(syntax)
   end

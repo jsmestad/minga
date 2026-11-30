@@ -561,15 +561,16 @@ defmodule MingaEditor do
         nil ->
           state
 
-        %Window{id: id} ->
-          %{
-            state
-            | workspace:
-                MingaEditor.Session.State.set_windows(
-                  state.workspace,
-                  MingaEditor.State.Windows.set_fold_ranges(state.workspace.windows, id, ranges)
-                )
-          }
+        %Window{id: id} = window ->
+          windows =
+            MingaEditor.State.Windows.set_extension_fold_ranges(
+              state.workspace.windows,
+              id,
+              ranges,
+              MingaEditor.HighlightSync.parser_fold_ranges(state, window)
+            )
+
+          %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
       end
 
     new_state = Renderer.render_or_async(new_state)

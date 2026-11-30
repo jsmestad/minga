@@ -12,7 +12,6 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Parser.EventCorrelation
-  alias Minga.Parser.Manager, as: ParserManager
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.Commands.Movement
   alias MingaEditor.HighlightSync
@@ -26,7 +25,6 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
       start_supervised!({Minga.Parser.Pool, []})
     end
 
-    :ok = ParserManager.subscribe()
     :ok
   end
 
@@ -85,15 +83,24 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
   end
 
   defp prepared_state(content, filetype) do
-    state = TestHelpers.base_state(content: content, filetype: filetype)
+    events = :"match_bracket_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Minga.Events, name: events})
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: events)
+
+    state = TestHelpers.base_state(content: content, filetype: filetype, events_registry: events)
     buffer = state.workspace.buffers.active
     state = HighlightSync.setup_for_buffer(state)
+    await_settled(buffer)
+    {state, buffer}
+  end
 
-    # The parser sends the buffer its highlights, then subscribers the parse's completion.
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+  # The parser sends the buffer every result of its parse and then its completion, which the buffer publishes.
+  defp await_settled(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Minga.Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    @sync_timeout
 
-    {state, buffer}
+    unless Minga.Buffer.Syntax.parse_settled?(syntax), do: await_settled(buffer)
   end
 
   defp parser_manager_loop(test_pid, generation) do

@@ -69,7 +69,7 @@ defmodule MingaEditor.RenderModel.Window.ReviewBuilderTest do
     carrier =
       Window.new_agent_chat(1, 3, 16)
       |> Window.show_agent_body(:review)
-      |> WindowIntent.from_window()
+      |> WindowIntent.from_window([])
 
     next_frame = RenderWindow.materialize(1, carrier, window.render_cache)
     assert ReviewObservation.from_window(next_frame) == nil
@@ -195,6 +195,6 @@ defmodule MingaEditor.RenderModel.Window.ReviewBuilderTest do
   defp render_window do
     window = Window.new_agent_chat(1, 3, 16) |> Window.show_agent_body(:review)
     cache = RendererState.window_cache(RendererState.new([]), 1)
-    RenderWindow.materialize(1, WindowIntent.from_window(window), cache)
+    RenderWindow.materialize(1, WindowIntent.from_window(window, []), cache)
   end
 end

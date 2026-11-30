@@ -3,6 +3,7 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
 
   use ExUnit.Case, async: true
 
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.State.Buffers
   alias MingaEditor.Session.State, as: SessionState
   alias Minga.Parser.BufferConfig
@@ -12,6 +13,7 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
   alias MingaEditor.State.Highlighting
   alias MingaEditor.UI.Highlight
   alias MingaEditor.VimState
+  alias MingaEditor.Window
 
   setup do
     name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
@@ -69,6 +71,38 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
 
       assert Manager.buffer_id(active, manager()) == active_id
       assert Manager.buffer_id(protected, manager()) == protected_id
+    end
+
+    test "evicting a hidden buffer's copy keeps its closed folds until its next parse's ranges are matched" do
+      stale = tracked_pid()
+      register(stale)
+      ranges = [FoldRange.new!(0, 2)]
+      window = 1 |> Window.new(stale, 24, 80) |> Window.fold_at(0, ranges)
+
+      state =
+        base_state()
+        |> with_windows(window)
+        |> HighlightSync.put_highlight(stale, copy_with_folds([{0, 2}]))
+
+      receive do
+      after
+        2 -> :ok
+      end
+
+      state = HighlightSync.evict_inactive(state, ttl_ms: 0)
+      refute Map.has_key?(state.parser.highlighting.highlights, stale)
+      assert closed_folds(state) == [{0, 2}]
+
+      # Shown again, the buffer is registered again with an empty copy, which opens nothing.
+      state = HighlightSync.put_highlight(state, stale, Highlight.new())
+      assert closed_folds(state) == [{0, 2}]
+
+      # The new registration's first parse reports the same range, so the fold stays closed; a later one that does not
+      # report it opens it.
+      state = HighlightSync.put_highlight(state, stale, copy_with_folds([{0, 2}]))
+      assert closed_folds(state) == [{0, 2}]
+      state = HighlightSync.put_highlight(state, stale, copy_with_folds([{1, 2}]))
+      assert closed_folds(state) == []
     end
 
     test "returns state unchanged when no buffers are tracked" do
@@ -158,6 +192,18 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
   end
 
   defp manager, do: Process.get(:parser_manager)
+
+  defp with_windows(state, window) do
+    windows = MingaEditor.State.Windows.set_map(state.workspace.windows, %{window.id => window})
+    %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+  end
+
+  defp closed_folds(state) do
+    [window] = Map.values(state.workspace.windows.map)
+    Enum.map(MingaEditor.FoldMap.folds(window.fold_map), &{&1.start_line, &1.end_line})
+  end
+
+  defp copy_with_folds(spans), do: Minga.Test.HighlightFixture.with_folds(Highlight.new(), spans)
 
   defp register(pid) do
     Manager.register_buffer(pid, %BufferConfig{language: "elixir"}, server: manager())

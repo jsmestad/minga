@@ -10,7 +10,7 @@ defmodule MingaEditor.State.Parser do
   `parser_status` is the worst of them, so the status bar says the parser failed when any program cannot start.
   `visible_sent` is the set of shown buffers last sent to the pool, so the Editor sends a new set only when it changes.
 
-  The buffer process owns each buffer's syntax and decides which parse result is current; it also keeps the injected regions and places the tree-sitter conceals. The fold ranges of a parse the Editor still takes from the parser, gated in `registrations` on the registration generation the parser replied with and the newest parse version taken since.
+  The buffer process owns each buffer's syntax and every output of its parses, and decides which parse result is current. The Editor holds no parse correlation: it keeps only its presentation copy of each buffer's syntax (`highlighting`), which adopts what the buffer publishes.
   """
 
   alias MingaEditor.State.Highlighting
@@ -19,17 +19,13 @@ defmodule MingaEditor.State.Parser do
   @type status :: MingaEditor.Shell.Traditional.Modeline.parser_status()
   @type face_override_registries :: %{pid() => Registry.t()}
 
-  @typedoc "Each registered buffer's parser registration generation and the newest parse version taken for it."
-  @type registrations :: %{pid() => {reference(), non_neg_integer()}}
-
   @type t :: %__MODULE__{
           parser_manager: GenServer.server(),
           parser_status: status(),
           worker_statuses: %{non_neg_integer() => status()},
           visible_sent: MapSet.t(pid()) | nil,
           highlighting: Highlighting.t(),
-          face_override_registries: face_override_registries(),
-          registrations: registrations()
+          face_override_registries: face_override_registries()
         }
 
   defstruct parser_manager: Minga.Parser.Manager,
@@ -37,8 +33,7 @@ defmodule MingaEditor.State.Parser do
             worker_statuses: %{},
             visible_sent: nil,
             highlighting: %Highlighting{},
-            face_override_registries: %{},
-            registrations: %{}
+            face_override_registries: %{}
 
   @doc "Creates parser state for the configured parser manager."
   @spec new(GenServer.server()) :: t()
@@ -86,59 +81,6 @@ defmodule MingaEditor.State.Parser do
   def accept_highlighting(%__MODULE__{} = parser, %Highlighting{} = highlighting),
     do: %{parser | highlighting: highlighting}
 
-  @doc "Records the parser registration of `buffer_pid`: its generation and the version of its last completed parse."
-  @spec record_registration(t(), pid(), reference(), non_neg_integer()) :: t()
-  def record_registration(%__MODULE__{} = parser, buffer_pid, generation, version)
-      when is_pid(buffer_pid) and is_reference(generation),
-      do: %{
-        parser
-        | registrations: Map.put(parser.registrations, buffer_pid, {generation, version})
-      }
-
-  @doc "Returns the parser registration generation recorded for a buffer, or `nil`."
-  @spec registration_generation(t(), pid()) :: reference() | nil
-  def registration_generation(%__MODULE__{registrations: registrations}, buffer_pid) do
-    case Map.fetch(registrations, buffer_pid) do
-      {:ok, {generation, _version}} -> generation
-      :error -> nil
-    end
-  end
-
-  @doc """
-  Takes a parse event of `version` in registration `generation` for a buffer, or returns `:stale`.
-
-  The event must belong to the recorded generation and be no older than the newest version taken; the version taken advances to it.
-  """
-  @spec admit_parse_event(t(), pid(), reference(), non_neg_integer()) :: {:ok, t()} | :stale
-  def admit_parse_event(%__MODULE__{} = parser, buffer_pid, generation, version) do
-    case Map.fetch(parser.registrations, buffer_pid) do
-      {:ok, {^generation, taken}} when version >= taken ->
-        {:ok, record_registration(parser, buffer_pid, generation, version)}
-
-      _foreign_or_stale ->
-        :stale
-    end
-  end
-
-  @doc "Counts parse versions from 0 again for buffers whose parser program restarted."
-  @spec restart_parse_versions(t(), [pid()]) :: t()
-  def restart_parse_versions(%__MODULE__{} = parser, buffer_pids) when is_list(buffer_pids) do
-    registrations =
-      Enum.reduce(buffer_pids, parser.registrations, fn pid, acc ->
-        case Map.fetch(acc, pid) do
-          {:ok, {generation, _version}} -> Map.put(acc, pid, {generation, 0})
-          :error -> acc
-        end
-      end)
-
-    %{parser | registrations: registrations}
-  end
-
-  @doc "Forgets the parser registration of a buffer the parser no longer parses."
-  @spec forget_registration(t(), pid()) :: t()
-  def forget_registration(%__MODULE__{} = parser, buffer_pid) when is_pid(buffer_pid),
-    do: %{parser | registrations: Map.delete(parser.registrations, buffer_pid)}
-
   @doc "Reconciles the face override registry associated with a buffer."
   @spec reconcile_face_overrides(t(), pid(), Registry.t() | nil) :: t()
   def reconcile_face_overrides(%__MODULE__{} = parser, buffer_pid, nil)
@@ -158,8 +100,7 @@ defmodule MingaEditor.State.Parser do
     %{
       parser
       | highlighting: Highlighting.remove_buffer(parser.highlighting, buffer_pid),
-        face_override_registries: Map.delete(parser.face_override_registries, buffer_pid),
-        registrations: Map.delete(parser.registrations, buffer_pid)
+        face_override_registries: Map.delete(parser.face_override_registries, buffer_pid)
     }
   end
 end

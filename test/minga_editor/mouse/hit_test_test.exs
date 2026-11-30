@@ -160,8 +160,8 @@ defmodule MingaEditor.Mouse.HitTestTest do
                       state.workspace.windows,
                       state.workspace.windows.active,
                       Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
-                      |> Window.set_fold_ranges([FoldRange.new!(0, 2)])
-                      |> Window.fold_at(0)
+                      |> Window.set_extension_fold_ranges([FoldRange.new!(0, 2)], [])
+                      |> Window.fold_at(0, [])
                       |> Window.scroll_viewport(1, BufferProcess.line_count(buffer))
                     )
                   )

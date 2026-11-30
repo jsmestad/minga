@@ -40,6 +40,64 @@ defmodule Minga.Test.HighlightFixture do
     syntax
   end
 
+  @doc """
+  Adopts a completed parse of buffer change `sequence` whose fold ranges are `spans`, as the Editor's copy adopts the buffer's publication of one. The parse has no records.
+  """
+  @spec with_folds(Highlight.t(), [{non_neg_integer(), non_neg_integer()}], non_neg_integer()) ::
+          Highlight.t()
+  def with_folds(%Highlight{} = hl, spans, sequence \\ 0) when is_list(spans) do
+    generation = make_ref()
+    parse = {generation, 1, sequence}
+    ranges = Enum.map(spans, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
+    lines = List.to_tuple(List.duplicate("", 64))
+
+    {:accepted, syntax} =
+      Syntax.accept_result(Syntax.for_registration(generation), parse, lines, sequence)
+
+    {:accepted, syntax} = Syntax.accept_folds(syntax, parse, ranges)
+    {:accepted, syntax} = Syntax.accept_completion(syntax, parse)
+    Highlight.adopt(hl, syntax, [])
+  end
+
+  @doc """
+  Delivers fold ranges `spans` to `buffer` as one parse of its current text does, through `Minga.Buffer.deliver_syntax/2`: line spans with no records, the fold ranges and the parse's completion. The buffer takes them and publishes its syntax, and an Editor that holds a copy of the buffer's syntax adopts them.
+
+  A buffer the parser never registered is registered first. A registered one is parsed again under its registration, as an edit's parse is.
+
+  Returns once the buffer has published, so the publication is already queued for every subscriber; a later call to the Editor is handled after it.
+  """
+  @spec deliver_folds(pid(), [{non_neg_integer(), non_neg_integer()}]) :: :ok
+  def deliver_folds(buffer, spans) when is_pid(buffer) and is_list(spans) do
+    {_version, sequence} = Minga.Buffer.sync_revision(buffer)
+    {registration, parse} = next_parse(Minga.Buffer.syntax(buffer), sequence)
+    lines = List.to_tuple(List.duplicate("", Minga.Buffer.line_count(buffer)))
+    ranges = Enum.map(spans, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
+
+    for delivery <-
+          registration ++
+            [
+              {:result, parse, {:line_spans, lines}},
+              {:result, parse, {:folds, ranges}},
+              {:result, parse, :parse_complete}
+            ],
+        do: :ok = Minga.Buffer.deliver_syntax(buffer, delivery)
+
+    _syntax = Minga.Buffer.syntax(buffer)
+    :ok
+  end
+
+  @spec next_parse(Syntax.t(), non_neg_integer()) :: {[tuple()], Syntax.parse()}
+  defp next_parse(syntax, sequence) do
+    case Syntax.parse(syntax) do
+      nil ->
+        generation = make_ref()
+        {[{:registered, generation}], {generation, 1, sequence}}
+
+      {generation, version, _parsed} ->
+        {[], {generation, version + 1, sequence}}
+    end
+  end
+
   @doc "Adopts the publication of a syntax the parser turned off, which withdraws every record whatever the edits."
   @spec withdraw(Highlight.t()) :: Highlight.t()
   def withdraw(%Highlight{} = hl) do

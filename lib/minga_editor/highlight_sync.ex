@@ -3,9 +3,12 @@ defmodule MingaEditor.HighlightSync do
   Synchronizes syntax highlighting between the editor and the tree-sitter parser process.
 
   Registers buffers with the parser and keeps the Editor's presentation copy of each buffer's syntax. The buffer process owns the syntax; the copy follows its edits and adopts what the buffer publishes (`MingaEditor.UI.Highlight.adopt/3`).
+
+  The copy holds the parser's fold ranges for its buffer, so every window that shows the buffer folds by them at once, a window that starts showing it included. Every reader takes a window's fold ranges from `fold_ranges/2`, which combines them with the window's extension ranges (`MingaEditor.Window.fold_ranges/2`), and `put_highlight/3` fits each showing window's closed folds to the ranges when they change: a completed parse's ranges keep the folds they name, and withdrawn ranges only suspend them until the next completed parse.
   """
 
   alias Minga.Buffer
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.PrettifySymbolsEffect
@@ -23,7 +26,7 @@ defmodule MingaEditor.HighlightSync do
 
   Call this only on a file event: the buffer was opened, its file type or path changed, its help content was replaced, or its queries were reloaded (`:reload_highlights`). The parser manager starts the buffer's parser state over on every registration and schedules the full parse that fills the fresh highlight. Activation, a frontend connecting and a restore use `request_buffer_ensure/2` and `ensure_shown_buffers/1`, and motions never register.
 
-  A file type without a grammar unregisters the buffer and retires what its parses produced (injected regions, folds and conceals), so a plain-text buffer costs the parser nothing. Switching back to a language with a grammar is then a new registration.
+  A file type without a grammar unregisters the buffer, which retires what its parses produced (injected regions, fold ranges and conceals), so a plain-text buffer costs the parser nothing. Switching back to a language with a grammar is then a new registration.
   """
   @spec setup_for_buffer(EditorState.t()) :: EditorState.t()
   def setup_for_buffer(%EditorState{workspace: %{buffers: %{active: nil}}} = state), do: state
@@ -151,13 +154,42 @@ defmodule MingaEditor.HighlightSync do
   @doc """
   Ensures parser presentation for a newly active buffer after an owner transition.
 
-  The transition can also show buffers that were hidden, in the active window or another one, for example on a tab switch. Each of them asks for the semantic tokens of the text its language server holds, if it kept a synced state it has not requested (`MingaEditor.SemanticTokenSync.buffers_shown/1`).
+  The transition can also show buffers that were hidden, in the active window or another one, for example on a tab switch. Each of them asks for the semantic tokens of the text its language server holds, if it kept a synced state it has not requested (`MingaEditor.SemanticTokenSync.buffers_shown/1`). A window a tab switch restores kept its closed folds while it was hidden; those that no fold range of its buffer matches any more open (`retain_shown_folds/1`).
   """
   @spec ensure_active_buffer_presentation(EditorState.t(), pid() | nil) :: EditorState.t()
   def ensure_active_buffer_presentation(%EditorState{} = state, old_buffer) do
     state
+    |> reconcile_shown_folds()
     |> ensure_presentation(old_buffer)
     |> SemanticTokenSync.buffers_shown()
+  end
+
+  # A hidden window follows no change of its buffer's fold ranges, so the closed folds of the windows on screen are
+  # fitted to their buffer's copy (`MingaEditor.Window.reconcile_folds/3`). A buffer with no copy (one evicted while
+  # hidden) keeps them until its next registration's first parse publishes its ranges.
+  @spec reconcile_shown_folds(EditorState.t()) :: EditorState.t()
+  defp reconcile_shown_folds(%EditorState{} = state) do
+    windows = state.workspace.windows
+
+    retained =
+      for {id, %Window{content: {:buffer, buffer}} = window} <- windows.map,
+          {:ok, highlight} <- [fetch_highlight(state, buffer)],
+          {ranges, settled?} = fold_state(highlight),
+          next = Window.reconcile_folds(window, ranges, settled?),
+          next != window,
+          into: %{},
+          do: {id, next}
+
+    if retained == %{},
+      do: state,
+      else: %{
+        state
+        | workspace:
+            MingaEditor.Session.State.set_windows(
+              state.workspace,
+              Windows.set_map(windows, Map.merge(windows.map, retained))
+            )
+      }
   end
 
   @spec ensure_presentation(EditorState.t(), pid() | nil) :: EditorState.t()
@@ -219,8 +251,8 @@ defmodule MingaEditor.HighlightSync do
     config = buffer_config(language)
 
     try do
-      correlation =
-        ParserManager.register_buffer_correlated(buf_pid, config,
+      _buffer_id =
+        ParserManager.register_buffer(buf_pid, config,
           server: state.parser.parser_manager,
           label: parser_label(buf_pid)
         )
@@ -228,7 +260,7 @@ defmodule MingaEditor.HighlightSync do
       if Keyword.get(opts, :announce, false),
         do: Minga.Log.info(:editor, "Syntax: #{language} (tree-sitter)")
 
-      put_buffer_presentation(state, buf_pid, custom_syntax, correlation)
+      put_buffer_presentation(state, buf_pid, custom_syntax)
     catch
       :exit, reason ->
         Minga.Log.warning(:port, "Parser registration unavailable: #{inspect(reason)}")
@@ -260,23 +292,18 @@ defmodule MingaEditor.HighlightSync do
     }
   end
 
-  @spec put_buffer_presentation(
-          EditorState.t(),
-          pid(),
-          MingaEditor.UI.Theme.syntax() | nil,
-          Minga.Parser.EventCorrelation.t()
-        ) :: EditorState.t()
-  defp put_buffer_presentation(state, buf_pid, custom_syntax, correlation) do
+  # The new registration's copy is empty until the buffer publishes the syntax of its first parse, so the closed folds
+  # of the old one open.
+  @spec put_buffer_presentation(EditorState.t(), pid(), MingaEditor.UI.Theme.syntax() | nil) ::
+          EditorState.t()
+  defp put_buffer_presentation(state, buf_pid, custom_syntax) do
     highlight =
       case custom_syntax do
         nil -> Highlight.from_theme(state.appearance.theme)
         syntax -> Highlight.new(syntax)
       end
 
-    state =
-      state
-      |> record_registration(buf_pid, correlation)
-      |> put_highlight(buf_pid, highlight)
+    state = put_highlight(state, buf_pid, highlight)
 
     case custom_syntax do
       nil ->
@@ -297,52 +324,17 @@ defmodule MingaEditor.HighlightSync do
     end
   end
 
-  # Fold ranges are taken only for this registration, from parses no older than the one the reply names. The
-  # buffer's syntax, injected regions and conceals are the buffer's own; its syntax arrives on :buffer_syntax_changed.
-  @spec record_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
-          EditorState.t()
-  defp record_registration(state, buf_pid, correlation) do
-    parser =
-      MingaEditor.State.Parser.record_registration(
-        state.parser,
-        buf_pid,
-        correlation.generation,
-        correlation.version
-      )
-
-    %{state | parser: parser}
-  end
-
-  # A buffer that had a highlight loses its folds here. Unregistered, the buffer drops its own injected regions and
-  # conceals. The plain highlight has no span, so scheduling prettification clears its prettify conceals too.
+  # A buffer that had a highlight loses its fold ranges, and with them its closed folds, here. Unregistered, the buffer
+  # drops its own syntax, injected regions and conceals. The plain highlight has no span, so scheduling prettification
+  # clears its prettify conceals too. Face overrides belong to the buffer, not to its parses, so they stay.
   @spec without_syntax(EditorState.t(), pid()) :: EditorState.t()
   defp without_syntax(state, buffer) do
     had_presentation? = Map.has_key?(state.parser.highlighting.highlights, buffer)
 
     :ok = ParserManager.unregister_buffer(buffer, state.parser.parser_manager)
+    state = put_highlight(state, buffer, Highlight.from_theme(state.appearance.theme))
 
-    # Face overrides belong to the buffer, not to its parses, so they stay.
-    parser = MingaEditor.State.Parser.forget_registration(state.parser, buffer)
-
-    state =
-      %{state | parser: parser}
-      |> put_highlight(buffer, Highlight.from_theme(state.appearance.theme))
-
-    if had_presentation?,
-      do: state |> without_fold_ranges(buffer) |> PrettifySymbolsEffect.schedule(buffer),
-      else: state
-  end
-
-  @spec without_fold_ranges(EditorState.t(), pid()) :: EditorState.t()
-  defp without_fold_ranges(state, buffer) do
-    windows = state.workspace.windows
-
-    cleared =
-      for {id, %Window{content: {:buffer, ^buffer}}} <- windows.map,
-          reduce: windows,
-          do: (acc -> Windows.set_fold_ranges(acc, id, []))
-
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, cleared)}
+    if had_presentation?, do: PrettifySymbolsEffect.schedule(state, buffer), else: state
   end
 
   @doc """
@@ -436,6 +428,9 @@ defmodule MingaEditor.HighlightSync do
     end
   end
 
+  # Only a buffer no window shows is evicted, and its copy goes with its fold ranges, so no window is pruned here. A
+  # window that shows the buffer again keeps its closed folds until the new registration's first parse publishes its
+  # ranges, and then keeps those that still match (`put_highlight/3`).
   @spec remove_evicted_presentation(EditorState.t(), pid()) :: EditorState.t()
   defp remove_evicted_presentation(state, buffer_pid) do
     %{state | parser: MingaEditor.State.Parser.retire_buffer(state.parser, buffer_pid)}
@@ -467,33 +462,22 @@ defmodule MingaEditor.HighlightSync do
     Map.fetch(highlighting.highlights, buf_pid)
   end
 
-  @doc "Stores highlight data for the active buffer."
-  @spec put_active_highlight(EditorState.t(), Highlight.t()) :: EditorState.t()
-  def put_active_highlight(%EditorState{workspace: %{buffers: %{active: nil}}} = state, _hl_data),
-    do: state
+  @doc """
+  Stores the Editor's copy of a buffer's syntax.
 
-  def put_active_highlight(
-        %EditorState{workspace: %{buffers: %{active: buf}}} = state,
-        hl_data
-      ) do
-    %{
-      state
-      | parser:
-          MingaEditor.State.Parser.accept_highlighting(
-            state.parser,
-            MingaEditor.State.Highlighting.put_highlight(
-              state.parser.highlighting,
-              buf,
-              hl_data
-            )
-          )
-    }
-  end
+  A new copy that replaces one (a new registration, syntax turned off) continues from the buffer change the old one last heard, so its first parse's fold ranges are carried to the change the windows' closed folds have followed (`Minga.Buffer.Syntax.continue_from/2`).
 
-  @doc "Stores highlight data for a specific buffer PID."
+  When its parser fold ranges, or whether a completed parse settled them, differ from the copy it replaces, the closed folds of every window showing the buffer are fitted to the new ranges (`MingaEditor.State.Windows.reconcile_folds/4`): a completed parse's ranges close the folds they name and open the rest, and withdrawn ranges (a new registration, a parser restart, syntax off) only suspend the closed folds until the next completed parse.
+  """
   @spec put_highlight(EditorState.t(), pid(), Highlight.t()) :: EditorState.t()
   def put_highlight(%EditorState{} = state, buf_pid, hl_data) do
-    %{
+    {hl_data, previous} =
+      case fetch_highlight(state, buf_pid) do
+        {:ok, highlight} -> {Highlight.continue_from(hl_data, highlight), fold_state(highlight)}
+        :error -> {hl_data, {[], false}}
+      end
+
+    state = %{
       state
       | parser:
           MingaEditor.State.Parser.accept_highlighting(
@@ -505,5 +489,47 @@ defmodule MingaEditor.HighlightSync do
             )
           )
     }
+
+    case fold_state(hl_data) do
+      ^previous -> state
+      {ranges, settled?} -> reconcile_folds(state, buf_pid, ranges, settled?)
+    end
+  end
+
+  # The parser's fold ranges of a copy, and whether a completed parse settled them.
+  @spec fold_state(Highlight.t()) :: {[FoldRange.t()], boolean()}
+  defp fold_state(highlight),
+    do: {Highlight.fold_ranges(highlight), Highlight.folds_settled?(highlight)}
+
+  @spec reconcile_folds(EditorState.t(), pid(), [FoldRange.t()], boolean()) :: EditorState.t()
+  defp reconcile_folds(state, buf_pid, ranges, settled?) do
+    windows = Windows.reconcile_folds(state.workspace.windows, buf_pid, ranges, settled?)
+    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+  end
+
+  @doc """
+  Returns the ranges `window` can fold by: the fold ranges an extension gave it and the parser's fold ranges of the buffer it shows, from the Editor's copy of its syntax.
+
+  Every reader of a window's fold ranges takes them from here: the fold commands, mouse hit testing and the frame intent the renderer draws.
+  """
+  @spec fold_ranges(EditorState.t(), Window.t()) :: [FoldRange.t()]
+  def fold_ranges(%EditorState{} = state, %Window{} = window),
+    do: Window.fold_ranges(window, parser_fold_ranges(state, window))
+
+  @doc """
+  Returns the parser's fold ranges of a buffer, or of the buffer a window shows, from the Editor's copy of its syntax. A buffer without a copy, and a window that shows no buffer, have none.
+  """
+  @spec parser_fold_ranges(EditorState.t(), pid() | Window.t()) :: [FoldRange.t()]
+  def parser_fold_ranges(%EditorState{} = state, %Window{content: {:buffer, buffer}})
+      when is_pid(buffer),
+      do: parser_fold_ranges(state, buffer)
+
+  def parser_fold_ranges(%EditorState{}, %Window{}), do: []
+
+  def parser_fold_ranges(%EditorState{} = state, buffer) when is_pid(buffer) do
+    case fetch_highlight(state, buffer) do
+      {:ok, highlight} -> Highlight.fold_ranges(highlight)
+      :error -> []
+    end
   end
 end

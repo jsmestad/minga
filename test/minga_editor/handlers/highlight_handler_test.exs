@@ -2,8 +2,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   use ExUnit.Case, async: true
 
   alias Minga.Buffer.Syntax
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Events.BufferSyntaxEvent
-  alias Minga.Parser.EventCorrelation
+  alias MingaEditor.FoldMap
   alias MingaEditor.Handlers.HighlightHandler
   alias MingaEditor.HighlightSync
   alias MingaEditor.RenderPipeline.TestHelpers
@@ -30,13 +31,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   defp with_highlight(state, pid),
     do: HighlightSync.put_highlight(state, pid, Highlight.from_theme(state.appearance.theme))
 
-  # A fresh highlight and the registration `generation` the parser replied with.
-  defp registered(state, pid, generation \\ make_ref()) do
-    state = with_highlight(state, pid)
-
-    {%{state | parser: ParserState.record_registration(state.parser, pid, generation, 0)},
-     generation}
-  end
+  # A fresh highlight, as a new parser registration `generation` of the buffer installs one.
+  defp registered(state, pid, generation \\ make_ref()),
+    do: {with_highlight(state, pid), generation}
 
   # The buffer's syntax as it publishes it: the result of `version` of `generation`, parsed from change `parsed`.
   defp publication(generation, version, parsed, lines) do
@@ -64,11 +61,50 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {:minga_event, :buffer_conceals_changed,
        %Minga.Events.BufferConcealsChangedEvent{buffer: buffer}}
 
-  defp folds(buffer, generation, version, sequence, ranges),
-    do:
-      {:minga_highlight,
-       {:buffer_event, buffer, EventCorrelation.new(generation, version, sequence),
-        {:fold_ranges, ranges}}}
+  # The buffer's syntax after the parse whose records `syntax` holds sent `spans` as its fold ranges and completed.
+  defp folded(syntax, spans) do
+    ranges = Enum.map(spans, fn {first, last} -> FoldRange.new!(first, last) end)
+    {:accepted, syntax} = Syntax.accept_folds(syntax, Syntax.parse(syntax), ranges)
+    completed(syntax)
+  end
+
+  defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
+
+  defp window_fold_ranges(state, id),
+    do: spans(HighlightSync.fold_ranges(state, Map.fetch!(state.workspace.windows.map, id)))
+
+  defp suspended_folds(state, id),
+    do: spans(Map.fetch!(state.workspace.windows.map, id).suspended_folds)
+
+  # The active buffer's completed parse with fold ranges `spans`, every one of them closed in the active window.
+  defp closed_fold_state(spans) do
+    state = base_state()
+    buffer = active_buffer(state)
+    id = state.workspace.windows.active
+    {state, generation} = registered(state, buffer)
+    lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+    result = folded(publication(generation, 1, 0, lines), spans)
+    state = apply_message(state, published(buffer, result))
+
+    # The buffer's first copy guessed the change it heard; hearing change 0, as the windows have, confirms it.
+    heard = state |> HighlightSync.get_highlight(buffer) |> Highlight.apply_buffer_change(nil, 0)
+    state = HighlightSync.put_highlight(state, buffer, heard)
+    assert Highlight.folds_settled?(heard)
+
+    windows =
+      MingaEditor.State.Windows.fold_all(
+        state.workspace.windows,
+        id,
+        HighlightSync.parser_fold_ranges(state, buffer)
+      )
+
+    state = %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+    assert closed_folds(state, id) == spans
+    {state, buffer, id, generation, result}
+  end
+
+  defp closed_folds(state, id),
+    do: spans(FoldMap.folds(Map.fetch!(state.workspace.windows.map, id).fold_map))
 
   describe "setup and parser lifecycle" do
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
@@ -87,9 +123,8 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       restart_base = base_state()
       buffer = active_buffer(restart_base)
-      {restart_base, generation} = registered(restart_base, buffer)
-      {:ok, parser} = ParserState.admit_parse_event(restart_base.parser, buffer, generation, 5)
-      restarted_state = mark_parser_restarting(%{restart_base | parser: parser})
+      {restart_base, _generation} = registered(restart_base, buffer)
+      restarted_state = mark_parser_restarting(restart_base)
 
       {restarted, effects} =
         HighlightHandler.handle(
@@ -103,8 +138,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
                match?(%MingaEditor.Window.RenderCache{}, window.render_cache)
              end)
 
-      # The new parser counts versions from 1 again, so its first parse's fold ranges are taken.
-      assert restarted.parser.registrations[buffer] == {generation, 0}
       assert {:log_message, "Parser restarted, syntax highlighting recovered"} in effects
 
       {unavailable, effects} =
@@ -293,14 +326,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
                )
     end
 
-    test "queued parser events cannot recreate removed presentation state" do
-      state = base_state()
-      buffer = active_buffer(state)
-
-      assert {^state, []} =
-               HighlightHandler.handle(state, folds(buffer, make_ref(), 1, 0, [{0, 1}]))
-    end
-
     test "the buffer's changed conceals draw a frame when a window shows the buffer, and none otherwise" do
       state = base_state()
       buf = active_buffer(state)
@@ -315,109 +340,67 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   end
 
   describe "fold ranges (#4314)" do
-    test "fold ranges for a shown buffer schedule a frame, so the gutter draws them without a key press" do
+    test "a completed parse that brings fold ranges draws a frame, so the gutter draws them without a key press" do
       state = base_state()
       buf = active_buffer(state)
+      {state, generation} = registered(state, buf)
+      result = publication(generation, 1, 0, {record(0), "", ""})
 
-      assert {^state, []} = HighlightHandler.handle(state, folds(buf, make_ref(), 1, 0, [{0, 5}]))
+      state = apply_message(state, published(buf, result))
+      {state, effects} = HighlightHandler.handle(state, published(buf, folded(result, [{0, 2}])))
 
-      {_state, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:fold_ranges, buf, [{0, 5}]}})
+      assert effects == [:render]
+      assert window_fold_ranges(state, state.workspace.windows.active) == [{0, 2}]
 
-      assert :render in effects
+      # The same ranges published again draw nothing.
+      assert {_state, []} =
+               HighlightHandler.handle(state, published(buf, folded(result, [{0, 2}])))
     end
 
-    test "fold ranges a parse computed before a newer change to the buffer are ignored and draw no frame" do
+    test "every window that shows the buffer folds by the copy's ranges, a window shown later at once" do
+      {state, other_buf} = state_with_visible_other_buffer(base_state())
+      {state, generation} = registered(state, other_buf)
+      result = folded(publication(generation, 1, 0, {record(0), "", ""}), [{0, 2}])
+
+      {state, effects} = HighlightHandler.handle(state, published(other_buf, result))
+      assert :render in effects
+      assert window_fold_ranges(state, 2) == [{0, 2}]
+      assert window_fold_ranges(state, state.workspace.windows.active) == []
+
+      # A split that starts showing the buffer folds by the same ranges without waiting for a parse.
+      split = Window.new(3, other_buf, 24, 80)
+      assert spans(HighlightSync.fold_ranges(state, split)) == [{0, 2}]
+    end
+
+    test "new fold ranges keep each showing window's closed folds that still match, and open the rest" do
       state = base_state()
-      buffer = active_buffer(state)
-      {state, generation} = registered(state, buffer)
+      buf = active_buffer(state)
+      id = state.workspace.windows.active
+      {state, generation} = registered(state, buf)
+      first = folded(publication(generation, 1, 0, {record(0), "", "", "", ""}), [{0, 1}, {2, 4}])
+      state = apply_message(state, published(buf, first))
 
-      change = %Minga.Events.BufferChangedEvent{buffer: buffer, source: :user, sequence: 2}
-
-      {windows, false} =
-        MingaEditor.State.Windows.apply_buffer_change(state.workspace.windows, change)
+      windows =
+        state.workspace.windows
+        |> MingaEditor.State.Windows.fold_at(id, 0, HighlightSync.parser_fold_ranges(state, buf))
+        |> MingaEditor.State.Windows.fold_at(id, 3, HighlightSync.parser_fold_ranges(state, buf))
 
       state = %{
         state
         | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)
       }
 
-      {stale_state, effects} =
-        HighlightHandler.handle(state, folds(buffer, generation, 1, 1, [{0, 5}]))
+      assert closed_folds(state, id) == [{0, 1}, {2, 4}]
 
-      refute :render in effects
-      assert active_window(stale_state).fold_ranges == []
-
-      {current_state, effects} =
-        HighlightHandler.handle(stale_state, folds(buffer, generation, 2, 2, [{0, 5}]))
-
-      assert :render in effects
-      assert [%{start_line: 0, end_line: 5}] = active_window(current_state).fold_ranges
-    end
-
-    test "every window that shows the buffer takes its fold ranges, the active one or not" do
-      {state, other_buf} = state_with_visible_other_buffer(base_state())
-
-      {new_state, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:fold_ranges, other_buf, [{0, 5}]}})
-
-      assert :render in effects
-
-      assert [%{start_line: 0, end_line: 5}] =
-               Map.fetch!(new_state.workspace.windows.map, 2).fold_ranges
-
-      assert active_window(new_state).fold_ranges == []
-    end
-
-    test "parse events of another registration generation, or of a superseded parse, are dropped" do
-      state = base_state()
-      buffer = active_buffer(state)
-      {state, generation} = registered(state, buffer)
-
-      foreign =
-        {:minga_highlight,
-         {:buffer_event, buffer, EventCorrelation.new(make_ref(), 1), :parse_complete}}
-
-      assert {^state, []} = HighlightHandler.handle(state, foreign)
-
-      assert {^state, []} =
-               HighlightHandler.handle(state, folds(buffer, make_ref(), 1, 0, [{0, 9}]))
-
-      # The edit's parse (version 2) arrived; a late result of the parse before the edit (version 1) follows.
-      state = apply_message(state, folds(buffer, generation, 2, 0, [{0, 3}]))
-
-      assert {^state, []} =
-               HighlightHandler.handle(state, folds(buffer, generation, 1, 0, [{0, 9}]))
-
-      assert [%{start_line: 0, end_line: 3}] = active_window(state).fold_ranges
+      # The next parse reports lines 2 to 4 still, and no longer lines 0 to 1.
+      second = folded(publication(generation, 2, 0, {record(0), "", "", "", ""}), [{2, 4}])
+      state = apply_message(state, published(buf, second))
+      assert closed_folds(state, id) == [{2, 4}]
     end
   end
 
-  describe "window metadata" do
-    test "fold ranges update the active window and ignore invisible buffers" do
-      state = base_state()
-      buf = active_buffer(state)
-
-      {new_state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:fold_ranges, buf, [{0, 5}, {10, 15}]}}
-        )
-
-      assert Enum.count(active_window(new_state).fold_ranges) == 2
-
-      {other_state, other_buf} = state_with_other_buffer(base_state())
-
-      assert {^other_state, []} =
-               HighlightHandler.handle(
-                 other_state,
-                 {:minga_highlight, {:fold_ranges, other_buf, [{0, 5}]}}
-               )
-    end
-  end
-
-  # The parser manager's syntax off (#4553): the buffer withdraws its syntax and publishes that, and the Editor drops
-  # what else the old parses produced.
+  # The parser manager's syntax off (#4553): the buffer withdraws its syntax, with every output of its parses, and
+  # publishes that.
   describe "a buffer with syntax off" do
     # {case, buffer changes the Editor followed after the stored result at sequence 3}
     @store_cases [
@@ -437,7 +420,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           state
           |> apply_message({:minga_highlight, {:parser_crashed, 0, [buffer]}})
           |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
-          |> apply_message({:minga_highlight, {:syntax_unavailable, buffer, generation}})
           |> HighlightHandler.handle(published(buffer, cleared, :unavailable))
 
         highlight = HighlightSync.get_highlight(state, buffer)
@@ -449,19 +431,24 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       end
     end
 
-    test "loses the fold ranges of its old parses" do
-      {state, buffer, generation, _result} = highlighted_state()
-      state = apply_message(state, {:minga_highlight, {:fold_ranges, buffer, [{0, 1}]}})
-      assert [_fold] = active_window(state).fold_ranges
+    test "loses the fold ranges of its old parses, and draws its closed folds open until a parse names them again" do
+      {state, buffer, id, generation, result} = closed_fold_state([{0, 1}])
 
-      {state, effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:syntax_unavailable, buffer, generation}}
-        )
+      {:ok, cleared} = Syntax.clear_syntax(result, generation)
+      {state, effects} = HighlightHandler.handle(state, published(buffer, cleared, :unavailable))
 
-      assert active_window(state).fold_ranges == []
-      assert effects == [:render]
+      assert window_fold_ranges(state, id) == []
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == [{0, 1}]
+      assert :render in effects
+
+      # Syntax on again is a new registration, and its first parse reports the same range: the fold closes again.
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      reparsed = folded(publication(generation, 1, 0, {record(0), ""}), [{0, 1}])
+      state = apply_message(state, published(buffer, reparsed))
+      assert closed_folds(state, id) == [{0, 1}]
+      assert suspended_folds(state, id) == []
     end
 
     test "a withdrawn syntax published for a buffer no window shows clears its prettify conceals" do
@@ -475,16 +462,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert effects == [{:prettify_symbols, hidden}]
     end
 
-    test "a signal for another registration generation changes nothing" do
-      {state, buffer, _generation, _result} = highlighted_state()
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:syntax_unavailable, buffer, make_ref()}}
-               )
-    end
-
     test "its next result from the restarted parser is adopted and painted" do
       {state, buffer, generation, result} = highlighted_state()
       state = apply_changes(state, buffer, [4, 5])
@@ -493,7 +470,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       state =
         state
         |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
-        |> apply_message({:minga_highlight, {:syntax_unavailable, buffer, generation}})
         |> apply_message(published(buffer, cleared, :unavailable))
 
       refute Highlight.has_line_spans?(HighlightSync.get_highlight(state, buffer))
@@ -514,32 +490,159 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
   end
 
+  # AC 1 of #4569: a reparse of the same text keeps the user's closed folds whose ranges still match, whatever withdrew
+  # the old ranges in between; AC 3: no range of the old parse is shown meanwhile.
+  describe "closed folds across a new registration or a parser restart" do
+    for transition <- [:registration, :restart] do
+      @tag transition: transition
+      test "a reparse of the same text closes the fold again: #{transition}", %{
+        transition: transition
+      } do
+        {state, buffer, id, generation, result} = closed_fold_state([{0, 1}, {2, 3}])
+
+        {withdrawn, generation} =
+          case transition do
+            :registration -> {Syntax.for_registration(make_ref()), nil}
+            :restart -> {Syntax.reset_parser_version(result), generation}
+          end
+
+        state = apply_message(state, published(buffer, withdrawn))
+        assert window_fold_ranges(state, id) == []
+        assert closed_folds(state, id) == []
+
+        generation = generation || Syntax.parser_generation(withdrawn)
+
+        # The reparse reports the first range only.
+        reparsed = folded(publication(generation, 1, 0, {record(0), "", "", ""}), [{0, 1}])
+        state = apply_message(state, published(buffer, reparsed))
+        assert closed_folds(state, id) == [{0, 1}]
+        assert suspended_folds(state, id) == []
+      end
+    end
+
+    # The user types `O` above the fold while the new registration's first parse is in flight. The buffer handles the
+    # edit before the queued parse output, so both publications carry the edit's delta and reach the Editor before the
+    # edit's :buffer_changed does.
+    test "an edit racing the first parse moves the fold once, and the parse closes it again" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      assert closed_folds(state, id) == []
+
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy's ranges describe the text the window's folds have followed, so the fold closes again at once.
+      assert closed_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      assert closed_folds(state, id) == [{11, 21}]
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
+    # The buffer was evicted while hidden, so the copy that shows it again has no predecessor and must guess the change
+    # it heard. The same edit races its first parse.
+    test "an edit racing the first parse of a copy with no predecessor never drops the closed fold" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+
+      # Eviction drops the copy; showing the buffer again installs a new one.
+      state = %{state | parser: ParserState.retire_buffer(state.parser, buffer)}
+
+      state =
+        HighlightSync.put_highlight(state, buffer, Highlight.from_theme(state.appearance.theme))
+
+      assert closed_folds(state, id) == [{10, 20}]
+
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy guessed it heard the edit; the window has not. The fold waits open instead of being dropped.
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      # Hearing the edit confirms the guess, and the settled ranges close the moved fold again.
+      assert closed_folds(state, id) == [{11, 21}]
+      assert suspended_folds(state, id) == []
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
+    test "a file type change whose ranges do not name the fold opens it for good" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{0, 1}])
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+
+      other_language = folded(publication(generation, 1, 0, {record(0), "", ""}), [{0, 2}])
+      state = apply_message(state, published(buffer, other_language))
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == []
+      assert window_fold_ranges(state, id) == [{0, 2}]
+    end
+  end
+
   describe "a parser restart" do
-    test "takes the new parser's first fold ranges, at version 1, for a buffer that kept its highlighting" do
-      {state, buffer, generation, _result} = highlighted_state()
-      {:ok, parser} = ParserState.admit_parse_event(state.parser, buffer, generation, 4)
-      state = %{state | parser: parser}
+    test "drops the old program's fold ranges, and takes the new program's first ones, at version 1" do
+      state = base_state()
+      buffer = active_buffer(state)
+      id = state.workspace.windows.active
+      {state, generation} = registered(state, buffer)
+      result = folded(publication(generation, 4, 0, {record(0), ""}), [{0, 1}])
+      state = apply_message(state, published(buffer, result))
+      assert window_fold_ranges(state, id) == [{0, 1}]
 
-      assert {^state, []} =
-               HighlightHandler.handle(state, folds(buffer, generation, 1, 3, [{0, 1}]))
+      restarted = Syntax.reset_parser_version(result)
 
-      state = apply_message(state, {:minga_highlight, {:parser_restarted, 0, [buffer]}})
-      {state, effects} = HighlightHandler.handle(state, folds(buffer, generation, 1, 3, [{0, 1}]))
-      assert :render in effects
-      assert [_fold] = active_window(state).fold_ranges
+      state =
+        state
+        |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
+        |> apply_message(published(buffer, restarted))
+
+      assert window_fold_ranges(state, id) == []
+
+      {:accepted, first} = Syntax.accept_result(restarted, {generation, 1, 0}, {record(0), ""}, 0)
+      state = apply_message(state, published(buffer, folded(first, [{0, 1}])))
+      assert window_fold_ranges(state, id) == [{0, 1}]
     end
   end
 
   # Each parser program of the pool reports its own crashes and restarts (#4560).
   describe "a pool of parser programs" do
-    test "a restart resets only the buffers of the restarted program" do
-      {state, buffer, generation, _result} = highlighted_state()
+    test "a restart leaves the buffers of the other programs as they are" do
+      {state, buffer, _generation, _result} = highlighted_state()
       {state, other} = state_with_other_buffer(state)
-      {state, other_generation} = registered(state, other)
-
-      {:ok, parser} = ParserState.admit_parse_event(state.parser, buffer, generation, 4)
-      {:ok, parser} = ParserState.admit_parse_event(parser, other, other_generation, 7)
-      state = %{state | parser: parser}
+      {state, _other_generation} = registered(state, other)
 
       kept = HighlightSync.get_highlight(state, other)
 
@@ -549,8 +652,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         |> apply_message({:minga_highlight, {:parser_restarted, 1, [buffer]}})
 
       assert HighlightSync.get_highlight(state, other) == kept
-      assert state.parser.registrations[buffer] == {generation, 0}
-      assert state.parser.registrations[other] == {other_generation, 7}
     end
 
     # {events in order, the status the status bar shows}
@@ -619,9 +720,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
   # Applies the state transition only; the effects (rendering, logs) are not under test.
   defp apply_message(state, message), do: state |> HighlightHandler.handle(message) |> elem(0)
-
-  defp active_window(state),
-    do: Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
 
   defp state_with_other_buffer(state) do
     {:ok, other_buf} = Minga.Buffer.Process.start_link(content: "other")

@@ -38,8 +38,7 @@ defmodule Minga.Parser.Worker do
 
       {:minga_highlight, event}
 
-  where `event` is one of the highlight response types from
-  `Minga.Parser.Protocol`, or one of the worker's own events:
+  where `event` is a `Minga.Parser.Protocol` event that belongs to no buffer's parse (a grammar load, a parser log), or one of the worker's own pool status events. Every output of a buffer's parse goes to the buffer itself (`Minga.Buffer.deliver_syntax/2`), never to subscribers:
 
     * `{:parser_crashed, index, buffers}`: the program died or stalled; `buffers` were registered with it.
     * `{:parser_restarted, index, buffers}`: a new program runs and parses `buffers` again.
@@ -894,22 +893,17 @@ defmodule Minga.Parser.Worker do
 
     state.work.buffers
     |> BufferRegistry.syntax_off()
-    |> Enum.each(fn {buffer, registration} -> show_unhighlighted(state, buffer, registration) end)
+    |> Enum.each(fn {buffer, registration} -> show_unhighlighted(buffer, registration) end)
 
     state
   end
 
-  # Not a parse result: this signal clears the buffer's syntax unconditionally for the registration's generation, and
-  # the next real result follows the usual rules. Subscribers drop what else the parses produced (folds, conceals).
-  @spec show_unhighlighted(t(), pid(), BufferRegistration.t()) :: :ok
-  defp show_unhighlighted(state, buffer, registration) do
-    :ok = Buffer.deliver_syntax(buffer, {:unavailable, registration.generation})
-
-    broadcast(
-      state.subscribers,
-      {:minga_highlight, {:syntax_unavailable, buffer, registration.generation}}
-    )
-  end
+  # Not a parse result: this signal clears the buffer's syntax unconditionally for the registration's generation, with
+  # every output of its parses (injected regions, conceals, fold ranges), and the next real result follows the usual
+  # rules. The buffer publishes the cleared syntax.
+  @spec show_unhighlighted(pid(), BufferRegistration.t()) :: :ok
+  defp show_unhighlighted(buffer, registration),
+    do: Buffer.deliver_syntax(buffer, {:unavailable, registration.generation})
 
   # The unit at the head of the in-flight record is exactly the work the parser was doing when it failed.
   @spec handle_parser_failure(t(), failure()) :: t()
@@ -1022,7 +1016,7 @@ defmodule Minga.Parser.Worker do
       state.events_registry
     )
 
-    show_unhighlighted(state, buffer, registration)
+    show_unhighlighted(buffer, registration)
   end
 
   @spec contained_message(ParseSync.contained_cause(), String.t(), Budgets.t()) :: String.t()

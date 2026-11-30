@@ -138,6 +138,32 @@ defmodule Minga.Buffer.SyntaxDeliveryTest do
     refute_received {:minga_event, :buffer_syntax_changed, _event}
   end
 
+  describe "fold ranges" do
+    test "are taken from the parse whose records the buffer holds and published with its completion, not before",
+         %{buffer: buffer, generation: generation} do
+      parse = {generation, 2, sequence(buffer)}
+      ranges = [Minga.Editing.Fold.Range.new!(0, 1)]
+
+      :ok = Buffer.deliver_syntax(buffer, {:result, parse, {:line_spans, lines([1, 2])}})
+      assert_receive {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer}}
+
+      :ok = Buffer.deliver_syntax(buffer, {:result, parse, {:folds, ranges}})
+      assert Syntax.folds(Buffer.syntax(buffer)) == ranges
+      refute_received {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer}}
+
+      :ok = Buffer.deliver_syntax(buffer, {:result, parse, :parse_complete})
+
+      assert_receive {:minga_event, :buffer_syntax_changed,
+                      %BufferSyntaxEvent{buffer: ^buffer, syntax: published}}
+
+      assert Syntax.folds(published) == ranges
+
+      # Ranges of a parse whose records the buffer does not hold are stale.
+      :ok = Buffer.deliver_syntax(buffer, {:result, {generation, 1, 0}, {:folds, []}})
+      assert Syntax.folds(Buffer.syntax(buffer)) == ranges
+    end
+  end
+
   describe "injection ranges and conceals" do
     setup %{registry: registry} do
       :ok = Minga.Events.subscribe(:buffer_conceals_changed, registry: registry)

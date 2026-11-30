@@ -300,8 +300,8 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
 
       id = state.workspace.windows.active
       window = Map.fetch!(state.workspace.windows.map, id)
-      window = Window.set_fold_ranges(window, [FoldRange.new!(30, 35)])
-      window = Window.fold_at(window, 30)
+      window = Window.set_extension_fold_ranges(window, [FoldRange.new!(30, 35)], [])
+      window = Window.fold_at(window, 30, [])
 
       state = %{
         state

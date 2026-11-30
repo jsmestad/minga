@@ -84,10 +84,11 @@ defmodule MingaEditor.WindowTest do
     alias Minga.Editing.Fold.Range, as: FoldRange
     alias MingaEditor.FoldMap
 
+    # A window with extension fold ranges at lines 2 to 4 and 10 to 20, the second closed.
     defp folded_window do
       make_window()
-      |> Window.set_fold_ranges([FoldRange.new!(2, 4), FoldRange.new!(10, 20)])
-      |> Window.fold_at(10)
+      |> Window.set_extension_fold_ranges([FoldRange.new!(2, 4), FoldRange.new!(10, 20)], [])
+      |> Window.fold_at(10, [])
     end
 
     defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
@@ -99,25 +100,25 @@ defmodule MingaEditor.WindowTest do
       replacement = spawn(fn -> :ok end)
       switched = Window.show_buffer(window, replacement)
       refute Window.has_folds?(switched)
-      assert Window.toggle_fold(switched, 10) === switched
+      assert Window.toggle_fold(switched, 10, []) === switched
     end
 
-    test "a closed fold stays closed when a line is added above it and the parser reports the moved range" do
+    test "a closed fold stays closed when a line is added above it and the new ranges still match it" do
       window =
         Window.apply_edit(folded_window(), EditDelta.insertion(0, {0, 0}, "", {1, 0}), :reveal)
 
       assert spans(FoldMap.folds(window.fold_map)) == [{11, 21}]
-      assert spans(window.fold_ranges) == [{3, 5}, {11, 21}]
+      assert spans(window.extension_fold_ranges) == [{3, 5}, {11, 21}]
 
-      reparsed = Window.set_fold_ranges(window, [FoldRange.new!(3, 5), FoldRange.new!(11, 21)])
+      reparsed = Window.reconcile_folds(window, [FoldRange.new!(11, 21)], true)
       assert spans(FoldMap.folds(reparsed.fold_map)) == [{11, 21}]
     end
 
-    test "the available ranges move before the parser answers, so a fold toggled in between lands on the right lines" do
+    test "the available ranges move before the next parse, so a fold toggled in between lands on the right lines" do
       window =
         folded_window()
         |> Window.apply_edit(EditDelta.insertion(0, {0, 0}, "", {1, 0}), :move)
-        |> Window.fold_at(3)
+        |> Window.fold_at(3, [])
 
       assert spans(FoldMap.folds(window.fold_map)) == [{3, 5}, {11, 21}]
     end
@@ -127,11 +128,11 @@ defmodule MingaEditor.WindowTest do
 
       typing = Window.apply_edit(folded_window(), opened, :reveal)
       assert FoldMap.folds(typing.fold_map) == []
-      assert spans(typing.fold_ranges) == [{2, 4}, {10, 21}]
+      assert spans(typing.extension_fold_ranges) == [{2, 4}, {10, 21}]
 
       other = Window.apply_edit(folded_window(), opened, :move)
       assert spans(FoldMap.folds(other.fold_map)) == [{10, 21}]
-      assert spans(other.fold_ranges) == [{2, 4}, {10, 21}]
+      assert spans(other.extension_fold_ranges) == [{2, 4}, {10, 21}]
     end
 
     test "an edit below every fold returns the same window" do
@@ -141,13 +142,14 @@ defmodule MingaEditor.WindowTest do
                window
     end
 
-    test "an edit that stays on one line returns the same window" do
+    test "an edit that stays on one line, and a change with no delta, return the same window" do
       window = folded_window()
 
       for delta <- [
             EditDelta.insertion(0, {15, 2}, "", {15, 3}),
             EditDelta.deletion(0, 0, {10, 0}, {10, 2}),
-            EditDelta.replacement(0, 0, {20, 0}, {20, 4}, "", {20, 2})
+            EditDelta.replacement(0, 0, {20, 0}, {20, 4}, "", {20, 2}),
+            nil
           ] do
         assert Window.apply_edit(window, delta, :reveal) === window
       end
@@ -158,54 +160,7 @@ defmodule MingaEditor.WindowTest do
       window = Window.apply_edit(folded_window(), replaced, :move)
 
       assert FoldMap.folds(window.fold_map) == []
-      assert spans(window.fold_ranges) == [{2, 4}]
-    end
-
-    test "parser ranges computed before a change the folds followed are ignored, and the next parse reconciles" do
-      # Two lines are added above the closed fold while the parse of the first one is still running.
-      window =
-        folded_window()
-        |> Window.apply_buffer_change(EditDelta.insertion(0, {0, 0}, "", {1, 0}), 1, :move)
-        |> Window.apply_buffer_change(EditDelta.insertion(0, {0, 0}, "", {1, 0}), 2, :move)
-
-      assert spans(FoldMap.folds(window.fold_map)) == [{12, 22}]
-
-      stale = Window.set_fold_ranges(window, [FoldRange.new!(3, 5), FoldRange.new!(11, 21)], 1)
-      assert stale === window
-
-      current = Window.set_fold_ranges(window, [FoldRange.new!(4, 6), FoldRange.new!(12, 22)], 2)
-      assert spans(FoldMap.folds(current.fold_map)) == [{12, 22}]
-      assert spans(current.fold_ranges) == [{4, 6}, {12, 22}]
-    end
-
-    test "a change the parser's ranges already cover is not applied again" do
-      window = Window.set_fold_ranges(folded_window(), [FoldRange.new!(11, 21)], 4)
-
-      late =
-        Window.apply_buffer_change(window, EditDelta.insertion(0, {0, 0}, "", {1, 0}), 4, :move)
-
-      assert late === window
-    end
-
-    test "a bulk change moves nothing, and parser ranges older than it are ignored" do
-      window = Window.apply_buffer_change(folded_window(), nil, 3, :move)
-
-      assert spans(FoldMap.folds(window.fold_map)) == [{10, 20}]
-      assert Window.set_fold_ranges(window, [FoldRange.new!(30, 40)], 2) === window
-
-      assert spans(Window.set_fold_ranges(window, [FoldRange.new!(30, 40)], 3).fold_ranges) == [
-               {30, 40}
-             ]
-    end
-
-    test "a window that shows another buffer takes that buffer's ranges from its first sequence" do
-      window =
-        folded_window()
-        |> Window.apply_buffer_change(nil, 90, :move)
-        |> Window.show_buffer(spawn(fn -> :ok end))
-        |> Window.set_fold_ranges([FoldRange.new!(1, 3)], 0)
-
-      assert spans(window.fold_ranges) == [{1, 3}]
+      assert spans(window.extension_fold_ranges) == [{2, 4}]
     end
 
     test "a window with no folds is returned as it is" do
@@ -216,36 +171,124 @@ defmodule MingaEditor.WindowTest do
     end
   end
 
+  describe "the parser's fold ranges and an extension's" do
+    alias Minga.Editing.Fold.Range, as: FoldRange
+    alias MingaEditor.FoldMap
+
+    defp ranges(spans), do: Enum.map(spans, fn {first, last} -> FoldRange.new!(first, last) end)
+    defp span_list(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
+
+    test "a window folds by its extension ranges and the parser's ranges together" do
+      window = Window.set_extension_fold_ranges(make_window(), ranges([{0, 3}]), [])
+      parser = ranges([{5, 8}, {0, 3}])
+
+      assert span_list(Window.fold_ranges(window, parser)) == [{0, 3}, {5, 8}]
+      assert span_list(Window.fold_ranges(make_window(), parser)) == [{5, 8}, {0, 3}]
+
+      folded = window |> Window.fold_at(1, parser) |> Window.fold_at(6, parser)
+      assert span_list(FoldMap.folds(folded.fold_map)) == [{0, 3}, {5, 8}]
+
+      assert span_list(FoldMap.folds(Window.fold_all(window, parser).fold_map)) == [
+               {0, 3},
+               {5, 8}
+             ]
+    end
+
+    test "new parser ranges keep the closed folds that still match, an extension's included" do
+      parser = ranges([{5, 8}, {10, 12}])
+
+      window =
+        make_window()
+        |> Window.set_extension_fold_ranges(ranges([{0, 3}]), parser)
+        |> Window.fold_all(parser)
+
+      # The next parse no longer reports lines 10 to 12; the extension's fold is not the parser's to drop.
+      reparsed = Window.reconcile_folds(window, ranges([{5, 8}]), true)
+      assert span_list(FoldMap.folds(reparsed.fold_map)) == [{0, 3}, {5, 8}]
+
+      # Ranges that match every closed fold leave the window as it is.
+      assert Window.reconcile_folds(window, parser, true) === window
+    end
+
+    test "withdrawn parser ranges suspend the closed folds, and the next completed parse closes the ones it names" do
+      parser = ranges([{1, 3}, {5, 8}, {10, 12}])
+      window = make_window() |> Window.fold_all(parser)
+
+      # A new registration, a parser restart or syntax off: no parse has said which ranges exist.
+      suspended = Window.reconcile_folds(window, [], false)
+      assert span_list(FoldMap.folds(suspended.fold_map)) == []
+      assert span_list(suspended.suspended_folds) == [{1, 3}, {5, 8}, {10, 12}]
+
+      # A suspended fold is drawn open and is no fold to toggle: the window has no range there.
+      assert Window.toggle_fold(suspended, 6, []) === suspended
+      assert Window.fold_ranges(suspended, []) == []
+
+      # It follows edits while it waits: a line added at the top moves every suspended fold down.
+      moved =
+        Window.apply_edit(
+          suspended,
+          Minga.Buffer.EditDelta.insertion(0, {0, 0}, "", {1, 0}),
+          :move
+        )
+
+      assert span_list(moved.suspended_folds) == [{2, 4}, {6, 9}, {11, 13}]
+
+      # The reparse of the same text reports two of the ranges: those close again, the third is opened for good.
+      reparsed = Window.reconcile_folds(moved, ranges([{2, 4}, {6, 9}]), true)
+      assert span_list(FoldMap.folds(reparsed.fold_map)) == [{2, 4}, {6, 9}]
+      assert reparsed.suspended_folds == []
+
+      # Opening every fold forgets the suspended ones, so a later parse does not close them again.
+      assert Window.unfold_all(suspended).suspended_folds == []
+      assert span_list(Window.unfold_at(suspended, 6).suspended_folds) == [{1, 3}, {10, 12}]
+    end
+
+    test "new extension ranges keep the closed folds that match them or the parser's ranges" do
+      parser = ranges([{5, 8}])
+
+      window =
+        make_window()
+        |> Window.set_extension_fold_ranges(ranges([{0, 3}, {10, 12}]), parser)
+        |> Window.fold_all(parser)
+
+      replaced = Window.set_extension_fold_ranges(window, ranges([{10, 12}]), parser)
+      assert span_list(FoldMap.folds(replaced.fold_map)) == [{5, 8}, {10, 12}]
+    end
+  end
+
   describe "a fold change and the viewport" do
     alias Minga.Editing.Fold.Range, as: FoldRange
     alias MingaEditor.FoldMap
 
     @fold_ranges [{2, 4}, {10, 20}, {30, 40}]
 
+    defp parser_ranges,
+      do: Enum.map(@fold_ranges, fn {first, last} -> FoldRange.new!(first, last) end)
+
     # A window whose top shows `line`, with the given folds closed.
     defp scrolled_to(line, closed \\ []) do
-      window =
-        make_window()
-        |> Window.set_fold_ranges(
-          Enum.map(@fold_ranges, fn {first, last} -> FoldRange.new!(first, last) end)
-        )
-
-      window = Enum.reduce(closed, window, &Window.fold_at(&2, &1))
+      window = Enum.reduce(closed, make_window(), &Window.fold_at(&2, &1, parser_ranges()))
       top = FoldMap.buffer_to_visible(window.fold_map, line)
       %{window | viewport: Viewport.put_top(window.viewport, top)}
     end
 
     defp top_line(window), do: FoldMap.visible_to_buffer(window.fold_map, window.viewport.top)
 
-    defp change(window, {:set_fold_ranges, ranges}),
+    defp change(window, {:reconcile_folds, ranges}),
       do:
-        Window.set_fold_ranges(
+        Window.reconcile_folds(
           window,
-          Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end)
+          Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end),
+          true
         )
 
-    defp change(window, {operation, line}), do: apply(Window, operation, [window, line])
-    defp change(window, operation), do: apply(Window, operation, [window])
+    defp change(window, {:unfold_at, line}), do: Window.unfold_at(window, line)
+
+    defp change(window, {operation, line}),
+      do: apply(Window, operation, [window, line, parser_ranges()])
+
+    defp change(window, :unfold_all), do: Window.unfold_all(window)
+    defp change(window, operation), do: apply(Window, operation, [window, parser_ranges()])
 
     changes = [
       {"closing a fold above the top", [], {:fold_at, 10}},
@@ -257,7 +300,7 @@ defmodule MingaEditor.WindowTest do
       {"opening a nest of folds above the top", [2, 10], {:unfold_recursive_at, 10}},
       {"opening every fold", [2, 10, 30], :unfold_all},
       {"a parse that drops a closed fold above the top", [2, 10],
-       {:set_fold_ranges, [{2, 4}, {30, 40}]}},
+       {:reconcile_folds, [{2, 4}, {30, 40}]}},
       {"closing a fold below the top", [], {:fold_at, 30}}
     ]
 
@@ -322,14 +365,14 @@ defmodule MingaEditor.WindowTest do
 
     test "a fold that closes over the top line advances the scroll sequence" do
       window = scrolled_to(15)
-      changed = Window.fold_at(window, 10)
+      changed = Window.fold_at(window, 10, parser_ranges())
 
       assert scroll_seq_after(window, changed) == scroll_seq_after(window, window) + 1
     end
 
     test "a later jump still advances the scroll sequence after a fold change above the top" do
       window = scrolled_to(25)
-      changed = Window.fold_at(window, 10)
+      changed = Window.fold_at(window, 10, parser_ranges())
       jumped = %{changed | viewport: Viewport.put_top(changed.viewport, 3)}
 
       assert scroll_seq_after(changed, jumped) == scroll_seq_after(changed, changed) + 1
@@ -338,7 +381,7 @@ defmodule MingaEditor.WindowTest do
     test "a top line that a closing fold hides becomes the fold's first line" do
       window = scrolled_to(15)
       window = %{window | viewport: Viewport.put_top_visual(window.viewport, 15, 2, 4)}
-      window = Window.fold_at(window, 10)
+      window = Window.fold_at(window, 10, parser_ranges())
 
       assert top_line(window) == 10
       assert window.viewport.visual_row_offset == 0
@@ -348,18 +391,18 @@ defmodule MingaEditor.WindowTest do
       window = scrolled_to(25, [10])
 
       assert Window.unfold_at(window, 2) === window
-      assert Window.fold_at(window, 10) === window
-      assert Window.fold_at(window, 25) === window
+      assert Window.fold_at(window, 10, parser_ranges()) === window
+      assert Window.fold_at(window, 25, parser_ranges()) === window
     end
 
     test "the stored cursor of a window leaves a line that a closing fold hides" do
-      window = %{scrolled_to(0) | cursor: {15, 3}} |> Window.fold_at(10)
+      window = %{scrolled_to(0) | cursor: {15, 3}} |> Window.fold_at(10, parser_ranges())
 
       assert window.cursor == {10, 3}
     end
 
     test "the stored cursor outside the fold stays, and the view does not follow it" do
-      window = %{scrolled_to(25) | cursor: {0, 0}} |> Window.fold_at(10)
+      window = %{scrolled_to(25) | cursor: {0, 0}} |> Window.fold_at(10, parser_ranges())
 
       assert window.cursor == {0, 0}
       assert top_line(window) == 25

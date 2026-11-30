@@ -199,7 +199,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       reply = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
 
       refute syntax_off?(server, a)
-      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
+      refute_received {:syntax_delivered, ^a, {:unavailable, _generation}}
       {token, :full} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       complete_parse(server, a)
@@ -478,7 +478,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       refute_received {:minga_event, :log_message, _}
 
       restart(server)
-      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
+      refute_received {:syntax_delivered, ^a, {:unavailable, _generation}}
       parse_round(server, a, 1)
       refute syntax_off?(server, a)
 
@@ -746,7 +746,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       end
 
       refute_received {:minga_event, :log_message, _}
-      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _}}
+      refute_received {:syntax_delivered, ^a, {:unavailable, _generation}}
       refute syntax_off?(server, a)
 
       request = Task.async(fn -> Manager.request_indent(a, 0, server, 60_000) end)
@@ -932,7 +932,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
     send(server, {port, {:data, <<Opcodes.highlight_line_spans(), id::32, version::32, 0::32>>}})
     send(server, {port, {:data, <<Opcodes.parse_complete(), id::32, version::32>>}})
     if Keyword.get(opts, :answer_barrier, true), do: answer_barrier(server)
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}}
+    assert_receive {:syntax_delivered, ^buffer, {:result, _parse, :parse_complete}}
   end
 
   # Plays a parser that stopped the head unit, a parse of `buffer`, for running past its budget.
@@ -991,9 +991,9 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
     assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
   end
 
-  # The manager tells the editor the buffer has no syntax, for the buffer's registration generation.
+  # The manager tells the buffer it has no syntax, for the buffer's registration generation.
   defp assert_unhighlighted(buffer) do
-    assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, generation}}
+    assert_receive {:syntax_delivered, ^buffer, {:unavailable, generation}}
     assert is_reference(generation)
   end
 

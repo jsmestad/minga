@@ -8,7 +8,9 @@ defmodule Minga.Parser.PoolTest do
   # async: false: the tests open real minga-parser Ports and kill one parser OS process by pid.
   use ExUnit.Case, async: false
 
+  alias Minga.Buffer.Syntax
   alias Minga.Events
+  alias Minga.Events.BufferSyntaxEvent
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.Manager
   alias Minga.Parser.Pool
@@ -23,6 +25,7 @@ defmodule Minga.Parser.PoolTest do
   setup do
     events = :"parser_pool_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
+    :ok = Events.subscribe(:buffer_syntax_changed, registry: events)
     %{events: events}
   end
 
@@ -205,7 +208,7 @@ defmodule Minga.Parser.PoolTest do
 
       # The other program kept running, and nothing parsed its buffer again or named it in a restart.
       assert %{port: %{os_pid: ^survivor_os_pid}} = :sys.get_state(survivor)
-      refute_received {:minga_highlight, {:buffer_event, ^second, _correlation, _event}}
+      refute_received {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^second}}
       refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
       refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
       assert {:module, "Foo"} in symbols(second, pool)
@@ -259,14 +262,18 @@ defmodule Minga.Parser.PoolTest do
     await_parse(buffer)
   end
 
+  # The buffer's publication of a completed parse.
   defp await_parse(buffer) do
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    5_000
+
+    unless Syntax.parse_settled?(syntax), do: await_parse(buffer)
   end
 
   defp flush_buffer_events do
     receive do
-      {:minga_highlight, {:buffer_event, _buffer, _correlation, _event}} -> flush_buffer_events()
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{}} -> flush_buffer_events()
     after
       0 -> :ok
     end

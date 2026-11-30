@@ -5,10 +5,11 @@ defmodule Minga.Parser.EventRouter do
   The manager supplies synchronization work and installs the returned values.
   Parser buffer IDs never escape to editor presentation.
 
-  A buffer's syntax output (capture names, line spans, injection ranges, conceals and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current. Fold ranges, and the completion as a wake-up, go to subscribers as `{:buffer_event, buffer, correlation, payload}`.
+  A buffer's syntax output (capture names, line spans, injection ranges, conceals, fold ranges and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current and publishes it. Subscribers hear only events that belong to no buffer's parse: grammar loads, parser logs and the like.
   """
 
   alias Minga.Buffer
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Language.Grammar
   alias Minga.Log
   alias Minga.Parser.Budgets
@@ -99,7 +100,7 @@ defmodule Minga.Parser.EventRouter do
         {recover_parser_buffer(work, port, buffer_id), snippets}
 
       {:ok, {:parse_complete, buffer_id, version}} ->
-        complete_parse(work, port, buffer_id, version, subscribers, snippets)
+        complete_parse(work, port, buffer_id, version, snippets)
 
       {:ok, {:budget_exceeded, subject, buffer_id, id}} ->
         exceed_budget(subject, buffer_id, id, port, work, snippets)
@@ -339,6 +340,7 @@ defmodule Minga.Parser.EventRouter do
     end
   end
 
+  # A buffer's parse output goes to the buffer; anything else is the subscribers'.
   @spec broadcast_editor_event(
           term(),
           ParseSync.t(),
@@ -346,81 +348,57 @@ defmodule Minga.Parser.EventRouter do
           %{pid() => reference()}
         ) :: ParseSync.t()
   defp broadcast_editor_event(event, work, _port, subscribers) do
-    case editor_event_identity(event) do
-      {buffer_id, version} ->
-        broadcast_registered(work.buffers, buffer_id, version, event, subscribers)
-
-      :global ->
-        broadcast(subscribers, {:minga_highlight, event})
+    case buffer_event_identity(event) do
+      {buffer_id, version} -> deliver_registered(work.buffers, buffer_id, version, event)
+      :global -> broadcast(subscribers, {:minga_highlight, event})
     end
 
     work
   end
 
-  @spec editor_event_identity(term()) ::
+  @spec buffer_event_identity(term()) ::
           {non_neg_integer(), pos_integer() | :unversioned}
           | :global
-  defp editor_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
-  defp editor_event_identity({:conceal_spans, id, version, _}), do: {id, version}
-  defp editor_event_identity({:fold_ranges, id, version, _}), do: {id, version}
-  defp editor_event_identity({:highlight_names, id, _}), do: {id, :unversioned}
-  defp editor_event_identity({:injection_ranges, id, _}), do: {id, :unversioned}
-  defp editor_event_identity(_event), do: :global
+  defp buffer_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:conceal_spans, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:fold_ranges, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:highlight_names, id, _}), do: {id, :unversioned}
+  defp buffer_event_identity({:injection_ranges, id, _}), do: {id, :unversioned}
+  defp buffer_event_identity(_event), do: :global
 
-  @spec broadcast_registered(
+  @spec deliver_registered(
           BufferRegistry.t(),
           non_neg_integer(),
           pos_integer() | :unversioned,
-          term(),
-          %{pid() => reference()}
-        ) :: :ok
-  defp broadcast_registered(buffers, buffer_id, version, event, subscribers) do
+          term()
+        ) ::
+          :ok
+  defp deliver_registered(buffers, buffer_id, version, event) do
     with buffer_pid when is_pid(buffer_pid) <- BufferRegistry.resolve(buffers, buffer_id),
          {:ok, registration} <- BufferRegistry.fetch(buffers, buffer_pid),
          {:ok, correlation} <- BufferRegistration.correlation_for(registration, version) do
-      route_buffer_event(subscribers, strip_editor_identity(event), buffer_pid, correlation)
+      Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), syntax_output(event)})
     end
 
     :ok
   end
 
-  @spec route_buffer_event(%{pid() => reference()}, term(), pid(), EventCorrelation.t()) :: :ok
-  defp route_buffer_event(_subscribers, {:highlight_names, names}, buffer_pid, correlation),
-    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:names, names}})
+  @spec syntax_output(term()) :: term()
+  defp syntax_output({:highlight_names, _id, names}), do: {:names, names}
+  defp syntax_output({:highlight_line_spans, _id, _version, lines}), do: {:line_spans, lines}
+  defp syntax_output({:injection_ranges, _id, ranges}), do: {:injections, ranges}
+  defp syntax_output({:conceal_spans, _id, _version, spans}), do: {:conceals, spans}
+  defp syntax_output({:fold_ranges, _id, _version, ranges}), do: {:folds, fold_ranges(ranges)}
 
-  defp route_buffer_event(_subscribers, {:highlight_line_spans, lines}, buffer_pid, correlation),
-    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:line_spans, lines}})
-
-  defp route_buffer_event(_subscribers, {:injection_ranges, ranges}, buffer_pid, correlation),
-    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:injections, ranges}})
-
-  defp route_buffer_event(_subscribers, {:conceal_spans, spans}, buffer_pid, correlation),
-    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:conceals, spans}})
-
-  defp route_buffer_event(subscribers, payload, buffer_pid, correlation),
-    do: broadcast_buffer_event(subscribers, payload, buffer_pid, correlation)
+  # A range that does not span two lines folds nothing, so it is dropped rather than raised on.
+  @spec fold_ranges([{non_neg_integer(), non_neg_integer()}]) :: [FoldRange.t()]
+  defp fold_ranges(ranges) do
+    for {first, last} <- ranges, {:ok, range} <- [FoldRange.new(first, last)], do: range
+  end
 
   @spec parse(EventCorrelation.t()) :: Minga.Buffer.Syntax.parse()
   defp parse(%EventCorrelation{generation: generation, version: version, sequence: sequence}),
     do: {generation, version, sequence}
-
-  @spec broadcast_buffer_event(%{pid() => reference()}, term(), pid(), EventCorrelation.t()) ::
-          :ok
-  defp broadcast_buffer_event(subscribers, payload, buffer_pid, correlation) do
-    broadcast(subscribers, {:minga_highlight, {:buffer_event, buffer_pid, correlation, payload}})
-  end
-
-  @spec strip_editor_identity(term()) :: term()
-  defp strip_editor_identity({:highlight_names, _id, value}), do: {:highlight_names, value}
-
-  defp strip_editor_identity({:highlight_line_spans, _id, _version, value}),
-    do: {:highlight_line_spans, value}
-
-  defp strip_editor_identity({:injection_ranges, _id, value}), do: {:injection_ranges, value}
-  defp strip_editor_identity({:conceal_spans, _id, _version, value}), do: {:conceal_spans, value}
-  defp strip_editor_identity({:fold_ranges, _id, _version, value}), do: {:fold_ranges, value}
-
-  defp strip_editor_identity(event), do: event
 
   @spec update_highlight_pending(
           non_neg_integer(),
@@ -467,18 +445,17 @@ defmodule Minga.Parser.EventRouter do
     do: {:handled, work, SnippetState.put(snippets, buffer_id, pending)}
 
   # Parse completion is its own message, the last of every parse, so the buffer has every result of the parse (line
-  # spans, injection ranges, conceals) and the editor its fold ranges when they learn the parse is done (#4314). A
-  # parse that sent no injection ranges or conceals has none. A snippet parse already finished with its
+  # spans, injection ranges, conceals, fold ranges) when it learns the parse is done, and publishes them (#4314). A
+  # parse that sent no injection ranges, conceals or fold ranges has none. A snippet parse already finished with its
   # line spans; its completion is dropped, and only a buffer's completed parse is reported as `{:parsed, ...}`.
   @spec complete_parse(
           ParseSync.t(),
           port() | nil,
           non_neg_integer(),
           pos_integer(),
-          %{pid() => reference()},
           SnippetState.t()
         ) :: route_result()
-  defp complete_parse(work, port, buffer_id, version, subscribers, snippets) do
+  defp complete_parse(work, port, buffer_id, version, snippets) do
     if snippet_buffer_id?(buffer_id) do
       {work, snippets}
     else
@@ -487,7 +464,6 @@ defmodule Minga.Parser.EventRouter do
              ParseSync.complete_parse(work, port, buffer_pid, version) do
         correlation = BufferRegistration.completed_correlation(completed)
         Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), :parse_complete})
-        broadcast_buffer_event(subscribers, :parse_complete, buffer_pid, correlation)
         {:parsed, next_work, snippets}
       else
         _stale_or_missing -> {work, snippets}

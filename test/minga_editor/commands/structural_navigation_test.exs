@@ -15,7 +15,6 @@ defmodule MingaEditor.Commands.StructuralNavigationTest do
 
   setup do
     start_supervised!({Minga.Parser.Pool, name: ParserManager, parser_path: parser_path()})
-    :ok = ParserManager.subscribe()
     :ok
   end
 
@@ -130,6 +129,7 @@ defmodule MingaEditor.Commands.StructuralNavigationTest do
     events_registry = :"structural_nav_events_#{id}"
     project_root = isolated_project_root(id)
     start_supervised!({Minga.Events, name: events_registry})
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: events_registry)
 
     {:ok, buffer} =
       BufferProcess.start_link(
@@ -158,12 +158,17 @@ defmodule MingaEditor.Commands.StructuralNavigationTest do
     {:ok, editor} = MingaEditor.GenerationSupervisor.editor_owner(generation)
     editor_state = :sys.get_state(editor, @sync_timeout)
     _state_with_presentation = HighlightSync.setup_for_buffer(editor_state)
+    await_settled(buffer)
+    {editor, buffer}
+  end
 
-    # The parser sends the buffer its highlights, then subscribers the parse's completion.
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+  # The parser sends the buffer every result of its parse and then its completion, which the buffer publishes.
+  defp await_settled(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Minga.Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    @sync_timeout
 
-    {editor, buffer}
+    unless Minga.Buffer.Syntax.parse_settled?(syntax), do: await_settled(buffer)
   end
 
   defp isolated_project_root(id) do

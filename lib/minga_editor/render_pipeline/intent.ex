@@ -5,6 +5,7 @@ defmodule MingaEditor.RenderPipeline.Intent do
   Pipeline and workspace fields use explicit allowlisted boundary structs; windows use `WindowIntent`. No `Input`, editor `Window`, renderer cache, resident store, font registry, or acknowledgement state crosses the boundary. The retained Agent transcript travels beside the packed intent as a `MingaEditor.Renderer.TranscriptUpdate`; after admission the renderer installs its local resident root into `workspace.agent_transcript`.
   """
 
+  alias MingaEditor.HighlightSync
   alias MingaEditor.RenderModel.UI.SubagentPeekBuilder
   alias MingaEditor.RenderPipeline.FrameIntent
   alias MingaEditor.RenderPipeline.WindowIntent
@@ -42,7 +43,9 @@ defmodule MingaEditor.RenderPipeline.Intent do
         |> WorkspaceIntent.from_workspace(search)
         |> WorkspaceIntent.with_subagent_peek(SubagentPeekBuilder.capture(state)),
       windows:
-        Map.new(windows.map, fn {id, window} -> {id, WindowIntent.from_window(window)} end),
+        Map.new(windows.map, fn {id, window} ->
+          {id, WindowIntent.from_window(window, HighlightSync.fold_ranges(state, window))}
+        end),
       window_layout: %{tree: windows.tree, active: windows.active, next_id: windows.next_id},
       buffer_versions: buffer_versions(windows.map),
       revision: revision

@@ -6,6 +6,7 @@ defmodule MingaEditor.State.Windows do
   window id, and the next available window id for splits.
   """
 
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
@@ -198,22 +199,33 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
-  @doc "Replaces fold ranges in one window."
-  @spec set_fold_ranges(t(), Window.id(), list()) :: t()
-  def set_fold_ranges(%__MODULE__{} = state, id, ranges) when is_list(ranges) do
+  @doc "Replaces the extension fold ranges of one window; `parser_ranges` are the parser's ranges for the buffer it shows (`MingaEditor.Window.set_extension_fold_ranges/3`)."
+  @spec set_extension_fold_ranges(t(), Window.id(), [FoldRange.t()], [FoldRange.t()]) :: t()
+  def set_extension_fold_ranges(%__MODULE__{} = state, id, ranges, parser_ranges)
+      when is_list(ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.set_fold_ranges(window, ranges))
-      :error -> state
+      {:ok, window} ->
+        replace_window(state, id, Window.set_extension_fold_ranges(window, ranges, parser_ranges))
+
+      :error ->
+        state
     end
   end
 
-  @doc "Gives one window the fold ranges the parser computed after reading its buffer through `sequence`."
-  @spec set_fold_ranges(t(), Window.id(), list(), Minga.Buffer.ChangeLog.sequence()) :: t()
-  def set_fold_ranges(%__MODULE__{} = state, id, ranges, sequence) when is_list(ranges) do
-    case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.set_fold_ranges(window, ranges, sequence))
-      :error -> state
-    end
+  @doc """
+  Fits the closed folds of every window showing `buffer` to its fold ranges, after the parser's ranges for the buffer changed to `parser_ranges` (`MingaEditor.Window.reconcile_folds/3`).
+  """
+  @spec reconcile_folds(t(), pid(), [FoldRange.t()], boolean()) :: t()
+  def reconcile_folds(%__MODULE__{map: windows} = state, buffer, parser_ranges, settled?)
+      when is_pid(buffer) and is_boolean(settled?) do
+    map =
+      for {id, %Window{content: {:buffer, ^buffer}} = window} <- windows,
+          next = Window.reconcile_folds(window, parser_ranges, settled?),
+          next != window,
+          reduce: windows,
+          do: (map -> Map.put(map, id, next))
+
+    set_map(state, map)
   end
 
   @doc """
@@ -232,7 +244,7 @@ defmodule MingaEditor.State.Windows do
     {map, moved?} =
       for {id, %Window{content: {:buffer, ^buffer}} = window} <- windows,
           mode = if(id == active and event.source == :user, do: :reveal, else: :move),
-          next = Window.apply_buffer_change(window, event.delta, event.sequence, mode),
+          next = Window.apply_edit(window, event.delta, mode),
           next != window,
           reduce: {windows, false} do
         {map, moved?} -> {Map.put(map, id, next), moved? or folds_moved?(window, next)}
@@ -243,22 +255,23 @@ defmodule MingaEditor.State.Windows do
 
   @spec folds_moved?(Window.t(), Window.t()) :: boolean()
   defp folds_moved?(%Window{} = before, %Window{} = next) do
-    before.fold_map != next.fold_map or before.fold_ranges != next.fold_ranges
+    before.fold_map != next.fold_map or
+      before.extension_fold_ranges != next.extension_fold_ranges
   end
 
   @doc "Updates one window's fold state."
-  @spec toggle_fold(t(), Window.id(), non_neg_integer()) :: t()
-  def toggle_fold(%__MODULE__{} = state, id, line) do
+  @spec toggle_fold(t(), Window.id(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def toggle_fold(%__MODULE__{} = state, id, line, parser_ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.toggle_fold(window, line))
+      {:ok, window} -> replace_window(state, id, Window.toggle_fold(window, line, parser_ranges))
       :error -> state
     end
   end
 
-  @spec fold_at(t(), Window.id(), non_neg_integer()) :: t()
-  def fold_at(%__MODULE__{} = state, id, line) do
+  @spec fold_at(t(), Window.id(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def fold_at(%__MODULE__{} = state, id, line, parser_ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.fold_at(window, line))
+      {:ok, window} -> replace_window(state, id, Window.fold_at(window, line, parser_ranges))
       :error -> state
     end
   end
@@ -271,26 +284,32 @@ defmodule MingaEditor.State.Windows do
     end
   end
 
-  @spec fold_recursive_at(t(), Window.id(), non_neg_integer()) :: t()
-  def fold_recursive_at(%__MODULE__{} = state, id, line) do
+  @spec fold_recursive_at(t(), Window.id(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def fold_recursive_at(%__MODULE__{} = state, id, line, parser_ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.fold_recursive_at(window, line))
-      :error -> state
+      {:ok, window} ->
+        replace_window(state, id, Window.fold_recursive_at(window, line, parser_ranges))
+
+      :error ->
+        state
     end
   end
 
-  @spec unfold_recursive_at(t(), Window.id(), non_neg_integer()) :: t()
-  def unfold_recursive_at(%__MODULE__{} = state, id, line) do
+  @spec unfold_recursive_at(t(), Window.id(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def unfold_recursive_at(%__MODULE__{} = state, id, line, parser_ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.unfold_recursive_at(window, line))
-      :error -> state
+      {:ok, window} ->
+        replace_window(state, id, Window.unfold_recursive_at(window, line, parser_ranges))
+
+      :error ->
+        state
     end
   end
 
-  @spec fold_all(t(), Window.id()) :: t()
-  def fold_all(%__MODULE__{} = state, id) do
+  @spec fold_all(t(), Window.id(), [FoldRange.t()]) :: t()
+  def fold_all(%__MODULE__{} = state, id, parser_ranges) do
     case fetch(state, id) do
-      {:ok, window} -> replace_window(state, id, Window.fold_all(window))
+      {:ok, window} -> replace_window(state, id, Window.fold_all(window, parser_ranges))
       :error -> state
     end
   end
