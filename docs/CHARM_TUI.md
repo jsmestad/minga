@@ -140,7 +140,7 @@ The guard reads call shapes, not data flow. It does not check a budget computed 
 
 ## Motion
 
-An animation that picks its own timer, curve and reduced-motion check drifts from every other one, and a timer that keeps ticking after the motion ends costs a redraw per frame forever. So every animation in the terminal frontend goes through one small helper, `go/tui/internal/ui/motion.go`. New animation code uses it; it does not call `tea.Tick` or keep its own easing.
+An animation that picks its own timer, curve and reduced-motion check drifts from every other one, and a timer that keeps ticking after the motion ends costs a redraw per frame forever. So new animation in the terminal frontend goes through one small helper, `go/tui/internal/ui/motion.go`. New animation code uses it; it does not call `tea.Tick` or keep its own easing. The agent's working mark and the feedback ticks predate the helper and read only its reduced-motion switch (#4554).
 
 The helper owns four things:
 

@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/harmonica"
 )
 
-// Motion is the one place the terminal decides how things move. Every animation in this package goes through it:
+// Motion is the one place the terminal decides how things move. New animation in this package goes through it (the agent's working mark and the feedback ticks predate it and read only its reduced-motion switch, see #4554):
 // a run drives a progress value from 0 to 1 on a critically damped spring, ticks at a fixed frame rate only while it
 // moves, follows the wall clock rather than the number of ticks it receives, ends when the spring has settled or a
 // fixed time after it started, and does not move at all when the user asked for reduced motion. What the progress

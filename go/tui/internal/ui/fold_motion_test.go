@@ -302,6 +302,11 @@ func TestFoldChangesThatSnapShowTheCommittedFrameAtOnce(t *testing.T) {
 			command.Window.Scroll.ContentEpoch++
 			return command
 		}, nil},
+		{"the window is scrolled sideways", nil, func() protocol.Command {
+			command := scene.toggle(true)
+			command.Window.ScrollLeftSet, command.Window.ScrollLeft = true, 4
+			return command
+		}, nil},
 		{"the BEAM moves the scroll", nil, func() protocol.Command {
 			command := scene.toggle(true)
 			command.Window.Scroll.ScrollSeq++

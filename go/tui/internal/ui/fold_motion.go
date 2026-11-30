@@ -175,11 +175,13 @@ func (m *Model) beginFoldMotion(before foldBasis, window protocol.WindowContent,
 }
 
 // foldChange finds the fold a frame opened or closed, when every condition for animating it holds.
+// A window scrolled sideways shows the frame at once, as macOS does, so a gutter press never needs a column offset.
 func (m Model) foldChange(before foldBasis, window protocol.WindowContent, spliced bool) (foldMotion, bool) {
 	after, ok := m.residentRows[window.ID]
 	if !m.motion.enabled() || !spliced || !ok || !before.known || before.localScroll ||
 		before.store.mode != residentMode || after.mode != residentMode || before.store.count() != after.count() ||
-		before.store.hidden.digest == after.hidden.digest || !sameScrollBasis(before.window, window) {
+		before.store.hidden.digest == after.hidden.digest || !sameScrollBasis(before.window, window) ||
+		before.window.ScrollLeft != 0 || m.windows[window.ID].ScrollLeft != 0 {
 		return foldMotion{}, false
 	}
 	start, end, closing := oneRangeAdded(after.hidden, before.store.hidden)

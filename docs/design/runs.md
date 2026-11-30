@@ -149,7 +149,7 @@ The first columns are the code gutter's sign column and fold column, three cells
 - *(open: needs a buffer change; Spike B, [#4387](https://github.com/jsmestad/minga/issues/4387))* Today every append moves the buffer cursor and a focused window scrolls to it, so a focused run buffer cannot hold a scrolled-up view. The rule below is the target.
 - *(open: follow is specified for appends only. Output also arrives above the view when an older block grows or a run is evicted, and `]q`, `]]`, search and `⌃D` are not named as turning follow off. Before S1: anchor the view by row identity, turn follow off on any motion away from the followed block's end, and make `G` and "↓ N new lines" refer to that block, not the buffer end.)*
 - Follow is one flag for the drawer window, owned by the BEAM, bound to the running block under the cursor, else the newest running block. It turns off when you scroll or at the first error row, and on again with `G`.
-- Animation: open and close take 120 ms, ease-out, including a self-open; none under Reduce Motion. Folding is immediate.
+- Animation: open and close take 120 ms, ease-out, including a self-open; none under Reduce Motion. Folding a block uses the fold motion in [marks](marks.md#folds): a short eased reveal on both frontends, none under Reduce Motion.
 
 ### What a failed check does (owner decision, rule rewritten)
 
