@@ -1,0 +1,109 @@
+name: Chrome preview evidence
+description: Capture actual base and proposed previews on the caller's runner
+inputs:
+  base-ref:
+    description: Manual baseline revision on the default branch's history
+    required: false
+runs:
+  using: composite
+  steps:
+    # Use the caller checkout's history. Do not fetch and execute a separately supplied ref.
+    - name: Prepare the baseline worktree
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      shell: bash
+      run: |
+        case "$GITHUB_EVENT_NAME" in
+          pull_request)
+            # Use the exact first parent that change detection compared against.
+            base_sha=$(git rev-parse --verify HEAD^1)
+            ;;
+          workflow_dispatch)
+            test -n "$BASE_REF"
+            if ! base_sha=$(git rev-parse --verify "refs/remotes/origin/${BASE_REF#refs/heads/}^{commit}" 2>/dev/null); then
+              base_sha=$(git rev-parse --verify --end-of-options "$BASE_REF^{commit}")
+            fi
+            if ! git merge-base --is-ancestor "$base_sha" "refs/remotes/origin/$DEFAULT_BRANCH"; then
+              echo "Baseline revision must be in the default branch's history." >&2
+              exit 1
+            fi
+            ;;
+          *)
+            echo "Unsupported Chrome preview event: $GITHUB_EVENT_NAME" >&2
+            exit 1
+            ;;
+        esac
+        git worktree add --detach "$GITHUB_WORKSPACE/.ci/chrome-before" "$base_sha"
+
+    - uses: ./.github/actions/setup-macos-beam
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install pinned XcodeGen and image tooling
+      shell: bash
+      run: |
+        scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
+        python3 -m pip install Pillow==11.3.0
+
+    - name: Test preview evidence and capture boundaries
+      shell: bash
+      run: python3 -m unittest discover -s test/scripts -p '*preview*_test.py'
+    - name: Generate both revisions' protocol sources
+      shell: bash
+      run: |
+        (cd .ci/chrome-before && mix deps.get && mix protocol.gen)
+        mix deps.get
+        mix protocol.gen
+        mkdir -p "$RUNNER_TEMP/chrome-previews/before" "$RUNNER_TEMP/chrome-previews/after"
+        sw_vers > "$RUNNER_TEMP/chrome-previews/runner.txt"
+        xcodebuild -version >> "$RUNNER_TEMP/chrome-previews/runner.txt"
+        cp scripts/chrome_token_migration.json "$RUNNER_TEMP/chrome-previews/"
+
+    - name: Install identical fixtures and preview-only target membership in base
+      shell: bash
+      run: |
+        python3 scripts/chrome_preview_evidence.py prepare-base \
+          --before-root "$GITHUB_WORKSPACE/.ci/chrome-before" \
+          --after-root "$GITHUB_WORKSPACE" \
+          --output "$RUNNER_TEMP/chrome-previews/baseline-fixture-supplement.json"
+
+    - name: Capture before from the base checkout
+      env:
+        PREVIEW_PROJECT_ROOT: ${{ github.workspace }}/.ci/chrome-before
+        PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/before
+        PREVIEW_DERIVED_DATA: ${{ runner.temp }}/chrome-before-derived
+      shell: bash
+      run: bash scripts/preview.sh --all 2>&1 | tee "$RUNNER_TEMP/chrome-previews/before.log"
+
+    - name: Capture after from the proposed checkout
+      env:
+        PREVIEW_OUTPUT_DIR: ${{ runner.temp }}/chrome-previews/after
+        PREVIEW_DERIVED_DATA: ${{ runner.temp }}/chrome-after-derived
+      shell: bash
+      run: bash scripts/preview.sh --all 2>&1 | tee "$RUNNER_TEMP/chrome-previews/after.log"
+
+    - name: Build contact sheets and exact pixel manifest
+      shell: bash
+      run: |
+        python3 scripts/chrome_preview_evidence.py compare \
+          --before "$RUNNER_TEMP/chrome-previews/before" \
+          --after "$RUNNER_TEMP/chrome-previews/after" \
+          --before-root "$GITHUB_WORKSPACE/.ci/chrome-before" \
+          --after-root "$GITHUB_WORKSPACE" \
+          --inventory scripts/chrome_token_migration.json \
+          --output "$RUNNER_TEMP/chrome-previews"
+        cat "$RUNNER_TEMP/chrome-previews/review.md" >> "$GITHUB_STEP_SUMMARY"
+
+    # Pixel changes are evidence for review. A failed real capture never passes.
+    - name: Attach before and after review evidence
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: chrome-previews-${{ github.event.pull_request.number || github.run_id }}
+        overwrite: ${{ github.run_attempt != '1' }}
+        path: ${{ runner.temp }}/chrome-previews
+        if-no-files-found: error
+        retention-days: 30

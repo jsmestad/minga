@@ -1,0 +1,142 @@
+name: Swift correctness
+description: Build, test and verify the native macOS frontend and its helpers
+inputs:
+  xcode-build:
+    description: Verified Xcode build version for the compiler cache key
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-macos-beam
+
+    - run: mix deps.get
+      shell: bash
+    - run: mix protocol.gen
+      shell: bash
+    - run: mix conformance.gen
+      shell: bash
+
+    - name: Install pinned XcodeGen
+      shell: bash
+      run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
+
+    # Restore compiler results only. Build and link fresh apps, bundles and test plans.
+    - name: Restore Xcode compiler results
+      id: compiler-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/swift-compiler-cas
+        key: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode-build }}-${{ hashFiles('macos/**', '!macos/DerivedData/**', '!macos/Minga.xcodeproj/**', 'docs/protocol_schema.toml') }}
+        restore-keys: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.xcode-build }}-
+
+    - name: Configure compiler cache for correctness builds
+      shell: bash
+      run: |
+        runner_temp=$(cd "$RUNNER_TEMP" && pwd -P)
+        cat > "$runner_temp/swift-cache.xcconfig" <<EOF
+        COMPILATION_CACHE_ENABLE_CACHING = YES
+        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+        COMPILATION_CACHE_CAS_PATH = $runner_temp/swift-compiler-cas
+        COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
+        COMPILATION_CACHE_LIMIT_SIZE = 1G
+        EOF
+
+    - name: Generate Xcode project
+      shell: bash
+      run: cd macos && xcodegen generate
+
+    - name: Verify Release optimization
+      env:
+        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+      shell: bash
+      run: scripts/check_macos_release_optimization
+
+    - name: Build
+      env:
+        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+      shell: bash
+      run: |
+        cd macos
+        xcodebuild build \
+          -scheme Minga \
+          -configuration Debug \
+          -derivedDataPath DerivedData \
+          -showBuildTimingSummary \
+          CODE_SIGNING_ALLOWED=NO
+
+    - name: Test real packaged IPC helper against BEAM server
+      shell: bash
+      run: |
+        set -euo pipefail
+        HELPER="$PWD/macos/DerivedData/Build/Products/Debug/Minga.app/Contents/Resources/bin/minga-ipc"
+        test -x "$HELPER"
+        "$HELPER" nonce | grep -E '^[0-9a-f-]{36}$'
+        MINGA_IPC_HELPER="$HELPER" mix test \
+          test/macos/native_ipc_helper_integration_test.exs \
+          --include macos_ipc_helper
+
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: 0.17.1
+
+    # Builds only the clone helper, the way `mix compile.minga_zig` does, instead of the whole native support set.
+    - name: Test real overlay clone helper against APFS
+      shell: bash
+      run: |
+        set -euo pipefail
+        (cd zig && zig build-exe src/clone_tree_main.zig -lc -femit-bin=../priv/minga-clone-tree)
+        codesign --force --sign - --identifier minga-clone-tree priv/minga-clone-tree
+        mix test test/minga_agent/changeset/overlay_clone_test.exs --include overlay_clone
+
+    - name: Verify language server cleanup on quit and SIGKILL
+      shell: bash
+      run: |
+        zig cc -std=c11 -Wall -Wextra -Werror zig/src/lsp_guard.c -o priv/minga-lsp-guard
+        codesign --force --sign - --identifier minga-lsp-guard priv/minga-lsp-guard
+        python3 test/scripts/lsp_process_cleanup_test.py
+
+    - name: Test native result classification and document types
+      shell: bash
+      run: |
+        python3 -m unittest discover -s test/scripts -p macos_unit_results_test.py
+        python3 -m unittest discover -s test/scripts -p macos_document_types_test.py
+
+    # Timing, inverse mutations, and a second warm run live in swift-evidence.yml.
+    # The canonical unit runner still executes all Metal and production-view regressions here.
+    - name: Test native units and Metal conformance
+      env:
+        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+      shell: bash
+      run: scripts/test_macos_unit --output-dir macos-unit-evidence
+
+    - name: Upload native unit test evidence
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: macos-unit-evidence
+        overwrite: ${{ github.run_attempt != '1' }}
+        path: macos-unit-evidence/
+        if-no-files-found: error
+
+    - name: Prove recovery generation policy reaches native commits
+      if: ${{ success() && !cancelled() }}
+      env:
+        XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
+      shell: bash
+      run: scripts/check_conformance_recovery
+
+    - name: Upload recovery generation evidence
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: conformance-recovery-evidence
+        overwrite: ${{ github.run_attempt != '1' }}
+        path: conformance-recovery-evidence/
+        if-no-files-found: warn
+
+    - name: Save Xcode compiler results
+      if: steps.compiler-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/swift-compiler-cas
+        key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
