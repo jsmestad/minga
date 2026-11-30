@@ -171,14 +171,15 @@ static inline bool ts_lookahead_iterator__next(LookaheadIterator *self) {
   // For large parse states, iterate through every symbol until one
   // is found that has valid actions.
   else {
+    // Counted as wide as `symbol_count`, so a count past TSSymbol's range cannot wrap the counter and never end.
     const uint16_t *row = self->data;
-    TSSymbol symbol = self->phase == LookaheadFresh ? 0 : self->symbol + 1;
+    uint32_t symbol = self->phase == LookaheadFresh ? 0 : (uint32_t)self->symbol + 1;
     while (symbol < self->language->symbol_count && !row[symbol]) symbol++;
     if (symbol >= self->language->symbol_count) {
       self->phase = LookaheadDone;
       return false;
     }
-    self->symbol = symbol;
+    self->symbol = (TSSymbol)symbol;
     self->table_value = row[symbol];
   }
 

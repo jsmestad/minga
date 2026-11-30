@@ -328,10 +328,11 @@ TSFieldId ts_language_field_id_for_name(
   uint32_t name_length
 ) {
   uint16_t count = (uint16_t)ts_language_field_count(self);
-  for (TSSymbol i = 1; i < count + 1; i++) {
+  // Counted wider than TSFieldId, so a count of UINT16_MAX cannot wrap the counter and never end.
+  for (uint32_t i = 1; i <= count; i++) {
     switch (strncmp(name, self->field_names[i], name_length)) {
       case 0:
-        if (self->field_names[i][name_length] == 0) return i;
+        if (self->field_names[i][name_length] == 0) return (TSFieldId)i;
         break;
       case -1:
         return 0;

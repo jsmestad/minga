@@ -84,7 +84,20 @@ vendor_core() {
 
   # Write version file for tracking
   echo "$tag" > "$target/VERSION"
+  apply_core_patches "$target"
   info "Installed tree-sitter core → zig/vendor/tree-sitter/"
+}
+
+# Minga's fixes to the vendored runtime, kept as patches so a version bump applies them again. A patch that no longer
+# applies stops the script: fix it against the new release, or delete it if upstream fixed the code.
+apply_core_patches() {
+  local target="$1" patch
+  for patch in "$VENDOR_DIR/patches/tree-sitter"/*.patch; do
+    [ -e "$patch" ] || continue
+    patch --quiet --forward --directory="$target" --strip=1 < "$patch" ||
+      err "Patch no longer applies: ${patch#"$PROJECT_ROOT/"}"
+    info "Applied ${patch#"$PROJECT_ROOT/"}"
+  done
 }
 
 # ── Single grammar ──────────────────────────────────────────────────────────
