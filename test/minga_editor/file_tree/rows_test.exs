@@ -334,7 +334,7 @@ defmodule MingaEditor.FileTree.RowsTest do
 
     test "entry-invalidating transitions preserve the current visible status", %{tmp_dir: tmp_dir} do
       file_tree = FileTreeState.open(%FileTreeState{}, flat_tree(tmp_dir), nil)
-      invalidated = FileTree.collapse_all(FileTreeState.tree(file_tree))
+      invalidated = FileTree.invalidate_entries(FileTreeState.tree(file_tree))
 
       assert invalidated.entries == nil
 

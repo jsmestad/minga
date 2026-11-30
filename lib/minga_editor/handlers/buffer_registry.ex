@@ -218,7 +218,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
       :error ->
         pending = FileTree.prepare_reveal(tree, path)
-        FileTreeFreshness.scan_loading(new_state, pending, selection_path: path)
+        FileTreeFreshness.apply_topology(new_state, pending, selection_path: path)
     end
   end
 

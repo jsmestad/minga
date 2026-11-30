@@ -36,6 +36,53 @@ defmodule MingaEditor.State.FileTree.RefreshTest do
     assert pending.refresh.phase == {:debounced, timer, 0}
   end
 
+  @tag :tmp_dir
+  test "a debounce during a listing scan keeps that scan authoritative and queues one refresh",
+       %{tmp_dir: root} do
+    request = make_ref()
+    timer = make_ref()
+    root = Path.expand(root)
+    resident = root |> FileTree.new() |> FileTree.ensure_entries()
+
+    tracked =
+      %FileTreeState{}
+      |> FileTreeState.open(resident, nil)
+      |> FileTreeState.track_refresh_request(root, request)
+
+    assert tracked.refresh.phase == {:admitted, Path.expand(root), %{token: request}}
+
+    assert {:already_scheduled, pending} = FileTreeState.request_refresh_debounce(tracked, timer)
+    assert pending.refresh.phase == {:admitted, Path.expand(root), %{token: request}}
+    assert FileTreeState.pending_refresh_timer(pending) == nil
+
+    assert {:current, finished} =
+             FileTreeState.finish_refresh(pending, root, request)
+
+    assert FileTreeState.pending_refresh_timer(finished) == timer
+  end
+
+  test "a superseding topology scan keeps the pending reveal and creation it replaces" do
+    root = "/tmp/minga-refresh-carry"
+    parent = Path.join(root, "dir")
+    revealed = Path.join(parent, "file.ex")
+
+    first =
+      root
+      |> open_tree()
+      |> FileTreeState.begin_loading_scan(tree(root, []),
+        selection_path: revealed,
+        creation: {:new_file, parent}
+      )
+
+    second = FileTreeState.begin_loading_scan(first, tree(root, []), [])
+    assert second.refresh.selection_path == revealed
+    assert second.refresh.creation == {:new_file, parent}
+
+    third = FileTreeState.begin_loading_scan(second, tree(root, []), selection_path: parent)
+    assert third.refresh.selection_path == parent
+    assert third.refresh.creation == {:new_file, parent}
+  end
+
   test "an admission retry keeps one correlated pending intent and advances backoff" do
     file_tree = open_tree("/tmp/minga-refresh-retry")
     first_timer = make_ref()

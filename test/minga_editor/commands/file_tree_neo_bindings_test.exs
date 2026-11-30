@@ -562,7 +562,7 @@ defmodule MingaEditor.Commands.FileTreeNeoBindingsTest do
   defp tree(state), do: state |> ft() |> FileTreeState.tree()
 
   defp expand_path(state, path) do
-    tree = FileTree.expand_path(tree(state), path)
+    tree = state |> tree() |> FileTree.expand_path(path) |> FileTree.load_listings()
     file_tree = FileTreeState.replace_tree(ft(state), tree)
 
     then(state, fn state ->

@@ -52,15 +52,22 @@ defmodule MingaEditor.FileTree.Refresh do
           synchronize_watchers?: boolean()
         }
 
-  @doc "Builds a coalescing request keyed by the expanded file-tree root."
+  @doc """
+  Builds a coalescing request keyed by the expanded file-tree root.
+
+  `reload: :all` (the default) rereads every visible directory, as a watcher or
+  manual refresh needs. `reload: :requested` reads only the listings the tree
+  reports through `FileTree.load_requests/1`, as an expand or reveal needs.
+  """
   @spec request(FileTree.t(), Minga.Events.registry(), keyword()) :: Request.t()
   def request(%FileTree{root: root} = tree, events_registry, opts \\ []) when is_binary(root) do
     expanded_root = Path.expand(root)
     scanner = Keyword.get(opts, :scanner, FilesystemScanner)
+    reload = Keyword.get(opts, :reload, :all)
 
     effect = %__MODULE__{
       root: expanded_root,
-      tree: if(scanner == FilesystemScanner, do: FileTree.invalidate_entries(tree), else: tree),
+      tree: scan_tree(tree, scanner, reload),
       events_registry: events_registry,
       scanner: scanner,
       scanner_context: Keyword.get(opts, :scanner_context),
@@ -91,6 +98,10 @@ defmodule MingaEditor.FileTree.Refresh do
     end
   end
 
+  @spec scan_tree(FileTree.t(), module(), :all | :requested) :: FileTree.t()
+  defp scan_tree(tree, FilesystemScanner, :all), do: FileTree.mark_all_stale(tree)
+  defp scan_tree(tree, _scanner, _reload), do: tree
+
   @spec select_path(FileTree.t(), String.t() | nil) :: FileTree.t()
   defp select_path(tree, nil), do: tree
 
@@ -103,9 +114,21 @@ defmodule MingaEditor.FileTree.Refresh do
 
   @impl true
   @spec coalesce(t(), t()) :: t()
-  def coalesce(%__MODULE__{previous_root: previous_root}, %__MODULE__{} = newer) do
-    %{newer | previous_root: newer.previous_root || previous_root}
+  def coalesce(%__MODULE__{previous_root: previous_root} = older, %__MODULE__{} = newer) do
+    # The newer request replaces the queued one, so it must also read what the
+    # queued one would have read.
+    %{
+      newer
+      | previous_root: newer.previous_root || previous_root,
+        tree: carry_stale(newer.tree, older.tree)
+    }
   end
+
+  @spec carry_stale(FileTree.t(), FileTree.t()) :: FileTree.t()
+  defp carry_stale(%FileTree{root: root} = newer, %FileTree{root: root} = older),
+    do: FileTree.carry_stale(newer, older)
+
+  defp carry_stale(newer, _older), do: newer
 
   @impl true
   @spec apply(EditorState.t(), Outcome.t()) :: {EditorState.t(), Outcome.t()}
