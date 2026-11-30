@@ -1795,6 +1795,9 @@ pub const Highlighter = struct {
     /// Matches that merely overlap the range, such as an enclosing definition, are filtered by their start like any other.
     pub fn findTextobjectTarget(self: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?TextobjectTarget {
         if (count == 0 or kind >= TEXTOBJ_TYPE_COUNT) return null;
+        // Nothing starts before the document's first point. The range would also end at (0, 0), which tree-sitter reads
+        // as the end of the document.
+        if (direction == .prev and row == 0 and col == 0) return null;
         self.ensureTextobjects();
         const queries = self.textobjects orelse return null;
         const point: c.TSPoint = .{ .row = row, .column = col };
