@@ -48,7 +48,7 @@ defmodule MingaEditor.FileTree.RefreshTest do
     request =
       Refresh.request(tree, Minga.Events.default_registry(), selection_path: selection_path)
 
-    assert %FileTree{cursor: 2, cached_files: ^cached_files} = request.effect.tree
+    assert %FileTree{entries: nil, cursor: 2, cached_files: ^cached_files} = request.effect.tree
     assert FileTree.load_requests(request.effect.tree) == [request.effect.root]
     assert %{path: ^selection_path} = FileTree.selected_entry(tree)
 
@@ -58,6 +58,20 @@ defmodule MingaEditor.FileTree.RefreshTest do
               cursor: 1,
               cached_files: ^cached_files
             }} = Refresh.run(request.effect)
+  end
+
+  test "a requested scan reads the missing child without rereading its cached root",
+       %{tmp_dir: root} do
+    folder = Path.join(root, "folder")
+    File.mkdir!(folder)
+    File.write!(Path.join(folder, "child.ex"), "")
+    tree = root |> FileTree.new() |> FileTree.toggle_expand()
+    File.write!(Path.join(root, "unrequested.ex"), "")
+
+    request = Refresh.request(tree, Minga.Events.default_registry(), reload: :requested)
+    assert %FileTree{entries: nil} = request.effect.tree
+    assert {:ok, scanned} = Refresh.run(request.effect)
+    assert Enum.map(FileTree.visible_entries(scanned), & &1.name) == ["folder", "child.ex"]
   end
 
   test "request and run pass the original tree to an injected scanner", %{tmp_dir: root} do
