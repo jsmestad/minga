@@ -116,7 +116,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       set_tags_query: 0x40,
       request_textobject_target: 0x42,
       request_document_symbols: 0x43,
-      set_budget: 0x44
+      set_budget: 0x44,
+      prepare_language: 0x46
     )
   end
 

@@ -1019,11 +1019,18 @@ func rangeContains(startRow uint16, startCol uint16, endRow uint16, endCol uint1
 func (m Model) fillBody(lines []string) []string {
 	height := m.bodyHeight()
 	filled := make([]string, 0, height)
+	style := m.editorStyle()
+	// Fitting and painting a line runs lipgloss over its whole text, so unchanged lines reuse last frame's result.
+	m.lineCache.beginFill(m.width, fmt.Sprint(m.palette().Text(), m.editorBackground()))
+	paint := func(line string) string { return style.Render(fitStyled(line, m.width)) }
 	for _, line := range lines[:min(len(lines), height)] {
-		filled = append(filled, m.editorStyle().Render(fitStyled(line, m.width)))
+		filled = append(filled, m.lineCache.filledLine(line, paint))
 	}
-	for len(filled) < height {
-		filled = append(filled, m.editorStyle().Render(strings.Repeat(" ", max(m.width, 1))))
+	if len(filled) < height {
+		blank := style.Render(strings.Repeat(" ", max(m.width, 1)))
+		for len(filled) < height {
+			filled = append(filled, blank)
+		}
 	}
 	return filled
 }

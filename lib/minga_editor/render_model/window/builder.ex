@@ -92,6 +92,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
            prev: %{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}},
            prev_wrap: %{optional(non_neg_integer()) => {non_neg_integer(), [visual_row_entry()]}},
            compose_fp: non_neg_integer(),
+           compose_base_fp: non_neg_integer(),
            line_identity: LineIdentity.t() | nil,
            decoration_slots: %{optional(term()) => Row.row_slot()}
          }
@@ -163,7 +164,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     retain_ctx =
       retain_ctx(
-        composition_fingerprint(ctx, wrap_on, snapshot.options, scroll.full_residence),
+        composition_base_fingerprint(ctx, wrap_on, snapshot.options, scroll.full_residence),
+        ctx,
         Keyword.get(opts, :retained_rows, %{}),
         Keyword.get(opts, :retained_wrap_lines, %{}),
         scroll.line_identity,
@@ -685,8 +687,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   def plan_resident_build(%WindowScroll{} = scroll, ctx) do
     window = scroll.window
 
+    compose_base_fp =
+      composition_base_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options, true)
+
     %{
-      compose_fp: composition_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options, true),
+      compose_fp: composition_fingerprint(compose_base_fp, ctx),
+      compose_base_fp: compose_base_fp,
+      highlight_pending?: highlight_pending?(ctx.highlight, scroll.snapshot),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
       highlight_synced?: highlight_synced?(ctx.highlight, scroll.snapshot),
@@ -743,6 +750,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       source: resident_source(first_line, lines, snapshot.line_count, scroll.extra_sources),
       line_count: snapshot.line_count,
       compose_fp: retain_ctx.compose_fp,
+      compose_base_fp: retain_ctx.compose_base_fp,
+      highlight_pending?: highlight_pending?(ctx.highlight, snapshot),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
       highlight_cursor: highlight_cursor(ctx.highlight),
@@ -1423,6 +1432,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   defp highlight_synced?(_highlight, _snapshot), do: true
 
+  # A present highlight that cannot paint this text yet: it describes other text, or its first parse is still running.
+  @spec highlight_pending?(Highlight.t() | nil, map()) :: boolean()
+  defp highlight_pending?(nil, _snapshot), do: false
+
+  defp highlight_pending?(%Highlight{} = hl, snapshot),
+    do: not highlight_synced?(hl, snapshot) or Highlight.awaiting_parse?(hl)
+
   # One hash per candidate line of a complete source, without composing any row.
   # A hash is the row input hash of an unwrapped line, or the wrap hash of a wrapped line.
   # The candidates are the lines the highlight reports changed since `cursor`.
@@ -1525,17 +1541,19 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # conservatively forces a full recompose.
   @spec retain_ctx(
           non_neg_integer(),
+          Context.t(),
           %{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}},
           %{optional(non_neg_integer()) => {non_neg_integer(), [visual_row_entry()]}},
           LineIdentity.t() | nil,
           map()
         ) :: retain_ctx()
-  defp retain_ctx(compose_fp, prev, prev_wrap, line_identity, decoration_slots)
+  defp retain_ctx(compose_base_fp, ctx, prev, prev_wrap, line_identity, decoration_slots)
        when is_map(prev) and is_map(prev_wrap) and is_map(decoration_slots) do
     %{
       prev: prev,
       prev_wrap: prev_wrap,
-      compose_fp: compose_fp,
+      compose_fp: composition_fingerprint(compose_base_fp, ctx),
+      compose_base_fp: compose_base_fp,
       line_identity: line_identity,
       decoration_slots: decoration_slots
     }
@@ -1544,8 +1562,16 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # What every row of a frame is painted from. A resident store follows virtual lines and fold regions with row
   # splices (`ResidentBuild`), so its fingerprint reads only the decorations that paint rows in place; a windowed
   # frame lays its rows out again and reads them all.
-  @spec composition_fingerprint(Context.t(), boolean(), map(), boolean()) :: non_neg_integer()
-  defp composition_fingerprint(ctx, wrapped?, options, resident?) do
+  # The base fingerprint is computed once per frame; the full one adds only whether a highlight is present.
+  @spec composition_fingerprint(non_neg_integer(), Context.t()) :: non_neg_integer()
+  defp composition_fingerprint(compose_base_fp, ctx),
+    do: :erlang.phash2({compose_base_fp, ctx.highlight != nil})
+
+  # Everything the composition fingerprint covers except whether a highlight is present. The resident build compares
+  # it to tell a highlight that just appeared, and has nothing to paint yet, from any other composition change.
+  @spec composition_base_fingerprint(Context.t(), boolean(), map(), boolean()) ::
+          non_neg_integer()
+  defp composition_base_fingerprint(ctx, wrapped?, options, resident?) do
     conceal_cursor =
       if Decorations.has_conceal_ranges?(ctx.decorations), do: ctx.cursor_line, else: nil
 
@@ -1561,7 +1587,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       ctx.tab_width,
       ctx.whitespace_face,
       ctx.hl_todo_faces,
-      ctx.highlight != nil,
       wrap_geometry,
       conceal_cursor
     })
@@ -1870,6 +1895,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       prev: %{},
       prev_wrap: %{},
       compose_fp: 0,
+      compose_base_fp: 0,
       line_identity: line_identity,
       decoration_slots: %{}
     }

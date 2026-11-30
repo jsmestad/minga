@@ -121,6 +121,7 @@ defmodule Minga.Parser.Worker do
             events_registry: Events.default_registry(),
             os_process: {OsProcess.System, nil},
             setup: [],
+            prepared: MapSet.new(),
             index: 0
 
   @type t :: %__MODULE__{
@@ -131,6 +132,7 @@ defmodule Minga.Parser.Worker do
           events_registry: Events.registry(),
           os_process: OsProcess.t(),
           setup: [{setup_key(), [binary()]}],
+          prepared: MapSet.t(String.t()),
           index: non_neg_integer()
         }
 
@@ -156,6 +158,17 @@ defmodule Minga.Parser.Worker do
   @spec send_commands(GenServer.server(), [binary()]) :: :ok
   def send_commands(server \\ __MODULE__, commands) when is_list(commands) do
     GenServer.cast(server, {:send_commands, commands})
+  end
+
+  @doc """
+  Asks this worker's parser program to compile a language's color queries ahead of its first buffer of it.
+
+  Each program does this once per language: a language one of its buffers registered with, or one it was asked to
+  prepare before, is not sent again until the program restarts.
+  """
+  @spec prepare_language(GenServer.server(), String.t()) :: :ok
+  def prepare_language(server, language) when is_binary(language) do
+    GenServer.cast(server, {:prepare_language, language})
   end
 
   @doc "Forces a callback-free full parse request for a registered buffer."
@@ -626,6 +639,9 @@ defmodule Minga.Parser.Worker do
 
     {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
 
+    # The buffer's parse takes its language, which compiles the language's queries in this program.
+    state = %{state | prepared: MapSet.put(state.prepared, config.language)}
+
     # Sent before the parse is scheduled, by the one process that sends the results, so the reset arrives first.
     :ok = Buffer.deliver_syntax(buffer, {:registered, registration.generation})
     work = ParseSync.pump(work, state.port.handle, buffer)
@@ -656,6 +672,26 @@ defmodule Minga.Parser.Worker do
   @impl true
   def handle_cast({:send_commands, _commands}, %{port: %{handle: nil}} = state),
     do: {:noreply, state}
+
+  def handle_cast({:prepare_language, _language}, %{port: %{handle: nil}} = state),
+    do: {:noreply, state}
+
+  def handle_cast({:prepare_language, language}, state) do
+    if MapSet.member?(state.prepared, language) do
+      {:noreply, state}
+    else
+      command = Protocol.encode_prepare_language(language)
+
+      case PortLifecycle.write_unit(state.port.handle, state.work.in_flight, :command, [command]) do
+        {:ok, in_flight} ->
+          work = ParseSync.put_in_flight(state.work, in_flight)
+          {:noreply, %{state | work: work, prepared: MapSet.put(state.prepared, language)}}
+
+        :closed ->
+          {:noreply, state}
+      end
+    end
+  end
 
   def handle_cast({:send_commands, commands}, state) do
     case PortLifecycle.write_unit(state.port.handle, state.work.in_flight, :command, commands) do
@@ -877,6 +913,9 @@ defmodule Minga.Parser.Worker do
   # The editor then drops its old colors instead of keeping them frozen on a buffer nothing reparses.
   @spec finish_restart(t()) :: t()
   defp finish_restart(state) do
+    # A new program has compiled nothing yet.
+    state = %{state | prepared: MapSet.new()}
+
     state =
       Enum.reduce(state.setup, state, fn {key, commands}, state ->
         write_setup(state, {:replay, key}, commands)

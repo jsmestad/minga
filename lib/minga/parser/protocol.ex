@@ -53,6 +53,7 @@ defmodule Minga.Parser.Protocol do
   @op_document_symbols_result Opcodes.document_symbols_result()
   @op_parse_complete Opcodes.parse_complete()
   @op_set_budget Opcodes.set_budget()
+  @op_prepare_language Opcodes.prepare_language()
   @op_budget_exceeded Opcodes.budget_exceeded()
 
   # Text-object kind ids: the TEXTOBJ_* constants in zig/src/highlighter.zig.
@@ -295,6 +296,17 @@ defmodule Minga.Parser.Protocol do
   def encode_set_budget(milliseconds)
       when is_integer(milliseconds) and milliseconds >= 0 and milliseconds <= 0xFFFFFFFF do
     <<@op_set_budget, milliseconds::32>>
+  end
+
+  @doc """
+  Encodes a prepare_language command: name_len(2), name.
+
+  The parser compiles the language's highlight, injection and fold queries without taking the language, so a buffer of
+  it that arrives later starts parsing at once. It sends no answer.
+  """
+  @spec encode_prepare_language(String.t()) :: binary()
+  def encode_prepare_language(name) when is_binary(name) and byte_size(name) <= 0xFFFF do
+    <<@op_prepare_language, byte_size(name)::16, name::binary>>
   end
 
   @doc "Encodes a close_buffer command: buffer_id(4)."

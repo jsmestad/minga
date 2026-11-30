@@ -14,6 +14,8 @@ defmodule Minga.Parser.PoolTest do
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.Manager
   alias Minga.Parser.Pool
+  alias Minga.Parser.PortLifecycle
+  alias Minga.Parser.Protocol
   alias Minga.Parser.Worker
 
   @moduletag :parser_binary
@@ -215,6 +217,29 @@ defmodule Minga.Parser.PoolTest do
     end
   end
 
+  describe "preparing a language" do
+    test "a buffer's language is compiled ahead on the worker it did not reach, once", ctx do
+      pool = start_pool(ctx)
+      [first, second] = buffers_on_each_worker(ctx, pool)
+      owner = Manager.worker_for(first, pool) |> Process.whereis()
+      other = Manager.worker_for(second, pool) |> Process.whereis()
+      trace_port_writes([owner, other])
+
+      register_and_await_parse(pool, first)
+      register_and_await_parse(pool, second)
+      register_and_await_parse(pool, first)
+
+      prepare = Protocol.encode_prepare_language("elixir")
+
+      # Each worker's port writes are traced in order; the barrier makes every write of the casts above happen first.
+      _ = :sys.get_state(owner)
+      _ = :sys.get_state(other)
+
+      assert_receive {:trace, ^other, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 1_000
+      refute_receive {:trace, _worker, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 200
+    end
+  end
+
   defp start_pool(ctx, opts \\ []) do
     name = Module.concat(__MODULE__, "Pool#{System.unique_integer([:positive])}")
 
@@ -248,6 +273,16 @@ defmodule Minga.Parser.PoolTest do
         Map.put_new(found, Manager.worker_for(buffer, pool), buffer)
       )
     end
+  end
+
+  # Traces the parser Port writes of `workers`, which the tests read back as trace messages.
+  defp trace_port_writes(workers) do
+    for worker <- workers, do: :erlang.trace(worker, true, [:call, {:tracer, self()}])
+    1 = :erlang.trace_pattern({PortLifecycle, :write, 2}, true, [:local])
+
+    on_exit(fn ->
+      :erlang.trace_pattern({PortLifecycle, :write, 2}, false, [:local])
+    end)
   end
 
   defp worker(pool, index), do: elem(Pool.workers(pool), index)

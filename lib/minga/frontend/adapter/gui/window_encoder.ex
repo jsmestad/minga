@@ -1050,16 +1050,16 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
   @spec encode_span(Span.t(), atom()) :: binary()
   defp encode_span(%Span{} = span, command) do
-    command
-    |> Writer.new()
-    |> Writer.uint16(:span_start_col, span.start_col)
-    |> Writer.uint16(:span_end_col, span.end_col)
-    |> Writer.rgb24(:span_fg, span.fg)
-    |> Writer.rgb24(:span_bg, span.bg)
-    |> Writer.uint8(:span_attrs, span.attrs)
-    |> Writer.uint8(:span_font_weight, span.font_weight)
-    |> Writer.uint8(:span_font_id, span.font_id)
-    |> Writer.finish()
+    Writer.style_span(
+      command,
+      span.start_col,
+      span.end_col,
+      span.fg,
+      span.bg,
+      span.attrs,
+      span.font_weight,
+      span.font_id
+    )
   end
 
   # ── Selection ────────────────────────────────────────────────────────────

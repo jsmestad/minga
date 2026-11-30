@@ -126,7 +126,8 @@ defmodule Minga.Test.EditorCase do
     port_opts = [
       width: width,
       height: height,
-      record_packets: Keyword.get(opts, :record_packets, false)
+      record_packets: Keyword.get(opts, :record_packets, false),
+      record_only: Keyword.get(opts, :record_only, false)
     ]
 
     port_opts =

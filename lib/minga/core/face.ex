@@ -211,7 +211,13 @@ defmodule Minga.Core.Face do
       %Face{name: "_"}
   """
   @spec new(keyword()) :: t()
-  def new(attrs \\ []) when is_list(attrs) do
+  def new(attrs \\ [])
+
+  # Renderers ask for the empty face for every unstyled run of text, so it is a literal rather than fifteen lookups
+  # in an empty list. Every field defaults to nil, so this is `from_style("_", [])`.
+  def new([]), do: %__MODULE__{name: "_"}
+
+  def new(attrs) when is_list(attrs) do
     from_style("_", attrs)
   end
 

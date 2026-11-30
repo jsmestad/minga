@@ -147,6 +147,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
       line_count: count,
       layout: layout,
       compose_fp: 1,
+      compose_base_fp: 1,
+      highlight_pending?: false,
       highlight_fp: nil,
       palette_fp: fn -> nil end,
       highlight_cursor: nil,

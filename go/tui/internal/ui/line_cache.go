@@ -47,6 +47,25 @@ type lineCache struct {
 	// goroutine.
 	hits   uint64
 	misses uint64
+
+	// filled memoizes the body lines fillBody fits to the terminal width and paints with the editor style. A filled
+	// line is a function of the composed line, the width and the editor style only, so it is reused whenever all three
+	// match. It keeps this frame's and the previous frame's lines, which bounds it at about two viewports.
+	filled filledLines
+
+	// background is the last window background View painted, keyed by its size and color, which are all it depends on.
+	background struct {
+		key   string
+		value string
+	}
+}
+
+// filledLines holds fitted, painted body lines for one width and editor style.
+type filledLines struct {
+	width int
+	style string
+	prev  map[string]string
+	cur   map[string]string
 }
 
 // windowLineCache holds one window's cached rows under a single context
@@ -95,6 +114,47 @@ func (c *lineCache) dropWindow(windowID uint16) {
 		return
 	}
 	delete(c.windows, windowID)
+}
+
+// beginFill starts a frame of fillBody lines for one width and editor style. A different width or style drops every
+// memoized line; otherwise the previous frame's lines stay available and this frame's start empty.
+func (c *lineCache) beginFill(width int, style string) {
+	if c == nil {
+		return
+	}
+	if c.filled.width != width || c.filled.style != style {
+		c.filled = filledLines{width: width, style: style, prev: map[string]string{}, cur: map[string]string{}}
+		return
+	}
+	c.filled.prev, c.filled.cur = c.filled.cur, map[string]string{}
+}
+
+// filledLine returns the memoized painted form of raw for the frame beginFill started, or paints it with paint.
+func (c *lineCache) filledLine(raw string, paint func(string) string) string {
+	if c == nil || c.filled.cur == nil {
+		return paint(raw)
+	}
+	if out, ok := c.filled.cur[raw]; ok {
+		return out
+	}
+	out, ok := c.filled.prev[raw]
+	if !ok {
+		out = paint(raw)
+	}
+	c.filled.cur[raw] = out
+	return out
+}
+
+// windowBackground returns the memoized background for key, or paints and keeps it.
+func (c *lineCache) windowBackground(key string, paint func() string) string {
+	if c == nil {
+		return paint()
+	}
+	if c.background.key != key || c.background.value == "" {
+		c.background.key = key
+		c.background.value = paint()
+	}
+	return c.background.value
 }
 
 // resetCounters zeroes the per-compose hit/miss counters at the start of a

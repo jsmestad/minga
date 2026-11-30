@@ -612,6 +612,14 @@ name = "set_budget"
 value = 0x44
 direction = "beam_to_parser"
 
+# Compile a language's highlight, injection and fold queries without taking it, so a later buffer of that language
+# starts parsing at once. The BEAM sends it to the parser programs a language's buffers have not reached yet.
+[[opcodes]]
+category = "parser_commands"
+name = "prepare_language"
+value = 0x46
+direction = "beam_to_parser"
+
 # Parser responses.
 # 0x30 is unused: it carried a highlight result as absolute byte offsets until #4475 moved results to 0x41.
 [[opcodes]]

@@ -103,11 +103,57 @@ defmodule MingaEditor.Renderer.Composition do
           Face.t() | nil
         ) :: [styled_segment()]
   def present_whitespace(segments, tab_width, show_invisible, whitespace_face) do
-    if whitespace_untouched?(segments, show_invisible) do
-      Enum.reject(segments, fn {text, _face} -> text == "" end)
-    else
-      present_whitespace_by_grapheme(segments, tab_width, show_invisible, whitespace_face)
+    cond do
+      whitespace_untouched?(segments, show_invisible) ->
+        Enum.reject(segments, fn {text, _face} -> text == "" end)
+
+      show_invisible != true and Enum.all?(segments, &ascii_with_tabs?/1) ->
+        expand_ascii_tabs(segments, tab_width)
+
+      true ->
+        present_whitespace_by_grapheme(segments, tab_width, show_invisible, whitespace_face)
     end
+  end
+
+  # Printable ASCII and tabs have one column per byte apart from the tabs, so with invisibles hidden the
+  # per-grapheme pass only splits each segment at its tabs and fills each to the next tab stop in the segment's
+  # face. Tab-indented sources, such as Go, take this path on nearly every line.
+  @spec ascii_with_tabs?(styled_segment()) :: boolean()
+  defp ascii_with_tabs?({text, _face}), do: ascii_with_tabs_text?(text)
+
+  @spec ascii_with_tabs_text?(binary()) :: boolean()
+  defp ascii_with_tabs_text?(<<byte, rest::binary>>) when byte >= 0x20 and byte <= 0x7E,
+    do: ascii_with_tabs_text?(rest)
+
+  defp ascii_with_tabs_text?(<<?\t, rest::binary>>), do: ascii_with_tabs_text?(rest)
+  defp ascii_with_tabs_text?(<<>>), do: true
+  defp ascii_with_tabs_text?(_other), do: false
+
+  @spec expand_ascii_tabs([styled_segment()], pos_integer()) :: [styled_segment()]
+  defp expand_ascii_tabs(segments, tab_width) do
+    {parts, _col} =
+      Enum.reduce(segments, {[], 0}, fn {text, face}, {acc, col} ->
+        text
+        |> :binary.split("\t", [:global])
+        |> expand_ascii_pieces(face, col, tab_width, acc)
+      end)
+
+    Enum.reverse(parts)
+  end
+
+  # Each piece but the last is followed by one tab.
+  @spec expand_ascii_pieces([binary()], Face.t(), non_neg_integer(), pos_integer(), [
+          styled_segment()
+        ]) ::
+          {[styled_segment()], non_neg_integer()}
+  defp expand_ascii_pieces([piece], face, col, _tab_width, acc),
+    do: {flush_run(acc, piece, face), col + byte_size(piece)}
+
+  defp expand_ascii_pieces([piece | rest], face, col, tab_width, acc) do
+    col = col + byte_size(piece)
+    fill = tab_fill(col, tab_width)
+    acc = [{tab_presentation(fill, false), face} | flush_run(acc, piece, face)]
+    expand_ascii_pieces(rest, face, col + fill, tab_width, acc)
   end
 
   # Printable ASCII has no tab to expand, and one grapheme per byte, so each segment already is the single run

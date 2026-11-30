@@ -51,6 +51,27 @@ defmodule Minga.Core.UnicodeWidthTest do
     end
   end
 
+  describe "ASCII with tabs" do
+    # A raw tab is a zero-width grapheme; the shortcut must agree with measuring grapheme by grapheme.
+    property "measures as the sum of its grapheme widths" do
+      piece =
+        StreamData.one_of([StreamData.string(?\s..?~, max_length: 6), StreamData.constant("\t")])
+
+      check all(pieces <- StreamData.list_of(piece, max_length: 8)) do
+        text = Enum.join(pieces)
+
+        by_grapheme =
+          text |> String.graphemes() |> Enum.map(&Unicode.grapheme_width/1) |> Enum.sum()
+
+        assert Unicode.display_width(text) == by_grapheme
+      end
+    end
+
+    test "a tab-indented line counts its printable bytes" do
+      assert Unicode.display_width("\t\tfoo := bar") == 10
+    end
+  end
+
   describe "CJK wide characters" do
     test "CJK Unified Ideographs are width 2" do
       # 你好世界

@@ -5,6 +5,23 @@ defmodule Minga.Frontend.Adapter.GUI.WireTest do
   alias Minga.Frontend.Adapter.GUI.Wire
   alias Minga.Frontend.Adapter.GUI.Wire.Writer
 
+  test "a style span is the fields in order, and a field out of range is named" do
+    assert Writer.style_span(:gui_window, 3, 7_000, 0x112233, 0x445566, 1, 4, 2) ==
+             <<3::16, 7000::16, 0x112233::24, 0x445566::24, 1, 4, 2>>
+
+    for {args, field} <- [
+          {[65_536, 1, 0, 0, 0, 0, 0], :span_start_col},
+          {[0, 1, 0x1000000, 0, 0, 0, 0], :span_fg},
+          {[0, 1, 0, 0, 0, 256, 0], :span_font_weight},
+          {[0, 1, 0, 0, 0, 0, -1], :span_font_id}
+        ] do
+      error =
+        assert_raise EncodingError, fn -> apply(Writer, :style_span, [:gui_window | args]) end
+
+      assert %{command: :gui_window, field: ^field} = error
+    end
+  end
+
   test "section carrier rejects an oversized payload with structured metadata" do
     error =
       assert_raise EncodingError, fn ->

@@ -130,6 +130,8 @@ defmodule Minga.Protocol.Opcodes do
   def request_document_symbols, do: 0x43
   @spec set_budget() :: non_neg_integer()
   def set_budget, do: 0x44
+  @spec prepare_language() :: non_neg_integer()
+  def prepare_language, do: 0x46
 
   # Parser Responses
   @spec highlight_names() :: non_neg_integer()

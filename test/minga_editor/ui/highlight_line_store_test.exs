@@ -203,6 +203,22 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     assert Highlight.comment_ranges_for_line(hl, 0, "abc") == []
   end
 
+  test "a highlight awaits its first parse until it has spans or its parse settles" do
+    empty = Highlight.new(@syntax) |> Highlight.put_names(@capture_names)
+    registered = Highlight.adopt(empty, Syntax.for_registration(make_ref()), [])
+
+    cases = [
+      {"registered, before any result", registered, true},
+      {"a result with spans", HighlightFixture.with_spans(empty, [Span.new(0, 3, 1)], "abc"),
+       false},
+      {"a settled parse with no span", HighlightFixture.with_folds(empty, []), false}
+    ]
+
+    for {name, hl, awaiting?} <- cases do
+      assert {name, Highlight.awaiting_parse?(hl)} == {name, awaiting?}
+    end
+  end
+
   # ── Results and buffer changes ───────────────────────────────────────
 
   defp lines(names), do: List.to_tuple(Enum.map(names, &line/1))

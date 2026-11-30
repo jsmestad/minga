@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -172,11 +173,16 @@ func backdropLuminance(c ansi.RGBColor) float64 {
 func (m Model) windowBackground() string {
 	width := max(m.width, 1)
 	height := max(m.height, 1)
-	line := strings.Repeat(" ", width)
-	lines := make([]string, height)
-	style := lipgloss.NewStyle().Background(m.editorBackground()).Width(width)
-	for i := range lines {
-		lines[i] = style.Render(line)
-	}
-	return strings.Join(lines, "\n")
+	background := m.editorBackground()
+	// View runs after every message, and the background only changes with the size or the editor background.
+	key := fmt.Sprint(width, "x", height, " ", background)
+	return m.lineCache.windowBackground(key, func() string {
+		line := strings.Repeat(" ", width)
+		lines := make([]string, height)
+		style := lipgloss.NewStyle().Background(background).Width(width)
+		for i := range lines {
+			lines[i] = style.Render(line)
+		}
+		return strings.Join(lines, "\n")
+	})
 }
