@@ -861,7 +861,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       refute Map.has_key?(state.parser.injection_ranges, buffer)
       assert state.parser.injection_ranges[other] == regions
       assert HighlightSync.get_highlight(state, other) == kept
-      assert HighlightSync.get_highlight(state, buffer).completed_parse == nil
+      assert Highlight.completed_parse(HighlightSync.get_highlight(state, buffer)) == nil
     end
 
     # {events in order, the status the status bar shows}
