@@ -9,6 +9,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   Catppuccin recommends overlay2 at 20% to 30% opacity for selection backgrounds. Minga theme colors are opaque RGB values, so this builder uses surface2 as the solid selection approximation.
   """
 
+  alias Minga.Core.Face
   alias MingaEditor.UI.Theme.Builder
   alias MingaEditor.UI.Theme.Palette
 
@@ -17,7 +18,15 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   @doc "Builds a full `MingaEditor.UI.Theme.t()` struct from a Catppuccin palette map."
   @spec build(atom(), map()) :: MingaEditor.UI.Theme.t()
   def build(name, p) do
-    Builder.from_palette(name, palette(name, p), overrides(name, p))
+    # Agent headings and REVIEW annotations keep the original mauve, independently of syntax contrast.
+    overrides =
+      Map.merge(overrides(name, p), %{
+        syntax: syntax(p),
+        agent: %{heading1_fg: p.mauve},
+        hl_todo: %{review: Face.new(fg: p.mauve, bold: true)}
+      })
+
+    Builder.from_palette(name, palette(name, p), overrides)
   end
 
   @spec palette(atom(), map()) :: Palette.t()
@@ -70,9 +79,14 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
       warning: 0xA86D10,
       waiting: 0x7C7F93,
       done: 0x388E25,
-      group: @latte_accent_ink
+      group: @latte_accent_ink,
+      keywords: 0x582591,
+      type: 0x633505
     }
   end
+
+  # Both editor frontends draw Visual selection behind the original syntax ink.
+  defp contrast_fixes(:catppuccin_frappe), do: %{keywords: 0xF5E6FF}
 
   defp contrast_fixes(_name), do: %{}
 
@@ -87,7 +101,6 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   @spec overrides(atom(), map()) :: map()
   defp overrides(:catppuccin_latte, p) do
     %{
-      syntax: syntax(p),
       gutter: %{
         current_fg: @latte_accent_ink,
         fg: p.subtext1,
@@ -104,10 +117,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
     gutter = %{current_fg: p.lavender, fg: p.overlay2}
     gutter = if name == :catppuccin_frappe, do: Map.put(gutter, :error_fg, 0xF8ADB0), else: gutter
 
-    %{
-      syntax: syntax(p),
-      gutter: gutter
-    }
+    %{gutter: gutter}
   end
 
   @spec syntax(map()) :: MingaEditor.UI.Theme.syntax()

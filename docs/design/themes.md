@@ -120,6 +120,8 @@ These are theme fixes, not design changes, and the storyboard factory's light-th
 
 File-tab labels use full tab ink; the active marker and background still show which file has focus. In the terminal an icon without its own colour inherits the label ink. The terminal draws end-of-buffer tildes in the line-number ink instead of borrowing muted chrome text.
 
+Frappé lightens keyword purple. Latte darkens keyword purple and type amber. These syntax inks reach 4.5:1 on the editor background, the cursor band and Visual selection. The selection fill and Minga state colours stay unchanged.
+
 ## On the design canvas
 
 Most canvas boards were drawn in an astrodark-like palette before Frappé became the default. The Catppuccin Frappé and Latte boards on the canvas are automatic remaps of the same boards, made to show the default and a light theme; they are not hand-tuned, and a few of their colours (inset strips, tints) are only approximate. New boards should be drawn in Frappé.

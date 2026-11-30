@@ -93,6 +93,36 @@ defmodule MingaEditor.UI.Theme.RoleContrastTest do
     end
   end
 
+  test "Catppuccin keyword and Latte type inks read on the pane, cursor line and Visual selection" do
+    samples = [
+      {Theme.CatppuccinFrappe.theme(), ~w(keyword keyword.function)},
+      {Theme.CatppuccinLatte.theme(), ~w(keyword keyword.function type module namespace)}
+    ]
+
+    for {theme, captures} <- samples,
+        capture <- captures,
+        {surface, bg} <- [
+          pane: theme.editor.bg,
+          cursor_line: theme.editor.cursorline_bg,
+          visual_selection: theme.editor.selection_bg
+        ] do
+      ink = theme.syntax |> Map.fetch!(capture) |> Keyword.fetch!(:fg)
+
+      assert contrast(ink, bg) >= Tokens.contrast_target(:text),
+             "#{theme.name}: #{capture} on #{surface}"
+    end
+  end
+
+  test "Catppuccin keeps Agent headings and REVIEW markers in the original mauve" do
+    for {theme, mauve} <- [
+          {Theme.CatppuccinFrappe.theme(), 0xCA9EE6},
+          {Theme.CatppuccinLatte.theme(), 0x8839EF}
+        ] do
+      assert theme.agent.heading1_fg == mauve
+      assert theme.hl_todo.review.fg == mauve
+    end
+  end
+
   test "needs_you, failure and done keep distinct colours in every theme" do
     for module <- @theme_modules do
       theme = module.theme()
