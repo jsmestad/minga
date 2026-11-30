@@ -298,7 +298,7 @@ exits = [
   { key = "]h", click = "twist head", to = "minga.review.in_file" },
   { key = "]h K", click = "rest the pointer on a Minga line", to = "minga.hover.attribution" },
   { key = "SPC ,", click = "title bar file name", to = "files.switcher" },
-  { key = "SPC c x", click = "modeline diagnostics segment", to = "code.diagnostics.list" },
+  { key = "SPC c x", click = "mode pill › Code › List diagnostics (macOS: also the menu bar)", to = "code.diagnostics.none" },
   { key = "SPC o t", click = "mode pill › Open › Terminal (macOS: also the menu bar)", to = "terminal.drawer" },
 ]
 notes = "Same resting view as edit.plain with Minga's twist, cursor tag and modeline segments. Which-key is clickable on both frontends: the mode pill opens it, every row presses its key and the breadcrumb goes back up, so every leader action is a few clicks away (the macOS menu bar mirrors the same groups)."
@@ -336,7 +336,7 @@ exits = [
   { key = "SPC c r", click = "mode pill › Code › Rename symbol (macOS: also the menu bar)", to = "code.rename" },
   { key = "SPC c D", click = "mode pill › Code › References (macOS: also the menu bar)", to = "code.references" },
   { key = "SPC c h", click = "mode pill › Code › Call hierarchy (macOS: also the menu bar)", to = "code.call_hierarchy" },
-  { key = "SPC c x", click = "modeline diagnostics segment", to = "code.diagnostics.list" },
+  { key = "SPC c x", click = "mode pill › Code › List diagnostics (macOS: also the menu bar)", to = "code.diagnostics.none" },
   { key = "SPC g g", click = "modeline git segment", to = "git.status" },
   { key = "SPC g B", click = "mode pill › Git › Blame for the current line or file (macOS: also the menu bar)", to = "git.blame" },
   { key = "SPC s u", click = "mode pill › Search › Edit timeline (macOS: also the menu bar)", to = "edit.timeline" },
@@ -706,7 +706,7 @@ transient = true
 list = true
 empty_state = "code.diagnostics.none"
 exits = [
-  { key = "↩", click = "row", to = "edit.plain" },
+  { key = "↩", click = "row", to = "code.diagnostics.in_file" },
   { key = "q", click = "close", to = "edit.plain" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]

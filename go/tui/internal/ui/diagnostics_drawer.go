@@ -42,8 +42,10 @@ func (m Model) diagnosticsDrawerLayer() *lipgloss.Layer {
 	if drawer.Empty.Title != "" {
 		empty := drawer.Empty
 		actionTop, first, last := diagnosticsRemedyWindow(height, len(empty.Actions), int(empty.Selected))
+		inset := gap(emptyStateInset)
+		labelWidth := max(width-emptyStateInset.cols()-drawerBodyInset.cols(), 0)
 		line := func(value string) string {
-			return padTo(text.Render("   "+clipWithEllipsis(sanitizeTerminalText(value), max(width-4, 0))), width, text)
+			return padTo(text.Render(inset+clipWithEllipsis(sanitizeTerminalText(value), labelWidth)), width, text)
 		}
 		if actionTop == 4 {
 			body = append(body, padTo("", width, text))
@@ -57,6 +59,7 @@ func (m Model) diagnosticsDrawerLayer() *lipgloss.Layer {
 		colors.selection, colors.selectionText = m.editorBackground(), p.Text()
 		body = append(body, emptyListActions(empty, width, colors)[first:last]...)
 	} else {
+		metaGap := gap(listRowTitleToMeta)
 		// The entire painted row is clickable; no historical row IDs enter the zone table.
 		for _, row := range diagnosticsVisibleRows(drawer, height) {
 			role, glyph := p.Muted(), "H"
@@ -80,9 +83,9 @@ func (m Model) diagnosticsDrawerLayer() *lipgloss.Layer {
 			}
 			meta = clipWithEllipsis(meta, max(width/3, 0))
 			lead := base.Foreground(role).Render(edge) + base.Render(glyph+gap(listRowGlyphToTitle))
-			textWidth := max(width-displayWidth(lead)-displayWidth(meta)-2, 0)
+			textWidth := max(width-displayWidth(lead)-displayWidth(meta)-listRowTitleToMeta.cols(), 0)
 			message := clipWithEllipsis(sanitizeTerminalText(row.Message), textWidth)
-			line := lead + padTo(base.Render(message), textWidth, base) + base.Render("  "+meta)
+			line := lead + padTo(base.Render(message), textWidth, base) + base.Render(metaGap+meta)
 			body = append(body, padTo(clipText(line, width), width, base))
 		}
 	}

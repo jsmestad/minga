@@ -364,12 +364,12 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   @doc "Installs a newer diagnostic offer without changing the stack or its focus."
   @spec replace_diagnostics_offer(t(), DiagnosticsDrawer.t()) :: t()
-  def replace_diagnostics_offer(%__MODULE__{} = state, %DiagnosticsDrawer{} = drawer),
+  def replace_diagnostics_offer(%__MODULE__{} = state, drawer),
     do: %{state | diagnostics_drawer: drawer}
 
   @doc "Offers diagnostics in the bottom drawer for the captured buffer."
   @spec open_diagnostics_drawer(t(), DiagnosticsDrawer.t()) :: t()
-  def open_diagnostics_drawer(%__MODULE__{} = state, %DiagnosticsDrawer{} = drawer) do
+  def open_diagnostics_drawer(%__MODULE__{} = state, drawer) do
     %{open_drawer(state, :diagnostics) | diagnostics_drawer: drawer}
   end
 
