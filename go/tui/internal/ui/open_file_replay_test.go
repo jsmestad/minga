@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jsmestad/minga/go/tui/internal/port"
 )
 
@@ -113,8 +115,16 @@ func replayOpenCapture(t *testing.T, manifestPath string) openReplayResult {
 
 		// Bubble Tea renders the view after every message it handles.
 		viewStart := time.Now()
-		_ = model.View()
+		view := model.View()
 		viewed := time.Since(viewStart)
+
+		// The frame View returns must paint the same cells as composing it with the background layer.
+		frameFastPath = false
+		composed := model.View()
+		frameFastPath = true
+		if !sameCells(view.Content, composed.Content, int(cols), int(rows)) {
+			t.Fatalf("%s packet %d: the frame without the compositor paints different cells", manifest.Workload, i)
+		}
 
 		// A cached body line must equal what composing it from scratch gives, frame by frame.
 		fresh := model
@@ -247,4 +257,24 @@ func readCapture(path string) ([][]byte, error) {
 		offset = start + length
 	}
 	return packets, nil
+}
+
+// sameCells reports whether two frames paint the same cells: the same text and style in every cell.
+func sameCells(a, b string, cols, rows int) bool {
+	draw := func(content string) *uv.ScreenBuffer {
+		buffer := uv.NewScreenBuffer(cols, rows)
+		buffer.Method = ansi.GraphemeWidth
+		uv.NewStyledString(content).Draw(buffer, buffer.Bounds())
+		return &buffer
+	}
+	left, right := draw(a), draw(b)
+	for y := 0; y < rows; y++ {
+		for x := 0; x < cols; x++ {
+			l, r := left.CellAt(x, y), right.CellAt(x, y)
+			if (l == nil) != (r == nil) || (l != nil && !l.Equal(r)) {
+				return false
+			}
+		}
+	}
+	return true
 }
