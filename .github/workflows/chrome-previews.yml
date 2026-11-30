@@ -74,7 +74,7 @@ jobs:
     name: Same-runner before and after captures
     needs: detect-changes
     if: ${{ needs.detect-changes.result == 'success' && needs.detect-changes.outputs.capture_required == 'true' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
