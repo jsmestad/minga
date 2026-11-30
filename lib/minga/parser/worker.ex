@@ -144,7 +144,6 @@ defmodule Minga.Parser.Worker do
   @spec start_link([start_opt()]) :: GenServer.on_start()
   def start_link(opts \\ []) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
-    :ok = Minga.Parser.Pool.forget(name)
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
@@ -533,6 +532,7 @@ defmodule Minga.Parser.Worker do
     # The startup report times one program's start, not every worker's.
     if index == 0, do: Minga.Telemetry.StartupTimer.mark(:parser_port_spawn)
     Process.flag(:trap_exit, true)
+    :ok = forget_pool_name()
     parser_path = Keyword.get(opts, :parser_path, default_parser_path())
     events_registry = Keyword.get(opts, :events_registry, Events.default_registry())
     :ok = Events.subscribe(:buffer_changed, events_registry)
@@ -849,7 +849,9 @@ defmodule Minga.Parser.Worker do
 
       :unavailable ->
         broadcast(state.subscribers, {:minga_highlight, {:parser_unavailable, state.index}})
-        {:reply, {:error, :binary_not_found}, mark_missing(%{state | port: port_state})}
+
+        {:reply, {:error, :binary_not_found},
+         mark_missing(%{state | port: port_state}, state.index == 0)}
     end
   end
 
@@ -866,7 +868,7 @@ defmodule Minga.Parser.Worker do
 
       :unavailable ->
         broadcast(state.subscribers, {:minga_highlight, {:parser_unavailable, state.index}})
-        {:noreply, mark_missing(state)}
+        {:noreply, mark_missing(state, true)}
 
       :unchanged ->
         {:noreply, state}
@@ -1103,12 +1105,13 @@ defmodule Minga.Parser.Worker do
   defp install_port_start(state, {:ok, handle, os_pid}),
     do: %{state | port: PortState.opened(state.port, handle, os_pid)}
 
-  defp install_port_start(state, :unavailable), do: mark_missing(state)
+  defp install_port_start(state, :unavailable), do: mark_missing(state, state.index == 0)
 
-  # Every worker of a pool looks for the same binary, so only worker 0 tells *Messages*.
-  @spec mark_missing(t()) :: t()
-  defp mark_missing(state) do
-    if state.index == 0 do
+  # At startup and on :parser-restart every worker of a pool looks for the binary together, so only worker 0 tells
+  # *Messages*. A scheduled restart follows this worker's own crash while the others keep running, so it always does.
+  @spec mark_missing(t(), boolean()) :: t()
+  defp mark_missing(state, log?) do
+    if log? do
       Minga.Log.warning(
         :port,
         "Parser binary not found at #{state.port.parser_path}; " <>
@@ -1145,6 +1148,15 @@ defmodule Minga.Parser.Worker do
     case Map.get(subscribers, pid) do
       ^ref -> Map.delete(subscribers, pid)
       _other -> subscribers
+    end
+  end
+
+  # Runs once the name is registered, so a start that fails on a taken name leaves a live pool's routing alone.
+  @spec forget_pool_name() :: :ok
+  defp forget_pool_name do
+    case Process.info(self(), :registered_name) do
+      {:registered_name, name} -> Minga.Parser.Pool.forget(name)
+      _unnamed -> :ok
     end
   end
 

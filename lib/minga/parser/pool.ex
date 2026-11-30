@@ -8,7 +8,7 @@ defmodule Minga.Parser.Pool do
 
   The strategy is `one_for_all` with no restarts. A parser program that dies or stalls is handled inside its worker, which restarts its Port. An Elixir crash in a worker loses every worker's registrations, so it takes the whole pool down and escalates to `MingaEditor.Supervisor`, whose `rest_for_one` restarts the Editor, which registers and subscribes again.
 
-  The names of a pool's workers are published in `:persistent_term` under the pool's name and its pid when it starts, so routing a call costs no message. They stay there after the pool stops: a pool started again under the same name publishes the same names, which costs nothing, and a lone worker started under that name removes them (`forget/1`).
+  The names of a pool's workers are published in `:persistent_term` under the pool's name and its pid when it starts, so routing a call costs no message. They stay there after the pool stops: a pool started again under the same name publishes the same names, which costs nothing, and a lone worker started under that name removes them (`forget/1`). A start that finds the name taken changes nothing. The pid-keyed entry is never erased; a stopped pool leaves one small tuple behind, because a supervisor has no stop hook to erase it from.
   """
 
   use Supervisor
@@ -26,9 +26,16 @@ defmodule Minga.Parser.Pool do
     name = Keyword.get(opts, :name, Minga.Parser.Manager)
     size = Keyword.get_lazy(opts, :size, &configured_size/0)
 
-    # Published before the name is registered, so a caller never mistakes the supervisor for a worker.
-    :ok = :persistent_term.put({__MODULE__, name}, worker_names(name, size))
-    Supervisor.start_link(__MODULE__, Keyword.merge(opts, name: name, size: size), name: name)
+    # Published before the name is registered, so a caller never mistakes the supervisor for a worker, but never over a
+    # running process: a start that fails because the name is taken must not change that pool's routing.
+    case Process.whereis(name) do
+      nil ->
+        :ok = :persistent_term.put({__MODULE__, name}, worker_names(name, size))
+        Supervisor.start_link(__MODULE__, Keyword.merge(opts, name: name, size: size), name: name)
+
+      pid ->
+        {:error, {:already_started, pid}}
+    end
   end
 
   @doc "The pool size when none is configured: half the schedulers, at least 1 and at most 4."
@@ -80,6 +87,9 @@ defmodule Minga.Parser.Pool do
     {name, opts} = Keyword.pop!(opts, :name)
     {size, worker_opts} = Keyword.pop!(opts, :size)
     names = worker_names(name, size)
+
+    # The name is this process's now; publishing again covers a start that raced another for the name.
+    :ok = :persistent_term.put({__MODULE__, name}, names)
     :ok = :persistent_term.put({__MODULE__, self()}, names)
 
     children =

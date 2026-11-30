@@ -128,7 +128,58 @@ defmodule Minga.Parser.PoolTest do
     end
   end
 
+  describe "starting under a taken name" do
+    test "a second pool leaves the running pool's routing alone", ctx do
+      pool = start_pool(ctx, parser_path: "/missing/minga-parser")
+      routing = Pool.workers(pool)
+      running = Process.whereis(pool)
+
+      assert {:error, {:already_started, ^running}} =
+               Pool.start_link(name: pool, size: 3, parser_path: "/missing/minga-parser")
+
+      assert Pool.workers(pool) == routing
+    end
+
+    test "a lone worker leaves the running pool's routing alone", ctx do
+      pool = start_pool(ctx, parser_path: "/missing/minga-parser")
+      routing = Pool.workers(pool)
+      running = Process.whereis(pool)
+
+      assert {:error, {:already_started, ^running}} =
+               Worker.start_link(name: pool, parser_path: "/missing/minga-parser")
+
+      assert Pool.workers(pool) == routing
+    end
+  end
+
   describe "a parser program that dies" do
+    @tag :tmp_dir
+    test "after the binary went missing is reported by its own worker, which logs why", ctx do
+      path = Path.join(ctx.tmp_dir, "minga-parser")
+
+      # A link, not a copy: the running programs keep the real binary, and removing the link makes it missing.
+      File.ln_s!(@parser_path, path)
+      pool = start_pool(ctx, parser_path: path)
+      :ok = Manager.subscribe(pool)
+
+      # A Port starts its program asynchronously; a parse on each worker proves both run before the link goes.
+      [first, second] = buffers_on_each_worker(ctx, pool)
+      for buffer <- [first, second], do: register_and_await_parse(pool, buffer)
+      File.rm!(path)
+      %{port: %{os_pid: os_pid}} = :sys.get_state(worker(pool, 1))
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          {_output, 0} = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
+          assert_receive {:minga_highlight, {:parser_crashed, 1, [^second]}}, 5_000
+          assert_receive {:minga_highlight, {:parser_unavailable, 1}}, 5_000
+        end)
+
+      # Worker 0 kept its program and found nothing missing, so worker 1 is the one that says why.
+      assert length(String.split(log, "Parser binary not found at #{path}")) - 1 == 1
+      refute_received {:minga_highlight, {:parser_unavailable, 0}}
+    end
+
     test "costs only the buffers on its own program", ctx do
       pool = start_pool(ctx)
       :ok = Manager.subscribe(pool)

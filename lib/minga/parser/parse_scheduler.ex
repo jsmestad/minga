@@ -7,12 +7,14 @@ defmodule Minga.Parser.ParseScheduler do
   Buffers some window shows are admitted first. The scheduler keeps the shown set and two queues, one for shown buffers and one for the rest, each in arrival order. `set_visible/2` replaces the shown set and moves queued buffers between the queues, so a buffer queued before the windows were known (a session restore) is still admitted first once they are. The shown set survives `reset/1`, so a restarted parser parses shown buffers first too.
   """
 
+  # The queues are `:queue.queue(pid())` and the sets `MapSet.t(pid())`, both opaque. The struct defaults are built at
+  # compile time, so Dialyzer sees them as plain literals, and the fields are typed `term()` as the queue was before.
   @type t :: %__MODULE__{
           active: pid() | nil,
-          visible_queue: :queue.queue(pid()),
-          hidden_queue: :queue.queue(pid()),
-          queued: MapSet.t(pid()),
-          visible: MapSet.t(pid()),
+          visible_queue: term(),
+          hidden_queue: term(),
+          queued: term(),
+          visible: term(),
           timeout_token: term() | nil,
           timeout_ref: reference() | nil
         }
