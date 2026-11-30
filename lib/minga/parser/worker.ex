@@ -91,6 +91,7 @@ defmodule Minga.Parser.Worker do
   Options for starting a parser worker.
 
     * `:index`: the worker's position in its `Minga.Parser.Pool` (default 0). Its events carry it, and only worker 0 announces grammar loads.
+    * `:peers`: the names of every worker in its pool, in index order, itself included (default none). A language this worker's parses inject is prepared in the others.
     * `:os_process`: how a stalled parser's OS process is killed, `{module, context}` implementing `Minga.Parser.OsProcess`.
     * `:stall_timeout_ms`: how long one unit of parser work may run before the parser counts as stalled.
     * `:parse_budget_ms`, `:request_budget_ms`, `:snippet_budget_ms`: the time budgets of `Minga.Parser.Budgets`.
@@ -102,6 +103,7 @@ defmodule Minga.Parser.Worker do
           | {:os_process, OsProcess.t()}
           | {:stall_timeout_ms, pos_integer()}
           | {:index, non_neg_integer()}
+          | {:peers, tuple()}
           | Budgets.opt()
 
   @typedoc "How the parser failed."
@@ -122,7 +124,8 @@ defmodule Minga.Parser.Worker do
             os_process: {OsProcess.System, nil},
             setup: [],
             prepared: MapSet.new(),
-            index: 0
+            index: 0,
+            peers: {}
 
   @type t :: %__MODULE__{
           port: PortState.t(),
@@ -133,7 +136,8 @@ defmodule Minga.Parser.Worker do
           os_process: OsProcess.t(),
           setup: [{setup_key(), [binary()]}],
           prepared: MapSet.t(String.t()),
-          index: non_neg_integer()
+          index: non_neg_integer(),
+          peers: tuple()
         }
 
   @typedoc "Names parser setup that every parser process needs: a loaded grammar, or the dynamic-grammar defaults."
@@ -545,7 +549,8 @@ defmodule Minga.Parser.Worker do
       snippets: SnippetState.new(),
       events_registry: events_registry,
       os_process: Keyword.get_lazy(opts, :os_process, &OsProcess.configured/0),
-      index: index
+      index: index,
+      peers: Keyword.get(opts, :peers, {})
     }
 
     state = install_port_start(state, PortLifecycle.start(parser_path))
@@ -745,7 +750,10 @@ defmodule Minga.Parser.Worker do
   end
 
   def handle_info({port, {:data, data}}, %{port: %{handle: port}} = state) do
-    case EventRouter.route(data, port, state.work, state.snippets, state.subscribers) do
+    decoded = Protocol.decode_event(data)
+    state = share_injected_languages(state, decoded)
+
+    case EventRouter.route(decoded, port, state.work, state.snippets, state.subscribers) do
       {work, snippets} ->
         {:noreply, %{state | work: work, snippets: snippets}}
 
@@ -1183,6 +1191,36 @@ defmodule Minga.Parser.Worker do
       ^ref -> Map.delete(subscribers, pid)
       _other -> subscribers
     end
+  end
+
+  # A language this program's parses inject was compiled here by the parse that found it. The other programs of the
+  # pool compile it now, while idle, so the first file of theirs that embeds it does not wait for its queries: a
+  # Markdown file's fenced Elixir costs a program about 100 ms the first time. Each language is shared once, and a
+  # peer that has it already sends nothing (`prepare_language/2`).
+  @spec share_injected_languages(t(), {:ok, term()} | :unknown | {:error, :malformed}) :: t()
+  defp share_injected_languages(state, {:ok, {:injection_ranges, _buffer_id, ranges}}) do
+    new = injected_languages(ranges, state.prepared)
+
+    if MapSet.size(new) == 0 do
+      state
+    else
+      for {peer, index} <- state.peers |> Tuple.to_list() |> Enum.with_index(),
+          index != state.index,
+          language <- new,
+          do: prepare_language(peer, language)
+
+      %{state | prepared: MapSet.union(state.prepared, new)}
+    end
+  end
+
+  defp share_injected_languages(state, _decoded), do: state
+
+  @spec injected_languages([Minga.Language.Highlight.InjectionRange.t()], MapSet.t(String.t())) ::
+          MapSet.t(String.t())
+  defp injected_languages(ranges, prepared) do
+    Enum.reduce(ranges, MapSet.new(), fn %{language: language}, new ->
+      if MapSet.member?(prepared, language), do: new, else: MapSet.put(new, language)
+    end)
   end
 
   # Runs once the name is registered, so a start that fails on a taken name leaves a live pool's routing alone.

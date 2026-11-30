@@ -24,6 +24,8 @@ defmodule Minga.Parser.PoolTest do
   @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
   @source "defmodule Foo do\n  def foo do\n    :ok\n  end\nend\n"
 
+  @markdown_source "# Notes\n\nSome *emphasis* here.\n\n```elixir\ndefmodule Foo do\nend\n```\n"
+
   setup do
     events = :"parser_pool_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
@@ -237,6 +239,44 @@ defmodule Minga.Parser.PoolTest do
 
       assert_receive {:trace, ^other, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 1_000
       refute_receive {:trace, _worker, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 200
+    end
+
+    test "a language a buffer's parse injects is compiled ahead on the other workers, once",
+         ctx do
+      pool = start_pool(ctx)
+
+      buffer =
+        start_supervised!(
+          {Minga.Buffer,
+           content: @markdown_source, filetype: :markdown, events_registry: ctx.events},
+          id: {:pool_test_buffer, System.unique_integer([:positive])}
+        )
+
+      owner_name = Manager.worker_for(buffer, pool)
+      owner = Process.whereis(owner_name)
+      other = pool |> other_worker(owner_name) |> Process.whereis()
+      trace_port_writes([owner, other])
+
+      register = fn ->
+        _id = Manager.register_buffer(buffer, %BufferConfig{language: "markdown"}, server: pool)
+        await_parse(buffer)
+      end
+
+      register.()
+      register.()
+
+      # The owner shares a language before it routes the result that names it, so its casts precede the parse event.
+      _ = :sys.get_state(owner)
+      _ = :sys.get_state(other)
+
+      for language <- ["elixir", "markdown_inline"] do
+        prepare = Protocol.encode_prepare_language(language)
+
+        assert_receive {:trace, ^other, :call, {PortLifecycle, :write, [_port, [^prepare]]}},
+                       1_000
+
+        refute_receive {:trace, _worker, :call, {PortLifecycle, :write, [_port, [^prepare]]}}, 200
+      end
     end
   end
 
