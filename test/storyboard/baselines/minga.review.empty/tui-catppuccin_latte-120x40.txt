@@ -6,7 +6,7 @@
 # cursor: 7,6
 ## text
  ▌  storyboard.ex
- 6    Clarify the plan limit message                       │ 1▾   defmodule UsageLimit do
+ 6    Clarify the plan limit message                       │ 1  ▾ defmodule UsageLimit do
  5    Starting · 0 files                                   │ 1      def label, do: "Rate limited"
  4    SPC a a Tasks  q Close                               │ 2      def window, do: 60
  3                                                         │ 3      def retry?, do: false
@@ -52,9 +52,8 @@
 1 0-4 #5c5f77 #eff1f5 -
 1 5-58 #4c4f69 #eff1f5 -
 1 59-59 #7c7f93 #eff1f5 -
-1 60-61 #1650c0 #eff1f5 bold
-1 62-62 #5c5f77 #eff1f5 bold
-1 63-64 #1650c0 #eff1f5 bold
+1 60-63 #1650c0 #eff1f5 bold
+1 64-64 #5c5f77 #eff1f5 bold
 1 65-65 #4c4f69 #eff1f5 -
 1 66-74 #8839ef #eff1f5 bold
 1 75-75 #4c4f69 #eff1f5 -

@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
       "macos-astrodark-1280.json": "d6738dec9c78b96e60fd0e075fa46c61757d3fe5a3be7e0cac1c14ecfa35cd6d",
       "macos-astrodark-1440.json": "cc65d2b0b79b54c024f44245051deca5248cd2f9f66271eb1ac1278b17095477",
@@ -10,21 +10,21 @@
       "macos-catppuccin_latte-1440.json": "5c7af7a695c6febe3cbcc71f1642949acaaf4d633cfb19a078e75517a2bbfdf3"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "cb70c349b648be5b1b06162cf63afd4d5373350c85379247e66d5f3c3f5fdc5b",
-      "macos-astrodark-1440.json": "c4004d96eaf4c460c2a4a8e6961b14e1c2e2c2036f7c01b4ff3f7537325db8a7",
-      "macos-catppuccin_frappe-1280.json": "4b4c30b4a12d7d0b8c4dee72b463fce80b1ed68a89ba7d2a050cb610c26b7720",
-      "macos-catppuccin_frappe-1440.json": "a1787ef19117de443a341cb9d3c3feca8f26a31f19f49b6dc3ffc61762943b37",
-      "macos-catppuccin_latte-1280.json": "e9487c68125c6939506f4fbbd1732109cf6f024fd8b16b2f4d7107e023ebab80",
-      "macos-catppuccin_latte-1440.json": "8b7c3645852df7a60068cf968da4f6c0e6af3bfd99bf174aa94efdeeced672a2"
+      "macos-astrodark-1280.json": "f9c8c565663ad5f4405566b8cd5943377a8d04ff549a305a9795a872c1c8c10e",
+      "macos-astrodark-1440.json": "50667ec589051a171b425584aaf3cb88f365f0bd34449f1e26e186ef7e47bed8",
+      "macos-catppuccin_frappe-1280.json": "6fe85f4ca14a2357eda6279b27a3d6d68701f8b1d279f6c203afd32902b8a1c4",
+      "macos-catppuccin_frappe-1440.json": "53b0cda59950baf3956806ba94a8f70477a69023834e3758ad67b895922603ca",
+      "macos-catppuccin_latte-1280.json": "668bacc5d2178e6d7831f59a12394f9d6dc26673cbd0c07514229e31607b6fa9",
+      "macos-catppuccin_latte-1440.json": "75f633ae6c09bb88005696a4418b50a4951a7b950da310b096d1e3aabe436d26"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "an open fold's mark now shows only on the cursor's row and fold marks use the line-number colour; macOS draws the same rule, but its accessibility-export baseline does not record gutter marks"
+    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "minga.review.diff_inline",
   "tui": {
-    "commit": "d800bcc55ee8276258d80fb524f2369784833493-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
       "tui-astrodark-120x40.txt": "ba2e23c1fef052d5640ed42946bb0a9e25fcd7df6833960fcdea5e5615065e75",
       "tui-astrodark-150x38.txt": "a2aac8d6f52b491767871fb3c10d489db6fe8e72fa4685c952d83858e12be29f",

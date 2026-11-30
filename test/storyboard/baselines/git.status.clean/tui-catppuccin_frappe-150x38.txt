@@ -7,7 +7,7 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ git.status.clean ❯ lib ❯ storyboard.ex  ·  git main  ahead 2
-git main  ahead 2             │ 1▾   defmodule Storyboard do
+git main  ahead 2             │ 1  ▾ defmodule Storyboard do
                               │ 1      @moduledoc "A small file every storyboard scenario starts in."
    ● Nothing to commit on     │ 2
      main.                    │ 3      def greet(name) do
@@ -64,9 +64,8 @@ git main  ahead 2             │ 1▾   defmodule Storyboard do
 1 104-149 #c6d0f5 #303446 -
 2 0-29 #838ba7 #414559 bold
 2 30-30 #838ba7 #303446 -
-2 31-32 #babbf1 #414559 bold
-2 33-33 #949cbb #414559 bold
-2 34-35 #babbf1 #414559 bold
+2 31-34 #babbf1 #414559 bold
+2 35-35 #949cbb #414559 bold
 2 36-36 #c6d0f5 #303446 -
 2 37-45 #ca9ee6 #303446 bold
 2 46-46 #c6d0f5 #414559 -

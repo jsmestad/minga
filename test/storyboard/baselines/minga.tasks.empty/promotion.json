@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
       "macos-astrodark-1280.json": "8471166ee36ce077429410d5755e4cb4b72028cca2e5d0fb850a738adb892763",
       "macos-astrodark-1440.json": "4b83ead87f8417673281433e10cb311d2732590fbb377b1c1964bcf57e3d8aba",
@@ -10,31 +10,31 @@
       "macos-catppuccin_latte-1440.json": "fa3edde72ae71307a39cfa91eabc047e832d098e405ae3cb02703f1db96a93bf"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "923d502d607c22bf3cdb7bcb198f0c80a208e08350b0ec0130f0eeeaf262ef76",
-      "macos-astrodark-1440.json": "5a25516add06b9b3a174a2f71b728b3b192e0ef7d300afb520ef73a8e0fa27c9",
-      "macos-catppuccin_frappe-1280.json": "b29e6f204b984d7f551c519ac25c7a7bba95841f89a99d9cf6b5314328112b57",
-      "macos-catppuccin_frappe-1440.json": "5eace1295f58d72638693bf308620c76dec96cc7be1a77b17363f75172044720",
-      "macos-catppuccin_latte-1280.json": "18d7ab17c07760f1fc00fa1f3f4a207b89ae4bba11ede58b59853ba72301dc0d",
-      "macos-catppuccin_latte-1440.json": "17959fe1839d98fc94913871ea55a2e0500d6cda8e9846020825fe70c4ca5498"
+      "macos-astrodark-1280.json": "23fee6fe34b5ac2b7b1a0aaf9ea838775e71fae61c1ee7a194da95428fe27aa4",
+      "macos-astrodark-1440.json": "c04dfc496e257ae59186e8aaef05643122c9dcf750504612c164c478e54c720f",
+      "macos-catppuccin_frappe-1280.json": "7ba34c9e5a5ecc894c02ab24c58b7d2a3c42f9e10d981a2fbd2620b3fcc15934",
+      "macos-catppuccin_frappe-1440.json": "bf8661312d8dd9137e0d9b34b5aa9d06ef3d12db9eee462f3bb6c36021e4976f",
+      "macos-catppuccin_latte-1280.json": "ac658a4ae145c6b74be03663b8867771c72c1f8c973d1e68edadaacf4b34be64",
+      "macos-catppuccin_latte-1440.json": "065e18f6e096667e582259ffe209d2a919b7ba54199ddc0d6b5bea37d939f2a8"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "an open fold's mark now shows only on the cursor's row and fold marks use the line-number colour; macOS draws the same rule, but its accessibility-export baseline does not record gutter marks"
+    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "minga.tasks.empty",
   "tui": {
-    "commit": "d800bcc55ee8276258d80fb524f2369784833493-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
-      "tui-astrodark-120x40.txt": "d5a07d9a33f7fa94fff5a81ee6f06756a66b68855868eab9f44126806bb2a489",
-      "tui-astrodark-150x38.txt": "c3cc840c099326a18795e09d2fedc32327d679a498c57c12a68dbdb754e09ead",
-      "tui-astrodark-80x24.txt": "1a93ccd74968b37446b68ed0fb18ded1e043b49b5d95d57b3a86b085fcfb4f3f",
-      "tui-catppuccin_frappe-120x40.txt": "687f7ac81d25d49f8cb3a4057ce37d2ce8366823f2761e90d0a8c149f6aa5cb8",
-      "tui-catppuccin_frappe-150x38.txt": "ac7d0a68730d59fa2efa1fefd55eb2bad513a8d3e97bdec3b08663af498ba29b",
-      "tui-catppuccin_frappe-80x24.txt": "e2a66bfc2b6464ebf502d61976ffcc55a64441aa4191e69e235de0e86c85dcb5",
-      "tui-catppuccin_latte-120x40.txt": "994213f0cdf9c1462bf07b4ff870c8a2d110447713752d7b5e5253bdf67a5d03",
-      "tui-catppuccin_latte-150x38.txt": "eb6890139fb65169922eb113a300b034e03af8b4733ba389eb7853c6beb6a348",
-      "tui-catppuccin_latte-80x24.txt": "8f3cb52b266eafcca7ef9f72ed147e63e1f2530755d406400bba1100aec347ce"
+      "tui-astrodark-120x40.txt": "caa1fc0a0b54401ce8f5323a06ede150f5dead19977d34333c3bfa3249b5679e",
+      "tui-astrodark-150x38.txt": "d80fafb873b4c1aca5d54d14ec9475a04e59cfcdb4611efcc60af7a095ac342a",
+      "tui-astrodark-80x24.txt": "65c6a08ba0b2259bd5ecaceed7f850624b0cd3e928bc4de93d767b457680bf2c",
+      "tui-catppuccin_frappe-120x40.txt": "acde2a2a19ac6e5783e1f85301cb054e75ce94e3b79483c2bb9f9cd0cd692a56",
+      "tui-catppuccin_frappe-150x38.txt": "2fa0b0dcff7f673e0fbe8461236cb1ce5f6ce115b30d0a76dc207b44e3d385be",
+      "tui-catppuccin_frappe-80x24.txt": "f630fffab10d23d5279e1c1c69199f3144d7c025d6453b2913efe1c8e8cfe7b2",
+      "tui-catppuccin_latte-120x40.txt": "3b19e8f1fed7521be56c7e5a5492e8ebe31e3500a4119c0a3730eaef6d05d474",
+      "tui-catppuccin_latte-150x38.txt": "8ad78423b3d679bc1f23e3db585770245065c4a71bba034b3356955f0e172cb9",
+      "tui-catppuccin_latte-80x24.txt": "263bf5cb24db5643ddafd06214601cf91bbc555b87d9a40ad897b5ff865c9f33"
     }
   }
 }

@@ -6,10 +6,10 @@
 # cursor: 4,8
 ## text
  ▌  storyboard.ex
- 3    defmodule Storyboard do          │ 1▾   defmodule Storyboard do
+ 3    defmodule Storyboard do          │ 1  ▾ defmodule Storyboard do
  2      @moduledoc "A small file every │ 1      @moduledoc "A small file every s
  1                                     │ 2
- 4▾     def greet(name) do             │ 3      def greet(name) do
+ 4  ▾   def greet(name) do             │ 3      def greet(name) do
  1      │ "Hello, " <> name            │ 4      │ "Hello, " <> name
  2      end                            │ 5      end
  3    end                              │ 6    end
@@ -42,9 +42,8 @@
 1 27-28 #dd97f1 #1a1d23 bold
 1 29-38 #adb0bb #1a1d23 -
 1 39-39 #696c76 #1a1d23 -
-1 40-41 #adb0bb #1a1d23 bold
-1 42-42 #858892 #1a1d23 bold
-1 43-44 #adb0bb #1a1d23 bold
+1 40-43 #adb0bb #1a1d23 bold
+1 44-44 #858892 #1a1d23 bold
 1 45-45 #adb0bb #1a1d23 -
 1 46-54 #dd97f1 #1a1d23 bold
 1 55-55 #adb0bb #1a1d23 -
@@ -68,9 +67,8 @@
 3 39-39 #696c76 #1a1d23 -
 3 40-44 #858892 #1a1d23 -
 3 45-79 #adb0bb #1a1d23 -
-4 0-1 #adb0bb #1e222a bold
-4 2-2 #858892 #1e222a bold
-4 3-4 #adb0bb #1e222a bold
+4 0-3 #adb0bb #1e222a bold
+4 4-4 #858892 #1e222a bold
 4 5-5 #adb0bb #1a1d23 -
 4 6-7 #adb0bb #1e222a -
 4 8-10 #dd97f1 #1a1d23 bold

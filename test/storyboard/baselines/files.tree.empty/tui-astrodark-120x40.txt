@@ -7,7 +7,7 @@
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
                              │  / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ files.tree.empty ❯ lib ❯ storyboard.ex
-                             │ 1▾   defmodule Storyboard do
+                             │ 1  ▾ defmodule Storyboard do
    notes/ is empty.          │ 1      @moduledoc "A small file every storyboard scenario starts in."
    Make the first file or    │ 2
    folder here.              │ 3      def greet(name) do
@@ -67,9 +67,8 @@
 1 99-119 #adb0bb #1a1d23 -
 2 0-28 #adb0bb #16181d -
 2 29-29 #50a4e9 #16181d -
-2 30-31 #adb0bb #1e222a bold
-2 32-32 #858892 #1e222a bold
-2 33-34 #adb0bb #1e222a bold
+2 30-33 #adb0bb #1e222a bold
+2 34-34 #858892 #1e222a bold
 2 35-35 #adb0bb #1a1d23 -
 2 36-44 #dd97f1 #1a1d23 bold
 2 45-45 #adb0bb #1e222a -
