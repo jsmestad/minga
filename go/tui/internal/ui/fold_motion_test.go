@@ -1,13 +1,16 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -73,7 +76,7 @@ func (s foldScene) toggle(closed bool) protocol.Command {
 
 func (s foldScene) model(t *testing.T, closed bool) Model {
 	t.Helper()
-	model := applyTo(t, New(40, uint16(s.viewport+8), nil), beginFrame(1, 0), testThemeCommand(),
+	model := applyTo(t, animatedModel(40, uint16(s.viewport+8)), beginFrame(1, 0), testThemeCommand(),
 		protocol.Command{Kind: protocol.CommandWindowContent, Window: s.window(closed)}, commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeApplied {
 		t.Fatalf("keyframe was not applied: %v", model.lastFrameOutcome)
@@ -94,9 +97,12 @@ func commit(t *testing.T, model Model, seq uint32, commands ...protocol.Command)
 	return model, cmd
 }
 
-// tick delivers the running reveal's frame tick.
+// tick delivers the running reveal's next frame tick on time: one frame time after the step the reveal shows.
 func tick(model Model) (Model, tea.Cmd) {
-	updated, cmd := model.Update(motionTickMsg{generation: model.foldMotion.run.generation})
+	run := model.foldMotion.run
+	at := run.started.Add(time.Duration(run.progress.steps) * motionFrame)
+	model.now = func() time.Time { return at }
+	updated, cmd := model.Update(motionTickMsg{generation: run.generation})
 	return updated.(Model), cmd
 }
 
@@ -119,8 +125,8 @@ func revealFrames(t *testing.T, model Model, seq uint32, toggle protocol.Command
 		if cmd == nil {
 			t.Fatalf("frame %d of a running reveal scheduled no tick", len(frames))
 		}
-		if len(frames) > motionMaxFrames {
-			t.Fatal("the reveal outlived the frame cap")
+		if len(frames) > int(motionLimit/motionFrame)+1 {
+			t.Fatal("the reveal outlived its time limit")
 		}
 		model, cmd = tick(model)
 		frames = append(frames, paintedGrid(model))
@@ -405,33 +411,6 @@ func TestFoldRevealEndsAtTheCommittedStateOnInput(t *testing.T) {
 		})
 	}
 
-	t.Run("a mouse press resolves against the committed rows", func(t *testing.T) {
-		model, _ := commit(t, scene.model(t, true), 2, scene.toggle(false))
-		out := make(chan []byte, 64)
-		model.out = out
-		model.textPresentations[foldWindowID] = 1
-		click := press(model)
-		mouse := click.(tea.MouseClickMsg).Mouse()
-		// Mid-reveal, body row 12 paints a row after the fold; in the committed open fold it is line 12.
-		if painted, ok := model.editorTextTargetAt(mouse.X, mouse.Y, 0); !ok || painted.rowIndex == 12 {
-			t.Fatalf("the reveal's first frame already paints store row %d at body row 12", painted.rowIndex)
-		}
-		updated, _ := model.Update(click)
-		model = updated.(Model)
-		var packet []byte
-		for len(out) > 0 {
-			if sent := <-out; sent[0] == generated.OPEditorTextEvent {
-				packet = sent
-			}
-		}
-		if packet == nil {
-			t.Fatal("the press sent no editor text event")
-		}
-		if row := uint32(packet[11])<<24 | uint32(packet[12])<<16 | uint32(packet[13])<<8 | uint32(packet[14]); row != 12 {
-			t.Fatalf("the press targeted store row %d; want 12, the committed layout's row", row)
-		}
-	})
-
 	t.Run("a new store for the window", func(t *testing.T) {
 		model, _ := commit(t, scene.model(t, true), 2, scene.toggle(false))
 		edited := scene.rows(false)[20]
@@ -448,9 +427,117 @@ func TestFoldRevealEndsAtTheCommittedStateOnInput(t *testing.T) {
 	})
 }
 
-func TestFoldRevealOffersNoPointerTargetOnRowsItMoves(t *testing.T) {
+// sentTextEvent returns the one editor text event among the packets a model sent.
+func sentTextEvent(t *testing.T, out <-chan []byte) (rowIndex uint32, rowID uint64, utf16 uint32) {
+	t.Helper()
+	var event []byte
+	for _, packet := range drainPackets(out) {
+		if packet[0] == generated.OPEditorTextEvent {
+			if event != nil {
+				t.Fatal("the press sent two editor text events")
+			}
+			event = packet
+		}
+	}
+	if event == nil {
+		t.Fatal("the press sent no editor text event")
+	}
+	return binary.BigEndian.Uint32(event[11:15]), binary.BigEndian.Uint64(event[15:23]), binary.BigEndian.Uint32(event[23:27])
+}
+
+// pressMidReveal presses the left button on a cell of the window body while a reveal runs, the way the terminal
+// delivers it: the frame on screen resolves its own targets first, then Update. It returns the model after the press
+// and the packets it sent.
+func pressMidReveal(t *testing.T, model Model, col, row int) (Model, chan []byte) {
+	t.Helper()
+	if !model.foldMotion.animates(foldWindowID) {
+		t.Fatal("no reveal runs")
+	}
+	out := make(chan []byte, 64)
+	model.out = out
+	model.textPresentations[foldWindowID] = 1
+	click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + col, Y: model.layout.body.Y + row, Button: tea.MouseLeft})
+	if onMouse := model.View().OnMouse; onMouse != nil {
+		onMouse(click)
+	}
+	updated, _ := model.Update(click)
+	return updated.(Model), out
+}
+
+// assertRevealEnded checks that a press ended the reveal and the next frame paints the committed layout.
+func assertRevealEnded(t *testing.T, model Model, committed []string) {
+	t.Helper()
+	if model.foldMotion.run.animating() {
+		t.Fatal("the press left the reveal running")
+	}
+	if got := paintedGrid(model); !slices.Equal(got, committed) {
+		t.Fatalf("after the press the window paints\n%s\nwant the committed layout\n%s", strings.Join(got, "\n"), strings.Join(committed, "\n"))
+	}
+}
+
+// A press during a reveal names the row the user saw under the pointer, not the row the committed layout puts there.
+func TestFoldRevealPressNamesThePaintedRow(t *testing.T) {
+	// A ten-row fold below a header on store row 3 (id 4); the frame that starts a reveal moves two of its rows.
+	scene := foldScene{lines: 40, first: 3, last: 13, viewport: 20}
+	for _, tc := range []struct {
+		name          string
+		closed        bool
+		row           int
+		shown         int
+		index         uint32
+		committedRows int
+	}{
+		// Opening: two fold rows show, so five rows below the header is the third row after the fold, store row 16.
+		// The committed open fold puts fold row 5, store row 8, there.
+		{"open, five rows below the header", false, 8, 2, 16, 40},
+		// Closing: eight fold rows still show, so five rows below the header is fold row 5, store row 8. The committed
+		// closed fold puts store row 18 there.
+		{"close, five rows below the header", true, 8, 8, 8, 30},
+		{"open, on the header", false, 3, 2, 3, 40},
+		{"close, on the header", true, 3, 8, 3, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model, _ := commit(t, scene.model(t, !tc.closed), 2, scene.toggle(tc.closed))
+			if shown := model.foldMotion.shown(); shown != tc.shown {
+				t.Fatalf("the first frame shows %d fold rows; want %d", shown, tc.shown)
+			}
+			if painted := paintedGrid(model); !paintsRow(painted[tc.row], int(tc.index)+1) {
+				t.Fatalf("body row %d paints %q; want store row %d", tc.row, painted[tc.row], tc.index)
+			}
+			model, out := pressMidReveal(t, model, 8, tc.row)
+			if index, id, _ := sentTextEvent(t, out); index != tc.index || id != uint64(tc.index)+1 {
+				t.Fatalf("the press named store row %d (id %d); want the painted row %d (id %d)", index, id, tc.index, tc.index+1)
+			}
+			if count := model.windowVisibleRowCount(model.windows[foldWindowID]); count != tc.committedRows {
+				t.Fatalf("after the press %d rows show; want the committed %d", count, tc.committedRows)
+			}
+			assertRevealEnded(t, model, paintedGrid(scene.model(t, tc.closed)))
+		})
+	}
+
+	// The release of the click that closed the fold arrives mid-reveal: it names the painted row and the reveal goes on.
+	t.Run("a release names the painted row and leaves the reveal running", func(t *testing.T) {
+		model, _ := commit(t, scene.model(t, false), 2, scene.toggle(true))
+		out := make(chan []byte, 64)
+		model.out = out
+		model.textPresentations[foldWindowID] = 1
+		release := tea.MouseReleaseMsg(tea.Mouse{X: model.layout.body.X + 8, Y: model.layout.body.Y + 8, Button: tea.MouseLeft})
+		updated, _ := model.Update(release)
+		model = updated.(Model)
+		if index, id, _ := sentTextEvent(t, out); index != 8 || id != 9 {
+			t.Fatalf("the release named store row %d (id %d); want the painted fold row 8 (id 9)", index, id)
+		}
+		if !model.foldMotion.animates(foldWindowID) {
+			t.Fatal("the release ended the reveal")
+		}
+	})
+}
+
+// A gutter press during a reveal also names the row painted beside it: the fold mark through its painted target, and
+// any other gutter cell as a press at the start of that row's text.
+func TestFoldRevealGutterPressNamesThePaintedRow(t *testing.T) {
 	scene := foldScene{lines: 40, first: 3, last: 9, viewport: 14}
-	gutter := func(closed bool) protocol.Command {
+	gutterFor := func(closed bool) protocol.Command {
 		overrides := map[uint32]protocol.GutterEntry{3: {BufferLine: 3, DisplayType: 4, FoldEndLine: 9}, 12: {BufferLine: 12, DisplayType: 1, FoldEndLine: 13}}
 		if closed {
 			overrides[3] = protocol.GutterEntry{BufferLine: 3, DisplayType: 1, FoldEndLine: 9}
@@ -459,32 +546,42 @@ func TestFoldRevealOffersNoPointerTargetOnRowsItMoves(t *testing.T) {
 		command.Chrome.WindowGutter.LineNumberWidth, command.Chrome.WindowGutter.SignColWidth = 4, 3
 		return command
 	}
-	keyframe := scene.window(true)
-	keyframe.AccessibilityGeneration = 41
-	model := applyTo(t, New(40, uint16(scene.viewport+8), nil), beginFrame(1, 0), testThemeCommand(),
-		protocol.Command{Kind: protocol.CommandWindowContent, Window: keyframe}, gutter(true), commitFrame(1))
-	model, _ = commit(t, model, 2, scene.toggle(false), gutter(false))
-	if !model.foldMotion.animates(foldWindowID) {
-		t.Fatal("the toggle started no reveal")
-	}
-	foldLines := func(model Model) []uint32 {
-		var lines []uint32
-		for _, hit := range model.gutterHits {
-			if !hit.authored {
-				lines = append(lines, hit.foldLine)
-			}
+	opening := func(t *testing.T) Model {
+		keyframe := scene.window(true)
+		keyframe.AccessibilityGeneration = 41
+		model := applyTo(t, animatedModel(40, uint16(scene.viewport+8)), beginFrame(1, 0), testThemeCommand(),
+			protocol.Command{Kind: protocol.CommandWindowContent, Window: keyframe}, gutterFor(true), commitFrame(1))
+		model, _ = commit(t, model, 2, scene.toggle(false), gutterFor(false))
+		// Two of the six fold rows show, so store row 12 paints on body row 8; the committed open fold puts it on row 12.
+		if shown := model.foldMotion.shown(); shown != 2 {
+			t.Fatalf("the first frame shows %d fold rows; want 2", shown)
 		}
-		return lines
+		return model
 	}
-	if got := foldLines(model); !slices.Equal(got, []uint32{3}) {
-		t.Fatalf("mid-reveal fold targets %v; want only the header's, which does not move", got)
+	committed := func(t *testing.T) []string {
+		model := applyTo(t, animatedModel(40, uint16(scene.viewport+8)), beginFrame(1, 0), testThemeCommand(),
+			protocol.Command{Kind: protocol.CommandWindowContent, Window: scene.window(false)}, gutterFor(false), commitFrame(1))
+		return paintedGrid(model)
 	}
-	for model.foldMotion.animates(foldWindowID) {
-		model, _ = tick(model)
-	}
-	if got := foldLines(model); !slices.Equal(got, []uint32{3, 12}) {
-		t.Fatalf("settled fold targets %v; want the header's and the fold below", got)
-	}
+
+	t.Run("the fold mark of a moving row", func(t *testing.T) {
+		model := opening(t)
+		gutter, _ := model.windowGutter(foldWindowID)
+		model, out := pressMidReveal(t, model, gutterFoldCell(gutter), 8)
+		want := protocol.EncodeGUIFoldToggleAtLine(foldWindowID, 41, 12)
+		if sent := drainPackets(out); !slices.ContainsFunc(sent, func(packet []byte) bool { return bytes.Equal(packet, want) }) {
+			t.Fatalf("the fold mark press sent %x; want %x, the fold on the painted row", sent, want)
+		}
+		assertRevealEnded(t, model, committed(t))
+	})
+
+	t.Run("a line number of a moving row", func(t *testing.T) {
+		model, out := pressMidReveal(t, opening(t), 1, 8)
+		if index, id, offset := sentTextEvent(t, out); index != 12 || id != 13 || offset != 0 {
+			t.Fatalf("the line number press named store row %d (id %d) at %d; want the start of the painted row 12 (id 13)", index, id, offset)
+		}
+		assertRevealEnded(t, model, committed(t))
+	})
 }
 
 func TestFoldRevealLeavesNoStaleCachedRow(t *testing.T) {
@@ -568,7 +665,7 @@ func TestFoldCapsuleFadesOnlyWhereTheTerminalDrawsTheBlend(t *testing.T) {
 // so no real fold change trips a snap condition that a hand-made fixture would miss.
 func TestFoldRevealStartsOnTheBEAMsFoldFrames(t *testing.T) {
 	transcript := loadConformanceTranscript(t, "store/resident_fold_toggle_hidden_rows.json")
-	model := New(80, 24, nil)
+	model := animatedModel(80, 24)
 	started := 0
 	for i, step := range transcript.Steps {
 		if step.Kind != "frame" {
@@ -628,7 +725,7 @@ func TestFoldRevealWithResidentSemanticsKeepsTheCursorAndFadesIntoTheCursorLine(
 	for _, closed := range []bool{false, true} {
 		keyframe := scene.window(!closed)
 		keyframe.Geometry.TextRect.Col = 6
-		model := applyTo(t, New(40, uint16(scene.viewport+8), nil),
+		model := applyTo(t, animatedModel(40, uint16(scene.viewport+8)),
 			append(append([]protocol.Command{beginFrame(1, 0), testThemeCommand(), {Kind: protocol.CommandWindowContent, Window: keyframe}}, frame(!closed)...), commitFrame(1))...)
 		model.capabilities.Resolve(generated.TerminalFeatureTrueColor, true)
 		_, cursorY, _, ok := model.residentCursorPosition()

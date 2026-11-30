@@ -10,10 +10,11 @@ import (
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
 
-// A fold that opens or closes in view does not jump. Its hidden rows unroll beneath the header, or roll up into it, a
-// whole row per frame on the shared motion spring, and the header's capsule fades out or in. The BEAM has already
+// A fold that opens or closes in view does not jump. Its hidden rows unroll beneath the header, or roll up into it,
+// whole rows at a time on the shared motion spring, and the header's capsule fades out or in. The BEAM has already
 // committed the final store and hidden list; the animation only paints a different hidden list for a few frames, so
-// every frame is a valid screen of whole rows and any authoritative update or input shows the final state at once.
+// every frame is a valid screen of whole rows. An authoritative update, a key, a wheel or a resize shows the final
+// state at once; a pointer press first resolves against the frame on screen, then does the same.
 
 // foldMotion is the running reveal of one fold in one window. The zero value animates nothing.
 type foldMotion struct {
@@ -169,7 +170,7 @@ func (m *Model) beginFoldMotion(before foldBasis, window protocol.WindowContent,
 	if !ok {
 		return
 	}
-	motion.run = m.motion.start()
+	motion.run = m.motion.start(m.currentTime())
 	m.foldMotion = motion.paint(m.residentRows[window.ID].hidden)
 }
 
@@ -213,31 +214,29 @@ func ropeGetID(root *rowRope, index int) uint64 {
 // endFoldMotion drops the running reveal, so the next frame paints the committed state.
 func (m *Model) endFoldMotion() { m.foldMotion = foldMotion{} }
 
-// endFoldMotionForInput ends the reveal before input that acts on the screen is resolved, so a key, a paste, a
-// resize, a pointer press or a wheel always meets the final layout.
+// endFoldMotionForInput ends the reveal before input that acts on the whole screen is resolved, so a key, a paste, a
+// resize or a wheel always meets the final layout. A pointer press is not among them: it names the row painted under
+// the pointer, so it resolves against the reveal's frame and ends it afterwards (endFoldMotionAfterPress). Pointer
+// motion and releases resolve against the painted frame too, and leave the reveal running: the click that opens a
+// fold releases after the BEAM's answer has started the reveal, and that release must not stop it.
 func (m *Model) endFoldMotionForInput(msg tea.Msg) {
 	switch msg.(type) {
-	case tea.KeyPressMsg, tea.PasteMsg, tea.WindowSizeMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+	case tea.KeyPressMsg, tea.PasteMsg, tea.WindowSizeMsg, tea.MouseWheelMsg:
 		m.endFoldMotion()
 	}
 }
 
-// setFoldMotionAside takes the reveal out of the model while a pointer release or pointer motion is resolved, so
-// those also meet the final layout, and returns it to put back afterwards. A click that opens a fold releases after
-// the BEAM's answer has started the reveal, and that release must not stop it.
-func (m *Model) setFoldMotionAside(msg tea.Msg) (foldMotion, bool) {
-	switch msg.(type) {
-	case tea.MouseReleaseMsg, tea.MouseMotionMsg:
-		held := m.foldMotion
+// endFoldMotionAfterPress ends the reveal once a pointer press has been resolved against the frame it painted, so
+// the next frame shows the committed layout the BEAM will answer from.
+func (m *Model) endFoldMotionAfterPress(msg tea.Msg) {
+	if _, press := msg.(tea.MouseClickMsg); press {
 		m.endFoldMotion()
-		return held, held.run.animating()
 	}
-	return foldMotion{}, false
 }
 
 // advanceFoldMotion takes a frame tick of the running reveal.
 func (m *Model) advanceFoldMotion(msg motionTickMsg) {
-	if !m.foldMotion.run.receive(msg) {
+	if !m.foldMotion.run.receive(msg, m.currentTime()) {
 		return
 	}
 	store, ok := m.residentRows[m.foldMotion.window]
@@ -258,10 +257,53 @@ func (m Model) paintedStore(id uint16) (residentRows, bool) {
 	return store, ok
 }
 
-// foldMotionMoves reports whether a store row of a window is on its way to another screen row, so a pointer target
-// painted on it would not match the final layout.
-func (m Model) foldMotionMoves(window uint16, index int) bool {
-	return m.foldMotion.animates(window) && index >= m.foldMotion.start
+// revealGutterTextX returns the screen column where text starts on the row under a pointer in the gutter of a window
+// whose fold reveal is running. The BEAM places a gutter press at the start of the line it computes from the committed
+// layout, which a reveal paints differently, so such a press is sent instead as a text press at the start of the row
+// painted under the pointer.
+func (m Model) revealGutterTextX(screenX, screenY int) (int, bool) {
+	if !m.foldMotion.run.animating() || m.editorTextOccluded(screenX, screenY) {
+		return 0, false
+	}
+	if chat, ok := m.agentChat(); ok && chat.Visible {
+		return 0, false
+	}
+	bodyX, bodyY := m.layout.body.Translate(screenX, screenY)
+	id, ok := m.presentationScrollWindowAtBody(bodyX, bodyY)
+	if !ok || !m.foldMotion.animates(id) {
+		return 0, false
+	}
+	placement, ok := m.semanticWindowPlacement(m.windows[id])
+	gutter, hasGutter := m.windowGutter(id)
+	if !ok || !hasGutter {
+		return 0, false
+	}
+	textStart := placement.col + gutterRenderWidth(gutter)
+	if bodyX < placement.col || bodyX >= textStart {
+		return 0, false
+	}
+	return screenX + textStart - bodyX, true
+}
+
+// lineStartPressPlacesCursor reports whether a text press at the start of a target's painted row only places the
+// cursor there, as a gutter press does. A block decoration or a virtual line has no line start, and a fold header whose
+// capsule starts the row would open the fold, so a gutter press on those rows during a reveal sends nothing.
+func (m Model) lineStartPressPlacesCursor(target editorTextTarget) bool {
+	store, ok := m.paintedStore(target.windowID)
+	if !ok {
+		return false
+	}
+	row, ok := store.get(int(target.rowIndex))
+	switch {
+	case !ok:
+		return false
+	case row.Kind == protocol.WindowRowNormal:
+		return true
+	case row.Kind == protocol.WindowRowFoldStart:
+		capsule, hasCapsule := foldCapsuleColumn(row)
+		return !hasCapsule || capsule > 0
+	}
+	return false
 }
 
 // foldHeaderRow returns the row a window's store row paints this frame, and false when the reveal does not touch it.

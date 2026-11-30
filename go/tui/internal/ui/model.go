@@ -221,6 +221,11 @@ func New(width, height uint16, out chan<- []byte) Model {
 }
 
 func NewWithTransport(width, height uint16, out chan<- []byte, done <-chan struct{}) Model {
+	return newModel(width, height, out, done, os.Getenv)
+}
+
+// newModel builds a model that reads its environment-backed choices, such as reduced motion, through getenv.
+func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, getenv func(string) string) Model {
 	vp := viewport.New(viewport.WithWidth(int(width)), viewport.WithHeight(1))
 	m := Model{
 		width:                          int(width),
@@ -245,7 +250,7 @@ func NewWithTransport(width, height uint16, out chan<- []byte, done <-chan struc
 		lineCache:                      newLineCache(),
 		renderWork:                     &renderWorkCollector{},
 		localPresentation:              newLocalPresentation(),
-		motion:                         newMotionClock(os.Getenv),
+		motion:                         newMotionClock(getenv),
 		textPresentations:              map[uint16]uint64{},
 		pendingTextPresentationDiscard: map[textPresentationRef]struct{}{},
 		transcript:                     newResidentTranscript(),
@@ -409,7 +414,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.pendingClipboard = ""
 	m.observeTerminal(msg)
 	m.endFoldMotionForInput(msg)
-	heldFold, holdingFold := m.setFoldMotionAside(msg)
 	var cmd tea.Cmd
 	transitionNow := time.Time{}
 	switch msg := msg.(type) {
@@ -639,9 +643,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case port.LogMsg:
 		m.send(protocol.EncodeLogMessage(msg.Level, msg.Text))
 	}
-	if holdingFold {
-		m.foldMotion = heldFold
-	}
+	m.endFoldMotionAfterPress(msg)
 
 	if chat, ok := m.agentChat(); ok && m.agentAnimating(chat) && !m.agent.animationRunning {
 		m.agent.animationRunning = true

@@ -144,24 +144,24 @@ An animation that picks its own timer, curve and reduced-motion check drifts fro
 
 The helper owns four things:
 
-- **The spring.** A run drives a progress value from 0 to 1 on a critically damped [Harmonica](https://github.com/charmbracelet/harmonica) spring (damping ratio 1, angular frequency 48 rad/s). It never overshoots and settles on its 9th frame, 133 ms after the first.
-- **The frame rate.** `motionClock.schedule` returns a 60 fps `tea.Tick` only for a run that still moves and has no tick pending, so nothing ticks while nothing animates. Each tick carries its run's generation, and `motionRun.receive` ignores a tick from an earlier, interrupted run.
-- **The end.** A run ends when it is within 1% of the end and nearly at rest, or after 30 frames whatever happens, and then sits at exactly 1.
+- **The spring.** A run drives a progress value from 0 to 1 on a critically damped [Harmonica](https://github.com/charmbracelet/harmonica) spring (damping ratio 1, angular frequency 48 rad/s). It never overshoots and settles on its 9th step, 133 ms after it starts.
+- **The frame rate and the clock.** `motionClock.schedule` returns a 60 fps `tea.Tick` only for a run that still moves and has no tick pending, so nothing ticks while nothing animates. Progress follows wall time, not ticks: `motionRun.receive` takes the time the tick is handled and moves the spring one step for each whole 1/60 s since the run started, so a tick that arrives late catches up and a slow terminal shows fewer frames of a run that takes the same time. Each tick carries its run's generation, and `receive` ignores a tick from an earlier, interrupted run.
+- **The end.** A run ends when it is within 1% of the end and nearly at rest, or once 300 ms have passed since it started whatever happens, and then sits at exactly 1. A run that settles takes 133 ms, so only a stalled terminal meets the limit, and its next tick shows the end.
 - **Reduced motion.** `MINGA_REDUCE_MOTION` (`1`, `true`, `yes` or `on`) is read once at startup. With it set, `motionClock.enabled` is false and a started run has already settled, so a surface shows its final state at once. The agent working mark holds its first frame under the same switch.
 
 A surface keeps everything else: what the progress means, when to start, and when to stop. The fold reveal (`fold_motion.go`) is the first user and the pattern to copy:
 
 ```go
 // The frame that starts a run already moves; Update schedules the next tick.
-motion.run = m.motion.start()
+motion.run = m.motion.start(m.currentTime())
 m.foldMotion = motion.paint(store.hidden)
 ```
 
-An animation here is a local presentation transform (see [Ownership](https://github.com/jsmestad/minga/blob/main/AGENTS.md#ownership-what-the-beam-decides-vs-what-frontends-decide)). It never changes committed state, and the surface ends it before anything acts on the screen: a new committed frame for its window, a key, a pointer press or wheel, or a resize. The fold reveal paints a different hidden list over the committed store for a few frames. It fetches only the rows the viewport can show, offers no pointer target on a row that is still moving, and keeps its fading header out of the line cache. Wider adoption across the TUI is tracked in #4554.
+An animation here is a local presentation transform (see [Ownership](https://github.com/jsmestad/minga/blob/main/AGENTS.md#ownership-what-the-beam-decides-vs-what-frontends-decide)). It never changes committed state. A new committed frame for its window, a key, a paste, a wheel or a resize ends it before that input is resolved. Pointer input is normalized through the frame on screen, so it maps to the row the user saw: a press resolves its target from the painted layout (a text press names the painted row's store index and id, a gutter mark names the painted row's line), and only then ends the run. Pointer motion and releases also resolve from the painted layout and leave the run going. The fold reveal paints a different hidden list over the committed store for a few frames. It fetches only the rows the viewport can show and keeps its fading header out of the line cache. A press on a gutter cell other than a mark (a line number, a sign) is sent as a text press at the start of the painted row, because the BEAM would place a raw gutter press on the row its committed layout puts there. On a row where a press at the line start would do more than place the cursor (a block decoration, a virtual line, a fold header that starts with its capsule) such a press sends nothing until the run ends. Wider adoption across the TUI is tracked in #4554.
 
 ## Editor pointer input
 
-The TUI resolves text clicks and drags from the committed row store, terminal grapheme widths, clipping, and local scroll transform used to render the editor. It sends `editor_text_event` with the presentation ID, absolute row-store rank, row ID, and composed UTF-16 offset. The renderer maps that position to source bytes; the BEAM owns selection and editing behavior.
+The TUI resolves text clicks and drags from the committed row store, terminal grapheme widths, clipping, and local scroll transform used to render the editor. While a fold reveal runs, the painted hidden list stands in for the committed one, so a press names the row on screen (see [Motion](#motion)). It sends `editor_text_event` with the presentation ID, absolute row-store rank, row ID, and composed UTF-16 offset. The renderer maps that position to source bytes; the BEAM owns selection and editing behavior.
 
 The input model activates the final committed text presentation for each Bubble Tea update and discards presentations it can no longer use. These lifecycle messages stay ordered with pointer input. Drag capture stays with the originating editor pane until release, including release after a stale or missing target. Chrome and overlays retain their input precedence. See [the input ownership contract](ARCHITECTURE.md#the-input-rule) and [the wire format](PROTOCOL.md#0x1e-editor_text_event).
 

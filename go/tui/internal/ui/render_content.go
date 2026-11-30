@@ -338,8 +338,8 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			if hasRow {
 				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted.rows[:min(height, len(painted.rows))])
 			}
-			// A row a fold reveal is moving offers no pointer target: the pointer resolves against the final layout.
-			if gutterHits != nil && !m.foldMotionMoves(window.ID, sourceRowIndex) {
+			// During a fold reveal each target names the row painted here, so a press acts on the row the user saw.
+			if gutterHits != nil {
 				if twist.ink != 0 {
 					*gutterHits = append(*gutterHits, gutterActHit{
 						x: x + gutterWidth - 1, y: y + rowIndex, glyph: gutterTwistVariant(twist.ink).Token().Glyph,
