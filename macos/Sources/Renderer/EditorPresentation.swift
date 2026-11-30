@@ -55,6 +55,12 @@ struct FoldMotionFrame: Sendable {
         return min(paneBottom, originPx + (Float(headerRow + 1) + gapRows) * pitchPx)
     }
 
+    /// Pixels from the top of `row` to the gap's bottom edge, or nil when `row` is not one of the fold's rows. Anything drawn on a fold row stops there.
+    func gapBottomBelowRowTopPx(row: Int, pitchPx: Float) -> Float? {
+        guard isBodyRow(row) else { return nil }
+        return (Float(headerRow + 1) + gapRows - Float(row)) * pitchPx
+    }
+
     /// The row of the committed content that `row` of `content` is, or nil for a fold row the committed content hides.
     func committedRow(_ row: Int) -> Int? {
         if row <= headerRow { return row }
@@ -242,7 +248,7 @@ struct PresentedEditorGeometry: Sendable {
         case head(OutboundAction)
     }
 
-    /// A closed fold's capsule and hidden-line count as drawn, in view points. Nothing hit-tests them (the BEAM decides
+    /// A closed fold's capsule and hidden-line count as the committed frame draws them, in view points, even while a fold is in motion. Nothing hit-tests them (the BEAM decides
     /// a capsule click from the row it sent); the storyboard's layout audit measures them (docs/design/anatomy.md, Folds).
     struct FoldSummary: Sendable, Equatable {
         /// The capsule's pill, clipped to the pane.

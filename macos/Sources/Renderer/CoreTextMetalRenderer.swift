@@ -760,10 +760,13 @@ final class CoreTextMetalRenderer {
         )
         // The cursor animates toward its committed place, so a fold in motion never retargets it; the draw passes move it with its row by this many pixels.
         var cursorFoldShiftPx: Float = 0
+        // A cursor on a fold row in motion shows only inside the fold's open part, like its row; this is that edge, before the presentation offset.
+        var cursorFoldClipBottomPx: Float = .infinity
         if let cursor = resolvedCursor, let motion = foldMotion, cursor.windowId == motion.windowId,
            let shift = Self.cursorFoldShift(preparedSurfaces: preparedSurfaces, motion: motion, pitchPx: displayCellH * scale) {
             resolvedCursor = RenderCursor(x: cursor.x, y: cursor.y + shift.toCommitted, shape: cursor.shape, windowId: cursor.windowId)
             cursorFoldShiftPx = shift.drawn
+            if let gapBelow = shift.gapBelowRowPx { cursorFoldClipBottomPx = cursor.y + gapBelow }
         }
         var textPanes: [PresentedTextLayout.Pane] = []
         let activeSurface = renderingPrompt ? surfaces.first : snapshot.activeSurface
@@ -1751,7 +1754,7 @@ final class CoreTextMetalRenderer {
             }
             var shouldDrawCursor = true
             if let cursorWindowBounds, let cursorBounds {
-                if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: cursorWidth, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cursorY, height: cursorHeight, top: cursorBounds.top, bottom: cursorBounds.bottom) {
+                if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: cursorWidth, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cursorY, height: cursorHeight, top: cursorBounds.top, bottom: min(cursorBounds.bottom, cursorFoldClipBottomPx - cursorScrollOffsetPx.y)) {
                     cursorQuad.position = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.x), CoreTextMetalRenderer.snapToPixel(clipped.y))
                     cursorQuad.size = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.width), CoreTextMetalRenderer.snapToPixel(clipped.height))
                 } else {
@@ -1942,7 +1945,7 @@ final class CoreTextMetalRenderer {
                 let beamWidth: Float = 2.0 * scale
                 let beamHeight = CoreTextMetalRenderer.snapToPixel(displayCellH * scale)
                 if let cursorWindowBounds, let cursorBounds {
-                    if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: beamWidth, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cursorY, height: beamHeight, top: cursorBounds.top, bottom: cursorBounds.bottom) {
+                    if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: beamWidth, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cursorY, height: beamHeight, top: cursorBounds.top, bottom: min(cursorBounds.bottom, cursorFoldClipBottomPx - cursorScrollOffsetPx.y)) {
                         cursorQuad.position = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.x), CoreTextMetalRenderer.snapToPixel(clipped.y))
                         cursorQuad.size = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.width), CoreTextMetalRenderer.snapToPixel(clipped.height))
                     } else {
@@ -1957,7 +1960,7 @@ final class CoreTextMetalRenderer {
                 let ulHeight: Float = 2.0 * scale
                 let cellBottom = cursorY + displayCellH * scale
                 if let cursorWindowBounds, let cursorBounds {
-                    if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: cellW * scale, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cellBottom - ulHeight, height: ulHeight, top: cursorBounds.top, bottom: cursorBounds.bottom) {
+                    if let horizontal = CoreTextMetalRenderer.clipHorizontalRect(x: cursorX, width: cellW * scale, left: cursorWindowBounds.x, right: cursorWindowBounds.x + cursorWindowBounds.width), let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: cellBottom - ulHeight, height: ulHeight, top: cursorBounds.top, bottom: min(cursorBounds.bottom, cursorFoldClipBottomPx - cursorScrollOffsetPx.y)) {
                         cursorQuad.position = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.x), CoreTextMetalRenderer.snapToPixel(clipped.y))
                         cursorQuad.size = SIMD2<Float>(CoreTextMetalRenderer.snapToPixel(horizontal.width), CoreTextMetalRenderer.snapToPixel(clipped.height))
                     } else {
@@ -2801,17 +2804,17 @@ final class CoreTextMetalRenderer {
         quads.append(quad)
     }
 
-    /// For a resident cursor in a window whose fold moves: pixels from the cursor's motion-free row to its committed place, and from its committed place to where its row draws now.
+    /// For a resident cursor in a window whose fold moves: pixels from the cursor's motion-free row to its committed place, from its committed place to where its row draws now, and from its row's top to the open part's bottom when its row is a fold row.
     static func cursorFoldShift(
         preparedSurfaces: [PreparedPresentedSurface], motion: FoldMotionFrame, pitchPx: Float
-    ) -> (toCommitted: Float, drawn: Float)? {
+    ) -> (toCommitted: Float, drawn: Float, gapBelowRowPx: Float?)? {
         guard let prepared = preparedSurfaces.first(where: { $0.windowId == motion.windowId }),
               let semantics = prepared.surface.residentSemantics,
               let rank = motion.content.hiddenRows.visibleRank(ofStoreIndex: Int(semantics.cursor.row)) else { return nil }
         let row = rank - prepared.slice.originRank
         guard let committed = motion.committedShiftPx(row: row, pitchPx: pitchPx) else { return nil }
         let shift = motion.shiftPx(row: row, pitchPx: pitchPx)
-        return (shift + committed, -committed)
+        return (shift + committed, -committed, motion.gapBottomBelowRowTopPx(row: row, pitchPx: pitchPx))
     }
 
     /// The surface to draw for `surface`: its committed content, or while its fold moves, the content that shows the fold's rows.
@@ -2887,7 +2890,7 @@ final class CoreTextMetalRenderer {
         )
     }
 
-    /// A drawn capsule and the hidden-line count after it, in view points: the count is its span's cells over the row,
+    /// A capsule's pixel quad and the hidden-line count after it, in view points: the count is its span's cells over the row,
     /// clipped to the pane. The capsule's span is the row's last but one, the count's its last (`foldCapsuleSpan`).
     nonisolated static func foldSummary(
         capsule: CGRect, row: GUIVisualRow, rowOriginX: Float, rowY: Float, rowHeight: Float,

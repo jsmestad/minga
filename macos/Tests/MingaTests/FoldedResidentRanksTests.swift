@@ -908,6 +908,9 @@ struct HiddenRowRangesTests {
         // A fold row shows only inside the gap: with 10 px rows the gap ends 110 + gap px down.
         #expect(abs(frame.clipBottomPx(row: 12, originPx: 0, pitchPx: 10, paneBottom: 1000) - (110 + 60 * eased)) < 0.001)
         #expect(frame.clipBottomPx(row: 17, originPx: 0, pitchPx: 10, paneBottom: 1000) == 1000)
+        // A cursor on a fold row stops at the same edge, which sits gap - 10 px below row 12's top at 120 px.
+        #expect(abs(try #require(frame.gapBottomBelowRowTopPx(row: 12, pitchPx: 10)) - (60 * eased - 10)) < 0.001)
+        #expect(frame.gapBottomBelowRowTopPx(row: 10, pitchPx: 10) == nil && frame.gapBottomBelowRowTopPx(row: 17, pitchPx: 10) == nil)
         #expect(abs(frame.capsuleOpacity - (1 - eased)) < 0.0001)
         #expect(abs(frame.capsuleScale - (0.6 + 0.4 * (1 - eased))) < 0.0001)
         #expect(abs(frame.markTurn - eased) < 0.0001)

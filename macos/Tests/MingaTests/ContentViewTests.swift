@@ -1859,9 +1859,8 @@ struct ContentViewTests {
         #expect(fixture.view.cursorAnimationRedrawRequestCount == 1, "A failed attempt must not re-run every vsync")
     }
 
-    @Test("a fold that opens in a row splice animates on the next draw, and newer content for its window ends it")
-    func foldTransitionStartsAndEnds() throws {
-        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+    /// Commits a window with a closed fold over lines 10 to 16, then the A2 the BEAM sends for `zo` on line 10, and draws both, so the fold is opening.
+    private func openFoldInMotion(_ fixture: NativeSaturationFixture) throws -> FoldTransition {
         let closed = FoldedResidentFixture(
             plan: Array(repeating: .line, count: 10) + [.fold(7)] + Array(repeating: .line, count: 13), viewportRows: 20
         )
@@ -1886,7 +1885,13 @@ struct ContentViewTests {
         )))
         fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         fixture.view.draw(fixture.view.bounds)
-        let transition = try #require(fixture.view.foldTransition)
+        return try #require(fixture.view.foldTransition)
+    }
+
+    @Test("a fold that opens in a row splice animates on the next draw, and newer content for its window ends it")
+    func foldTransitionStartsAndEnds() throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        let transition = try openFoldInMotion(fixture)
         #expect(transition.opens)
         #expect(transition.bodyRows == 6)
 
@@ -1898,6 +1903,42 @@ struct ContentViewTests {
         fixture.dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
         fixture.view.draw(fixture.view.bounds)
         #expect(fixture.view.foldTransition == nil)
+    }
+
+    /// A pointer or window event that acts on the committed layout, so it ends a fold in motion.
+    enum FoldInterruption: String, CaseIterable, CustomTestStringConvertible {
+        case press, rightPress, middlePress, wheel, resize
+
+        var testDescription: String { rawValue }
+    }
+
+    /// Sends `interruption` to `view` at a point inside its text.
+    private func interrupt(_ view: EditorNSView, with interruption: FoldInterruption) throws {
+        let point = NSPoint(x: view.cellWidth * 20, y: view.bounds.height - view.cellHeight * 4)
+        switch interruption {
+        case .press:
+            view.mouseDown(with: try #require(mouseEvent(type: .leftMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .rightPress:
+            view.rightMouseDown(with: try #require(mouseEvent(type: .rightMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .middlePress:
+            view.otherMouseDown(with: try #require(mouseEvent(type: .otherMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .wheel:
+            view.scrollWheel(with: MountedPreciseScrollEvent(locationInWindow: point, windowNumber: 0, deltaY: -12, phase: .began))
+        case .resize:
+            view.setFrameSize(NSSize(width: view.frame.width - 40, height: view.frame.height - 30))
+        }
+    }
+
+    @Test("a press, a wheel or trackpad scroll and a resize end a fold in motion at its final state", arguments: FoldInterruption.allCases)
+    func foldTransitionEndsOnInterruption(_ interruption: FoldInterruption) throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        _ = try openFoldInMotion(fixture)
+
+        try interrupt(fixture.view, with: interruption)
+        #expect(fixture.view.foldTransition == nil, "\(interruption) ends the motion")
+        // The committed content is the content the window drew last, so the next draw shows it without starting the motion again.
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil, "\(interruption) leaves the committed frame")
     }
 
     @Test("draw reconciles a live trackpad prediction against its captured committed snapshot exactly once")

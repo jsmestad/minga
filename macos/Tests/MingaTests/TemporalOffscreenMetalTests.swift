@@ -631,14 +631,14 @@ struct TemporalOffscreenMetalTests {
         return try #require(previous.applyingRowsDelta(delta))
     }
 
-    /// Resident semantics for the strip: the cursor and cursor line on `end` (store row 8), an indent guide on the body, and an error and an annotation on `end`.
-    private func foldStripSemantics(for content: GUIWindowContent) throws -> ResidentSemanticStore {
+    /// Resident semantics for the strip: the cursor and cursor line on `cursorRow` (`end`, store row 8, unless told otherwise), an indent guide on the body, and an error and an annotation on `end`.
+    private func foldStripSemantics(for content: GUIWindowContent, cursorRow: UInt32 = 8) throws -> ResidentSemanticStore {
         let count = UInt32(content.rowStore.count)
         let update = GUIResidentSemanticsUpdate(
             version: 1, mode: 0, windowId: 1, contentEpoch: 3, baseRevision: 0, revision: 1, targetRowRevision: 1,
             rowCount: count, firstRowId: 1, lastRowId: UInt64(count),
-            cursor: GUIResidentCursor(eligible: true, row: 8, col: 1),
-            cursorline: GUIResidentCursorline(row: 8, bg: Self.frappeCursorline),
+            cursor: GUIResidentCursor(eligible: true, row: cursorRow, col: 1),
+            cursorline: GUIResidentCursorline(row: cursorRow, bg: Self.frappeCursorline),
             selection: nil, tabWidth: 2, activeGuideCol: 0, guideCols: [0], rowSplices: [],
             guideReplacements: [GUIResidentGuideReplacement(start: 0, end: count, runs: [
                 GUIResidentGuideRun(start: 0, end: 2, level: 0),
@@ -790,6 +790,30 @@ struct TemporalOffscreenMetalTests {
         #expect(differingPixels(marked[0], marksBefore.image, rows: 0..<rows, rowPitch: pitch) == 0)
         #expect(differingPixels(marked[2], marksAfter.image, rows: 0..<rows, rowPitch: pitch) == 0)
         #expect(differingPixels(marked[1], marksAfter.image, rows: 2..<rows, rowPitch: pitch) > 0)
+    }
+
+    @Test("a cursor on a row an opening fold reveals shows only inside the fold's open part")
+    @MainActor
+    func revealedCursorClipsToTheGap() async throws {
+        let previous = try foldStripContent(closed: true)
+        let next = try foldStripSplice(from: previous, closing: false)
+        let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
+        let motion = transition.frame(at: 0.25 * FoldTransition.duration)
+        // A quarter into the opening the gap is 3.47 rows, so its edge cuts through row 5, the fold's fourth line.
+        let gapEnd = Float(motion.headerRow + 1) + motion.gapRows
+        #expect(gapEnd > 5 && gapEnd < 6)
+        guard let revealed = try await renderFoldStripFrame(
+                  name: "macos-fold-open-cursor-revealed-25", content: next, gutter: try foldStripGutter(closed: false),
+                  motion: motion, semantics: try foldStripSemantics(for: next, cursorRow: 5)),
+              let above = try await renderFoldStripFrame(
+                  name: "macos-fold-open-cursor-above-25", content: next, gutter: try foldStripGutter(closed: false),
+                  motion: motion, semantics: try foldStripSemantics(for: next, cursorRow: 0))
+        else { return }
+        let pitch = revealed.rowPitch
+        // Inside the open part the cursor and its line show on row 5.
+        #expect(differingPixels(revealed.image, above.image, rows: 5..<gapEnd, rowPitch: pitch) > 0)
+        // Below the edge, where `end` slides up, nothing of them draws; two pixels allow for snapping the cursor to the pixel grid.
+        #expect(differingPixels(revealed.image, above.image, rows: (gapEnd + 2 / pitch)..<6, rowPitch: pitch) == 0)
     }
 
     private func horizontalGeometry(cols: UInt16, rows: UInt16, left: UInt16) -> GUIPaneGeometry {
