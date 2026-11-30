@@ -261,6 +261,55 @@ jobs:
           MINGA_NATIVE_ACTIVATION_DIAGNOSTIC=passive bash after/scripts/preview.sh --all 2>&1 \
             | tee "$RUNNER_TEMP/chrome-previews/after.log"
 
+      - name: Compare isolated Agent startup with and without saved window state
+        if: ${{ failure() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/diag/spine-metal-presented-control-4508' }}
+        timeout-minutes: 1
+        working-directory: after
+        run: |
+          test "$GITHUB_REF" = refs/heads/diag/spine-metal-presented-control-4508 || exit 0
+          test "$RUNNER_ENVIRONMENT" = github-hosted || exit 1
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          binary = Path("macos/DerivedData/PreviewHost/Build/Products/Debug/PreviewHost.app/Contents/MacOS/PreviewHost").resolve()
+          temp = Path(os.environ["RUNNER_TEMP"])
+          root = temp / "agent-startup-control-private"
+          summary = temp / "chrome-previews" / "agent-startup-control.json"
+          summary.parent.mkdir(parents=True, exist_ok=True)
+          if not binary.is_file():
+              summary.write_text(json.dumps({"not_run": "The original after capture did not build PreviewHost."}) + "\n")
+              raise SystemExit(0)
+          root.mkdir()
+          outcomes = {}
+          for name, args in (("default", []), ("ignore-saved-state", ["-ApplePersistenceIgnoreState", "YES"])):
+              directory = root / name
+              directory.mkdir()
+              env = dict(os.environ, MINGA_STARTUP_TIMER="1", MINGA_NATIVE_ACTIVATION_DIAGNOSTIC="passive",
+                         PREVIEW_EAGER_LAYOUT="1", PREVIEW_VIEW="AgentChromeView", PREVIEW_AGENT_WIDTH="1200",
+                         PREVIEW_THEME="doom-one", PREVIEW_OUTPUT_NAME="AgentChromeView", PREVIEW_OUTPUT_DIR=str(directory),
+                         PREVIEW_BUILD_CONFIGURATION="Debug", LC_ALL="en_US.UTF-8", TZ="UTC")
+              with (directory / "stdout.log").open("wb") as stdout, (directory / "stderr.log").open("wb") as stderr:
+                  try:
+                      status = subprocess.run([str(binary), *args], env=env, stdout=stdout, stderr=stderr, timeout=20).returncode
+                  except subprocess.TimeoutExpired:
+                      status = "timeout"
+              meta_path = directory / "AgentChromeView.json"
+              meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
+              stderr = (directory / "stderr.log").read_text(errors="replace")
+              timestamps = re.findall(r"drawable_presented .*?frame=(\d+) presented_time=([0-9.]+)", stderr)
+              outcome = {"exit": status, "frame": meta.get("editor_frame"),
+                         "transport": meta.get("transport"), "png": (directory / "AgentChromeView.png").is_file(),
+                         "positive_frame_1_timestamps": [float(at) for frame, at in timestamps
+                                                         if frame == "1" and float(at) > 0]}
+              outcomes[name] = outcome
+              print(name, json.dumps(outcome), flush=True)
+          summary.write_text(json.dumps(outcomes, indent=2) + "\n")
+          PY
+
       - name: Compare marked prompt window and displayed composition
         if: ${{ !cancelled() }}
         run: |
