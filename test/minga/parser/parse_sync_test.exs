@@ -105,9 +105,76 @@ defmodule Minga.Parser.ParseSyncTest do
     Port.close(port)
   end
 
+  test "a request on an unedited buffer waits for its first parse while another buffer holds admission" do
+    port = open_port()
+    first = self()
+    second = start_forwarder()
+    {_first_id, work} = register_buffer(first)
+    {second_id, work} = register_buffer(work, second)
+
+    work = ParseSync.pump(work, port, first)
+    assert_receive {:request_sync_snapshot, :full, ^first, first_token}
+    work = ParseSync.pump(work, port, second)
+    refute_received {:forwarded, {:request_sync_snapshot, _, _, _}}
+
+    from = {first, make_ref()}
+
+    assert {:noreply, requests} =
+             RequestHandler.enqueue(
+               port,
+               work.buffers,
+               work.requests,
+               second,
+               from,
+               10_000,
+               &Protocol.encode_request_indent(&1, &2, 0)
+             )
+
+    assert_receive {:forwarded, {:request_sync_snapshot, 0, ^first, request_token}}
+
+    unedited = %SyncSnapshot{
+      buffer: second,
+      token: request_token,
+      version: 1,
+      sequence: 0,
+      changes: :unchanged
+    }
+
+    work =
+      work
+      |> ParseSync.put_requests(requests)
+      |> ParseSync.handle_snapshot(port, unedited)
+
+    # The parser has no tree for the second buffer yet, so the request is not written.
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    work = ParseSync.handle_snapshot(work, port, full_snapshot(first, first_token))
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, first, 1)
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    assert_receive {:forwarded, {:request_sync_snapshot, :full, ^first, second_token}}
+    second_full = %{full_snapshot(second, second_token) | sequence: 0}
+    work = ParseSync.handle_snapshot(work, port, second_full)
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, second, 2)
+
+    assert {%{from: ^from, token: ^request_token}, _requests} =
+             RequestState.pop_in_flight(work.requests, 1)
+
+    request_frame =
+      Protocol.encode_set_budget(work.budgets.request_ms) <>
+        Protocol.encode_request_indent(second_id, 1, 0)
+
+    assert_receive {^port, {:data, ^request_frame}}
+
+    ParseSync.port_lost(work)
+    Port.close(port)
+  end
+
   test "a failed request write replies once and leaves its wire ID available" do
     buffer = self()
-    {id, work} = register_buffer(buffer)
+    {id, work} = register_parsed_buffer(buffer)
     failed_token = make_ref()
     failed_tag = make_ref()
     requests = fenced_request(work.requests, buffer, failed_token, failed_tag)
@@ -204,11 +271,38 @@ defmodule Minga.Parser.ParseSyncTest do
     requests
   end
 
-  defp register_buffer(buffer) do
-    work = %ParseSync{}
+  defp register_buffer(work \\ %ParseSync{}, buffer) do
     config = %BufferConfig{language: "elixir"}
     {id, :new, buffers} = BufferRegistry.register(work.buffers, buffer, config, 0)
     {id, ParseSync.put_buffers(work, buffers)}
+  end
+
+  # A registration whose first full parse has completed, so the parser has its tree and its requests can be written.
+  defp register_parsed_buffer(buffer) do
+    {id, work} = register_buffer(buffer)
+    {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
+
+    {:ok, parsed} =
+      registration
+      |> BufferRegistration.await_snapshot(make_ref())
+      |> BufferRegistration.begin_parse(1, 0, true)
+      |> BufferRegistration.complete_parse(1)
+
+    {id, ParseSync.put_buffers(work, BufferRegistry.put(work.buffers, buffer, parsed))}
+  end
+
+  # Stands in for a second buffer process. It forwards what the parser sync sends it to the test, which replies.
+  defp start_forwarder do
+    test = self()
+    spawn_link(fn -> forward(test) end)
+  end
+
+  defp forward(test) do
+    receive do
+      message ->
+        send(test, {:forwarded, message})
+        forward(test)
+    end
   end
 
   defp full_snapshot(buffer, token) do
