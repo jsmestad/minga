@@ -1,18 +1,19 @@
-# Frame time for streamed edits on a real frontend (#4397, AC 6).
+# Frame time for streamed edits on a real frontend (#4397, #4387).
 #
-# Start the editor as a named node with the development launcher, which uses a private profile. Build first
-# without ERL_FLAGS: the flag names every VM the build starts, and they collide.
+# A appends; D writes two sections of a folded buffer; E does the same and evicts 10,000 rows. Writers flush at 30 Hz each.
+# Build the app and the selected renderer from this checkout. Keep the pinned toolchain binaries on PATH when using a private HOME.
+# Choose `gui` and a compatible Minga app executable, or `tui` and `priv/minga-renderer-go` from a 160×50 PTY.
 #
-#     python3 -c "open('/tmp/big.txt','w').write(''.join(f'line {i}\n' for i in range(50000)))"
-#     make xcodegen-generate native.support
-#     mix swift.build -- -project macos/Minga.xcodeproj -scheme Minga -configuration Debug \
-#       -derivedDataPath macos/DerivedData -destination "platform=macOS,arch=$(uname -m)" build
-#     MINGA_SKIP_NATIVE_LAUNCH_BUILD=1 ERL_FLAGS="-sname mbench -setcookie mbenchcookie" bin/minga-mac /tmp/big.txt
+#     profile=$(mktemp -d)
+#     mkdir -p "$profile"/{home,config,data,state,cache,tmp}
+#     python3 -c 'import pathlib,sys; pathlib.Path(sys.argv[1]).write_text("".join(f"run row {n}\n" for n in range(50_000)))' "$profile/run.txt"
+#     env HOME="$profile/home" TMPDIR="$profile/tmp" MIX_ENV=test MINGA_GUI_RENDERER="$renderer" \
+#       BENCH_XDG_CONFIG_HOME="$profile/config" BENCH_XDG_DATA_HOME="$profile/data" \
+#       BENCH_XDG_STATE_HOME="$profile/state" BENCH_XDG_CACHE_HOME="$profile/cache" \
+#       mix run --no-start --no-compile bench/run_buffer_live_launch.exs -- "$frontend" "$profile/run.txt" "$profile/result.json" E 3
 #
-# For the terminal frontend, build with `mix native.build.tui` and launch `bin/minga` the same way inside a
-# pseudo-terminal, for example `script -q /dev/null sh -c 'stty rows 50 cols 160; exec bin/minga /tmp/big.txt'`.
-#
-# Then, from another shell, once the window is up:
+# Repeat with a fresh profile for each case. The launcher disables wrap and waits for a real frame acknowledgement before measuring.
+# The older remote command below still runs on an already started editor with the fixture open and wrap disabled. BENCH_SECONDS changes its 10-second duration.
 #
 #     elixir --sname ctl --cookie mbenchcookie bench/run_buffer_live.exs mbench B
 #
@@ -22,6 +23,7 @@
 node = :"#{node_name}@#{host}"
 true = Node.connect(node)
 script = File.read!(Path.join(__DIR__, "run_buffer_live_remote.exs"))
-binding = [scenario: scenario, hz: 30, seconds: 10, mid: 10_500]
+seconds = String.to_integer(System.get_env("BENCH_SECONDS", "10"))
+binding = [scenario: scenario, hz: 30, seconds: seconds, mid: 10_500]
 {result, _binding} = :rpc.call(node, Code, :eval_string, [script, binding], 120_000)
 IO.puts(:rpc.call(node, JSON, :encode!, [result]))
