@@ -166,6 +166,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Opening a recent project from Home activates the Project service that belongs to that editor.
 - If a new syntax grammar is unavailable, the buffer keeps highlighting with its last working grammar. Highlighting in other buffers continues without restarting the parser.
 - Opening the file tree, expanding folders, and revealing the active file no longer wait for a directory scan. If the tree has too many rows or levels to display, the sidebar shows an error instead of dropping the editor frame.
 - The file tree shows the delete confirmation without counting a folder's contents. Creating an item in the last empty folder now shows a name field.

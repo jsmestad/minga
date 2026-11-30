@@ -139,7 +139,11 @@ defmodule Minga.Test.Storyboard.Session do
     {theme_opts, theme_children} = theme_opts(Keyword.get(opts, :theme))
 
     {project_opts, project_children} =
-      project_opts(Keyword.get(opts, :directory_workspace, false) or is_list(inventory), root)
+      project_opts(
+        Keyword.get(opts, :directory_workspace, false) or is_list(inventory),
+        place,
+        root
+      )
 
     ctx =
       EditorCase.start_editor(
@@ -419,10 +423,13 @@ defmodule Minga.Test.Storyboard.Session do
     :ok
   end
 
-  @spec project_opts(boolean(), Path.t()) :: {keyword(), [term()]}
-  defp project_opts(false, _root), do: {[], []}
+  @spec project_opts(boolean(), atom(), Path.t()) :: {keyword(), [term()]}
+  defp project_opts(true, _place, root), do: isolated_project(root, Minga.Project.SlowFileFind)
+  defp project_opts(false, :outside, _root), do: isolated_project(nil, Minga.Project.FileFind)
+  defp project_opts(false, _place, _root), do: {[], []}
 
-  defp project_opts(true, root) do
+  @spec isolated_project(Path.t() | nil, module()) :: {keyword(), [term()]}
+  defp isolated_project(root, file_find_module) do
     id = make_ref()
     name = :"storyboard_project_#{System.unique_integer([:positive])}"
 
@@ -433,7 +440,7 @@ defmodule Minga.Test.Storyboard.Session do
          subscribe: false,
          command_frecency: %{},
          startup_directory: root,
-         file_find_module: Minga.Project.SlowFileFind},
+         file_find_module: file_find_module},
         id: id
       )
 
