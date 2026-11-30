@@ -59,6 +59,7 @@ func TestStoryboardRenders(t *testing.T) {
 	for _, path := range paths {
 		rel, _ := filepath.Rel(transcripts, path)
 		t.Run(strings.TrimSuffix(rel, ".json"), func(t *testing.T) {
+			t.Parallel()
 			transcript := loadStoryboardTranscript(t, path)
 			frame, parts := renderStoryboardTranscript(t, transcript)
 			name := strings.TrimSuffix(filepath.Base(path), ".json") + ".txt"
