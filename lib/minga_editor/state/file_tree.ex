@@ -226,7 +226,13 @@ defmodule MingaEditor.State.FileTree do
     }
   end
 
-  @doc "Installs a loading topology with no actionable rows while a scan is in flight."
+  @doc """
+  Installs a topology whose listings a scan is about to read.
+
+  A tree laid out from resident listings stays visible and actionable while the
+  scan reads the directories it is missing. Only a tree with no layout yet, such
+  as one whose root was never read, shows the loading state.
+  """
   @spec begin_loading_scan(t(), FileTree.t(), keyword()) :: t()
   def begin_loading_scan(%__MODULE__{} = ft, %FileTree{} = tree, opts) do
     refresh =
@@ -236,13 +242,35 @@ defmodule MingaEditor.State.FileTree do
         Keyword.get(opts, :creation)
       )
 
+    content = if FileTree.resident?(tree), do: content_for_tree(tree), else: loading_content(tree)
+
     %{
       ft
-      | content: loading_content(tree),
+      | content: content,
         interaction: :browse,
         refresh: refresh,
         filter_request: nil
     }
+  end
+
+  @doc """
+  Installs rows laid out again from resident listings, with no scan.
+
+  Watcher intent is retargeted only when the expanded directories changed.
+  Returns whether it was, so the caller knows to synchronize watchers.
+  """
+  @spec replace_layout(t(), FileTree.t()) :: {:unchanged | :retargeted, t()}
+  def replace_layout(%__MODULE__{} = ft, %FileTree{} = tree) do
+    content = content_for_tree(tree)
+
+    case tree(ft) do
+      %FileTree{expanded: expanded} when expanded == tree.expanded ->
+        {:unchanged, %{ft | content: content, tree_width: tree.width}}
+
+      _changed ->
+        watchers = Watchers.retarget(ft.watchers, current_tree_roots(ft), tree)
+        {:retargeted, %{ft | content: content, tree_width: tree.width, watchers: watchers}}
+    end
   end
 
   @doc "Returns the topology intent retained across refresh retries."
@@ -442,17 +470,34 @@ defmodule MingaEditor.State.FileTree do
     {attempt, %{ft | refresh: refresh}}
   end
 
-  @doc "Atomically accepts a current refresh result or identifies why it cannot apply."
-  @spec accept_refresh_result(t(), String.t(), Refresh.request_token(), FileTree.t()) ::
-          {:accepted | :closed | :rerooted | :stale, t()}
-  def accept_refresh_result(%__MODULE__{} = ft, root, token, %FileTree{} = refreshed_tree)
+  @doc """
+  Atomically accepts a current refresh result or identifies why it cannot apply.
+
+  An unfiltered result merges its listings into the live tree, which keeps the
+  expansion and selection the user changed while the scan ran. `selection_path`
+  is the scan's requested selection, applied when that path is now visible.
+  """
+  @spec accept_refresh_result(
+          t(),
+          String.t(),
+          Refresh.request_token(),
+          FileTree.t(),
+          String.t() | nil
+        ) :: {:accepted | :closed | :rerooted | :stale, t()}
+  def accept_refresh_result(
+        %__MODULE__{} = ft,
+        root,
+        token,
+        %FileTree{} = refreshed_tree,
+        selection_path \\ nil
+      )
       when is_binary(root) and is_reference(token) do
     case Refresh.request_finished(ft.refresh, root, token) do
       {:stale, refresh} ->
         {:stale, %{ft | refresh: refresh}}
 
       {:current, refresh} ->
-        accept_current_refresh(%{ft | refresh: refresh}, root, refreshed_tree)
+        accept_current_refresh(%{ft | refresh: refresh}, root, refreshed_tree, selection_path)
     end
   end
 
@@ -755,12 +800,13 @@ defmodule MingaEditor.State.FileTree do
     end
   end
 
-  @spec accept_current_refresh(t(), String.t(), FileTree.t()) ::
+  @spec accept_current_refresh(t(), String.t(), FileTree.t(), String.t() | nil) ::
           {:accepted | :closed | :rerooted | :stale, t()}
   defp accept_current_refresh(
          %__MODULE__{} = ft,
          root,
-         %FileTree{root: result_root} = refreshed_tree
+         %FileTree{root: result_root} = refreshed_tree,
+         selection_path
        ) do
     expanded_root = Path.expand(root)
 
@@ -785,7 +831,7 @@ defmodule MingaEditor.State.FileTree do
             {:stale, ft}
 
           {true, true, true, true} ->
-            refreshed_tree = preserve_refresh_selection(refreshed_tree, live_tree)
+            refreshed_tree = settle_refresh(live_tree, refreshed_tree, selection_path)
             ft = cancel_creation_for_missing_parent(ft, refreshed_tree)
             {:accepted, replace_tree(ft, refreshed_tree)}
         end
@@ -804,6 +850,30 @@ defmodule MingaEditor.State.FileTree do
   end
 
   defp cancel_creation_for_missing_parent(ft, _tree), do: ft
+
+  # A listing scan carries directory listings, not authority over expansion:
+  # merge them into the live tree. A filtered scan, or any result that carries
+  # only rows, replaces the tree as a whole.
+  @spec settle_refresh(FileTree.t(), FileTree.t(), String.t() | nil) :: FileTree.t()
+  defp settle_refresh(%FileTree{} = live_tree, %FileTree{} = refreshed_tree, selection_path) do
+    if FileTree.filtered?(live_tree) or not FileTree.resident?(refreshed_tree) do
+      preserve_refresh_selection(refreshed_tree, live_tree)
+    else
+      live_tree
+      |> FileTree.merge_scan(refreshed_tree)
+      |> select_requested_path(selection_path)
+    end
+  end
+
+  @spec select_requested_path(FileTree.t(), String.t() | nil) :: FileTree.t()
+  defp select_requested_path(tree, nil), do: tree
+
+  defp select_requested_path(tree, path) do
+    case FileTree.select_path(tree, path) do
+      {:ok, selected} -> selected
+      :error -> tree
+    end
+  end
 
   # Worker cursors belong to the scan's old row ordering. Resolve the selection
   # from the resident tree at acceptance time, including input received in flight.

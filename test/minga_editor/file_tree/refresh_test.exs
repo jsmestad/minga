@@ -29,9 +29,10 @@ defmodule MingaEditor.FileTree.RefreshTest do
     assert request.effect.root == Path.expand(root)
   end
 
-  test "request and run preserve the fallback cursor and cache without carrying old rows", %{
-    tmp_dir: root
-  } do
+  test "request and run reread the root, preserve the fallback cursor and cache, and drop old rows",
+       %{
+         tmp_dir: root
+       } do
     cached_files = ["alpha.ex", "beta.ex", "stale.ex"]
     Enum.each(cached_files, &File.write!(Path.join(root, &1), ""))
     selection_path = Path.join(root, "stale.ex")
@@ -47,7 +48,8 @@ defmodule MingaEditor.FileTree.RefreshTest do
     request =
       Refresh.request(tree, Minga.Events.default_registry(), selection_path: selection_path)
 
-    assert %FileTree{entries: nil, cursor: 2, cached_files: ^cached_files} = request.effect.tree
+    assert %FileTree{cursor: 2, cached_files: ^cached_files} = request.effect.tree
+    assert FileTree.load_requests(request.effect.tree) == [request.effect.root]
     assert %{path: ^selection_path} = FileTree.selected_entry(tree)
 
     assert {:ok,

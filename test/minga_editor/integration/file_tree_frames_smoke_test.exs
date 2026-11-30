@@ -318,7 +318,11 @@ defmodule MingaEditor.Integration.FileTreeFramesSmokeTest do
     assert_receive {:file_tree_scan_started, :before_create, worker}, 1_000
 
     send_keys_sync(ctx, "a")
-    assert %{visible?: true, rows: []} = frontend_tree(ctx)
+
+    # The folder opens at once and the known rows stay visible while its listing loads.
+    assert %{visible?: true, rows: [%{id: ^preceding}, %{id: ^nested, expanded?: true}]} =
+             frontend_tree(ctx)
+
     refute FileTreeState.editing?(editor_state(ctx).workspace.file_tree)
 
     send(worker, {:release_file_tree_scan, :before_create, {:return, FileTree.new(dir)}})

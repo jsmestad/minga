@@ -44,6 +44,72 @@ defmodule MingaEditor.FileTree.FreshnessTest do
     assert Repo.status(repo) == [entry]
   end
 
+  describe "apply_topology/3" do
+    test "collapsing a folder installs the new rows at once and scans nothing", %{tmp_dir: root} do
+      lib = Path.join(root, "lib")
+      File.mkdir_p!(lib)
+      File.write!(Path.join(lib, "a.ex"), "")
+      scheduler = start_scheduler()
+      loaded = root |> FileTree.new() |> FileTree.toggle_expand() |> FileTree.load_listings()
+      state = state_with_resident_tree(loaded, scheduler)
+
+      collapsed = Freshness.apply_topology(state, FileTree.toggle_expand(loaded))
+
+      assert FileTreeState.status(file_tree(collapsed)) == :ready
+      assert names(ft_tree(collapsed)) == ["lib"]
+      assert file_tree(collapsed).refresh.phase == {:idle, 0}
+      refute EffectScheduler.active?(scheduler, Refresh)
+    end
+
+    test "opening an unread folder keeps the known rows visible and reads only that folder", %{
+      tmp_dir: root
+    } do
+      lib = Path.join(root, "lib")
+      File.mkdir_p!(lib)
+      File.write!(Path.join(lib, "a.ex"), "")
+      scheduler = start_scheduler()
+      base = root |> FileTree.new() |> FileTree.ensure_entries()
+      # The root listing is resident, so the scan must not read it again.
+      File.write!(Path.join(root, "late.ex"), "")
+      state = state_with_resident_tree(base, scheduler)
+
+      opened = Freshness.apply_topology(state, FileTree.toggle_expand(base))
+
+      assert FileTreeState.status(file_tree(opened)) == :ready
+      assert names(ft_tree(opened)) == ["lib"]
+      assert MapSet.member?(ft_tree(opened).expanded, Path.expand(lib))
+
+      loaded = apply_current_scan(opened, scheduler)
+
+      assert FileTreeState.status(file_tree(loaded)) == :ready
+      assert names(ft_tree(loaded)) == ["lib", "a.ex"]
+    end
+
+    test "a folder collapsed while its listing loads stays collapsed when the listing lands", %{
+      tmp_dir: root
+    } do
+      lib = Path.join(root, "lib")
+      File.mkdir_p!(lib)
+      File.write!(Path.join(lib, "a.ex"), "")
+      scheduler = start_scheduler()
+      base = root |> FileTree.new() |> FileTree.ensure_entries()
+
+      opened =
+        base
+        |> state_with_resident_tree(scheduler)
+        |> Freshness.apply_topology(FileTree.toggle_expand(base))
+
+      collapsed = Freshness.apply_topology(opened, FileTree.toggle_expand(ft_tree(opened)))
+      landed = apply_current_scan(collapsed, scheduler)
+
+      assert names(ft_tree(landed)) == ["lib"]
+
+      # The listing that landed is cached, so opening the folder again shows it at once.
+      reopened = Freshness.apply_topology(landed, FileTree.toggle_expand(ft_tree(landed)))
+      assert names(ft_tree(reopened)) == ["lib", "a.ex"]
+    end
+  end
+
   test "only the current debounce timer admits a typed scheduler request", %{tmp_dir: root} do
     scheduler = start_scheduler()
     state = state_with_tree(root, scheduler)
@@ -230,7 +296,7 @@ defmodule MingaEditor.FileTree.FreshnessTest do
     state = tui_state_with_tree(root, scheduler)
 
     loading =
-      Freshness.scan_loading(state, FileTree.new(root),
+      Freshness.apply_topology(state, FileTree.new(root),
         scanner: FileTreeRefreshScanner,
         scanner_context: {self(), :superseded, :wait},
         synchronize_watchers?: false
@@ -517,6 +583,33 @@ defmodule MingaEditor.FileTree.FreshnessTest do
   end
 
   defp tree(root, entries), do: root |> FileTree.new() |> FileTree.put_entries(entries)
+
+  defp names(tree), do: tree |> FileTree.visible_entries() |> Enum.map(& &1.name)
+
+  defp state_with_resident_tree(%FileTree{} = tree, scheduler) do
+    file_tree = FileTreeState.open(%FileTreeState{}, tree, nil)
+
+    state =
+      then(base_state(), fn state ->
+        %{
+          state
+          | workspace: MingaEditor.Session.State.set_file_tree(state.workspace, file_tree)
+        }
+      end)
+
+    # A TUI backend schedules renders instead of rendering inside the test process.
+    %Frontend{} = frontend = state.frontend
+    %{state | effect_scheduler: scheduler, frontend: %Frontend{frontend | backend: :tui}}
+  end
+
+  defp apply_current_scan(state, scheduler) do
+    request_id = refresh_request_token(file_tree(state))
+    outcome = receive_outcome(scheduler, request_id, :completed)
+    :ok = EffectScheduler.claim(scheduler, outcome)
+    {applied_state, applied} = Refresh.apply(state, outcome)
+    EffectScheduler.finalize(scheduler, applied)
+    applied_state
+  end
 
   defp entry(root, name) do
     %{

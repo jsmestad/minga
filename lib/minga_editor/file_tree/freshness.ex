@@ -343,7 +343,8 @@ defmodule MingaEditor.FileTree.Freshness do
            file_tree,
            effect.root,
            outcome.request.id,
-           refreshed_tree
+           refreshed_tree,
+           effect.selection_path
          ) do
       {:accepted, file_tree} ->
         file_tree = maybe_begin_creation(file_tree, effect.creation)
@@ -494,18 +495,64 @@ defmodule MingaEditor.FileTree.Freshness do
 
     state
     |> set_file_tree(file_tree)
-    |> scan_loading(tree, opts)
+    |> apply_topology(tree, opts)
   end
 
-  @doc "Publishes loading rows and scans a requested topology off the Editor process."
-  @spec scan_loading(state(), FileTree.t(), keyword()) :: state()
-  def scan_loading(state, %FileTree{} = tree, opts \\ []) do
+  @doc """
+  Installs a changed tree topology: an expand, collapse, hidden-file toggle, or reveal.
+
+  When every visible listing is resident, the new rows are installed at once and
+  nothing is scanned. Otherwise the rows that are already known stay visible and
+  a background scan reads only the missing or stale directories. A tree with no
+  layout yet shows the loading state until its scan lands.
+
+  Options: `:selection_path` selects a path once it is visible, and `:creation`
+  starts inline naming under a parent folder once it is visible.
+  """
+  @spec apply_topology(state(), FileTree.t(), keyword()) :: state()
+  def apply_topology(state, %FileTree{} = tree, opts \\ []) do
+    {tree, opts} = select_visible_path(tree, opts)
+
+    if FileTree.resident?(tree) and FileTree.load_requests(tree) == [] do
+      install_layout(state, tree, Keyword.get(opts, :creation))
+    else
+      scan_topology(state, tree, opts)
+    end
+  end
+
+  @spec install_layout(state(), FileTree.t(), MingaEditor.State.FileTree.Refresh.creation() | nil) ::
+          state()
+  defp install_layout(state, tree, creation) do
+    {watchers, file_tree} = FileTreeState.replace_layout(file_tree_state(state), tree)
+    file_tree = maybe_begin_creation(file_tree, creation)
+    state = state |> set_file_tree(file_tree) |> sync_buffer(tree)
+
+    case watchers do
+      :retargeted -> synchronize_watchers(state)
+      :unchanged -> state
+    end
+  end
+
+  @spec scan_topology(state(), FileTree.t(), keyword()) :: state()
+  defp scan_topology(state, tree, opts) do
     file_tree = FileTreeState.begin_loading_scan(file_tree_state(state), tree, opts)
 
     state
     |> set_file_tree(file_tree)
     |> sync_buffer(FileTreeState.tree(file_tree))
-    |> schedule_refresh(tree, opts)
+    |> schedule_refresh(tree, Keyword.put(opts, :reload, :requested))
+  end
+
+  # A selection that is already visible applies now, so the scan result does not
+  # move the cursor after the user has moved it.
+  @spec select_visible_path(FileTree.t(), keyword()) :: {FileTree.t(), keyword()}
+  defp select_visible_path(tree, opts) do
+    with path when is_binary(path) <- Keyword.get(opts, :selection_path),
+         {:ok, selected} <- FileTree.select_path(tree, path) do
+      {selected, Keyword.delete(opts, :selection_path)}
+    else
+      _not_visible -> {tree, opts}
+    end
   end
 
   @doc "Publishes a project-root loading state and schedules its typed root scan."

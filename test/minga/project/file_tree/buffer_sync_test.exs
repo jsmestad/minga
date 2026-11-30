@@ -44,7 +44,7 @@ defmodule Minga.Project.FileTree.BufferSyncTest do
       pid = BufferSync.start_buffer(tree)
       assert BufferProcess.content(pid) =~ "file.txt"
 
-      pending_tree = FileTree.collapse_all(tree)
+      pending_tree = FileTree.invalidate_entries(tree)
       BufferSync.sync(pid, pending_tree)
       assert BufferProcess.content(pid) == ""
 

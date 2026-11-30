@@ -129,8 +129,93 @@ defmodule Minga.Project.FileTreeTest do
       tree = FileTree.new(tmp_dir)
 
       assert names(tree) == ["src"]
-      assert tree |> FileTree.toggle_expand() |> names() == ["src", "main.ex"]
+
+      assert tree |> FileTree.toggle_expand() |> FileTree.load_listings() |> names() == [
+               "src",
+               "main.ex"
+             ]
+
       assert tree |> FileTree.toggle_expand() |> FileTree.toggle_expand() |> names() == ["src"]
+    end
+
+    @tag :tmp_dir
+    test "expanding an unread directory shows its row at once and requests only its listing",
+         %{tmp_dir: tmp_dir} do
+      mkdir(Path.join([tmp_dir, "a"]))
+      mkdir(Path.join([tmp_dir, "b"]))
+      touch(Path.join([tmp_dir, "b", "inside.ex"]))
+
+      tree = tmp_dir |> FileTree.new() |> FileTree.ensure_entries() |> FileTree.move_down()
+      expanded = FileTree.toggle_expand(tree)
+
+      assert names(expanded) == ["a", "b"]
+      assert FileTree.resident?(expanded)
+      assert FileTree.load_requests(expanded) == [Path.join(expanded.root, "b")]
+      assert expanded |> FileTree.load_listings() |> names() == ["a", "b", "inside.ex"]
+    end
+
+    @tag :tmp_dir
+    test "re-expanding a collapsed directory lays out its cached children and asks to revalidate them",
+         %{tmp_dir: tmp_dir} do
+      mkdir(Path.join(tmp_dir, "lib"))
+      touch(Path.join([tmp_dir, "lib", "old.ex"]))
+
+      loaded = tmp_dir |> FileTree.new() |> FileTree.toggle_expand() |> FileTree.load_listings()
+      collapsed = FileTree.toggle_expand(loaded)
+      File.rm!(Path.join([tmp_dir, "lib", "old.ex"]))
+      touch(Path.join([tmp_dir, "lib", "new.ex"]))
+
+      reopened = FileTree.toggle_expand(collapsed)
+
+      assert names(reopened) == ["lib", "old.ex"]
+      assert FileTree.load_requests(reopened) == [Path.join(reopened.root, "lib")]
+      assert reopened |> FileTree.load_listings() |> names() == ["lib", "new.ex"]
+      assert reopened |> FileTree.load_listings() |> FileTree.load_requests() == []
+    end
+
+    @tag :tmp_dir
+    test "load_requests skips expanded directories under a collapsed parent", %{tmp_dir: tmp_dir} do
+      mkdir(Path.join([tmp_dir, "outer", "inner"]))
+      touch(Path.join([tmp_dir, "outer", "inner", "deep.ex"]))
+
+      tree =
+        tmp_dir
+        |> FileTree.new()
+        |> expand_path(["outer"])
+        |> expand_path(["outer", "inner"])
+        |> FileTree.refresh()
+
+      inner = Path.join([tree.root, "outer", "inner"])
+      assert MapSet.member?(tree |> FileTree.mark_all_stale() |> Map.get(:stale), inner)
+
+      {:ok, on_outer} = FileTree.select_path(tree, Path.join(tree.root, "outer"))
+      collapsed = on_outer |> FileTree.collapse() |> FileTree.mark_all_stale()
+
+      assert MapSet.member?(collapsed.expanded, inner)
+      assert FileTree.load_requests(collapsed) == [collapsed.root]
+    end
+
+    @tag :tmp_dir
+    test "merge_scan keeps the live expansion and selection and the newest read of each directory",
+         %{tmp_dir: tmp_dir} do
+      mkdir(Path.join(tmp_dir, "a"))
+      mkdir(Path.join(tmp_dir, "b"))
+      touch(Path.join([tmp_dir, "a", "a.ex"]))
+      touch(Path.join([tmp_dir, "b", "b.ex"]))
+
+      base = tmp_dir |> FileTree.new() |> FileTree.ensure_entries()
+      # The scan snapshot expands `a`; meanwhile the live tree also expands `b`.
+      scanned = base |> FileTree.toggle_expand() |> FileTree.load_listings()
+      live = base |> FileTree.toggle_expand() |> FileTree.move_down() |> FileTree.move_down()
+      live = FileTree.toggle_expand(live)
+
+      merged = FileTree.merge_scan(live, scanned)
+
+      assert names(merged) == ["a", "a.ex", "b"]
+      assert selected_name(merged) == "b"
+      assert FileTree.load_requests(merged) == [Path.join(merged.root, "b")]
+      assert merged |> FileTree.load_listings() |> names() == ["a", "a.ex", "b", "b.ex"]
+      assert FileTree.merge_scan(merged, base).listings == merged.listings
     end
 
     @tag :tmp_dir
@@ -152,11 +237,17 @@ defmodule Minga.Project.FileTreeTest do
 
       tree = FileTree.new(tmp_dir)
 
-      assert tree |> FileTree.expand() |> names() == ["lib", "a.ex"]
-      assert tree |> FileTree.expand() |> FileTree.expand() |> selected_name() == "a.ex"
+      assert tree |> FileTree.expand() |> FileTree.load_listings() |> names() == ["lib", "a.ex"]
 
       assert tree
              |> FileTree.expand()
+             |> FileTree.load_listings()
+             |> FileTree.expand()
+             |> selected_name() == "a.ex"
+
+      assert tree
+             |> FileTree.expand()
+             |> FileTree.load_listings()
              |> FileTree.expand()
              |> FileTree.collapse()
              |> selected_name() == "lib"
@@ -272,8 +363,13 @@ defmodule Minga.Project.FileTreeTest do
 
       tree = FileTree.new(tmp_dir) |> FileTree.ensure_entries()
 
-      assert names(FileTree.toggle_expand(tree)) == ["src", "main.ex"]
-      assert names(FileTree.toggle_hidden(tree)) == ["src", ".env"]
+      assert tree |> FileTree.toggle_expand() |> FileTree.load_listings() |> names() ==
+               ["src", "main.ex"]
+
+      # Hidden entries are kept in the cached listing, so showing them needs no read.
+      shown = FileTree.toggle_hidden(tree)
+      assert names(shown) == ["src", ".env"]
+      assert FileTree.load_requests(shown) == []
     end
 
     @tag :tmp_dir
