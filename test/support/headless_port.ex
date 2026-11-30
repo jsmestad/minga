@@ -72,6 +72,7 @@ defmodule Minga.Test.HeadlessPort do
           | {:height, pos_integer()}
           | {:capabilities, MingaEditor.Frontend.Capabilities.t()}
           | {:record_packets, boolean()}
+          | {:record_only, boolean()}
 
   defmodule State do
     @moduledoc false
@@ -98,7 +99,8 @@ defmodule Minga.Test.HeadlessPort do
       last_frame_seq: 0,
       recovery_generation: 0,
       production_outcome: :unknown,
-      packets: nil
+      packets: nil,
+      record_only: false
     ]
 
     @type t :: %__MODULE__{
@@ -124,7 +126,8 @@ defmodule Minga.Test.HeadlessPort do
             recovery_generation: non_neg_integer(),
             production_outcome:
               :unknown | :accepted | :recovery_required | :stale_discarded | :rejected,
-            packets: [binary()] | nil
+            packets: [binary()] | nil,
+            record_only: boolean()
           }
   end
 
@@ -365,7 +368,8 @@ defmodule Minga.Test.HeadlessPort do
       height: height,
       grid: blank_grid(width, height),
       capabilities: Keyword.get(opts, :capabilities, MingaEditor.Frontend.Capabilities.default()),
-      packets: if(Keyword.get(opts, :record_packets, false), do: [], else: nil)
+      packets: if(Keyword.get(opts, :record_packets, false), do: [], else: nil),
+      record_only: Keyword.get(opts, :record_only, false)
     }
 
     {:ok, state}
@@ -535,9 +539,46 @@ defmodule Minga.Test.HeadlessPort do
     do: {:noreply, apply_commands(state, commands)}
 
   @spec apply_commands(State.t(), [binary()]) :: State.t()
+  defp apply_commands(%State{record_only: true} = state, commands) do
+    state = record_packet(state, commands)
+
+    for <<@op_commit_frame, _frame_seq::32, input_seq::32>> <- commands, reduce: state do
+      state -> notify_frame_recorded(input_seq, state)
+    end
+  end
+
   defp apply_commands(state, commands) do
     state = record_packet(state, commands)
     Enum.reduce(commands, state, &apply_command/2)
+  end
+
+  # A record-only port keeps packets and frame waiters but decodes nothing else, so the editor waits on it no longer
+  # than on a real frontend's port. Each command is one binary; a commit closes a frame and carries the input
+  # sequence that waiters match.
+  @spec notify_frame_recorded(non_neg_integer(), State.t()) :: State.t()
+  defp notify_frame_recorded(input_seq, state) do
+    snapshot = %{
+      grid: [],
+      cursor: {0, 0},
+      cursor_shape: :block,
+      width: state.width,
+      height: state.height,
+      agent_chat: nil,
+      gutters: %{},
+      input_seq: input_seq
+    }
+
+    waiting =
+      Enum.reject(state.waiters, fn {pid, ref, expected} ->
+        if is_nil(expected) or expected == input_seq do
+          send(pid, {:frame_ready, ref, snapshot})
+          true
+        else
+          false
+        end
+      end)
+
+    %{state | waiters: waiting, frame_count: state.frame_count + 1}
   end
 
   # A packet is the batch one send carries; a real frontend receives it as one length-prefixed frame.

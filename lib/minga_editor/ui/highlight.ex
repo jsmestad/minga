@@ -587,6 +587,16 @@ defmodule MingaEditor.UI.Highlight do
   def has_line_spans?(%__MODULE__{syntax: syntax, semantic: semantic}),
     do: Syntax.has_records?(syntax) or semantic_records?(semantic)
 
+  @doc """
+  Whether the highlight has no span to paint yet because its parse has not settled.
+
+  A buffer publishes an empty highlight when it registers with the parser; its spans follow with the first parse. A
+  parse that settles with no span, such as one of an empty file, is not awaited.
+  """
+  @spec awaiting_parse?(t()) :: boolean()
+  def awaiting_parse?(%__MODULE__{} = hl),
+    do: not has_line_spans?(hl) and not parse_settled?(hl)
+
   @spec semantic_records?(SemanticLayer.t() | nil) :: boolean()
   defp semantic_records?(nil), do: false
   defp semantic_records?(%SemanticLayer{} = layer), do: SemanticLayer.any_records?(layer)

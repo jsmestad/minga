@@ -22,6 +22,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         plan: {:hydrate, :composition_context},
         line_count: 300,
         compose_fp: 1,
+        compose_base_fp: 1,
+        highlight_pending?: false,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
         highlight_cursor: nil,
@@ -156,6 +158,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           source: {:complete, List.duplicate("", count)},
           line_count: count,
           compose_fp: 1,
+          compose_base_fp: 1,
+          highlight_pending?: false,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
           highlight_cursor: :current_cursor,
@@ -467,7 +471,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     test "hydrate when rows cannot be compared one by one", %{base: base} do
       for overrides <- [
             %{highlight_fp: 2, palette_fp: fn -> 7 end},
-            %{highlight_fp: 2, compose_fp: 2},
+            %{highlight_fp: 2, compose_fp: 2, compose_base_fp: 2},
             %{highlight_fp: 2, reset?: true}
           ] do
         assert {:hydrate, _reason} = ResidentBuild.plan(base, plan_inputs([], 6, overrides))
@@ -475,6 +479,64 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
 
       assert {:hydrate, _reason} =
                ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 3)], 6, %{highlight_fp: 2}))
+    end
+
+    test "a highlight that appears before it describes the text keeps the rows until its colors arrive",
+         %{
+           base: base
+         } do
+      # Only the highlight's arrival changes the composition, so the base fingerprint stays.
+      waiting = %{compose_fp: 2, highlight_fp: 2, highlight_pending?: true}
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, waiting)) == :reuse
+
+      assert ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 3)], 8, waiting)) ==
+               {:splices, [{1, 1, 3}]}
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, %{compose_fp: 2, highlight_fp: 3})) ==
+               {:hydrate, :highlight_presence}
+
+      assert {:hydrate, :composition_context} =
+               ResidentBuild.plan(
+                 base,
+                 plan_inputs([], 6, Map.put(waiting, :compose_base_fp, 2))
+               )
+    end
+
+    test "a restyle of most of a large document rebuilds it once instead of splicing every row" do
+      count = 300
+      original = for line <- 0..(count - 1), do: painted(line, 1_000 + line)
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, count, original, %{highlight_fp: 1})
+      repainted = for line <- 0..(count - 1), do: painted(line, 5_000 + line, "colored #{line}")
+
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, count, repainted, %{
+          highlight_fp: 2,
+          candidate_hashes: fn _cursor -> Enum.map(0..(count - 1), &{&1, 5_000 + &1}) end
+        })
+
+      assert result.row_delta == nil
+      assert result.inserted_payloads == List.flatten(repainted)
+      assert updated.highlight_fp == 2
+    end
+
+    test "a restyle of a few lines of a large document still splices them" do
+      count = 300
+      original = for line <- 0..(count - 1), do: painted(line, 1_000 + line)
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, count, original, %{highlight_fp: 1})
+      repainted = painted(7, 9_999, "line 7 restyled")
+
+      {_updated, result, _} =
+        run_groups(base, {:restyle, []}, count, [repainted], %{
+          highlight_fp: 2,
+          build_all: fn _ -> flunk("a small restyle must not rebuild the document") end,
+          candidate_hashes: fn _cursor ->
+            Enum.map(0..(count - 1), &{&1, if(&1 == 7, do: 9_999, else: 1_000 + &1)})
+          end
+        })
+
+      assert %{splices: [splice]} = result.row_delta
+      assert {splice.start_index, splice.delete_count} == {7, 1}
     end
 
     test "replace only the rows painted from different segments", %{base: base} do
@@ -691,6 +753,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     Map.merge(
       %{
         compose_fp: 1,
+        compose_base_fp: 1,
+        highlight_pending?: false,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
         highlight_synced?: true,
@@ -715,6 +779,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           plan: plan,
           line_count: count,
           compose_fp: 1,
+          compose_base_fp: 1,
+          highlight_pending?: false,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
           highlight_cursor: :current_cursor,

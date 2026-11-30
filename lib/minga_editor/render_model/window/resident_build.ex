@@ -23,6 +23,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @type t :: %__MODULE__{
           store: ResidentStore.t(),
           compose_fp: integer() | nil,
+          compose_base_fp: integer() | nil,
           highlight_fp: integer() | nil,
           palette_fp: integer() | nil,
           highlight_cursor: Highlight.cursor() | nil,
@@ -32,6 +33,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         }
   defstruct store: %ResidentStore{},
             compose_fp: nil,
+            compose_base_fp: nil,
             highlight_fp: nil,
             palette_fp: nil,
             highlight_cursor: nil,
@@ -69,6 +71,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:plan) => plan(),
           required(:line_count) => non_neg_integer(),
           required(:compose_fp) => integer(),
+          required(:compose_base_fp) => integer(),
+          required(:highlight_pending?) => boolean(),
           required(:highlight_fp) => integer() | nil,
           required(:palette_fp) => (-> integer() | nil),
           required(:highlight_cursor) => Highlight.cursor() | nil,
@@ -107,11 +111,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           candidates = inputs.candidate_hashes.(prev.highlight_cursor)
           restyled = restyle_splices(prev.store, edit_splices, candidates)
 
-          source_splices =
-            with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
+          if bulk_restyle?(restyled, inputs.line_count) do
+            hydrate(prev, inputs, :bulk_restyle)
+          else
+            source_splices =
+              with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
 
-          lines = line_splices(source_splices, restyled, prev, inputs)
-          splice(prev, inputs, source_splices, lines, :restyle)
+            lines = line_splices(source_splices, restyled, prev, inputs)
+            splice(prev, inputs, source_splices, lines, :restyle)
+          end
       end
 
     {state, result} =
@@ -164,7 +172,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # So its change waits for a frame where it does: the buffer change that moves it has reached it.
   defp transition(prev, inputs) do
     cond do
-      inputs.reset? or prev.compose_fp != inputs.compose_fp ->
+      inputs.reset? ->
+        :hydrate
+
+      prev.compose_fp != inputs.compose_fp and awaiting_first_highlight?(prev, inputs) ->
+        inputs.edit_deltas
+        |> delta_transition(prev.line_count, inputs.line_count)
+        |> layout_transition(prev.layout, layout(inputs))
+
+      prev.compose_fp != inputs.compose_fp ->
         :hydrate
 
       prev.highlight_fp == inputs.highlight_fp or not inputs.highlight_synced? ->
@@ -379,6 +395,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     state = %__MODULE__{
       store: store,
       compose_fp: inputs.compose_fp,
+      compose_base_fp: inputs.compose_base_fp,
       highlight_fp: highlight_fp,
       palette_fp: inputs.palette_fp.(),
       highlight_cursor: highlight_cursor,
@@ -597,9 +614,40 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     delta
   end
 
+  # A highlight that has just appeared, such as the empty one a buffer publishes when it registers with the parser,
+  # has nothing to paint until it describes the frame's text. Rebuilding the store for it would only repaint every row
+  # as it is. The rows stay, and so does the composition they were painted with, so the frame that brings the
+  # highlight's colors rebuilds the store once, with them. Only the highlight's arrival may differ: any other
+  # composition change rebuilds at once.
+  @spec awaiting_first_highlight?(t(), map()) :: boolean()
+  defp awaiting_first_highlight?(prev, inputs),
+    do: prev.compose_base_fp == inputs.compose_base_fp and inputs.highlight_pending?
+
+  # A row splice costs several times what building the same row in a hydration costs, on the BEAM and in every
+  # frontend that applies it, so a restyle that replaces a large share of the store rebuilds it whole instead. A
+  # document's first colors repaint nearly every line. Small documents keep their splices: hydrating them saves
+  # little, and their frames stay small.
+  @bulk_restyle_min_lines 256
+  @bulk_restyle_share 4
+
+  @spec bulk_restyle?([source_splice()], non_neg_integer()) :: boolean()
+  defp bulk_restyle?(splices, line_count) do
+    replaced = Enum.reduce(splices, 0, fn {_start, removed, _inserted}, acc -> acc + removed end)
+    replaced >= @bulk_restyle_min_lines and replaced * @bulk_restyle_share >= line_count
+  end
+
   defp hydration_reason(_previous, %{hydration_reason: reason}) when reason != nil, do: reason
   defp hydration_reason(nil, _), do: :initial
   defp hydration_reason(_, %{reset?: true}), do: :reset_required
+
+  # Only a highlight appearing or going away changes the composition without changing its base.
+  defp hydration_reason(
+         %__MODULE__{compose_base_fp: base, compose_fp: painted},
+         %{compose_base_fp: base, compose_fp: current}
+       )
+       when painted != current,
+       do: :highlight_presence
+
   defp hydration_reason(_, _), do: :composition_context
 
   @doc """

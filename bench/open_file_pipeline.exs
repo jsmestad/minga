@@ -344,7 +344,9 @@ defmodule Minga.Bench.OpenFilePipeline.Editor do
         height: @height,
         capabilities: Map.fetch!(@capabilities, scenario.frontend),
         # The port records every packet from the editor's first frame, so a replay starts with the theme.
-        record_packets: true
+        record_packets: true,
+        # A real frontend's port admits a frame and writes it out; it does not decode it on the editor's call.
+        record_only: true
       )
 
     # The manager subscribed to the default events registry; each test editor has its own, so the relay forwards
