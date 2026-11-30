@@ -1694,6 +1694,16 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.pickerPendingInputSeq = 0
 			m.pickerAwaitingPaste = false
 		}
+		if command.Chrome.Opcode == generated.OPGuiDiagnosticsDrawer {
+			next := &command.Chrome.DiagnosticsDrawer
+			if next.ReplaceRows == 0 {
+				previous, _ := m.diagnosticsDrawer()
+				if previous.Offer != next.Offer {
+					return
+				}
+				next.Rows = previous.Rows
+			}
+		}
 		m.chrome[command.Chrome.Opcode] = command.Chrome
 		switch command.Chrome.Opcode {
 		case generated.OPGuiTheme:

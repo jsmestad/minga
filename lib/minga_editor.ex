@@ -1064,6 +1064,7 @@ defmodule MingaEditor do
 
     snapshot = Input.Router.capture_snapshot(state)
     new_state = MingaEditor.Mouse.handle_text_event(state, event, target)
+
     new_state = Input.Router.post_action_housekeeping(new_state, snapshot)
     {:noreply, new_state}
   end

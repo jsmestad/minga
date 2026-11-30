@@ -9,6 +9,7 @@ defmodule MingaEditor.Commands.Diagnostics do
   use MingaEditor.Commands.Provider
 
   alias Minga.Buffer
+  alias MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias Minga.Diagnostics
   alias Minga.Diagnostics.Diagnostic
@@ -19,7 +20,7 @@ defmodule MingaEditor.Commands.Diagnostics do
   @command_specs [
     {:next_diagnostic, "Jump to next diagnostic", true},
     {:prev_diagnostic, "Jump to previous diagnostic", true},
-    {:diagnostic_list, "Show diagnostic list picker", true},
+    {:diagnostic_list, "Open the diagnostics drawer", true},
     {:diagnostic_picker, "Show diagnostic list picker", true}
   ]
 
@@ -30,7 +31,7 @@ defmodule MingaEditor.Commands.Diagnostics do
         ) :: EditorState.t()
   def execute(%{workspace: %{buffers: %{active: nil}}} = state, _cmd), do: state
 
-  def execute(state, :diagnostic_list), do: DiagPickerSource.open(state)
+  def execute(state, :diagnostic_list), do: DiagnosticsDrawerWorkflow.open(state)
 
   def execute(state, :diagnostic_picker), do: DiagPickerSource.open(state)
 

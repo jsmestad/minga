@@ -69,7 +69,7 @@ defmodule MingaEditor.Commands.UI do
 
   command(:diagnostics_list, "List buffer diagnostics",
     requires_buffer: true,
-    execute: &MingaEditor.UI.Picker.Sources.Diagnostics.open/1
+    execute: &MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.open/1
   )
 
   command(:filetype_menu, "Show filetype actions",

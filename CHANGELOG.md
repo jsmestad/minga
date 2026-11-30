@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - `SPC a F` attaches saved text from a selected project file to a local Agent draft. The attachment retains what was read, even if the file changes before sending.
 - `SPC a D` or the macOS editor context menu captures a file's published diagnostics as an inspectable Agent draft attachment.
 - Press `Ctrl+Q` in a file or location picker to send the current matches to Quickfix. Close the list with `q`, then use `]q` and `[q` to visit the saved results.
+- `SPC c x` or the diagnostics count in the modeline opens a Diagnostics drawer for the current file. Press Enter or click a row to jump to that report. If the file has no reports, the drawer explains why and offers a next step.
 - The Agent can pause for a question. Use **Answer question** or `SPC a Q` to choose an answer, type your own, or cancel without granting tool permission.
 - Agent chat keeps Send, Steer, Queue Next, and Stop in fixed positions on macOS and in the terminal. Steer and Queue Next act on the displayed saved conversation and appear disabled when that action is unavailable.
 - Agent tabs show their conversation, a starting message, or the reason the chat is unavailable. A failed start keeps the current draft. Returning to an Agent tab restores its composer, including when the previous composer closed unexpectedly.

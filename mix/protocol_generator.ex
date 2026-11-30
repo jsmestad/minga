@@ -1769,6 +1769,23 @@ defmodule Minga.Mix.ProtocolGenerator do
 
   defp fixed_field_size(%{"type" => type_name}, smap), do: fixed_type_size(type_name, smap)
 
+  # Variable-size values still have mandatory bytes before their payload.
+  @spec minimum_field_size(map(), %{String.t() => structure()}) :: non_neg_integer()
+  defp minimum_field_size(%{"type" => "struct", "element" => element}, smap) do
+    smap
+    |> Map.fetch!(element)
+    |> Map.fetch!("fields")
+    |> Enum.reduce(0, fn field, total -> total + minimum_field_size(field, smap) end)
+  end
+
+  defp minimum_field_size(%{"type" => "counted_array", "count_type" => count_type}, _smap),
+    do: count_type |> go_count_read() |> elem(1)
+
+  defp minimum_field_size(%{"type" => "string8"}, _smap), do: 1
+  defp minimum_field_size(%{"type" => "string16"}, _smap), do: 2
+  defp minimum_field_size(%{"type" => "string32"}, _smap), do: 4
+  defp minimum_field_size(field, smap), do: fixed_field_size(field, smap) || 0
+
   @spec fixed_structure_size(String.t(), %{String.t() => structure()}) :: non_neg_integer() | nil
   defp fixed_structure_size(name, smap) do
     case Map.get(smap, name) do
@@ -2474,18 +2491,20 @@ defmodule Minga.Mix.ProtocolGenerator do
     local = go_local_name(name)
     {count_read, count_size} = go_count_read(count_type)
 
-    stride_check =
-      case element_fixed_byte_size(element, smap) do
-        nil ->
-          []
+    minimum = minimum_field_size(element_field(element), smap)
 
-        stride ->
-          [
-            "\tif err := decodeRequireWindow(windowEnd, pos+#{local}Count*#{stride}, \"#{name}\"); err != nil {\n",
-            "\t\treturn #{zero}, offset, err\n",
-            "\t}\n"
-          ]
+    count_check =
+      if minimum > 0 do
+        [
+          "\tif #{local}Count < 0 || #{local}Count > (windowEnd-pos)/#{minimum} {\n",
+          "\t\treturn #{zero}, offset, fmt.Errorf(\"#{name} count exceeds decode window\")\n",
+          "\t}\n"
+        ]
+      else
+        []
       end
+
+    capacity = if minimum > 0, do: "#{local}Count", else: "0"
 
     [
       "\tif err := decodeRequireWindow(windowEnd, pos+#{count_size}, \"#{name} count\"); err != nil {\n",
@@ -2493,8 +2512,8 @@ defmodule Minga.Mix.ProtocolGenerator do
       "\t}\n",
       "\t#{local}Count := int(#{count_read})\n",
       "\tpos += #{count_size}\n",
-      stride_check,
-      "\t#{local} := make([]#{go_type(element_field(element), smap)}, 0, #{go_prealloc("#{local}Count", element, smap)})\n",
+      count_check,
+      "\t#{local} := make([]#{go_type(element_field(element), smap)}, 0, #{capacity})\n",
       "\tfor i := 0; i < #{local}Count; i++ {\n",
       go_decode_array_element(element, local, "\t\t", zero),
       "\t}\n"

@@ -23,6 +23,9 @@ func (m Model) composeFrameWithLayers(content string, menu *lipgloss.Layer) (str
 	if drawer := m.tasksDrawerLayer(); drawer != nil {
 		layers = append(layers, drawer)
 	}
+	if drawer := m.diagnosticsDrawerLayer(); drawer != nil {
+		layers = append(layers, drawer)
+	}
 	layers = append(layers, m.floatingOverlayLayers()...)
 	compositor := lipgloss.NewCompositor(layers...)
 	if menu == nil && len(m.gutterHits) == 0 {

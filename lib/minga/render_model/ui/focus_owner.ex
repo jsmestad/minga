@@ -18,6 +18,7 @@ defmodule Minga.RenderModel.UI.FocusOwner do
           | :hover_popup
           | :empty_state
           | :tasks
+          | :diagnostics
           | :queue
           | :act_menu
 
