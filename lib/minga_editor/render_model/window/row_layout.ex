@@ -670,8 +670,12 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
   def closer_header_lines(%__MODULE__{folds: folds}, splices, edit_splices) do
     window_folds = for {first, last, _hidden, :window} <- Tuple.to_list(folds), do: {first, last}
     replaced = EditDelta.inserted_line_ranges(splices)
-    closed_replaced = in_ranges(Enum.map(window_folds, &elem(&1, 1)), replaced, MapSet.new())
-    header_replaced = in_ranges(Enum.map(window_folds, &elem(&1, 0)), replaced, MapSet.new())
+
+    closed_replaced =
+      window_folds |> Enum.map(&elem(&1, 1)) |> in_ranges(replaced, []) |> MapSet.new()
+
+    header_replaced =
+      window_folds |> Enum.map(&elem(&1, 0)) |> in_ranges(replaced, []) |> MapSet.new()
 
     for {first, last} <- window_folds,
         not MapSet.member?(header_replaced, first),
@@ -683,8 +687,8 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
   end
 
   # The lines, of an ascending list, that lie in one of the ascending line ranges.
-  @spec in_ranges([non_neg_integer()], [EditDelta.line_range()], MapSet.t(non_neg_integer())) ::
-          MapSet.t(non_neg_integer())
+  @spec in_ranges([non_neg_integer()], [EditDelta.line_range()], [non_neg_integer()]) ::
+          [non_neg_integer()]
   defp in_ranges([], _ranges, acc), do: acc
   defp in_ranges(_lines, [], acc), do: acc
 
@@ -692,7 +696,7 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
     cond do
       line < first -> in_ranges(rest, ranges, acc)
       line > last -> in_ranges(lines, more, acc)
-      true -> in_ranges(rest, ranges, MapSet.put(acc, line))
+      true -> in_ranges(rest, ranges, [line | acc])
     end
   end
 
