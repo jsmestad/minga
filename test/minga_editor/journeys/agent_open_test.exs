@@ -219,16 +219,21 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     # The suspended Session stands in for a loaded runner. The production budget
     # would commit an Unavailable frame inside this window.
     :ok = :sys.suspend(agent.payload.session)
-    frame = HeadlessPort.prepare_await(ctx.port)
     send(ctx.editor, {:minga_input, {:gui_action, {:select_tab, agent.id}}})
 
-    assert {:error, :timeout} =
-             HeadlessPort.collect_frame(frame, 2 * AgentConnection.default_arrival_budget_ms())
+    # A render that beats the click commits a frame of the manual tab, and that is allowed. What must not appear
+    # while the Session is held is any frame of the Agent tab: not Unavailable, and not a conversation.
+    held_until =
+      System.monotonic_time(:millisecond) + 2 * AgentConnection.default_arrival_budget_ms()
 
+    assert [] = agent_tab_frames(ctx, held_until)
+    refute match?(%{visible?: true}, agent_chat(ctx))
+
+    frame = HeadlessPort.prepare_await(ctx.port)
     :ok = :sys.resume(agent.payload.session)
 
-    assert {:ok, %{agent_chat: %{visible?: true, lifecycle: :conversation, prompt: "late draft"}}} =
-             HeadlessPort.collect_frame(frame)
+    assert %{lifecycle: :conversation, prompt: "late draft"} =
+             first_agent_tab_frame(ctx, frame, System.monotonic_time(:millisecond) + 5_000)
   end
 
   test "closing a file tab restores the previous Agent composer", %{
@@ -437,6 +442,43 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
             "No committed Agent conversation matching #{inspect(expected)}; last model: #{inspect(model)}"
           )
       end
+    end
+  end
+
+  # The Agent chat of every frame committed before `deadline` that shows the Agent tab. A waiter takes one frame, so
+  # a frame can commit between two waiters; the caller reads the latest model afterwards to cover that gap.
+  defp agent_tab_frames(ctx, deadline, seen \\ []) do
+    ref = HeadlessPort.prepare_await(ctx.port)
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case HeadlessPort.collect_frame(ref, timeout) do
+      {:ok, %{agent_chat: %{visible?: true} = chat}} ->
+        agent_tab_frames(ctx, deadline, [chat | seen])
+
+      {:ok, _manual_tab} ->
+        agent_tab_frames(ctx, deadline, seen)
+
+      {:error, :timeout} ->
+        HeadlessPort.cancel_await(ctx.port, ref)
+        Enum.reverse(seen)
+    end
+  end
+
+  # The Agent chat of the first frame, from the waiter `ref` on, that shows the Agent tab. Frames of another tab are
+  # passed over.
+  defp first_agent_tab_frame(ctx, ref, deadline) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case HeadlessPort.collect_frame(ref, timeout) do
+      {:ok, %{agent_chat: %{visible?: true} = chat}} ->
+        chat
+
+      {:ok, _manual_tab} ->
+        first_agent_tab_frame(ctx, HeadlessPort.prepare_await(ctx.port), deadline)
+
+      {:error, :timeout} ->
+        HeadlessPort.cancel_await(ctx.port, ref)
+        flunk("No frame of the Agent tab was committed")
     end
   end
 
