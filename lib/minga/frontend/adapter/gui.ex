@@ -438,6 +438,9 @@ defmodule Minga.Frontend.Adapter.GUI do
       window.horizontal_pan_ack,
       window.horizontal_pan_limit,
       row_content_key(window),
+      # The rows a closed fold hides travel only in content frames (0x80, A1, A2), so a frame whose only change
+      # is this list must fail the content gate and send a row-carrying frame, never an overlay delta.
+      window.hidden_ranges,
       window.geometry
     })
   end

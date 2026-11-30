@@ -105,7 +105,8 @@ version = "2.0.0"
 # protocol_version 63 projects every single picker key with its local preview kind in section 0x08, adds the offered list revision to the picker header, and widens gui_picker section lengths and the key count to u32.
 # protocol_version 64 gives every resident row a source-line count: every full row carries source_lines(4) after content_hash, fixed by the row type except for a fold_start row. Both resident modes derive a row's source line from those counts.
 # protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
-protocol_version = 65
+# protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
+protocol_version = 66
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -2112,6 +2113,14 @@ fields = [
   { name = "severity", type = "u8" },
 ]
 
+# A run of store rows a closed fold hides in an unwrapped resident store: the store index of the first and how many.
+[[structures]]
+name = "hidden_row_range"
+fields = [
+  { name = "start_row", type = "u32" },
+  { name = "row_count", type = "u32" },
+]
+
 [[structures]]
 name = "accessibility_range"
 fields = [
@@ -2656,6 +2665,16 @@ fields = [
   { name = "label", type = "string16" },
 ]
 
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_content"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
+
 # gui_status_bar (0x76) sections
 
 [[sections]]
@@ -2952,6 +2971,16 @@ fields = [
   { name = "label", type = "string16" },
 ]
 
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
+
 # gui_window_rows_delta (0xA2) sections
 
 [[sections]]
@@ -3000,6 +3029,16 @@ fields = [
   { name = "selection_ranges", type = "counted_array", count_type = "u16", element = "accessibility_range" },
   { name = "label", type = "string16" },
 ]
+
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
 
 # gui_surface_layout (0xA4) sections
 

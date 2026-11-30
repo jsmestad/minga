@@ -284,6 +284,11 @@ type DiagnosticRange struct {
 	Severity uint8
 }
 
+type HiddenRowRange struct {
+	StartRow uint32
+	RowCount uint32
+}
+
 type AccessibilityRange struct {
 	Row        uint16
 	StartUtf16 uint32
@@ -572,6 +577,7 @@ const (
 	SpanSize                 = 13
 	SearchMatchSize          = 7
 	DiagnosticRangeSize      = 9
+	HiddenRowRangeSize       = 8
 	AccessibilityRangeSize   = 10
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11

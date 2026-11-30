@@ -111,7 +111,7 @@ defmodule Minga.RenderModel.Window.ScrollPresentation do
   @spec resident_line_range(Window.t(), PaneGeometry.t()) ::
           {non_neg_integer(), non_neg_integer()}
   # A resident store holds the whole document, so its range is every source line. That is not its row count: a
-  # wrapped line has several rows, and a closed fold has one row for many lines.
+  # wrapped line has several rows, a virtual line adds a row, and a closed fold hides rows the store keeps.
   defp resident_line_range(%Window{row_store_mode: {:resident, _}}, geometry),
     do: {0, geometry.viewport.total_lines}
 

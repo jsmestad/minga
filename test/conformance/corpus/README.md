@@ -247,6 +247,12 @@ A runner asserts only the keys present on a step; absent keys are not checked.
 | `rows` | Ordered resident rows, each `{ "row_id": "<u64 as string>", "content_hash": <u32>, "buf_line": <u32> }`. `row_id` is a string to preserve full u64 precision through JSON. |
 | `anchor` | `{ "top": <line>, "left": <col> }`, the committed viewport anchor from the current `ScrollPresentation`. |
 | `cursor_row` | The window's current cursor display row. |
+| `line_ranks` | For chosen source lines, `{ "line", "group_first_rank", "count_row_rank" }`: the store index of the first row of the line's group and of the row that carries its count. These name store rows, so they count hidden rows. |
+| `hidden_ranges` | The hidden ranges retained after this frame, `[{ "start_row", "row_count" }]` in store indices; `[]` means no row is hidden. An A0 keeps the list; a 0x80, A1 or A2 without section 0x0D clears it (protocol version 66). |
+| `visible_rows` | Store rows less the hidden rows after this frame: the row count every presentation quantity is bounded by. |
+| `scroll_bounds` | `{ "anchor_rank", "max_top_rank" }` for an unwrapped resident store: the committed anchor's visible rank and the largest top visible rank a local scroll may reach, `max(visible_rows - 1, 0)`. Both are visible ranks, so they skip hidden rows. |
+| `store_rejected` | The frontend must reject this frame and publish none of it. The store, hidden ranges and anchor it had stay, and the frame's `rows`, `hidden_ranges` and `visible_rows` describe that kept store. |
+| `normalized_store_index` | (pointer steps) The store index of the row the pointer hits: the visible rank after the offset transform, converted to a store index through the hidden ranges. |
 | `offset_discarded` | Whether applying this frame forced the frontend to discard its local offset (the real reconciliation decision). |
 | `normalized_buffer_line` | (pointer steps) `anchor_top + normalized_content_row` after the offset transform. |
 | `first_responder` | (focus frames and native events) Actual native responder identity, resolving an active field editor back to its owning field. |
@@ -274,6 +280,20 @@ Store lifecycle (AC1):
 - **cursor_only_overlay_delta** — 0xA0 moves the cursor without touching rows or the anchor.
 - **layout_generation_full_replace** — a `layout_generation` change mismatches the anchor key, discarding the offset and replacing rows.
 - **reset_required_discard** — a `reset_required` (full_refresh) frame discards the local offset.
+
+Unwrapped resident stores with closed folds (#4388, protocol version 66). The store holds a row for every line, a fold header counts one line, and each frame names the rows folds hide. `Mix.Tasks.Conformance.HiddenRowScenarios` builds these stores with `RowLayout` and computes every expectation from the rows and ranges. `test/conformance/hidden_rows_corpus_test.exs` replays their frames on the BEAM's headless frontend.
+
+- **resident_fold_source_lines**: a fold over lines 1 to 4 keeps lines 2 to 4 as hidden rows; growing it to line 5 is an A2 with no splice that carries only the new list; opening it is a one-row splice with no list.
+- **resident_fold_toggle_hidden_rows**: closing and opening a fold are each a one-row A2 splice plus the list; a virtual row on a hidden line stays in the store.
+- **resident_adjacent_folds**: two touching folds; the second header is the visible row between the two ranges.
+- **resident_fold_at_line_zero**: the header is store row 0 and the range starts at row 1.
+- **resident_fold_to_last_line**: the range runs to the end of the store.
+- **resident_virtual_rows_around_fold**: rows above and below the header line show, rows on hidden lines are hidden, and the row above the line after the fold shows though it sits in a hidden line's group.
+- **resident_hidden_rows_rejected**: one rejected 0x80 for each final-store rule about hidden rows: ranges out of order, no visible row between two ranges, a zero-row range, a range at store row 0, a range past the store, a hidden anchor row, and a fold header that counts more than one line. A valid keyframe precedes each.
+- **folded_resident_pointer_and_scroll_bounds** (input): scroll bounds and pointer rows resolve through visible ranks in a store with 20 hidden rows.
+- **resident_virtual_rows_after_fold** (input): code-lens rows next to a fold; a pointer on a virtual row reports its group's line.
+- **resident_click_after_fold_above_view** (input): a fold closes above the view during a local scroll; the offset survives and a click lands on the row the user sees.
+- **resident_wheel_after_fold_above_view** (input): wheel scrolls before and after a fold opens above the view add up from the anchor's new visible rank.
 
 Input resolution seams (AC2):
 

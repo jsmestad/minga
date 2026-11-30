@@ -182,7 +182,15 @@ type WindowContent struct {
 	// WrappedResidentRows marks a complete row store with a wrapped presentation.
 	// It uses the same source-line rule as ResidentRows.
 	WrappedResidentRows bool
+	// HiddenRows is section 0x0D: the hidden store-row ranges of an unwrapped resident store after this frame, strictly ascending with a visible row between two ranges.
+	// It is wire input only. The frontend keeps the applied list with the window's row store; an absent section on 0x80, A1 or A2 means no hidden rows, and A0 never carries it.
+	HiddenRows []HiddenRowRange
+	// HiddenRowsSet records that the frame carried section 0x0D, which is legal only on an unwrapped resident store, even with no ranges.
+	HiddenRowsSet bool
 }
+
+// HiddenRowRange is one run of hidden rows, in store indices.
+type HiddenRowRange = generated.HiddenRowRange
 
 type Cursorline struct {
 	Visible bool
@@ -413,6 +421,10 @@ func decodeWindowContent(payload []byte) (Command, error) {
 			}
 			window.AccessibilityGeneration = binary.BigEndian.Uint64(section[:8])
 			window.AccessibilitySet = true
+		case 0x0D:
+			if window.HiddenRowsSet || !decodeHiddenRows(section, &window) {
+				return Command{}, fmt.Errorf("malformed semantic window hidden rows")
+			}
 		}
 	}
 
@@ -421,6 +433,10 @@ func decodeWindowContent(payload []byte) (Command, error) {
 	}
 	if sawRows == sawRowSplices {
 		return Command{}, fmt.Errorf("missing or ambiguous semantic window rows")
+	}
+	// A delta header carries no store mode, so the model judges a delta's section against its retained store.
+	if opcode == generated.OPGuiWindowContent && window.HiddenRowsSet && (!window.ResidentRows || window.WrappedResidentRows) {
+		return Command{}, fmt.Errorf("hidden rows outside an unwrapped resident store")
 	}
 
 	validateScrollPresentation(&window)
@@ -595,6 +611,31 @@ func decodeRowSplices(section []byte, window *WindowContent) bool {
 	window.ResultRowCount = resultCount
 	window.RowSplices = splices
 	window.RowSplicesSet = true
+	return true
+}
+
+// decodeHiddenRows reads section 0x0D and checks the shape of its list.
+// Bounds that need the store, the row count and the anchor, are checked on the final store.
+func decodeHiddenRows(section []byte, window *WindowContent) bool {
+	ranges, next, err := generated.DecodeGuiWindowContentHiddenRows(section, 0, len(section))
+	if err != nil || next != len(section) || !validHiddenRowShape(ranges) {
+		return false
+	}
+	window.HiddenRows = ranges
+	window.HiddenRowsSet = true
+	return true
+}
+
+// validHiddenRowShape reports ranges that are non-empty, start after row 0, and ascend with at least one visible row between two ranges.
+func validHiddenRowShape(ranges []HiddenRowRange) bool {
+	end := uint64(0)
+	for i, r := range ranges {
+		start := uint64(r.StartRow)
+		if r.RowCount == 0 || start == 0 || (i > 0 && start <= end) {
+			return false
+		}
+		end = start + uint64(r.RowCount)
+	}
 	return true
 }
 

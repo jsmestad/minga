@@ -190,12 +190,16 @@ func visibleSidebars(sidebars protocol.Sidebars) []protocol.Sidebar {
 	return visible
 }
 
-func (m Model) windowRowCount(window protocol.WindowContent) int {
+// windowVisibleRowCount is the number of rows that show: every presentation bound, clamp and extent counts these.
+// Only an unwrapped resident store hides rows, so for every other store it is the row count.
+func (m Model) windowVisibleRowCount(window protocol.WindowContent) int {
 	if store, ok := m.residentRows[window.ID]; ok {
-		return store.count()
+		return store.visibleCount()
 	}
 	return len(window.Rows)
 }
+
+// windowRow returns the row at a store index.
 func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.WindowRow, bool) {
 	if store, ok := m.residentRows[window.ID]; ok {
 		return store.get(index)
@@ -206,26 +210,55 @@ func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.Win
 	return window.Rows[index], true
 }
 
-// windowRowRange returns up to count rows from start.
-// A resident store locates the first row once and walks forward, so painting a contiguous range never descends the store per row.
-func (m Model) windowRowRange(window protocol.WindowContent, start, count int) []protocol.WindowRow {
-	if store, ok := m.residentRows[window.ID]; ok {
-		return store.rangeRows(start, count)
-	}
-	start = max(start, 0)
-	end := min(start+max(count, 0), len(window.Rows))
-	if start >= end {
-		return nil
-	}
-	return window.Rows[start:end]
+// presentedRows holds rows that show, from a visible top: rows[i] is at visible rank top+i, and indices[i] is its store index.
+type presentedRows struct {
+	top     int
+	rows    []protocol.WindowRow
+	indices []int
+	hidden  hiddenRows
 }
 
-// rowAt reads a row from a range that begins at rank base.
-func rowAt(rows []protocol.WindowRow, base, index int) (protocol.WindowRow, bool) {
-	if index < base || index-base >= len(rows) {
+// row returns the row that shows offset rows below the top.
+func (p presentedRows) row(offset int) (protocol.WindowRow, bool) {
+	if offset < 0 || offset >= len(p.rows) {
 		return protocol.WindowRow{}, false
 	}
-	return rows[index-base], true
+	return p.rows[offset], true
+}
+
+// index returns the store index of the row offset rows below the top.
+// Past the last row it continues the store's indices, which name no row.
+func (p presentedRows) index(offset int) int {
+	if offset >= 0 && offset < len(p.indices) {
+		return p.indices[offset]
+	}
+	return p.hidden.indexOf(p.top + offset)
+}
+
+// windowVisibleRows returns up to count rows that show from a visible rank.
+// A resident store fetches each run of consecutive visible rows with one descent, so painting never descends the store per row or visits a hidden row.
+func (m Model) windowVisibleRows(window protocol.WindowContent, top, count int) presentedRows {
+	if store, ok := m.residentRows[window.ID]; ok {
+		rows, indices := store.visibleRows(top, count)
+		return presentedRows{top: top, rows: rows, indices: indices, hidden: store.hidden}
+	}
+	start := max(top, 0)
+	end := min(start+max(count, 0), len(window.Rows))
+	if start >= end {
+		return presentedRows{top: top}
+	}
+	indices := make([]int, 0, end-start)
+	for index := start; index < end; index++ {
+		indices = append(indices, index)
+	}
+	return presentedRows{top: start, rows: window.Rows[start:end], indices: indices}
+}
+
+// windowVisibleRow returns the row at a visible rank with its store index.
+func (m Model) windowVisibleRow(window protocol.WindowContent, rank int) (protocol.WindowRow, int, bool) {
+	painted := m.windowVisibleRows(window, rank, 1)
+	row, ok := painted.row(0)
+	return row, painted.index(0), ok
 }
 
 // windowResident reports whether the window's rows form a complete resident store.
@@ -242,8 +275,8 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	gutter, hasGutter := m.windowGutter(window.ID)
 	cursor := wireGutterCursor(gutter)
 	if store, ok := m.residentRows[window.ID]; ok {
-		// The cursor line shows on its group's count-bearing row, so a line hidden in a closed fold shows on the fold header.
-		cursor.row = uint32(store.groupLine(int(cursor.line)))
+		// The gutter names the cursor's source line; a line whose row is hidden shows on the row that presents it.
+		cursor.row = uint32(store.shownLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	sourceStart := m.presentationSourceStart(window, height)
@@ -281,17 +314,20 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	gutterWidth := gutterRenderWidth(gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
 	resident := m.windowResident(window)
-	// One extra row covers the cursor diagnostic's look at the next row.
-	painted := m.windowRowRange(window, sourceStart, height+1)
+	// sourceStart and overscanBefore are visible ranks; each painted row also carries its store index.
+	// One extra row covers the cursor diagnostic's look at the next row that shows.
+	painted := m.windowVisibleRows(window, sourceStart, height+1)
 	for rowIndex := 0; rowIndex < height; rowIndex++ {
 		m.renderWork.editorRowVisits++
 		trailing := blankMargin
 		if sb.active {
 			trailing = marginPrefix + m.renderScrollbarCell(rowIndex, sb)
 		}
-		sourceRowIndex := rowIndex + sourceStart
-		contentRowIndex := sourceRowIndex - overscanBefore
-		row, hasRow := rowAt(painted, sourceStart, sourceRowIndex)
+		// Store-indexed semantics, gutter and cache keys use sourceRowIndex.
+		// Rows the BEAM numbers from the visible top (legacy overlays, hover) use contentRowIndex.
+		sourceRowIndex := painted.index(rowIndex)
+		contentRowIndex := sourceStart + rowIndex - overscanBefore
+		row, hasRow := painted.row(rowIndex)
 		var twist gutterTwist
 		var entry protocol.GutterEntry
 		var hasEntry bool
@@ -300,7 +336,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
 			if hasRow {
-				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted[:min(height, len(painted))])
+				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted.rows[:min(height, len(painted.rows))])
 			}
 			if gutterHits != nil {
 				if twist.ink != 0 {
@@ -329,7 +365,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		diagnostic := ""
 		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == cursor.row &&
 			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
-			next, ok := rowAt(painted, sourceStart, sourceRowIndex+1)
+			next, ok := painted.row(rowIndex + 1)
 			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
 				diagnostic = gutter.CursorDiagnostic
 				// A cursor diagnostic can change while this row's text is unchanged.
@@ -401,9 +437,9 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 	// Scroll-past-end: the last document line can reach the top of the
 	// viewport, so maxStart is rows-1 (not rows-height). Rows past the
 	// document end render as tilde fills.
-	maxStart := max(m.windowRowCount(window)-1, 0)
+	maxStart := max(m.windowVisibleRowCount(window)-1, 0)
 	if !m.windowCoversDocument(window) {
-		maxStart = max(m.windowRowCount(window)-height, 0)
+		maxStart = max(m.windowVisibleRowCount(window)-height, 0)
 	}
 	start := min(before, maxStart)
 	if scroll, ok := m.localPresentation.scrolls[window.ID]; ok && scroll.keysMatch(window.Scroll) {
@@ -413,14 +449,14 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 }
 
 func (m Model) wrappedResidentMaxTop(window protocol.WindowContent, height int) int {
-	return max(m.windowRowCount(window)-max(height, 1), 0)
+	return max(m.windowVisibleRowCount(window)-max(height, 1), 0)
 }
 
-// residentScroll holds the local scroll bounds of an unwrapped resident store, in ranks.
+// residentScroll holds the local scroll bounds of an unwrapped resident store, in visible ranks.
 type residentScroll struct {
-	// anchor is the rank of the committed anchor in the current store.
+	// anchor is the visible rank of the committed anchor in the current store.
 	anchor int
-	// maxTop is the last top local motion may reach: scroll-past-end lets the last row come to the top.
+	// maxTop is the last top local motion may reach: scroll-past-end lets the last visible row come to the top.
 	maxTop int
 }
 
@@ -438,7 +474,7 @@ func (m Model) unwrappedResidentScroll(window protocol.WindowContent) (residentS
 	if !ok || store.mode != residentMode || !window.ScrollSet {
 		return residentScroll{}, false
 	}
-	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.count()-1, 0)}, true
+	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.visibleCount()-1, 0)}, true
 }
 
 func scrollOverscanBefore(scroll protocol.ScrollPresentation) int {
@@ -491,7 +527,7 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 	}
 	return window.Scroll.OverscanStartLine == 0 &&
 		window.Scroll.OverscanEndLine >= window.Geometry.TotalLines &&
-		m.windowRowCount(window) >= int(window.Geometry.TotalLines)
+		m.windowVisibleRowCount(window) >= int(window.Geometry.TotalLines)
 }
 
 // presentationDocumentRowBounds clamps the local offset to a windowed payload that covers the document.
@@ -501,14 +537,14 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 // tilde fills.
 func (m Model) presentationDocumentRowBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
-	documentRows := m.windowRowCount(window)
+	documentRows := m.windowVisibleRowCount(window)
 	return before, max(documentRows-1-before, 0)
 }
 
 func (m Model) presentationPayloadOverscanBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
 	if visibleRows > 0 {
-		return before, max(m.windowRowCount(window)-visibleRows-before, 0)
+		return before, max(m.windowVisibleRowCount(window)-visibleRows-before, 0)
 	}
 	return before, scrollOverscanAfter(window.Scroll)
 }
@@ -522,20 +558,21 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 			anchor, _ := store.anchorRank(window.Scroll)
 			return anchor
 		}
+		// The anchor is a store index; presentation counts visible ranks.
 		anchor := store.lowerBoundBufferLine(window.Scroll.AnchorTop) + int(window.Scroll.AnchorVisualRowOffset)
 		if anchor < store.count() {
-			return anchor
+			return store.hidden.rankAtOrAfter(anchor)
 		}
 		visible := store.lowerBoundBufferLine(window.Scroll.VisibleStartLine)
 		if visible < store.count() {
-			return visible
+			return store.hidden.rankAtOrAfter(visible)
 		}
 	}
 	return scrollOverscanBefore(window.Scroll)
 }
 
 func (m Model) windowRenderDimensions(window protocol.WindowContent, hasGutter bool, gutter protocol.Gutter) (width int, height int) {
-	height = m.windowRowCount(window)
+	height = m.windowVisibleRowCount(window)
 	availableRows := m.bodyHeight()
 	width = m.width
 	if placement, ok := m.semanticWindowPlacement(window); ok {
@@ -627,8 +664,8 @@ func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, s
 	totalRows := int(window.Geometry.TotalLines)
 	scrollTop := int(window.Geometry.ViewportTop)
 	if store, ok := m.residentRows[window.ID]; ok && store.mode == residentMode {
-		// A resident store has fewer rows than lines when a fold is closed, so its extent and position are ranks.
-		totalRows, scrollTop = store.count(), store.lowerBoundBufferLine(window.Geometry.ViewportTop)
+		// A closed fold hides rows of a resident store, so its extent and position are visible ranks.
+		totalRows, scrollTop = store.visibleCount(), store.hidden.rankAtOrAfter(store.lowerBoundBufferLine(window.Geometry.ViewportTop))
 		if window.ScrollSet {
 			scrollTop = m.presentationPayloadStart(window)
 		}

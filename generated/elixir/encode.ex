@@ -271,6 +271,17 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_hidden_row_range(map()) :: iodata()
+  def encode_hidden_row_range(model), do: encode_hidden_row_range(model, :hidden_row_range, [])
+
+  @spec encode_hidden_row_range(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_hidden_row_range(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:start_row | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :start_row)),
+      (fn value -> validate_uint!(command, [:row_count | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :row_count)),
+    ]
+  end
+
   @spec encode_accessibility_range(map()) :: iodata()
   def encode_accessibility_range(model), do: encode_accessibility_range(model, :accessibility_range, [])
 
@@ -941,6 +952,16 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_content_hidden_rows([term()]) :: iodata()
+  def encode_gui_window_content_hidden_rows(items) when is_list(items), do: encode_gui_window_content_hidden_rows(items, :gui_window_content, [:hidden_rows])
+
+  @spec encode_gui_window_content_hidden_rows([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_hidden_rows(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 4294967295)
+    [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
+  end
+
   @spec encode_gui_status_bar_identity(map()) :: iodata()
   def encode_gui_status_bar_identity(model), do: encode_gui_status_bar_identity(model, :gui_status_bar, [:identity])
 
@@ -1281,6 +1302,16 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_gui_window_viewport_delta_hidden_rows([term()]) :: iodata()
+  def encode_gui_window_viewport_delta_hidden_rows(items) when is_list(items), do: encode_gui_window_viewport_delta_hidden_rows(items, :gui_window_viewport_delta, [:hidden_rows])
+
+  @spec encode_gui_window_viewport_delta_hidden_rows([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_hidden_rows(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 4294967295)
+    [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
+  end
+
   @spec encode_gui_window_rows_delta_header(map()) :: iodata()
   def encode_gui_window_rows_delta_header(model), do: encode_gui_window_rows_delta_header(model, :gui_window_rows_delta, [:header])
 
@@ -1319,6 +1350,16 @@ defmodule Minga.Protocol.Encode do
       (fn items -> count = Enum.count(items); validate_uint!(command, [:selection_ranges | path], count, 65535); [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_accessibility_range(value, command, [index | [:selection_ranges | path]]) end)] end).(Map.fetch!(model, :selection_ranges)),
       (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:label | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :label)),
     ]
+  end
+
+  @spec encode_gui_window_rows_delta_hidden_rows([term()]) :: iodata()
+  def encode_gui_window_rows_delta_hidden_rows(items) when is_list(items), do: encode_gui_window_rows_delta_hidden_rows(items, :gui_window_rows_delta, [:hidden_rows])
+
+  @spec encode_gui_window_rows_delta_hidden_rows([term()], atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_hidden_rows(items, command, path) when is_list(items) do
+    count = Enum.count(items)
+    validate_uint!(command, path, count, 4294967295)
+    [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
   end
 
   @spec encode_gui_surface_layout_placements([term()]) :: iodata()
