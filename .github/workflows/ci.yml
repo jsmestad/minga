@@ -547,8 +547,8 @@ jobs:
           echo "Fix layout violations, or list them in test/storyboard/audit_exceptions.toml with a reason and an issue."
           exit 1
 
-  test-sdk:
-    name: Test (Extension SDK)
+  test-extensions:
+    name: Test (Extension SDK and GitExtended)
     runs-on: ubuntu-latest
     steps:
       # Keep the workspace root free of mix.exs while setup-beam installs Hex.
@@ -579,17 +579,11 @@ jobs:
         working-directory: sdk-checkout/sdk
         run: mix hex.build
 
-  test-git-extended:
-    name: Test (GitExtended extension)
-    runs-on: ubuntu-latest
-    # Run the standalone extension's integration suite against the candidate host.
-    steps:
+      # Keep the isolated SDK checkout and test GitExtended against the full candidate host.
       - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
         with:
-          version-file: .tool-versions
-          version-type: strict
+          path: candidate-host
+          persist-credentials: false
 
       - uses: actions/checkout@v4
         with:
@@ -602,7 +596,7 @@ jobs:
         working-directory: git-extended-checkout
         env:
           MIX_ENV: test
-          MINGA_HOST_SOURCE: ${{ github.workspace }}
+          MINGA_HOST_SOURCE: ${{ github.workspace }}/candidate-host
         run: |
           mix deps.get
           mix test
@@ -1199,8 +1193,7 @@ jobs:
       - test
       - storyboard
       - storyboard-renders
-      - test-sdk
-      - test-git-extended
+      - test-extensions
       - keystroke-latency-baseline
       - conformance
       - test-zig
