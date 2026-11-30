@@ -297,6 +297,64 @@ public enum Wire {
         }
     }
 
+    /// The action controls the BEAM can offer when there are no reported diagnostics.
+    public enum DiagnosticRecovery: String, Equatable, Sendable {
+        case check = "lsp_restart"
+        case install = "tool_manage"
+        case info = "lsp_info"
+    }
+
+    /// A row in document order. Its id is the target for pointer activation.
+    public struct DiagnosticDrawerRow: Identifiable, Equatable, Sendable {
+        public let id: UInt64
+        public let severity: UInt8
+        public let message: String
+        public let location: String
+        public let producer: String
+
+        /// A decoded row and its exact activation target.
+        public init(id: UInt64, severity: UInt8, message: String, location: String, producer: String) {
+            self.id = id
+            self.severity = severity
+            self.message = message
+            self.location = location
+            self.producer = producer
+        }
+    }
+
+    /// One committed Diagnostics update. Metadata-only updates retain rows from the same offer.
+    public struct DiagnosticsDrawer: Equatable, Sendable {
+        public let offer: UInt64
+        public let focused: Bool
+        public let selectedID: UInt64
+        public let title: String
+        public let hints: [TasksDrawer.Hint]
+        public let empty: EmptyList?
+        public let replaceRows: Bool
+        public var rows: [DiagnosticDrawerRow]
+
+        /// Builds the decoded update without applying it to a frontend's resident rows.
+        public init(
+            offer: UInt64, focused: Bool, selectedID: UInt64, title: String,
+            hints: [TasksDrawer.Hint], empty: EmptyList?, replaceRows: Bool, rows: [DiagnosticDrawerRow]
+        ) {
+            self.offer = offer
+            self.focused = focused
+            self.selectedID = selectedID
+            self.title = title
+            self.hints = hints
+            self.empty = empty
+            self.replaceRows = replaceRows
+            self.rows = rows
+        }
+
+        /// A cleared Diagnostics drawer that retains no rows.
+        public static let hidden = DiagnosticsDrawer(
+            offer: 0, focused: false, selectedID: 0, title: "", hints: [], empty: nil,
+            replaceRows: true, rows: []
+        )
+    }
+
     /// The tasks drawer (`*minga-tasks*`): every task Minga is working on, as the BEAM wrote it (gui_tasks_drawer).
     public struct TasksDrawer: Sendable, Equatable {
         /// A key and what it does.

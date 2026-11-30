@@ -49,6 +49,29 @@ struct CommandDispatcherRoutingTests {
         return (dispatcher, gui)
     }
 
+    @Test("Diagnostics selection can retain rows installed earlier in the same frame")
+    @MainActor func diagnosticsReplacementThenSelection() {
+        let (dispatcher, gui) = makeDispatcher()
+        let rows = [
+            Wire.DiagnosticDrawerRow(id: 27, severity: 1, message: "Undefined function", location: "4:5", producer: "Expert"),
+            Wire.DiagnosticDrawerRow(id: 28, severity: 2, message: "Unused binding", location: "5:7", producer: "Expert")
+        ]
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiDiagnosticsDrawer(.init(
+            offer: 5, focused: true, selectedID: 27, title: "Diagnostics",
+            hints: [], empty: nil, replaceRows: true, rows: rows
+        )))
+        dispatcher.dispatch(.guiDiagnosticsDrawer(.init(
+            offer: 5, focused: true, selectedID: 28, title: "Diagnostics",
+            hints: [], empty: nil, replaceRows: false, rows: []
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+
+        #expect(gui.diagnosticsDrawerState.drawer.rows.map(\.message) == ["Undefined function", "Unused binding"])
+        #expect(gui.diagnosticsDrawerState.drawer.selectedID == 28)
+    }
+
     @Test("Independent Help commits while Chat is hidden without changing draft or focus")
     @MainActor func independentHelpWhileChatHidden() throws {
         let gui = GUIState()

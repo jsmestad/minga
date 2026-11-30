@@ -1,4 +1,5 @@
 import Foundation
+import MingaProtocol
 
 /// Translates consumer-owned view actions into the canonical outbound protocol action.
 nonisolated public enum FrontendActionComposition {
@@ -142,6 +143,25 @@ nonisolated public enum FrontendActionComposition {
         case .rowAction(let rowID, let action): .tasksDrawerAction(rowID: rowID, action: action)
         case .openActMenu(let rowID): .actMenuTarget(.tasksDrawer(rowID: rowID))
         case .runCommand(let name): .executeCommand(name: name)
+        }
+    }
+
+    public static func outbound(_ action: DiagnosticsDrawerView.Action) -> OutboundAction {
+        switch action {
+        case .close(let offer):
+            .diagnosticsDrawerAction(offer: offer, kind: 0, row: 0)
+        case .visit(let offer, let row):
+            .diagnosticsDrawerAction(offer: offer, kind: 1, row: row)
+        case .remedy(let offer, let action):
+            .diagnosticsDrawerAction(offer: offer, kind: diagnosticsRemedyKind(action), row: 0)
+        }
+    }
+
+    private static func diagnosticsRemedyKind(_ action: Wire.DiagnosticRecovery) -> UInt8 {
+        switch action {
+        case .check: 2
+        case .install: 3
+        case .info: 4
         }
     }
 

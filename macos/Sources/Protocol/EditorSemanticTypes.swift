@@ -292,6 +292,9 @@ public extension Wire.FocusOwner {
     static let actMenuSurface: UInt8 = 16
     var ownsActMenu: Bool { surface == Self.actMenuSurface }
 
+    /// The Diagnostics drawer also routes its keys through the editor view.
+    static let diagnosticsSurface: UInt8 = 17
+
     /// An unfocused hover leaves keyboard ownership in the editor. A focused hover still routes through the editor view.
     var retainsNativeHoverSelection: Bool { responderKind == .editorView && (surface == 0 || surface == 12) }
 }

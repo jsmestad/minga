@@ -127,6 +127,7 @@ type ChromePayload struct {
 	SubagentPeek        generated.GuiSubagentPeekFields
 	Timeline            EditTimeline
 	TasksDrawer         generated.GuiTasksDrawerFields
+	DiagnosticsDrawer   generated.GuiDiagnosticsDrawerFields
 	Gutter              GutterSeparator
 	CursorlineChrome    CursorlineChrome
 	WindowGutter        Gutter

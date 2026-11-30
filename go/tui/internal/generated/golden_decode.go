@@ -52,6 +52,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiCursorlineFields":
 		v, n, err := DecodeGuiCursorlineFields(payload, 0, len(payload))
 		return v, n, err
+	case "GuiDiagnosticsDrawerFields":
+		v, n, err := DecodeGuiDiagnosticsDrawerFields(payload, 0, len(payload))
+		return v, n, err
 	case "GuiEditTimelineFields":
 		v, n, err := DecodeGuiEditTimelineFields(payload, 0, len(payload))
 		return v, n, err

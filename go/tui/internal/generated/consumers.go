@@ -63,6 +63,7 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiSubagentPeek:           "gui_subagent_peek",
 	OPGuiSubagentPeekTranscript: "gui_subagent_peek_transcript",
 	OPGuiActMenu:                "gui_act_menu",
+	OPGuiDiagnosticsDrawer:      "gui_diagnostics_drawer",
 }
 
 var GoSkippedOpcodes = map[byte]string{

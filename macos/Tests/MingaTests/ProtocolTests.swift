@@ -107,8 +107,8 @@ struct ProtocolDecoderTests {
         #expect(PROTOCOL_VERSION >= 30, "Hover and launchpad owners require the v30 handshake")
         #expect(OP_GUI_FOCUS_OWNER == 0xAA)
         for responder in UInt8(0)...3 {
-            for surface in UInt8(0)...Wire.FocusOwner.actMenuSurface
-                where surface != Wire.FocusOwner.actMenuSurface || responder == 0 {
+            for surface in UInt8(0)...Wire.FocusOwner.diagnosticsSurface
+                where surface < Wire.FocusOwner.actMenuSurface || responder == 0 {
                 var packet = Data([0xFF, OP_GUI_FOCUS_OWNER, 0, 10, responder, surface])
                 appendWireU32(&packet, 0xA1B2_C3D4)
                 appendWireU32(&packet, 0x1234_5678)
@@ -147,7 +147,7 @@ struct ProtocolDecoderTests {
                 _ = try decodeCommand(data: Data(complete.prefix(count)), offset: 0)
             }
         }
-        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 17), (1, 16), (255, 255)]
+        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 18), (1, 16), (2, 17), (255, 255)]
         for (responder, surface) in invalidValues {
             var packet = complete
             packet[3] = responder
@@ -156,6 +156,52 @@ struct ProtocolDecoderTests {
                 _ = try decodeCommand(data: packet, offset: 0)
             }
         }
+    }
+
+    @Test("Diagnostics metadata keeps rows only for the same offered publication")
+    @MainActor func decodeDiagnosticsDrawer() throws {
+        func packet(offer: UInt64, focused: Bool, message: String?) -> Data {
+            var payload = Data()
+            appendWireU64(&payload, offer)
+            payload.append(focused ? 1 : 0)
+            appendWireU64(&payload, 45)
+            appendWireString16(&payload, "Diagnostics")
+            // Zero hints followed by the empty-list fields when no empty state is shown.
+            payload.append(Data(repeating: 0, count: 8))
+            payload.append(message == nil ? 0 : 1)
+            appendWireU32(&payload, message == nil ? 0 : 1)
+            if let message {
+                appendWireU64(&payload, 45)
+                payload.append(1)
+                appendWireU32(&payload, UInt32(message.utf8.count))
+                payload.append(contentsOf: message.utf8)
+                appendWireString16(&payload, "7:4")
+                appendWireU32(&payload, 0)
+            }
+            var result = Data([OP_GUI_DIAGNOSTICS_DRAWER])
+            appendWireU32(&result, UInt32(payload.count))
+            result.append(payload)
+            return result
+        }
+
+        let state = DiagnosticsDrawerState()
+        for (offer, focused, message) in [
+            (UInt64(96), true, "Undefined function"),
+            (UInt64(96), false, nil),
+            (UInt64(97), true, nil)
+        ] {
+            let bytes = packet(offer: offer, focused: focused, message: message)
+            let (command, consumed) = try decodeCommand(data: bytes, offset: 0)
+            #expect(consumed == bytes.count)
+            guard case .guiDiagnosticsDrawer(let drawer) = command else {
+                Issue.record("Expected Diagnostics drawer packet")
+                return
+            }
+            state.update(drawer)
+        }
+        #expect(state.drawer.offer == 96)
+        #expect(!state.drawer.focused)
+        #expect(state.drawer.rows.map(\.message) == ["Undefined function"])
     }
 
     @Test("Resident semantics decode all 65,536 guide runs")

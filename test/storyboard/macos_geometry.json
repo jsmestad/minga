@@ -61,6 +61,9 @@
         "tasks_drawer": {
           "rows": 31
         },
+        "diagnostics_drawer": {
+          "rows": 31
+        },
         "tasks_drawer+agent_activity": {
           "rows": 31
         },
@@ -132,6 +135,9 @@
         },
         "tasks_drawer": {
           "rows": 25
+        },
+        "diagnostics_drawer": {
+          "rows": 26
         },
         "tasks_drawer+agent_activity": {
           "rows": 26

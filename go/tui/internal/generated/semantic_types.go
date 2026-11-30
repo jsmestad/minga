@@ -479,6 +479,14 @@ type TasksDrawerHint struct {
 	Label string
 }
 
+type DiagnosticsDrawerRow struct {
+	ID       uint64
+	Severity uint8
+	Message  string
+	Location string
+	Producer string
+}
+
 type TasksDrawerLine struct {
 	Text string
 }
@@ -1035,6 +1043,17 @@ type GuiTasksDrawerFields struct {
 	Prompt     string
 	HasEmpty   uint8
 	Empty      EmptyList
+}
+
+type GuiDiagnosticsDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint64
+	Title       string
+	Hints       []TasksDrawerHint
+	Empty       EmptyList
+	ReplaceRows uint8
+	Rows        []DiagnosticsDrawerRow
 }
 
 type GuiAgentQueueFields struct {

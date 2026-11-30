@@ -280,10 +280,16 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   @spec handle_diagnostics_updated(EditorState.t(), String.t()) ::
           {EditorState.t(), [file_effect()]}
   defp handle_diagnostics_updated(state, uri) do
-    if FileTreeFreshness.diagnostic_uri_under_tree?(state, uri) do
-      {state, [{:render, 16}]}
-    else
-      {state, []}
+    case MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.refresh(state, uri) do
+      {:updated, next} ->
+        {next, [{:render, 16}]}
+
+      :unchanged ->
+        if FileTreeFreshness.diagnostic_uri_under_tree?(state, uri) do
+          {state, [{:render, 16}]}
+        else
+          {state, []}
+        end
     end
   end
 

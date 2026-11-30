@@ -39,7 +39,8 @@ extension GUIFrameImpact {
 
         case .guiTabBar, .guiFileTree, .guiFileTreeSelection, .guiObservatory,
              .guiBreadcrumb, .guiGitStatus, .guiWorkspaces, .guiAgentContext,
-             .guiEditTimeline, .guiTasksDrawer, .guiMinibuffer, .guiSearchState, .guiSidebars:
+             .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer,
+             .guiMinibuffer, .guiSearchState, .guiSidebars:
             return .shell
 
         case .guiStatusBar, .guiAgentChat, .guiEmptyState:
@@ -623,8 +624,8 @@ struct PreparedFrameTransactionBuilder {
                 trimFront: Int(trimFront), baseCount: Int(baseCount), messages: messages, child: true
             )
 
-        case .guiBottomPanel, .guiExtensionRuntime:
-            // These carry append/upsert semantics; every payload is meaningful.
+        case .guiBottomPanel, .guiExtensionRuntime, .guiDiagnosticsDrawer:
+            // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
         case .guiTabBar, .guiFileTree, .guiObservatory, .guiBreadcrumb,
@@ -1171,6 +1172,7 @@ private extension RenderCommand {
         case .guiSubagentPeekTranscript: 71
         case .guiActMenu: 72
         case .guiFileLocationAction: 73
+        case .guiDiagnosticsDrawer: 74
         }
     }
 }

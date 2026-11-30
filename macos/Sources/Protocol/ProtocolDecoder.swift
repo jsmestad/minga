@@ -119,6 +119,7 @@ enum RenderCommand: Sendable {
     case guiAgentQueue(Wire.AgentQueue?)
     case guiAgentHelp(visible: Bool, groups: [Wire.HelpGroup])
     case guiTasksDrawer(Wire.TasksDrawer)
+    case guiDiagnosticsDrawer(Wire.DiagnosticsDrawer)
     /// Resident agent-chat transcript stream (0x86, #2654). `mode` is 0=full_replace, 1=append.
     /// `truncated` marks older messages sitting outside the resident byte-cap window. On append,
     /// `trimFront` messages are first evicted from the store front, then over the remainder
@@ -3149,8 +3150,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         }
         let start = rest + 2
         let surface = data[start + 1]
-        guard data[start] <= 3, surface <= Wire.FocusOwner.actMenuSurface,
-              surface != Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
+        guard data[start] <= 3, surface <= Wire.FocusOwner.diagnosticsSurface,
+              surface < Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
             throw ProtocolDecodeError.malformed
         }
         let (fields, _) = try GeneratedProtocol.decodeGuiFocusOwnerFields(data, start, start + payloadLength)
@@ -3278,6 +3279,44 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             )
         )
         return (.guiTasksDrawer(drawer), 5 + payloadLength)
+
+    case .guiDiagnosticsDrawer:
+        guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }
+        let payloadLength = Int(try readU32(data, rest))
+        let start = rest + 4
+        let end = start + payloadLength
+        guard end <= data.count else { throw ProtocolDecodeError.malformed }
+        let (fields, next) = try GeneratedProtocol.decodeGuiDiagnosticsDrawerFields(data, start, end)
+        guard next == end, fields.replaceRows <= 1,
+              fields.replaceRows != 0 || fields.rows.isEmpty else {
+            throw ProtocolDecodeError.malformed
+        }
+        try FrameDecodeAccounting.reserve(.arrayEntries, fields.rows.count)
+        var previousID: UInt64 = 0
+        let rows = try fields.rows.map { row in
+            guard row.id > previousID, (1...4).contains(row.severity) else {
+                throw ProtocolDecodeError.malformed
+            }
+            previousID = row.id
+            return Wire.DiagnosticDrawerRow(
+                id: row.id, severity: row.severity, message: row.message,
+                location: row.location, producer: row.producer
+            )
+        }
+        let drawer = Wire.DiagnosticsDrawer(
+            offer: fields.offer, focused: fields.focused != 0, selectedID: fields.selectedID,
+            title: fields.title,
+            hints: fields.hints.map { Wire.TasksDrawer.Hint(key: $0.key, label: $0.label) },
+            empty: fields.empty.title.isEmpty ? nil : Wire.EmptyList(
+                glyph: fields.empty.glyph, title: fields.empty.title, why: fields.empty.why,
+                selected: fields.empty.selected,
+                actions: fields.empty.actions.map {
+                    Wire.EmptyListAction(id: $0.id, key: $0.key, label: $0.label)
+                }
+            ),
+            replaceRows: fields.replaceRows != 0, rows: rows
+        )
+        return (.guiDiagnosticsDrawer(drawer), 5 + payloadLength)
 
     case .guiEditTimeline:
         guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }

@@ -27,6 +27,9 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 	if drawer := m.tasksDrawerLayer(); drawer != nil {
 		overlays = append(overlays, drawer)
 	}
+	if drawer := m.diagnosticsDrawerLayer(); drawer != nil {
+		overlays = append(overlays, drawer)
+	}
 	overlays = append(overlays, m.floatingOverlayLayers()...)
 	if covers && len(overlays) == 0 && menu == nil && frameFastPath {
 		// Content that fills every cell hides the background layer, so composing the two would only parse and re-encode

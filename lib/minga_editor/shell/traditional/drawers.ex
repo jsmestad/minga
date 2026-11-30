@@ -10,7 +10,7 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   """
 
   @typedoc "A kind of drawer."
-  @type kind :: :tasks | :messages
+  @type kind :: :tasks | :messages | :diagnostics
 
   @typedoc "What the tasks drawer shows: its list, or one row's request diff or output."
   @type view :: :list | {:diff, String.t()} | {:output, String.t()}
@@ -76,20 +76,19 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
   def close(%__MODULE__{stack: [kind | rest]} = drawers, kind) do
     revealed = List.first(rest)
 
-    {%{
-       drawers
-       | stack: rest,
-         focused?: revealed != nil,
-         armed_at: nil,
-         view: :list,
-         offset: 0,
-         pending: nil,
-         empty_selected: 0
-     }, revealed}
+    drawers = %{drawers | stack: rest, focused?: revealed != nil}
+    {reset_closed_drawer(drawers, kind), revealed}
   end
 
   def close(%__MODULE__{stack: stack} = drawers, kind),
     do: {%{drawers | stack: List.delete(stack, kind)}, nil}
+
+  @spec reset_closed_drawer(t(), kind()) :: t()
+  defp reset_closed_drawer(drawers, :tasks) do
+    %{drawers | armed_at: nil, view: :list, offset: 0, pending: nil, empty_selected: 0}
+  end
+
+  defp reset_closed_drawer(drawers, _kind), do: drawers
 
   @doc "Gives the keyboard back to the window the drawer was opened from; the drawer stays on screen."
   @spec blur(t()) :: t()
