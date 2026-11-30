@@ -3,7 +3,7 @@
   {
    "frame": [
     56,
-    717,
+    721,
     1197.5,
     19
    ],
@@ -13,7 +13,7 @@
   },
   {
    "frame": [
-    213,
+    211.5,
     48,
     63,
     19
@@ -23,50 +23,50 @@
   },
   {
    "frame": [
-    582,
-    241,
-    166,
-    16
+    583,
+    246,
+    164,
+    14
    ],
    "role": "AXStaticText",
    "value": "Session started \u00b7 09:41:00 UTC"
   },
   {
    "frame": [
-    59,
-    300,
-    381,
-    18
+    60,
+    305,
+    379,
+    16
    ],
    "role": "AXStaticText",
    "value": "Show the plan limit and when it resets instead of \"rate limited\"."
   },
   {
    "frame": [
-    59,
-    358,
-    619,
-    18
+    60,
+    363,
+    616.5,
+    16
    ],
    "role": "AXStaticText",
    "value": "A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset time on the error."
   },
   {
    "frame": [
-    368,
-    473,
-    595,
-    16
+    368.5,
+    478,
+    593,
+    14
    ],
    "role": "AXStaticText",
    "value": "Saved the retry notes to lib/native/usage_limit/notes.md; open that file to review the plan, window and reset time."
   },
   {
    "frame": [
-    602,
-    499,
-    126,
-    16
+    603.5,
+    504,
+    123.5,
+    14
    ],
    "role": "AXStaticText",
    "value": "Agent UI registry online"
@@ -78,21 +78,21 @@
  },
  "parts": [
   {
-   "baseline": 546.5,
+   "baseline": 550.5,
    "frame": [
     52,
-    536,
-    89,
+    540,
+    88.5,
     14
    ],
    "part": "queue.title",
    "text": "*minga-queue*"
   },
   {
-   "baseline": 546.5,
+   "baseline": 550.5,
    "frame": [
-    149,
-    536,
+    148.5,
+    540,
     34,
     14
    ],
@@ -100,10 +100,10 @@
    "text": "Queue"
   },
   {
-   "baseline": 546.5,
+   "baseline": 550.5,
    "frame": [
-    1206,
-    536,
+    1204,
+    540,
     7,
     14
    ],
@@ -111,10 +111,10 @@
    "text": "q"
   },
   {
-   "baseline": 546.5,
+   "baseline": 550.5,
    "frame": [
-    1217,
-    536,
+    1215,
+    540,
     28,
     14
    ],
@@ -122,10 +122,10 @@
    "text": "close"
   },
   {
-   "baseline": 595.5,
+   "baseline": 599.5,
    "frame": [
     76,
-    583,
+    587,
     105,
     16
    ],
@@ -133,21 +133,21 @@
    "text": "Nothing queued."
   },
   {
-   "baseline": 614.5,
+   "baseline": 618.5,
    "frame": [
     76,
-    603,
-    269,
+    607,
+    268.5,
     15
    ],
    "part": "emptyState.why",
    "text": "Messages queued while Minga works wait here."
   },
   {
-   "baseline": 654,
+   "baseline": 658,
    "frame": [
     95,
-    642.5,
+    646.5,
     124,
     15
    ],
@@ -155,10 +155,10 @@
    "text": "Back to the composer"
   },
   {
-   "baseline": 653.5,
+   "baseline": 657.5,
    "frame": [
     76,
-    643,
+    647,
     19,
     14
    ],
@@ -168,7 +168,7 @@
   {
    "frame": [
     0,
-    804,
+    808,
     1280,
     24
    ],
@@ -177,7 +177,7 @@
   {
    "frame": [
     6,
-    804,
+    808,
     61,
     24
    ],
@@ -187,7 +187,7 @@
   {
    "frame": [
     75,
-    804,
+    808,
     80,
     24
    ],
@@ -197,7 +197,7 @@
   {
    "frame": [
     1230,
-    804,
+    808,
     22,
     24
    ],
@@ -207,7 +207,7 @@
   {
    "frame": [
     1260,
-    804,
+    808,
     14,
     24
    ],
@@ -217,7 +217,7 @@
   {
    "frame": [
     6,
-    807,
+    811,
     61,
     18
    ],
@@ -225,10 +225,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 819.5,
+   "baseline": 823.5,
    "frame": [
     12,
-    809,
+    813,
     49,
     14
    ],
@@ -240,7 +240,7 @@
  "size": "1280",
  "theme": "catppuccin_frappe",
  "window": {
-  "height": 828,
+  "height": 832,
   "width": 1280
  }
 }

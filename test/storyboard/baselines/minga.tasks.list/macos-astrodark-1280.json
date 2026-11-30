@@ -5,7 +5,7 @@
     79,
     65,
     1174,
-    480
+    499
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -14,13 +14,13 @@
  ],
  "grid": {
   "cols": 156,
-  "rows": 25
+  "rows": 26
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    297,
+    292.5,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    23,
+    22.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    94.5,
     43.5,
     102,
     15
@@ -64,7 +64,7 @@
   {
    "baseline": 55,
    "frame": [
-    211,
+    210.5,
     43.5,
     71,
     15
@@ -75,7 +75,7 @@
   {
    "baseline": 55,
    "frame": [
-    296,
+    295.5,
     43.5,
     88,
     15
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    398,
+    397.5,
     43.5,
-    14,
+    13.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    426,
+    425,
     43.5,
     78,
     15
@@ -108,7 +108,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     240
    ],
@@ -117,7 +117,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     1
    ],
@@ -126,17 +126,17 @@
   {
    "frame": [
     32,
-    565,
+    569,
     1248,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 581.5,
+   "baseline": 585.5,
    "frame": [
     44,
-    569,
+    573,
     78,
     16
    ],
@@ -144,76 +144,76 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    130,
-    570,
-    18,
+    142,
+    574,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    164,
-    570,
-    18,
+    175.5,
+    574,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    198,
-    570,
-    18,
+    209,
+    574,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    232,
-    570,
-    18,
+    242.5,
+    574,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1012,
-    570,
-    54,
+    1014,
+    574,
+    53,
     14
    ],
    "part": "drawer.hint",
    "text": "j/k move"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1074,
-    570,
-    38,
+    1075,
+    574,
+    37.5,
     14
    ],
    "part": "drawer.hint",
    "text": "\u21a9 open"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1120,
-    570,
+    1120.5,
+    574,
     58,
     14
    ],
@@ -221,21 +221,21 @@
    "text": "c new task"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1186,
-    570,
-    35,
+    1186.5,
+    574,
+    34.5,
     14
    ],
    "part": "drawer.hint",
    "text": "x stop"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
     1229,
-    570,
+    574,
     39,
     14
    ],
@@ -245,17 +245,17 @@
   {
    "frame": [
     44,
-    595,
+    599,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 611,
+   "baseline": 615,
    "frame": [
     72,
-    599.5,
+    603.5,
     156,
     15
    ],
@@ -263,10 +263,10 @@
    "text": "Refactor the picker sources"
   },
   {
-   "baseline": 610.5,
+   "baseline": 614.5,
    "frame": [
-    962,
-    600,
+    962.5,
+    604,
     178,
     14
    ],
@@ -276,29 +276,29 @@
   {
    "frame": [
     44,
-    619,
+    623,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 635,
+   "baseline": 639,
    "frame": [
     72,
-    623.5,
-    144,
+    627.5,
+    143.5,
     15
    ],
    "part": "listRow.title",
    "text": "Rename the queue buffer"
   },
   {
-   "baseline": 634.5,
+   "baseline": 638.5,
    "frame": [
-    1100,
-    624,
-    45,
+    1101,
+    628,
+    44.5,
     14
    ],
    "part": "listRow.meta",
@@ -307,29 +307,29 @@
   {
    "frame": [
     44,
-    643,
+    647,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 659,
+   "baseline": 663,
    "frame": [
     72,
-    647.5,
-    146,
+    651.5,
+    145.5,
     15
    ],
    "part": "listRow.title",
    "text": "Run the session test suite"
   },
   {
-   "baseline": 658.5,
+   "baseline": 662.5,
    "frame": [
-    1027,
-    648,
-    129,
+    1028,
+    652,
+    128.5,
     14
    ],
    "part": "listRow.meta",
@@ -338,29 +338,29 @@
   {
    "frame": [
     44,
-    667,
+    671,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 683,
+   "baseline": 687,
    "frame": [
     72,
-    671.5,
-    206,
+    675.5,
+    205.5,
     15
    ],
    "part": "listRow.title",
    "text": "Update the agent docs for the Spine"
   },
   {
-   "baseline": 682.5,
+   "baseline": 686.5,
    "frame": [
-    1127,
-    672,
-    28,
+    1128,
+    676,
+    27.5,
     14
    ],
    "part": "listRow.meta",
@@ -369,7 +369,7 @@
   {
    "frame": [
     0,
-    804,
+    808,
     1280,
     24
    ],
@@ -378,7 +378,7 @@
   {
    "frame": [
     6,
-    804,
+    808,
     61,
     24
    ],
@@ -388,8 +388,8 @@
   {
    "frame": [
     75,
-    804,
-    73,
+    808,
+    72.5,
     24
    ],
    "part": "modeline.segment",
@@ -397,9 +397,9 @@
   },
   {
    "frame": [
-    1226,
-    804,
-    26,
+    1226.5,
+    808,
+    25.5,
     24
    ],
    "part": "modeline.segment",
@@ -408,7 +408,7 @@
   {
    "frame": [
     1260,
-    804,
+    808,
     14,
     24
    ],
@@ -418,7 +418,7 @@
   {
    "frame": [
     6,
-    807,
+    811,
     61,
     18
    ],
@@ -426,10 +426,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 819.5,
+   "baseline": 823.5,
    "frame": [
     12,
-    809,
+    813,
     49,
     14
    ],
@@ -441,7 +441,7 @@
  "size": "1280",
  "theme": "astrodark",
  "window": {
-  "height": 828,
+  "height": 832,
   "width": 1280
  }
 }

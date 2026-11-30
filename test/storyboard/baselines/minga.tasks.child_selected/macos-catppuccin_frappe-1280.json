@@ -3,7 +3,7 @@
   {
    "frame": [
     56,
-    477,
+    481,
     1197.5,
     19
    ],
@@ -12,40 +12,40 @@
   },
   {
    "frame": [
-    575,
-    124,
-    166,
-    16
+    583,
+    129,
+    164,
+    14
    ],
    "role": "AXStaticText",
    "value": "Session started \u00b7 09:41:00 UTC"
   },
   {
    "frame": [
-    59,
-    183,
-    410,
-    18
+    60,
+    188,
+    408,
+    16
    ],
    "role": "AXStaticText",
    "value": "Review the marketing site for unfair claims and unnecessary jargon."
   },
   {
    "frame": [
-    59,
-    241,
-    458,
-    18
+    60,
+    246,
+    455.5,
+    16
    ],
    "role": "AXStaticText",
    "value": "I will check facts, fairness, jargon and what a skeptical reader needs to see."
   },
   {
    "frame": [
-    595,
-    415,
-    126,
-    16
+    603.5,
+    420,
+    123.5,
+    14
    ],
    "role": "AXStaticText",
    "value": "Agent UI registry online"
@@ -59,7 +59,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     240
    ],
@@ -68,7 +68,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     1
    ],
@@ -77,17 +77,17 @@
   {
    "frame": [
     32,
-    565,
+    569,
     1248,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 581.5,
+   "baseline": 585.5,
    "frame": [
     44,
-    569,
+    573,
     78,
     16
    ],
@@ -95,54 +95,54 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    130,
-    570,
-    20,
+    142,
+    574,
+    7.5,
     14
    ],
    "part": "drawer.count",
    "text": "4"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    166,
-    570,
-    18,
+    177.5,
+    574,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1012,
-    570,
-    54,
+    1014,
+    574,
+    53,
     14
    ],
    "part": "drawer.hint",
    "text": "j/k move"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1074,
-    570,
-    38,
+    1075,
+    574,
+    37.5,
     14
    ],
    "part": "drawer.hint",
    "text": "\u21a9 open"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1120,
-    570,
+    1120.5,
+    574,
     58,
     14
    ],
@@ -150,21 +150,21 @@
    "text": "c new task"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1186,
-    570,
-    35,
+    1186.5,
+    574,
+    34.5,
     14
    ],
    "part": "drawer.hint",
    "text": "x stop"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
     1229,
-    570,
+    574,
     39,
     14
    ],
@@ -174,28 +174,28 @@
   {
    "frame": [
     44,
-    595,
+    599,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 611,
+   "baseline": 615,
    "frame": [
     72,
-    599.5,
-    382,
+    603.5,
+    381.5,
     15
    ],
    "part": "listRow.title",
    "text": "Review the marketing site for unfair claims and unnecessary jargon."
   },
   {
-   "baseline": 610.5,
+   "baseline": 614.5,
    "frame": [
     974,
-    600,
+    604,
     180,
     14
    ],
@@ -205,29 +205,29 @@
   {
    "frame": [
     44,
-    619,
+    623,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 635,
+   "baseline": 639,
    "frame": [
     92,
-    623.5,
-    160,
+    627.5,
+    159.5,
     15
    ],
    "part": "listRow.title",
    "text": "Editorial and Jargon Roaster"
   },
   {
-   "baseline": 634.5,
+   "baseline": 638.5,
    "frame": [
-    1126,
-    624,
-    28,
+    1126.5,
+    628,
+    27.5,
     14
    ],
    "part": "listRow.meta",
@@ -236,17 +236,17 @@
   {
    "frame": [
     44,
-    643,
+    647,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 659,
+   "baseline": 663,
    "frame": [
     92,
-    647.5,
+    651.5,
     110,
     15
    ],
@@ -254,11 +254,11 @@
    "text": "Fact-Check Auditor"
   },
   {
-   "baseline": 658.5,
+   "baseline": 662.5,
    "frame": [
-    1110,
-    648,
-    44,
+    1110.5,
+    652,
+    43.5,
     14
    ],
    "part": "listRow.meta",
@@ -267,29 +267,29 @@
   {
    "frame": [
     44,
-    667,
+    671,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 683,
+   "baseline": 687,
    "frame": [
     92,
-    671.5,
-    153,
+    675.5,
+    152.5,
     15
    ],
    "part": "listRow.title",
    "text": "Competitive Fairness Critic"
   },
   {
-   "baseline": 682.5,
+   "baseline": 686.5,
    "frame": [
-    1110,
-    672,
-    44,
+    1110.5,
+    676,
+    43.5,
     14
    ],
    "part": "listRow.meta",
@@ -298,17 +298,17 @@
   {
    "frame": [
     44,
-    691,
+    695,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 707,
+   "baseline": 711,
    "frame": [
     92,
-    695.5,
+    699.5,
     146,
     15
    ],
@@ -316,11 +316,11 @@
    "text": "Technical Change Skeptic"
   },
   {
-   "baseline": 706.5,
+   "baseline": 710.5,
    "frame": [
-    1110,
-    696,
-    44,
+    1110.5,
+    700,
+    43.5,
     14
    ],
    "part": "listRow.meta",
@@ -329,7 +329,7 @@
   {
    "frame": [
     0,
-    804,
+    808,
     1280,
     24
    ],
@@ -338,7 +338,7 @@
   {
    "frame": [
     6,
-    804,
+    808,
     61,
     24
    ],
@@ -348,7 +348,7 @@
   {
    "frame": [
     75,
-    804,
+    808,
     41,
     24
    ],
@@ -358,8 +358,8 @@
   {
    "frame": [
     124,
-    804,
-    90,
+    808,
+    89.5,
     24
    ],
    "part": "modeline.segment",
@@ -368,7 +368,7 @@
   {
    "frame": [
     1230,
-    804,
+    808,
     22,
     24
    ],
@@ -378,7 +378,7 @@
   {
    "frame": [
     1260,
-    804,
+    808,
     14,
     24
    ],
@@ -388,7 +388,7 @@
   {
    "frame": [
     6,
-    807,
+    811,
     61,
     18
    ],
@@ -396,10 +396,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 819.5,
+   "baseline": 823.5,
    "frame": [
     12,
-    809,
+    813,
     49,
     14
    ],
@@ -411,7 +411,7 @@
  "size": "1280",
  "theme": "catppuccin_frappe",
  "window": {
-  "height": 828,
+  "height": 832,
   "width": 1280
  }
 }

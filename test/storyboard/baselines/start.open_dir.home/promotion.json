@@ -1,26 +1,26 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1280.json": "90f82e96a96c1d79eaacde75eade1bd0b7fbe650ccdf2bfc500c46cef4428a1b",
-      "macos-astrodark-1440.json": "919b7053bd959e69e1d80b0982daaa859389f246f4cefe2c7306f000f5c73f77",
-      "macos-catppuccin_frappe-1280.json": "0999faa9b112fb1019f53abb3bd40759d6dc4aeaca408b478ef518becb0b5d82",
-      "macos-catppuccin_frappe-1440.json": "a92f49a0ca8aa3800b6af6dbe66d3130a3de2d86552d3d14d2c705ec14a76998",
-      "macos-catppuccin_latte-1280.json": "cb944a092d7d01f8b2ccdcc1ce4937de01890532b30c59dcaaf0a1e6e7a69fb2",
-      "macos-catppuccin_latte-1440.json": "4bc9084d0bbcba6fce490bbbc83846f43e1e5f9fe0c03dc0b46936ce02aa7ed7"
+      "macos-astrodark-1280.json": "c398a218bc72e848fd95ab21f8c585da8a0092cf4c4bc22c3b9222a1e01de5e8",
+      "macos-astrodark-1440.json": "527eaca33a527bc6f77a38a342ea51cf9979848ebae12a829caeda3cf23e6c14",
+      "macos-catppuccin_frappe-1280.json": "0f918c20a0b3fe7931609f973ffc72640270213eac3736adabad2047550e7d99",
+      "macos-catppuccin_frappe-1440.json": "c67205ffd5790d3e393de0c1b0a27ba289a8287e688a336270a97f7c2e1e848f",
+      "macos-catppuccin_latte-1280.json": "5b03c1731e3fb5f771abc22b584e24bd949363f9197ff7f03db4a89f021fb2fa",
+      "macos-catppuccin_latte-1440.json": "ba13ebb484b432ea248dd473fea7c1ba516051f69a8a5c3a6b4fec10112f5127"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "0aefabb6dbac9cbb69d10bb73e280a629aa5ea5557fe149c54d0b341301d5804",
-      "macos-astrodark-1440.json": "84aeaff6a2ece728fc2afe1643fa7a55e80a366ad0867b6bda009d4d143553de",
-      "macos-catppuccin_frappe-1280.json": "3ded181987cfc6f174d3470860cbc4dc330d7238883eef28cfd5936280be7eeb",
-      "macos-catppuccin_frappe-1440.json": "57664872ded08397be9e9a40b1741ebf7e6b7b56e6e2b6bb43ac5ece150a761b",
-      "macos-catppuccin_latte-1280.json": "cd452a7659ebf1c6ffa0f5a288878716f96b0b7e376c0291031a38ec9d966675",
-      "macos-catppuccin_latte-1440.json": "e36ccf3e9dd5e7d7ceb5f6ab7f0df191a9c4161e363e74fbc4c8ac1fc87f4513"
+      "macos-astrodark-1280.json": "3f4e3fdb80cb2eab4bd3a1e08269a7e9d1d665a846c7ac99e232f7edc4ff0f0a",
+      "macos-astrodark-1440.json": "0818810efd5c05e8cf327dec50ec599d84dcbfd8659208416915508345fe7b61",
+      "macos-catppuccin_frappe-1280.json": "69ff5e91b4796a7afa0e6ef85bcf279034a99b7ec2d18f5f06ac8c8138aff35c",
+      "macos-catppuccin_frappe-1440.json": "f8a71943c5f846ac06d65aaf43d4292ee739ac2a04621d87f93371a256fff61b",
+      "macos-catppuccin_latte-1280.json": "2f8d1ebf65075865b495fc1a7d493783ab45785048c421ef47b1c8983698ef16",
+      "macos-catppuccin_latte-1440.json": "c4e829599dcfe729144a70e90820526a53881e463e9284be50c7a0b2a6957261"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "start.open_dir.home",
   "tui": {

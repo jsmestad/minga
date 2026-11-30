@@ -1,26 +1,26 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1280.json": "f75fe510d03502018180d4e391a43e879ba8bf14506931b284b8de505aa128fd",
-      "macos-astrodark-1440.json": "035666bcb1f4f3cf8c1aeea94a393234484ffed98a2f8e4d9066b3a1ad7bba9e",
-      "macos-catppuccin_frappe-1280.json": "23fa1a4002a9076828646e87a36db5a496162361e67f12e3cc8aff5bdd02d4e6",
-      "macos-catppuccin_frappe-1440.json": "3c4771b8e76e1345314beaf18716096c278c531d02835d84cfb6aa316b34e6b6",
-      "macos-catppuccin_latte-1280.json": "4338af0969cb72a5cef9f06909f292ca195cb74d7af4f82ea93e9f054669e26b",
-      "macos-catppuccin_latte-1440.json": "6fe3ce02d5d33bc5d4d1cdcf8104e584b0373d5da95212d46f674778fa7a5a03"
+      "macos-astrodark-1280.json": "8f8d486e5bb56d83f58da6caa193a68654b065adb8176acfc9b708f1041d69e6",
+      "macos-astrodark-1440.json": "67a112dbeeafaf2cc78c37ab28bc24ba6067ad22ed011c79a131774925136d29",
+      "macos-catppuccin_frappe-1280.json": "70631e3ecb06f00d3c7e429250591c3432dd7bb7e4eea0ec78a637c60820e055",
+      "macos-catppuccin_frappe-1440.json": "0a1bb6745fa569bf2cb1bf83801cc79b054d99bdc570a1fdd8e8daae920e27d9",
+      "macos-catppuccin_latte-1280.json": "7678417156b7a9d196fd4fa66eef88be3e5694a7d775db75f49b9dc4e65dbe4c",
+      "macos-catppuccin_latte-1440.json": "e4bca702afed221db7d93506335c9f70f69a23e59bec63db21f6289338e9a755"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "c6a3f9db51098a56881caace369310d6c9f6ccd081cae825ac58a40afb27492e",
-      "macos-astrodark-1440.json": "73817f1a1a0a8c49d9ec68d1e29f5c07083ada73a5c0f1d28f8433030e79f3f5",
-      "macos-catppuccin_frappe-1280.json": "e75d7c339dd8fcf2ff5436ea8ae50080d3129d59e49b51e6108707865d040858",
-      "macos-catppuccin_frappe-1440.json": "c2ebdfe5d51ff114115b502a6c571802f47b701d52c32a77f4e18f171abe9af0",
-      "macos-catppuccin_latte-1280.json": "9fad2ce7326a5d8a1303e7b8f6fcba43ab64e788c349a4634bc86d4e546575c7",
-      "macos-catppuccin_latte-1440.json": "08072205f85b80bf2e3eb080ee7ae476d85a59d2bc24dab51dc7fa718c56ffa8"
+      "macos-astrodark-1280.json": "6d57e6c9a86167c35e5328698c9f1abe7aa473b3a69f3a2e8f724a7c09d92c38",
+      "macos-astrodark-1440.json": "c9a60a2a3abdab2a91f924686419278c4a6364c522751f5f35d6d645b5d0342f",
+      "macos-catppuccin_frappe-1280.json": "e82b4abdbccdec4a29eb0ff39fd2a099ca24809a8e16e89bc8c6ecc790afd6e9",
+      "macos-catppuccin_frappe-1440.json": "eff72123134227ad5f36ef784997f4140e96e0524b05b53ef41e475bb3a515bc",
+      "macos-catppuccin_latte-1280.json": "1da136e628bb6780a7c43aad70c87b7a6093995c2f87bd16c0b7b7df98d107dd",
+      "macos-catppuccin_latte-1440.json": "eb7ad07a429f15a3d05dbce7590f3169c08dc3f46e1fa77a4612eec8513d7dd3"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "minga.conversation.stopped",
   "tui": {

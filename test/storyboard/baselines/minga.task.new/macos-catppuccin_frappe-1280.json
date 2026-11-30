@@ -20,7 +20,7 @@
   {
    "baseline": 21,
    "frame": [
-    297,
+    292.5,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    23,
+    22.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    94.5,
     43.5,
     102,
     15
@@ -64,7 +64,7 @@
   {
    "baseline": 55,
    "frame": [
-    211,
+    210.5,
     43.5,
     71,
     15
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    296,
+    295.5,
     43.5,
-    89,
+    88.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    399,
+    398,
     43.5,
-    14,
+    13.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    427,
+    425.5,
     43.5,
     78,
     15
@@ -108,7 +108,7 @@
   {
    "frame": [
     32,
-    479,
+    483,
     1248,
     240
    ],
@@ -117,7 +117,7 @@
   {
    "frame": [
     32,
-    479,
+    483,
     1248,
     1
    ],
@@ -126,17 +126,17 @@
   {
    "frame": [
     32,
-    480,
+    484,
     1248,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 496.5,
+   "baseline": 500.5,
    "frame": [
     44,
-    484,
+    488,
     78,
     16
    ],
@@ -144,44 +144,44 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 495.5,
+   "baseline": 499.5,
    "frame": [
-    130,
-    485,
-    18,
+    142,
+    489,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 495.5,
+   "baseline": 499.5,
    "frame": [
-    164,
-    485,
-    18,
+    175.5,
+    489,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 495.5,
+   "baseline": 499.5,
    "frame": [
-    198,
-    485,
-    18,
+    209,
+    489,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 495.5,
+   "baseline": 499.5,
    "frame": [
-    232,
-    485,
-    18,
+    242.5,
+    489,
+    5.5,
     14
    ],
    "part": "drawer.count",
@@ -190,17 +190,17 @@
   {
    "frame": [
     44,
-    510,
+    514,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 526,
+   "baseline": 530,
    "frame": [
     72,
-    514.5,
+    518.5,
     156,
     15
    ],
@@ -208,10 +208,10 @@
    "text": "Refactor the picker sources"
   },
   {
-   "baseline": 525.5,
+   "baseline": 529.5,
    "frame": [
-    962,
-    515,
+    962.5,
+    519,
     178,
     14
    ],
@@ -221,29 +221,29 @@
   {
    "frame": [
     44,
-    534,
+    538,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 550,
+   "baseline": 554,
    "frame": [
     72,
-    538.5,
-    144,
+    542.5,
+    143.5,
     15
    ],
    "part": "listRow.title",
    "text": "Rename the queue buffer"
   },
   {
-   "baseline": 549.5,
+   "baseline": 553.5,
    "frame": [
-    1100,
-    539,
-    45,
+    1101,
+    543,
+    44.5,
     14
    ],
    "part": "listRow.meta",
@@ -252,29 +252,29 @@
   {
    "frame": [
     44,
-    558,
+    562,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 574,
+   "baseline": 578,
    "frame": [
     72,
-    562.5,
-    146,
+    566.5,
+    145.5,
     15
    ],
    "part": "listRow.title",
    "text": "Run the session test suite"
   },
   {
-   "baseline": 573.5,
+   "baseline": 577.5,
    "frame": [
-    1027,
-    563,
-    129,
+    1028,
+    567,
+    128.5,
     14
    ],
    "part": "listRow.meta",
@@ -283,29 +283,29 @@
   {
    "frame": [
     44,
-    582,
+    586,
     1224,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 598,
+   "baseline": 602,
    "frame": [
     72,
-    586.5,
-    206,
+    590.5,
+    205.5,
     15
    ],
    "part": "listRow.title",
    "text": "Update the agent docs for the Spine"
   },
   {
-   "baseline": 597.5,
+   "baseline": 601.5,
    "frame": [
-    1127,
-    587,
-    28,
+    1128,
+    591,
+    27.5,
     14
    ],
    "part": "listRow.meta",
@@ -314,7 +314,7 @@
   {
    "frame": [
     0,
-    804,
+    808,
     1280,
     24
    ],
@@ -323,7 +323,7 @@
   {
    "frame": [
     6,
-    804,
+    808,
     61,
     24
    ],
@@ -333,8 +333,8 @@
   {
    "frame": [
     75,
-    804,
-    73,
+    808,
+    72.5,
     24
    ],
    "part": "modeline.segment",
@@ -342,9 +342,9 @@
   },
   {
    "frame": [
-    1226,
-    804,
-    26,
+    1226.5,
+    808,
+    25.5,
     24
    ],
    "part": "modeline.segment",
@@ -353,7 +353,7 @@
   {
    "frame": [
     1260,
-    804,
+    808,
     14,
     24
    ],
@@ -363,7 +363,7 @@
   {
    "frame": [
     6,
-    807,
+    811,
     61,
     18
    ],
@@ -371,10 +371,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 819.5,
+   "baseline": 823.5,
    "frame": [
     12,
-    809,
+    813,
     49,
     14
    ],
@@ -386,7 +386,7 @@
  "size": "1280",
  "theme": "catppuccin_frappe",
  "window": {
-  "height": 828,
+  "height": 832,
   "width": 1280
  }
 }

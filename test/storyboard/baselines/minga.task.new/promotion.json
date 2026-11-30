@@ -1,26 +1,26 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1280.json": "27b2cbb951ee17ba7468123879acf656ab740356406dec520bbe534d9547bc28",
-      "macos-astrodark-1440.json": "4f8fc6d7f8da0bc52726d4264ef6894ed0b6b66bf50c7a323c8e51dc43d3be29",
-      "macos-catppuccin_frappe-1280.json": "51dccc3e3ac096473f4b4a5340ca93588f2cc18f8307d6185cce375dc759d156",
-      "macos-catppuccin_frappe-1440.json": "f8bda68bb7a5925588c1c6e3152ce30598cc432e756ac1913f3defd6dd7c6fae",
-      "macos-catppuccin_latte-1280.json": "bd5134886bb07dec50c2a370da619595e314ab5e50db4177f1e0c28db6235b59",
-      "macos-catppuccin_latte-1440.json": "f3381ceef039492da1fa580b90fbe247e6bad45bcd8c40ab37432fdf76ae2520"
+      "macos-astrodark-1280.json": "719a52cb77f568667eed97db4e17d4e5ddc4a6f7efefdb0f18b5ce9d67e15760",
+      "macos-astrodark-1440.json": "7c75476f3a2ed86346d97f5844a164830027ec67a851a0278d39064415aa4a34",
+      "macos-catppuccin_frappe-1280.json": "86d2b4bb8869af5fa67b7670fa44bfeeda2ee2019f5c07afd6fd29605bedf1f8",
+      "macos-catppuccin_frappe-1440.json": "22a17c6729b4961fbd13ef17db6f93fe713df39a0448dce781237afb7376b778",
+      "macos-catppuccin_latte-1280.json": "75185b48d90f199548895273411caeea788a664678032812d803f2cfc50fed67",
+      "macos-catppuccin_latte-1440.json": "e90c986c9d6f536d559773e38db86a8986988ccaf8c0c662131e02444333e136"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "b2f75e2fdf3b8ce09514d27dbc8ba23cf30250bdbf2d6a98a3415b89fce5a9ec",
-      "macos-astrodark-1440.json": "5fbcdd9186d3c9977aea12ed29362d9a5093c8029c602f74dba1675ca1a7d960",
-      "macos-catppuccin_frappe-1280.json": "ca08a31c0b256195607f5b59cab9da855bca1f3f673f5dcb2098f53c3a672434",
-      "macos-catppuccin_frappe-1440.json": "299efd51df519ef7fefec712148d1800091260e4f458ae1d8d423e5deafc7ca0",
-      "macos-catppuccin_latte-1280.json": "8524dacb21fa5cf5a3f87e2110743b888bedde77631ca54d0338555d691a5685",
-      "macos-catppuccin_latte-1440.json": "595a98964723da969b19292b031d732c60a9cc4c5b5babe807786bdffbcd93b8"
+      "macos-astrodark-1280.json": "4ebf2d40b147b5266873f84d47418d37c30e963dc1c98eae7762f192381600b1",
+      "macos-astrodark-1440.json": "3415a1cfb9327a74b48333097507b6425c590998cc1976593f73eb46940b3d9d",
+      "macos-catppuccin_frappe-1280.json": "186a227c5b48a71c743c1ce36641388f26f60e1963dda885caf3ad7bc4bcc902",
+      "macos-catppuccin_frappe-1440.json": "725de0373a62aea81681125c66649ff3d272cce79392bc6875dece4df891ffdb",
+      "macos-catppuccin_latte-1280.json": "4cb96a4f5ba949592ab7db233ce4ee8fc19a8a544bbcc380579eb8d74634e38e",
+      "macos-catppuccin_latte-1440.json": "5b94854d03bcf48b988de61f07bcdbb529372ddb1255ab975003d3295954bd18"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "minga.task.new",
   "tui": {

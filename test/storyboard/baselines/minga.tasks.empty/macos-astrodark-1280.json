@@ -5,7 +5,7 @@
     79,
     65,
     1174,
-    480
+    499
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -14,13 +14,13 @@
  ],
  "grid": {
   "cols": 156,
-  "rows": 25
+  "rows": 26
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    316,
+    311.5,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    23,
+    22.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    94.5,
     43.5,
     102,
     15
@@ -64,7 +64,7 @@
   {
    "baseline": 55,
    "frame": [
-    211,
+    210.5,
     43.5,
     71,
     15
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    296,
+    295.5,
     43.5,
-    107,
+    106.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    417,
+    416,
     43.5,
-    14,
+    13.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    445,
+    443.5,
     43.5,
     78,
     15
@@ -108,7 +108,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     240
    ],
@@ -117,7 +117,7 @@
   {
    "frame": [
     32,
-    564,
+    568,
     1248,
     1
    ],
@@ -126,17 +126,17 @@
   {
    "frame": [
     32,
-    565,
+    569,
     1248,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 581.5,
+   "baseline": 585.5,
    "frame": [
     44,
-    569,
+    573,
     78,
     16
    ],
@@ -144,32 +144,32 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1130,
-    570,
-    54,
+    1131.5,
+    574,
+    53,
     14
    ],
    "part": "drawer.hint",
    "text": "j/k move"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
-    1192,
-    570,
-    29,
+    1192.5,
+    574,
+    28.5,
     14
    ],
    "part": "drawer.hint",
    "text": "\u21a9 run"
   },
   {
-   "baseline": 580.5,
+   "baseline": 584.5,
    "frame": [
     1229,
-    570,
+    574,
     39,
     14
    ],
@@ -177,21 +177,21 @@
    "text": "q close"
   },
   {
-   "baseline": 631.5,
+   "baseline": 635.5,
    "frame": [
     68,
-    619,
-    159,
+    623,
+    158.5,
     16
    ],
    "part": "emptyState.title",
    "text": "No one's at the table yet."
   },
   {
-   "baseline": 650.5,
+   "baseline": 654.5,
    "frame": [
     68,
-    639,
+    643,
     502,
     15
    ],
@@ -199,21 +199,21 @@
    "text": "Give Minga a task. Each one gets its own conversation, review and place in the modeline."
   },
   {
-   "baseline": 690,
+   "baseline": 694,
    "frame": [
     142,
-    678.5,
-    53,
+    682.5,
+    52.5,
     15
    ],
    "part": "emptyState.actionLabel",
    "text": "New task"
   },
   {
-   "baseline": 689.5,
+   "baseline": 693.5,
    "frame": [
     68,
-    679,
+    683,
     74,
     14
    ],
@@ -221,10 +221,10 @@
    "text": "c"
   },
   {
-   "baseline": 714,
+   "baseline": 718,
    "frame": [
     142,
-    702.5,
+    706.5,
     147,
     15
    ],
@@ -232,10 +232,10 @@
    "text": "Resume an earlier session"
   },
   {
-   "baseline": 713.5,
+   "baseline": 717.5,
    "frame": [
     68,
-    703,
+    707,
     74,
     14
    ],
@@ -245,7 +245,7 @@
   {
    "frame": [
     0,
-    804,
+    808,
     1280,
     24
    ],
@@ -254,7 +254,7 @@
   {
    "frame": [
     6,
-    804,
+    808,
     61,
     24
    ],
@@ -264,8 +264,8 @@
   {
    "frame": [
     75,
-    804,
-    73,
+    808,
+    72.5,
     24
    ],
    "part": "modeline.segment",
@@ -273,9 +273,9 @@
   },
   {
    "frame": [
-    1226,
-    804,
-    26,
+    1226.5,
+    808,
+    25.5,
     24
    ],
    "part": "modeline.segment",
@@ -284,7 +284,7 @@
   {
    "frame": [
     1260,
-    804,
+    808,
     14,
     24
    ],
@@ -294,7 +294,7 @@
   {
    "frame": [
     6,
-    807,
+    811,
     61,
     18
    ],
@@ -302,10 +302,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 819.5,
+   "baseline": 823.5,
    "frame": [
     12,
-    809,
+    813,
     49,
     14
    ],
@@ -317,7 +317,7 @@
  "size": "1280",
  "theme": "astrodark",
  "window": {
-  "height": 828,
+  "height": 832,
   "width": 1280
  }
 }
