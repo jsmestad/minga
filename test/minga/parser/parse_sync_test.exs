@@ -105,6 +105,27 @@ defmodule Minga.Parser.ParseSyncTest do
     Port.close(port)
   end
 
+  test "a restarted parser admits a shown buffer before buffers no window shows" do
+    port = open_port()
+    hidden = Enum.map(1..3, fn _ -> start_forwarder() end)
+    # The newest pid sorts last among the registrations, so it is not admitted first by accident.
+    shown = start_forwarder()
+
+    work =
+      Enum.reduce([shown | hidden], %ParseSync{}, fn buffer, work ->
+        work |> register_buffer(buffer) |> elem(1)
+      end)
+
+    work = work |> ParseSync.set_visible([shown]) |> ParseSync.restart_pumps(port)
+
+    # Only the admitted buffer is asked for its text.
+    assert ParseScheduler.active?(work.scheduler, shown)
+    assert_receive {:forwarded, {:request_sync_snapshot, :full, _reply_to, _token}}
+    refute_receive {:forwarded, {:request_sync_snapshot, _, _, _}}, 50
+    ParseSync.reset_admission(work)
+    Port.close(port)
+  end
+
   test "a request on an unedited buffer waits for its first parse while another buffer holds admission" do
     port = open_port()
     first = self()

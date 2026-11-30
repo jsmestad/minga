@@ -704,7 +704,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp start(scenario, parser) do
     fixture = scenario.fixture
     name = :"highlight_pipeline_parser_#{System.unique_integer([:positive])}"
-    manager = ExUnit.Callbacks.start_supervised!({Manager, name: name, parser_path: parser})
+    manager = ExUnit.Callbacks.start_supervised!({Minga.Parser.Pool, name: name, parser_path: parser})
     :ok = Manager.subscribe(manager)
 
     # The buffer reads its text from `content`, and its file must exist at `file_path` for filetype and

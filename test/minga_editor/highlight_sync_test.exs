@@ -12,7 +12,10 @@ defmodule MingaEditor.HighlightSyncTest do
 
   setup do
     name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
-    manager = start_supervised!({Manager, name: name, parser_path: "/missing/minga-parser"})
+
+    manager =
+      start_supervised!({Minga.Parser.Pool, name: name, parser_path: "/missing/minga-parser"})
+
     Process.put(:parser_manager, manager)
     :ok
   end
@@ -64,7 +67,10 @@ defmodule MingaEditor.HighlightSyncTest do
 
       id = Manager.buffer_id(md_buf, manager())
       assert is_integer(id) and id > 0
-      assert Manager.resolve_buffer(id, manager()) == md_buf
+
+      assert Minga.Parser.Worker.resolve_buffer(id, Manager.worker_for(md_buf, manager())) ==
+               md_buf
+
       assert Map.has_key?(new_state.parser.highlighting.highlights, md_buf)
     end
 
@@ -313,6 +319,28 @@ defmodule MingaEditor.HighlightSyncTest do
 
       assert HighlightSync.request_reparse(state) == state
       assert is_integer(Manager.buffer_id(buffer, manager()))
+    end
+  end
+
+  describe "sync_visible/1" do
+    test "tells the parser pool the shown buffers only when they change" do
+      # The test process stands in for a lone parser worker and receives the facade's casts.
+      state = base_state()
+      state = %{state | parser: MingaEditor.State.Parser.connect_manager(state.parser, self())}
+      shown = self()
+
+      state = HighlightSync.sync_visible(state)
+      assert_received {:"$gen_cast", {:set_visible, [^shown]}}
+
+      state = HighlightSync.sync_visible(state)
+      refute_received {:"$gen_cast", {:set_visible, _buffers}}
+
+      other = start_fake_buffer()
+      state = state |> put_active_buffer(other, [other]) |> HighlightSync.sync_visible()
+      assert_received {:"$gen_cast", {:set_visible, [^other]}}
+
+      HighlightSync.sync_visible(state)
+      refute_received {:"$gen_cast", {:set_visible, _buffers}}
     end
   end
 

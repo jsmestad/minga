@@ -50,7 +50,7 @@ defmodule MingaEditor.WindowFocusTest do
   test "focus restores parser presentation for an evicted inactive split buffer", %{test: test} do
     manager =
       start_supervised!(
-        {Manager,
+        {Minga.Parser.Pool,
          name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
       )
 
@@ -78,7 +78,7 @@ defmodule MingaEditor.WindowFocusTest do
   } do
     manager =
       start_supervised!(
-        {Manager,
+        {Minga.Parser.Pool,
          name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
       )
 
@@ -160,7 +160,7 @@ defmodule MingaEditor.WindowFocusTest do
   } do
     manager =
       start_supervised!(
-        {Manager,
+        {Minga.Parser.Pool,
          name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
       )
 

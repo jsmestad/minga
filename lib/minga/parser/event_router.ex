@@ -262,10 +262,16 @@ defmodule Minga.Parser.EventRouter do
   end
 
   # A grammar that a restarted parser loads again was announced when it was first loaded. A failed load is announced
-  # either way.
+  # either way. A pool worker other than worker 0 mirrors worker 0's load, which announces it, so neither outcome of a
+  # mirrored load is announced.
   @spec replayed_grammar?(term(), ParseSync.t()) :: boolean()
-  defp replayed_grammar?({:grammar_loaded, true, name}, work),
-    do: match?({_barrier, {:replay, {:grammar, ^name}}}, InFlight.head(work.in_flight))
+  defp replayed_grammar?({:grammar_loaded, loaded?, name}, work) do
+    case InFlight.head(work.in_flight) do
+      {_barrier, {:mirror, {:grammar, ^name}}} -> true
+      {_barrier, {:replay, {:grammar, ^name}}} -> loaded?
+      _other -> false
+    end
+  end
 
   defp replayed_grammar?(_event, _work), do: false
 

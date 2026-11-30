@@ -320,7 +320,9 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     manager_name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
     manager =
-      start_supervised!({Manager, name: manager_name, parser_path: "/missing/minga-parser"})
+      start_supervised!(
+        {Minga.Parser.Pool, name: manager_name, parser_path: "/missing/minga-parser"}
+      )
 
     sidebar = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
     start_supervised!({MingaEditor.Extension.Sidebar, name: sidebar, notify: false})

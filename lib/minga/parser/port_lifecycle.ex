@@ -24,7 +24,7 @@ defmodule Minga.Parser.PortLifecycle do
   @type restart_result :: {:restarted, port(), pos_integer() | nil} | :unavailable | :unchanged
   @type write_result :: {:ok, InFlight.t()} | :closed
 
-  @doc "Starts the parser executable when it exists."
+  @doc "Starts the parser executable when it exists. The caller reports a missing one, once per pool."
   @spec start(String.t()) :: start_result()
   def start(parser_path) do
     if File.exists?(parser_path) do
@@ -36,11 +36,6 @@ defmodule Minga.Parser.PortLifecycle do
 
       {:ok, port, os_pid(port)}
     else
-      Minga.Log.warning(
-        :port,
-        "Parser binary not found at #{parser_path}; syntax highlighting is off until :parser-restart"
-      )
-
       :unavailable
     end
   end

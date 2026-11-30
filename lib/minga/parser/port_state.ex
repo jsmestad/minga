@@ -2,7 +2,7 @@ defmodule Minga.Parser.PortState do
   @moduledoc """
   Owned state for the parser Port and its restart policy.
 
-  `Minga.Parser.Manager` owns the process and installs this aggregate, while this
+  `Minga.Parser.Worker` owns the process and installs this aggregate, while this
   module is the only constructor and updater of `%PortState{}` values.
 
   ## Restart policy

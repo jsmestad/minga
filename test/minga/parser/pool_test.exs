@@ -1,0 +1,222 @@
+defmodule Minga.Parser.PoolTest do
+  @moduledoc """
+  A pool of two parser programs behind `Minga.Parser.Manager` (#4560).
+
+  `config/test.exs` runs one program per pool, so the paths that only exist with several programs are proved here with `size: 2`.
+  """
+
+  # async: false: the tests open real minga-parser Ports and kill one parser OS process by pid.
+  use ExUnit.Case, async: false
+
+  alias Minga.Events
+  alias Minga.Parser.BufferConfig
+  alias Minga.Parser.Manager
+  alias Minga.Parser.Pool
+  alias Minga.Parser.Worker
+
+  @moduletag :parser_binary
+  @moduletag timeout: 30_000
+
+  @parser_path Path.join(:code.priv_dir(:minga), "minga-parser")
+  @source "defmodule Foo do\n  def foo do\n    :ok\n  end\nend\n"
+
+  setup do
+    events = :"parser_pool_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Events, name: events})
+    %{events: events}
+  end
+
+  describe "routing" do
+    test "a buffer reaches the same worker across registrations, and no other worker knows it",
+         ctx do
+      pool = start_pool(ctx, parser_path: "/missing/minga-parser")
+      [first, second] = buffers_on_each_worker(ctx, pool)
+
+      for buffer <- [first, second] do
+        owner = Manager.worker_for(buffer, pool)
+        other = other_worker(pool, owner)
+
+        id = Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: pool)
+        assert Worker.buffer_id(buffer, owner) == id
+        assert Worker.buffer_id(buffer, other) == nil
+
+        :ok = Manager.unregister_buffer(buffer, pool)
+        assert Manager.buffer_id(buffer, pool) == nil
+
+        again = Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: pool)
+        assert Manager.worker_for(buffer, pool) == owner
+        assert Manager.buffer_id(buffer, pool) == again
+        assert Worker.buffer_id(buffer, other) == nil
+      end
+    end
+
+    test "a request for a buffer is answered by the worker that parsed it", ctx do
+      pool = start_pool(ctx)
+      :ok = Manager.subscribe(pool)
+
+      for buffer <- buffers_on_each_worker(ctx, pool) do
+        register_and_await_parse(pool, buffer)
+        assert {:module, "Foo"} in symbols(buffer, pool)
+      end
+    end
+
+    test "evict_inactive evicts the stale buffers of every worker", ctx do
+      pool = start_pool(ctx, parser_path: "/missing/minga-parser")
+      [first, second] = buffers_on_each_worker(ctx, pool)
+      protected = start_buffer(ctx)
+
+      for buffer <- [first, second, protected],
+          do: Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: pool)
+
+      # Eviction compares millisecond timestamps, so the registrations must be at least a millisecond old.
+      receive do
+      after
+        2 -> :ok
+      end
+
+      assert {:ok, evicted} = Manager.evict_inactive([protected], 0, pool)
+      assert Enum.sort(evicted) == Enum.sort([first, second])
+      assert Manager.buffer_id(first, pool) == nil
+      assert Manager.buffer_id(second, pool) == nil
+      assert is_integer(Manager.buffer_id(protected, pool))
+    end
+  end
+
+  describe "pool-wide events" do
+    test "a grammar load is announced once, though every worker loads it", ctx do
+      pool = start_pool(ctx)
+      :ok = Manager.subscribe(pool)
+
+      :ok = Manager.load_grammar("nosuchgrammar", "/missing/libnosuchgrammar.so", pool)
+
+      # A parser answers in order, so a buffer parsed on each worker after the load proves both answered it.
+      for buffer <- buffers_on_each_worker(ctx, pool), do: register_and_await_parse(pool, buffer)
+
+      assert_received {:minga_highlight, {:grammar_loaded, false, "nosuchgrammar"}}
+      refute_received {:minga_highlight, {:grammar_loaded, _loaded?, "nosuchgrammar"}}
+
+      for worker <- Tuple.to_list(Pool.workers(pool)),
+          do:
+            assert(List.keymember?(:sys.get_state(worker).setup, {:grammar, "nosuchgrammar"}, 0))
+    end
+
+    test "a missing parser binary is logged once, though every worker reports it", ctx do
+      path = "/missing/minga-parser-#{System.unique_integer([:positive])}"
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          pool = start_pool(ctx, parser_path: path)
+          :ok = Manager.subscribe(pool)
+          assert_received {:minga_highlight, {:parser_unavailable, 0}}
+          assert_received {:minga_highlight, {:parser_unavailable, 1}}
+
+          # :parser-restart looks for the binary again on every worker, and says so once more.
+          assert Manager.restart(pool) == {:error, :binary_not_found}
+        end)
+
+      assert length(String.split(log, "Parser binary not found at #{path}")) - 1 == 2
+    end
+
+    test "every worker that cannot start reports its own index", ctx do
+      pool = start_pool(ctx, parser_path: "/missing/minga-parser")
+      :ok = Manager.subscribe(pool)
+
+      assert_received {:minga_highlight, {:parser_unavailable, 0}}
+      assert_received {:minga_highlight, {:parser_unavailable, 1}}
+      refute Manager.available?(pool)
+      assert Manager.restart(pool) == {:error, :binary_not_found}
+    end
+  end
+
+  describe "a parser program that dies" do
+    test "costs only the buffers on its own program", ctx do
+      pool = start_pool(ctx)
+      :ok = Manager.subscribe(pool)
+      [first, second] = buffers_on_each_worker(ctx, pool)
+
+      for buffer <- [first, second], do: register_and_await_parse(pool, buffer)
+      flush_buffer_events()
+
+      dead = Manager.worker_for(first, pool)
+      survivor = other_worker(pool, dead)
+      %{port: %{os_pid: dead_os_pid}, index: dead_index} = :sys.get_state(dead)
+      %{port: %{os_pid: survivor_os_pid}} = :sys.get_state(survivor)
+
+      {_output, 0} = System.cmd("kill", ["-KILL", Integer.to_string(dead_os_pid)])
+
+      assert_receive {:minga_highlight, {:parser_crashed, ^dead_index, [^first]}}, 5_000
+      assert_receive {:minga_highlight, {:parser_restarted, ^dead_index, [^first]}}, 5_000
+      await_parse(first)
+
+      # The other program kept running, and nothing parsed its buffer again or named it in a restart.
+      assert %{port: %{os_pid: ^survivor_os_pid}} = :sys.get_state(survivor)
+      refute_received {:minga_highlight, {:buffer_event, ^second, _correlation, _event}}
+      refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
+      refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
+      assert {:module, "Foo"} in symbols(second, pool)
+    end
+  end
+
+  defp start_pool(ctx, opts \\ []) do
+    name = Module.concat(__MODULE__, "Pool#{System.unique_integer([:positive])}")
+
+    opts =
+      Keyword.merge(
+        [name: name, size: 2, parser_path: @parser_path, events_registry: ctx.events],
+        opts
+      )
+
+    start_supervised!({Pool, opts}, id: name)
+    name
+  end
+
+  defp start_buffer(ctx) do
+    start_supervised!(
+      {Minga.Buffer, content: @source, filetype: :elixir, events_registry: ctx.events},
+      id: {:pool_test_buffer, System.unique_integer([:positive])}
+    )
+  end
+
+  # Buffers are assigned by a hash of their pid, so start buffers until each of the two workers serves one.
+  defp buffers_on_each_worker(ctx, pool, found \\ %{}) do
+    if map_size(found) == 2 do
+      [Map.fetch!(found, worker(pool, 0)), Map.fetch!(found, worker(pool, 1))]
+    else
+      buffer = start_buffer(ctx)
+
+      buffers_on_each_worker(
+        ctx,
+        pool,
+        Map.put_new(found, Manager.worker_for(buffer, pool), buffer)
+      )
+    end
+  end
+
+  defp worker(pool, index), do: elem(Pool.workers(pool), index)
+
+  defp other_worker(pool, worker) do
+    [other] = pool |> Pool.workers() |> Tuple.to_list() |> List.delete(worker)
+    other
+  end
+
+  defp register_and_await_parse(pool, buffer) do
+    _id = Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: pool)
+    await_parse(buffer)
+  end
+
+  defp await_parse(buffer) do
+    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+                   5_000
+  end
+
+  defp flush_buffer_events do
+    receive do
+      {:minga_highlight, {:buffer_event, _buffer, _correlation, _event}} -> flush_buffer_events()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp symbols(buffer, pool),
+    do: buffer |> Manager.request_document_symbols(pool) |> Enum.map(&{&1.kind, &1.name})
+end

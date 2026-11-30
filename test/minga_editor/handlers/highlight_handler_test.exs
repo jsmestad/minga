@@ -5,7 +5,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
   use ExUnit.Case, async: true
 
   alias Minga.Parser.EventCorrelation
-  alias Minga.Parser.Manager
   alias MingaEditor.Handlers.HighlightHandler
   alias MingaEditor.HighlightSync
   alias MingaEditor.RenderPipeline.TestHelpers
@@ -19,7 +18,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     manager = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
     start_supervised!(
-      {Manager, name: manager, parser_path: "/missing/minga-parser"},
+      {Minga.Parser.Pool, name: manager, parser_path: "/missing/minga-parser"},
       id: {:parser_manager, manager}
     )
 
@@ -63,7 +62,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         state
         |> with_highlight(buffer)
         |> mark_parser_restarting()
-        |> HighlightHandler.handle({:minga_highlight, :parser_restarted})
+        |> HighlightHandler.handle({:minga_highlight, {:parser_restarted, 0, [buffer]}})
 
       assert restarted.parser.injection_ranges == %{}
     end
@@ -77,7 +76,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert setup_effects == []
 
       {crashed, effects} =
-        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_crashed})
+        HighlightHandler.handle(base_state(), {:minga_highlight, {:parser_crashed, 0, []}})
 
       assert crashed.parser.parser_status == :restarting
       assert effects == []
@@ -88,7 +87,10 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         restart_base |> with_highlight(active_buffer(restart_base)) |> mark_parser_restarting()
 
       {restarted, effects} =
-        HighlightHandler.handle(restarted_state, {:minga_highlight, :parser_restarted})
+        HighlightHandler.handle(
+          restarted_state,
+          {:minga_highlight, {:parser_restarted, 0, [active_buffer(restart_base)]}}
+        )
 
       assert restarted.parser.parser_status == :available
 
@@ -104,9 +106,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert {:log_message, "Parser restarted, syntax highlighting recovered"} in effects
 
       {unavailable, effects} =
-        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_unavailable})
+        HighlightHandler.handle(base_state(), {:minga_highlight, {:parser_unavailable, 0}})
 
-      # The manager's warning is the one *Messages* line, so the status changes without another.
+      # The worker's warning is the one *Messages* line, so the status changes without another.
       assert unavailable.parser.parser_status == :unavailable
       assert effects == []
 
@@ -680,8 +682,8 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
         {state, effects} =
           state
-          |> apply_message({:minga_highlight, :parser_crashed})
-          |> apply_message({:minga_highlight, :parser_restarted})
+          |> apply_message({:minga_highlight, {:parser_crashed, 0, [buffer]}})
+          |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
           |> HighlightHandler.handle(
             {:minga_highlight, {:syntax_unavailable, buffer, generation}}
           )
@@ -781,7 +783,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       state =
         state
-        |> apply_message({:minga_highlight, :parser_restarted})
+        |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
         |> apply_message(
           {:minga_highlight, {:buffer_event, buffer, empty, {:highlight_line_spans, {}}}}
         )
@@ -808,7 +810,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       state =
         state
-        |> apply_message({:minga_highlight, :parser_restarted})
+        |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
         |> apply_message({:minga_highlight, {:syntax_unavailable, buffer, generation}})
 
       refute Highlight.has_line_spans?(HighlightSync.get_highlight(state, buffer))
@@ -823,9 +825,65 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     test "accepts the new parser's first result, at version 1, for a buffer that kept its highlighting" do
       {state, buffer, generation} = highlighted_state()
       state = apply_changes(state, buffer, [4])
-      state = apply_message(state, {:minga_highlight, :parser_restarted})
+      state = apply_message(state, {:minga_highlight, {:parser_restarted, 0, [buffer]}})
 
       assert_result_installed(state, buffer, EventCorrelation.new(generation, 1, 4))
+    end
+  end
+
+  # Each parser program of the pool reports its own crashes and restarts (#4560).
+  describe "a pool of parser programs" do
+    test "a restart resets only the buffers of the restarted program" do
+      {state, buffer, generation} = highlighted_state()
+      {state, other} = state_with_other_buffer(state)
+      other_parse = EventCorrelation.new(generation, 7, 3)
+      regions = [%{start: 0, end: 1, language: "elixir"}]
+
+      state =
+        state
+        |> with_highlight(other)
+        |> then(fn state ->
+          current = HighlightSync.get_highlight(state, other)
+          correlated = Highlight.correlate(current, EventCorrelation.new(generation, 0))
+          completed = Highlight.complete_parse(correlated, other_parse)
+          HighlightSync.put_highlight(state, other, completed)
+        end)
+        |> apply_message({:minga_highlight, {:injection_ranges, buffer, regions}})
+        |> apply_message({:minga_highlight, {:injection_ranges, other, regions}})
+
+      kept = HighlightSync.get_highlight(state, other)
+
+      state =
+        state
+        |> apply_message({:minga_highlight, {:parser_crashed, 1, [buffer]}})
+        |> apply_message({:minga_highlight, {:parser_restarted, 1, [buffer]}})
+
+      refute Map.has_key?(state.parser.injection_ranges, buffer)
+      assert state.parser.injection_ranges[other] == regions
+      assert HighlightSync.get_highlight(state, other) == kept
+      assert HighlightSync.get_highlight(state, buffer).completed_parse == nil
+    end
+
+    # {events in order, the status the status bar shows}
+    @status_cases [
+      {[], :available},
+      {[{:parser_crashed, 1, []}], :restarting},
+      {[{:parser_crashed, 1, []}, {:parser_restarted, 1, []}], :available},
+      {[{:parser_crashed, 0, []}, {:parser_unavailable, 1}], :unavailable},
+      {[{:parser_unavailable, 1}, {:parser_crashed, 0, []}, {:parser_restarted, 0, []}],
+       :unavailable},
+      {[{:parser_crashed, 0, []}, {:parser_crashed, 2, []}, {:parser_restarted, 0, []}],
+       :restarting}
+    ]
+
+    for {{events, expected}, index} <- Enum.with_index(@status_cases) do
+      @tag events: events, expected: expected
+      test "the status bar shows the worst program's status, case #{index}: #{expected}", ctx do
+        state =
+          Enum.reduce(ctx.events, base_state(), &apply_message(&2, {:minga_highlight, &1}))
+
+        assert state.parser.parser_status == ctx.expected
+      end
     end
   end
 

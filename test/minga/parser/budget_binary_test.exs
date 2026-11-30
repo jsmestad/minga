@@ -59,8 +59,8 @@ defmodule Minga.Parser.BudgetBinaryTest do
     # The good buffer is parsed next, from its edit, by the same process: nothing restarted.
     assert_highlighted(good)
     assert %{port: %{os_pid: ^os_pid}} = :sys.get_state(server)
-    refute_received {:minga_highlight, :parser_crashed}
-    refute_received {:minga_highlight, :parser_restarted}
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
+    refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
     assert syntax_off?(server, bad)
 
     # An edit does not hold the parser for another full budget: the buffer is not parsed again.
@@ -112,7 +112,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
     :ok = Minga.Buffer.apply_edit(big, 0, 0, 0, 0, "# edited\n")
     assert_highlighted(big)
     assert %{port: %{os_pid: ^os_pid}} = :sys.get_state(server)
-    refute_received {:minga_highlight, :parser_crashed}
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
     refute syntax_off?(server, big)
   end
 
@@ -125,7 +125,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
 
     start_supervised!(
-      {Manager,
+      {Minga.Parser.Worker,
        [
          name: name,
          parser_path: @parser_path,

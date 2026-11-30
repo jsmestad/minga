@@ -69,7 +69,7 @@ defmodule Minga.Application do
       │   ├── MingaEditor.Watchdog          (independent leaf)
       │   ├── Minga.FileWatcher              (independent leaf)
       │   └── MingaEditor.Supervisor (rest_for_one)
-      │       ├── Minga.Parser.Manager
+      │       ├── Minga.Parser.Pool (Minga.Parser.Worker × n)
       │       ├── MingaEditor.Frontend.Manager
       │       ├── MingaEditor.Renderer.Server
       │       └── MingaEditor

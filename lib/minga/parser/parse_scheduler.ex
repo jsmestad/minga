@@ -2,20 +2,26 @@ defmodule Minga.Parser.ParseScheduler do
   @moduledoc """
   Pure global admission state for editor-buffer parser synchronization.
 
-  The parser Port is single-threaded, so the manager admits one buffer snapshot or parse at a time. Repeated readiness signals coalesce by buffer PID. Only the snapshot request carries a timeout; a parse that never answers is caught by the stall timer of `Minga.Parser.InFlight`.
+  The parser Port is single-threaded, so the worker admits one buffer snapshot or parse at a time. Repeated readiness signals coalesce by buffer PID. Only the snapshot request carries a timeout; a parse that never answers is caught by the stall timer of `Minga.Parser.InFlight`.
+
+  Buffers some window shows are admitted first. The scheduler keeps the shown set and two queues, one for shown buffers and one for the rest, each in arrival order. `set_visible/2` replaces the shown set and moves queued buffers between the queues, so a buffer queued before the windows were known (a session restore) is still admitted first once they are. The shown set survives `reset/1`, so a restarted parser parses shown buffers first too.
   """
 
   @type t :: %__MODULE__{
           active: pid() | nil,
-          queue: term(),
-          queued: term(),
+          visible_queue: :queue.queue(pid()),
+          hidden_queue: :queue.queue(pid()),
+          queued: MapSet.t(pid()),
+          visible: MapSet.t(pid()),
           timeout_token: term() | nil,
           timeout_ref: reference() | nil
         }
 
   defstruct active: nil,
-            queue: :queue.new(),
+            visible_queue: :queue.new(),
+            hidden_queue: :queue.new(),
             queued: MapSet.new(),
+            visible: MapSet.new(),
             timeout_token: nil,
             timeout_ref: nil
 
@@ -23,42 +29,78 @@ defmodule Minga.Parser.ParseScheduler do
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
-  @doc "Queues a buffer once unless it is already active or queued."
+  @doc "Queues a buffer once unless it is already active or queued; a shown buffer goes to the shown queue."
   @spec enqueue(t(), pid()) :: t()
   def enqueue(%__MODULE__{active: buffer_pid} = scheduler, buffer_pid), do: scheduler
 
   def enqueue(%__MODULE__{} = scheduler, buffer_pid) when is_pid(buffer_pid) do
-    if MapSet.member?(scheduler.queued, buffer_pid) do
-      scheduler
-    else
-      %{
+    cond do
+      MapSet.member?(scheduler.queued, buffer_pid) ->
         scheduler
-        | queue: :queue.in(buffer_pid, scheduler.queue),
-          queued: MapSet.put(scheduler.queued, buffer_pid)
-      }
+
+      MapSet.member?(scheduler.visible, buffer_pid) ->
+        %{
+          scheduler
+          | visible_queue: :queue.in(buffer_pid, scheduler.visible_queue),
+            queued: MapSet.put(scheduler.queued, buffer_pid)
+        }
+
+      true ->
+        %{
+          scheduler
+          | hidden_queue: :queue.in(buffer_pid, scheduler.hidden_queue),
+            queued: MapSet.put(scheduler.queued, buffer_pid)
+        }
     end
   end
 
-  @doc "Activates the next queued buffer when no work is active."
+  @doc """
+  Replaces the set of shown buffers and moves queued buffers to the queue that matches it.
+
+  Each queue keeps its arrival order. A buffer that stops being shown goes ahead of the buffers that were never shown.
+  """
+  @spec set_visible(t(), [pid()]) :: t()
+  def set_visible(%__MODULE__{} = scheduler, buffer_pids) when is_list(buffer_pids) do
+    visible = MapSet.new(buffer_pids)
+    shown? = &MapSet.member?(visible, &1)
+    queued = :queue.join(scheduler.visible_queue, scheduler.hidden_queue)
+
+    %{
+      scheduler
+      | visible: visible,
+        visible_queue: :queue.filter(shown?, queued),
+        hidden_queue: :queue.filter(&(not shown?.(&1)), queued)
+    }
+  end
+
+  @doc "Activates the next queued buffer when no work is active, taking shown buffers first."
   @spec activate_next(t()) :: {:ok, pid(), t()} | :busy | :empty
   def activate_next(%__MODULE__{active: active}) when is_pid(active), do: :busy
 
   def activate_next(%__MODULE__{} = scheduler) do
-    case :queue.out(scheduler.queue) do
+    case :queue.out(scheduler.visible_queue) do
       {{:value, buffer_pid}, queue} ->
-        updated = %{
-          scheduler
-          | active: buffer_pid,
-            queue: queue,
-            queued: MapSet.delete(scheduler.queued, buffer_pid)
-        }
+        {:ok, buffer_pid, activate(%{scheduler | visible_queue: queue}, buffer_pid)}
 
-        {:ok, buffer_pid, updated}
+      {:empty, _visible} ->
+        activate_hidden(scheduler)
+    end
+  end
 
-      {:empty, _queue} ->
+  @spec activate_hidden(t()) :: {:ok, pid(), t()} | :empty
+  defp activate_hidden(scheduler) do
+    case :queue.out(scheduler.hidden_queue) do
+      {{:value, buffer_pid}, queue} ->
+        {:ok, buffer_pid, activate(%{scheduler | hidden_queue: queue}, buffer_pid)}
+
+      {:empty, _hidden} ->
         :empty
     end
   end
+
+  @spec activate(t(), pid()) :: t()
+  defp activate(scheduler, buffer_pid),
+    do: %{scheduler | active: buffer_pid, queued: MapSet.delete(scheduler.queued, buffer_pid)}
 
   @doc "Returns whether the supplied buffer owns the active admission."
   @spec active?(t(), pid()) :: boolean()
@@ -93,7 +135,7 @@ defmodule Minga.Parser.ParseScheduler do
 
   def release(%__MODULE__{} = scheduler, _buffer_pid), do: scheduler
 
-  @doc "Drops all active and queued admission state."
+  @doc "Drops all active and queued admission state, keeping the set of shown buffers."
   @spec reset(t()) :: t()
-  def reset(%__MODULE__{}), do: new()
+  def reset(%__MODULE__{visible: visible}), do: %{new() | visible: visible}
 end

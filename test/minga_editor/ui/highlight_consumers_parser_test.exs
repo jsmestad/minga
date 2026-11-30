@@ -30,7 +30,7 @@ defmodule MingaEditor.UI.HighlightConsumersParserTest do
 
   setup do
     server = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
-    start_supervised!({Manager, name: server})
+    start_supervised!({Minga.Parser.Pool, name: server})
     theme = Theme.get!(:minga_default)
     %{server: server, theme: theme, highlighter: highlighter(server)}
   end

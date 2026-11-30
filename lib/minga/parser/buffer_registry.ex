@@ -1,6 +1,6 @@
 defmodule Minga.Parser.BufferRegistry do
   @moduledoc """
-  Pure identity and lifecycle registry owned by `Minga.Parser.Manager`.
+  Pure identity and lifecycle registry owned by `Minga.Parser.Worker`.
   """
 
   alias Minga.Parser.BufferConfig
