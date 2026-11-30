@@ -174,10 +174,11 @@ struct PresentedWindowSurface: Sendable {
         }
     }
 
-    var visibleRowRange: Range<Int> {
+    /// Visible ranks of the committed viewport's rows. Read them with `content.presentedRows(visibleRanks:)`, which skips the rows closed folds hide.
+    var visibleRanks: Range<Int> {
         let start = content.presentationRowOrigin
         let end = start + Int(paneGeometry.viewport.rows)
-        return start..<min(end, content.rowStore.count)
+        return start..<max(min(end, content.presentationRowCount), start)
     }
 
     /// Resolves a gutter entry at a row-store index, including rows outside the committed viewport.

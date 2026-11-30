@@ -92,7 +92,7 @@ struct PreparedPresentedSurface {
         self.surface = surface
         self.prepared = prepared
         self.slice = RendererSignposts.rowSlice(for: prepared)
-        self.residentSemanticSlice = surface.residentSemantics?.slice(prepared.range)
+        self.residentSemanticSlice = surface.residentSemantics?.slice(prepared.storeSpan)
         self.residentSemanticRows = surface.residentSemantics.map { semantics in
             prepared.commands.map { command in
                 PreparedResidentSemanticRow(
@@ -853,8 +853,12 @@ final class CoreTextMetalRenderer {
                 }
 
                 let residentCursorline = preparedSurface.residentSemanticSlice?.cursorline
-                let cursorlineRow = residentCursorline.map { Int($0.row) - visibleSlice.visibleStartIndex }
-                    ?? content.cursorline.map { Int($0.row) }
+                // A resident cursorline names a store index; a fold may hide it, and then it is not drawn.
+                let cursorlineRow: Int? = if let residentCursorline {
+                    content.hiddenRows.visibleRank(ofStoreIndex: Int(residentCursorline.row)).map { $0 - visibleSlice.originRank }
+                } else {
+                    content.cursorline.map { Int($0.row) }
+                }
                 let cursorlineBG = residentCursorline?.bg ?? content.cursorline?.bg ?? 0
                 if let cursorlineRow, cursorlineBG != 0 {
                     let yPos = CoreTextMetalRenderer.viewportLocalRowY(
@@ -879,7 +883,7 @@ final class CoreTextMetalRenderer {
                 // Selection overlay quads (drawn before text).
                 let integralLocalRowOffset = Int(floor(presentationScrollOffsetPx.y / (displayCellH * scale)))
                 let residentSelection = preparedSurface.surface.residentSemantics.flatMap {
-                    CoreTextMetalRenderer.projectedSelection($0.selection, visibleStart: visibleSlice.visibleStartIndex + integralLocalRowOffset, visibleRows: committedVisibleRows)
+                    CoreTextMetalRenderer.projectedSelection($0.selection, hiddenRows: content.hiddenRows, visibleStart: visibleSlice.originRank + integralLocalRowOffset, visibleRows: committedVisibleRows)
                 }
                 if let selection = residentSelection ?? content.selection.map(SelectionSlice.init),
                    preparedSurface.surface.residentSemantics != nil || content.accessibilitySelectionRanges.isEmpty || selection.type == .line {
@@ -969,7 +973,7 @@ final class CoreTextMetalRenderer {
                 var textRows: [PresentedTextLayout.Row] = []
                 var hoverIndex = hoverStart
                 let textYOffset = (displayCellH - cellH) * scale * 0.5
-                for command in preparedRows.commands {
+                for (sourceRowIndex, command) in preparedRows.commands.enumerated() {
                     let displayRow = command.displayRow
                     let presentationRow = command.presentationRow
                     let yPos = scrollableWindowRowOffset + Float(presentationRow) * displayCellH * scale
@@ -977,7 +981,6 @@ final class CoreTextMetalRenderer {
                     // Span backgrounds cover their whole column range, including columns past the
                     // row text (a Diff Review line tint), so read the unclipped resident row. The
                     // prompt composites over SwiftUI chrome on a transparent target and keeps it.
-                    let sourceRowIndex = Int(command.rowIndex) - preparedRows.range.lowerBound
                     if !renderingPrompt, preparedRows.rows.indices.contains(sourceRowIndex),
                        let clippedRow = CoreTextMetalRenderer.clipVerticalQuad(y: yPos, height: displayCellH * scale, top: contentTopPx, bottom: contentBottomPx) {
                         let rowOriginX = contentColOffset - Float(scrollLeftInt) * cellW * scale - scrollableWindowColOffset
@@ -1082,10 +1085,11 @@ final class CoreTextMetalRenderer {
                 var diagnosticEnd: (row: Int, x: Float)?
                 if gutter.isActive, let message = gutter.cursorDiagnostic, let atlas {
                     let slice = preparedSurface.slice
-                    if let offset = Self.cursorDiagnosticRowOffset(in: slice.rows, cursorLine: gutter.cursorLine) {
+                    if let offset = Self.cursorDiagnosticRowOffset(in: slice.rows, cursorLine: content.shownSourceLine(gutter.cursorLine)) {
+                        // The next drawn row, which skips any rows a closed fold hides.
                         let next = offset + 1 < slice.rows.count
                             ? slice.rows[offset + 1]
-                            : content.rowStore.row(at: slice.range.lowerBound + offset + 1)
+                            : content.rowStore.row(at: content.hiddenRows.firstVisibleStoreIndex(atOrAfter: slice.rowIndices[offset] + 1))
                         let continues = next?.rowType == .wrapContinuation && next?.bufLine == slice.rows[offset].bufLine
                         let row = offset - slice.overscanBeforeRows
                         let emptyLineIsVisible = slice.rows[offset].text.isEmpty && scrollLeftInt == 0 && scrollableWindowColOffset == 0
@@ -1237,6 +1241,8 @@ final class CoreTextMetalRenderer {
                 ).y,
                 slice: slice,
                 rowStore: preparedSurface.surface.content.rowStore,
+                hiddenRows: preparedSurface.surface.content.hiddenRows,
+                shownCursorLine: preparedSurface.surface.content.shownSourceLine(windowGutter.cursorLine),
                 atlas: candidateAtlas,
                 windowRenderer: candidateWindowRenderer,
                 bgQuads: &bgQuads,
@@ -2229,6 +2235,8 @@ final class CoreTextMetalRenderer {
         scrollOffsetY: Float,
         slice: RendererRowSlice,
         rowStore: ResidentRowStore,
+        hiddenRows: HiddenRowRanges,
+        shownCursorLine: UInt32,
         atlas: LineTextureAtlas,
         windowRenderer: WindowContentRenderer,
         bgQuads: inout [QuadGPU],
@@ -2247,7 +2255,7 @@ final class CoreTextMetalRenderer {
         var twistClipTop = clipTop
 
         for (offset, row) in slice.rows.enumerated() {
-            let rowIndex = slice.range.lowerBound + offset
+            let rowIndex = slice.rowIndices[offset]
             let presentationRow = offset - slice.overscanBeforeRows
             let atlasRow = UInt16(clamping: offset)
             let rowY = (Float(baseRow) + Float(presentationRow)) * cellH * scale - scrollOffsetY
@@ -2325,7 +2333,7 @@ final class CoreTextMetalRenderer {
             // The fold control has its own cell and never displaces a sign.
             if signColWidth >= 3 {
                 appendFoldRangeHighlight(
-                    entry: entry, rowIndex: rowIndex, store: rowStore, yPos: yPos,
+                    entry: entry, rowIndex: rowIndex, store: rowStore, hiddenRows: hiddenRows, yPos: yPos,
                     gutter: gutter, xOffset: xOffset,
                     signColWidth: signColWidth,
                     cellW: cellW, cellH: cellH, scale: scale,
@@ -2352,8 +2360,9 @@ final class CoreTextMetalRenderer {
 
             // Line numbers occupy the first cells of the gutter.
             if gutter.lineNumberStyle != .none && gutter.lineNumberWidth > 0 && shouldRenderLineNumber(for: entry) {
-                // A cursor line hidden in a closed fold makes the fold header the cursor line.
-                let hidesCursor = row.rowType == .foldStart && row.showsSource(line: gutter.cursorLine)
+                // A cursor line hidden in a closed fold makes the fold header the cursor line. A windowed header covers its hidden lines; a resident one is the line that shows them.
+                let hidesCursor = row.rowType == .foldStart
+                    && (row.showsSource(line: gutter.cursorLine) || row.bufLine == shownCursorLine)
                 renderGutterLineNumber(
                     entry: entry, gutter: gutter,
                     cursorLine: hidesCursor ? entry.bufLine : gutter.cursorLine,
@@ -2533,7 +2542,7 @@ final class CoreTextMetalRenderer {
 
     /// Draws a subtle range highlight while hovering an unfolded fold chevron.
     private func appendFoldRangeHighlight(
-        entry: Wire.GutterEntry, rowIndex: Int, store: ResidentRowStore, yPos: Float,
+        entry: Wire.GutterEntry, rowIndex: Int, store: ResidentRowStore, hiddenRows: HiddenRowRanges, yPos: Float,
         gutter: Wire.WindowGutter, xOffset: Float,
         signColWidth: Int,
         cellW: Float, cellH: Float, scale: Float,
@@ -2551,7 +2560,7 @@ final class CoreTextMetalRenderer {
         guard let foldEndLine = entry.foldEndLine, foldEndLine > entry.bufLine else { return }
 
         let rowsInRange = Self.foldRangeRowCount(
-            headerLine: entry.bufLine, foldEndLine: foldEndLine, headerRank: rowIndex, store: store
+            headerLine: entry.bufLine, foldEndLine: foldEndLine, headerIndex: rowIndex, store: store, hiddenRows: hiddenRows
         )
         guard rowsInRange > 0 else { return }
 
@@ -2566,20 +2575,22 @@ final class CoreTextMetalRenderer {
 
     /// Offset of the row the cursor diagnostic follows: the last row of the cursor line, or of the fold header that hides it.
     ///
-    /// A hidden cursor line first resolves to its header's line, so the header's wrap continuations count as that line.
+    /// A hidden cursor line first resolves to its header's line, so the header's wrap continuations count as that line. A resident store holds the hidden line's own row, so its caller passes the line `GUIWindowContent.shownSourceLine(_:)` resolves to.
     nonisolated static func cursorDiagnosticRowOffset(in rows: [GUIVisualRow], cursorLine: UInt32) -> Int? {
         guard let line = rows.first(where: { $0.showsSource(line: cursorLine) })?.bufLine else { return nil }
         return rows.lastIndex { $0.showsSourceText && $0.bufLine == line }
     }
 
-    /// Rows an open fold's range highlight covers, from its header at `headerRank` through the last row of `foldEndLine`.
+    /// Rows an open fold's range highlight covers, from its header at store index `headerIndex` through the last row of `foldEndLine`.
     ///
-    /// A resident store counts ranks, so a nested closed fold, a wrap continuation or a virtual row inside the range is measured as drawn. A windowed store counts lines.
+    /// A resident store counts visible rows, so a nested closed fold, a wrap continuation or a virtual row inside the range is measured as drawn. A windowed store counts lines.
     nonisolated static func foldRangeRowCount(
-        headerLine: UInt32, foldEndLine: UInt32, headerRank: Int, store: ResidentRowStore
+        headerLine: UInt32, foldEndLine: UInt32, headerIndex: Int, store: ResidentRowStore, hiddenRows: HiddenRowRanges
     ) -> Int {
         guard store.mode.isResident else { return Int(foldEndLine) - Int(headerLine) + 1 }
-        let endRank = store.lowerBound(bufferLine: UInt32(clamping: Int(foldEndLine) + 1))
+        let endIndex = store.lowerBound(bufferLine: UInt32(clamping: Int(foldEndLine) + 1))
+        guard let headerRank = hiddenRows.visibleRank(ofStoreIndex: headerIndex),
+              let endRank = hiddenRows.visibleRank(ofStoreIndex: hiddenRows.firstVisibleStoreIndex(atOrAfter: endIndex)) else { return 0 }
         return endRank - headerRank
     }
 
@@ -2951,7 +2962,7 @@ final class CoreTextMetalRenderer {
         var demand = if gutter.authorship?.isEmpty == false { min(slice.rows.count, 6) } else { 0 }
         if gutter.isActive && gutter.cursorDiagnostic != nil && !slice.rows.isEmpty { demand += 1 }
         for (offset, row) in slice.rows.enumerated() {
-            let rowIndex = slice.range.lowerBound + offset
+            let rowIndex = slice.rowIndices[offset]
             guard let entry = gutter.entries.entry(visualRow: row, rowIndex: rowIndex) else { continue }
             demand += lineNumberTextureDemand(gutter) + signTextureDemand(entry.signType)
         }
@@ -3108,6 +3119,7 @@ final class CoreTextMetalRenderer {
         return Int(presentation.visibleStartLine - presentation.overscanStartLine)
     }
 
+    /// Visible rows a local scroll may move up before the committed origin: the origin's visible rank.
     nonisolated static func presentationOverscanBeforeRows(_ content: GUIWindowContent) -> Int {
         content.presentationRowOrigin
     }
@@ -3549,9 +3561,12 @@ final class CoreTextMetalRenderer {
             guard let prepared = preparedSurfaces.first(where: { $0.windowId == surface.windowId }) else { continue }
             if let semantics = surface.residentSemantics {
                 let cursor = semantics.cursor
-                let presentationRow = Int(cursor.row) - prepared.slice.visibleStartIndex
+                // The cursor names a store index. It shows only on a selected row that no fold hides.
                 let localCol = Int(cursor.col) - Int(surface.content.scrollLeft)
-                guard cursor.eligible, prepared.prepared.range.contains(Int(cursor.row)) else { continue }
+                guard cursor.eligible,
+                      let rank = surface.content.hiddenRows.visibleRank(ofStoreIndex: Int(cursor.row)),
+                      prepared.prepared.visibleRanks.contains(rank) else { continue }
+                let presentationRow = rank - prepared.slice.originRank
                 let contentColOffset = Float(surface.paneGeometry.textRect.col) * cellW * scale + gutterLeftMarginPx + gutterPaddingPx
                 let x = contentColOffset + Float(localCol) * cellW * scale
                 let y = viewportLocalRowY(
@@ -3680,8 +3695,8 @@ final class CoreTextMetalRenderer {
     /// Insert-mode beam cursors use the insertion point exactly. Normal-mode block cursors render over a character cell, so an end-of-line insertion point must draw over the final rendered character instead of the next empty cell.
     nonisolated static func resolvedSemanticCursorCol(_ content: GUIWindowContent) -> UInt16 {
         guard content.cursorShape == .block else { return content.cursorCol }
-        let rowIndex = Int(content.cursorRow) + presentationOverscanBeforeRows(content)
-        guard rowIndex >= 0, let row = content.rowStore.row(at: rowIndex) else { return content.cursorCol }
+        // The cursor row counts visible rows from the presentation origin; the lookup converts it to a store index.
+        guard let row = content.row(atPresentationRow: Int(content.cursorRow))?.row else { return content.cursorCol }
 
         let width = displayWidth(row.text)
         guard width > 0, Int(content.cursorCol) >= width else { return content.cursorCol }
@@ -3725,20 +3740,28 @@ final class CoreTextMetalRenderer {
         }
     }
 
+    /// Projects a resident selection, whose rows are store indices, onto the `visibleRows` rows from visible rank `visibleStart`.
+    ///
+    /// An end on a row a closed fold hides moves to the nearest row that shows inside the selection, and a character selection then continues across that row's edge. A selection that covers only hidden rows shows nothing.
     nonisolated static func projectedSelection(
-        _ selection: GUIResidentSelection?, visibleStart: Int, visibleRows: Int
+        _ selection: GUIResidentSelection?, hiddenRows: HiddenRowRanges, visibleStart: Int, visibleRows: Int
     ) -> SelectionSlice? {
         guard let selection, visibleRows > 0 else { return nil }
+        let startIndex = Int(selection.startRow)
+        let endIndex = Int(selection.endRow)
+        let startHidden = hiddenRows.isHidden(storeIndex: startIndex)
+        let endHidden = hiddenRows.isHidden(storeIndex: endIndex)
+        guard let start = hiddenRows.visibleRank(ofStoreIndex: hiddenRows.firstVisibleStoreIndex(atOrAfter: startIndex)),
+              let end = hiddenRows.visibleRank(ofStoreIndex: hiddenRows.lastVisibleStoreIndex(atOrBefore: endIndex)),
+              start <= end else { return nil }
         let visibleEnd = visibleStart + visibleRows - 1
-        let start = Int(selection.startRow)
-        let end = Int(selection.endRow)
         guard start <= visibleEnd, end >= visibleStart else { return nil }
         return SelectionSlice(
             type: selection.type,
             startRow: max(start, visibleStart) - visibleStart,
             endRow: min(end, visibleEnd) - visibleStart,
-            startCol: selection.type == .char && start < visibleStart ? nil : selection.startCol,
-            endCol: selection.type == .char && end > visibleEnd ? nil : selection.endCol
+            startCol: selection.type == .char && (start < visibleStart || startHidden) ? nil : selection.startCol,
+            endCol: selection.type == .char && (end > visibleEnd || endHidden) ? nil : selection.endCol
         )
     }
 

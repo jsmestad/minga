@@ -2,12 +2,12 @@ import CoreGraphics
 import Testing
 import MingaProtocol
 
-/// Builds an unwrapped resident window from a row plan, so a store can have fewer or more rows than source lines.
+/// Builds an unwrapped resident window in the protocol 66 shape from a row plan: a row for every source line, closed folds as header rows over hidden line rows.
 struct FoldedResidentFixture {
     enum Planned {
         /// A normal row standing for one line.
         case line
-        /// A closed fold header standing for this many lines.
+        /// A closed fold over this many lines: a header row for its first line, then a hidden row for each other line.
         case fold(UInt32)
         /// A virtual row standing for no line.
         case virtual
@@ -16,37 +16,42 @@ struct FoldedResidentFixture {
     var plan: [Planned]
     var viewportRows: UInt16 = 10
 
-    /// Rows with their current source lines, and the source-line count of the store.
-    var rows: [GUIVisualRow] {
-        var result: [GUIVisualRow] = []
+    /// Store rows with their current source lines, and the store indices the folds hide.
+    private var layout: (rows: [GUIVisualRow], hidden: [(startRow: UInt32, rowCount: UInt32)]) {
+        var rows: [GUIVisualRow] = []
+        var hidden: [(startRow: UInt32, rowCount: UInt32)] = []
         var nextLine: UInt32 = 0
         var groupLine: UInt32 = 0
-        for (index, planned) in plan.enumerated() {
-            let kind: GUIVisualRow.Kind
+        func append(_ kind: GUIVisualRow.Kind, line: UInt32, text: String) {
+            let id = UInt64(rows.count + 1)
+            rows.append(GUIVisualRow(kind: kind, rowId: id, bufLine: line, contentHash: UInt32(id), text: text, spans: []))
+        }
+        for planned in plan {
             switch planned {
             case .line:
-                kind = .normal
                 groupLine = nextLine
+                append(.normal, line: groupLine, text: "line \(groupLine)")
                 nextLine += 1
             case .fold(let count):
-                kind = .foldStart(sourceLines: count)
                 groupLine = nextLine
+                append(.foldStart(sourceLines: 1), line: groupLine, text: "fold \(groupLine)")
+                if count > 1 { hidden.append((UInt32(rows.count), count - 1)) }
+                for offset in 1..<max(count, 1) {
+                    append(.normal, line: groupLine + offset, text: "line \(groupLine + offset)")
+                }
                 nextLine += count
             case .virtual:
-                kind = .virtualLine
+                append(.virtualLine, line: groupLine, text: "virtual")
             }
-            let text: String = switch planned {
-            case .line: "line \(groupLine)"
-            case .fold: "fold \(groupLine)"
-            case .virtual: "virtual"
-            }
-            result.append(GUIVisualRow(
-                kind: kind, rowId: UInt64(index + 1), bufLine: groupLine,
-                contentHash: UInt32(index + 1), text: text, spans: []
-            ))
         }
-        return result
+        return (rows, hidden)
     }
+
+    /// Every store row, hidden or not.
+    var rows: [GUIVisualRow] { layout.rows }
+
+    /// The hidden-row list the BEAM would send for this plan.
+    var hiddenRows: HiddenRowRanges { HiddenRowRanges(ranges: layout.hidden) ?? .empty }
 
     var lineCount: UInt32 {
         plan.reduce(0) { total, planned in
@@ -58,14 +63,18 @@ struct FoldedResidentFixture {
         }
     }
 
-    func content(anchorTop: UInt32, anchorOffset: UInt16 = 0, mode: ResidentRowStoreMode = .resident) throws -> GUIWindowContent {
+    /// The window anchored on `anchorTop`. `hiddenRows` replaces the plan's list, for frames the transaction must reject.
+    func content(
+        anchorTop: UInt32, anchorOffset: UInt16 = 0, mode: ResidentRowStoreMode = .resident, hiddenRows: HiddenRowRanges? = nil
+    ) throws -> GUIWindowContent {
+        let rows = rows
         let rect = GUICellRect(row: 0, col: 0, width: 80, height: viewportRows)
         let geometry = GUIPaneGeometry(
             windowId: 1, totalRect: rect, contentRect: rect, textRect: rect,
             gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: viewportRows), clipRect: rect,
             viewport: GUIViewportSummary(
                 top: anchorTop, left: 0, rows: viewportRows, cols: 80, totalLines: lineCount,
-                visualRowOffset: UInt32(anchorOffset), totalVisualRows: UInt32(plan.count)
+                visualRowOffset: UInt32(anchorOffset), totalVisualRows: UInt32(rows.count)
             ),
             gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
         )
@@ -79,27 +88,28 @@ struct FoldedResidentFixture {
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
             rowStoreMode: mode, rows: rows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
-            paneGeometry: geometry, scrollPresentation: scroll
+            paneGeometry: geometry, scrollPresentation: scroll,
+            hiddenRows: hiddenRows ?? (mode == .resident ? self.hiddenRows : .empty)
         )
     }
 
-    /// Lines 0 to 9, a fold over lines 10 to 30, then lines 31 to 49: 50 lines in 30 rows.
+    /// Lines 0 to 9, a fold over lines 10 to 30, then lines 31 to 49: 50 rows, 30 of them visible.
     static let middle = FoldedResidentFixture(plan: Array(repeating: .line, count: 10) + [.fold(21)] + Array(repeating: .line, count: 19))
-    /// A fold over lines 0 to 9, then lines 10 to 19: 20 lines in 11 rows.
+    /// A fold over lines 0 to 9, then lines 10 to 19: 20 rows, 11 visible.
     static let start = FoldedResidentFixture(plan: [.fold(10)] + Array(repeating: .line, count: 10), viewportRows: 5)
-    /// Lines 0 to 9, then a fold over lines 10 to 19: 20 lines in 11 rows.
+    /// Lines 0 to 9, then a fold over lines 10 to 19: 20 rows, 11 visible.
     static let end = FoldedResidentFixture(plan: Array(repeating: .line, count: 10) + [.fold(10)], viewportRows: 5)
-    /// Lines 0 to 2, folds over lines 3 to 5 and 6 to 9, then lines 10 to 14: 15 lines in 10 rows.
+    /// Lines 0 to 2, folds over lines 3 to 5 and 6 to 9, then lines 10 to 14: 15 rows, 10 visible.
     static let adjacent = FoldedResidentFixture(
         plan: Array(repeating: .line, count: 3) + [.fold(3), .fold(4)] + Array(repeating: .line, count: 5), viewportRows: 4
     )
-    /// A virtual row above line 0, a virtual row after line 1, and a fold over lines 3 to 6: 8 lines in 7 rows.
+    /// A virtual row above line 0, a virtual row after line 1, and a fold over lines 3 to 6: 10 rows, 7 visible.
     static let virtual = FoldedResidentFixture(plan: [.virtual, .line, .line, .virtual, .line, .fold(4), .line], viewportRows: 3)
     /// Fifty plain lines in fifty rows.
     static let plain = FoldedResidentFixture(plan: Array(repeating: .line, count: 50))
 }
 
-@Suite("Unwrapped resident stores with fewer or more rows than lines (#4388)")
+@Suite("Unwrapped resident stores whose closed folds hide rows (#4388)")
 @MainActor struct FoldedResidentRanksTests {
     private func bounds(_ content: GUIWindowContent) throws -> EditorNSView.PresentationScrollBounds {
         EditorNSView.presentationScrollBounds(for: content, scrollPresentation: try #require(content.scrollPresentation))
@@ -151,7 +161,7 @@ struct FoldedResidentFixture {
         #expect(folded.residentMaxTop == 29)
         let travel = try bounds(folded).payloadAfter
         #expect(travel == 29 - 20)
-        #expect(folded.rowStore.row(at: 20 + travel)?.bufLine == 49)
+        #expect(folded.row(atPresentationRow: travel)?.row.bufLine == 49)
     }
 
     @Test("a fold at the start puts the first line after it at rank 1")
@@ -161,25 +171,23 @@ struct FoldedResidentFixture {
         #expect(inFold.boundaryBefore == 0)
     }
 
-    @Test("the committed anchor resolves to a rank before, on, inside and after a fold", arguments: [
-        // (fixture, anchor line, anchor offset, rank)
+    @Test("the committed anchor resolves to a visible rank before, on and after a fold", arguments: [
+        // (fixture, anchor line, anchor offset, visible rank)
         (FoldedResidentFixture.middle, UInt32(5), UInt16(0), 5),
         (FoldedResidentFixture.middle, UInt32(10), UInt16(0), 10),
-        (FoldedResidentFixture.middle, UInt32(15), UInt16(0), 10),
         (FoldedResidentFixture.middle, UInt32(31), UInt16(0), 11),
         (FoldedResidentFixture.middle, UInt32(33), UInt16(0), 13),
         (FoldedResidentFixture.start, UInt32(0), UInt16(0), 0),
-        (FoldedResidentFixture.start, UInt32(4), UInt16(0), 0),
         (FoldedResidentFixture.start, UInt32(15), UInt16(0), 6),
         (FoldedResidentFixture.end, UInt32(9), UInt16(0), 9),
-        (FoldedResidentFixture.end, UInt32(19), UInt16(0), 10),
+        (FoldedResidentFixture.end, UInt32(10), UInt16(0), 10),
         (FoldedResidentFixture.adjacent, UInt32(3), UInt16(0), 3),
-        (FoldedResidentFixture.adjacent, UInt32(8), UInt16(0), 4),
+        (FoldedResidentFixture.adjacent, UInt32(6), UInt16(0), 4),
         (FoldedResidentFixture.adjacent, UInt32(10), UInt16(0), 5),
         (FoldedResidentFixture.virtual, UInt32(0), UInt16(0), 0),
         (FoldedResidentFixture.virtual, UInt32(0), UInt16(1), 1),
         (FoldedResidentFixture.virtual, UInt32(1), UInt16(1), 3),
-        (FoldedResidentFixture.virtual, UInt32(5), UInt16(0), 5),
+        (FoldedResidentFixture.virtual, UInt32(3), UInt16(0), 5),
         (FoldedResidentFixture.virtual, UInt32(7), UInt16(0), 6),
     ])
     func anchorRank(fixture: FoldedResidentFixture, line: UInt32, offset: UInt16, rank: Int) throws {
@@ -187,6 +195,20 @@ struct FoldedResidentFixture {
         #expect(content.residentAnchorRank == rank)
         #expect(content.wrappedResidentAnchor == nil)
         #expect(content.presentationRowOrigin == rank)
+    }
+
+    @Test("an anchor on a hidden line has no rank, and presentation falls back to the fold header", arguments: [
+        // (fixture, hidden anchor line, header rank)
+        (FoldedResidentFixture.middle, UInt32(15), 10),
+        (FoldedResidentFixture.start, UInt32(4), 0),
+        (FoldedResidentFixture.end, UInt32(19), 10),
+        (FoldedResidentFixture.adjacent, UInt32(8), 4),
+    ])
+    func hiddenAnchorHasNoRank(fixture: FoldedResidentFixture, line: UInt32, header: Int) throws {
+        let content = try fixture.content(anchorTop: line)
+        #expect(content.residentAnchorRank == nil)
+        #expect(content.residentRank(anchorLine: line, visualRowOffset: 0) == nil)
+        #expect(content.presentationRowOrigin == header)
     }
 
     @Test("a pointer row maps through the local offset to a rank and then to that row's line", arguments: [
@@ -233,16 +255,32 @@ struct FoldedResidentFixture {
         #expect(before.rowStore.row(at: before.presentationRowOrigin + 3)?.bufLine == 33)
         let top = try rebasedTop(pending: 3, from: before, to: after)
         #expect(top == 24)
-        #expect(after.rowStore.row(at: top)?.bufLine == 33)
+        #expect(after.rowStore.row(at: after.hiddenRows.storeIndex(ofVisibleRank: top))?.bufLine == 33)
     }
 
     @Test("opening a fold above the viewport keeps the shown top on the same buffer row")
     func openingFoldAboveKeepsTopRow() throws {
         let before = try foldAboveViewport.content(anchorTop: 30)
         let after = try FoldedResidentFixture.plain.content(anchorTop: 30)
-        #expect(before.rowStore.row(at: before.presentationRowOrigin + 3)?.bufLine == 33)
+        #expect(before.row(atPresentationRow: 3)?.row.bufLine == 33)
         let top = try rebasedTop(pending: 3, from: before, to: after)
-        #expect(after.rowStore.row(at: top)?.bufLine == 33)
+        #expect(after.rowStore.row(at: after.hiddenRows.storeIndex(ofVisibleRank: top))?.bufLine == 33)
+    }
+
+    @Test("a fold toggled above the viewport under an unchanged anchor leaves no residual motion", arguments: [false, true])
+    func foldToggleAboveUnderSameAnchorIsStill(closing: Bool) throws {
+        let plain = try FoldedResidentFixture.plain.content(anchorTop: 30)
+        let folded = try foldAboveViewport.content(anchorTop: 30)
+        let (before, after) = closing ? (plain, folded) : (folded, plain)
+        // The store keeps its size: only the header row and the hidden list change.
+        #expect(before.rowStore.count == after.rowStore.count)
+        #expect(EditorNSView.wheelAnchorDelta(
+            from: .source(line: 30, visualRowOffset: 0), to: .source(line: 30, visualRowOffset: 0), in: after
+        ) == 0)
+        // The same rows show at the same presentation rows before and after.
+        for row in -2...4 {
+            #expect(before.row(atPresentationRow: row)?.row.bufLine == after.row(atPresentationRow: row)?.row.bufLine)
+        }
     }
 
     @Test("a plain typed edit keeps the pending offset")
@@ -252,7 +290,7 @@ struct FoldedResidentFixture {
         let after = try FoldedResidentFixture.middle.content(anchorTop: 5)
         let top = try rebasedTop(pending: 4, from: before, to: after)
         #expect(top == 9)
-        #expect(after.rowStore.row(at: top)?.bufLine == 9)
+        #expect(after.rowStore.row(at: after.hiddenRows.storeIndex(ofVisibleRank: top))?.bufLine == 9)
     }
 
     @Test("an echo across a closed fold retires exactly the rows it scrolled")
@@ -277,9 +315,9 @@ struct FoldedResidentFixture {
     }
 
     @Test("an echo whose movement a fold hides cannot be measured", arguments: [
-        // (old anchor line, new anchor line): the fold over lines 10 to 30 hides the old line, or both land on its header.
-        (UInt32(20), UInt32(23)),
-        (UInt32(15), UInt32(15)),
+        // (old anchor line, new anchor line): the fold over lines 10 to 30 hides one of them.
+        (UInt32(20), UInt32(33)),
+        (UInt32(15), UInt32(10)),
         (UInt32(10), UInt32(23)),
     ])
     func echoHiddenByFoldIsUnmeasured(old: UInt32, new: UInt32) throws {
@@ -324,19 +362,31 @@ struct FoldedResidentFixture {
 
     // MARK: - Fold headers as source rows
 
-    @Test("a fold header is the count-bearing source row of every line its fold hides")
-    func foldHeaderShowsHiddenLines() throws {
+    @Test("a resident fold header stands for its own line, and every hidden line keeps its own hidden row")
+    func foldHeaderStandsForItsLine() throws {
         let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
         let header = try #require(content.rowStore.row(at: 10))
         #expect(header.rowType == .foldStart)
+        #expect(header.sourceLineCount == 1)
         #expect(header.showsSourceText)
-        for line in UInt32(10)...30 { #expect(header.showsSource(line: line)) }
-        #expect(!header.showsSource(line: 9))
-        #expect(!header.showsSource(line: 31))
-        // The cursor line inside the fold resolves to the header through the store as well.
-        #expect(content.rowStore.group(containingSourceLine: 15)?.countRowRank == 10)
-        let following = try #require(content.rowStore.row(at: 11))
-        #expect(following.bufLine == 31 && following.showsSource(line: 31) && !following.showsSource(line: 15))
+        #expect(header.showsSource(line: 10))
+        #expect(!header.showsSource(line: 11))
+        for line in 11...30 {
+            #expect(content.rowStore.group(containingSourceLine: line)?.countRowRank == line)
+            #expect(content.hiddenRows.isHidden(storeIndex: line))
+        }
+        #expect(content.rowStore.row(at: 31)?.bufLine == 31)
+        #expect(content.hiddenRows.visibleRank(ofStoreIndex: 31) == 11)
+    }
+
+    @Test("an unwrapped resident store rejects a fold header that stands for more than its line")
+    func residentFoldHeaderCountsOne() throws {
+        let header = GUIVisualRow(kind: .foldStart(sourceLines: 3), rowId: 1, bufLine: 0, contentHash: 1, text: "fold", spans: [])
+        #expect(throws: ResidentRowStoreError.foldHeaderSpansLinesInUnwrappedStore(rowID: 1)) {
+            _ = try ResidentRowStore(rows: [header], mode: .resident)
+        }
+        // A windowed store keeps the v65 header that stands for its whole fold.
+        #expect(try ResidentRowStore(rows: [header], mode: .windowed).count == 1)
     }
 
     @Test("virtual rows show no source text and match no cursor line")
@@ -357,31 +407,35 @@ struct FoldedResidentFixture {
             contentEpoch: 3, lineCount: FoldedResidentFixture.virtual.lineCount,
             overrides: [Wire.GutterEntry(bufLine: 3, displayType: .foldStart, signType: .none)]
         ))
-        let lines = (0..<content.rowStore.count).map { rank in
-            content.rowStore.row(at: rank).flatMap { entries.entry(visualRow: $0, rowIndex: rank) }.map(\.bufLine)
+        let presented = content.presentedRows(visibleRanks: 0..<content.presentationRowCount)
+        let lines = zip(presented.rows, presented.storeIndices).map { row, index in
+            entries.entry(visualRow: row, rowIndex: index).map(\.bufLine)
         }
         #expect(lines == [nil, 0, 1, nil, 2, 3, 7])
+        #expect(presented.storeIndices == [0, 1, 2, 3, 4, 5, 9])
         let header = try #require(content.rowStore.row(at: 5))
         #expect(entries.entry(visualRow: header, rowIndex: 5)?.displayType == .foldStart)
     }
 
-    @Test("the fold range highlight counts the rows of the range", arguments: [
-        // (fixture, header line, fold end line, header rank, rows)
+    @Test("the fold range highlight counts the visible rows of the range", arguments: [
+        // (fixture, header line, fold end line, header store index, rows)
         (FoldedResidentFixture.middle, UInt32(5), UInt32(32), 5, 8),
         (FoldedResidentFixture.adjacent, UInt32(2), UInt32(9), 2, 3),
         (FoldedResidentFixture.virtual, UInt32(1), UInt32(2), 2, 3),
         (FoldedResidentFixture.end, UInt32(8), UInt32(19), 8, 3),
         (FoldedResidentFixture.plain, UInt32(4), UInt32(9), 4, 6),
     ])
-    func foldRangeRows(fixture: FoldedResidentFixture, header: UInt32, end: UInt32, rank: Int, rows: Int) throws {
-        let store = try fixture.content(anchorTop: 0).rowStore
-        #expect(CoreTextMetalRenderer.foldRangeRowCount(headerLine: header, foldEndLine: end, headerRank: rank, store: store) == rows)
+    func foldRangeRows(fixture: FoldedResidentFixture, header: UInt32, end: UInt32, index: Int, rows: Int) throws {
+        let content = try fixture.content(anchorTop: 0)
+        #expect(CoreTextMetalRenderer.foldRangeRowCount(
+            headerLine: header, foldEndLine: end, headerIndex: index, store: content.rowStore, hiddenRows: content.hiddenRows
+        ) == rows)
     }
 
     @Test("a windowed store keeps the line count for the fold range highlight")
     func windowedFoldRangeCountsLines() throws {
         let store = try ResidentRowStore(rows: FoldedResidentFixture.plain.rows)
-        #expect(CoreTextMetalRenderer.foldRangeRowCount(headerLine: 4, foldEndLine: 9, headerRank: 4, store: store) == 6)
+        #expect(CoreTextMetalRenderer.foldRangeRowCount(headerLine: 4, foldEndLine: 9, headerIndex: 4, store: store, hiddenRows: .empty) == 6)
     }
 
     // MARK: - Scroll track
@@ -404,6 +458,17 @@ struct FoldedResidentFixture {
         #expect(content.residentLineScrollTarget(nearRank: 12)?.rank == 12)
         #expect(content.residentLineScrollTarget(nearRank: 12)?.line == 32)
         #expect(content.residentLineScrollTarget(nearRank: 10)?.line == 10)
+    }
+
+    @Test("a track position on a row above the line after a fold snaps to the fold header")
+    func trackSnapsPastFoldToHeader() throws {
+        // A fold over lines 2 to 4 with a virtual row above line 5: the virtual row belongs to hidden line 4's group.
+        let fixture = FoldedResidentFixture(plan: [.line, .line, .fold(3), .virtual, .line], viewportRows: 3)
+        let content = try fixture.content(anchorTop: 0)
+        #expect(content.presentationRowCount == 5)
+        #expect(content.residentLineScrollTarget(nearRank: 3)?.rank == 2)
+        #expect(content.residentLineScrollTarget(nearRank: 3)?.line == 2)
+        #expect(content.residentLineScrollTarget(nearRank: 4)?.line == 5)
     }
 
     @Test("a track position on a virtual row snaps to the first row of its group")
@@ -450,5 +515,239 @@ struct FoldedResidentFixture {
         #expect(EditorNSView.wheelAnchorDelta(
             from: .source(line: 70, visualRowOffset: 0), to: .source(line: 12, visualRowOffset: 0), in: next
         ) == -58)
+    }
+
+    // MARK: - Drawing, hits, semantics and accessibility past a fold
+
+    /// A surface over the middle fixture anchored on line 5, with resident semantics whose cursor, cursorline and selection name store indices.
+    private func middleSurface(cursor: UInt32, selection: GUIResidentSelection? = nil) throws -> PresentedWindowSurface {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        let count = UInt32(content.rowStore.count)
+        let update = GUIResidentSemanticsUpdate(
+            version: 1, mode: 0, windowId: 1, contentEpoch: 3, baseRevision: 0, revision: 1, targetRowRevision: 1,
+            rowCount: count, firstRowId: 1, lastRowId: UInt64(count),
+            cursor: GUIResidentCursor(eligible: true, row: cursor, col: 2),
+            cursorline: GUIResidentCursorline(row: cursor, bg: 0x223344),
+            selection: selection,
+            tabWidth: 2, activeGuideCol: 0, guideCols: [0], rowSplices: [],
+            guideReplacements: [GUIResidentGuideReplacement(start: 0, end: count, runs: [GUIResidentGuideRun(start: 0, end: count, level: 1)])],
+            diagnostics: .replace([]), annotations: .replace([])
+        )
+        let semantics = try ResidentSemanticStore().applying(update, content: content)
+        let entries = try #require(Wire.GutterEntries.resident(contentEpoch: 3, lineCount: FoldedResidentFixture.middle.lineCount, overrides: [
+            Wire.GutterEntry(bufLine: 10, displayType: .foldStart, signType: .none),
+        ]))
+        let gutter = Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: 10, isActive: true, contentWidth: 80,
+            cursorLine: 31, lineNumberStyle: .absolute, lineNumberWidth: 2, signColWidth: 0, entries: entries
+        )
+        return PresentedWindowSurface(
+            content: content, residentSemantics: semantics, gutter: .present(gutter),
+            paneGeometry: try #require(content.paneGeometry), indentGuides: nil
+        )
+    }
+
+    @Test("drawn rows skip the rows a fold hides, keep their store index and count presentation rows visibly")
+    func drawnRowsSkipHiddenRows() throws {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        let prepared = ResidentRenderPreparation.prepare(content: content, fallbackVisibleRows: 10, overscanRows: 2)
+        #expect(prepared.visibleRanks == 3..<17)
+        #expect(prepared.commands.map(\.rowIndex) == [3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 34, 35, 36])
+        #expect(prepared.commands.map(\.presentationRow) == Array(-2..<12))
+        #expect(prepared.rows.map(\.bufLine) == [3, 4, 5, 6, 7, 8, 9, 10, 31, 32, 33, 34, 35, 36])
+        // One store read on each side of the fold; none of the 20 hidden rows is visited.
+        #expect(prepared.counters.rowsVisited == 14)
+        // A local scroll travels in visible rows: two rows down from the header shows line 32.
+        let scrolled = ResidentRenderPreparation.prepare(content: content, fallbackVisibleRows: 10, overscanRows: 0, localOffsetRows: 7)
+        #expect(scrolled.commands.first?.rowIndex == 32)
+        #expect(scrolled.commands.first?.presentationRow == 7)
+    }
+
+    @Test("a row below a fold reports its store index and identity for a pointer hit and its line in the gutter")
+    func rowBelowFoldKeepsStoreIdentity() throws {
+        let surface = try middleSurface(cursor: 31)
+        let hit = try #require(surface.content.row(atPresentationRow: 6))
+        #expect(hit.storeIndex == 31)
+        #expect(hit.row.rowId == 32)
+        #expect(hit.row.bufLine == 31)
+        let prepared = ResidentRenderPreparation.prepare(content: surface.content, fallbackVisibleRows: 10, overscanRows: 0)
+        let command = try #require(prepared.commands.first { $0.presentationRow == 6 })
+        #expect(command.rowIndex == 31 && command.row.rowId == 32)
+        // The gutter numbers jump from the header's line to the first line after the fold.
+        let lines = prepared.commands.map { surface.gutterEntry(atRowIndex: Int($0.rowIndex))?.bufLine }
+        #expect(lines == [5, 6, 7, 8, 9, 10, 31, 32, 33, 34])
+        #expect(surface.gutterEntry(atRowIndex: 10)?.displayType == .foldStart)
+    }
+
+    @Test("the cursor and cursorline land on the visible row of their store index, and a hidden cursor is not drawn")
+    func cursorUsesVisibleRank() throws {
+        let surface = try middleSurface(cursor: 32)
+        let prepared = ResidentRenderPreparation.prepare(content: surface.content, fallbackVisibleRows: 10, overscanRows: 0)
+        let presented = PreparedPresentedSurface(surface: surface, prepared: prepared)
+        let cursor = CoreTextMetalRenderer.resolveCursor(
+            preparedSurfaces: [presented], activeWindowId: 1, cellW: 8, displayCellH: 20, scale: 1, gutterLeftMarginPx: 0, gutterPaddingPx: 0
+        )
+        // Store index 32 is visible rank 12, the eighth row from the origin at rank 5.
+        #expect(cursor?.y == 140)
+        let hidden = try middleSurface(cursor: 20)
+        let hiddenPrepared = ResidentRenderPreparation.prepare(content: hidden.content, fallbackVisibleRows: 10, overscanRows: 0)
+        #expect(CoreTextMetalRenderer.resolveCursor(
+            preparedSurfaces: [PreparedPresentedSurface(surface: hidden, prepared: hiddenPrepared)], activeWindowId: 1,
+            cellW: 8, displayCellH: 20, scale: 1, gutterLeftMarginPx: 0, gutterPaddingPx: 0
+        ) == nil)
+    }
+
+    @Test("a selection across a fold projects each end to a visible row", arguments: [
+        // (start store index, end store index, start row, end row, start col kept, end col kept)
+        (UInt32(8), UInt32(33), 3, 8, true, true),
+        (UInt32(15), UInt32(33), 6, 8, false, true),
+        (UInt32(8), UInt32(25), 3, 5, true, false),
+    ])
+    func selectionAcrossFold(start: UInt32, end: UInt32, startRow: Int, endRow: Int, keepsStartCol: Bool, keepsEndCol: Bool) throws {
+        let hidden = FoldedResidentFixture.middle.hiddenRows
+        let selection = GUIResidentSelection(type: .char, startRow: start, startCol: 1, endRow: end, endCol: 2)
+        let slice = try #require(CoreTextMetalRenderer.projectedSelection(selection, hiddenRows: hidden, visibleStart: 5, visibleRows: 10))
+        #expect(slice.startRow == startRow)
+        #expect(slice.endRow == endRow)
+        #expect((slice.startCol != nil) == keepsStartCol)
+        #expect((slice.endCol != nil) == keepsEndCol)
+    }
+
+    @Test("a selection inside the hidden rows shows nothing")
+    func selectionInsideFoldIsHidden() {
+        let selection = GUIResidentSelection(type: .line, startRow: 12, startCol: 0, endRow: 20, endCol: 0)
+        #expect(CoreTextMetalRenderer.projectedSelection(
+            selection, hiddenRows: FoldedResidentFixture.middle.hiddenRows, visibleStart: 5, visibleRows: 10
+        ) == nil)
+    }
+
+    @Test("a cursor line inside a closed fold resolves to the fold header for the gutter highlight and the cursor diagnostic")
+    func hiddenCursorLineShowsOnHeader() throws {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        #expect(content.shownSourceLine(20) == 10)
+        #expect(content.shownSourceLine(30) == 10)
+        #expect(content.shownSourceLine(31) == 31)
+        #expect(content.shownCountRow(ofSourceLine: 20)?.storeIndex == 10)
+        let prepared = ResidentRenderPreparation.prepare(content: content, fallbackVisibleRows: 10, overscanRows: 0)
+        // The header is the sixth drawn row; the hidden line itself matches no drawn row.
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: prepared.rows, cursorLine: content.shownSourceLine(20)) == 5)
+        #expect(CoreTextMetalRenderer.cursorDiagnosticRowOffset(in: prepared.rows, cursorLine: 20) == nil)
+        // A virtual row on a hidden line shows through its fold header too.
+        let virtual = try FoldedResidentFixture(plan: [.line, .line, .fold(3), .virtual, .line], viewportRows: 3).content(anchorTop: 0)
+        #expect(virtual.shownSourceLine(4) == 2)
+    }
+
+    @Test("accessibility reads the visible rows with their store indices and moves from the header to the line after the fold")
+    func accessibilitySkipsHiddenRows() throws {
+        let surface = try middleSurface(cursor: 31)
+        let ax = EditorAccessibilityProjection.build(
+            surface: surface, connectionID: 1, isActivePane: true, localTransform: nil, cellWidth: 8, cellHeight: 20
+        )
+        #expect(ax.rows.map(\.absoluteRow) == [5, 6, 7, 8, 9, 10, 31, 32, 33, 34])
+        #expect(ax.rows.map(\.viewportRow) == Array(0..<10))
+        #expect(ax.value.contains("fold 10\nline 31\n"))
+        #expect(!ax.value.contains("line 20"))
+        #expect(ax.insertionViewportRow == 6)
+    }
+}
+
+@Suite("Hidden row ranges project store indices and visible ranks (#4388)")
+struct HiddenRowRangesTests {
+    /// The hidden flag of every store row, the brute-force model of a list.
+    private static func model(_ ranges: [(startRow: UInt32, rowCount: UInt32)], storeRows: Int) -> [Bool] {
+        var hidden = Array(repeating: false, count: storeRows)
+        for range in ranges {
+            for index in Int(range.startRow)..<Int(range.startRow + range.rowCount) where index < storeRows { hidden[index] = true }
+        }
+        return hidden
+    }
+
+    /// A deterministic list of valid ranges inside `storeRows` rows.
+    private static func randomRanges(storeRows: Int, using generator: inout some RandomNumberGenerator) -> [(startRow: UInt32, rowCount: UInt32)] {
+        var ranges: [(startRow: UInt32, rowCount: UInt32)] = []
+        var next = 1
+        while next < storeRows {
+            let start = next + Int.random(in: 0...6, using: &generator)
+            guard start < storeRows else { break }
+            let count = Int.random(in: 1...8, using: &generator)
+            guard start + count <= storeRows else { break }
+            ranges.append((UInt32(start), UInt32(count)))
+            next = start + count + 1
+        }
+        return ranges
+    }
+
+    @Test("the empty list is the identity")
+    func emptyIsIdentity() {
+        let empty = HiddenRowRanges.empty
+        #expect(empty.isEmpty && empty.hiddenRowCount == 0)
+        for index in [0, 1, 7, 1000] {
+            #expect(empty.visibleRank(ofStoreIndex: index) == index)
+            #expect(empty.storeIndex(ofVisibleRank: index) == index)
+            #expect(!empty.isHidden(storeIndex: index))
+        }
+        #expect(empty.storeRuns(showingVisibleRanks: 3..<9) == [3..<9])
+        #expect(empty.visibleRowCount(storeRowCount: 12) == 12)
+        #expect(HiddenRowRanges(ranges: []) == HiddenRowRanges.empty)
+    }
+
+    @Test("round trips match a brute-force model over random sorted ranges")
+    func matchesBruteForceModel() throws {
+        var generator = SplitMix64(seed: 4388)
+        for _ in 0..<300 {
+            let storeRows = Int.random(in: 1...80, using: &generator)
+            let ranges = Self.randomRanges(storeRows: storeRows, using: &generator)
+            let hidden = try #require(HiddenRowRanges(ranges: ranges))
+            let model = Self.model(ranges, storeRows: storeRows)
+            let visible = model.indices.filter { !model[$0] }
+            #expect(hidden.fits(storeRowCount: storeRows))
+            #expect(hidden.visibleRowCount(storeRowCount: storeRows) == visible.count)
+            for index in 0..<storeRows {
+                #expect(hidden.isHidden(storeIndex: index) == model[index])
+                #expect(hidden.visibleRank(ofStoreIndex: index) == visible.firstIndex(of: index))
+                #expect(hidden.firstVisibleStoreIndex(atOrAfter: index) == (visible.first { $0 >= index } ?? storeRows))
+                #expect(hidden.lastVisibleStoreIndex(atOrBefore: index) == visible.last { $0 <= index })
+            }
+            for (rank, index) in visible.enumerated() {
+                #expect(hidden.storeIndex(ofVisibleRank: rank) == index)
+            }
+            let lower = Int.random(in: 0...visible.count, using: &generator)
+            let upper = Int.random(in: lower...visible.count, using: &generator)
+            let runs = hidden.storeRuns(showingVisibleRanks: lower..<upper)
+            #expect(runs.flatMap { Array($0) } == Array(visible[lower..<upper]))
+            #expect(runs.allSatisfy { !$0.isEmpty })
+        }
+    }
+
+    @Test("a list breaking the wire rules is rejected", arguments: [
+        // A range at row 0, an empty range, overlapping ranges, adjacent ranges with no visible row between, and unsorted ranges.
+        [(UInt32(0), UInt32(2))],
+        [(UInt32(3), UInt32(0))],
+        [(UInt32(2), UInt32(4)), (UInt32(4), UInt32(1))],
+        [(UInt32(2), UInt32(2)), (UInt32(4), UInt32(1))],
+        [(UInt32(8), UInt32(1)), (UInt32(2), UInt32(1))],
+    ])
+    func rejectsInvalidLists(ranges: [(UInt32, UInt32)]) {
+        #expect(HiddenRowRanges(ranges: ranges.map { (startRow: $0.0, rowCount: $0.1) }) == nil)
+    }
+
+    @Test("a list must fit the final store")
+    func fitsFinalStore() throws {
+        let hidden = try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 3)]))
+        #expect(hidden.fits(storeRowCount: 5))
+        #expect(!hidden.fits(storeRowCount: 4))
+    }
+}
+
+/// A small seeded generator so the model test is reproducible.
+private struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
     }
 }

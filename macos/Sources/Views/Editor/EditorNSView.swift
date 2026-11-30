@@ -2722,7 +2722,7 @@ final class EditorNSView: MTKView {
 
     /// Rows the committed anchor moved from `previous` to `next`, measured in `content`'s store, or nil when the store cannot measure it.
     ///
-    /// An unwrapped resident store resolves both anchors in the new store, so rows a commit adds or removes above the anchor do not count as scrolling and the pending offset keeps its place. When a fold in the new store hides the old anchor's line, or both anchors land on one row, the movement is lost inside the fold and the result is nil. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
+    /// An unwrapped resident store resolves both anchors in the new store and measures them in visible ranks, so rows a commit adds, removes, hides or shows above the anchor, such as a fold that opens or closes there, do not count as scrolling and the pending offset keeps its place. When a fold in the new store hides either anchor's row, or both anchors land on one row, the movement is lost inside the fold and the result is nil. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
     nonisolated static func wheelAnchorDelta(
         from previous: ConfirmedWheelAnchor, to next: ConfirmedWheelAnchor, in content: GUIWindowContent
     ) -> Int? {
@@ -2731,9 +2731,12 @@ final class EditorNSView: MTKView {
             return Int(new) - Int(old)
         case (.source(let oldLine, let oldOffset), .source(let newLine, let newOffset)):
             guard content.rowStore.mode == .resident else { return Int(newLine) - Int(oldLine) }
-            if let group = content.rowStore.group(containingSourceLine: Int(oldLine)), group.firstLine != Int(oldLine) {
-                return nil
-            }
+            // Check for a hidden anchor before taking ranks: a hidden row has no rank, and the line fallback would read it as a jump.
+            let indices = [
+                content.residentStoreIndex(anchorLine: oldLine, visualRowOffset: Int(oldOffset)),
+                content.residentStoreIndex(anchorLine: newLine, visualRowOffset: Int(newOffset)),
+            ]
+            if indices.contains(where: { $0.map(content.hiddenRows.isHidden(storeIndex:)) == true }) { return nil }
             guard let new = content.residentRank(anchorLine: newLine, visualRowOffset: Int(newOffset)),
                   let old = content.residentRank(anchorLine: oldLine, visualRowOffset: Int(oldOffset)) else {
                 return Int(newLine) - Int(oldLine)
@@ -3107,7 +3110,7 @@ final class EditorNSView: MTKView {
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
             if visibleRows > 0 {
-                let rawAfter = max(windowContent.rowStore.count - visibleRows - before, 0)
+                let rawAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
                 if rawAfter > 0 {
                     payloadAfter = rawAfter
                 } else if let wholeDocument {
@@ -3147,7 +3150,7 @@ final class EditorNSView: MTKView {
 
     /// The committed top and the last top a scroll past the end may reach, for an unwrapped pane that holds the whole document.
     ///
-    /// An unwrapped resident store counts ranks, so a closed fold is one row. A windowed pane whose overscan covers the document counts lines. Other panes return nil.
+    /// An unwrapped resident store counts visible ranks, so a closed fold is one row. A windowed pane whose overscan covers the document counts lines. Other panes return nil.
     nonisolated static func wholeDocumentScrollRange(
         for windowContent: GUIWindowContent?,
         scrollPresentation: GUIScrollPresentation
@@ -3706,10 +3709,10 @@ final class EditorNSView: MTKView {
             y += presentation.offset.y
         }
         let presentationRow = Int(floor(y / effectiveCellHeight)) - Int(gutter.contentRow)
-        // The row resolves to a rank, so a fold header reports its fold's first line.
+        // The row counts visible rows and resolves to its store index, so a row a closed fold hides is never hit.
         guard let hit = surface.content.row(atPresentationRow: presentationRow),
-              let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.rank) else { return nil }
-        return (gutter, hit.rank, entry)
+              let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.storeIndex) else { return nil }
+        return (gutter, hit.storeIndex, entry)
     }
 
     private func gutterHit(at point: NSPoint) -> (surface: PresentedWindowSurface, gutter: Wire.WindowGutter)? {
@@ -4151,7 +4154,12 @@ extension EditorNSView: @MainActor NSTextInputClient {
         let scrollLeft = CGFloat(content.scrollLeft) * cellWidth
         let localOffset = visibleLocalScrollPresentation?.windowId == surface.windowId ? visibleLocalScrollPresentation?.offset ?? .zero : .zero
         let cursorCol = surface.residentSemantics.map { UInt32($0.cursor.col) } ?? UInt32(content.cursorCol)
-        let cursorRow = surface.residentSemantics.map { UInt32(clamping: Int($0.cursor.row) - surface.visibleRowRange.lowerBound) } ?? UInt32(content.cursorRow)
+        // A resident cursor names a store index; its screen row counts visible rows from the viewport's first rank.
+        let cursorRow = surface.residentSemantics.map { semantics in
+            let rank = content.hiddenRows.visibleRank(ofStoreIndex: Int(semantics.cursor.row))
+                ?? content.hiddenRows.visibleRank(ofStoreIndex: content.hiddenRows.lastVisibleStoreIndex(atOrBefore: Int(semantics.cursor.row))) ?? 0
+            return UInt32(clamping: rank - surface.visibleRanks.lowerBound)
+        } ?? UInt32(content.cursorRow)
         let x = CGFloat(surface.paneGeometry.textRect.col) * cellWidth + CGFloat(cursorCol) * cellWidth - scrollLeft - localOffset.x
         let y = CGFloat(surface.paneGeometry.textRect.row) * effectiveCellHeight + CGFloat(cursorRow) * effectiveCellHeight - localOffset.y
         return NSRect(x: x, y: y, width: cellWidth, height: effectiveCellHeight)

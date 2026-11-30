@@ -4,12 +4,14 @@ import Foundation
 /// It contains the viewport-clipped text/styles and the gutter source line needed
 /// before any atlas lookup or Metal buffer allocation occurs.
 public struct ResidentPreparedRowCommand: Sendable, Equatable {
+    /// Store index of the row: the coordinate of wire row references, semantics lookups and pointer hits.
     public let rowIndex: UInt32
     public let composedUTF16Start: Int
     public let composedUTF16End: Int
     /// Display-column origin of the first retained glyph, which may straddle the slice start.
     public let composedStartColumn: Int
     public let displayRow: UInt16
+    /// Visible rows from the committed origin to this row, negative above it. The row's y position follows from it.
     public let presentationRow: Int
     public let gutterBufferLine: UInt32
     public let row: GUIVisualRow
@@ -18,15 +20,23 @@ public struct ResidentPreparedRowCommand: Sendable, Equatable {
 /// Production visible-range and CoreText command preparation shared by the
 /// shipping renderer and optimized release harness.
 public struct ResidentRenderPreparationResult: Sendable {
-    public let range: Range<Int>
+    /// Visible ranks of the selected rows. Rows a closed fold hides are not selected, so the rows' store indices may skip.
+    public let visibleRanks: Range<Int>
+    /// The selected rows in visible order; `commands` holds one command per row, in the same order.
     public let rows: [GUIVisualRow]
     public let commands: [ResidentPreparedRowCommand]
-    /// Index of the committed anchor; local scrolling changes the selected range, not this origin.
-    public let visibleStartIndex: Int
-    /// Signed distance from the selected range's start to the committed anchor, negative when the range starts below it.
+    /// Visible rank of the committed origin; local scrolling changes the selected ranks, not this origin.
+    public let originRank: Int
+    /// Signed distance from the selected ranks' start to the committed origin, negative when the selection starts below it.
     public let overscanBeforeRows: Int
     public let counters: ResidentRowStoreCounters
     public let decorationsVisited: Int
+
+    /// Store indices from the first selected row through the last. Hidden rows inside it are not drawn.
+    public var storeSpan: Range<Int> {
+        guard let first = commands.first, let last = commands.last else { return 0..<0 }
+        return Int(first.rowIndex)..<(Int(last.rowIndex) + 1)
+    }
 }
 
 /// Metal-free portion of the shipping CoreText command-preparation path.
@@ -45,39 +55,40 @@ public enum ResidentRenderPreparation {
         scrollLeft: Int = 0,
         viewportCols: Int = Int(UInt16.max)
     ) -> ResidentRenderPreparationResult {
-        let store = content.rowStore
-        let visibleStart = content.presentationRowOrigin
+        let origin = content.presentationRowOrigin
 
         let overscan = max(overscanRows, 0)
-        // Select the local viewport, but keep row coordinates relative to the committed anchor.
-        // Fractional scrolling exposes one extra row. Work stays bounded regardless of travel distance.
-        let localStart = Double(visibleStart) + localOffsetRows
-        let lower = min(max(Int(floor(localStart)) - overscan, 0), store.count)
-        let upper = min(max(Int(ceil(localStart + Double(fallbackVisibleRows))) + overscan, lower), store.count)
-        let result = store.rows(in: lower..<upper)
+        // Select the local viewport in visible ranks, but keep row coordinates relative to the committed origin.
+        // Fractional scrolling exposes one extra row. Work stays bounded regardless of travel distance or fold size.
+        let localStart = Double(origin) + localOffsetRows
+        let lower = Int(floor(localStart)) - overscan
+        let upper = max(Int(ceil(localStart + Double(fallbackVisibleRows))) + overscan, lower)
+        let selected = content.presentedRows(visibleRanks: lower..<upper)
+        let first = selected.visibleRanks.lowerBound
         let clipStart = max(scrollLeft, 0)
         let clipWidth = max(viewportCols, 0)
-        let commands = result.rows.enumerated().map { index, row in
+        let commands = zip(selected.rows, selected.storeIndices).enumerated().map { index, entry in
+            let (row, storeIndex) = entry
             let slice = clipped(row: row, scrollLeft: clipStart, viewportCols: clipWidth, alignToGlyphStart: true)
             return ResidentPreparedRowCommand(
-                rowIndex: UInt32(lower + index),
+                rowIndex: UInt32(storeIndex),
                 composedUTF16Start: slice.startUTF16,
                 composedUTF16End: slice.startUTF16 + slice.row.text.utf16.count,
                 composedStartColumn: slice.startColumn,
                 displayRow: UInt16(clamping: index),
-                presentationRow: index - (visibleStart - lower),
+                presentationRow: first + index - origin,
                 gutterBufferLine: row.bufLine,
                 row: slice.row
             )
         }
 
         return ResidentRenderPreparationResult(
-            range: lower..<upper,
-            rows: result.rows,
+            visibleRanks: selected.visibleRanks,
+            rows: selected.rows,
             commands: commands,
-            visibleStartIndex: visibleStart,
-            overscanBeforeRows: visibleStart - lower,
-            counters: result.counters,
+            originRank: origin,
+            overscanBeforeRows: origin - first,
+            counters: selected.counters,
             decorationsVisited: decorationCount(content: content)
         )
     }

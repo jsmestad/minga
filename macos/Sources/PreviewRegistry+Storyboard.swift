@@ -626,8 +626,8 @@ enum StoryboardCapture {
                 return []
             }
             var firstSourceRow = true
-            return surface.visibleRowRange.enumerated().compactMap { offset, index in
-                guard let row = surface.content.rowStore.row(at: index), row.showsSourceText else { return nil }
+            return surface.content.presentedRows(visibleRanks: surface.visibleRanks).rows.enumerated().compactMap { offset, row in
+                guard row.showsSourceText else { return nil }
                 let pin = firstSourceRow
                 firstSourceRow = false
                 guard let mark = authored.region(at: row.bufLine, pin: pin, continuation: row.rowType == .wrapContinuation) else {
