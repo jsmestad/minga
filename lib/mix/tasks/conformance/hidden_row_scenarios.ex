@@ -30,7 +30,13 @@ defmodule Mix.Tasks.Conformance.HiddenRowScenarios do
   @op_rows_delta 0xA2
   @below_slot 0x0800_0000
 
-  @typep store :: %{rows: [Row.t()], hidden: [RW.hidden_range()], lines: non_neg_integer()}
+  # The rejected-frame transcript builds stores whose ranges break the rules on purpose, an empty range among them,
+  # so a range here is looser than `RW.hidden_range/0`.
+  @typep store :: %{
+           rows: [Row.t()],
+           hidden: [{non_neg_integer(), non_neg_integer()}],
+           lines: non_neg_integer()
+         }
   @typep transcript :: %{optional(String.t()) => term()}
 
   @doc "Builds every hidden-row transcript."
