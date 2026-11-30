@@ -312,32 +312,43 @@ def queue_header(audit, frame, parts, mac):
 
 
 def fold_summary(audit, frame, parts, samples, mac):
-    """A closed fold's capsule and count: both found, the count after the capsule on its row, the capsule in its row.
+    """A closed fold's capsule, closer and count: the capsule found, then on its row the closer, the count or both, the
+    closer first, and the capsule in its row.
 
-    A frame shows a fold header row when it tags a capsule or a count. A frame with neither is not judged here, so the
-    rule is inert until a built scenario shows a fold.
+    A header keeps its fold's closing word after the capsule when the fold has one, and a fold that hides only that line
+    draws no count, so the capsule must be followed by the closer or the count. A frame shows a fold header row when it
+    tags a capsule, a closer or a count. A frame with none is not judged here, so the rule is inert until a built
+    scenario shows a fold.
 
     A tail cut by the pane edge is not found in the TUI cells, so it is a missing part. macOS reports frames already
     clipped to the pane, so it has no clip rule here. Contrast is measured with every other part's (macOS: the capsule's
     glyph on its fill at the glyph target, the count on the editor at the text target; TUI: every cell, where the
-    ellipsis is a glyph)."""
+    ellipsis is a glyph). The closer is code text in its line's own colours, so it is measured with the code."""
     capsules = sorted(by_part(parts, "editor.foldCapsule"), key=lambda p: (p["frame"][1], p["frame"][0]))
+    closers = by_part(parts, "editor.foldCloser")
     counts = by_part(parts, "editor.foldCount")
-    if counts and not capsules:
+    if (counts or closers) and not capsules:
         audit.flag(frame, "editor.foldCapsule", "part tagged", "shown on a closed fold's header", "none")
     tolerance = MAC_TOLERANCE if mac else 0
     for capsule in capsules:
         if capsule.get("missing"):
             continue
         x, y, w, h = capsule["frame"]
-        row = [c for c in counts if not c.get("missing") and c["frame"][1] < y + h and y < c["frame"][1] + c["frame"][3]]
-        after = [c for c in row if c["frame"][0] >= x + w - tolerance]
-        if not after:
-            audit.flag(frame, "editor.foldCount", "after the capsule on its row", "the hidden-line count", capsule["frame"])
+
+        def after(group):
+            row = [c for c in group if not c.get("missing") and c["frame"][1] < y + h and y < c["frame"][1] + c["frame"][3]]
+            return sorted((c for c in row if c["frame"][0] >= x + w - tolerance), key=lambda c: c["frame"][0])
+
+        closer, count = after(closers), after(counts)
+        if not closer and not count:
+            audit.flag(frame, "editor.foldCount", "after the capsule on its row", "the closer or the hidden-line count",
+                       capsule["frame"])
             continue
-        count = min(after, key=lambda c: c["frame"][0])["frame"]
-        if mac and (y < count[1] - tolerance or y + h > count[1] + count[3] + tolerance):
-            audit.flag(frame, "editor.foldCapsule", "within its row", count, capsule["frame"])
+        if closer and count and count[0]["frame"][0] < closer[0]["frame"][0]:
+            audit.flag(frame, "editor.foldCloser", "before the count", count[0]["frame"], closer[0]["frame"])
+        nearest = min(closer[:1] + count[:1], key=lambda c: c["frame"][0])["frame"]
+        if mac and (y < nearest[1] - tolerance or y + h > nearest[1] + nearest[3] + tolerance):
+            audit.flag(frame, "editor.foldCapsule", "within its row", nearest, capsule["frame"])
     if mac:
         measured = {(s["part"], s["text"]) for s in samples if s.get("inks")}
         for part in capsules + counts:

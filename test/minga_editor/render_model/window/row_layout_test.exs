@@ -298,6 +298,35 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
     end
   end
 
+  describe "a header's closing line" do
+    test "closing_lines/2 names the last line of each window fold a header line starts, and no decoration fold's" do
+      layout = layout(20, [{2, 6}, {15, 25}], [{:fold, 8, 10}])
+
+      assert RowLayout.closing_lines(layout, [2, 3, 8, 15, 0]) == %{2 => 6, 15 => 19}
+      assert RowLayout.closing_lines(layout(5, []), [0, 1]) == %{}
+    end
+
+    # Splices: `{base_start, delete_count, insert_count}`, addressed before the frame's edits.
+    test "closer_header_lines/3 names a header whose closing line is replaced, or becomes another line, while it stays" do
+      layout = layout(20, [{2, 6}, {10, 12}], [{:fold, 14, 16}])
+
+      assert RowLayout.closer_header_lines(layout, [], []) == []
+
+      # The closing line edited or restyled: its header follows. A decoration fold's header shows no line.
+      assert RowLayout.closer_header_lines(layout, [{6, 1, 1}, {16, 1, 1}], [{6, 1, 1}]) == [2]
+      assert RowLayout.closer_header_lines(layout, [{12, 1, 1}], []) == [10]
+
+      # An edit inside the fold that leaves its last line alone, and one that replaces the header itself.
+      assert RowLayout.closer_header_lines(layout, [{4, 1, 1}, {10, 1, 1}], [
+               {4, 1, 1},
+               {10, 1, 1}
+             ]) == []
+
+      # An edit inside a fold whose range stayed: line 6 is now the old line 7, so the header shows another line.
+      assert RowLayout.closer_header_lines(layout, [{3, 2, 1}], [{3, 2, 1}]) == [2]
+    end
+  end
+
   test "a layout cannot be built for decorations that hold a block decoration" do
     {_id, decs} =
       Decorations.add_block_decoration(Decorations.new(), 1,

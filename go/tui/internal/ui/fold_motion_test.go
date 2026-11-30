@@ -783,3 +783,26 @@ func TestFoldRevealPaintsRowsTheCommittedListHidesBesideLegacyIndentGuides(t *te
 		model, _ = tick(model)
 	}
 }
+
+// A header's closer and count fade with its capsule; its own line keeps its colours. The closer's spans cover all of
+// its cells, so a closer in the default colour fades from the text colour.
+func TestFoldTailFadeTakesTheCloserAndTheCountWithTheCapsule(t *testing.T) {
+	row := protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end;  6 lines",
+		Spans: []protocol.Span{
+			{StartCol: 0, EndCol: 3, FG: 0xCA9EE6},
+			{StartCol: 19, EndCol: 22, FG: foldTestText, BG: foldTestCapsule},
+			{StartCol: 23, EndCol: 26, FG: 0xCA9EE6},
+			{StartCol: 26, EndCol: 27},
+			{StartCol: 29, EndCol: 36, FG: foldTestMuted},
+		}}
+	tones := foldTones{background: 0x101010, text: 0xF0F0F0}
+	faded := fadeFoldTail(row, tones, 0)
+	if faded.Spans[0] != row.Spans[0] {
+		t.Fatalf("the header's own text faded: %+v", faded.Spans[0])
+	}
+	for _, span := range faded.Spans[1:] {
+		if span.FG != tones.background {
+			t.Fatalf("a tail span at %d..%d kept its colour: %+v", span.StartCol, span.EndCol, span)
+		}
+	}
+}

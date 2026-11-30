@@ -606,8 +606,10 @@ enum StoryboardCapture {
     private struct FoldSummaryFrame {
         let capsule: CGRect
         let capsuleText: String
-        let count: CGRect
-        let countText: String
+        let closer: CGRect?
+        let closerText: String?
+        let count: CGRect?
+        let countText: String?
     }
 
     private static func foldSummaryFrames(_ summaries: [PresentedEditorGeometry.FoldSummary], view: NSView,
@@ -618,7 +620,8 @@ enum StoryboardCapture {
         }
         return summaries.map {
             FoldSummaryFrame(capsule: inWindow($0.capsule), capsuleText: $0.capsuleText,
-                             count: inWindow($0.count), countText: $0.countText)
+                             closer: $0.closer.map(inWindow), closerText: $0.closerText,
+                             count: $0.count.map(inWindow), countText: $0.countText)
         }
     }
 
@@ -632,8 +635,8 @@ enum StoryboardCapture {
             if let sample = pixels.sample(glyph, singleInk: true) {
                 samples.append(["part": "editor.foldCapsule", "text": fold.capsuleText, "inks": sample.inks, "bg": sample.bg])
             }
-            if let sample = pixels.sample(fold.count) {
-                samples.append(["part": "editor.foldCount", "text": fold.countText, "inks": sample.inks, "bg": sample.bg])
+            if let count = fold.count, let text = fold.countText, let sample = pixels.sample(count) {
+                samples.append(["part": "editor.foldCount", "text": text, "inks": sample.inks, "bg": sample.bg])
             }
             return samples
         }
@@ -707,8 +710,10 @@ enum StoryboardCapture {
             return entry
         }
         for fold in folds {
-            for (name, frame, text) in [("editor.foldCapsule", fold.capsule, fold.capsuleText),
-                                        ("editor.foldCount", fold.count, fold.countText)] {
+            let tail: [(String, CGRect?, String?)] = [("editor.foldCapsule", fold.capsule, fold.capsuleText),
+                                                      ("editor.foldCloser", fold.closer, fold.closerText),
+                                                      ("editor.foldCount", fold.count, fold.countText)]
+            for case let (name, frame?, text?) in tail {
                 measured.append([
                     "part": name, "text": text,
                     "frame": [half(frame.minX), half(frame.minY), half(frame.width), half(frame.height)],

@@ -1426,7 +1426,9 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert cost.fetched <= 1 + 12
     end
 
-    test "closing and opening a fold over 10,000 lines composes, sends and reads one line each time" do
+    # The budget is the 12 lines of the view, where the header line sits, plus one line: the fold's closing line, which
+    # a closing header reads for its closer.
+    test "closing and opening a fold over 10,000 lines composes and sends one row, and reads the view and the closing line" do
       state = warm(resident_state(10_000))
 
       {{model, state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
@@ -1439,6 +1441,99 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert cost.hydrations == 0
       assert splice_shapes(model) == [{1, 1, 1}]
       assert model.hidden_ranges == []
+      assert cost.fetched <= 1 + 12
+    end
+
+    # A warm 300-line buffer whose lines 100 to 180 are a function: its header, a body and its closing `end`.
+    defp function_editor do
+      lines =
+        for line <- 0..299 do
+          case line do
+            100 -> "def merge(a, b) do"
+            180 -> "end"
+            _ -> "line #{line}: content here for testing"
+          end
+        end
+
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      warm(editor)
+    end
+
+    defp function_state, do: warm(close_fold(function_editor(), 100, 180))
+
+    defp header_text(model, line) do
+      model.row_delta.splices
+      |> Enum.flat_map(& &1.insert_rows)
+      |> Enum.find_value(&if(&1.row_type == :fold_start and &1.buf_line == line, do: &1.text))
+    end
+
+    defp edit_line(%{editor: editor} = state, position, replacement) do
+      buffer = editor.workspace.buffers.active
+
+      assert {:ok, _} =
+               BufferProcess.replace_byte_range_if_version(
+                 buffer,
+                 BufferProcess.version(buffer),
+                 position,
+                 0,
+                 replacement,
+                 EditSource.minga("task", "closer")
+               )
+
+      state
+    end
+
+    test "a closed fold's header shows its closing word, and counts only the lines the reader cannot see" do
+      {model, _state} = build_frame(close_fold(function_editor(), 100, 180))
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end  79 lines"
+    end
+
+    test "an edit of a closed fold's closing line sends the header again with the new closer, or without one" do
+      state = function_state()
+
+      {{model, state}, cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 3}, ")")) end)
+
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end)  79 lines"
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+
+      # Indented deeper than its header, the line no longer closes the fold, so the count takes it back.
+      {{model, state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 0}, "  ")) end)
+
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  80 lines"
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit inside a closed fold, not on its closing line, leaves the header alone" do
+      state = function_state()
+
+      {{model, _state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {150, 0}, "x")) end)
+
+      assert splice_shapes(model) == [{150, 1, 1}]
+    end
+
+    test "closing a fold over 10,000 lines with a closing word composes one row and reads its closing line once" do
+      lines = for line <- 0..9_999, do: if(line == 9_998, do: "end", else: "line #{line}")
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      state = warm(editor)
+
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert header_text(model, 1) == "line 1  ⋯  end  9996 lines"
       assert cost.fetched <= 1 + 12
     end
 
@@ -2684,11 +2779,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp line_span(line, first, last, capture),
       do: HighlightSpan.new(line * @line_bytes + first, line * @line_bytes + last, capture)
 
-    # A warm 300-line resident buffer that already shows spans on lines 10 and 40.
-    defp highlighted_state do
+    # A warm 300-line resident buffer that already shows spans on lines 10 and 40. `lines` replaces lines by number
+    # with text of the same byte length, so every line's byte offset stays `line * @line_bytes`.
+    defp highlighted_state(lines \\ %{}) do
       editor =
         gui_state(
-          content: Enum.map_join(1..300, "\n", fn _ -> @line end),
+          content: Enum.map_join(0..299, "\n", &Map.get(lines, &1, @line)),
           rows: 12,
           cols: 60,
           filetype: :text
@@ -2752,6 +2848,34 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       fresh = fresh_resident_frame(state.editor)
       assert model.content_digest == fresh.content_digest
+    end
+
+    test "new spans on a closed fold's closing line repaint the closer on its header" do
+      # Line 180 is `end`, padded to the line's byte length; the padding is trimmed from the closer.
+      closing = String.pad_trailing("end", byte_size(@line))
+      state = warm(close_fold(highlighted_state(%{180 => closing}), 100, 180))
+
+      state =
+        install_spans(state, 2, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(180, 0, 8, 0)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [%{start_index: 100, delete_count: 1}, %{start_index: 180, delete_count: 1}] =
+               model.row_delta.splices
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+
+      # The closer starts after the line, one cell, the three-cell capsule and one cell, and takes the span's colour.
+      [%{insert_rows: [header]} | _] = model.row_delta.splices
+      assert header.text == "ordinary line  ⋯  end  79 lines"
+      assert Enum.any?(header.spans, &(&1.start_col == 18 and &1.end_col == 21 and &1.fg != 0))
     end
 
     test "the same spans arriving again send no rows" do

@@ -202,15 +202,20 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     do: {:splices, with_layout_changes(edits, edits, old, new)}
 
   # Every line has its own group in a store, so the edit splices are already whole groups; only the lines whose
-  # groups hold different rows are added. With no fold and no virtual line before or after, there are none.
-  # `edit_splices` are the frame's own edits; `splices` may also hold restyled lines, which move no line.
+  # groups hold different rows are added, and the header of every closed window fold whose closing line `splices`
+  # replace, because the header shows that line's word. With no fold and no virtual line before or after, there are
+  # none. `edit_splices` are the frame's own edits; `splices` may also hold restyled lines, which move no line.
   @spec with_layout_changes([source_splice()], [source_splice()], RowLayout.t(), RowLayout.t()) ::
           [source_splice()]
   defp with_layout_changes(splices, edit_splices, old, new) do
     if RowLayout.uniform?(old) and RowLayout.uniform?(new) do
       splices
     else
-      FoldSplices.merge(splices, RowLayout.store_changed_lines(old, new, edit_splices))
+      changed =
+        RowLayout.store_changed_lines(old, new, edit_splices) ++
+          RowLayout.closer_header_lines(new, splices, edit_splices)
+
+      FoldSplices.merge(splices, changed)
     end
   end
 

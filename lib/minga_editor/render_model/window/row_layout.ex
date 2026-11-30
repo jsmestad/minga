@@ -48,6 +48,7 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
   rank; ranks are derived for each frame and never stored.
   """
 
+  alias Minga.Buffer.EditDelta
   alias Minga.Core.Decorations
   alias Minga.Core.Decorations.VirtualText
   alias MingaEditor.DisplayMap
@@ -546,6 +547,24 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
   def shown_line(%__MODULE__{folds: folds}, line) when is_integer(line) and line >= 0,
     do: header_line(folds, line)
 
+  @doc """
+  Returns the closing lines of the closed window folds whose header is one of `lines`, as `%{header => closing}`.
+
+  A window fold's header shows the word its last line closes it with (`FoldSummary.closer/2`), so composing a header
+  reads that line's text. `lines` may be in any order; each costs a search of the folds.
+  """
+  @spec closing_lines(t(), Enumerable.t(non_neg_integer())) :: %{
+          non_neg_integer() => non_neg_integer()
+        }
+  def closing_lines(%__MODULE__{folds: {}}, _lines), do: %{}
+
+  def closing_lines(%__MODULE__{folds: folds}, lines) do
+    for line <- lines,
+        {:window_fold, hidden} <- [search_head(folds, line)],
+        into: %{},
+        do: {line, line + hidden}
+  end
+
   @doc "Returns the virtual lines above and below `line` in display order, hidden or not."
   @spec virtual_lines(t(), non_neg_integer()) :: {[VirtualText.t()], [VirtualText.t()]}
   def virtual_lines(%__MODULE__{store_decorated: store_decorated}, line)
@@ -629,6 +648,52 @@ defmodule MingaEditor.RenderModel.Window.RowLayout do
     |> Enum.map(&elem(&1, 0))
     |> Enum.uniq()
     |> Enum.sort()
+  end
+
+  @doc """
+  Returns the first lines, numbered before the frame's edits, of the closed window folds whose closing line changes
+  while their header stays, ascending.
+
+  A window fold's header shows the word its last line closes it with (`FoldSummary.closer/2`), so the header is
+  painted from that line too. Its row must be replaced when `splices` replace the last line's rows, by an edit or a
+  restyle, and when edits inside the fold make another line its last one while the number of lines it hides stays
+  the same. A fold whose header or size changed is reported by `store_changed_lines/3` instead. A decoration fold's
+  header shows no line, so it never follows one.
+
+  `splices` are the frame's splices, ascending and disjoint and addressed before its edits; `edit_splices` are its
+  edits alone. The cost follows the number of folds and splices, never the size of the document or of a fold.
+  """
+  @spec closer_header_lines(t(), [FoldSplices.splice()], [FoldSplices.splice()]) ::
+          [non_neg_integer()]
+  def closer_header_lines(%__MODULE__{}, [], _edit_splices), do: []
+
+  def closer_header_lines(%__MODULE__{folds: folds}, splices, edit_splices) do
+    window_folds = for {first, last, _hidden, :window} <- Tuple.to_list(folds), do: {first, last}
+    replaced = EditDelta.inserted_line_ranges(splices)
+    closed_replaced = in_ranges(Enum.map(window_folds, &elem(&1, 1)), replaced, MapSet.new())
+    header_replaced = in_ranges(Enum.map(window_folds, &elem(&1, 0)), replaced, MapSet.new())
+
+    for {first, last} <- window_folds,
+        not MapSet.member?(header_replaced, first),
+        base = FoldSplices.base_line(first, edit_splices),
+        base != nil,
+        MapSet.member?(closed_replaced, last) or
+          FoldSplices.base_line(last, edit_splices) != base + last - first,
+        do: base
+  end
+
+  # The lines, of an ascending list, that lie in one of the ascending line ranges.
+  @spec in_ranges([non_neg_integer()], [EditDelta.line_range()], MapSet.t(non_neg_integer())) ::
+          MapSet.t(non_neg_integer())
+  defp in_ranges([], _ranges, acc), do: acc
+  defp in_ranges(_lines, [], acc), do: acc
+
+  defp in_ranges([line | rest] = lines, [{first, last} | more] = ranges, acc) do
+    cond do
+      line < first -> in_ranges(rest, ranges, acc)
+      line > last -> in_ranges(lines, more, acc)
+      true -> in_ranges(rest, ranges, MapSet.put(acc, line))
+    end
   end
 
   # A line's signature in the layout after the edits, with the next line it names renumbered as before them.
