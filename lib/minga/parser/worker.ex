@@ -82,7 +82,6 @@ defmodule Minga.Parser.Worker do
   # ── Restart constants ──
 
   @default_highlight_timeout_ms 50
-  @default_indent_request_timeout_ms 2_000
   @default_textobject_request_timeout_ms 2_000
   @default_match_item_request_timeout_ms 2_000
   @default_structural_nav_request_timeout_ms 2_000
@@ -188,23 +187,13 @@ defmodule Minga.Parser.Worker do
   end
 
   @doc """
-  Requests a tree-sitter indent level synchronously.
+  Requests a tree-sitter indent level synchronously from this worker, which must hold `buffer_pid`.
 
-  Sends a `request_indent` command to the Zig parser and blocks until the
-  result arrives. Keystroke-path callers can pass a short timeout; callers fall back to copy-indent if the parser is slow or unavailable.
-
-  Returns a non-negative indent level, or `nil` if the parser is unavailable.
+  `Minga.Parser.Manager.request_indent/4` routes here and supplies the default timeout. Returns a non-negative indent
+  level, or `nil` if the parser is unavailable or slower than `timeout_ms`.
   """
-  @spec request_indent(pid(), non_neg_integer()) :: integer() | nil
-  @spec request_indent(pid(), non_neg_integer(), GenServer.server()) :: integer() | nil
   @spec request_indent(pid(), non_neg_integer(), GenServer.server(), pos_integer()) ::
           integer() | nil
-  def request_indent(buffer_pid, line), do: request_indent(buffer_pid, line, __MODULE__)
-
-  def request_indent(buffer_pid, line, server) do
-    request_indent(buffer_pid, line, server, @default_indent_request_timeout_ms)
-  end
-
   def request_indent(buffer_pid, line, server, timeout_ms)
       when is_pid(buffer_pid) and is_integer(line) and line >= 0 and is_integer(timeout_ms) and
              timeout_ms > 0 do
