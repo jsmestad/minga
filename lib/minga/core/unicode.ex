@@ -426,8 +426,22 @@ defmodule Minga.Core.Unicode do
   """
   @spec display_width(String.t()) :: non_neg_integer()
   def display_width(text) when is_binary(text) do
-    if printable_ascii?(text), do: byte_size(text), else: do_display_width(text, 0)
+    case ascii_columns(text, 0) do
+      :not_ascii -> do_display_width(text, 0)
+      columns -> columns
+    end
   end
+
+  # Printable ASCII is one column per byte, and a tab is a grapheme of width zero here (tabs are expanded by the
+  # caller, not by this raw width), so text of only those needs no grapheme segmentation. Tab-indented source lines
+  # are measured this way.
+  @spec ascii_columns(binary(), non_neg_integer()) :: non_neg_integer() | :not_ascii
+  defp ascii_columns(<<byte, rest::binary>>, columns) when byte >= 0x20 and byte <= 0x7E,
+    do: ascii_columns(rest, columns + 1)
+
+  defp ascii_columns(<<?\t, rest::binary>>, columns), do: ascii_columns(rest, columns)
+  defp ascii_columns(<<>>, columns), do: columns
+  defp ascii_columns(_other, _columns), do: :not_ascii
 
   @doc """
   Returns true when every byte of `text` is a printable ASCII character (space to tilde).
