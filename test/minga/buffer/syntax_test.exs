@@ -478,7 +478,11 @@ defmodule Minga.Buffer.SyntaxTest do
       assert {:adopted, adopted} = Syntax.adopt(Syntax.new(), published, [line_break(0)])
       assert Syntax.sequence(adopted) == 6
       assert ids(adopted, 3) == [nil, 1, 2]
-      assert Syntax.apply_buffer_change(adopted, line_break(0), 6) == adopted
+      skipped = Syntax.apply_buffer_change(adopted, line_break(0), 6)
+
+      assert {Syntax.line_store(skipped), skipped.folds} ==
+               {Syntax.line_store(adopted), adopted.folds}
+
       assert Syntax.adopt(Syntax.new(), published, :unavailable) == :unaligned
     end
 
@@ -547,7 +551,30 @@ defmodule Minga.Buffer.SyntaxTest do
 
       # A change with no delta leaves them where they were, and a change the copy already reflects is skipped.
       assert spans(Syntax.apply_buffer_change(copy, nil, 6)) == [{1, 3}, {5, 8}]
-      assert Syntax.apply_buffer_change(copy, line_break(0), 5) == copy
+      skipped = Syntax.apply_buffer_change(copy, line_break(0), 5)
+
+      assert {spans(skipped), Syntax.line_store(skipped)} ==
+               {spans(copy), Syntax.line_store(copy)}
+    end
+
+    test "a copy that guessed the change it heard settles its ranges only when it hears that change" do
+      # A first copy: no change heard, so it guesses the buffer's change when the buffer published, 6.
+      published = settled_with_folds(make_ref(), [{10, 20}])
+      assert {:adopted, guessed} = Syntax.adopt(Syntax.new(), published, [line_break(0)])
+      assert spans(guessed) == [{11, 21}]
+      refute Syntax.folds_settled?(guessed)
+
+      # A change the guess already covers, heard before it, confirms nothing.
+      assert guessed |> Syntax.apply_buffer_change(line_break(0), 5) |> Syntax.folds_settled?() ==
+               false
+
+      confirmed = Syntax.apply_buffer_change(guessed, line_break(0), 6)
+      assert Syntax.folds_settled?(confirmed)
+      assert spans(confirmed) == [{11, 21}]
+
+      # A later change settles it too, and moves the ranges.
+      later = Syntax.apply_buffer_change(guessed, line_break(0), 7)
+      assert {Syntax.folds_settled?(later), spans(later)} == {true, [{12, 22}]}
     end
 
     test "adopt carries the publication's fold ranges to the copy's sequence in every branch" do

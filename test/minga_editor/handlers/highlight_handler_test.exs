@@ -86,6 +86,11 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     result = folded(publication(generation, 1, 0, lines), spans)
     state = apply_message(state, published(buffer, result))
 
+    # The buffer's first copy guessed the change it heard; hearing change 0, as the windows have, confirms it.
+    heard = state |> HighlightSync.get_highlight(buffer) |> Highlight.apply_buffer_change(nil, 0)
+    state = HighlightSync.put_highlight(state, buffer, heard)
+    assert Highlight.folds_settled?(heard)
+
     windows =
       MingaEditor.State.Windows.fold_all(
         state.workspace.windows,
@@ -547,6 +552,50 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         )
 
       assert closed_folds(state, id) == [{11, 21}]
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
+    # The buffer was evicted while hidden, so the copy that shows it again has no predecessor and must guess the change
+    # it heard. The same edit races its first parse.
+    test "an edit racing the first parse of a copy with no predecessor never drops the closed fold" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+
+      # Eviction drops the copy; showing the buffer again installs a new one.
+      state = %{state | parser: ParserState.retire_buffer(state.parser, buffer)}
+
+      state =
+        HighlightSync.put_highlight(state, buffer, Highlight.from_theme(state.appearance.theme))
+
+      assert closed_folds(state, id) == [{10, 20}]
+
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy guessed it heard the edit; the window has not. The fold waits open instead of being dropped.
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      # Hearing the edit confirms the guess, and the settled ranges close the moved fold again.
+      assert closed_folds(state, id) == [{11, 21}]
+      assert suspended_folds(state, id) == []
       assert window_fold_ranges(state, id) == [{11, 21}]
     end
 

@@ -46,7 +46,8 @@ defmodule Minga.Buffer.Syntax do
             folds: [],
             folded: nil,
             folds_sequence: nil,
-            pending_folds: nil
+            pending_folds: nil,
+            folds_guessed: false
 
   @typedoc "The parse a result belongs to: its registration generation, its version, and the buffer change sequence it read."
   @type parse :: {generation :: reference(), version :: non_neg_integer(), ChangeLog.sequence()}
@@ -79,7 +80,8 @@ defmodule Minga.Buffer.Syntax do
           folds: [FoldRange.t()],
           folded: parse() | nil,
           folds_sequence: ChangeLog.sequence() | nil,
-          pending_folds: {[FoldRange.t()], parse(), ChangeLog.sequence()} | nil
+          pending_folds: {[FoldRange.t()], parse(), ChangeLog.sequence()} | nil,
+          folds_guessed: boolean()
         }
 
   @doc "Returns syntax with no capture names, no line store and no parser correlation."
@@ -208,9 +210,12 @@ defmodule Minga.Buffer.Syntax do
   Returns whether the fold ranges are a parse's own, possibly none, rather than withdrawn or not known yet.
 
   A new registration, an unregistration, a cleared syntax and a parser restart withdraw the ranges, and a copy that adopted such a publication has none until the next completed parse says which ranges exist. A caller can tell "this parse has no fold here" from "no parse has spoken yet".
+
+  A copy that had no buffer change to go by (the buffer's first copy, or one after eviction or an Editor restart) guesses that it heard the change the buffer had when it published (`folds_guessed`). Its ranges are not settled until it hears that change, because a window's closed folds may not have followed it yet.
   """
   @spec folds_settled?(t()) :: boolean()
   def folds_settled?(%__MODULE__{folded: nil}), do: false
+  def folds_settled?(%__MODULE__{folds_guessed: true}), do: false
   def folds_settled?(%__MODULE__{}), do: true
 
   @doc "Returns the fold ranges, line numbers in the text this syntax describes, or `[]`."
@@ -399,6 +404,14 @@ defmodule Minga.Buffer.Syntax do
   # windows' closed folds follow the same changes. Ranges waiting for this change describe its text, so they replace
   # the followed ones; ranges waiting for a change the copy passed are dropped.
   @spec follow_fold_ranges(t(), EditDelta.t() | nil, ChangeLog.sequence()) :: t()
+  # Hearing the change a guess named confirms it: the windows' folds have followed it now.
+  defp follow_fold_ranges(
+         %__MODULE__{folds_sequence: heard, folds_guessed: true} = syntax,
+         _delta,
+         heard
+       ),
+       do: %{syntax | folds_guessed: false}
+
   defp follow_fold_ranges(%__MODULE__{folds_sequence: heard} = syntax, _delta, sequence)
        when is_integer(heard) and sequence <= heard,
        do: syntax
@@ -408,7 +421,7 @@ defmodule Minga.Buffer.Syntax do
          _delta,
          sequence
        ),
-       do: put_folds(syntax, folds, folded, sequence)
+       do: %{put_folds(syntax, folds, folded, sequence) | folds_guessed: false}
 
   defp follow_fold_ranges(%__MODULE__{} = syntax, delta, sequence) do
     folds = if delta, do: follow_folds(syntax.folds, delta), else: syntax.folds
@@ -419,7 +432,13 @@ defmodule Minga.Buffer.Syntax do
         pending -> pending
       end
 
-    %{syntax | folds: folds, folds_sequence: sequence, pending_folds: pending}
+    %{
+      syntax
+      | folds: folds,
+        folds_sequence: sequence,
+        pending_folds: pending,
+        folds_guessed: false
+    }
   end
 
   @spec put_folds(t(), [FoldRange.t()], parse() | nil, ChangeLog.sequence()) :: t()
@@ -430,8 +449,8 @@ defmodule Minga.Buffer.Syntax do
   Starts `syntax`, a new copy of a buffer's syntax, at the buffer change the copy it replaces last heard, so the fold ranges of its first parse are carried to the change the windows' folds have followed. With no previous copy the change is unknown, and the first publication's ranges are carried to the buffer's change then.
   """
   @spec continue_from(t(), t()) :: t()
-  def continue_from(%__MODULE__{} = syntax, %__MODULE__{folds_sequence: heard}),
-    do: %{syntax | folds_sequence: heard}
+  def continue_from(%__MODULE__{} = syntax, %__MODULE__{} = previous),
+    do: %{syntax | folds_sequence: previous.folds_sequence, folds_guessed: previous.folds_guessed}
 
   # An edit that starts and ends on one line, which is nearly every keystroke, leaves every line where it was.
   @spec follow_folds([FoldRange.t()], EditDelta.t()) :: [FoldRange.t()]
@@ -502,7 +521,8 @@ defmodule Minga.Buffer.Syntax do
            folds: [],
            folded: nil,
            folds_sequence: copy.folds_sequence,
-           pending_folds: nil
+           pending_folds: nil,
+           folds_guessed: copy.folds_guessed
        }}
 
   def adopt(
@@ -604,11 +624,17 @@ defmodule Minga.Buffer.Syntax do
   defp adopt_folds(adopted, publication, deltas),
     do: adopted |> assume_heard(publication, deltas) |> take_folds(publication, deltas)
 
-  # A copy that has heard no change yet takes the buffer's change when it published as the one it heard.
+  # A copy that has heard no change yet guesses it heard the buffer's change when it published. The windows' folds
+  # have followed at most that change, so the guess carries the ranges no further than they could have gone, and the
+  # ranges are not settled until the copy hears that change (`folds_settled?/1`).
   @spec assume_heard(t(), t(), deltas()) :: t()
   defp assume_heard(%__MODULE__{folds_sequence: nil} = adopted, publication, deltas)
        when is_list(deltas),
-       do: %{adopted | folds_sequence: publication.sequence + length(deltas)}
+       do: %{
+         adopted
+         | folds_sequence: publication.sequence + length(deltas),
+           folds_guessed: true
+       }
 
   defp assume_heard(adopted, _publication, _deltas), do: adopted
 

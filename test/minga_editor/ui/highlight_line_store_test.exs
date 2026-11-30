@@ -277,9 +277,16 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
         |> put_result(3, lines([1, 2, 3]), [newline_delta(0), newline_delta(0)])
 
       assert Highlight.matches?(ahead, 5)
-      assert Highlight.apply_buffer_change(ahead, newline_delta(0), 4) == ahead
-      assert Highlight.apply_buffer_change(ahead, newline_delta(0), 5) == ahead
-      refute Highlight.apply_buffer_change(ahead, newline_delta(0), 6) == ahead
+
+      # The store skips them; the copy only records that it heard them (its fold ranges follow what it heard).
+      assert store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 4)) ==
+               store_of(ahead)
+
+      assert store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 5)) ==
+               store_of(ahead)
+
+      refute store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 6)) ==
+               store_of(ahead)
     end
 
     test "the first result stamps every line, and one the copy has passed is not adopted" do
@@ -328,7 +335,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
     test "a change the store already followed is skipped" do
       before = stored([1, 2, 3], 3)
-      assert Highlight.apply_buffer_change(before, delta(0), 3) == before
+      assert store_of(Highlight.apply_buffer_change(before, delta(0), 3)) == store_of(before)
     end
 
     test "an edit before any result only records the sequence" do
@@ -548,5 +555,13 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.palette_fingerprint(Highlight.with_semantic(hl, layer)) ==
                Highlight.palette_fingerprint(hl)
     end
+  end
+
+  # The line store a highlight paints from: its records, its sequence and its cursor.
+  defp store_of(highlight) do
+    syntax = Highlight.syntax(highlight)
+
+    {Minga.Buffer.Syntax.line_store(syntax), Minga.Buffer.Syntax.sequence(syntax),
+     Highlight.cursor(highlight)}
   end
 end
