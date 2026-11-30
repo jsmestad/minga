@@ -361,6 +361,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 		key, cacheable := m.lineCacheKeyFor(window, row, sourceRowIndex)
 		key.twist = twist.ink
+		if semantics := m.residentSemanticsFor(window); semantics != nil {
+			key.semantic = residentRowDigest(semantics, uint32(sourceRowIndex))
+		}
 		if m.foldMotion.animates(window.ID) && sourceRowIndex == m.foldMotion.header() {
 			// A fading header keeps its row's identity while its colours change every frame.
 			cacheable = false

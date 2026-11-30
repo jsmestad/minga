@@ -68,6 +68,9 @@ type openReplayPacket struct {
 	DecodeMs float64 `json:"decode_ms"`
 	UpdateMs float64 `json:"update_ms"`
 	ViewMs   float64 `json:"view_ms"`
+	// CacheHits and CacheMisses count the body lines this packet's compose reused or composed again.
+	CacheHits   uint64 `json:"cache_hits"`
+	CacheMisses uint64 `json:"cache_misses"`
 }
 
 type openReplayResult struct {
@@ -113,16 +116,25 @@ func replayOpenCapture(t *testing.T, manifestPath string) openReplayResult {
 		_ = model.View()
 		viewed := time.Since(viewStart)
 
+		// A cached body line must equal what composing it from scratch gives, frame by frame.
+		fresh := model
+		fresh.lineCache = newLineCache()
+		if got, want := model.content(), fresh.content(); got != want {
+			t.Fatalf("%s packet %d: the cached body differs from a fresh compose", manifest.Workload, i)
+		}
+
 		if i < manifest.MeasureFromPacket {
 			continue
 		}
 		p := openReplayPacket{
-			Index:    i,
-			Bytes:    len(packet),
-			Commands: len(commands),
-			DecodeMs: replayMs(decoded),
-			UpdateMs: replayMs(updated),
-			ViewMs:   replayMs(viewed),
+			Index:       i,
+			Bytes:       len(packet),
+			Commands:    len(commands),
+			DecodeMs:    replayMs(decoded),
+			UpdateMs:    replayMs(updated),
+			ViewMs:      replayMs(viewed),
+			CacheHits:   model.lineCache.hits,
+			CacheMisses: model.lineCache.misses,
 		}
 		result.Packets = append(result.Packets, p)
 		result.Bytes += p.Bytes
