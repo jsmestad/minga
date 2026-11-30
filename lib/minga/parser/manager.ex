@@ -372,14 +372,22 @@ defmodule Minga.Parser.Manager do
   """
   @type register_opt :: {:server, GenServer.server()} | {:label, String.t() | nil}
 
-  @doc "Registers or refreshes a buffer using inert parser configuration."
+  @doc """
+  Registers a buffer through `register_buffer_correlated/3` and returns its parser buffer ID.
+
+  A convenience for callers that need the ID rather than the correlation; it registers exactly as `register_buffer_correlated/3` does.
+  """
   @spec register_buffer(pid(), BufferConfig.t(), [register_opt()]) :: pos_integer()
   def register_buffer(buffer_pid, %BufferConfig{} = config, opts \\ []) when is_pid(buffer_pid) do
-    server = Keyword.get(opts, :server, __MODULE__)
-    GenServer.call(server, {:register_buffer, buffer_pid, config, Keyword.get(opts, :label)})
+    _correlation = register_buffer_correlated(buffer_pid, config, opts)
+    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:buffer_id, buffer_pid})
   end
 
-  @doc "Registers a buffer and returns editor-facing event correlation metadata."
+  @doc """
+  Registers a buffer and returns editor-facing event correlation metadata.
+
+  Register on file events only: opening a buffer, changing its file type or path, or reloading its queries. Every registration, including one with the configuration the buffer already has, starts the buffer's parser state over and schedules a full parse whose results the returned correlation accepts. A quarantined buffer stays quarantined and is sent `{:syntax_unavailable, buffer, generation}` again.
+  """
   @spec register_buffer_correlated(pid(), BufferConfig.t(), [register_opt()]) ::
           EventCorrelation.t()
   def register_buffer_correlated(buffer_pid, %BufferConfig{} = config, opts \\ [])
@@ -588,24 +596,20 @@ defmodule Minga.Parser.Manager do
   def handle_call(:available?, _from, state),
     do: {:reply, state.port.handle != nil and state.port.ready?, state}
 
-  def handle_call({:register_buffer, buffer, config, label}, _from, state) do
-    {buffer_id, work} =
-      BufferLifecycle.register(state.work, state.port.handle, buffer, config, label)
-
-    work = ParseSync.pump(work, state.port.handle, buffer)
-    {:reply, buffer_id, %{state | work: work}}
-  end
-
+  # The reply is the correlation of the reset registration, which the caller's fresh presentation waits on. A
+  # quarantined buffer is not parsed, so it is told again that it has no highlights. The caller installs its fresh
+  # presentation before it reads that signal: it is blocked in this call while the signal is sent.
   def handle_call({:register_buffer_correlated, buffer, config, label}, _from, state) do
     {_buffer_id, work} =
       BufferLifecycle.register(state.work, state.port.handle, buffer, config, label)
 
     {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
 
-    correlation = BufferRegistration.completed_correlation(registration)
+    if BufferRegistration.quarantined?(registration),
+      do: show_unhighlighted(state, buffer, registration)
 
     work = ParseSync.pump(work, state.port.handle, buffer)
-    {:reply, correlation, %{state | work: work}}
+    {:reply, BufferRegistration.completed_correlation(registration), %{state | work: work}}
   end
 
   def handle_call({:buffer_id, buffer}, _from, state),

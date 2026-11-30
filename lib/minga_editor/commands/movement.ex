@@ -364,7 +364,6 @@ defmodule MingaEditor.Commands.Movement do
   # ── Bracket matching ──────────────────────────────────────────────────────
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :match_bracket) do
-    state = Helpers.setup_for_motion(state, :match_bracket)
     {row, col} = Buffer.cursor(buf)
 
     # A successful bracket jump marks the authoritative-scroll marker (#2652) so
@@ -847,8 +846,6 @@ defmodule MingaEditor.Commands.Movement do
   @spec structural_nav(state(), structural_nav_action()) :: state()
   defp structural_nav(%{workspace: %{buffers: %{active: buf}}} = state, action)
        when is_pid(buf) do
-    command = structural_nav_command(action)
-    state = Helpers.setup_for_motion(state, command)
     {row, col} = Buffer.cursor(buf)
 
     case ParserManager.request_structural_nav(
@@ -868,12 +865,6 @@ defmodule MingaEditor.Commands.Movement do
   end
 
   defp structural_nav(state, _action), do: state
-
-  @spec structural_nav_command(structural_nav_action()) :: atom()
-  defp structural_nav_command(:parent), do: :nav_parent
-  defp structural_nav_command(:first_child), do: :nav_first_child
-  defp structural_nav_command(:next_sibling), do: :nav_next_sibling
-  defp structural_nav_command(:prev_sibling), do: :nav_prev_sibling
 
   @spec structural_nav_action_code(structural_nav_action()) :: 0..3
   defp structural_nav_action_code(:parent), do: 0

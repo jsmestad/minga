@@ -14,9 +14,11 @@ defmodule Minga.Parser.ManagerQuarantineTest do
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
+  alias Minga.Parser.EventCorrelation
   alias Minga.Parser.InFlight
   alias Minga.Parser.Manager
   alias Minga.Protocol.Opcodes
+  alias MingaEditor.UI.Highlight
 
   @elixir %BufferConfig{language: "elixir"}
 
@@ -190,6 +192,75 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       assert Manager.request_textobject(a, 0, 0, "function.outer", server) == nil
       refute_received {:snapshot_requested, ^a, _, _}
+    end
+  end
+
+  describe "registering a buffer again" do
+    # The editor installs an empty presentation on every registration (#4552), so every registration must be refilled.
+    test "with the same configuration, it keeps its identity and is parsed again from a full snapshot",
+         ctx do
+      server = start_manager(ctx)
+      a = register(server, "lib/a.ex")
+      parse_round(server, a, 1)
+      assert_received {:minga_highlight, {:buffer_event, ^a, first, {:highlight_line_spans, _}}}
+      id = Manager.buffer_id(a, server)
+
+      reply = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
+
+      assert Manager.buffer_id(a, server) == id
+      assert %EventCorrelation{generation: generation, version: 0} = reply
+      assert generation == first.generation
+      parse_round(server, a, 1)
+      assert_received {:minga_highlight, {:buffer_event, ^a, second, {:highlight_line_spans, _}}}
+      assert second.version > first.version
+
+      # A presentation correlated with the reply accepts the new parse's results.
+      assert Highlight.new()
+             |> Highlight.correlate(reply)
+             |> Highlight.accepts_correlation?(second)
+    end
+
+    test "with another configuration, it gets a new generation and is parsed", ctx do
+      server = start_manager(ctx)
+      a = register(server, "lib/a.ex")
+      parse_round(server, a, 1)
+      assert_received {:minga_highlight, {:buffer_event, ^a, first, {:highlight_line_spans, _}}}
+
+      reply =
+        Manager.register_buffer_correlated(a, %BufferConfig{language: "json"}, server: server)
+
+      assert reply.generation != first.generation
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+      # The old generation's tree is closed first; the parse follows it.
+      answer_barrier(server)
+      complete_parse(server, a)
+      assert_received {:minga_highlight, {:buffer_event, ^a, second, {:highlight_line_spans, _}}}
+      assert second.generation == reply.generation
+    end
+
+    test "while quarantined, it stays quarantined and is told again that it has no syntax", ctx do
+      server = start_manager(ctx)
+      a = register(server, "lib/a.ex")
+      {token, _} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+      die(server, 134)
+      restart(server)
+      assert_unhighlighted(a)
+
+      reply = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
+
+      assert_receive {:minga_highlight, {:syntax_unavailable, ^a, generation}}
+      assert generation == reply.generation
+      assert quarantined?(server, a)
+      :sys.get_state(server)
+      refute_received {:snapshot_requested, ^a, _, _}
+
+      # The fresh presentation settles on the signal instead of waiting for a parse that never comes.
+      fresh = Highlight.new() |> Highlight.correlate(reply)
+      refute Highlight.parse_settled?(fresh)
+      assert {:ok, cleared} = Highlight.clear_syntax(fresh, generation)
+      assert Highlight.parse_settled?(cleared)
     end
   end
 

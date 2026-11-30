@@ -239,6 +239,9 @@ defmodule MingaEditor.Handlers.SessionRestore do
     workspace = MingaEditor.Session.State.set_windows(state.workspace, windows)
     state = MingaEditor.Layout.fit_windows(%{state | workspace: workspace})
 
+    # A pane's buffer can be shown without ever being active, so every shown buffer is made known to the parser.
+    state = MingaEditor.HighlightSync.ensure_shown_buffers(state)
+
     # Fitting gives each window a fresh viewport, so the saved scroll goes back on afterwards.
     windows =
       Enum.reduce(tops, state.workspace.windows, fn {id, top}, acc ->
