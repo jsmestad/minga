@@ -144,6 +144,19 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert far_col == near_col
   end
 
+  test "a selection started on a line the fold hides shows on the fold's header, where the cursor is" do
+    ctx = start_folded()
+
+    for keys <- ["V", "v"] do
+      send_keys_sync(ctx, ":20<CR>" <> keys)
+      %{resident_semantics: %{selection: selection}} = frontend_window(ctx)
+
+      # Store row 10 is the header; rows 11 to 30 are the lines it hides.
+      assert {selection.start_row, selection.end_row} == {10, 10}
+      send_keys_sync(ctx, "<Esc>")
+    end
+  end
+
   test "scrolling to a line below the fold shows that line on top, and repeating the committed top does not move" do
     # Long enough that line 40 can be the top row.
     ctx = start_folded(100)
