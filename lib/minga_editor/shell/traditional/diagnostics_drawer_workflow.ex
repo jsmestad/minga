@@ -99,7 +99,7 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
         offer_id,
         row_id
       ) do
-    with drawer when not is_nil(drawer) <- TraditionalState.diagnostics_drawer(shell),
+    with drawer when drawer != nil <- TraditionalState.diagnostics_drawer(shell),
          {:ok, source, position} <- DiagnosticsDrawer.target(drawer, offer_id, row_id) do
       visit(state, source, position)
     else
@@ -111,7 +111,7 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
   @spec click(EditorState.t(), DiagnosticsDrawer.offer_id(), action()) :: EditorState.t()
   def click(state, offer, action) do
     with :diagnostics <- MingaEditor.FocusOwner.derive(state).surface,
-         drawer when not is_nil(drawer) <- current(state),
+         drawer when drawer != nil <- current(state),
          {^offer, _rows} <- DiagnosticsDrawer.publication(drawer) do
       case action do
         :close -> close(state)
@@ -127,7 +127,10 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
   @spec activate_selected(EditorState.t()) :: EditorState.t()
   def activate_selected(state) do
     case current(state) do
-      drawer when not is_nil(drawer) ->
+      nil ->
+        state
+
+      drawer ->
         {offer, _rows} = DiagnosticsDrawer.publication(drawer)
 
         case DiagnosticsDrawer.selected(drawer) do
@@ -139,9 +142,6 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
           row ->
             activate(state, offer, row)
         end
-
-      nil ->
-        state
     end
   end
 
