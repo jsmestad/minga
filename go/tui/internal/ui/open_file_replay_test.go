@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jsmestad/minga/go/tui/internal/port"
 )
 
@@ -68,6 +70,9 @@ type openReplayPacket struct {
 	DecodeMs float64 `json:"decode_ms"`
 	UpdateMs float64 `json:"update_ms"`
 	ViewMs   float64 `json:"view_ms"`
+	// CacheHits and CacheMisses count the body lines this packet's compose reused or composed again.
+	CacheHits   uint64 `json:"cache_hits"`
+	CacheMisses uint64 `json:"cache_misses"`
 }
 
 type openReplayResult struct {
@@ -110,19 +115,36 @@ func replayOpenCapture(t *testing.T, manifestPath string) openReplayResult {
 
 		// Bubble Tea renders the view after every message it handles.
 		viewStart := time.Now()
-		_ = model.View()
+		view := model.View()
 		viewed := time.Since(viewStart)
+
+		// The frame View returns must paint the same cells as composing it with the background layer.
+		frameFastPath = false
+		composed := model.View()
+		frameFastPath = true
+		if !sameCells(view.Content, composed.Content, int(cols), int(rows)) {
+			t.Fatalf("%s packet %d: the frame without the compositor paints different cells", manifest.Workload, i)
+		}
+
+		// A cached body line must equal what composing it from scratch gives, frame by frame.
+		fresh := model
+		fresh.lineCache = newLineCache()
+		if got, want := model.content(), fresh.content(); got != want {
+			t.Fatalf("%s packet %d: the cached body differs from a fresh compose", manifest.Workload, i)
+		}
 
 		if i < manifest.MeasureFromPacket {
 			continue
 		}
 		p := openReplayPacket{
-			Index:    i,
-			Bytes:    len(packet),
-			Commands: len(commands),
-			DecodeMs: replayMs(decoded),
-			UpdateMs: replayMs(updated),
-			ViewMs:   replayMs(viewed),
+			Index:       i,
+			Bytes:       len(packet),
+			Commands:    len(commands),
+			DecodeMs:    replayMs(decoded),
+			UpdateMs:    replayMs(updated),
+			ViewMs:      replayMs(viewed),
+			CacheHits:   model.lineCache.hits,
+			CacheMisses: model.lineCache.misses,
 		}
 		result.Packets = append(result.Packets, p)
 		result.Bytes += p.Bytes
@@ -235,4 +257,24 @@ func readCapture(path string) ([][]byte, error) {
 		offset = start + length
 	}
 	return packets, nil
+}
+
+// sameCells reports whether two frames paint the same cells: the same text and style in every cell.
+func sameCells(a, b string, cols, rows int) bool {
+	draw := func(content string) *uv.ScreenBuffer {
+		buffer := uv.NewScreenBuffer(cols, rows)
+		buffer.Method = ansi.GraphemeWidth
+		uv.NewStyledString(content).Draw(buffer, buffer.Bounds())
+		return &buffer
+	}
+	left, right := draw(a), draw(b)
+	for y := 0; y < rows; y++ {
+		for x := 0; x < cols; x++ {
+			l, r := left.CellAt(x, y), right.CellAt(x, y)
+			if (l == nil) != (r == nil) || (l != nil && !l.Equal(r)) {
+				return false
+			}
+		}
+	}
+	return true
 }

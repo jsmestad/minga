@@ -802,6 +802,41 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert model.cursor_col == 12
     end
 
+    test "a large document's rows built in parallel chunks equal the rows one run builds" do
+      lines =
+        Enum.map(0..1199, fn n ->
+          Enum.at(["def é_#{n}", "\tindent #{n}", "🙂 emoji #{n}", "", "plain #{n}"], rem(n, 5))
+        end)
+
+      parallel = hydrated_rows_with_keywords(lines, false)
+      one_run = hydrated_rows_with_keywords(Enum.take(lines, 1000), false)
+
+      assert Enum.take(parallel, 1000) == one_run
+      assert {_hash, %{row: %{text: "plain 1199"}}} = Enum.at(parallel, 1199)
+      assert Enum.at(parallel, 1200) == nil
+
+      assert Enum.all?(Enum.take_every(parallel, 5), fn {_hash, entry} ->
+               has_span?(entry.row, 0, 3)
+             end)
+
+      assert {_hash, %{row: %{text: "def é_1100"}}} = Enum.at(parallel, 1100)
+    end
+
+    test "a large wrapped document's visual rows built in parallel chunks equal the rows one run builds" do
+      lines =
+        Enum.map(0..1199, fn n ->
+          if rem(n, 3) == 0,
+            do: "def wrapped line #{n} " <> String.duplicate("é🙂 ", 12),
+            else: "short #{n}"
+        end)
+
+      parallel = hydrated_rows_with_keywords(lines, true)
+      one_run = hydrated_rows_with_keywords(Enum.take(lines, 1000), true)
+
+      assert Enum.count_until(parallel, 1201) > 1200
+      assert Enum.take(parallel, length(one_run)) == one_run
+    end
+
     test "wrapped resident promotion retains whole source groups and splices visual rows" do
       state = gui_state(rows: 8, cols: 20, content: "abcdefghijABCDEFGHIJ\nstable\nend")
       buffer = state.workspace.buffers.active
@@ -2042,6 +2077,51 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     {guides, levels} = Minga.Core.IndentGuide.compute_with_levels(source, 2, 0)
     assert model.indent_guides.line_indent_levels == levels
     assert model.indent_guides.guide_cols == Enum.map(guides, & &1.col)
+  end
+
+  # Hydrates a resident store for `lines`, wrapped or not, with a keyword span over the first three bytes of each line.
+  # Returns each row's content hash and row in document order.
+  defp hydrated_rows_with_keywords(lines, wrap?) do
+    content = Enum.join(lines, "\n")
+    state = gui_state(rows: 12, cols: 40, content: content)
+    buffer = state.workspace.buffers.active
+    assert {:ok, ^wrap?} = BufferProcess.set_option(buffer, :wrap, wrap?)
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+
+    {spans, _offset} =
+      Enum.map_reduce(lines, 0, fn line, offset ->
+        {HighlightSpan.new(offset, offset + min(3, byte_size(line)), 0),
+         offset + byte_size(line) + 1}
+      end)
+
+    highlight =
+      state.appearance.theme
+      |> Highlight.from_theme()
+      |> Highlight.put_names(["keyword"])
+      |> Minga.Test.HighlightFixture.put_lines(
+        Minga.Test.LineSpansEncoder.encode(
+          Enum.reject(spans, &(&1.start_byte == &1.end_byte)),
+          content
+        ),
+        sequence
+      )
+
+    state = %{
+      state
+      | parser:
+          MingaEditor.State.Parser.accept_highlighting(
+            state.parser,
+            Highlighting.set_highlights(%Highlighting{}, %{buffer => highlight})
+          )
+    }
+
+    {_arming, _, state} = build_content(state)
+    {[hydrated], _, input} = build_content(state)
+    assert {:resident, _rows} = hydrated.window_model.row_store_mode
+
+    MingaEditor.State.Windows.active_struct(input.windows).render_cache.resident_build.store
+    |> ResidentStore.entries()
+    |> Enum.map(&{&1.content_hash, &1.payload})
   end
 
   defp resident_row_ids(%Input{windows: windows}) do

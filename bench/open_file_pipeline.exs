@@ -41,6 +41,9 @@ defmodule Minga.Bench.OpenFilePipeline do
     * `--frontends gui,tui`: capability sets to capture. Default both.
     * `--reps N`: scenarios per fixture and frontend, each with a fresh editor and parser pool. Default 3.
     * `--pool-size N`: parser programs in the pool. Default `Minga.Parser.Pool.default_size/0`, as production.
+    * `--typing N`: after the opens, type N characters on a new line in the middle of the warm buffer, one frame at a
+      time, and capture those frames as the `typing` workload, so the frontend replays measure the cost of a keystroke
+      in a colored buffer. Default 0.
 
   Times vary with machine load; read their minimums and medians, and compare them only within one run. Counts are
   deterministic for a given commit.
@@ -62,7 +65,8 @@ defmodule Minga.Bench.OpenFilePipeline do
           only: :string,
           frontends: :string,
           reps: :integer,
-          pool_size: :integer
+          pool_size: :integer,
+          typing: :integer
         ]
       )
 
@@ -75,7 +79,8 @@ defmodule Minga.Bench.OpenFilePipeline do
       frontends:
         (split(parsed[:frontends]) || ~w(gui tui)) |> Enum.map(&String.to_existing_atom/1),
       reps: parsed[:reps] || 3,
-      pool_size: parsed[:pool_size] || Minga.Parser.Pool.default_size()
+      pool_size: parsed[:pool_size] || Minga.Parser.Pool.default_size(),
+      typing: parsed[:typing] || 0
     }
 
     File.mkdir_p!(options.output)
@@ -242,7 +247,8 @@ defmodule Minga.Bench.OpenFilePipeline.Editor do
         collector: collector,
         parser: parser,
         output: options.output,
-        pool_size: options.pool_size
+        pool_size: options.pool_size,
+        typing: options.typing
       }
     )
 
@@ -304,6 +310,15 @@ defmodule Minga.Bench.OpenFilePipeline.Editor do
           result = measure(env, path, kind)
           write_capture(result, env, scenario, kind, context.output)
           Map.drop(result, [:packets, :measure_from_packet])
+        end
+
+      results =
+        if context.typing > 0 do
+          result = measure_typing(env, context.typing)
+          write_capture(result, env, scenario, :typing, context.output)
+          results ++ [Map.drop(result, [:packets, :measure_from_packet])]
+        else
+          results
         end
 
       Agent.update(context.collector, &[results | &1])
@@ -437,6 +452,64 @@ defmodule Minga.Bench.OpenFilePipeline.Editor do
       packets: open_packets,
       measure_from_packet: 0
     }
+  end
+
+  # Types `count` characters on a new line in the middle of the active buffer, waiting for each key's frame, as a
+  # person typing slower than the editor renders would. The frames that follow, including the parser's restyles, are
+  # the captured typing workload.
+  defp measure_typing(env, count) do
+    %{ctx: ctx} = env
+    lines = Minga.Buffer.Process.line_count(EditorCase.editor_state(ctx).workspace.buffers.active)
+    keys(ctx, "#{div(lines, 2)}Go")
+    settle_frames(ctx)
+    measure_from = length(HeadlessPort.packets(ctx.port))
+
+    samples =
+      for index <- 0..(count - 1) do
+        char = Enum.at(~c"defmodule typing do", rem(index, 19))
+        ref = HeadlessPort.prepare_await(ctx.port)
+        started = System.monotonic_time()
+        send(ctx.editor, {:minga_input, {:key_press, char, 0}})
+        {:ok, _snapshot} = HeadlessPort.collect_frame(ref, 15_000)
+        ms(System.monotonic_time() - started)
+      end
+
+    keys(ctx, "<Esc>")
+    settle_frames(ctx)
+    packets = ctx.port |> HeadlessPort.packets() |> Enum.drop(measure_from)
+    sorted = Enum.sort(samples)
+
+    %{
+      "frontend" => Atom.to_string(env.frontend),
+      "fixture" => "typing",
+      "kind" => "typing",
+      "times_ms" => %{
+        "key_to_frame_p50" => Enum.at(sorted, div(length(sorted), 2)),
+        "key_to_frame_p99" =>
+          Enum.at(sorted, min(length(sorted) - 1, div(length(sorted) * 99, 100))),
+        "key_to_frame_max" => List.last(sorted)
+      },
+      "counts" => %{
+        "keys" => count,
+        "packets" => length(packets),
+        "frontend_bytes" => packets |> Enum.map(&byte_size/1) |> Enum.sum()
+      },
+      "timeline" => [],
+      packets: packets,
+      measure_from_packet: 0
+    }
+  end
+
+  defp keys(ctx, sequence), do: EditorCase.send_keys_sync(ctx, sequence)
+
+  # Waits until the parser's results for the latest edit have been rendered: the buffer answers a call only after it
+  # has published, and the Editor answers only after rendering what that caused.
+  defp settle_frames(ctx) do
+    buffer = EditorCase.editor_state(ctx).workspace.buffers.active
+    _ = Minga.Buffer.Process.sync_revision(buffer)
+    sync(ctx.editor)
+    _ = :sys.get_state(ctx.port)
+    :ok
   end
 
   defp open(editor, path) do
