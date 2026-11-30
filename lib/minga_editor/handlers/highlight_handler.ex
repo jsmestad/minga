@@ -19,9 +19,8 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   @typedoc "Effects that the highlight handler may return."
   @type highlight_effect ::
           :render
-          | {:render, pos_integer()}
           | {:log_message, String.t()}
-          | {:log, atom(), :debug | :info | :warning | :error, String.t()}
+          | {:log, atom(), :info | :warning, String.t()}
           | {:prettify_symbols, pid()}
           | {:evict_parser_trees_timer}
 
@@ -148,9 +147,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   @spec apply_effect(EditorState.t(), highlight_effect()) :: EditorState.t()
   defp apply_effect(state, :render), do: MingaEditor.schedule_render(state, 16)
 
-  defp apply_effect(state, {:render, delay_ms}),
-    do: MingaEditor.schedule_render(state, delay_ms)
-
   defp apply_effect(state, {:log_message, message}) do
     Minga.Log.info(:editor, message)
     state
@@ -172,11 +168,9 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     state
   end
 
-  @spec log(atom(), :debug | :info | :warning | :error, String.t()) :: :ok
-  defp log(subsystem, :debug, message), do: Minga.Log.debug(subsystem, message)
+  @spec log(atom(), :info | :warning, String.t()) :: :ok
   defp log(subsystem, :info, message), do: Minga.Log.info(subsystem, message)
   defp log(subsystem, :warning, message), do: Minga.Log.warning(subsystem, message)
-  defp log(subsystem, :error, message), do: Minga.Log.error(subsystem, message)
 
   # An adopted store that changed draws a frame. Prettification follows the active buffer's spans, and clears the
   # prettify conceals of any buffer whose syntax was withdrawn.
