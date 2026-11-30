@@ -124,6 +124,15 @@ final class PresentedTextLayout {
         )
     }
 
+    /// The target at the start of the row this frame drew at `y` in window `windowID`, or nil where it drew no row there.
+    func rowStartTarget(windowID: UInt16, atY y: CGFloat) -> EditorTextTarget? {
+        guard let pane = panes.first(where: { $0.windowID == windowID }), let row = pane.row(atY: y) else { return nil }
+        return EditorTextTarget(
+            windowID: pane.windowID, presentationID: pane.presentationID, rowIndex: row.rowIndex, rowID: row.rowID,
+            utf16Offset: UInt32(clamping: row.composedUTF16Start)
+        )
+    }
+
     func cursor(windowID: UInt16, row: UInt16, utf16: UInt32) -> CGPoint? {
         guard let pane = panes.first(where: { $0.windowID == windowID }),
               let row = pane.rows.first(where: { $0.presentationRow == Int(row) }) else { return nil }

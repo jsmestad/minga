@@ -783,15 +783,15 @@ struct HiddenRowRangesTests {
     /// The header row the BEAM sends when the fold opens: a new identity and its plain line.
     private let openHeader = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
 
-    /// Applies an A2 row splice to `content` that replaces `deleteCount` rows at `index` and names the resulting hidden-row list.
+    /// Applies an A2 row splice to `content` that replaces `deleteCount` rows at `index`, names the resulting hidden-row list, and leaves the pane scrolled `scrollLeft` columns sideways.
     private func spliced(
         _ content: GUIWindowContent, at index: Int, deleteCount: Int = 1, inserting rows: [GUIVisualRow],
-        hidden: [(startRow: UInt32, rowCount: UInt32)], scroll: GUIScrollPresentation? = nil
+        hidden: [(startRow: UInt32, rowCount: UInt32)], scroll: GUIScrollPresentation? = nil, scrollLeft: UInt16 = 0
     ) throws -> GUIWindowContent {
         let base = UInt32(content.rowStore.count)
         let delta = GUIWindowRowsDelta(
             windowId: 1, contentEpoch: content.contentEpoch, cursorVisible: true, cursorRow: 0, cursorCol: 0,
-            cursorShape: .block, scrollLeft: 0, baseRowCount: base,
+            cursorShape: .block, scrollLeft: scrollLeft, baseRowCount: base,
             resultRowCount: base + UInt32(rows.count) - UInt32(deleteCount),
             rowSplices: [GUIWindowRowSplice(startIndex: UInt32(index), deleteCount: UInt32(deleteCount), insertEntries: rows.map { .full($0) })],
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
@@ -885,7 +885,7 @@ struct HiddenRowRangesTests {
         #expect(begin(previous, swapped) == nil)
     }
 
-    @Test("a keyframe, a new epoch, layout or scroll sequence, a moved anchor, a header out of view, a local scroll or Reduce Motion show the change at once")
+    @Test("a keyframe, a new epoch, layout or scroll sequence, a moved anchor, a sideways scroll, a header out of view, a local scroll or Reduce Motion show the change at once")
     func snapConditions() throws {
         let previous = try closed.content(anchorTop: 0)
         let opened = try spliced(previous, at: 10, inserting: [openHeader], hidden: [])
@@ -896,6 +896,7 @@ struct HiddenRowRangesTests {
         #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, layoutGeneration: 2))) == nil, "a new layout")
         #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, scrollSeq: 1))) == nil, "a scroll sequence step")
         #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, anchorTop: 1))) == nil, "a moved anchor")
+        #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scrollLeft: 4)) == nil, "a pane scrolled sideways")
         #expect(begin(previous, opened, localMotion: true) == nil, "a local scroll in the window")
         #expect(begin(previous, opened, reduceMotion: true) == nil, "Reduce Motion")
 

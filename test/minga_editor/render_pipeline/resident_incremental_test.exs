@@ -15,6 +15,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
   alias MingaEditor.Mouse
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.Mouse.TextEvent
   alias Minga.RenderModel.Window.Row
   alias Minga.RenderModel.Window.Gutter.Authorship
   alias Minga.RenderModel.Window.Gutter.ResidentRows
@@ -1143,6 +1145,55 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           model.row_delta.splices,
           &{&1.start_index, &1.delete_count, length(&1.insert_rows)}
         )
+
+    # A frontend sliding a fold shut draws its lines until the slide ends, so a press can name a row the window hides.
+    # The press resolves, because the store still holds the row, but it acts on nothing.
+    test "a press naming a row a fold has just hidden leaves the cursor and the fold alone" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      id = state.editor.workspace.windows.active
+      :ok = BufferProcess.move_to(buffer, {10, 0})
+      {model, state} = build_frame(close_fold(state, 3, 8))
+      assert model.hidden_ranges == [{4, 5}]
+
+      renderer = RendererState.acknowledge_text_presentations(state.renderer, state.output)
+
+      assert {:ok, renderer} =
+               RendererState.text_presentation_state(
+                 renderer,
+                 id,
+                 model.text_presentation_id,
+                 :active
+               )
+
+      reader = RendererState.text_interaction_reader(renderer)
+      hidden_row = Enum.at(fresh_resident_frame(state.editor).rows, 5)
+
+      for button <- [:left, :right, :middle] do
+        event =
+          TextEvent.new(%{
+            window_id: id,
+            presentation_id: model.text_presentation_id,
+            row_index: 5,
+            row_id: hidden_row.row_id,
+            utf16_offset: 2,
+            button: button,
+            mods: 0,
+            event_type: :press,
+            click_count: 1,
+            scroll_x: 0,
+            scroll_y: 0
+          })
+
+        assert {:ok, %TextTarget{line: 5} = target} = Reader.resolve(reader, event)
+        pressed = Mouse.handle_text_event(state.editor, event, target)
+
+        assert BufferProcess.cursor(buffer) == {10, 0}, "after a #{button} press"
+        assert BufferProcess.line_count(buffer) == 300, "after a #{button} press"
+        assert MingaEditor.FoldMap.fold_start?(pressed.workspace.windows.map[id].fold_map, 3)
+        assert pressed.workspace.editing.mode == :normal
+      end
+    end
 
     test "closing a fold in a resident window replaces one row, and the window stays resident" do
       state = warm(resident_state(300))

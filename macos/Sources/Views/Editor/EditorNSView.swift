@@ -1786,6 +1786,8 @@ final class EditorNSView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // A key acts on the layout the BEAM committed, so a fold in motion shows its final state first, as in the terminal.
+        endFoldTransition()
         resetCursorBlink()
         let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
 
@@ -2055,8 +2057,19 @@ final class EditorNSView: MTKView {
         }
         let (row, col) = dividerDragState == .none ? cellPosition(from: event) : dividerPressCellPosition(at: point, state: dividerDragState)
         let cc = UInt8(clamping: event.clickCount)
-        if !(dividerDragState == .none && sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_PRESS, clickCount: cc)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: cc))
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        if dividerDragState != .none {
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: cc))
+        } else if !sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_PRESS, clickCount: cc) {
+            switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, clickCount: cc) {
+            case .sent:
+                break
+            case .dropped:
+                leftMouseDownPoint = nil
+                consumeLeftGestureTail = true
+            case .outsideMovingGutter:
+                encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: cc))
+            }
         }
     }
 
@@ -2122,7 +2135,13 @@ final class EditorNSView: MTKView {
             return
         }
         let clickCount = UInt8(clamping: event.clickCount)
-        if !sendPresentedText(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount) {
+        guard !sendPresentedText(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount) else { return }
+        switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, clickCount: clickCount) {
+        case .sent:
+            break
+        case .dropped:
+            consumeRightGestureTail = true
+        case .outsideMovingGutter:
             let (row, col) = cellPosition(from: event)
             encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount))
         }
@@ -2156,8 +2175,16 @@ final class EditorNSView: MTKView {
         middleMousePressActive = true
         focusPolicy.pointerReturnedToEditor()
         let (row, col) = cellPosition(from: event)
-        if !(sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: 1))
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        guard !sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_MIDDLE, modifiers: modifiers, clickCount: 1) {
+        case .sent:
+            break
+        case .dropped:
+            consumeMiddleGestureTail = true
+        case .outsideMovingGutter:
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: 1))
         }
     }
 
@@ -3781,6 +3808,36 @@ final class EditorNSView: MTKView {
     ) -> (gutter: Wire.WindowGutter, rowIndex: Int, entry: Wire.GutterEntry)? {
         guard let row = pane.row(atY: point.y), let entry = surface.gutterEntry(atRowIndex: Int(row.rowIndex)) else { return nil }
         return (gutter, Int(row.rowIndex), entry)
+    }
+
+    /// What a press on a line number or sign did while a fold moves in that gutter's pane.
+    enum FoldMotionGutterPress: Equatable {
+        case outsideMovingGutter, sent, dropped
+    }
+
+    /// Sends a press on a line number or sign, while a fold moves in that pane, as a text press at the start of the row drawn under the pointer; the BEAM would place a raw gutter press on the committed layout's row instead (the terminal does the same).
+    private func sendFoldMotionGutterPress(at point: NSPoint, button: UInt8, modifiers: UInt8, clickCount: UInt8) -> FoldMotionGutterPress {
+        guard let layout = editorPresentation?.textLayout, layout.promptTransform == nil,
+              let (surface, gutter) = gutterHit(at: point),
+              layout.panes.contains(where: { $0.windowID == gutter.windowId && $0.foldInMotion }) else { return .outsideMovingGutter }
+        guard let target = layout.rowStartTarget(windowID: gutter.windowId, atY: point.y),
+              Self.rowStartPressPlacesCursor(surface.content.rowStore.row(at: Int(target.rowIndex))) else { return .dropped }
+        textGestureWindows[button] = target.windowID
+        encoder.send(.editorText(target: target, button: button, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount, scrollX: 0, scrollY: 0))
+        return .sent
+    }
+
+    /// Whether a text press at the start of `row` only places the cursor, as a gutter press does: a virtual, block or wrapped row has no line start there, and a fold header that begins with its capsule would open the fold.
+    static func rowStartPressPlacesCursor(_ row: GUIVisualRow?) -> Bool {
+        guard let row else { return false }
+        switch row.kind {
+        case .normal:
+            return true
+        case .foldStart:
+            return (CoreTextMetalRenderer.foldCapsuleSpan(of: row)?.startCol ?? 1) > 0
+        case .virtualLine, .block, .wrapContinuation:
+            return false
+        }
     }
 
     private func gutterHit(at point: NSPoint) -> (surface: PresentedWindowSurface, gutter: Wire.WindowGutter)? {

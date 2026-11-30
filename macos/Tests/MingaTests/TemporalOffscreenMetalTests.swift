@@ -348,8 +348,9 @@ struct TemporalOffscreenMetalTests {
     }
 
     private func writeEvidence(_ image: ReadbackImage, name: String) throws {
-        guard let directory = ProcessInfo.processInfo.environment["MINGA_FOLD_CAPTURE_DIR"],
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let directory = ProcessInfo.processInfo.environment["MINGA_FOLD_CAPTURE_DIR"] else { return }
+        // A capture that was asked for and cannot be encoded fails the test, so a strip never goes missing unnoticed.
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let provider = CGDataProvider(data: Data(image.bytes) as CFData),
               let cgImage = CGImage(
                   width: image.width, height: image.height, bitsPerComponent: 8, bitsPerPixel: 32,
@@ -358,7 +359,10 @@ struct TemporalOffscreenMetalTests {
                       | CGImageAlphaInfo.premultipliedFirst.rawValue),
                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
               ),
-              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else { return }
+              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+            Issue.record("\(name) could not be encoded as a PNG for \(directory)")
+            return
+        }
         try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
 

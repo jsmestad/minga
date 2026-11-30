@@ -1906,9 +1906,9 @@ struct ContentViewTests {
         #expect(fixture.view.foldTransition == nil)
     }
 
-    /// A pointer or window event that ends a fold in motion: a press after acting on the row the frame on screen drew under it, the others at once.
+    /// A pointer, key or window event that ends a fold in motion: a press after acting on the row the frame on screen drew under it, the others at once.
     enum FoldInterruption: String, CaseIterable, CustomTestStringConvertible {
-        case press, rightPress, middlePress, wheel, resize
+        case press, rightPress, middlePress, wheel, resize, key
 
         var testDescription: String { rawValue }
     }
@@ -1927,10 +1927,15 @@ struct ContentViewTests {
             view.scrollWheel(with: MountedPreciseScrollEvent(locationInWindow: point, windowNumber: 0, deltaY: -12, phase: .began))
         case .resize:
             view.setFrameSize(NSSize(width: view.frame.width - 40, height: view.frame.height - 30))
+        case .key:
+            view.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "j", charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38
+            )))
         }
     }
 
-    @Test("a press, a wheel or trackpad scroll and a resize end a fold in motion at its final state", arguments: FoldInterruption.allCases)
+    @Test("a press, a key, a wheel or trackpad scroll and a resize end a fold in motion at its final state", arguments: FoldInterruption.allCases)
     func foldTransitionEndsOnInterruption(_ interruption: FoldInterruption) throws {
         let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
         _ = try openFoldInMotion(fixture)
@@ -1949,6 +1954,57 @@ struct ContentViewTests {
         var testDescription: String { rawValue }
     }
 
+    /// Commits `folds` with gutter and text presentation, then the A2 the BEAM sends for `zo` on the fold whose header is store row 10, leaving `stillHidden` hidden, and puts the slide's first frame on screen, so a press is hit-tested against it.
+    private func putFoldSlideOnScreen(_ fixture: NativeSaturationFixture, folds: FoldedResidentFixture, stillHidden: HiddenRowRanges) throws {
+        let previous = try folds.content(anchorTop: 0)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        fixture.dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        fixture.dispatcher.dispatch(.guiWindowContent(data: previous))
+        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter()))
+        // Each frame names the text presentation it draws, so the draw publishes the rows a press is hit-tested against.
+        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+
+        let header = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
+        let count = UInt32(previous.rowStore.count)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
+            rowSplices: [GUIWindowRowSplice(startIndex: 10, deleteCount: 1, insertEntries: [.full(header)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation,
+            hiddenRows: stillHidden
+        )))
+        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter(openHeaders: [10])))
+        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        try #require(fixture.view.foldTransition != nil)
+        // Finish the slide's first render, then its copy to the drawable.
+        try #require(fixture.completions.completions.count == 2)
+        fixture.completions.complete(1)
+        try #require(fixture.completions.completions.count == 3)
+        fixture.completions.complete(2)
+        try #require(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 2)
+    }
+
+    /// Sends a left press to `fixture`'s view at `x` and the middle of drawn row `row`, counted from the top.
+    private func pressDuringSlide(_ fixture: NativeSaturationFixture, x: CGFloat, row: CGFloat) throws {
+        let view = fixture.view
+        let point = view.convert(NSPoint(x: x, y: row * view.cellHeight), to: nil)
+        view.mouseDown(with: try #require(mouseEvent(type: .leftMouseDown, locationInWindow: point, windowNumber: fixture.window.windowNumber)))
+    }
+
+    /// The text press targets `spy` saw.
+    private func textPressTargets(_ spy: SpyEncoder) -> [EditorTextTarget] {
+        spy.actions.compactMap { action -> EditorTextTarget? in
+            guard case .editorText(let target, _, _, MOUSE_PRESS, _, _, _, _, _) = action else { return nil }
+            return target
+        }
+    }
+
     @Test("a press during a fold's slide acts on the row the frame on screen drew under the pointer, then ends the slide", arguments: SlidePress.allCases)
     func pressDuringSlideActsOnTheDrawnRow(_ press: SlidePress) throws {
         let spy = SpyEncoder()
@@ -1963,62 +2019,84 @@ struct ContentViewTests {
                 + Array(repeating: .line, count: 10),
             viewportRows: 20, gutterCols: 7
         )
-        let previous = try folds.content(anchorTop: 0)
-        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
-        fixture.dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        fixture.dispatcher.dispatch(.guiWindowContent(data: previous))
-        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter()))
-        // Each frame names the text presentation it draws, so the draw publishes the rows a press is hit-tested against.
-        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
-        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
-        fixture.view.draw(fixture.view.bounds)
-
-        // The A2 the BEAM sends for `zo` on line 10: the header row replaced, and only the second fold still hidden.
-        let header = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
-        let count = UInt32(previous.rowStore.count)
-        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
-        fixture.dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
-            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
-            rowSplices: [GUIWindowRowSplice(startIndex: 10, deleteCount: 1, insertEntries: [.full(header)])],
-            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
-            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation,
-            hiddenRows: try #require(HiddenRowRanges(ranges: [(startRow: 21, rowCount: 4)]))
-        )))
-        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter(openHeaders: [10])))
-        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
-        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
-        fixture.view.draw(fixture.view.bounds)
-        try #require(fixture.view.foldTransition != nil)
-        // Put the slide's first frame on screen: finish its render, then its copy to the drawable.
-        try #require(fixture.completions.completions.count == 2)
-        fixture.completions.complete(1)
-        try #require(fixture.completions.completions.count == 3)
-        fixture.completions.complete(2)
-        try #require(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 2)
+        try putFoldSlideOnScreen(fixture, folds: folds, stillHidden: try #require(HiddenRowRanges(ranges: [(startRow: 21, rowCount: 4)])))
 
         // The slide's first frame still shows the fold closed: line 17 right under the header and the closed fold on line 20 at row 14,
         // where the committed layout has lines 11 and 14.
         let gutter = try folds.gutter(openHeaders: [10])
         let view = fixture.view
-        func pressAt(x: CGFloat, row: CGFloat) throws {
-            let point = view.convert(NSPoint(x: x, y: row * view.cellHeight), to: nil)
-            view.mouseDown(with: try #require(mouseEvent(type: .leftMouseDown, locationInWindow: point, windowNumber: fixture.window.windowNumber)))
-        }
         switch press {
         case .text:
-            try pressAt(x: view.cellWidth * 20, row: 11.5)
-            let targets = spy.actions.compactMap { action -> EditorTextTarget? in
-                guard case .editorText(let target, _, _, MOUSE_PRESS, _, _, _, _, _) = action else { return nil }
-                return target
-            }
+            try pressDuringSlide(fixture, x: view.cellWidth * 20, row: 11.5)
+            let targets = textPressTargets(spy)
             #expect(targets.map(\.rowIndex) == [17], "the press hit \(targets)")
         case .foldMark:
-            try pressAt(x: foldMarkCenterX(gutter, cellWidth: view.cellWidth), row: 14.5)
+            try pressDuringSlide(fixture, x: foldMarkCenterX(gutter, cellWidth: view.cellWidth), row: 14.5)
             let generation = fixture.dispatcher.visibleEditorSnapshot?.content(for: 1)?.accessibilityGeneration ?? 0
             #expect(spy.actions.contains(.foldToggleAtLine(windowID: 1, generation: generation, bufferLine: 20)), "\(spy.actions)")
         }
         #expect(view.foldTransition == nil, "the press ends the slide")
+    }
+
+    /// Where a gutter press during a fold's slide lands: a line number or a sign beside a row that has a line start, or a line number beside a virtual row.
+    enum SlideGutterPress: String, CaseIterable, CustomTestStringConvertible {
+        case lineNumber, sign, lineNumberOnVirtualRow
+
+        var testDescription: String { rawValue }
+    }
+
+    @Test("a line number or sign press during a fold's slide lands at the start of the row drawn beside it, and on a virtual row sends nothing", arguments: SlideGutterPress.allCases)
+    func gutterPressDuringSlideActsOnTheDrawnRow(_ press: SlideGutterPress) throws {
+        let spy = SpyEncoder()
+        let fixture = try makeNativeSaturationFixture(encoder: spy)
+        defer {
+            fixture.window.orderOut(nil)
+            fixture.window.contentView = nil
+        }
+        // Lines 0 to 9, a fold over lines 10 to 16 that opens, line 17 with a virtual row after it, lines 18 and 19, a closed fold over lines 20 to 24 (store rows 21 to 25), then lines 25 to 34.
+        let folds = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(7), .line, .virtual, .line, .line, .fold(5)]
+                + Array(repeating: .line, count: 10),
+            viewportRows: 20, gutterCols: 7
+        )
+        try putFoldSlideOnScreen(fixture, folds: folds, stillHidden: try #require(HiddenRowRanges(ranges: [(startRow: 22, rowCount: 4)])))
+
+        // The slide's first frame draws store rows 17, 18 (the virtual row) and 19 at rows 11 to 13, where the committed layout has lines 11 to 13.
+        let view = fixture.view
+        let gutterLeft = CoreTextMetalRenderer.gutterLeftMarginPt
+        let lineNumberX = gutterLeft + view.cellWidth * 1.5
+        let signX = gutterLeft + view.cellWidth * 4.5
+        switch press {
+        case .lineNumber:
+            try pressDuringSlide(fixture, x: lineNumberX, row: 11.5)
+            #expect(textPressTargets(spy) == [EditorTextTarget(windowID: 1, presentationID: 1, rowIndex: 17, rowID: 18, utf16Offset: 0)])
+        case .sign:
+            try pressDuringSlide(fixture, x: signX, row: 13.5)
+            #expect(textPressTargets(spy) == [EditorTextTarget(windowID: 1, presentationID: 1, rowIndex: 19, rowID: 20, utf16Offset: 0)])
+        case .lineNumberOnVirtualRow:
+            try pressDuringSlide(fixture, x: lineNumberX, row: 12.5)
+            #expect(textPressTargets(spy).isEmpty)
+        }
+        #expect(spy.mouseEventCalls.isEmpty, "a raw gutter press would land on the committed layout's row")
+        #expect(view.foldTransition == nil, "the press ends the slide")
+    }
+
+    @Test("a press at a row's start only places the cursor on a line's row or a fold header whose capsule follows its text")
+    func rowStartPressPlacesCursorOnlyWhereALineStarts() {
+        func row(_ kind: GUIVisualRow.Kind, capsuleStart: UInt16? = nil) -> GUIVisualRow {
+            let spans = capsuleStart.map { start in
+                [GUIHighlightSpan(startCol: start, endCol: start + 3, fg: 0xFFFFFF, bg: 0x333333, attrs: 0, fontWeight: 0, fontId: 0),
+                 GUIHighlightSpan(startCol: start + 4, endCol: start + 11, fg: 0x999999, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)]
+            } ?? []
+            return GUIVisualRow(kind: kind, rowId: 1, bufLine: 0, contentHash: 1, text: "def f  ⋯  6 lines", spans: spans)
+        }
+        #expect(EditorNSView.rowStartPressPlacesCursor(row(.normal)))
+        #expect(EditorNSView.rowStartPressPlacesCursor(row(.foldStart(sourceLines: 1), capsuleStart: 6)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.foldStart(sourceLines: 1), capsuleStart: 0)), "the capsule would open the fold")
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.virtualLine)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.block)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.wrapContinuation)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(nil))
     }
 
     @Test("draw reconciles a live trackpad prediction against its captured committed snapshot exactly once")
