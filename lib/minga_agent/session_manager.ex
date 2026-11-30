@@ -13,6 +13,7 @@ defmodule MingaAgent.SessionManager do
 
   use GenServer
 
+  alias MingaAgent.ArtifactStores.Runtime, as: ArtifactRuntime
   alias MingaAgent.Session
   alias MingaAgent.SessionListing
   alias MingaAgent.SessionStore
@@ -35,6 +36,7 @@ defmodule MingaAgent.SessionManager do
           identity_reservations_by_owner: %{pid() => String.t()},
           next_id: pos_integer(),
           session_supervisor: GenServer.server(),
+          artifact_runtime: ArtifactRuntime.t() | nil,
           startup_task_supervisor: GenServer.server()
         }
   @type identity_reservation :: {String.t(), reference()}
@@ -483,6 +485,7 @@ defmodule MingaAgent.SessionManager do
        identity_reservations_by_owner: %{},
        next_id: 1,
        session_supervisor: Keyword.get(opts, :session_supervisor, MingaAgent.Supervisor),
+       artifact_runtime: Keyword.get(opts, :artifact_runtime),
        startup_task_supervisor:
          Keyword.get(opts, :startup_task_supervisor, Minga.Eval.TaskSupervisor)
      }}
@@ -1664,7 +1667,11 @@ defmodule MingaAgent.SessionManager do
           {:ok, String.t(), pid(), state()} | {:error, term()}
   defp do_start_managed_session(state, opts, session_id) do
     {supplied_token, session_opts} = Keyword.pop(opts, :remote_token)
-    session_opts = Keyword.put(session_opts, :session_manager, self())
+
+    session_opts =
+      session_opts
+      |> Keyword.put(:session_manager, self())
+      |> Keyword.put_new(:artifact_runtime, state.artifact_runtime)
 
     with :ok <- require_available_checkout(state, session_opts),
          {:ok, token} <-

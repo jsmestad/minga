@@ -274,6 +274,26 @@ defmodule Minga.Test.Storyboard.Session do
     suffix = System.unique_integer([:positive])
     sessions_id = make_ref()
     manager_id = make_ref()
+    artifacts_id = make_ref()
+
+    artifact_root =
+      Path.join(System.tmp_dir!(), "minga-storyboard-peek-artifacts-#{System.pid()}-#{suffix}")
+
+    ExUnit.Callbacks.on_exit(artifacts_id, fn -> File.rm_rf!(artifact_root) end)
+
+    artifact_opts = [
+      name: nil,
+      root: artifact_root,
+      quota: :"storyboard_peek_quota_#{suffix}",
+      registry: :"storyboard_peek_artifact_registry_#{suffix}",
+      store_supervisor: :"storyboard_peek_artifact_stores_#{suffix}"
+    ]
+
+    ExUnit.Callbacks.start_supervised!(
+      Supervisor.child_spec({MingaAgent.ArtifactSupervisor, artifact_opts}, id: artifacts_id)
+    )
+
+    {:ok, artifact_runtime} = MingaAgent.ArtifactSupervisor.runtime(artifact_opts)
 
     sessions =
       ExUnit.Callbacks.start_supervised!(
@@ -290,6 +310,7 @@ defmodule Minga.Test.Storyboard.Session do
           {MingaAgent.SessionManager,
            name: :"storyboard_peek_manager_#{suffix}",
            session_supervisor: sessions,
+           artifact_runtime: artifact_runtime,
            foreground_provider_opts: provider.opts()},
           id: manager_id
         )
@@ -303,7 +324,7 @@ defmodule Minga.Test.Storyboard.Session do
         agent_arrival_budget_ms: 4_000,
         agent_task_clock: provider.task_clock()
       ],
-      [manager_id, sessions_id]
+      [manager_id, sessions_id, artifacts_id]
     }
   end
 
