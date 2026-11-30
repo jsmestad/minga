@@ -8,6 +8,211 @@ struct EditorLocalPresentationTransform: Sendable, Equatable {
     let offset: CGPoint
 }
 
+// MARK: - Fold motion
+
+/// One frame of a fold opening or closing, as the renderer places one window's rows.
+///
+/// The renderer draws `content`: the committed content with the moving fold's first `bodyRows` rows shown. Rows above the fold and its header stay put. The fold's rows sit under the header at their open places and show only inside the gap, the open part of the fold. The rows after them follow the gap's bottom edge.
+struct FoldMotionFrame: Sendable {
+    let windowId: UInt16
+    /// The rows to draw: the committed content with the moving fold's first `bodyRows` rows shown.
+    let content: GUIWindowContent
+    /// Presentation row of the fold header in `content`.
+    let headerRow: Int
+    /// Fold rows `content` shows below the header: the fold's rows, at most the rows below the header in the viewport.
+    let bodyRows: Int
+    /// Fold rows the committed content shows below the header: all of them when the fold opened, none when it closed.
+    let committedBodyRows: Int
+    /// Height of the gap in rows, from 0 (closed) to `bodyRows` (open).
+    let gapRows: Float
+    /// The closed fold's header row, whose capsule and count fade.
+    let closedHeader: GUIVisualRow
+    /// Opacity of the capsule and the count: 1 closed, 0 open.
+    let capsuleOpacity: Float
+    /// Size of the capsule against its full size: 1 closed, 0.6 open.
+    let capsuleScale: Float
+    /// How far the gutter mark has changed from ▸ (0) to ▾ (1). The two marks cross-fade by this weight.
+    let markTurn: Float
+
+    /// Whether `row` is one of the fold's rows, which show only inside the gap.
+    func isBodyRow(_ row: Int) -> Bool {
+        row > headerRow && row <= headerRow + bodyRows
+    }
+
+    /// Rows that `row` moves from its place in `content`: the rows after the fold's rows follow the gap's bottom edge.
+    func shiftRows(row: Int) -> Float {
+        row > headerRow + bodyRows ? gapRows - Float(bodyRows) : 0
+    }
+
+    /// Pixels that `row` moves from its place in `content`.
+    func shiftPx(row: Int, pitchPx: Float) -> Float {
+        shiftRows(row: row) * pitchPx
+    }
+
+    /// The lowest y a part of `row` may reach: the gap's bottom for a fold row, otherwise `paneBottom`.
+    func clipBottomPx(row: Int, originPx: Float, pitchPx: Float, paneBottom: Float) -> Float {
+        guard isBodyRow(row) else { return paneBottom }
+        return min(paneBottom, originPx + (Float(headerRow + 1) + gapRows) * pitchPx)
+    }
+
+    /// The row of the committed content that `row` of `content` is, or nil for a fold row the committed content hides.
+    func committedRow(_ row: Int) -> Int? {
+        if row <= headerRow { return row }
+        if isBodyRow(row) { return committedBodyRows > 0 ? row : nil }
+        return row - bodyRows + committedBodyRows
+    }
+
+    /// Pixels from where `row` draws now to where the committed layout places it, or nil for a fold row the committed layout hides.
+    func committedShiftPx(row: Int, pitchPx: Float) -> Float? {
+        committedRow(row).map { Float($0 - row) * pitchPx - shiftPx(row: row, pitchPx: pitchPx) }
+    }
+}
+
+/// A fold opening or closing in one window: 160 ms, ease-out cubic.
+///
+/// A frontend-local presentation: the committed content is already final, this only decides where its rows draw for a moment. Any newer content for the window, pointer press, scroll or resize ends it at its final state. `frame(at:)` is a pure function of time.
+struct FoldTransition: Sendable {
+    /// How long a fold takes to open or close.
+    static let duration: CFTimeInterval = 0.160
+    /// Capsule size when the fold is open, against its closed size.
+    static let openCapsuleScale: Float = 0.6
+
+    let windowId: UInt16
+    let startTime: CFTimeInterval
+    /// Whether the fold opens; false when it closes.
+    let opens: Bool
+    /// Identity of the committed content the transition ends on.
+    let targetIdentity: UUID
+    /// The committed content with the moving fold's first `bodyRows` rows shown.
+    let content: GUIWindowContent
+    let headerRow: Int
+    let bodyRows: Int
+    let committedBodyRows: Int
+    let closedHeader: GUIVisualRow
+
+    /// Elapsed share of the duration at `now`, from 0 to 1.
+    func progress(at now: CFTimeInterval) -> Double {
+        min(max((now - startTime) / Self.duration, 0), 1)
+    }
+
+    /// Whether the transition has reached its final state at `now`.
+    func isFinished(at now: CFTimeInterval) -> Bool {
+        progress(at: now) >= 1
+    }
+
+    /// Whether `content` is still the content the transition ends on.
+    func continues(with content: GUIWindowContent?) -> Bool {
+        content?.renderIdentity == targetIdentity
+    }
+
+    /// Ease-out cubic: fast start, gentle landing.
+    static func easeOut(_ t: Double) -> Double {
+        1 - pow(1 - t, 3)
+    }
+
+    /// The frame to draw at `now`.
+    func frame(at now: CFTimeInterval) -> FoldMotionFrame {
+        let eased = Self.easeOut(progress(at: now))
+        let openness = Float(opens ? eased : 1 - eased)
+        return FoldMotionFrame(
+            windowId: windowId, content: content, headerRow: headerRow, bodyRows: bodyRows,
+            committedBodyRows: committedBodyRows, gapRows: Float(bodyRows) * openness, closedHeader: closedHeader,
+            capsuleOpacity: 1 - openness,
+            capsuleScale: Self.openCapsuleScale + (1 - Self.openCapsuleScale) * (1 - openness),
+            markTurn: openness
+        )
+    }
+
+    /// The transition from `previous` to `next`, or nil when the change must show at once.
+    ///
+    /// It animates only when exactly one fold opened or closed in an A2 row splice that kept the epoch, the layout and the scroll position, with the fold's header in the viewport, no local scroll in the window, and Reduce Motion off.
+    static func begin(
+        from previous: GUIWindowContent, to next: GUIWindowContent, at now: CFTimeInterval,
+        localMotion: Bool, reduceMotion: Bool
+    ) -> FoldTransition? {
+        guard !reduceMotion, !localMotion, sameScrollPosition(previous, next),
+              let change = changedFold(from: previous, to: next) else { return nil }
+        let header = change.range.lowerBound - 1
+        guard sameAnchorRow(previous, next, header: header),
+              let viewportRows = next.paneGeometry.map({ Int($0.textRect.height) }),
+              let headerRank = next.hiddenRows.visibleRank(ofStoreIndex: header) else { return nil }
+        let headerRow = headerRank - next.presentationRowOrigin
+        guard (0..<viewportRows).contains(headerRow),
+              let closedHeader = (change.opens ? previous : next).rowStore.row(at: header),
+              closedHeader.rowType == .foldStart else { return nil }
+        let bodyRows = min(change.range.count, viewportRows - headerRow - 1)
+        // Only the fold's first rows can show; the rest stay hidden, so a long fold costs what a short one does.
+        let presented = next.hiddenRows.replacing(
+            change.range, with: (change.range.lowerBound + bodyRows)..<change.range.upperBound
+        )
+        return FoldTransition(
+            windowId: next.windowId, startTime: now, opens: change.opens, targetIdentity: next.renderIdentity,
+            content: next.presenting(hiddenRows: presented), headerRow: headerRow, bodyRows: bodyRows,
+            committedBodyRows: change.opens ? change.range.count : 0, closedHeader: closedHeader
+        )
+    }
+
+    /// Whether `next` is an A2 row splice of `previous` that kept the epoch, the layout, the horizontal scroll and the scroll sequence.
+    private static func sameScrollPosition(_ previous: GUIWindowContent, _ next: GUIWindowContent) -> Bool {
+        guard next.windowId == previous.windowId, next.rowsUpdate == .splices,
+              previous.rowStore.mode == .resident, next.rowStore.mode == .resident,
+              next.contentEpoch == previous.contentEpoch, next.scrollLeft == 0, previous.scrollLeft == 0,
+              let before = previous.scrollPresentation, let after = next.scrollPresentation else { return false }
+        return before.layoutGeneration == after.layoutGeneration && before.scrollSeq == after.scrollSeq
+    }
+
+    /// The one fold that opened or closed between the two contents, with its store rows, or nil when none or several did.
+    ///
+    /// A fold is known by its first hidden row's identity and its size, so an edit above a fold, which only moves its store indices, changes nothing. The fold's rows must sit at the same store indices in both stores.
+    static func changedFold(from previous: GUIWindowContent, to next: GUIWindowContent) -> (range: Range<Int>, opens: Bool)? {
+        let before = previous.hiddenRows.storeRanges, after = next.hiddenRows.storeRanges
+        guard abs(before.count - after.count) == 1 else { return nil }
+        let beforeFolds = foldKeys(before, in: previous), afterFolds = foldKeys(after, in: next)
+        let opened = beforeFolds.filter { afterFolds[$0.key] == nil }
+        let closed = afterFolds.filter { beforeFolds[$0.key] == nil }
+        let change: (range: Range<Int>, opens: Bool)
+        if opened.count == 1, closed.isEmpty, let fold = opened.first {
+            change = (fold.value, true)
+        } else if closed.count == 1, opened.isEmpty, let fold = closed.first {
+            change = (fold.value, false)
+        } else {
+            return nil
+        }
+        let firstRow = change.range.lowerBound
+        guard let beforeRow = previous.rowStore.row(at: firstRow), let afterRow = next.rowStore.row(at: firstRow),
+              beforeRow.rowId == afterRow.rowId else { return nil }
+        return change
+    }
+
+    /// A fold's identity: its first hidden row and how many rows it hides.
+    private struct FoldKey: Hashable {
+        let firstRowId: UInt64
+        let rowCount: Int
+    }
+
+    /// Each hidden range of `content` by its fold identity.
+    private static func foldKeys(_ ranges: [Range<Int>], in content: GUIWindowContent) -> [FoldKey: Range<Int>] {
+        var keys: [FoldKey: Range<Int>] = [:]
+        for range in ranges {
+            guard let row = content.rowStore.row(at: range.lowerBound) else { continue }
+            keys[FoldKey(firstRowId: row.rowId, rowCount: range.count)] = range
+        }
+        return keys
+    }
+
+    /// Whether both contents anchor their top on the same row. The fold header's row is replaced when a fold opens or closes, so an anchor on the header counts as the same row.
+    private static func sameAnchorRow(_ previous: GUIWindowContent, _ next: GUIWindowContent, header: Int) -> Bool {
+        guard let before = previous.scrollPresentation, let after = next.scrollPresentation,
+              let beforeIndex = previous.residentStoreIndex(anchorLine: before.anchorTop, visualRowOffset: Int(before.anchorVisualRowOffset)),
+              let afterIndex = next.residentStoreIndex(anchorLine: after.anchorTop, visualRowOffset: Int(after.anchorVisualRowOffset)) else {
+            return false
+        }
+        if beforeIndex == header && afterIndex == header { return true }
+        guard let beforeRow = previous.rowStore.row(at: beforeIndex), let afterRow = next.rowStore.row(at: afterIndex) else { return false }
+        return beforeRow.rowId == afterRow.rowId
+    }
+}
+
 /// One editor presentation known to have reached the display surface.
 struct VisibleEditorPresentation: Sendable {
     let snapshot: CommittedEditorSnapshot

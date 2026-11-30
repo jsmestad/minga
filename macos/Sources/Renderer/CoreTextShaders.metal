@@ -71,6 +71,8 @@ struct LineInstance {
     /// UV origin and size (for partial texture sampling).
     float2 uv_origin;
     float2 uv_size;
+    /// Opacity; below 1 only while a fold's capsule and count fade.
+    float alpha;
 };
 
 /// Uniforms shared across all passes.
@@ -199,6 +201,7 @@ fragment float4 ct_bg_fragment(
 struct LineVertexOut {
     float4 position [[position]];
     float2 tex_coord;
+    float alpha [[flat]];
 };
 
 vertex LineVertexOut ct_line_vertex(
@@ -214,6 +217,7 @@ vertex LineVertexOut ct_line_vertex(
     LineVertexOut out;
     out.position = float4(pixelToNDC(pixel_pos, uniforms.viewport_size), 0.0, 1.0);
     out.tex_coord = line.uv_origin + pos * line.uv_size;
+    out.alpha = line.alpha;
     return out;
 }
 
@@ -226,8 +230,8 @@ fragment float4 ct_line_fragment(
 ) {
     constexpr sampler s(mag_filter::nearest, min_filter::nearest, address::clamp_to_edge);
     float4 texel = line_texture.sample(s, in.tex_coord);
-    // Already premultiplied; pass through directly.
-    return texel.a < 0.005 ? float4(0.0) : texel;
+    // Already premultiplied, so opacity scales every channel.
+    return texel.a < 0.005 ? float4(0.0) : texel * in.alpha;
 }
 
 // ── Cursor overlay pass ───────────────────────────────────────────────────────

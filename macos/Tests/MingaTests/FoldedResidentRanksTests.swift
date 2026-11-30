@@ -65,7 +65,8 @@ struct FoldedResidentFixture {
 
     /// The window anchored on `anchorTop`. `hiddenRows` replaces the plan's list, for frames the transaction must reject.
     func content(
-        anchorTop: UInt32, anchorOffset: UInt16 = 0, mode: ResidentRowStoreMode = .resident, hiddenRows: HiddenRowRanges? = nil
+        anchorTop: UInt32, anchorOffset: UInt16 = 0, mode: ResidentRowStoreMode = .resident, hiddenRows: HiddenRowRanges? = nil,
+        epoch: UInt32 = 3
     ) throws -> GUIWindowContent {
         let rows = rows
         let rect = GUICellRect(row: 0, col: 0, width: 80, height: viewportRows)
@@ -81,10 +82,10 @@ struct FoldedResidentFixture {
         let scroll = GUIScrollPresentation(
             windowId: 1, resetRequired: false, anchorTop: anchorTop, anchorLeft: 0,
             anchorVisualRowOffset: anchorOffset, visibleStartLine: anchorTop, visibleEndLine: lineCount,
-            overscanStartLine: 0, overscanEndLine: lineCount, contentEpoch: 3, layoutGeneration: 1
+            overscanStartLine: 0, overscanEndLine: lineCount, contentEpoch: epoch, layoutGeneration: 1
         )
         return try GUIWindowContent(
-            windowId: 1, fullRefresh: true, contentEpoch: 3,
+            windowId: 1, fullRefresh: true, contentEpoch: epoch,
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
             rowStoreMode: mode, rows: rows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
@@ -736,6 +737,233 @@ struct HiddenRowRangesTests {
         let hidden = try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 3)]))
         #expect(hidden.fits(storeRowCount: 5))
         #expect(!hidden.fits(storeRowCount: 4))
+    }
+}
+
+@Suite("A fold that opens or closes slides its rows (#4556)")
+@MainActor struct FoldTransitionTests {
+    /// Lines 0 to 9, a closed fold over lines 10 to 16, then lines 17 to 29, in a 20-row viewport.
+    private let closed = FoldedResidentFixture(
+        plan: Array(repeating: .line, count: 10) + [.fold(7)] + Array(repeating: .line, count: 13), viewportRows: 20
+    )
+    /// The same 30 lines with the fold open.
+    private let open = FoldedResidentFixture(plan: Array(repeating: .line, count: 30), viewportRows: 20)
+
+    /// The header row the BEAM sends when the fold closes: a new identity, its line and the capsule's tail. Fixture rows number from 1, so these identities stay clear of them.
+    private let closedHeader = GUIVisualRow(
+        kind: .foldStart(sourceLines: 1), rowId: 900_001, bufLine: 10, contentHash: 9001, text: "fold 10  ⋯  6 lines",
+        spans: [GUIHighlightSpan(startCol: 8, endCol: 11, fg: 0xFFFFFF, bg: 0x4E5369, attrs: 0, fontWeight: 0, fontId: 0)]
+    )
+    /// The header row the BEAM sends when the fold opens: a new identity and its plain line.
+    private let openHeader = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
+
+    /// Applies an A2 row splice to `content` that replaces `deleteCount` rows at `index` and names the resulting hidden-row list.
+    private func spliced(
+        _ content: GUIWindowContent, at index: Int, deleteCount: Int = 1, inserting rows: [GUIVisualRow],
+        hidden: [(startRow: UInt32, rowCount: UInt32)], scroll: GUIScrollPresentation? = nil
+    ) throws -> GUIWindowContent {
+        let base = UInt32(content.rowStore.count)
+        let delta = GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: content.contentEpoch, cursorVisible: true, cursorRow: 0, cursorCol: 0,
+            cursorShape: .block, scrollLeft: 0, baseRowCount: base,
+            resultRowCount: base + UInt32(rows.count) - UInt32(deleteCount),
+            rowSplices: [GUIWindowRowSplice(startIndex: UInt32(index), deleteCount: UInt32(deleteCount), insertEntries: rows.map { .full($0) })],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: scroll ?? content.scrollPresentation,
+            hiddenRows: hidden.isEmpty ? nil : try #require(HiddenRowRanges(ranges: hidden))
+        )
+        return try content.applyingRowsDeltaChecked(delta).get()
+    }
+
+    /// `content`'s scroll presentation with another anchor, layout generation or scroll sequence.
+    private func scroll(
+        _ content: GUIWindowContent, anchorTop: UInt32? = nil, layoutGeneration: UInt32? = nil, scrollSeq: UInt32? = nil
+    ) throws -> GUIScrollPresentation {
+        let scroll = try #require(content.scrollPresentation)
+        return GUIScrollPresentation(
+            windowId: scroll.windowId, resetRequired: false, anchorTop: anchorTop ?? scroll.anchorTop, anchorLeft: 0,
+            anchorVisualRowOffset: 0, visibleStartLine: anchorTop ?? scroll.visibleStartLine, visibleEndLine: scroll.visibleEndLine,
+            overscanStartLine: scroll.overscanStartLine, overscanEndLine: scroll.overscanEndLine,
+            contentEpoch: scroll.contentEpoch, layoutGeneration: layoutGeneration ?? scroll.layoutGeneration,
+            scrollSeq: scrollSeq ?? scroll.scrollSeq
+        )
+    }
+
+    private func begin(_ previous: GUIWindowContent, _ next: GUIWindowContent, localMotion: Bool = false, reduceMotion: Bool = false) -> FoldTransition? {
+        FoldTransition.begin(from: previous, to: next, at: 5, localMotion: localMotion, reduceMotion: reduceMotion)
+    }
+
+    @Test("a fold that closes in a row splice closes over its own rows")
+    func closingFoldAnimates() throws {
+        let previous = try open.content(anchorTop: 0)
+        let next = try spliced(previous, at: 10, inserting: [closedHeader], hidden: [(11, 6)])
+        let transition = try #require(begin(previous, next))
+        #expect(!transition.opens)
+        #expect(transition.headerRow == 10)
+        #expect(transition.bodyRows == 6)
+        #expect(transition.committedBodyRows == 0)
+        #expect(transition.closedHeader.rowId == 900_001)
+        // The drawn content shows the fold's rows again, and nothing reads it as editor state.
+        #expect(transition.content.hiddenRows.isEmpty)
+        #expect(next.hiddenRows.hiddenRowCount == 6)
+        #expect(transition.continues(with: next))
+    }
+
+    @Test("a fold that opens in a row splice opens from under its header")
+    func openingFoldAnimates() throws {
+        let previous = try closed.content(anchorTop: 0)
+        let next = try spliced(previous, at: 10, inserting: [openHeader], hidden: [])
+        let transition = try #require(begin(previous, next))
+        #expect(transition.opens)
+        #expect(transition.headerRow == 10)
+        #expect(transition.bodyRows == 6)
+        #expect(transition.committedBodyRows == 6)
+        // The capsule comes from the header the previous frame drew.
+        #expect(transition.closedHeader.rowId == 11)
+        #expect(transition.closedHeader.rowType == .foldStart)
+    }
+
+    @Test("a fold whose header is the top row still animates, because its header is the anchor in both frames")
+    func headerAtTheTopAnimates() throws {
+        let previous = try closed.content(anchorTop: 10)
+        let next = try spliced(previous, at: 10, inserting: [openHeader], hidden: [])
+        let transition = try #require(begin(previous, next))
+        #expect(transition.headerRow == 0)
+        #expect(transition.bodyRows == 6)
+    }
+
+    @Test("an edit above a fold only moves its rows, so nothing animates")
+    func editAboveFoldDoesNotAnimate() throws {
+        let previous = try closed.content(anchorTop: 0)
+        let inserted = GUIVisualRow(kind: .normal, rowId: 2000, bufLine: 2, contentHash: 2000, text: "new line", spans: [])
+        let next = try spliced(previous, at: 2, deleteCount: 0, inserting: [inserted], hidden: [(12, 6)])
+        #expect(FoldTransition.changedFold(from: previous, to: next) == nil)
+        #expect(begin(previous, next) == nil)
+    }
+
+    @Test("two folds that change in one frame show at once")
+    func twoFoldsDoNotAnimate() throws {
+        let twoFolds = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 4) + [.fold(3), .line, .fold(3)] + Array(repeating: .line, count: 10), viewportRows: 20
+        )
+        let previous = try twoFolds.content(anchorTop: 0)
+        let header = { (index: Int, id: UInt64) in
+            GUIVisualRow(kind: .normal, rowId: id, bufLine: UInt32(index), contentHash: UInt32(id), text: "line", spans: [])
+        }
+        let bothOpen = try spliced(
+            try spliced(previous, at: 4, inserting: [header(4, 3000)], hidden: [(9, 2)]), at: 8, inserting: [header(8, 3001)], hidden: []
+        )
+        #expect(begin(previous, bothOpen) == nil)
+        // One opens while another closes: the list keeps its size but two folds changed.
+        let swapped = try spliced(previous, at: 4, inserting: [header(4, 3002)], hidden: [(9, 2), (12, 3)])
+        #expect(begin(previous, swapped) == nil)
+    }
+
+    @Test("a keyframe, a new epoch, layout or scroll sequence, a moved anchor, a header out of view, a local scroll or Reduce Motion show the change at once")
+    func snapConditions() throws {
+        let previous = try closed.content(anchorTop: 0)
+        let opened = try spliced(previous, at: 10, inserting: [openHeader], hidden: [])
+        #expect(begin(previous, opened) != nil, "the baseline animates")
+
+        #expect(begin(previous, try open.content(anchorTop: 0)) == nil, "a keyframe")
+        #expect(begin(try closed.content(anchorTop: 0, epoch: 4), opened) == nil, "a new epoch")
+        #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, layoutGeneration: 2))) == nil, "a new layout")
+        #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, scrollSeq: 1))) == nil, "a scroll sequence step")
+        #expect(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [], scroll: try scroll(previous, anchorTop: 1))) == nil, "a moved anchor")
+        #expect(begin(previous, opened, localMotion: true) == nil, "a local scroll in the window")
+        #expect(begin(previous, opened, reduceMotion: true) == nil, "Reduce Motion")
+
+        let short = FoldedResidentFixture(plan: closed.plan, viewportRows: 5)
+        let hiddenHeader = try short.content(anchorTop: 0)
+        #expect(begin(hiddenHeader, try spliced(hiddenHeader, at: 10, inserting: [openHeader], hidden: [])) == nil, "a header below the viewport")
+    }
+
+    @Test("newer content for the window ends the transition")
+    func newerContentEndsTransition() throws {
+        let previous = try closed.content(anchorTop: 0)
+        let next = try spliced(previous, at: 10, inserting: [openHeader], hidden: [])
+        let transition = try #require(begin(previous, next))
+        let cursorMoved = try #require(next.applyingOverlayDelta(GUIWindowOverlayDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 1, cursorCol: 0, cursorShape: .block, cursorline: nil
+        )))
+        #expect(transition.continues(with: next))
+        #expect(!transition.continues(with: cursorMoved))
+        #expect(!transition.continues(with: nil))
+        // A cursor delta keeps the rows, so it keeps the frame kind that wrote them.
+        #expect(cursorMoved.rowsUpdate == .splices)
+    }
+
+    /// Ease-out cubic at 0, 0.25, 0.5, 0.75 and 1.
+    nonisolated private static let eased: [Float] = [0, 0.578125, 0.875, 0.984375, 1]
+
+    @Test("an opening fold widens its gap, fades its capsule and turns its mark over 160 ms", arguments: zip([0.0, 0.25, 0.5, 0.75, 1.0], eased))
+    func openingFrames(progress: Double, eased: Float) throws {
+        let previous = try closed.content(anchorTop: 0)
+        let transition = try #require(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [])))
+        let frame = transition.frame(at: 5 + progress * FoldTransition.duration)
+        #expect(abs(frame.gapRows - 6 * eased) < 0.0001)
+        // The rows after the fold follow the gap's bottom edge; the header and the rows above it stay.
+        #expect(abs(frame.shiftRows(row: 17) - (6 * eased - 6)) < 0.0001)
+        #expect(frame.shiftRows(row: 10) == 0 && frame.shiftRows(row: 11) == 0)
+        // A fold row shows only inside the gap: with 10 px rows the gap ends 110 + gap px down.
+        #expect(abs(frame.clipBottomPx(row: 12, originPx: 0, pitchPx: 10, paneBottom: 1000) - (110 + 60 * eased)) < 0.001)
+        #expect(frame.clipBottomPx(row: 17, originPx: 0, pitchPx: 10, paneBottom: 1000) == 1000)
+        #expect(abs(frame.capsuleOpacity - (1 - eased)) < 0.0001)
+        #expect(abs(frame.capsuleScale - (0.6 + 0.4 * (1 - eased))) < 0.0001)
+        #expect(abs(frame.markTurn - eased) < 0.0001)
+        #expect(transition.isFinished(at: 5 + progress * FoldTransition.duration) == (progress == 1))
+    }
+
+    @Test("a closing fold narrows its gap, grows its capsule back and turns its mark back over 160 ms", arguments: zip([0.0, 0.25, 0.5, 0.75, 1.0], eased))
+    func closingFrames(progress: Double, eased: Float) throws {
+        let previous = try open.content(anchorTop: 0)
+        let transition = try #require(begin(previous, try spliced(previous, at: 10, inserting: [closedHeader], hidden: [(11, 6)])))
+        let frame = transition.frame(at: 5 + progress * FoldTransition.duration)
+        let openness = 1 - eased
+        #expect(abs(frame.gapRows - 6 * openness) < 0.0001)
+        #expect(abs(frame.shiftRows(row: 17) - (6 * openness - 6)) < 0.0001)
+        #expect(abs(frame.clipBottomPx(row: 12, originPx: 0, pitchPx: 10, paneBottom: 1000) - (110 + 60 * openness)) < 0.001)
+        #expect(abs(frame.capsuleOpacity - eased) < 0.0001)
+        #expect(abs(frame.capsuleScale - (0.6 + 0.4 * eased)) < 0.0001)
+        #expect(abs(frame.markTurn - openness) < 0.0001)
+    }
+
+    @Test("pointer hits read the committed rows: a closing fold's rows have none, the rows after it keep their committed place")
+    func committedRows() throws {
+        let previous = try open.content(anchorTop: 0)
+        let closing = try #require(begin(previous, try spliced(previous, at: 10, inserting: [closedHeader], hidden: [(11, 6)]))).frame(at: 5)
+        #expect(closing.committedRow(10) == 10)
+        #expect(closing.committedRow(11) == nil)
+        #expect(closing.committedRow(17) == 11)
+        let reopened = try closed.content(anchorTop: 0)
+        let opening = try #require(begin(reopened, try spliced(reopened, at: 10, inserting: [openHeader], hidden: []))).frame(at: 5)
+        #expect(opening.committedRow(11) == 11)
+        #expect(opening.committedRow(17) == 17)
+        // At its start the opening fold draws row 17 where the committed layout puts row 11.
+        #expect(opening.committedShiftPx(row: 17, pitchPx: 10) == 60)
+    }
+
+    @Test("a 10,000-line fold moves only the rows below its header and prepares at most one extra viewport")
+    func longFoldIsBounded() throws {
+        let long = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(10_001)] + Array(repeating: .line, count: 30), viewportRows: 20
+        )
+        let previous = try long.content(anchorTop: 0)
+        let transition = try #require(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [])))
+        // The header is row 10 of 20, so nine rows can show below it.
+        #expect(transition.bodyRows == 9)
+        #expect(transition.committedBodyRows == 10_000)
+        #expect(transition.content.presentationRowCount == 10 + 1 + 9 + 30)
+        let prepared = ResidentRenderPreparation.prepare(
+            content: transition.content, fallbackVisibleRows: 20 + transition.bodyRows,
+            overscanRows: RendererSignposts.configuredOverscanRows
+        )
+        #expect(prepared.commands.count <= 20 + 9 + 2 * RendererSignposts.configuredOverscanRows)
+        #expect(prepared.counters.rowsVisited <= 64, "visited \(prepared.counters.rowsVisited) rows")
+        // At the start the first row after the fold draws right under the header.
+        let frame = transition.frame(at: 5)
+        let after = try #require(prepared.commands.first { $0.row.bufLine == 10_011 })
+        #expect(Float(after.presentationRow) + frame.shiftRows(row: after.presentationRow) == 11)
     }
 }
 

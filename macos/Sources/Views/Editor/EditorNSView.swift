@@ -321,6 +321,7 @@ final class EditorNSView: MTKView {
         cleanupBlinkResources()
         cancelThumbDragWithFlush()
         resetSmoothScrollState()
+        foldTransition = nil
         scrollerStyleTask?.cancel()
         scrollerStyleTask = nil
         scrollFadeTask?.cancel()
@@ -443,6 +444,7 @@ final class EditorNSView: MTKView {
                 self.coreTextRenderer.setCursorAnimationReduceMotionDisabled(reduceMotion)
                 self.scrollAnimationsReduceMotionDisabled = reduceMotion
                 if reduceMotion {
+                    self.endFoldTransition()
                     // Snap any in-flight presentation scroll animation straight to the grid. A
                     // thumb drag held across the toggle is discarded with its final target flushed
                     // so the dragged position is never silently dropped (Critical 2, policy b).
@@ -561,6 +563,12 @@ final class EditorNSView: MTKView {
     /// System Reduce Motion state, which disables all presentation scroll animations (AC4).
     private var scrollAnimationsReduceMotionDisabled = false
 
+    /// The fold opening or closing in one window, or nil. Frontend-local and discardable: ending it shows the committed frame.
+    private(set) var foldTransition: FoldTransition?
+
+    /// The content each window drew last, which a newly committed content is compared with to find a fold that opened or closed.
+    private var foldWatchedContents: [UInt16: GUIWindowContent] = [:]
+
     /// Whether presentation scroll animations may run. Mirrors the cursor-animation
     /// accessibility check: Reduce Motion turns every animation into an instant snap.
     private var scrollAnimateEnabled: Bool { !scrollAnimationsReduceMotionDisabled }
@@ -675,6 +683,8 @@ final class EditorNSView: MTKView {
         isDraggingScrollIndicator = false
         scrollIndicatorDragOffset = nil
         hardResetSmoothScroll()
+        foldTransition = nil
+        foldWatchedContents = [:]
         spaceGraceTimer?.cancel()
         spaceGraceTimer = nil
         spaceLeader = SpaceLeaderChord()
@@ -722,6 +732,7 @@ final class EditorNSView: MTKView {
         let promptPlacement = agentPromptPlacement
 
         let localScrollPresentation = prepareLocalScrollPresentationForDraw(committedSnapshot: committedSnapshot)
+        let foldMotion = advanceFoldTransition(snapshot: committedSnapshot, localScroll: localScrollPresentation)
         if !isDraggingScrollIndicator {
             let metrics = committedSnapshot.activeSurface.flatMap {
                 EditorScrollTrack.metrics(
@@ -767,6 +778,7 @@ final class EditorNSView: MTKView {
                 Float(localScrollPresentation?.offset.y ?? 0)
             ),
             presentationWindowId: localScrollPresentation?.windowId,
+            foldMotion: foldMotion,
             promptPlacement: promptPlacement,
             agentPromptVisible: agentChatVisible,
             presentationInputSeq: presentationInputSeq,
@@ -799,6 +811,10 @@ final class EditorNSView: MTKView {
         // Only a submitted frame advances the cursor animation. A deferred attempt retries through the capacity redraw, and a failed attempt must not re-run every vsync.
         if coreTextRenderer.cursorAnimating, submissionOutcome == .submitted {
             cursorAnimationRedrawRequestCount += 1
+            needsDisplay = true
+        }
+        // A fold in motion draws its next step on the next vsync, until it reaches its final state.
+        if foldTransition != nil, submissionOutcome == .submitted {
             needsDisplay = true
         }
         os_signpost(.event, log: renderLog, name: "DrawComplete")
@@ -905,6 +921,39 @@ final class EditorNSView: MTKView {
         advancePresentationScrollAnimation(snapshot: committedSnapshot)
         advanceThumbDragPresentation(committedSnapshot: committedSnapshot)
         return localScrollPresentation
+    }
+
+    /// Starts, continues or ends the fold transition against the snapshot this draw renders, and returns the frame to draw.
+    ///
+    /// A window's newly committed content is compared with the content it drew last. Newer content for the animating window ends the transition at its final state, and may start the next one.
+    private func advanceFoldTransition(snapshot: CommittedEditorSnapshot, localScroll: LocalScrollPresentation?) -> FoldMotionFrame? {
+        let now = CACurrentMediaTime()
+        if let transition = foldTransition,
+           !transition.continues(with: snapshot.content(for: transition.windowId)) || transition.isFinished(at: now) {
+            foldTransition = nil
+        }
+        for surface in snapshot.surfaces {
+            let content = surface.content
+            if foldTransition == nil, let previous = foldWatchedContents[surface.windowId],
+               previous.renderIdentity != content.renderIdentity {
+                foldTransition = FoldTransition.begin(
+                    from: previous, to: content, at: now,
+                    localMotion: localScroll?.windowId == surface.windowId || isSelectionDragActive
+                        || thumbDragSession?.windowId == surface.windowId,
+                    reduceMotion: !scrollAnimateEnabled
+                )
+            }
+            foldWatchedContents[surface.windowId] = content
+        }
+        foldWatchedContents = foldWatchedContents.filter { snapshot.windowIds.contains($0.key) }
+        return foldTransition?.frame(at: now)
+    }
+
+    /// Ends a fold transition at its final state: the next draw shows the committed frame.
+    func endFoldTransition() {
+        guard foldTransition != nil else { return }
+        foldTransition = nil
+        renderFrame()
     }
 
     private func currentGridDimensions() -> GridDimensions {
@@ -1276,6 +1325,7 @@ final class EditorNSView: MTKView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        endFoldTransition()
 
         guard inputEnabled, newSize.width > 0, newSize.height > 0 else { return }
 
@@ -1970,6 +2020,8 @@ final class EditorNSView: MTKView {
         // guard gates every geometry-hit-testing handler below; press/release pairs
         // that straddle a resize are completed by viewWillStartLiveResize instead.
         guard !inLiveResize else { return }
+        // A press acts on the committed layout, so a fold in motion ends first.
+        endFoldTransition()
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control {
             controlClickIsSecondary = true
             secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags.subtracting(.control)))
@@ -2044,6 +2096,7 @@ final class EditorNSView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        endFoldTransition()
         secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags))
     }
 
@@ -2096,6 +2149,7 @@ final class EditorNSView: MTKView {
         // Dropped during a live resize (see mouseDown). otherMouseUp stays ungated so a
         // press that straddles the resize still delivers its release.
         guard !inLiveResize else { return }
+        endFoldTransition()
         consumeMiddleGestureTail = false
         middleMousePressActive = true
         focusPolicy.pointerReturnedToEditor()
@@ -2270,6 +2324,7 @@ final class EditorNSView: MTKView {
         // event mid-resize would hit-test in-flux geometry and re-establish the scroll
         // offset the resize discard just cleared.
         guard !inLiveResize else { return }
+        endFoldTransition()
         let startsGesture = event.hasPreciseScrollingDeltas && startsTrackpadGesture(event)
         let continuesPaneGesture = event.hasPreciseScrollingDeltas && !startsGesture && trackpadGesture?.windowId != nil
         if !continuesPaneGesture, sendAgentPromptScroll(event) {

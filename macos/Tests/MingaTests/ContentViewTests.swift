@@ -1859,6 +1859,47 @@ struct ContentViewTests {
         #expect(fixture.view.cursorAnimationRedrawRequestCount == 1, "A failed attempt must not re-run every vsync")
     }
 
+    @Test("a fold that opens in a row splice animates on the next draw, and newer content for its window ends it")
+    func foldTransitionStartsAndEnds() throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        let closed = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(7)] + Array(repeating: .line, count: 13), viewportRows: 20
+        )
+        let previous = try closed.content(anchorTop: 0)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        fixture.dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        fixture.dispatcher.dispatch(.guiWindowContent(data: previous))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil)
+
+        // The A2 the BEAM sends for `zo` on line 10: the header row replaced and no hidden rows.
+        let header = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
+        let count = UInt32(previous.rowStore.count)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
+            rowSplices: [GUIWindowRowSplice(startIndex: 10, deleteCount: 1, insertEntries: [.full(header)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation
+        )))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        let transition = try #require(fixture.view.foldTransition)
+        #expect(transition.opens)
+        #expect(transition.bodyRows == 6)
+
+        // A cursor move in the same window ends the motion: the next draw shows the committed frame.
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowOverlayDelta(data: GUIWindowOverlayDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 1, cursorCol: 0, cursorShape: .block, cursorline: nil
+        )))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil)
+    }
+
     @Test("draw reconciles a live trackpad prediction against its captured committed snapshot exactly once")
     @MainActor func liveTrackpadDrawUsesCapturedCommit() throws {
         let gui = GUIState()
