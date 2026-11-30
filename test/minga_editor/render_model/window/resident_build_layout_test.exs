@@ -96,9 +96,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     entry({Row.stable_id(:normal, id), id}, :normal, {:text, elem(doc.tokens, line)}, 1, line)
   end
 
+  # A window fold's header shows its closing line's word after the capsule, so it is painted from that line too.
   defp head_row(doc, line, {:window_fold, hidden}) do
     id = elem(doc.ids, line)
-    content = {:window_header, elem(doc.tokens, line), hidden}
+    content = {:window_header, elem(doc.tokens, line), hidden, elem(doc.tokens, line + hidden)}
     entry({Row.stable_id(:fold_start, id), id}, :fold_start, content, 1, line)
   end
 
@@ -266,9 +267,14 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
       {{identity, content}, _binding} = Code.eval_string(row.text)
 
       case {row.row_type, content} do
-        {:fold_start, {:window_header, _token, hidden}} -> {:fold_start, identity, hidden}
-        {:fold_start, {:decoration_header, hidden}} -> {:fold_start, identity, hidden}
-        {type, content} -> {type, identity, content}
+        {:fold_start, {:window_header, _token, hidden, _closer}} ->
+          {:fold_start, identity, hidden}
+
+        {:fold_start, {:decoration_header, hidden}} ->
+          {:fold_start, identity, hidden}
+
+        {type, content} ->
+          {type, identity, content}
       end
     end
   end
@@ -799,6 +805,67 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
       assert length(result.payloads) == 1
       assert splice_shapes(result) == [{5_000, 1, 1}]
       assert shape(state) == shape(hydrate(edited))
+    end
+  end
+
+  describe "a header follows its fold's closing line" do
+    test "an edit of the closing line of a closed fold over 10,000 lines replaces that line and the header only" do
+      closed = plain(10_000, %{}, [{1, 9_998}])
+      splices = [{9_998, 1, 1}]
+      edited = %{apply_edits(closed, splices, :none) | folds: [{1, 9_998}]}
+
+      {state, result, composed} = counted_frame(hydrate(closed), edited, deltas(splices))
+      assert composed == 2
+      assert splice_shapes(result) == [{1, 1, 1}, {9_998, 1, 1}]
+      assert shape(state) == shape(hydrate(edited))
+    end
+
+    test "an edit of the closing line of a decoration fold leaves its header alone" do
+      closed = plain(20, %{}, [], [{1, 10}])
+      splices = [{10, 1, 1}]
+      edited = %{apply_edits(closed, splices, :none) | decoration_folds: [{1, 10}]}
+
+      {state, result, composed} = counted_frame(hydrate(closed), edited, deltas(splices))
+      assert composed == 1
+      assert splice_shapes(result) == [{10, 1, 1}]
+      assert shape(state) == shape(hydrate(edited))
+    end
+
+    test "new highlight spans on the closing line restyle the header with it" do
+      closed = plain(20, %{}, [{1, 10}])
+      previous = hydrate(closed)
+      # The closing line is painted again in place: same identity, new paint.
+      restyled = %{closed | tokens: put_elem(closed.tokens, 10, {:token, :restyled})}
+
+      inputs = %{
+        inputs(restyled, [])
+        | highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{10, :erlang.phash2(:restyled)}] end
+      }
+
+      plan = ResidentBuild.plan(previous, inputs)
+      assert plan == {:restyle, []}
+
+      {state, result, _registry} = ResidentBuild.run(previous, Map.put(inputs, :plan, plan))
+      assert splice_shapes(result) == [{1, 1, 1}, {10, 1, 1}]
+      assert shape(state) == shape(hydrate(restyled))
+    end
+
+    test "new highlight spans on a line inside the fold, not its closing line, leave the header alone" do
+      closed = plain(20, %{}, [{1, 10}])
+      previous = hydrate(closed)
+      restyled = %{closed | tokens: put_elem(closed.tokens, 5, {:token, :restyled})}
+
+      inputs = %{
+        inputs(restyled, [])
+        | highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{5, :erlang.phash2(:restyled)}] end
+      }
+
+      plan = ResidentBuild.plan(previous, inputs)
+      {state, result, _registry} = ResidentBuild.run(previous, Map.put(inputs, :plan, plan))
+      assert splice_shapes(result) == [{5, 1, 1}]
+      assert shape(state) == shape(hydrate(restyled))
     end
   end
 end

@@ -248,27 +248,26 @@ struct PresentedEditorGeometry: Sendable {
         case head(OutboundAction)
     }
 
-    /// A closed fold's capsule and hidden-line count as the committed frame draws them, in view points, even while a fold is in motion. Nothing hit-tests them (the BEAM decides
-    /// a capsule click from the row it sent); the storyboard's layout audit measures them (docs/design/anatomy.md, Folds).
+    /// A closed fold's capsule, closing word and hidden-line count as the committed frame draws them, in view points, even while a fold is
+    /// in motion. A header keeps its fold's closing word when the fold has one, and a fold that hides only that line has no count.
+    /// Nothing hit-tests them (the BEAM decides a capsule click from the row it sent); the storyboard's layout audit measures them
+    /// (docs/design/anatomy.md, Folds).
     struct FoldSummary: Sendable, Equatable {
         /// The capsule's pill, clipped to the pane.
         let capsule: CGRect
-        /// The count's cells over the full row height, clipped to the pane.
-        let count: CGRect
-        /// The header row's text and the display columns of its capsule and count, read only when a text is asked for.
+        /// The closing word's cells over the full row height, clipped to the pane, or nil when the header has none.
+        let closer: CGRect?
+        /// The count's cells over the full row height, clipped to the pane, or nil when the header has none.
+        let count: CGRect?
+        /// The header row's text and the display columns of its tail's parts, read only when a text is asked for.
         let rowText: String
         let capsuleColumns: Range<Int>
-        let countColumns: Range<Int>
+        let closerColumns: Range<Int>?
+        let countColumns: Range<Int>?
 
-        var capsuleText: String { text(capsuleColumns) }
-        var countText: String { text(countColumns) }
-
-        private func text(_ columns: Range<Int>) -> String {
-            let map = GUIDisplayColumnMap(rowText)
-            let utf16 = Array(rowText.utf16)
-            let range = map.utf16Offset(at: columns.lowerBound)..<map.utf16Offset(at: columns.upperBound)
-            return String(decoding: utf16[range], as: UTF16.self).trimmingCharacters(in: .whitespaces)
-        }
+        var capsuleText: String { CoreTextMetalRenderer.columnText(rowText, capsuleColumns) }
+        var closerText: String? { closerColumns.map { CoreTextMetalRenderer.columnText(rowText, $0) } }
+        var countText: String? { countColumns.map { CoreTextMetalRenderer.columnText(rowText, $0) } }
     }
 
     let cellSize: CGSize

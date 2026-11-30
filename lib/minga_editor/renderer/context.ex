@@ -9,6 +9,9 @@ defmodule MingaEditor.Renderer.Context do
   Built once per render call and threaded through the line rendering
   pipeline, keeping individual function signatures focused on the
   per-line values that actually vary (line text, screen row, buffer line).
+
+  `fold_closers` is the text of fold closing lines that the frame's own source does not hold, by line, for the fold
+  headers it composes (`MingaEditor.RenderPipeline.Scroll.WindowScroll`).
   """
 
   alias Minga.Core.Decorations
@@ -67,7 +70,8 @@ defmodule MingaEditor.Renderer.Context do
             line_number_style: :absolute,
             width_oracle: %Monospace{},
             hover_row: nil,
-            fold_ranges: []
+            fold_ranges: [],
+            fold_closers: %{}
 
   @typedoc """
   Represents the bounds of a visual selection for rendering.
@@ -117,7 +121,8 @@ defmodule MingaEditor.Renderer.Context do
           line_number_style: atom(),
           width_oracle: WidthOracle.t(),
           hover_row: non_neg_integer() | nil,
-          fold_ranges: [term()]
+          fold_ranges: [term()],
+          fold_closers: %{non_neg_integer() => String.t()}
         }
 
   @doc "Returns the context with a different decoration set."

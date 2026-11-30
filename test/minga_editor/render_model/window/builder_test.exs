@@ -889,8 +889,49 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       {[wf], _cursor, _state} = build_content(%{state | workspace: workspace})
       assert [%{row_type: :fold_start, text: "x  ⋯  2 lines"} | _] = wf.window_model.rows
+
       assert wf.window_model.cursor_col == 1
       assert wf.window_model.accessibility_cursor == {0, 1}
+    end
+
+    test "a windowed fold header whose closing line is past every line that shows still shows its closer" do
+      # A block decoration keeps the unwrapped pane windowed. The fold runs to the last line, so no line after it
+      # shows and the frame's own fetch ends at the header; the closing line is read for the header alone.
+      lines = for line <- 0..30, do: if(line == 5, do: "def a do", else: "  line #{line}")
+      content = lines |> List.replace_at(30, "end") |> Enum.join("\n")
+      state = gui_state(content: content)
+      buffer = state.workspace.buffers.active
+      assert {:ok, false} = BufferProcess.set_option(buffer, :wrap, false)
+
+      BufferProcess.add_block_decoration(buffer, 0,
+        placement: :above,
+        render: fn _width -> [{"block above", Face.new()}] end
+      )
+
+      id = state.workspace.windows.active
+
+      window =
+        state.workspace.windows.map
+        |> Map.fetch!(id)
+        |> EditorWindow.set_extension_fold_ranges([FoldRange.new!(5, 30)], [])
+        |> EditorWindow.fold_at(5, [])
+
+      windows = %{state.workspace.windows | map: Map.put(state.workspace.windows.map, id, window)}
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+      {[wf], _cursor, input} = build_content(state)
+
+      assert %{text: "def a do  ⋯  end  24 lines"} =
+               header = Enum.find(wf.window_model.rows, &(&1.row_type == :fold_start))
+
+      # A hit on the closer (column 14) or the count (column 19), after the capsule, opens the fold.
+      presentation = RenderWindow.text_presentation(Map.fetch!(input.windows.map, id))
+      index = Enum.find_index(wf.window_model.rows, &(&1 == header))
+
+      for offset <- [14, 19] do
+        assert {:ok, {:fold_capsule, %{line: 5}}} =
+                 TextPresentation.resolve(presentation, index, header.row_id, offset)
+      end
     end
 
     test "wrapped cursor projection follows a tab presentation split across rows" do

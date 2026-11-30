@@ -158,6 +158,20 @@ defmodule MingaEditor.DisplayMap do
 
   # ── Public live API ─────────────────────────────────────────────────────
 
+  @doc """
+  Returns the last line a window fold's header entry, `{line, {:fold_start, hidden}}`, hides in a document of
+  `line_count` lines, or nil when it hides none of them.
+
+  A fold range older than an edit can run past the last line, so its closing line is the document's last. The header
+  shows that line's closing word (`MingaEditor.RenderModel.Window.FoldSummary.closer/2`).
+  """
+  @spec closing_line(non_neg_integer(), pos_integer(), non_neg_integer()) ::
+          non_neg_integer() | nil
+  def closing_line(line, hidden, line_count) do
+    closing = min(line + hidden, line_count - 1)
+    if closing > line, do: closing
+  end
+
   @doc "Returns the entry list for the content renderer."
   @spec to_visible_line_map(t()) :: [entry()]
   def to_visible_line_map(%__MODULE__{entries: entries}), do: entries

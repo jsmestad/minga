@@ -2842,11 +2842,43 @@ final class CoreTextMetalRenderer {
         )
     }
 
-    /// The capsule span of a closed fold's header: the BEAM ends the row with the capsule, then the count.
+    /// The capsule span of a closed fold's header: the tinted span that holds the row's last `⋯`. The BEAM ends the row with the
+    /// capsule, then the fold's closing word when it has one, then the count; neither holds an ellipsis, so a `⋯` in the line's own
+    /// text comes first (`FoldSummary.capsule_column/1`).
     nonisolated static func foldCapsuleSpan(of row: GUIVisualRow) -> GUIHighlightSpan? {
-        guard row.rowType == .foldStart, row.spans.count >= 2 else { return nil }
-        let capsule = row.spans[row.spans.count - 2]
-        return capsule.bg != 0 ? capsule : nil
+        guard row.rowType == .foldStart, let ellipsis = row.text.range(of: "⋯", options: .backwards) else { return nil }
+        let utf16 = row.text.utf16.distance(from: row.text.utf16.startIndex, to: ellipsis.lowerBound)
+        let column = GUIDisplayColumnMap(row.text).displayColumn(atUTF16Offset: utf16)
+        return row.spans.last { $0.bg != 0 && Int($0.startCol) <= column && column < Int($0.endCol) }
+    }
+
+    /// The parts of a closed fold's tail after its capsule: the closing word's cells when the fold has one, and the count's span when
+    /// the row has one. The count is the last span when its text is a count ("6 lines"); every span between the capsule and it is the
+    /// closer's.
+    nonisolated static func foldTailParts(of row: GUIVisualRow, after capsule: GUIHighlightSpan) -> (closer: Range<Int>?, count: Range<Int>?) {
+        var after = row.spans.filter { $0.startCol >= capsule.endCol && $0.endCol > $0.startCol }
+        var count: Range<Int>?
+        if let last = after.last, isFoldCount(columnText(row.text, Int(last.startCol)..<Int(last.endCol))) {
+            count = Int(last.startCol)..<Int(last.endCol)
+            after.removeLast()
+        }
+        let closer = after.first.flatMap { first in after.last.map { Int(first.startCol)..<Int($0.endCol) } }
+        return (closer, count)
+    }
+
+    /// Whether `text` is a fold's count: digits, a space, then "line" or "lines".
+    nonisolated static func isFoldCount(_ text: String) -> Bool {
+        let parts = text.split(separator: " ")
+        return parts.count == 2 && !parts[0].isEmpty && parts[0].allSatisfy { $0.isASCII && $0.isNumber }
+            && (parts[1] == "line" || parts[1] == "lines")
+    }
+
+    /// The text of a row between two display columns.
+    nonisolated static func columnText(_ text: String, _ columns: Range<Int>) -> String {
+        let map = GUIDisplayColumnMap(text)
+        let utf16 = Array(text.utf16)
+        let range = map.utf16Offset(at: columns.lowerBound)..<map.utf16Offset(at: columns.upperBound)
+        return String(decoding: utf16[range], as: UTF16.self).trimmingCharacters(in: .whitespaces)
     }
 
     /// Draws a closed fold's capsule: a pill 0.62 of a text line tall, centred on the row, as wide as its span's cells.
@@ -2906,27 +2938,36 @@ final class CoreTextMetalRenderer {
         )
     }
 
-    /// A capsule's pixel quad and the hidden-line count after it, in view points: the count is its span's cells over the row,
-    /// clipped to the pane. The capsule's span is the row's last but one, the count's its last (`foldCapsuleSpan`).
+    /// A capsule's pixel quad and the closer and hidden-line count after it, in view points: each is its cells over the row, clipped to
+    /// the pane (`foldTailParts`). A fold whose header keeps its closing word may have no count; a tail with neither part showing has
+    /// no summary.
     nonisolated static func foldSummary(
         capsule: CGRect, row: GUIVisualRow, rowOriginX: Float, rowY: Float, rowHeight: Float,
         cellWidth: Float, clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float, scale: Float
     ) -> PresentedEditorGeometry.FoldSummary? {
-        guard let capsuleSpan = foldCapsuleSpan(of: row), let count = row.spans.last, count.endCol > count.startCol,
-              let vertical = clipVerticalQuad(y: rowY, height: rowHeight, top: clipTop, bottom: clipBottom),
-              let horizontal = clipHorizontalRect(
-                  x: rowOriginX + Float(count.startCol) * cellWidth,
-                  width: Float(count.endCol - count.startCol) * cellWidth, left: clipLeft, right: clipRight
-              ) else { return nil }
+        guard let capsuleSpan = foldCapsuleSpan(of: row),
+              let vertical = clipVerticalQuad(y: rowY, height: rowHeight, top: clipTop, bottom: clipBottom) else { return nil }
         let points = CGFloat(scale)
+        let tail = foldTailParts(of: row, after: capsuleSpan)
+        func rect(_ columns: Range<Int>?) -> CGRect? {
+            guard let columns, let horizontal = clipHorizontalRect(
+                x: rowOriginX + Float(columns.lowerBound) * cellWidth,
+                width: Float(columns.count) * cellWidth, left: clipLeft, right: clipRight
+            ) else { return nil }
+            return CGRect(x: CGFloat(horizontal.x) / points, y: CGFloat(vertical.y) / points,
+                          width: CGFloat(horizontal.width) / points, height: CGFloat(vertical.height) / points)
+        }
+        let closer = rect(tail.closer), count = rect(tail.count)
+        guard closer != nil || count != nil else { return nil }
         return PresentedEditorGeometry.FoldSummary(
             capsule: CGRect(x: capsule.minX / points, y: capsule.minY / points,
                             width: capsule.width / points, height: capsule.height / points),
-            count: CGRect(x: CGFloat(horizontal.x) / points, y: CGFloat(vertical.y) / points,
-                          width: CGFloat(horizontal.width) / points, height: CGFloat(vertical.height) / points),
+            closer: closer,
+            count: count,
             rowText: row.text,
             capsuleColumns: Int(capsuleSpan.startCol)..<Int(capsuleSpan.endCol),
-            countColumns: Int(count.startCol)..<Int(count.endCol)
+            closerColumns: closer == nil ? nil : tail.closer,
+            countColumns: count == nil ? nil : tail.count
         )
     }
 

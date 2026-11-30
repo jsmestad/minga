@@ -125,18 +125,19 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   end
 
   # A fold that opens needs the text of the lines it hid, and a line whose virtual lines changed needs its own text;
-  # the frame's own fetch read neither.
+  # the frame's own fetch read neither. A closed fold's header also reads its closing line.
   def ensure_resident_source(
         state,
         %WindowScroll{wrap_on: false} = scroll,
         {:splices, [_ | _] = source_splices}
       ) do
     if resident_layout_in_play?(scroll) do
-      [{first, last} | rest] = EditDelta.inserted_line_ranges(source_splices)
+      [{first, last} | rest] = ranges = EditDelta.inserted_line_ranges(source_splices)
 
       state
       |> replace_resident_source(scroll, first, last - first + 1)
       |> with_extra_sources(state, rest)
+      |> with_fold_closers(resident_closing_lines(scroll.row_layout, ranges))
     else
       scroll
     end
@@ -225,6 +226,65 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     report_line_fetch(scroll.window.id, buffer_pid(scroll.window), extra_lines, true)
     %{scroll | extra_sources: sources, preview_matches: preview_matches}
   end
+
+  # A closed window fold's header shows the word its last line closes it with (`FoldSummary.closer/2`). Reads the
+  # closing line of every header the frame composes that its own source does not hold, one line each, so a header
+  # costs one more line however many lines its fold hides.
+  @spec with_fold_closers(WindowScroll.t(), [non_neg_integer()]) :: WindowScroll.t()
+  defp with_fold_closers(%WindowScroll{} = scroll, closing_lines) do
+    case closing_lines |> Enum.reject(&held_line?(scroll, &1)) |> Enum.uniq() do
+      [] ->
+        %{scroll | fold_closers: %{}}
+
+      wanted ->
+        buffer = buffer_pid(scroll.window)
+
+        texts =
+          for line <- wanted,
+              %RenderSnapshot{lines: [text | _]} <- [
+                fetch_at_version!(buffer, scroll.snapshot.version, line, 1)
+              ],
+              into: %{},
+              do: {line, text}
+
+        report_line_fetch(scroll.window.id, buffer, map_size(texts), scroll.full_residence)
+        %{scroll | fold_closers: texts}
+    end
+  end
+
+  @spec held_line?(WindowScroll.t(), non_neg_integer()) :: boolean()
+  defp held_line?(%WindowScroll{first_line: first, lines: lines, extra_sources: extras}, line) do
+    (line >= first and line < first + length(lines)) or
+      Enum.any?(extras, fn {extra_first, _offset, extra_lines} ->
+        line >= extra_first and line < extra_first + length(extra_lines)
+      end)
+  end
+
+  # The closing lines of the closed window folds whose headers lie in the ranges a resident frame composes.
+  @spec resident_closing_lines(RowLayout.t() | nil, [EditDelta.line_range()]) :: [
+          non_neg_integer()
+        ]
+  defp resident_closing_lines(%RowLayout{} = layout, ranges) do
+    headers = for {first, last} <- ranges, line <- first..last//1, do: line
+    layout |> RowLayout.closing_lines(headers) |> Map.values()
+  end
+
+  defp resident_closing_lines(nil, _ranges), do: []
+
+  # The closing lines of the closed window folds a windowed frame shows.
+  @spec visible_closing_lines([DisplayMap.entry()] | DisplayMap.t() | nil, non_neg_integer()) ::
+          [non_neg_integer()]
+  defp visible_closing_lines(%DisplayMap{entries: entries}, line_count),
+    do: visible_closing_lines(entries, line_count)
+
+  defp visible_closing_lines(entries, line_count) when is_list(entries) do
+    for {line, {:fold_start, hidden}} <- entries,
+        closing = DisplayMap.closing_line(line, hidden, line_count),
+        closing != nil,
+        do: closing
+  end
+
+  defp visible_closing_lines(nil, _line_count), do: []
 
   @spec extra_range(WindowScroll.t(), RenderSnapshot.t(), non_neg_integer(), non_neg_integer()) ::
           RenderSnapshot.extra_range()
@@ -482,6 +542,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
             visible_line_map: page,
             preview_matches: matches
         }
+        |> with_fold_closers(visible_closing_lines(page, scroll.snapshot.line_count))
 
       :stale ->
         raise MingaEditor.Renderer.StaleBufferError,
@@ -643,6 +704,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       state,
       extra_delta_ranges(window, full_residence? and not wrap_on, line_count)
     )
+    |> with_fold_closers(visible_closing_lines(visible_line_map, line_count))
   end
 
   # The changed ranges after the first one, for a resident window that reads its edits from the frame's own

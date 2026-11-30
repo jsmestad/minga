@@ -436,15 +436,17 @@ struct TemporalOffscreenMetalTests {
         #expect(fixture.foldSummaries.count == 1)
         #expect(summary.capsuleText == "⋯")
         #expect(summary.countText == "6 lines")
+        #expect(summary.closer == nil, "the fold has no closing word")
+        let count = try #require(summary.count)
         let scale = CGFloat(2)
         #expect(abs(summary.capsule.minX * scale - CGFloat(pill.lowerBound)) <= 1, "reported capsule \(summary.capsule)")
         #expect(abs(summary.capsule.width * scale - CGFloat(pill.count)) <= 2)
         #expect(abs(summary.capsule.minY * scale - CGFloat(top)) <= 1)
         #expect(abs(summary.capsule.maxY * scale - CGFloat(bottom + 1)) <= 1)
-        #expect(abs(summary.count.minX - summary.capsule.maxX - CGFloat(fixture.cellW) / scale) <= 0.5,
+        #expect(abs(count.minX - summary.capsule.maxX - CGFloat(fixture.cellW) / scale) <= 0.5,
                 "one unpainted cell between the capsule and the count")
-        #expect(abs(summary.count.width - 7 * CGFloat(fixture.cellW) / scale) <= 0.5)
-        #expect(abs(summary.count.minY - CGFloat(fixture.cellH) / scale) <= 0.5 && abs(summary.count.height - CGFloat(fixture.cellH) / scale) <= 0.5,
+        #expect(abs(count.width - 7 * CGFloat(fixture.cellW) / scale) <= 0.5)
+        #expect(abs(count.minY - CGFloat(fixture.cellH) / scale) <= 0.5 && abs(count.height - CGFloat(fixture.cellH) / scale) <= 0.5,
                 "the count spans its row")
 
         // At 1x the mark and the capsule still land on whole pixels in their cells.

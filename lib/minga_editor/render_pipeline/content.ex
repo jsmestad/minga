@@ -181,6 +181,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       lines: scroll.lines,
       first_line: scroll.first_line,
       extra_sources: for({first, _offset, lines} <- scroll.extra_sources, do: {first, lines}),
+      fold_closers: scroll.fold_closers,
       preview_matches: scroll.preview_matches,
       gutter_w: scroll.gutter_w,
       content_w: scroll.content_w,
