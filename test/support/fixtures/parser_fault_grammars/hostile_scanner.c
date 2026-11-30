@@ -1,7 +1,7 @@
 /*
  * An external scanner for the vendored TOML grammar that kills or hangs the parser when the text it scans contains '!' (#4476).
  * Built twice: with HOSTILE_HANG it never returns, without it it aborts. Nothing else in the text matters, so one buffer's content decides whether parsing it is fatal, and an edit that removes the '!' makes it safe again.
- * Compile with -Dtree_sitter_toml=tree_sitter_<name> and the scanner renames in quarantine_binary_test.exs, so the library's symbols never collide with the TOML grammar built into the parser.
+ * Compile with -Dtree_sitter_toml=tree_sitter_<name> and the scanner renames in syntax_off_binary_test.exs, so the library's symbols never collide with the TOML grammar built into the parser.
  */
 #include <stdbool.h>
 #include <stdlib.h>

@@ -82,7 +82,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   # ── syntax_unavailable ───────────────────────────────────────────────────
 
-  # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
+  # The parser manager turned this buffer's syntax off (#4553): it paints without syntax until a parse result arrives.
   # Everything else the old parses produced goes with the syntax records: fold ranges, tree-sitter and prettify
   # conceals and injected regions, so a plain-text buffer neither folds nor hides characters by a parse it no longer
   # has. The prettify effect clears its group because the highlight now has no span.
@@ -167,19 +167,12 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     handle_parser_restarted(state)
   end
 
-  # ── parser_gave_up ───────────────────────────────────────────────────────
+  # ── parser_unavailable ───────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_gave_up}) do
-    new_state = %{
-      state
-      | parser: ParserState.report_status(state.parser, :unavailable)
-    }
-
-    {new_state,
-     [
-       {:log_message,
-        "Parser crashed repeatedly, syntax highlighting disabled. Use :parser-restart to retry."}
-     ]}
+  # The parser binary is missing. The manager does not retry, so the status bar says the parser failed until
+  # :parser-restart finds the binary. *Messages* already has the manager's one warning about it.
+  def handle(state, {:minga_highlight, :parser_unavailable}) do
+    {%{state | parser: ParserState.report_status(state.parser, :unavailable)}, []}
   end
 
   # ── evict_parser_trees ───────────────────────────────────────────────────

@@ -2,7 +2,7 @@ defmodule Minga.Parser.Budgets do
   @moduledoc """
   The time budgets `Minga.Parser.Manager` gives the parser's work (#4476).
 
-  The parser stops a parse or a query that runs past its budget and answers `budget_exceeded` instead of the work's results, so one file whose text makes tree-sitter slow costs that file its highlighting, not every buffer's parsing. The parser only enforces a budget; the manager chooses it, sends it with the unit of work it covers, and decides what an exceeded budget means.
+  The parser stops a parse or a query that runs past its budget and answers `budget_exceeded` instead of the work's results, so one file whose text makes tree-sitter slow costs that file its syntax colors, not every buffer's parsing. The manager turns that file's syntax off until it is registered again or the parser is restarted by hand (`Minga.Parser.BufferRegistration`), and answers a stopped request `nil` without remembering it. The parser only enforces a budget; the manager chooses it, sends it with the unit of work it covers, and decides what an exceeded budget means.
 
     * `parse_ms` covers a buffer's parse: the parse and every query it runs (highlights, injected languages, folds).
     * `request_ms` covers one request that runs a query over the document: indent, text objects, motion targets and symbols. It is below the 2 second wait of the editor's requests, so the caller gets `nil` before it gives up.

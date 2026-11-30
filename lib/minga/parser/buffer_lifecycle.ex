@@ -15,7 +15,7 @@ defmodule Minga.Parser.BufferLifecycle do
   @doc """
   Registers an editor buffer and its process monitor; `label` names it in messages.
 
-  Every registration starts the buffer's parser state over and schedules a full parse, including one with the configuration the buffer already has. The caller installs an empty presentation for each registration, and the reparse is what fills it, so a reset never goes without the parse that refills it. A quarantined buffer stays quarantined and is not parsed.
+  Every registration starts the buffer's parser state over and schedules a full parse, including one with the configuration the buffer already has. The caller installs an empty presentation for each registration, and the reparse is what fills it, so a reset never goes without the parse that refills it. A registration turns syntax back on for a buffer the parser could not handle, so that buffer is parsed again too.
   """
   @spec register(ParseSync.t(), port() | nil, pid(), BufferConfig.t(), String.t() | nil) ::
           {pos_integer(), ParseSync.t()}

@@ -104,14 +104,11 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert {:log_message, "Parser restarted, syntax highlighting recovered"} in effects
 
       {unavailable, effects} =
-        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_gave_up})
+        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_unavailable})
 
+      # The manager's warning is the one *Messages* line, so the status changes without another.
       assert unavailable.parser.parser_status == :unavailable
-
-      assert Enum.any?(effects, fn
-               {:log_message, msg} -> String.contains?(msg, "syntax highlighting disabled")
-               _ -> false
-             end)
+      assert effects == []
 
       {_, headless_effects} = HighlightHandler.handle(base_state(), :evict_parser_trees)
       refute {:evict_parser_trees_timer} in headless_effects
@@ -663,9 +660,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
   end
 
-  # The parser manager's quarantine (#4476): a buffer the parser died on paints without syntax, and its next result,
-  # from a restarted parser whose versions start again at 1, paints again.
-  describe "a buffer held out of parsing" do
+  # The parser manager's syntax off (#4553): a buffer the parser could not handle paints without syntax, and its next
+  # result, from a restarted parser whose versions start again at 1, paints again.
+  describe "a buffer with syntax off" do
     # {case, buffer changes the editor applied after the stored result at sequence 3}
     @store_cases [
       {"the store at the result's sequence", []},
@@ -722,7 +719,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
 
     # The parser stops a parse in its fold query after it wrote the highlights (#4476): they reach the editor with the
-    # parse's correlation, then the manager's quarantine signal, with no parse_complete in between.
+    # parse's correlation, then the manager's syntax_unavailable signal, with no parse_complete in between.
     test "a parse stopped by its budget after its highlights loses them, its folds and conceals, and is settled" do
       {state, buffer, generation} = highlighted_state()
       state = apply_changes(state, buffer, [4])
@@ -774,7 +771,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert Buffer.decorations(hidden).conceal_ranges == []
     end
 
-    test "an empty parse result behind the store is dropped, which is why quarantine is its own signal" do
+    test "an empty parse result behind the store is dropped, which is why syntax off is its own signal" do
       {state, buffer, generation} = highlighted_state()
       state = apply_changes(state, buffer, [4, 5])
       empty = EventCorrelation.new(generation, 0, 4)

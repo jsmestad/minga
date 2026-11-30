@@ -358,7 +358,7 @@ defmodule Minga.Parser.ManagerTest do
                      2_000
     end
 
-    test "a parser killed after a parse's line spans quarantines that buffer instead of admitting it again" do
+    test "a parser killed after a parse's line spans turns that buffer's syntax off and restarts" do
       # cat accepts the parse without ever completing it, so the parse is still in flight when the process dies.
       server = start_parser_manager(parser_path: System.find_executable("cat"))
       :ok = Manager.subscribe(server)
@@ -385,7 +385,7 @@ defmodule Minga.Parser.ManagerTest do
       send(server, :restart_parser)
       assert_receive {:minga_highlight, :parser_restarted}, 2_000
 
-      # The buffer is told it has no highlights, and it is not parsed again until it changes.
+      # The buffer is told it has no highlights, and it is not parsed again until it is registered again.
       assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, _generation}}
 
       :sys.get_state(server)

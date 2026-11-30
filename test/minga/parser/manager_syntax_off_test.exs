@@ -1,8 +1,8 @@
-defmodule Minga.Parser.ManagerQuarantineTest do
+defmodule Minga.Parser.ManagerSyntaxOffTest do
   @moduledoc """
-  The failure matrix of #4476 through `Minga.Parser.Manager`, with `cat` as a scripted fake parser.
+  How `Minga.Parser.Manager` handles a parser that fails (#4553), with `cat` as a scripted fake parser.
 
-  `cat` accepts every write and answers nothing the manager understands, so each test plays the parser: it sends the manager parse results, barrier answers and exit statuses on the Port's behalf. Kills go to `Minga.Test.ParserOsProcessStub`, which reports them to the test, and user-visible messages go to an isolated events registry.
+  A file the parser cannot handle loses only its own syntax colors, and the parser is restarted without a limit. `cat` accepts every write and answers nothing the manager understands, so each test plays the parser: it sends the manager parse results, barrier answers and exit statuses on the Port's behalf. Kills go to `Minga.Test.ParserOsProcessStub`, which reports them to the test, and user-visible messages go to an isolated events registry.
   """
 
   # async: false: every test opens a cat Port, an OS process.
@@ -23,14 +23,14 @@ defmodule Minga.Parser.ManagerQuarantineTest do
   @elixir %BufferConfig{language: "elixir"}
 
   setup do
-    events = :"parser_quarantine_events_#{System.unique_integer([:positive])}"
+    events = :"parser_syntax_off_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
     :ok = Events.subscribe(:log_message, events)
     %{events: events}
   end
 
   describe "a parser that dies on one buffer's parse" do
-    test "quarantines that buffer, parses the others again, and does not count toward the limit",
+    test "turns that buffer's syntax off, says so once, and parses the other buffers again",
          ctx do
       server = start_manager(ctx)
       [a, b, c] = for name <- ~w(a b c), do: register(server, "lib/#{name}.ex")
@@ -42,7 +42,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "Parser crashed while parsing lib/a.ex"
-      assert text =~ "until its next edit"
+      assert text =~ "until it is reopened or :reload-highlights runs"
       assert_receive {:minga_highlight, :parser_crashed}
 
       restart(server)
@@ -57,102 +57,46 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       :sys.get_state(server)
       refute_received {:snapshot_requested, ^a, _, _}
-      assert restart_history(server) == []
-      assert quarantined?(server, a)
+      refute_received {:minga_event, :log_message, _}
+      assert syntax_off?(server, a)
     end
 
-    test "parses the buffer again on its next edit, and a second death quarantines it again",
-         ctx do
+    test "an edit does not parse the buffer again, so its text causes exactly one restart", ctx do
+      server = start_manager(ctx)
+      a = register(server, "lib/a.ex")
+      {token, _} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+      die(server, 134)
+      assert_receive {:minga_highlight, :parser_crashed}
+      restart(server)
+      assert_unhighlighted(a)
+
+      for sequence <- 2..5, do: edit(server, a, sequence)
+      :sys.get_state(server)
+
+      refute_received {:snapshot_requested, ^a, _, _}
+      refute InFlight.busy?(in_flight(server))
+      refute_received {:minga_highlight, :parser_crashed}
+      assert syntax_off?(server, a)
+    end
+
+    test ":parser-restart turns syntax back on and parses the buffer again", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, _} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       die(server, 134)
       restart(server)
-      assert_unhighlighted(a)
-
-      # The edit that fixes the content is parsed with no command.
-      edit(server, a, 2)
-      {token, :full} = await_snapshot(a)
-      send_snapshot(server, a, token, 2)
-      die(server, 134)
-
-      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-      assert text =~ "until its next edit"
-      restart(server)
-      assert_unhighlighted(a)
-      assert restart_history(server) == []
-
-      # The same text is not sent again: only a newer edit releases it.
-      :sys.get_state(server)
-      refute_received {:snapshot_requested, ^a, _, _}
-    end
-
-    test "holds a buffer after #{BufferRegistration.max_strikes()} deaths in a row until :parser-restart, without a restart storm",
-         ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-
-      for sequence <- 1..BufferRegistration.max_strikes() do
-        if sequence > 1, do: edit(server, a, sequence)
-        {token, :full} = await_snapshot(a)
-        send_snapshot(server, a, token, sequence)
-        die(server, 134)
-        assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{}}
-        restart(server)
-        assert_unhighlighted(a)
-      end
-
-      refute_received {:minga_event, :log_message, _}
-      assert restart_history(server) == []
-
-      edit(server, a, 100)
-      edit(server, a, 101)
-      :sys.get_state(server)
-      refute_received {:snapshot_requested, ^a, _, _}
+      assert syntax_off?(server, a)
 
       assert :ok = Manager.restart(server)
       {token, :full} = await_snapshot(a)
-      send_snapshot(server, a, token, 101)
-      complete_parse(server, a)
-      refute quarantined?(server, a)
-    end
-
-    test "says the buffer is held, with how to retry, on the death that holds it", ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-      strikes = BufferRegistration.max_strikes()
-
-      for sequence <- 1..strikes do
-        if sequence > 1, do: edit(server, a, sequence)
-        {token, :full} = await_snapshot(a)
-        send_snapshot(server, a, token, sequence)
-        die(server, 134)
-        assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-        if sequence == strikes, do: assert(text =~ "#{strikes} times in a row on lib/a.ex")
-        if sequence == strikes, do: assert(text =~ ":parser-restart")
-        restart(server)
-      end
-    end
-
-    test "an edit made while the fatal parse ran does not release the quarantine", ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-      {token, _} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
-      edit(server, a, 2)
-      die(server, 134)
-      restart(server)
-      assert_unhighlighted(a)
-
-      :sys.get_state(server)
-      refute_received {:snapshot_requested, ^a, _, _}
-
-      edit(server, a, 3)
-      assert {_token, :full} = await_snapshot(a)
+      complete_parse(server, a)
+      refute syntax_off?(server, a)
     end
 
-    test "a buffer closed while quarantined is forgotten", ctx do
+    test "a buffer closed with syntax off is forgotten", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, _} = await_snapshot(a)
@@ -165,24 +109,24 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       _id = Manager.register_buffer(a, @elixir, server: server, label: "lib/a.ex")
       assert {_token, :full} = await_snapshot(a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
     end
 
-    test "registering the buffer with another language clears the quarantine", ctx do
+    test "registering the buffer with another language turns syntax back on", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, _} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       die(server, 134)
       restart(server)
-      assert quarantined?(server, a)
+      assert syntax_off?(server, a)
 
       _id = Manager.register_buffer(a, %BufferConfig{language: "json"}, server: server)
       assert {_token, :full} = await_snapshot(a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
     end
 
-    test "a buffer that a request finds quarantined is answered at once", ctx do
+    test "a request for a buffer with syntax off is answered at once", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, _} = await_snapshot(a)
@@ -239,7 +183,9 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       assert second.generation == reply.generation
     end
 
-    test "while quarantined, it stays quarantined and is told again that it has no syntax", ctx do
+    # Reopening the file, :reload-highlights, a file type change and a new path all register the buffer again.
+    test "with syntax off and the same configuration, it turns syntax back on and is parsed",
+         ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, _} = await_snapshot(a)
@@ -250,63 +196,71 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       reply = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
 
-      assert_receive {:minga_highlight, {:syntax_unavailable, ^a, generation}}
-      assert generation == reply.generation
-      assert quarantined?(server, a)
-      :sys.get_state(server)
-      refute_received {:snapshot_requested, ^a, _, _}
+      refute syntax_off?(server, a)
+      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 1)
+      complete_parse(server, a)
+      assert_received {:minga_highlight, {:buffer_event, ^a, parsed, {:highlight_line_spans, _}}}
 
-      # The fresh presentation settles on the signal instead of waiting for a parse that never comes.
-      fresh = Highlight.new() |> Highlight.correlate(reply)
-      refute Highlight.parse_settled?(fresh)
-      assert {:ok, cleared} = Highlight.clear_syntax(fresh, generation)
-      assert Highlight.parse_settled?(cleared)
+      # The fresh presentation settles on the parse the registration scheduled.
+      assert Highlight.new()
+             |> Highlight.correlate(reply)
+             |> Highlight.accepts_correlation?(parsed)
     end
   end
 
   describe "a parser that dies with no buffer's work in flight" do
-    test "counts toward the restart limit and parses every buffer again", ctx do
+    test "is restarted and parses every buffer again", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
-      {token, _} = await_snapshot(a)
-      send_snapshot(server, a, token, 1)
-      complete_parse(server, a)
+      parse_round(server, a, 1)
 
       die(server, 1)
       refute_received {:minga_event, :log_message, _}
-      assert [_charged] = restart_history(server)
 
       restart(server)
       assert {_token, :full} = await_snapshot(a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
     end
 
-    test "five within 30 seconds disable highlighting and say how to retry", ctx do
+    test "is restarted without a limit, backing off up to 5 seconds until a parse succeeds",
+         ctx do
       server = start_manager(ctx)
+      a = register(server, "lib/a.ex")
+      parse_round(server, a, 1)
+      assert backoff(server) == 100
 
-      for _death <- 1..4 do
-        die(server, 1)
-        restart(server)
-      end
+      # Each restart succeeds, but no parse completes in between, so the failures count as in a row.
+      {backoffs, token} =
+        Enum.map_reduce(1..8, nil, fn _death, _token ->
+          die(server, 1)
+          restart(server)
+          {token, :full} = await_snapshot(a)
+          assert Manager.available?(server)
+          {backoff(server), token}
+        end)
+
+      assert backoffs == [200, 400, 800, 1_600, 3_200, 5_000, 5_000, 5_000]
+      refute_received {:minga_highlight, :parser_unavailable}
+      refute_received {:minga_event, :log_message, _}
+
+      # A successful parse resets the backoff, so the next failure restarts after 100 ms again. The token is the
+      # snapshot request of the last restart.
+      send_snapshot(server, a, token, 1)
+      complete_parse(server, a)
+      assert backoff(server) == 100
 
       die(server, 1)
-      assert_receive {:minga_highlight, :parser_gave_up}
-      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-      assert text =~ "syntax highlighting disabled"
-      assert text =~ ":parser-restart"
-      refute Manager.available?(server)
-
-      assert :ok = Manager.restart(server)
-      assert Manager.available?(server)
+      assert backoff(server) == 200
     end
 
-    test "a grammar load that kills the parser is charged and not sent again", ctx do
+    test "a grammar load that kills the parser is not sent again", ctx do
       server = start_manager(ctx)
       Manager.load_grammar("hostile", "/tmp/libhostile.so", server)
       :sys.get_state(server)
 
       die(server, 134)
-      assert [_charged] = restart_history(server)
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "while loading the grammar hostile"
 
@@ -314,7 +268,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       assert InFlight.head(in_flight(server)) == :idle
     end
 
-    test "an exit that the parser's answers prove came with nothing in flight is charged, even after a failed write",
+    test "an exit that the parser's answers prove came with nothing in flight turns no syntax off, even after a failed write",
          ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
@@ -332,14 +286,67 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       send(server, {port, {:exit_status, 1}})
       :sys.get_state(server)
 
-      assert [_charged] = restart_history(server)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
       refute_received {:minga_event, :log_message, _}
     end
   end
 
+  describe "a parser binary that is missing" do
+    @describetag :tmp_dir
+
+    test "is reported to every subscriber once and not retried until :parser-restart", ctx do
+      path = Path.join(ctx.tmp_dir, "minga-parser")
+      server = start_manager(ctx, parser_path: path)
+
+      assert_receive {:minga_highlight, :parser_unavailable}
+      refute Manager.available?(server)
+
+      # A later subscriber, such as the editor at startup, is told too.
+      late = Task.async(fn -> Manager.subscribe(server) && receive(do: (message -> message)) end)
+      assert Task.await(late) == {:minga_highlight, :parser_unavailable}
+
+      File.cp!(System.find_executable("cat"), path)
+      refute_receive {:minga_highlight, :parser_restarted}, 400
+      refute Manager.available?(server)
+
+      assert :ok = Manager.restart(server)
+      assert_receive {:minga_highlight, :parser_restarted}
+      assert Manager.available?(server)
+      refute_received {:minga_highlight, :parser_unavailable}
+
+      # A manual restart that finds it gone again says so, and schedules nothing either.
+      File.rm!(path)
+      assert Manager.restart(server) == {:error, :binary_not_found}
+      assert_receive {:minga_highlight, :parser_unavailable}
+      File.cp!(System.find_executable("cat"), path)
+      refute_receive {:minga_highlight, :parser_restarted}, 400
+    end
+
+    test "a restart that finds it gone schedules no retry", ctx do
+      path = Path.join(ctx.tmp_dir, "minga-parser")
+      File.cp!(System.find_executable("cat"), path)
+      server = start_manager(ctx, parser_path: path)
+      a = register(server, "lib/a.ex")
+      parse_round(server, a, 1)
+
+      File.rm!(path)
+      die(server, 1)
+      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, :parser_unavailable}, 2_000
+      refute Manager.available?(server)
+
+      File.cp!(System.find_executable("cat"), path)
+      refute_receive {:minga_highlight, :parser_restarted}, 600
+      refute_received {:minga_highlight, :parser_unavailable}
+
+      assert :ok = Manager.restart(server)
+      assert_receive {:minga_highlight, :parser_restarted}
+      assert {_token, :full} = await_snapshot(a)
+    end
+  end
+
   describe "a parser that stops answering" do
-    test "has its OS process killed and quarantines the buffer it was parsing", ctx do
+    test "has its OS process killed and turns syntax off for the buffer it was parsing", ctx do
       server = start_manager(ctx, stall_timeout_ms: 100)
       a = register(server, "lib/a.ex")
       b = register(server, "lib/b.ex")
@@ -356,7 +363,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       restart(server)
       assert_unhighlighted(a)
       assert {_token, :full} = await_snapshot(b)
-      assert restart_history(server) == []
+      assert syntax_off?(server, a)
     end
 
     test "a parse that answers in time is not killed", ctx do
@@ -408,7 +415,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       restart(server)
       assert_unhighlighted(a)
-      assert restart_history(server) == []
+      assert syntax_off?(server, a)
     end
   end
 
@@ -421,10 +428,10 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       answer_barrier(server)
       assert {_token, :full} = await_snapshot(a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
     end
 
-    test "quarantines the buffer after #{BufferRegistration.max_abandons()} in a row, so the re-parse cannot loop",
+    test "turns syntax off after #{BufferRegistration.max_abandons()} in a row, so the re-parse cannot loop",
          ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
@@ -436,23 +443,23 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       end
 
       refute_received {:snapshot_requested, ^a, _, _}
-      assert quarantined?(server, a)
-      assert restart_history(server) == []
+      assert syntax_off?(server, a)
 
       # The parser lives on, so the buffer is cleared and announced at once, not after a restart.
       assert_unhighlighted(a)
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "parses of lib/a.ex in a row without finishing them"
-      assert text =~ "until its next edit"
+      assert text =~ "until it is reopened or :reload-highlights runs"
       refute_received {:minga_highlight, :parser_restarted}
 
       edit(server, a, 2)
-      assert {_token, :full} = await_snapshot(a)
+      :sys.get_state(server)
+      refute_received {:snapshot_requested, ^a, _, _}
     end
   end
 
   describe "a parser that dies on a request" do
-    test "keeps the buffer's highlighting, refuses its requests, and answers the request nil",
+    test "answers the request nil, restarts, keeps the buffer's colors, and tries the next request",
          ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
@@ -463,83 +470,40 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       die(server, 139)
       assert Task.await(request) == nil
-      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-      assert text =~ "Parser crashed while answering a request for lib/a.ex"
-      assert text =~ "Its highlighting is kept"
-      assert restart_history(server) == []
-
-      restart(server)
-
-      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
-
-      parse_round(server, a, 1)
-      refute quarantined?(server, a)
-    end
-
-    # Every request waits for the parse that synchronizes it, and a completed parse clears parse strikes, so strikes
-    # cannot bound request deaths. The first request death refuses every later request instead.
-    test "repeated requests on the buffer cost one restart, not one per request", ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-      parse_round(server, a, 1)
-
-      request = Task.async(fn -> Manager.request_indent(a, 0, server) end)
-      fenced_request_written(server, a, 1)
-      die(server, 139)
-      assert Task.await(request) == nil
-      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{}}
-      restart(server)
-      parse_round(server, a, 1)
-
-      for sequence <- 2..5 do
-        edit(server, a, sequence)
-        parse_round(server, a, sequence)
-        assert Manager.request_indent(a, 0, server) == nil
-        refute InFlight.busy?(in_flight(server))
-      end
-
-      refute_received {:snapshot_requested, ^a, _, _}
+      assert_receive {:minga_highlight, :parser_crashed}
       refute_received {:minga_event, :log_message, _}
 
-      assert :ok = Manager.restart(server)
-      parse_round(server, a, 5)
-      request = Task.async(fn -> Manager.request_indent(a, 0, server) end)
-      fenced_request_written(server, a, 5)
-      Task.shutdown(request, :brutal_kill)
+      restart(server)
+      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _generation}}
+      parse_round(server, a, 1)
+      refute syntax_off?(server, a)
+
+      request = Task.async(fn -> Manager.request_indent(a, 0, server, 60_000) end)
+      fenced_request_written(server, a, 1)
+      answer_indent(server, 2)
+      assert Task.await(request, 1_000) == 2
     end
   end
 
   describe "a parser that dies on a snippet highlight" do
-    test "keeps every buffer's highlighting, is not charged, and does not highlight that snippet again",
+    test "answers :unavailable, keeps every buffer's colors, and tries the same snippet again",
          ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
-      {token, _} = await_snapshot(a)
-      send_snapshot(server, a, token, 1)
-      complete_parse(server, a)
-
+      parse_round(server, a, 1)
       source = "{\"deadly\": true}"
 
-      snippet =
-        Task.async(fn ->
-          Manager.highlight_source("json", source, server: server, timeout: 10_000)
-        end)
-
-      wait_for_head(server, &match?({:snippet, _key}, &1))
-
+      snippet = snippet_written(server, source)
       die(server, 134)
       assert Task.await(snippet) == :unavailable
       refute_received {:minga_event, :log_message, _}
-      assert restart_history(server) == []
 
       restart(server)
       assert {_token, :full} = await_snapshot(a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
 
-      assert Manager.highlight_source("json", source, server: server, timeout: 10_000) ==
-               :unavailable
-
-      refute InFlight.busy?(in_flight(server))
+      again = snippet_written(server, source)
+      Task.shutdown(again, :brutal_kill)
     end
   end
 
@@ -599,8 +563,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
   end
 
   describe "a parse that runs past its time budget" do
-    test "quarantines that buffer without a restart, admits the next one, and is not charged",
-         ctx do
+    test "turns that buffer's syntax off without a restart and admits the next one", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       b = register(server, "lib/b.ex")
@@ -613,7 +576,8 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       assert_unhighlighted(a)
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "Parser took longer than 2 seconds to parse lib/a.ex and stopped"
-      assert text =~ "until its next edit; other files keep theirs"
+      assert text =~ "until it is reopened or :reload-highlights runs; other files keep theirs"
+      assert text =~ "config :minga, parser_budgets: [parse_budget_ms: 6000]"
 
       # B is admitted at once, from the same parser process.
       {token, :full} = await_snapshot(b)
@@ -625,12 +589,13 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       refute_received {:minga_highlight, :parser_crashed}
       refute_received {:minga_highlight, :parser_restarted}
       refute_received {:parser_os_process_killed, _}
-      assert restart_history(server) == []
-      assert quarantined?(server, a)
+      assert syntax_off?(server, a)
       refute_received {:snapshot_requested, ^a, _, _}
+      refute_received {:minga_event, :log_message, _}
     end
 
-    test "the buffer is parsed again from a full snapshot on its next edit", ctx do
+    test "an edit does not parse the buffer again; registering it again and :parser-restart do",
+         ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       {token, :full} = await_snapshot(a)
@@ -640,10 +605,21 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       assert_unhighlighted(a)
 
       edit(server, a, 2)
+      :sys.get_state(server)
+      refute_received {:snapshot_requested, ^a, _, _}
+
+      _ = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
+      {token, :full} = await_snapshot(a)
+      send_snapshot(server, a, token, 2)
+      exceed_parse_budget(server, a)
+      answer_barrier(server)
+      assert_unhighlighted(a)
+
+      assert :ok = Manager.restart(server)
       {token, :full} = await_snapshot(a)
       send_snapshot(server, a, token, 2)
       complete_parse(server, a)
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
     end
 
     test "a waiting request for the buffer is answered nil at once", ctx do
@@ -662,37 +638,6 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
       exceed_parse_budget(server, a)
       assert Task.await(request, 1_000) == nil
-    end
-
-    test "#{BufferRegistration.max_strikes()} in a row on consecutive edits hold the buffer until :parser-restart",
-         ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-      strikes = BufferRegistration.max_strikes()
-
-      for sequence <- 1..strikes do
-        if sequence > 1, do: edit(server, a, sequence)
-        {token, :full} = await_snapshot(a)
-        send_snapshot(server, a, token, sequence)
-        exceed_parse_budget(server, a)
-        answer_barrier(server)
-        assert_unhighlighted(a)
-        assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-
-        if sequence == strikes do
-          assert text =~ "could not finish lib/a.ex #{strikes} times in a row"
-          assert text =~ "longer than 2 seconds"
-
-          # Reopening or restarting the parser does not help a file larger than the budget; raising it does.
-          assert text =~ "config :minga, parser_budgets: [parse_budget_ms: 6000]"
-          refute text =~ ":parser-restart"
-        end
-      end
-
-      edit(server, a, 100)
-      :sys.get_state(server)
-      refute_received {:snapshot_requested, ^a, _, _}
-      assert restart_history(server) == []
     end
 
     test "uses the budget the manager was started with in its message", ctx do
@@ -715,27 +660,10 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       # Past the plain stall timeout, still inside the parse's budget.
       refute_receive {:parser_os_process_killed, _}, 400
       complete_parse(server, a)
-      refute quarantined?(server, a)
-      assert restart_history(server) == []
+      refute syntax_off?(server, a)
     end
 
-    test "a budget_exceeded followed by its barrier costs one strike, and nothing is killed",
-         ctx do
-      server = start_manager(ctx, stall_timeout_ms: 300, parse_budget_ms: 20_000)
-      a = register(server, "lib/a.ex")
-      {token, :full} = await_snapshot(a)
-      send_snapshot(server, a, token, 1)
-
-      exceed_parse_budget(server, a)
-      assert strikes(server, a) == 1
-      answer_barrier(server)
-
-      refute_receive {:parser_os_process_killed, _}, 600
-      assert strikes(server, a) == 1
-      assert restart_history(server) == []
-    end
-
-    test "a parser that stops answering after a budget_exceeded is restarted without a second strike",
+    test "a parser that stops answering after a budget_exceeded is restarted, and the buffer is announced once",
          ctx do
       server = start_manager(ctx, stall_timeout_ms: 300, parse_budget_ms: 20_000)
       a = register(server, "lib/a.ex")
@@ -749,9 +677,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       # The barrier never comes: the stall timer, back to its plain timeout, kills the parser.
       assert_receive {:parser_os_process_killed, ^os_pid}, 2_000
       restart(server)
-      assert strikes(server, a) == 1
-      assert quarantined?(server, a)
-      assert restart_history(server) == []
+      assert syntax_off?(server, a)
       refute_received {:minga_event, :log_message, _}
     end
 
@@ -767,115 +693,56 @@ defmodule Minga.Parser.ManagerQuarantineTest do
       send(server, {port, {:data, <<Opcodes.budget_exceeded(), 1, id::32, 999::32>>}})
       :sys.get_state(server)
 
-      refute quarantined?(server, a)
+      refute syntax_off?(server, a)
       complete_parse(server, a)
       refute_received {:minga_event, :log_message, _}
     end
   end
 
   describe "a request that runs past its time budget" do
-    test "is answered nil at once, and #{BufferRegistration.max_slow_requests()} in a row refuse the buffer's requests",
+    test "is answered nil at once, the buffer's requests are never refused, and the next one reaches the parser",
          ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       parse_round(server, a, 1)
-      max = BufferRegistration.max_slow_requests()
 
-      for slow <- 1..max do
+      for _slow <- 1..5 do
         request = Task.async(fn -> Manager.request_indent(a, 0, server, 60_000) end)
         fenced_request_written(server, a, 1)
         exceed_request_budget(server)
         assert Task.await(request, 1_000) == nil
         answer_barrier(server)
-
-        if slow < max, do: refute_received({:minga_event, :log_message, _})
-      end
-
-      assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
-      assert text =~ "on #{max} requests in a row for lib/a.ex"
-      assert text =~ "Its highlighting is kept"
-      assert text =~ "config :minga, parser_budgets: [request_budget_ms: 2000]"
-      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _}}
-
-      # Refused requests do not reach the parser, and the buffer is still parsed.
-      assert Manager.request_indent(a, 0, server) == nil
-      refute_received {:snapshot_requested, ^a, _, _}
-      refute quarantined?(server, a)
-      assert restart_history(server) == []
-
-      edit(server, a, 2)
-      parse_round(server, a, 2)
-    end
-
-    test "a request the parser answers in between clears the count", ctx do
-      server = start_manager(ctx)
-      a = register(server, "lib/a.ex")
-      parse_round(server, a, 1)
-      max = BufferRegistration.max_slow_requests()
-
-      outcomes = List.duplicate(:slow, max - 1) ++ [:answered] ++ List.duplicate(:slow, max - 1)
-
-      for outcome <- outcomes do
-        request = Task.async(fn -> Manager.request_indent(a, 0, server, 60_000) end)
-        fenced_request_written(server, a, 1)
-
-        case outcome do
-          :slow ->
-            exceed_request_budget(server)
-            assert Task.await(request, 1_000) == nil
-
-          :answered ->
-            answer_indent(server, 2)
-            assert Task.await(request, 1_000) == 2
-        end
-
-        answer_barrier(server)
       end
 
       refute_received {:minga_event, :log_message, _}
+      refute_received {:minga_highlight, {:syntax_unavailable, ^a, _}}
+      refute syntax_off?(server, a)
+
       request = Task.async(fn -> Manager.request_indent(a, 0, server, 60_000) end)
       fenced_request_written(server, a, 1)
-      Task.shutdown(request, :brutal_kill)
+      answer_indent(server, 2)
+      assert Task.await(request, 1_000) == 2
     end
   end
 
   describe "a snippet highlight that runs past its time budget" do
-    test "answers :unavailable, is not charged, and is not highlighted again", ctx do
+    test "answers :unavailable without a restart, and the same snippet is tried again", ctx do
       server = start_manager(ctx)
       source = "[[[[[[[[[[[[[[[[[[[["
 
-      snippet =
-        Task.async(fn ->
-          Manager.highlight_source("json", source, server: server, timeout: 10_000)
-        end)
-
-      wait_for_head(server, &match?({:snippet, _key}, &1))
+      snippet = snippet_written(server, source)
       %{port: %{handle: port}, snippets: snippets} = :sys.get_state(server)
       [buffer_id] = Map.keys(snippets.pending)
       send(server, {port, {:data, <<Opcodes.budget_exceeded(), 0, buffer_id::32, 1::32>>}})
 
       assert Task.await(snippet, 1_000) == :unavailable
+      # The stopped snippet's barrier, then the barrier of the command that closes its buffer.
       answer_barrier(server)
-      assert restart_history(server) == []
+      answer_barrier(server)
       refute_received {:minga_highlight, :parser_restarted}
 
-      assert Manager.highlight_source("json", source, server: server, timeout: 10_000) ==
-               :unavailable
-    end
-
-    test "is remembered even when its caller stopped waiting", ctx do
-      server = start_manager(ctx)
-      source = "[[[[[[[[[[[[[[[[[[[[["
-
-      assert Manager.highlight_source("json", source, server: server, timeout: 1) == :timeout
-      %{port: %{handle: port}, snippets: snippets} = :sys.get_state(server)
-      buffer_id = snippets.next_buffer_id - 1
-      wait_for_head(server, &match?({:snippet, _key}, &1))
-      send(server, {port, {:data, <<Opcodes.budget_exceeded(), 0, buffer_id::32, 1::32>>}})
-      :sys.get_state(server)
-
-      assert Manager.highlight_source("json", source, server: server, timeout: 10_000) ==
-               :unavailable
+      again = snippet_written(server, source)
+      Task.shutdown(again, :brutal_kill)
     end
   end
 
@@ -912,7 +779,7 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
         assert Manager.available?(server)
         refute_received {:minga_highlight, :parser_crashed}
-        assert restart_history(server) == []
+        assert backoff(server) == 100
       after
         System.cmd("kill", ["-CONT", Integer.to_string(os_pid)])
       end
@@ -1110,20 +977,24 @@ defmodule Minga.Parser.ManagerQuarantineTest do
 
   defp in_flight(server), do: :sys.get_state(server).work.in_flight
 
-  defp strikes(server, buffer) do
+  defp backoff(server), do: :sys.get_state(server).port.backoff_ms
+
+  defp syntax_off?(server, buffer) do
     {:ok, registration} =
       Minga.Parser.BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
 
-    registration.strikes
+    BufferRegistration.syntax_off?(registration)
   end
 
-  defp restart_history(server), do: :sys.get_state(server).port.restart_timestamps
+  # Waits for the manager to write a snippet highlight, then lets the caller go.
+  defp snippet_written(server, source) do
+    snippet =
+      Task.async(fn ->
+        Manager.highlight_source("json", source, server: server, timeout: 10_000)
+      end)
 
-  defp quarantined?(server, buffer) do
-    {:ok, registration} =
-      Minga.Parser.BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
-
-    BufferRegistration.quarantined?(registration)
+    wait_for_head(server, &match?({:snippet, _key}, &1))
+    snippet
   end
 
   # A log_message event frame, 60 KB long, which the manager forwards when cat echoes it back.
