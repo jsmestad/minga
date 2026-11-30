@@ -1790,7 +1790,7 @@ func TestAgentChatShortcutTogglesLatestToolBlockIgnoresZeroID(t *testing.T) {
 }
 
 func TestAgentAnimationCueChangesAcrossFrames(t *testing.T) {
-	model := New(80, 24, nil)
+	model := animatedModel(80, 24)
 	model.agent.animationFrame = 0
 	first := ansi.Strip(model.renderAgentStatusBadge(1))
 	model.agent.animationFrame = 1

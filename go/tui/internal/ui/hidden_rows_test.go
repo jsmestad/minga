@@ -169,7 +169,8 @@ func TestTogglingATenThousandLineFoldDoesNoPerRowWork(t *testing.T) {
 	open := plainShape(lines)
 	closed := foldShape(open, first, last)
 	window := foldWindow(open, 18)
-	model := applyTo(t, New(40, 12, nil), beginFrame(1, 0), testThemeCommand(), protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, commitFrame(1))
+	// The committed paint is the subject here; TestFoldRevealOfATenThousandRowFoldFetchesOnlyTheViewport covers the reveal.
+	model := applyTo(t, withoutMotion(New(40, 12, nil)), beginFrame(1, 0), testThemeCommand(), protocol.Command{Kind: protocol.CommandWindowContent, Window: window}, commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeApplied {
 		t.Fatalf("keyframe was not applied: %v", model.lastFrameOutcome)
 	}
