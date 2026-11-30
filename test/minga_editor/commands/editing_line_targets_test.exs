@@ -42,10 +42,7 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
         "javascript"
       )
 
-    state = %{
-      state
-      | parser: ParserState.accept_injection_ranges(state.parser, %{buffer => [injection]})
-    }
+    deliver_injection_ranges(buffer, [injection])
 
     assert Editing.execute(state, :comment_visual_selection) == state
     assert BufferProcess.content(buffer) == "outside\n  // alpha\n  // beta\nuntouched"
@@ -64,15 +61,16 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
       InjectionRange.new(0, html_end, "html")
     ]
 
+    deliver_injection_ranges(buffer, ranges)
     BufferProcess.move_to(buffer, {2, 0})
-    state = buffer |> command_state() |> with_injection_ranges(buffer, ranges)
+    state = command_state(buffer)
     assert Editing.execute(state, :comment_line) == state
 
     assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(2) ==
              "/* p { color: red; }"
 
+    # The ranges describe the text before that comment; the buffer reads the first line through the edit.
     BufferProcess.move_to(buffer, {0, 0})
-    state = buffer |> command_state() |> with_injection_ranges(buffer, ranges)
     assert Editing.execute(state, :comment_line) == state
     assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(0) == "<!-- <div>"
   end
@@ -104,9 +102,19 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     assert BufferProcess.cursor(buffer) == {1, 2}
   end
 
-  defp with_injection_ranges(state, buffer, ranges),
-    do: %{
-      state
-      | parser: ParserState.accept_injection_ranges(state.parser, %{buffer => ranges})
-    }
+  # The ranges of one completed parse of the buffer's current text, as the parser delivers them.
+  defp deliver_injection_ranges(buffer, ranges) do
+    generation = make_ref()
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+    parse = {generation, 1, sequence}
+    lines = List.to_tuple(List.duplicate("", BufferProcess.line_count(buffer)))
+
+    for delivery <- [
+          {:registered, generation},
+          {:result, parse, {:line_spans, lines}},
+          {:result, parse, {:injections, ranges}},
+          {:result, parse, :parse_complete}
+        ],
+        do: :ok = BufferProcess.deliver_syntax(buffer, delivery)
+  end
 end

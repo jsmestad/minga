@@ -3,6 +3,7 @@ defmodule Minga.Buffer.SyntaxTest do
 
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Syntax
+  alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
 
   # One record of capture `id` per line, or none for `nil`.
@@ -38,6 +39,18 @@ defmodule Minga.Buffer.SyntaxTest do
     |> accepted!()
   end
 
+  @ranges [%InjectionRange{start_byte: 4, end_byte: 9, language: "markdown"}]
+
+  # The stored syntax with the injection ranges and conceals of its parse.
+  defp with_outputs(generation) do
+    generation
+    |> stored()
+    |> Syntax.accept_injections({generation, 3, 5}, @ranges)
+    |> accepted!()
+    |> Syntax.accept_conceals({generation, 3, 5})
+    |> accepted!()
+  end
+
   # Every state of a buffer's syntax, built only through its transitions.
   defp buffer_states(generation) do
     stored = stored(generation)
@@ -47,6 +60,7 @@ defmodule Minga.Buffer.SyntaxTest do
     %{
       registered: Syntax.for_registration(generation),
       stored: stored,
+      outputs: with_outputs(generation),
       settled: settled,
       cleared: cleared,
       restarted: Syntax.reset_parser_version(settled),
@@ -75,6 +89,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: [:same_sequence, :newer_sequence, :older_sequence, :older_version],
               stored: [:same_sequence, :newer_sequence],
+              outputs: [:same_sequence, :newer_sequence],
               settled: [:same_sequence, :newer_sequence],
               cleared: [:same_sequence, :newer_sequence],
               restarted: [:same_sequence, :newer_sequence, :older_version],
@@ -99,6 +114,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: :stale,
               stored: :stale,
+              outputs: :stale,
               settled: :stale,
               cleared: :stale,
               restarted: :stale,
@@ -120,6 +136,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: :settles,
               stored: :settles,
+              outputs: :settles,
               settled: :settles,
               cleared: :settles,
               restarted: :settles,
@@ -144,6 +161,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: false,
               stored: false,
+              outputs: false,
               settled: true,
               cleared: true,
               restarted: false,
@@ -158,6 +176,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: :reset,
               stored: :reset,
+              outputs: :reset,
               settled: :reset,
               cleared: :reset,
               restarted: :reset,
@@ -184,6 +203,7 @@ defmodule Minga.Buffer.SyntaxTest do
             each_state(%{
               registered: :cleared,
               stored: :cleared,
+              outputs: :cleared,
               settled: :cleared,
               cleared: :cleared,
               restarted: :cleared,
@@ -203,6 +223,147 @@ defmodule Minga.Buffer.SyntaxTest do
             assert cleared.sequence == syntax.sequence
         end
       end
+    end
+  end
+
+  describe "injection ranges and conceals" do
+    # Deltas that stand for buffer edits: `from` and `to` name the change sequences.
+    defp edits_from(log), do: fn from, to -> Map.get(log, {from, to}, :unavailable) end
+
+    defp byte_delta(start, remove, text),
+      do: EditDelta.replacement(start, start + remove, {0, 0}, {0, 0}, text, {0, 0})
+
+    test "only the parse whose records the store holds, before it completes, gives ranges and conceals, in every state" do
+      # Each row is a parse of the current generation, {version, parsed sequence}, or one of another generation.
+      rows = [
+        same_parse: {3, 5},
+        older_sequence: {3, 4},
+        newer_sequence: {4, 6},
+        older_version: {2, 5},
+        foreign: :foreign
+      ]
+
+      ranges = [%InjectionRange{start_byte: 0, end_byte: 2, language: "heex"}]
+
+      for {tag, syntax, generation, taken} <-
+            each_state(%{
+              registered: [],
+              stored: [:same_parse],
+              outputs: [:same_parse],
+              settled: [],
+              cleared: [],
+              restarted: [],
+              freed: []
+            }),
+          {row, at} <- rows do
+        parse =
+          if at == :foreign, do: {make_ref(), 3, 5}, else: Tuple.insert_at(at, 0, generation)
+
+        expected = if row in taken, do: :accepted, else: :stale
+
+        injected = Syntax.accept_injections(syntax, parse, ranges)
+        concealed = Syntax.accept_conceals(syntax, parse)
+
+        assert {tag, row, outcome_of(injected), outcome_of(concealed)} ==
+                 {tag, row, expected, expected}
+
+        with {:accepted, injected} <- injected, {:accepted, concealed} <- concealed do
+          assert {tag, row, injected.injections, Syntax.concealed?(concealed)} ==
+                   {tag, row, ranges, true}
+
+          assert Syntax.line_store(injected) == Syntax.line_store(syntax)
+        end
+      end
+    end
+
+    test "the completion of the parse the store holds keeps what it sent and withdraws what came from an earlier parse" do
+      generation = make_ref()
+      earlier = with_outputs(generation)
+      next = {generation, 4, 6}
+      next_stored = earlier |> Syntax.accept_result(next, lines([1]), 6) |> accepted!()
+
+      # Before the next parse completes, the earlier parse's ranges and conceals stay.
+      assert {next_stored.injections, Syntax.concealed?(next_stored)} == {@ranges, true}
+
+      none = next_stored |> Syntax.accept_completion(next) |> accepted!()
+      assert {none.injections, Syntax.concealed?(none)} == {[], false}
+
+      ranges = [%InjectionRange{start_byte: 0, end_byte: 3, language: "css"}]
+
+      only_ranges =
+        next_stored
+        |> Syntax.accept_injections(next, ranges)
+        |> accepted!()
+        |> Syntax.accept_completion(next)
+        |> accepted!()
+
+      assert {only_ranges.injections, Syntax.concealed?(only_ranges)} == {ranges, false}
+
+      only_conceals =
+        next_stored
+        |> Syntax.accept_conceals(next)
+        |> accepted!()
+        |> Syntax.accept_completion(next)
+        |> accepted!()
+
+      assert {only_conceals.injections, Syntax.concealed?(only_conceals)} == {[], true}
+
+      # A completion whose records never reached the store says nothing about the outputs the store's parse sent.
+      kept = earlier |> Syntax.accept_completion(next) |> accepted!()
+      assert {kept.injections, Syntax.concealed?(kept)} == {@ranges, true}
+    end
+
+    test "a registration, an unregistration, a cleared syntax and a parser restart withdraw ranges and conceals" do
+      generation = make_ref()
+      outputs = with_outputs(generation)
+      {:ok, cleared} = Syntax.clear_syntax(outputs, generation)
+
+      for {transition, syntax} <- [
+            registered: Syntax.for_registration(make_ref()),
+            unregistered: Syntax.new(),
+            cleared: cleared,
+            restarted: Syntax.reset_parser_version(outputs)
+          ] do
+        assert {transition, syntax.injections, Syntax.concealed?(syntax)} ==
+                 {transition, [], false}
+      end
+    end
+
+    test "the language at a position of the current text is read through the edits since the ranges' text" do
+      generation = make_ref()
+      # The ranges describe the text at change 5: bytes 4 to 9 are Markdown.
+      syntax = with_outputs(generation)
+      # Change 6 inserted three bytes at byte 0, so the Markdown region now starts at byte 7.
+      edits = edits_from(%{{5, 6} => {:ok, [byte_delta(0, 0, "abc")]}, {5, 5} => {:ok, []}})
+
+      assert Syntax.injected_language_at(syntax, 5, 5, edits) == "markdown"
+      assert Syntax.injected_language_at(syntax, 5, 6, edits) == nil
+      assert Syntax.injected_language_at(syntax, 7, 6, edits) == "markdown"
+      assert Syntax.injected_language_at(syntax, 11, 6, edits) == "markdown"
+      assert Syntax.injected_language_at(syntax, 12, 6, edits) == nil
+
+      # Without the edits the language is unknown, and with no ranges there is none.
+      assert Syntax.injected_language_at(syntax, 7, 7, edits) == nil
+      assert Syntax.injected_language_at(stored(generation), 5, 5, edits) == nil
+    end
+
+    test "a later parse's records leave the ranges at the text they describe" do
+      generation = make_ref()
+
+      syntax =
+        generation
+        |> with_outputs()
+        |> Syntax.accept_result({generation, 4, 6}, lines([1]), 6)
+        |> accepted!()
+
+      edits = edits_from(%{{5, 6} => {:ok, [byte_delta(0, 0, "abc")]}})
+      assert Syntax.injected_language_at(syntax, 7, 6, edits) == "markdown"
+    end
+
+    test "the publication carries no injection ranges" do
+      published = Syntax.for_publication(with_outputs(make_ref()))
+      assert published.injections == []
+      assert Syntax.concealed?(published)
     end
   end
 

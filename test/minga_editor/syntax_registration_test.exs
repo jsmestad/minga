@@ -9,7 +9,9 @@ defmodule MingaEditor.SyntaxRegistrationTest do
 
   use Minga.Test.EditorCase, async: true
 
+  alias Minga.Buffer.Syntax
   alias Minga.Core.Decorations
+  alias Minga.Test.HeadlessPort
   alias Minga.Session.BufferEntry
   alias Minga.Session.Pane
   alias Minga.Session.Snapshot
@@ -66,20 +68,58 @@ defmodule MingaEditor.SyntaxRegistrationTest do
         message: "the parse never reported folds"
       )
 
-      # No bundled query conceals, so the conceal spans arrive as the parser would send them.
-      send(
-        ctx.editor,
-        {:minga_highlight,
-         {:conceal_spans, ctx.buffer, [%{start_byte: 0, end_byte: 9, replacement: ""}]}}
-      )
+      # No bundled query conceals, so the buffer takes them from a newer parse of the same text, as the parser sends it.
+      {generation, version, sequence} = Syntax.parse(Minga.Buffer.syntax(ctx.buffer))
+      parse = {generation, version + 1, sequence}
+      lines = List.to_tuple(List.duplicate("", Minga.Buffer.line_count(ctx.buffer)))
+      :ok = Minga.Buffer.deliver_syntax(ctx.buffer, {:result, parse, {:line_spans, lines}})
 
-      _ = editor_state(ctx)
+      :ok =
+        Minga.Buffer.deliver_syntax(
+          ctx.buffer,
+          {:result, parse, {:conceals, [%{start_byte: 0, end_byte: 9, replacement: ""}]}}
+        )
+
       assert Decorations.has_conceal_ranges?(Minga.Buffer.decorations(ctx.buffer))
 
       send_ex_sync(ctx, "setf text")
 
+      # The parser tells the buffer it is unregistered; the buffer takes its conceals off.
+      unconcealed? = fn _state ->
+        not Decorations.has_conceal_ranges?(Minga.Buffer.decorations(ctx.buffer))
+      end
+
+      wait_until(ctx, unconcealed?, message: "the buffer kept its tree-sitter conceals")
+
       assert fold_ranges(editor_state(ctx), ctx.buffer) == []
-      refute Decorations.has_conceal_ranges?(Minga.Buffer.decorations(ctx.buffer))
+    end
+  end
+
+  describe "tree-sitter conceals" do
+    test "conceals the buffer places draw a frame, and show at the characters they name" do
+      ctx = open_file("sample.ex", @source)
+
+      # A newer parse of the same text, as the parser sends it; no bundled query conceals. Its line spans draw a frame
+      # first, which this waits out, so the next frame is the conceals' own.
+      {generation, version, sequence} = Syntax.parse(Minga.Buffer.syntax(ctx.buffer))
+      parse = {generation, version + 1, sequence}
+      lines = List.to_tuple(List.duplicate("", Minga.Buffer.line_count(ctx.buffer)))
+      ref = HeadlessPort.prepare_await(ctx.port)
+      :ok = Minga.Buffer.deliver_syntax(ctx.buffer, {:result, parse, {:line_spans, lines}})
+      {:ok, _frame} = HeadlessPort.collect_frame(ref, 5_000)
+
+      # "first" on line 1, away from the cursor, shows as "F".
+      first = byte_size("defmodule Sample do\n  def ")
+      conceal = %{start_byte: first, end_byte: first + byte_size("first"), replacement: "F"}
+      ref = HeadlessPort.prepare_await(ctx.port)
+      :ok = Minga.Buffer.deliver_syntax(ctx.buffer, {:result, parse, {:conceals, [conceal]}})
+      assert {:ok, _frame} = HeadlessPort.collect_frame(ref, 5_000)
+
+      # A frame for a decoration change alone does not recompose the retained rows yet, before or after #4568, so
+      # the next input's frame is the one that shows the conceal.
+      send_key_sync(ctx, 0)
+      rows = Enum.map(0..(ctx.height - 1), &screen_row(ctx, &1))
+      assert Enum.any?(rows, &(&1 =~ "def F(a)")), Enum.join(rows, "\n")
     end
   end
 

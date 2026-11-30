@@ -206,4 +206,110 @@ defmodule Minga.Buffer.EditDeltaTest do
       assert EditDelta.clamp_line_ranges([{0, 3}], 0) == [{0, 0}]
     end
   end
+
+  describe "byte_before_edits/2 and shift_byte_range/2" do
+    # A byte edit: replace `remove` bytes at `start` with `text`. Positions are unused by the byte functions.
+    defp byte_delta(start, remove, text),
+      do: EditDelta.replacement(start, start + remove, {0, 0}, {0, 0}, text, {0, 0})
+
+    # The text as the origin of each byte: `{:old, index}` for a byte of the text before every edit, `:new` for an
+    # inserted one.
+    defp apply_edit_to_model(model, %EditDelta{} = delta) do
+      inserted = List.duplicate(:new, byte_size(delta.inserted_text))
+      Enum.take(model, delta.start_byte) ++ inserted ++ Enum.drop(model, delta.old_end_byte)
+    end
+
+    # Edits that each change something: a non-empty insertion or a non-empty removal.
+    defp byte_edits(initial_size) do
+      gen all(
+            steps <-
+              list_of({integer(0..1000), integer(0..4), string(:alphanumeric, max_length: 3)},
+                max_length: 6
+              )
+          ) do
+        {deltas, _size} =
+          Enum.reduce(steps, {[], initial_size}, fn {at, remove, text}, {acc, size} ->
+            start = rem(at, size + 1)
+            remove = min(remove, size - start)
+            remove = if remove == 0 and text == "", do: min(1, size - start), else: remove
+            text = if remove == 0 and text == "", do: "x", else: text
+            {[byte_delta(start, remove, text) | acc], size - remove + byte_size(text)}
+          end)
+
+        Enum.reverse(deltas)
+      end
+    end
+
+    test "a byte after an edit moves back by the edit's growth; a byte inside inserted text maps to its start" do
+      deltas = [byte_delta(4, 2, "abcde")]
+
+      assert EditDelta.byte_before_edits(deltas, 2) == 2
+      assert EditDelta.byte_before_edits(deltas, 4) == 4
+      assert EditDelta.byte_before_edits(deltas, 6) == 4
+      assert EditDelta.byte_before_edits(deltas, 9) == 6
+      assert EditDelta.byte_before_edits(deltas, 12) == 9
+      assert EditDelta.byte_before_edits([], 7) == 7
+    end
+
+    test "a range moves with an edit before it, stays for one after it and is touched by one inside it" do
+      range = {10, 20}
+
+      assert EditDelta.shift_byte_range([byte_delta(2, 3, "")], range) == {7, 17}
+      assert EditDelta.shift_byte_range([byte_delta(10, 0, "ab")], range) == {12, 22}
+      assert EditDelta.shift_byte_range([byte_delta(20, 0, "ab")], range) == {10, 20}
+      assert EditDelta.shift_byte_range([byte_delta(25, 1, "")], range) == {10, 20}
+      assert EditDelta.shift_byte_range([byte_delta(15, 0, "ab")], range) == :touched
+      assert EditDelta.shift_byte_range([byte_delta(19, 2, "")], range) == :touched
+      assert EditDelta.shift_byte_range([byte_delta(8, 3, "")], range) == :touched
+
+      assert EditDelta.shift_byte_range([byte_delta(2, 3, ""), byte_delta(15, 1, "")], range) ==
+               :touched
+    end
+
+    property "a byte the edits kept maps back to its own byte" do
+      check all(
+              size <- integer(0..40),
+              deltas <- byte_edits(size)
+            ) do
+        model =
+          Enum.reduce(
+            deltas,
+            Enum.map(0..(size - 1)//1, &{:old, &1}),
+            &apply_edit_to_model(&2, &1)
+          )
+
+        model
+        |> Enum.with_index()
+        |> Enum.each(fn
+          {{:old, index}, offset} -> assert EditDelta.byte_before_edits(deltas, offset) == index
+          {:new, offset} -> assert EditDelta.byte_before_edits(deltas, offset) in 0..size
+        end)
+      end
+    end
+
+    property "a range is carried to the same bytes, or is touched exactly when the edits changed or split it" do
+      check all(
+              size <- integer(1..40),
+              first <- integer(0..(size - 1)),
+              length <- integer(1..(size - first)),
+              deltas <- byte_edits(size)
+            ) do
+        model =
+          Enum.reduce(deltas, Enum.map(0..(size - 1), &{:old, &1}), &apply_edit_to_model(&2, &1))
+
+        expected = Enum.map(first..(first + length - 1), &{:old, &1})
+
+        intact_at =
+          case Enum.find_index(model, &(&1 == {:old, first})) do
+            nil -> nil
+            at -> if Enum.slice(model, at, length) == expected, do: at
+          end
+
+        case EditDelta.shift_byte_range(deltas, {first, first + length}) do
+          :touched -> assert intact_at == nil
+          {at, stop} -> assert {at, stop} == {intact_at, intact_at + length}
+        end
+      end
+    end
+  end
 end

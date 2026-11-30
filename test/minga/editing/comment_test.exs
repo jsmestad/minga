@@ -19,57 +19,34 @@ defmodule Minga.Editing.CommentTest do
     end
   end
 
-  # ── comment_prefix_at/4 ───────────────────────────────────────────────────
+  # ── comment_prefix_in/3 ───────────────────────────────────────────────────
 
-  describe "comment_prefix_at/4" do
+  describe "comment_prefix_in/3" do
     defp stub_token_resolver(:javascript), do: "// "
     defp stub_token_resolver(:html), do: "<!-- "
     defp stub_token_resolver(:elixir), do: "# "
     defp stub_token_resolver(_), do: nil
 
-    test "returns default token comment when no injection ranges" do
-      assert Comment.comment_prefix_at("# ", 50, [], &stub_token_resolver/1) == "# "
+    test "outside any injected region the buffer's own comment token decides" do
+      assert Comment.comment_prefix_in("<!-- ", nil, &stub_token_resolver/1) == "<!-- "
+      assert Comment.comment_prefix_in(nil, nil, &stub_token_resolver/1) == "# "
     end
 
-    test "returns injection language comment when inside an injection range" do
-      ranges = [
-        %{start_byte: 100, end_byte: 200, language: "javascript"}
-      ]
-
-      assert Comment.comment_prefix_at("<!-- ", 150, ranges, &stub_token_resolver/1) == "// "
+    test "inside an injected region the injected language's comment token decides" do
+      assert Comment.comment_prefix_in("<!-- ", "javascript", &stub_token_resolver/1) == "// "
     end
 
-    test "returns default token when outside injection ranges" do
-      ranges = [
-        %{start_byte: 100, end_byte: 200, language: "javascript"}
-      ]
-
-      assert Comment.comment_prefix_at("<!-- ", 50, ranges, &stub_token_resolver/1) == "<!-- "
+    test "an injected language with no comment token falls back to the default prefix" do
+      # The stub knows no comment token for :ok.
+      assert Comment.comment_prefix_in("<!-- ", "ok", &stub_token_resolver/1) == "# "
     end
 
-    test "the innermost of nested injection ranges decides, in the parser's deepest-first order" do
-      # A Markdown HTML block (depth 1) whose <style> holds CSS (depth 2): the parser sends the CSS range first.
-      ranges = [
-        %{start_byte: 13, end_byte: 32, language: "css"},
-        %{start_byte: 0, end_byte: 48, language: "html"}
-      ]
+    test "an injected language no module knows falls back to the buffer's own token" do
+      # Built at runtime so no module can have created the atom: an atom literal anywhere in the suite would make the
+      # name "known" and the result would depend on which test modules loaded first.
+      unknown = "unknown_language_#{System.unique_integer([:positive])}"
 
-      resolver = fn
-        :css -> "/* "
-        lang -> stub_token_resolver(lang)
-      end
-
-      assert Comment.comment_prefix_at(nil, 14, ranges, resolver) == "/* "
-      assert Comment.comment_prefix_at(nil, 2, ranges, resolver) == "<!-- "
-      assert Comment.comment_prefix_at(nil, 60, ranges, resolver) == "# "
-    end
-
-    test "falls back to default for unknown injection language" do
-      ranges = [
-        %{start_byte: 0, end_byte: 100, language: "nonexistent_language_xyz"}
-      ]
-
-      assert Comment.comment_prefix_at("# ", 50, ranges, &stub_token_resolver/1) == "# "
+      assert Comment.comment_prefix_in("<!-- ", unknown, &stub_token_resolver/1) == "<!-- "
     end
   end
 

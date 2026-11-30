@@ -8,6 +8,7 @@ defmodule Minga.Parser.ManagerTest do
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Buffer.Syntax
   alias Minga.Events.BufferSyntaxEvent
+  alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.EventCorrelation
@@ -250,6 +251,64 @@ defmodule Minga.Parser.ManagerTest do
 
       assert_receive {:deliver_syntax, {:result, {_generation, 2, _sequence}, {:line_spans, {}}}},
                      2_000
+    end
+
+    test "a parse's injection ranges and conceals reach the buffer with its correlation, before its completion" do
+      # cat accepts writes without completing a parse, so the test sends each parser event.
+      server = start_parser_manager(parser_path: System.find_executable("cat"))
+      :ok = Manager.subscribe(server)
+      buffer = start_snapshot_provider()
+
+      %EventCorrelation{generation: generation} =
+        Manager.register_buffer_correlated(buffer, %BufferConfig{language: "elixir"},
+          server: server
+        )
+
+      id = Manager.buffer_id(buffer, server)
+      assert_receive {:snapshot_requested, ^buffer, :full, manager, token}, 2_000
+      send_snapshot(manager, buffer, token, "x = ~H\"<p/>\"\n")
+      %{port: %{handle: port}} = :sys.get_state(server)
+
+      send_parse_line_spans(manager, port, id, 1)
+
+      send(
+        manager,
+        {port,
+         {:data, <<Opcodes.injection_ranges(), id::32, 1::32, 5::32, 11::32, 4::16, "heex">>}}
+      )
+
+      send(
+        manager,
+        {port,
+         {:data, <<Opcodes.conceal_spans(), id::32, 1::32, 1::32, 0::32, 1::32, 1::16, "y">>}}
+      )
+
+      send_parse_complete(manager, port, id, 1)
+
+      parse = {generation, 1, 1}
+      assert_receive {:syntax_delivered, ^buffer, {:result, ^parse, {:line_spans, {}}}}, 2_000
+
+      assert_receive {:syntax_delivered, ^buffer,
+                      {:result, ^parse,
+                       {:injections,
+                        [%InjectionRange{start_byte: 5, end_byte: 11, language: "heex"}]}}},
+                     2_000
+
+      assert_receive {:syntax_delivered, ^buffer,
+                      {:result, ^parse,
+                       {:conceals, [%{start_byte: 0, end_byte: 1, replacement: "y"}]}}},
+                     2_000
+
+      assert_receive {:syntax_delivered, ^buffer, {:result, ^parse, :parse_complete}}, 2_000
+
+      assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
+                     2_000
+
+      refute_received {:minga_highlight,
+                       {:buffer_event, ^buffer, _correlation, {:injection_ranges, _}}}
+
+      refute_received {:minga_highlight,
+                       {:buffer_event, ^buffer, _correlation, {:conceal_spans, _}}}
     end
 
     test "parser-side parse failure emits completion and leaves the registration pumpable" do

@@ -6,7 +6,6 @@ defmodule MingaEditor.HighlightSync do
   """
 
   alias Minga.Buffer
-  alias Minga.Core.Decorations
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.PrettifySymbolsEffect
@@ -276,7 +275,6 @@ defmodule MingaEditor.HighlightSync do
 
     state =
       state
-      |> forget_replaced_registration(buf_pid, correlation)
       |> record_registration(buf_pid, correlation)
       |> put_highlight(buf_pid, highlight)
 
@@ -299,21 +297,8 @@ defmodule MingaEditor.HighlightSync do
     end
   end
 
-  # A buffer registered again with the same configuration keeps its generation and its reported regions. A new
-  # generation means the parser sees a new buffer, so the regions of the old one no longer describe it.
-  @spec forget_replaced_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
-          EditorState.t()
-  defp forget_replaced_registration(state, buf_pid, correlation) do
-    if MingaEditor.State.Parser.registration_generation(state.parser, buf_pid) ==
-         correlation.generation do
-      state
-    else
-      %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buf_pid)}
-    end
-  end
-
-  # Fold ranges, conceals and injected regions are taken only for this registration, from parses no older than the
-  # one the reply names. The buffer's syntax is the buffer's own and arrives on :buffer_syntax_changed.
+  # Fold ranges are taken only for this registration, from parses no older than the one the reply names. The
+  # buffer's syntax, injected regions and conceals are the buffer's own; its syntax arrives on :buffer_syntax_changed.
   @spec record_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
           EditorState.t()
   defp record_registration(state, buf_pid, correlation) do
@@ -328,8 +313,8 @@ defmodule MingaEditor.HighlightSync do
     %{state | parser: parser}
   end
 
-  # A buffer that had a highlight loses everything its parses produced: injected regions, folds and conceals. The
-  # plain highlight has no span, so scheduling prettification clears its prettify conceals too.
+  # A buffer that had a highlight loses its folds here. Unregistered, the buffer drops its own injected regions and
+  # conceals. The plain highlight has no span, so scheduling prettification clears its prettify conceals too.
   @spec without_syntax(EditorState.t(), pid()) :: EditorState.t()
   defp without_syntax(state, buffer) do
     had_presentation? = Map.has_key?(state.parser.highlighting.highlights, buffer)
@@ -337,27 +322,19 @@ defmodule MingaEditor.HighlightSync do
     :ok = ParserManager.unregister_buffer(buffer, state.parser.parser_manager)
 
     # Face overrides belong to the buffer, not to its parses, so they stay.
-    parser =
-      state.parser
-      |> MingaEditor.State.Parser.forget_injection_ranges(buffer)
-      |> MingaEditor.State.Parser.forget_registration(buffer)
+    parser = MingaEditor.State.Parser.forget_registration(state.parser, buffer)
 
     state =
       %{state | parser: parser}
       |> put_highlight(buffer, Highlight.from_theme(state.appearance.theme))
 
     if had_presentation?,
-      do: state |> without_parse_results(buffer) |> PrettifySymbolsEffect.schedule(buffer),
+      do: state |> without_fold_ranges(buffer) |> PrettifySymbolsEffect.schedule(buffer),
       else: state
   end
 
-  @spec without_parse_results(EditorState.t(), pid()) :: EditorState.t()
-  defp without_parse_results(state, buffer) do
-    :ok =
-      Buffer.batch_decorations_by_byte(buffer, fn decorations, _position_at ->
-        Decorations.remove_conceal_group(decorations, :ts_conceal)
-      end)
-
+  @spec without_fold_ranges(EditorState.t(), pid()) :: EditorState.t()
+  defp without_fold_ranges(state, buffer) do
     windows = state.workspace.windows
 
     cleared =

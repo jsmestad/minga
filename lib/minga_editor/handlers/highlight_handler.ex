@@ -5,9 +5,10 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   `dispatch/2` applies parser state first, then actions in list order. The
   buffer process owns each buffer's syntax: the Editor's copy adopts what the
   buffer publishes on `:buffer_syntax_changed` and accepts or rejects no parse
-  result. Fold ranges, conceals and injected regions still come from the
-  parser, gated on the registration the Editor recorded
-  (`MingaEditor.State.Parser`). Rendering, conceal updates, prettification,
+  result. The buffer also keeps the injected regions and places the tree-sitter
+  conceals; `:buffer_conceals_changed` only draws a frame. Fold ranges still
+  come from the parser, gated on the registration the Editor recorded
+  (`MingaEditor.State.Parser`). Rendering, prettification,
   parser logs, and eviction timers all execute from the Editor process;
   `Process.send_after/3` therefore targets the process that receives the timer.
 
@@ -17,10 +18,8 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   while stale or unknown messages are ignored.
   """
 
-  alias Minga.Buffer
   alias Minga.Buffer.Syntax
-  alias Minga.Core.Decorations
-  alias Minga.Core.Face
+  alias Minga.Events.BufferConcealsChangedEvent
   alias Minga.Events.BufferSyntaxEvent
   alias Minga.Parser.EventCorrelation
   alias MingaEditor.HighlightSync
@@ -37,7 +36,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
           | {:render, pos_integer()}
           | {:log_message, String.t()}
           | {:log, atom(), :debug | :info | :warning | :error, String.t()}
-          | {:conceal_spans, pid(), [map()]}
           | {:prettify_symbols, pid()}
           | {:evict_parser_trees_timer}
 
@@ -85,6 +83,13 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end
   end
 
+  # The buffer placed or removed its tree-sitter conceals; a buffer on screen draws a frame to show them.
+  def handle(
+        state,
+        {:minga_event, :buffer_conceals_changed, %BufferConcealsChangedEvent{buffer: buffer_pid}}
+      ),
+      do: {state, frame_effects(state, buffer_pid)}
+
   # ── correlated parse events ──────────────────────────────────────────────
 
   def handle(
@@ -109,31 +114,17 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   # ── syntax_unavailable ───────────────────────────────────────────────────
 
-  # The parser manager turned this buffer's syntax off (#4553). The buffer withdraws its syntax and publishes that.
-  # Everything else the old parses produced goes here: fold ranges, tree-sitter conceals and injected regions, so a
-  # plain-text buffer neither folds nor hides characters by a parse it no longer has.
+  # The parser manager turned this buffer's syntax off (#4553). The buffer withdraws its syntax, injected regions and
+  # conceals. The fold ranges of the old parses go here, so a plain-text buffer does not fold by a parse it no
+  # longer has.
   def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
       when is_pid(buffer_pid) do
     if ParserState.registration_generation(state.parser, buffer_pid) == generation do
-      state = without_parse_results(state, buffer_pid)
-      {state, [{:conceal_spans, buffer_pid, []} | frame_effects(state, buffer_pid)]}
+      state = without_fold_ranges(state, buffer_pid)
+      {state, frame_effects(state, buffer_pid)}
     else
       {state, []}
     end
-  end
-
-  # ── injection_ranges ─────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:injection_ranges, buffer_pid, ranges}})
-      when is_pid(buffer_pid) do
-    handle_injection_ranges(state, buffer_pid, ranges)
-  end
-
-  # ── conceal_spans ────────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:conceal_spans, buffer_pid, spans}})
-      when is_pid(buffer_pid) do
-    handle_conceal_spans(state, buffer_pid, spans)
   end
 
   # ── fold_ranges ──────────────────────────────────────────────────────────
@@ -227,11 +218,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     state
   end
 
-  defp apply_effect(state, {:conceal_spans, pid, spans}) do
-    apply_conceal_spans(pid, spans)
-    state
-  end
-
   defp apply_effect(state, {:prettify_symbols, pid}),
     do: PrettifySymbolsEffect.schedule(state, pid)
 
@@ -249,30 +235,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp log(subsystem, :warning, message), do: Minga.Log.warning(subsystem, message)
   defp log(subsystem, :error, message), do: Minga.Log.error(subsystem, message)
 
-  @spec handle_injection_ranges(EditorState.t(), pid(), term()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_injection_ranges(
-         %{parser: %{highlighting: %{highlights: highlights}}} = state,
-         pid,
-         _ranges
-       )
-       when not is_map_key(highlights, pid),
-       do: {state, []}
-
-  defp handle_injection_ranges(state, pid, ranges) do
-    new_state =
-      %{
-        state
-        | parser:
-            ParserState.accept_injection_ranges(
-              state.parser,
-              (&Map.put(&1, pid, ranges)).(state.parser.injection_ranges)
-            )
-      }
-
-    {new_state, []}
-  end
-
   # Fold ranges are line numbers in the text the parse read, so they carry the sequence that parse read through.
   @spec apply_parse_event(EditorState.t(), pid(), EventCorrelation.t(), term()) ::
           {EditorState.t(), [highlight_effect()]}
@@ -283,12 +245,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
          {:fold_ranges, ranges}
        ),
        do: handle_fold_ranges(state, pid, ranges, sequence)
-
-  defp apply_parse_event(state, pid, _correlation, {:conceal_spans, spans}),
-    do: handle_conceal_spans(state, pid, spans)
-
-  defp apply_parse_event(state, pid, _correlation, {:injection_ranges, ranges}),
-    do: handle_injection_ranges(state, pid, ranges)
 
   defp apply_parse_event(state, _pid, _correlation, _payload), do: {state, []}
 
@@ -322,23 +278,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   defp frame_effects(%EditorState{} = state, pid) do
     if buffer_visible_in_window?(state, pid), do: [:render], else: []
-  end
-
-  @spec handle_conceal_spans(EditorState.t(), pid(), [map()]) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_conceal_spans(
-         %{parser: %{highlighting: %{highlights: highlights}}} = state,
-         pid,
-         _spans
-       )
-       when not is_map_key(highlights, pid),
-       do: {state, []}
-
-  # Conceals arrive after the spans that scheduled the last frame, so a shown buffer schedules another (#4314).
-  defp handle_conceal_spans(state, pid, spans) do
-    if buffer_visible_in_window?(state, pid),
-      do: {state, [{:conceal_spans, pid, spans}, :render]},
-      else: {state, [{:conceal_spans, pid, spans}]}
   end
 
   @spec handle_fold_ranges(
@@ -390,16 +329,12 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end
   end
 
-  @spec without_parse_results(EditorState.t(), pid()) :: EditorState.t()
-  defp without_parse_results(state, pid) do
-    state =
-      case install_fold_ranges(state, pid, [], :unversioned) do
-        {:changed, state} -> state
-        :unchanged -> state
-      end
-
-    injection_ranges = Map.delete(state.parser.injection_ranges, pid)
-    %{state | parser: ParserState.accept_injection_ranges(state.parser, injection_ranges)}
+  @spec without_fold_ranges(EditorState.t(), pid()) :: EditorState.t()
+  defp without_fold_ranges(state, pid) do
+    case install_fold_ranges(state, pid, [], :unversioned) do
+      {:changed, state} -> state
+      :unchanged -> state
+    end
   end
 
   @spec put_fold_ranges(
@@ -414,48 +349,13 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp put_fold_ranges(windows, id, ranges, sequence),
     do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges, sequence)
 
-  # The Buffer places the byte ranges against its own document in the same call, so the Editor never reads the
-  # content: each span costs two line-index searches there instead of a split of the whole buffer here.
-  @spec apply_conceal_spans(pid(), [map()]) :: :ok
-  defp apply_conceal_spans(buf, spans) when is_pid(buf) do
-    Buffer.batch_decorations_by_byte(buf, fn decs, position_at ->
-      decs
-      |> Decorations.remove_conceal_group(:ts_conceal)
-      |> add_conceal_spans(spans, position_at)
-    end)
-  end
-
-  @spec add_conceal_spans(Decorations.t(), [map()], Buffer.Process.byte_position_resolver()) ::
-          Decorations.t()
-  defp add_conceal_spans(decs, spans, position_at) do
-    Enum.reduce(spans, decs, fn span, acc ->
-      {start_line, start_col} = position_at.(span.start_byte)
-      {end_line, end_col} = position_at.(span.end_byte)
-      replacement = if span.replacement == "", do: nil, else: span.replacement
-
-      {_id, new_decs} =
-        Decorations.add_conceal(acc, {start_line, start_col}, {end_line, end_col},
-          replacement: replacement,
-          replacement_style: %Face{name: "_"},
-          group: :ts_conceal,
-          priority: 5
-        )
-
-      new_decs
-    end)
-  end
-
   # Only the buffers of the restarted program start over; buffers on other programs keep their results.
   @spec handle_parser_restarted(EditorState.t(), non_neg_integer(), [pid()]) ::
           {EditorState.t(), [highlight_effect()]}
   defp handle_parser_restarted(state, index, buffers) do
-    # The new parser counts versions from 1 again, and reports a buffer's injected regions again when it has any, and
-    # an empty list only after it reported some. Regions kept from the old parser would never be cleared for a buffer
-    # that now has none. Each buffer resets its own syntax version.
-    parser =
-      state.parser
-      |> ParserState.restart_parse_versions(buffers)
-      |> ParserState.forget_injection_ranges(buffers)
+    # The new parser counts versions from 1 again. Each buffer resets its own syntax version and drops its injected
+    # regions and conceals.
+    parser = ParserState.restart_parse_versions(state.parser, buffers)
 
     state = %{
       state

@@ -15,9 +15,6 @@ defmodule Minga.Editing.Comment do
   the comment prefix via `Language.get/1`, and applying the returned edits.
   """
 
-  @typedoc "A single injection range from tree-sitter."
-  @type injection_range :: Minga.Language.Highlight.InjectionRange.t()
-
   @typedoc "Direction the toggle should go."
   @type toggle_direction :: :comment | :uncomment
 
@@ -48,46 +45,34 @@ defmodule Minga.Editing.Comment do
   def comment_prefix(token) when is_binary(token), do: token
 
   @doc """
-  Resolves the comment prefix for a byte offset, accounting for tree-sitter
-  injection regions (e.g., Elixir inside HEEx, JS inside HTML).
+  Resolves the comment prefix in an embedded language region (e.g., Elixir inside HEEx, JS inside HTML).
 
-  Regions nest (CSS inside HTML inside Markdown), and the innermost region at
-  the offset decides. `injection_ranges` must be in the parser's order, deepest
-  first, so the first range that contains the offset is the innermost one.
-
+  `language` is the innermost injected language at the position, as the buffer reports it
+  (`Minga.Buffer.language_at_line/2`), or `nil` outside any region, where `default_token` decides.
   The `token_for_lang` function is called with a language name atom and
   should return the comment token string (or nil for unknown languages).
   This lets the caller provide the lookup without this module depending on
   `Language.get/1`.
   """
-  @spec comment_prefix_at(
+  @spec comment_prefix_in(
           String.t() | nil,
-          non_neg_integer(),
-          [injection_range()],
+          String.t() | nil,
           (atom() -> String.t() | nil)
         ) :: String.t()
-  def comment_prefix_at(default_token, _byte_offset, [], _token_for_lang) do
-    comment_prefix(default_token)
-  end
+  def comment_prefix_in(default_token, nil, _token_for_lang), do: comment_prefix(default_token)
 
-  def comment_prefix_at(default_token, byte_offset, injection_ranges, token_for_lang) do
-    case find_injection_language(injection_ranges, byte_offset) do
-      nil ->
-        comment_prefix(default_token)
+  def comment_prefix_in(default_token, language, token_for_lang) when is_binary(language) do
+    lang_atom =
+      try do
+        String.to_existing_atom(language)
+      rescue
+        ArgumentError -> nil
+      end
 
-      lang_name ->
-        lang_atom =
-          try do
-            String.to_existing_atom(lang_name)
-          rescue
-            ArgumentError -> nil
-          end
-
-        if lang_atom do
-          comment_prefix(token_for_lang.(lang_atom))
-        else
-          comment_prefix(default_token)
-        end
+    if lang_atom do
+      comment_prefix(token_for_lang.(lang_atom))
+    else
+      comment_prefix(default_token)
     end
   end
 
@@ -124,18 +109,6 @@ defmodule Minga.Editing.Comment do
   end
 
   # ── Private ────────────────────────────────────────────────────────────────
-
-  # The parser lists a buffer's injection ranges deepest first.
-  # A nested region lies inside the region it is embedded in, so the first range that contains the offset is innermost.
-  @spec find_injection_language([injection_range()], non_neg_integer()) :: String.t() | nil
-  defp find_injection_language(ranges, byte_offset) do
-    case Enum.find(ranges, fn r ->
-           byte_offset >= r.start_byte and byte_offset < r.end_byte
-         end) do
-      nil -> nil
-      %{language: lang_name} -> lang_name
-    end
-  end
 
   @spec collect_targets([String.t()], non_neg_integer(), [target()], non_neg_integer()) ::
           {[target()], non_neg_integer()}

@@ -1,7 +1,6 @@
 defmodule MingaEditor.Handlers.HighlightHandlerTest do
   use ExUnit.Case, async: true
 
-  alias Minga.Buffer
   alias Minga.Buffer.Syntax
   alias Minga.Events.BufferSyntaxEvent
   alias Minga.Parser.EventCorrelation
@@ -60,6 +59,11 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     completed
   end
 
+  defp conceals_changed(buffer),
+    do:
+      {:minga_event, :buffer_conceals_changed,
+       %Minga.Events.BufferConcealsChangedEvent{buffer: buffer}}
+
   defp folds(buffer, generation, version, sequence, ranges),
     do:
       {:minga_highlight,
@@ -67,27 +71,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         {:fold_ranges, ranges}}}
 
   describe "setup and parser lifecycle" do
-    test "a parser restart forgets the injected regions the old parser reported" do
-      state = base_state()
-      buffer = active_buffer(state)
-
-      state = %{
-        state
-        | parser:
-            ParserState.accept_injection_ranges(state.parser, %{
-              buffer => [:reported_by_old_parser]
-            })
-      }
-
-      {restarted, _effects} =
-        state
-        |> with_highlight(buffer)
-        |> mark_parser_restarting()
-        |> HighlightHandler.handle({:minga_highlight, {:parser_restarted, 0, [buffer]}})
-
-      assert restarted.parser.injection_ranges == %{}
-    end
-
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
       state = base_state()
 
@@ -313,101 +296,21 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     test "queued parser events cannot recreate removed presentation state" do
       state = base_state()
       buffer = active_buffer(state)
-      spans = [%{start_byte: 0, end_byte: 1, replacement: ""}]
 
       assert {^state, []} =
                HighlightHandler.handle(state, folds(buffer, make_ref(), 1, 0, [{0, 1}]))
-
-      assert {^state, []} =
-               HighlightHandler.handle(state, {:minga_highlight, {:injection_ranges, buffer, []}})
-
-      assert {^state, []} =
-               HighlightHandler.handle(state, {:minga_highlight, {:conceal_spans, buffer, spans}})
     end
 
-    test "injection ranges update only the public highlight state" do
+    test "the buffer's changed conceals draw a frame when a window shows the buffer, and none otherwise" do
       state = base_state()
       buf = active_buffer(state)
-      state = with_highlight(state, buf)
-      ranges = [%{start: 0, end: 10, language: "elixir"}]
 
-      {new_state, []} =
-        HighlightHandler.handle(state, {:minga_highlight, {:injection_ranges, buf, ranges}})
+      assert {^state, [:render]} = HighlightHandler.handle(state, conceals_changed(buf))
 
-      assert new_state.parser.injection_ranges[buf] == ranges
-    end
-
-    test "conceal spans produce visible-buffer effects and skip invisible buffers" do
-      state = base_state()
-      buf = active_buffer(state)
-      state = with_highlight(state, buf)
-      spans = [%{start_byte: 0, end_byte: 5, replacement: ""}]
-
-      {_, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:conceal_spans, buf, spans}})
-
-      assert effects == [{:conceal_spans, buf, spans}, :render]
-
-      # A buffer no window shows still takes its conceals, without a frame.
       {hidden_state, hidden_buf} = state_with_other_buffer(base_state())
-      hidden_state = with_highlight(hidden_state, hidden_buf)
 
-      dispatch_state =
-        HighlightHandler.dispatch(
-          hidden_state,
-          {:minga_highlight, {:conceal_spans, hidden_buf, spans}}
-        )
-
-      [conceal] = Buffer.decorations(hidden_buf).conceal_ranges
-
-      assert dispatch_state == hidden_state
-      assert conceal.start_pos == {0, 0}
-      assert conceal.end_pos == {0, 5}
-      assert conceal.replacement == nil
-      assert conceal.group == :ts_conceal
-    end
-  end
-
-  describe "conceal spans" do
-    test "a parse result places conceals without the Editor reading the buffer, at the positions it used to" do
-      content = "héllo wörld\n\n  ünïcode → line\nlast"
-      buf = start_supervised!({Minga.Buffer.Process, content: content}, id: :conceal_buffer)
-      state = with_highlight(base_state(), buf)
-      size = byte_size(content)
-      second_line = byte_size("héllo wörld\n\n")
-
-      spans = [
-        %{start_byte: 1, end_byte: 3, replacement: "e"},
-        %{start_byte: 7, end_byte: 13, replacement: ""},
-        %{start_byte: second_line + 2, end_byte: second_line + 9, replacement: "u"},
-        %{start_byte: size - 2, end_byte: size, replacement: "·"},
-        %{start_byte: size + 3, end_byte: size + 5, replacement: "x"}
-      ]
-
-      calls =
-        trace_buffer_calls(buf, fn ->
-          HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, buf, spans}})
-        end)
-
-      refute :content in calls
-      assert [{:batch_decorations_by_byte, _fun}] = calls
-
-      lines = String.split(content, "\n")
-
-      expected =
-        Enum.map(spans, fn span ->
-          {Minga.Core.Unicode.position_at_byte_offset(lines, span.start_byte),
-           Minga.Core.Unicode.position_at_byte_offset(lines, span.end_byte),
-           if(span.replacement == "", do: nil, else: span.replacement)}
-        end)
-
-      placed =
-        Enum.map(Buffer.decorations(buf).conceal_ranges, fn conceal ->
-          assert conceal.group == :ts_conceal
-          {conceal.start_pos, conceal.end_pos, conceal.replacement}
-        end)
-
-      assert Enum.sort(placed) == Enum.sort(expected)
+      assert {^hidden_state, []} =
+               HighlightHandler.handle(hidden_state, conceals_changed(hidden_buf))
     end
   end
 
@@ -546,17 +449,10 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       end
     end
 
-    test "loses the fold ranges, tree-sitter conceals and injected regions of its old parses" do
+    test "loses the fold ranges of its old parses" do
       {state, buffer, generation, _result} = highlighted_state()
-      regions = [%{start: 0, end: 1, language: "elixir"}]
-
-      state =
-        state
-        |> apply_message({:minga_highlight, {:fold_ranges, buffer, [{0, 1}]}})
-        |> apply_message({:minga_highlight, {:injection_ranges, buffer, regions}})
-
+      state = apply_message(state, {:minga_highlight, {:fold_ranges, buffer, [{0, 1}]}})
       assert [_fold] = active_window(state).fold_ranges
-      assert state.parser.injection_ranges[buffer] == regions
 
       {state, effects} =
         HighlightHandler.handle(
@@ -565,11 +461,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         )
 
       assert active_window(state).fold_ranges == []
-      refute Map.has_key?(state.parser.injection_ranges, buffer)
-
-      # An empty conceal list replaces the buffer's tree-sitter conceal group with nothing.
-      assert {:conceal_spans, buffer, []} in effects
-      assert :render in effects
+      assert effects == [:render]
     end
 
     test "a withdrawn syntax published for a buffer no window shows clears its prettify conceals" do
@@ -581,20 +473,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       {_state, effects} = HighlightHandler.handle(state, published(hidden, cleared, :unavailable))
       assert effects == [{:prettify_symbols, hidden}]
-    end
-
-    test "the conceal effect it returns removes the buffer's tree-sitter conceals" do
-      {state, hidden} = state_with_other_buffer(base_state())
-      state = with_highlight(state, hidden)
-      conceal = %{start_byte: 0, end_byte: 1, replacement: ""}
-
-      state =
-        HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, hidden, [conceal]}})
-
-      assert [%{group: :ts_conceal}] = Buffer.decorations(hidden).conceal_ranges
-
-      HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, hidden, []}})
-      assert Buffer.decorations(hidden).conceal_ranges == []
     end
 
     test "a signal for another registration generation changes nothing" do
@@ -658,15 +536,10 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {state, buffer, generation, _result} = highlighted_state()
       {state, other} = state_with_other_buffer(state)
       {state, other_generation} = registered(state, other)
-      regions = [%{start: 0, end: 1, language: "elixir"}]
 
       {:ok, parser} = ParserState.admit_parse_event(state.parser, buffer, generation, 4)
       {:ok, parser} = ParserState.admit_parse_event(parser, other, other_generation, 7)
-
-      state =
-        %{state | parser: parser}
-        |> apply_message({:minga_highlight, {:injection_ranges, buffer, regions}})
-        |> apply_message({:minga_highlight, {:injection_ranges, other, regions}})
+      state = %{state | parser: parser}
 
       kept = HighlightSync.get_highlight(state, other)
 
@@ -675,8 +548,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
         |> apply_message({:minga_highlight, {:parser_crashed, 1, [buffer]}})
         |> apply_message({:minga_highlight, {:parser_restarted, 1, [buffer]}})
 
-      refute Map.has_key?(state.parser.injection_ranges, buffer)
-      assert state.parser.injection_ranges[other] == regions
       assert HighlightSync.get_highlight(state, other) == kept
       assert state.parser.registrations[buffer] == {generation, 0}
       assert state.parser.registrations[other] == {other_generation, 7}
@@ -748,32 +619,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
   # Applies the state transition only; the effects (rendering, logs) are not under test.
   defp apply_message(state, message), do: state |> HighlightHandler.handle(message) |> elem(0)
-
-  # Returns the calls the buffer process received while `fun` ran.
-  defp trace_buffer_calls(buffer, fun) do
-    :erlang.trace(buffer, true, [:receive, {:tracer, self()}])
-
-    try do
-      fun.()
-      delivery_ref = :erlang.trace_delivered(buffer)
-      assert_receive {:trace_delivered, ^buffer, ^delivery_ref}
-      drain_buffer_calls(buffer, [])
-    after
-      :erlang.trace(buffer, false, [:receive])
-    end
-  end
-
-  defp drain_buffer_calls(buffer, acc) do
-    receive do
-      {:trace, ^buffer, :receive, {:"$gen_call", _from, message}} ->
-        drain_buffer_calls(buffer, [message | acc])
-
-      {:trace, ^buffer, :receive, _message} ->
-        drain_buffer_calls(buffer, acc)
-    after
-      0 -> Enum.reverse(acc)
-    end
-  end
 
   defp active_window(state),
     do: Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
