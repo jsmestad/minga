@@ -176,3 +176,63 @@ func parseViewport(t *testing.T, viewport string) (uint16, uint16) {
 }
 
 func replayMs(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+// BenchmarkOpenFileSmallFrame replays a Go TUI capture from `bench/open_file_pipeline.exs` and then measures one small
+// frame, the last packet of the open, applied and rendered again and again. It runs only when MINGA_OPEN_REPLAY_DIR
+// names a captures directory; MINGA_OPEN_REPLAY_WORKLOAD picks the capture (default tui_elixir_7000_cold_rep1).
+func BenchmarkOpenFileSmallFrame(b *testing.B) {
+	dir := os.Getenv("MINGA_OPEN_REPLAY_DIR")
+	if dir == "" {
+		b.Skip("MINGA_OPEN_REPLAY_DIR is not set")
+	}
+	workload := os.Getenv("MINGA_OPEN_REPLAY_WORKLOAD")
+	if workload == "" {
+		workload = "tui_elixir_7000_cold_rep1"
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, workload+".json"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	var manifest openReplayManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		b.Fatal(err)
+	}
+	packets, err := readCapture(filepath.Join(dir, workload+".packets"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	parts := strings.Split(manifest.Viewport, "x")
+	cols, _ := strconv.Atoi(parts[0])
+	rows, _ := strconv.Atoi(parts[1])
+	model := withoutMotion(New(uint16(cols), uint16(rows), nil))
+	warn := func(byte, string) {}
+	for _, packet := range packets {
+		next, _ := model.Update(port.PacketMsg{Commands: port.DecodePacket(packet, warn)})
+		model = next.(Model)
+	}
+	last := packets[len(packets)-1]
+	b.ResetTimer()
+	for b.Loop() {
+		next, _ := model.Update(port.PacketMsg{Commands: port.DecodePacket(last, warn)})
+		model = next.(Model)
+		_ = model.View()
+	}
+}
+
+func readCapture(path string) ([][]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var packets [][]byte
+	for offset := 0; offset+4 <= len(raw); {
+		length := int(binary.BigEndian.Uint32(raw[offset:]))
+		start := offset + 4
+		if start+length > len(raw) {
+			break
+		}
+		packets = append(packets, raw[start:start+length])
+		offset = start + length
+	}
+	return packets, nil
+}
