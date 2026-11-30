@@ -1,0 +1,40 @@
+name: Cancel superseded PR checks
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Use the trusted base workflow and metadata only. Never check out PR code with this token.
+      - name: Cancel unfinished runs for the merged PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" |
+            jq -r --arg sha "$HEAD_SHA" --argjson pr "$PR_NUMBER" --argjson head_repo "$HEAD_REPOSITORY_ID" '
+              .workflow_runs[]
+              | select(.event == "pull_request" and .status != "completed" and .head_sha == $sha)
+              | select(.head_repository.id == $head_repo and any(.pull_requests[]?; .number == $pr))
+              | .id')
+          for id in $runs; do
+            endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            if gh api --method POST "$endpoint/cancel"; then
+              printf 'Requested cancellation of PR run %s\n' "$id"
+            elif [[ $(gh api "$endpoint" --jq .status) != completed ]]; then
+              exit 1
+            fi
+          done
