@@ -2,9 +2,10 @@
 
 Usage, from the repository root:
 
-  python3 design/tools/storyboard/renders.py render [--out DIR]
+  python3 design/tools/storyboard/renders.py render [--out DIR] [--check]
       Records every built scenario through the real editor (test/storyboard/render_test.exs) and draws the
       TUI frames with the Go renderer. Writes DIR/manifest.json, DIR/transcripts/ and DIR/renders/.
+      --check runs the storyboard suite, exporting TUI packets from its text-grid checks.
   python3 design/tools/storyboard/renders.py render-macos [--out DIR]
       macOS only. Builds PreviewHost and draws every macOS transcript in DIR/transcripts to DIR/renders
       (a PNG for people and an accessibility export that is the baseline).
@@ -71,16 +72,37 @@ def load_manifest(out):
 # -- render ------------------------------------------------------------------
 
 
+def check_scenario_transcripts(out):
+    manifest = load_manifest(out)
+    expected = {f"{target['frontend']}-{theme}-{target['size']}.json"
+                for target in manifest["targets"] for theme in manifest["themes"]}
+    for scenario in manifest["scenarios"]:
+        if scenario["status"] != "built":
+            continue
+        directory = out / "transcripts" / scenario["id"]
+        actual = {path.name for path in directory.iterdir()} if directory.is_dir() else set()
+        missing = sorted(name for name in expected if not (directory / name).is_file())
+        unexpected = sorted(actual - expected)
+        if missing or unexpected:
+            raise Failure(f"{scenario['id']} transcript targets: missing {missing}; unexpected {unexpected}")
+
+
 def cmd_render(args, update_snapshots=False):
     out = args.out
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     env = dict(os.environ, MIX_ENV="test", MINGA_STORYBOARD_OUT=str(out))
+    env.pop("MINGA_STORYBOARD_REUSE_TUI", None)
     if update_snapshots:
         # The text-grid snapshots are the same scenarios through the existing snapshot system; accept them together.
         env["UPDATE_SNAPSHOTS"] = "1"
         run(["mix", "test", "--only", "storyboard", "test/storyboard/render_test.exs"], env=env)
+    elif args.check:
+        env.pop("UPDATE_SNAPSHOTS", None)
+        env["MINGA_STORYBOARD_REUSE_TUI"] = "1"
+        run(["mix", "test", "--warnings-as-errors", "--only", "storyboard", "test/storyboard"], env=env)
+        check_scenario_transcripts(out)
     else:
         run(["mix", "test", "--only", "storyboard_export", "test/storyboard/render_test.exs"], env=env)
     renders = out / "renders"
@@ -663,7 +685,8 @@ def main(argv=None):
         command.add_argument("--out", type=Path, default=DEFAULT_OUT)
         return command
 
-    add("render")
+    render = add("render")
+    render.add_argument("--check", action="store_true", help="run the storyboard suite while recording transcripts")
     macos = add("render-macos")
     macos.add_argument("--skip-build", action="store_true", help="reuse the PreviewHost in STORYBOARD_DERIVED_DATA")
     macos.add_argument("--interactive-tooltip", action="store_true",

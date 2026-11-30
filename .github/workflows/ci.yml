@@ -332,16 +332,13 @@ jobs:
       - run: mix deps.get
       - run: mix deps.compile
       - run: mix native.build.support
-      - name: Run the storyboard suite
-        run: mix test --warnings-as-errors --only storyboard test/storyboard
-
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/tui/go.mod
           cache-dependency-path: go/tui/go.sum
 
-      - name: Record transcripts and draw the TUI frames
-        run: python3 design/tools/storyboard/renders.py render --out "$RUNNER_TEMP/storyboard"
+      - name: Run the storyboard suite, record transcripts, and draw the TUI frames
+        run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
 
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
       # a macOS transcript differs from the one its baseline was promoted from, or a macOS-only input changed.
