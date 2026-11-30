@@ -107,50 +107,42 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   end
 
   describe "closed folds" do
-    # One row per line, and one header row per closed fold; the lines a fold hides have no rows.
+    # One row per line, hidden or not; a closed fold's first line shows its header, which stands for that line only.
     defp folded_groups(ids, folds) do
       headers = Map.new(folds)
-
-      hidden =
-        for {first, last} <- folds, line <- (first + 1)..last//1, into: MapSet.new(), do: line
 
       ids
       |> Enum.with_index()
       |> Map.new(fn {id, line} ->
         rows =
-          cond do
-            MapSet.member?(hidden, line) ->
-              []
-
-            Map.has_key?(headers, line) ->
-              fold_header(line, id, headers[line] - line + 1)
-
-            true ->
-              Enum.map(
-                group(line, id, ["line #{id}"]),
-                &VisualRow.with_retention(&1, id + 1, false)
-              )
+          if Map.has_key?(headers, line) do
+            fold_header(line, id, headers[line] - line)
+          else
+            Enum.map(
+              group(line, id, ["line #{id}"]),
+              &VisualRow.with_retention(&1, id + 1, false)
+            )
           end
 
         {line, rows}
       end)
     end
 
-    defp fold_header(line, id, source_lines) do
-      [entry] = group(line, id, ["line #{id} ··· folded"])
+    defp fold_header(line, id, hidden) do
+      [entry] = group(line, id, ["line #{id} ··· #{hidden} folded"])
 
       row = %{
         entry.row
         | row_id: Row.stable_id(:fold_start, id),
           row_type: :fold_start,
-          source_lines: source_lines,
-          content_hash: Row.compute_fold_hash(entry.row.text, [], source_lines)
+          source_lines: 1,
+          content_hash: Row.compute_fold_hash(entry.row.text, [], 1)
       }
 
       # A header is retained on its own input, and also carries the hash of the line it sits on.
       [
         %{entry | row: row}
-        |> VisualRow.with_retention({:header, id, source_lines} |> :erlang.phash2(), false)
+        |> VisualRow.with_retention({:header, id, hidden} |> :erlang.phash2(), false)
         |> VisualRow.with_wrap_line_hash(id + 1)
       ]
     end
@@ -207,35 +199,37 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           &{&1.start_index, &1.delete_count, RowSplice.insert_count(&1)}
         )
 
-    test "closing a fold replaces the rows of the lines it covers with one header" do
+    test "closing a fold replaces its first line's row with the header, and keeps the rows of the lines it hides" do
       ids = Enum.to_list(0..49)
       {plain, _, _} = folded_run(nil, ids, [])
 
       {closed, result, _} = folded_run(plain, ids, [{10, 30}])
 
-      assert splice_shape(result) == [{10, 21, 1}]
-      assert result.source_splices == [{10, 21, 21}]
-      assert ResidentStore.size(closed.store) == 30
+      assert splice_shape(result) == [{10, 1, 1}]
+      assert result.source_splices == [{10, 1, 1}]
+      assert ResidentStore.size(closed.store) == 50
       assert ResidentStore.line_count(closed.store) == 50
       assert RowLayout.folds(closed.layout) == [{10, 30}]
+      assert RowLayout.hidden_ranges(closed.layout) == [{11, 20}]
 
       {fresh, _, _} = folded_run(nil, ids, [{10, 30}])
       assert ResidentStore.payloads(closed.store) == ResidentStore.payloads(fresh.store)
       assert ResidentStore.digest(closed.store) == ResidentStore.digest(fresh.store)
 
-      # The rows after the fold are the same rows, now on the lines the counts give them.
-      assert ResidentStore.entry_at(plain.store, 31) == ResidentStore.entry_at(closed.store, 11)
-      assert ResidentStore.visual_rank(closed.store, 31) == 11
-      assert ResidentStore.visual_rank(closed.store, 20) == 10
+      # The rows the fold hides and the rows after it are the same rows, on the same lines.
+      assert ResidentStore.entry_at(plain.store, 20) == ResidentStore.entry_at(closed.store, 20)
+      assert ResidentStore.entry_at(plain.store, 31) == ResidentStore.entry_at(closed.store, 31)
+      assert ResidentStore.visual_rank(closed.store, 31) == 31
+      assert ResidentStore.visual_rank(closed.store, 20) == 20
     end
 
-    test "opening a fold puts back the rows of the lines it hid, without a full build" do
+    test "opening a fold replaces its header with its first line's row, without a full build" do
       ids = Enum.to_list(0..49)
       {closed, _, _} = folded_run(nil, ids, [{10, 30}, {40, 45}])
 
       {opened, result, _} = folded_run(closed, ids, [{40, 45}])
 
-      assert splice_shape(result) == [{10, 1, 21}]
+      assert splice_shape(result) == [{10, 1, 1}]
       assert RowLayout.folds(opened.layout) == [{40, 45}]
 
       {fresh, _, _} = folded_run(nil, ids, [{40, 45}])
@@ -247,8 +241,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {closed, _, _} = folded_run(nil, ids, [{10, 30}])
       assert closed.highlight_cursor == :current_cursor
 
-      # The lines the fold hid are painted from a highlight that does not describe them yet, and no edit stamped
-      # them. The next restyle must compare every line.
+      # The fold's first line is rebuilt from a highlight that does not describe it yet, and no edit stamped it. The
+      # next restyle must compare every line.
       {opened, _, _} = folded_run(closed, ids, [], %{highlight_synced?: false})
       assert opened.highlight_cursor == nil
       assert opened.highlight_fp == nil
@@ -275,7 +269,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
 
       {grown, result, _} = folded_run(closed, grown_ids, [{10, 31}], %{edit_deltas: [edit]})
 
-      assert splice_shape(result) == [{10, 1, 1}]
+      # The edit's own lines, and the header, which now names one more hidden line.
+      assert splice_shape(result) == [{10, 1, 1}, {15, 1, 2}]
       assert ResidentStore.line_count(grown.store) == 51
 
       {fresh, _, _} = folded_run(nil, grown_ids, [{10, 31}])
@@ -283,13 +278,13 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert ResidentStore.digest(grown.store) == ResidentStore.digest(fresh.store)
     end
 
-    test "new highlight spans restyle a line after a fold, not the lines the fold hides" do
+    test "new highlight spans restyle a line after a fold and a line the fold hides alike" do
       ids = Enum.to_list(0..49)
       {closed, _, _} = folded_run(nil, ids, [{10, 30}])
 
-      # Line 40 is now painted from a different hash; so is hidden line 20, which has no row to repaint.
+      # Line 40 is now painted from a different hash; so is hidden line 20, whose row is kept and repainted.
       assert ResidentBuild.restyle_splices(closed.store, [], [{40, :different}]) == [{40, 1, 1}]
-      assert ResidentBuild.restyle_splices(closed.store, [], [{20, :different}]) == []
+      assert ResidentBuild.restyle_splices(closed.store, [], [{20, :different}]) == [{20, 1, 1}]
 
       # The fold's header is compared as the line it sits on: unchanged when that line's hash is unchanged.
       assert ResidentBuild.restyle_splices(closed.store, [], [{10, 11}]) == []

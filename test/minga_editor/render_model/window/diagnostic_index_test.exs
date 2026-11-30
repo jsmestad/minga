@@ -123,7 +123,8 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
   end
 
   describe "a store with a closed fold" do
-    # Lines 0 and 1, a closed fold over lines 2 to 5, then line 6.
+    # Lines 0 to 6 with a closed fold over lines 2 to 5. Line 2's row is the fold's header, which stands for its own
+    # line only; the hidden lines 3 to 5 keep their rows, which frontends do not draw.
     defp folded_resident do
       header = entry(2, "fold head")
 
@@ -133,19 +134,22 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
             header.row
             | row_id: Row.stable_id(:fold_start, 3),
               row_type: :fold_start,
-              source_lines: 4,
-              content_hash: Row.compute_fold_hash("fold head", [], 4)
+              source_lines: 1,
+              content_hash: Row.compute_fold_hash("fold head", [], 1)
           }
       }
 
-      resident_entries([entry(0, "zero"), entry(1, "one"), header, entry(6, "six")], 7, 1)
+      rows = [entry(0, "zero"), entry(1, "one"), header] ++ hidden_rows() ++ [entry(6, "six")]
+      resident_entries(rows, 7, 1)
     end
+
+    defp hidden_rows, do: [entry(3, "three"), entry(4, "four"), entry(5, "five")]
 
     defp open_resident do
       resident(["zero", "one", "fold head", "three", "four", "five", "six"], 2)
     end
 
-    test "a diagnostic on a hidden line is not drawn, and one after the fold lands on its row" do
+    test "a diagnostic on a hidden line lands on that line's own row, and one after the fold on its row" do
       index =
         DiagnosticIndex.build(
           [diagnostic(1, 0, 3, :utf8), diagnostic(4, 1, 3, :utf8), diagnostic(6, 0, 3, :utf8)],
@@ -153,7 +157,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
         )
 
       assert Enum.map(DiagnosticIndex.to_ranges(index), &{&1.start_row, &1.start_col, &1.end_col}) ==
-               [{1, 0, 3}, {3, 0, 3}]
+               [{1, 0, 3}, {4, 1, 3}, {6, 0, 3}]
     end
 
     test "a diagnostic on the fold's first line is drawn on the header" do
@@ -163,49 +167,28 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
                DiagnosticIndex.to_ranges(index)
     end
 
-    test "a range that ends inside the fold is drawn up to the header" do
+    test "a range that ends inside the fold ends on the hidden line's own row" do
       index = DiagnosticIndex.build([diagnostic(1, 1, 2, :utf8, 4)], folded_resident())
 
-      assert [%DiagnosticRange{start_row: 1, start_col: 1, end_row: 2, end_col: 0}] =
+      assert [%DiagnosticRange{start_row: 1, start_col: 1, end_row: 4, end_col: 2}] =
                DiagnosticIndex.to_ranges(index)
     end
 
-    test "an edit beside the fold keeps a diagnostic on a line the fold hides" do
-      # Lines 0 and 1, a fold over lines 2 to 5, line 6. A diagnostic sits on hidden line 4.
-      index = DiagnosticIndex.build([diagnostic(4, 1, 3, :utf8)], folded_resident())
-
-      # The fold's first line is rewritten. For rows that is one splice over the whole fold; for lines it is that
-      # edit and "lines 3 to 5 are placed again".
-      merged = MingaEditor.RenderModel.Window.FoldSplices.merge([{2, 1, 1}], [{2, 5}], [{2, 5}])
-      assert merged == [{2, 4, 4}]
-      lines = MingaEditor.RenderModel.Window.FoldSplices.line_splices(merged, [{2, 1, 1}])
-      assert lines == [{2, 1, 1}, {3, 3, 3}]
-
-      {edited, _ranks, _work} = DiagnosticIndex.apply_splices(index, lines, folded_resident())
-      assert DiagnosticIndex.to_ranges(edited) == []
-
-      {opened, _ranks, _work} =
-        DiagnosticIndex.apply_splices(edited, [{2, 4, 4}], open_resident())
-
-      assert [%DiagnosticRange{start_row: 4, start_col: 1, end_col: 3}] =
-               DiagnosticIndex.to_ranges(opened)
-    end
-
-    test "opening the fold draws the diagnostic that was hidden, and closing it hides it again" do
+    test "opening and closing the fold replaces the header row only, and keeps a diagnostic on a hidden line" do
       hidden = DiagnosticIndex.build([diagnostic(4, 1, 3, :utf8)], folded_resident())
-      assert DiagnosticIndex.to_ranges(hidden) == []
-
-      {opened, ranks, _work} = DiagnosticIndex.apply_splices(hidden, [{2, 4, 4}], open_resident())
-      assert ranks == [4]
 
       assert [%DiagnosticRange{start_row: 4, start_col: 1, end_row: 4, end_col: 3}] =
-               DiagnosticIndex.to_ranges(opened)
+               DiagnosticIndex.to_ranges(hidden)
+
+      {opened, ranks, _work} = DiagnosticIndex.apply_splices(hidden, [{2, 1, 1}], open_resident())
+      assert ranks == []
+      assert DiagnosticIndex.to_ranges(opened) == DiagnosticIndex.to_ranges(hidden)
 
       {closed, ranks, _work} =
-        DiagnosticIndex.apply_splices(opened, [{2, 4, 4}], folded_resident())
+        DiagnosticIndex.apply_splices(opened, [{2, 1, 1}], folded_resident())
 
       assert ranks == []
-      assert DiagnosticIndex.to_ranges(closed) == []
+      assert DiagnosticIndex.to_ranges(closed) == DiagnosticIndex.to_ranges(hidden)
     end
   end
 

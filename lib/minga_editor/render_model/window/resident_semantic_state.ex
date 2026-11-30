@@ -417,8 +417,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
     end
   end
 
-  # An unwrapped store shows one row per visible line, and a closed fold shows one row for every line it covers.
-  # A selection end on a line inside a fold therefore lands on the fold's header.
+  # An unwrapped store holds a row for every line, the lines a closed fold hides included. A selection end on a hidden
+  # line lands on that line's own row, which frontends do not draw; the fold's header between the ends is selected.
   defp selection({:line, start_line, end_line}, store, false),
     do: row_selection({:line, line_row(store, start_line), line_row(store, end_line)})
 
@@ -428,7 +428,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
         {:char, {line_row(store, start_line), start_col}, {line_row(store, end_line), end_col}}
       )
 
-  # The row a line shows on: the row that carries its count, after any virtual rows above it.
+  # A line's own row: the row that carries its count, after any virtual rows above it. A hidden line has one too.
   defp line_row(store, line), do: ResidentStore.count_row_rank(store, line) || line
 
   defp row_selection({:line, start_row, end_row}),
