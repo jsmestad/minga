@@ -1081,36 +1081,6 @@ reason = "The same breadcrumb.segment pairs the entries above record for other s
 issue = 4137
 
 [[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "astrodark"
-pairs = [
-  "#7b7e88 on #1a1d23",
-]
-reason = "The drawer's drawer.count colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#388e25 on #eff1f5",
-  "#797c8f on #eff1f5",
-  "#7e8195 on #eff1f5",
-  "#808397 on #eff1f5",
-  "#898b9e on #eff1f5",
-  "#8a8d9e on #eff1f5",
-  "#d35400 on #eff1f5",
-]
-reason = "The drawer's drawer.count colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
 scenario = ["minga.approval.diff"]
 frontend = "macos"
 part = "drawer.hint"
@@ -1182,47 +1152,11 @@ scenario = ["minga.tasks.empty"]
 frontend = "macos"
 part = "emptyState.actionKey"
 rule = "contrast"
-theme = "catppuccin_frappe"
-pairs = [
-  "#8caaee on #626880",
-]
-reason = "The drawer's emptyState.actionKey colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionKey"
-rule = "contrast"
 theme = "catppuccin_latte"
 pairs = [
   "#1e66f5 on #eff1f5",
 ]
 reason = "The drawer's emptyState.actionKey colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionLabel"
-rule = "contrast"
-theme = "catppuccin_frappe"
-pairs = [
-  "#c6d0f5 on #626880",
-]
-reason = "The drawer's emptyState.actionLabel colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionLabel"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#4c4f69 on #acb0be",
-]
-reason = "The drawer's emptyState.actionLabel colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
 issue = 4137
 
 [[exception]]
