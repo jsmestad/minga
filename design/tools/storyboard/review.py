@@ -38,6 +38,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -67,8 +69,13 @@ def run(command, **kwargs):
 def screenshot(html_path, png_path, width, height):
     if not Path(CHROME).exists():
         raise Failure(f"Google Chrome not found at {CHROME}; set CHROME")
-    run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--window-size={width},{height}",
-         f"--screenshot={png_path}", html_path.as_uri()])
+    # Concurrent headless processes must not forward a capture to another Chrome instance.
+    with tempfile.TemporaryDirectory(prefix="minga-review-chrome-") as profile:
+        try:
+            run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={profile}",
+                 f"--window-size={width},{height}", f"--screenshot={png_path}", html_path.as_uri()], timeout=60)
+        except subprocess.TimeoutExpired as error:
+            raise Failure(f"Chrome timed out while capturing {png_path}") from error
     if not png_path.is_file():
         raise Failure(f"Chrome wrote no screenshot for {html_path}")
 
@@ -137,6 +144,7 @@ def cmd_inputs(args):
     built = {s["id"]: s for s in manifest["scenarios"] if s["status"] == "built"}
     changed = sorted(built) if args.all else [entry["scenario"] for entry in report["changed"]]
     review = {"run": args.run, "base": report.get("base"), "count": len(changed), "macos": macos, "scenarios": []}
+    captures = []
     for sid in changed:
         if not SCENARIO_ID.match(sid):
             raise Failure(f"unexpected scenario id {sid!r} in the run's artifacts")
@@ -146,7 +154,7 @@ def cmd_inputs(args):
         frames = []
         for frame in sorted((artifacts / "storyboard-tui" / "renders" / sid).glob("tui-*.txt")):
             png = folder / (frame.stem + ".png")
-            tui_png(frame, png)
+            captures.append(partial(tui_png, frame, png))
             frames.append({"frontend": "tui", "file": str(png), "grid": str(frame)})
         for png in sorted((artifacts / "storyboard-macos" / sid).glob("macos-*.png")):
             shutil.copyfile(png, folder / png.name)
@@ -158,10 +166,18 @@ def cmd_inputs(args):
                 raise Failure(f"board {board!r} of {sid} is outside design/boards")
             png = folder / f"board-{frontend}-{Path(board).stem}.png"
             if source.is_file() and not png.exists():
-                screenshot(source, png, 1460, 920)
+                captures.append(partial(screenshot, source, png, 1460, 920))
             boards.append({"frontend": frontend, "board": f"design/boards/{board}", "file": str(png)})
         review["scenarios"].append({"id": sid, "title": scenario["title"], "macos": macos, "frames": frames,
                                     "boards": boards})
+    if captures:
+        executor = ThreadPoolExecutor(max_workers=4)
+        try:
+            pending = [executor.submit(capture) for capture in captures]
+            for capture in as_completed(pending):
+                capture.result()
+        finally:
+            executor.shutdown(cancel_futures=True)
     (out / "review.json").write_text(json.dumps(review, indent=2) + "\n")
     print(f"{len(changed)} scenarios to review; inputs in {out}")
     return 0
