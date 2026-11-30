@@ -45,6 +45,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.RenderModel.Window.ContentDigest
   alias MingaEditor.RenderModel.Window.BuildResult
   alias MingaEditor.RenderModel.Window.FoldSummary
+  alias MingaEditor.RenderModel.Window.ParallelRows
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentSemanticState
   alias MingaEditor.Renderer.SearchHighlight
@@ -1002,6 +1003,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # A whole-document build. With no closed fold it is the sequential or wrapped build it always was. With closed
   # folds, every line, hidden or not, is built through the same per-line path a splice uses, so a fold's header and
   # the lines it hides come out the same in a full build and in a splice.
+  # A full rebuild of at least this many unwrapped lines is built in parallel chunks (build_entries_in_parallel/6).
+  @parallel_rebuild_min_lines 1024
+  @parallel_rebuild_min_chunk 256
+
   defp build_all_resident_entries(
          layout,
          lines,
@@ -1013,7 +1018,28 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          registry
        ) do
     if RowLayout.uniform?(layout) do
-      build_visual_entries(lines, first_line, nil, wrapped?, ctx, snapshot, retain_ctx, registry)
+      if length(lines) >= @parallel_rebuild_min_lines do
+        build_entries_in_parallel(
+          lines,
+          first_line,
+          wrapped?,
+          ctx,
+          snapshot,
+          retain_ctx,
+          registry
+        )
+      else
+        build_visual_entries(
+          lines,
+          first_line,
+          nil,
+          wrapped?,
+          ctx,
+          snapshot,
+          retain_ctx,
+          registry
+        )
+      end
     else
       last_line = first_line + length(lines) - 1
       every_line = MapSet.new(first_line..last_line//1)
@@ -1030,6 +1056,47 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         )
 
       {Enum.flat_map(first_line..last_line//1, &Map.fetch!(groups, &1)), registry}
+    end
+  end
+
+  # A full rebuild of a large document composes its lines in chunks on every scheduler (ParallelRows). Each logical
+  # line composes and wraps alone from its text, highlight segments and buffer line, so the chunks' rows are the rows
+  # one run gives. Only the font registry carries from line to line: a chunk that registers a new font family could number it
+  # differently, so then the document is built in one run instead.
+  @spec build_entries_in_parallel(
+          [String.t()],
+          non_neg_integer(),
+          boolean(),
+          Context.t(),
+          map(),
+          retain_ctx(),
+          FontRegistry.t()
+        ) :: {[visual_row_entry()], FontRegistry.t()}
+  defp build_entries_in_parallel(lines, first_line, wrapped?, ctx, snapshot, retain_ctx, registry) do
+    results =
+      ParallelRows.map_chunks(
+        lines,
+        first_line,
+        snapshot.first_line_byte_offset,
+        @parallel_rebuild_min_chunk,
+        fn {chunk, chunk_line, chunk_byte} ->
+          build_visual_entries(
+            chunk,
+            chunk_line,
+            nil,
+            wrapped?,
+            ctx,
+            %{snapshot | first_line_byte_offset: chunk_byte},
+            retain_ctx,
+            registry
+          )
+        end
+      )
+
+    if Enum.all?(results, fn {_entries, chunk_registry} -> chunk_registry == registry end) do
+      {Enum.flat_map(results, &elem(&1, 0)), registry}
+    else
+      build_visual_entries(lines, first_line, nil, wrapped?, ctx, snapshot, retain_ctx, registry)
     end
   end
 
