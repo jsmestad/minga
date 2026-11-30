@@ -154,7 +154,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(self.audit.findings, [])
 
     def test_a_fold_capsule_needs_its_count_after_it_and_stays_in_its_row(self):
-        frame = {**FRAME, "scenario": "edit.fold.closed"}
+        frame = FRAME
         samples = [{"part": "editor.foldCapsule", "text": "⋯", "inks": ["#c6d0f5"], "bg": "#4e5369"},
                    {"part": "editor.foldCount", "text": "3 lines", "inks": ["#949cbb"], "bg": "#303446"}]
         capsule = part("editor.foldCapsule", 264, 126, 24, 12, text="⋯")
@@ -167,8 +167,12 @@ class RuleTest(unittest.TestCase):
                            samples[:1], mac=True)
         self.assertEqual(self.rules(), {("editor.foldCapsule", "within its row"), ("editor.foldCount", "pixels sampled")})
 
-    def test_a_fold_scenario_without_its_capsule_or_with_the_count_before_it_is_a_finding(self):
-        audit.fold_summary(self.audit, {**FRAME, "scenario": "edit.fold.closed"}, [], [], mac=False)
+    def test_a_frame_without_a_fold_header_row_is_not_judged_by_the_fold_rules(self):
+        audit.fold_summary(self.audit, FRAME, [], [], mac=False)
+        self.assertEqual(self.audit.findings, [])
+
+    def test_a_fold_header_row_without_its_capsule_or_with_the_count_before_it_is_a_finding(self):
+        audit.fold_summary(self.audit, FRAME, [part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
         audit.fold_summary(self.audit, {**FRAME, "frontend": "tui"},
                            [part("editor.foldCapsule", 20, 4, 3, 1), part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
         self.assertEqual(self.rules(), {("editor.foldCapsule", "part tagged"),

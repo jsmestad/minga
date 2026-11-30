@@ -380,45 +380,6 @@ exits = [
 notes = "Home scenario for the dead-end check. Same boards as edit.working without Minga's segments. Most clicks are empty because the macOS menu bar items and TUI click paths for these commands are not designed yet; the checker lists them."
 
 [[scenario]]
-id = "edit.fold.closed"
-journey = "edit"
-title = "Editing a file with a closed fold: the header keeps its line, a capsule and the count stand in for the rest"
-surfaces = ["editor", "gutter", "modeline"]
-states = []
-frontends = ["macos", "tui"]
-status = "designed"
-boards = { macos = "V41Edit.dc.html", tui = "V41TuiEdit.dc.html" }
-home = true
-exits = []
-notes = "Plain editing with one window fold closed (zc on a do block) and the cursor elsewhere, so the renders show the fold's resting look: a solid ▸ in the gutter's last sign-and-fold cell and the capsule and count after the header's text (marks.md#folds). An unwrapped pane, so the rows take the resident path. The design is in marks.md; the edit boards are its frame. A state of plain editing rather than a place, so it lists no exits: zo or za on the header, or a click on the capsule, opens the fold, and every key keeps its edit.plain meaning."
-
-[[scenario]]
-id = "edit.fold.open"
-journey = "edit"
-title = "Editing a file with the cursor on the first line of an open fold"
-surfaces = ["editor", "gutter", "modeline"]
-states = []
-frontends = ["macos", "tui"]
-status = "designed"
-boards = { macos = "V41Edit.dc.html", tui = "V41TuiEdit.dc.html" }
-home = true
-exits = []
-notes = "The fold of edit.fold.closed, open, with the cursor on its header: the solid ▾ shows on the cursor's row only (marks.md#folds). An unwrapped pane, on the resident path. A state of plain editing rather than a place, so it lists no exits: zc or a click on the ▾ closes the fold."
-
-[[scenario]]
-id = "edit.fold.decoration"
-journey = "edit"
-title = "Editing a file with a closed decoration fold: its row is the capsule and the count"
-surfaces = ["editor", "gutter", "modeline"]
-states = []
-frontends = ["macos", "tui"]
-status = "designed"
-boards = { macos = "V41Edit.dc.html", tui = "V41TuiEdit.dc.html" }
-home = true
-exits = []
-notes = "A closed decoration fold region, the kind an agent block or the run drawer closes, over the block edit.fold.closed folds. A decoration fold has no line text, so its row starts with the capsule (marks.md#folds). By design, a decoration fold shows only the capsule and the count, with no line text: it is how tool output and, later, finished runs collapse. An unwrapped pane, on the resident path. A state of plain editing rather than a place, so it lists no exits: a click on the capsule opens the region."
-
-[[scenario]]
 id = "edit.whichkey.leader"
 journey = "edit"
 title = "SPC and a pause: top-level which-key"

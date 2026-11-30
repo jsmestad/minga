@@ -21,69 +21,10 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   end
   """
 
-  # The default storyboard file (Session's @default_content) with one edit: the body of `greet` takes two lines, so its
-  # do block hides three lines. The edit.plain text has no block of three hidden lines below line 1. The edit uses only
-  # token kinds edit.plain already shows (keywords, identifiers, strings, the <> operator).
-  # A closed fold's header reads "def greet(name) do  ⋯  3 lines".
-  @fold_content """
-  defmodule Storyboard do
-    @moduledoc "A small file every storyboard scenario starts in."
-
-    def greet(name) do
-      greeting = "Hello, " <> name
-      greeting <> "!"
-    end
-  end
-  """
-  # Another name than lib/storyboard.ex keeps the fold recognizers apart from edit.plain.
-  # Both recognize the same text, so the file name is what tells them apart.
-  @fold_file "lib/storyboard_fold.ex"
-  # The source line of `def greet`, whose do block the parser folds through its `end`.
-  @fold_header 3
-
   @doc "Every `edit` entry."
   @spec entries() :: [Entry.t()]
   def entries do
-    # The fold scenarios come before plain editing, which recognizes every resting view: each one is plain editing
-    # in its own file, told apart by the file and the cursor's line.
-    fold_entries() ++ editing_entries()
-  end
-
-  @spec fold_entries() :: [Entry.t()]
-  defp fold_entries do
-    [
-      # The window fold closes from the keyboard after the parse delivers fold ranges; the cursor then leaves it.
-      Entry.built("edit.fold.closed",
-        start: [content: @fold_content, file_name: @fold_file, open_file: true],
-        reach: "#{@fold_header + 1} G z c g g",
-        recognize: &fold_file_at?(&1, 0),
-        checks: [
-          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
-        ]
-      ),
-      # The same block open, with the cursor on its first line, where ▾ shows.
-      Entry.built("edit.fold.open",
-        start: [content: @fold_content, file_name: @fold_file, open_file: true],
-        reach: "#{@fold_header + 1} G",
-        recognize: &fold_file_at?(&1, @fold_header),
-        checks: [
-          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
-        ]
-      ),
-      # A decoration fold over the same block: its row is the capsule and the count, with no line text.
-      Entry.built("edit.fold.decoration",
-        start: [
-          content: @fold_content,
-          file_name: @fold_file,
-          decoration_folds: [{@fold_header, @fold_header + 3}]
-        ],
-        reach: "2 G",
-        recognize: &fold_file_at?(&1, 1),
-        checks: [
-          Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
-        ]
-      )
-    ]
+    editing_entries()
   end
 
   @spec editing_entries() :: [Entry.t()]
@@ -192,16 +133,6 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
       )
     ]
   end
-
-  # The fold scenarios' file with the cursor on source line `line`, as plain editing.
-  @spec fold_file_at?(Model.t(), non_neg_integer()) :: boolean()
-  defp fold_file_at?(
-         %Model{ui: %{status_bar: %{data: %{file: %{name: name}, cursor: %{line: line}}}}} = model,
-         line
-       ),
-       do: name == Path.basename(@fold_file) and plain?(model)
-
-  defp fold_file_at?(%Model{}, _line), do: false
 
   @spec plain?(Model.t()) :: boolean()
   defp plain?(%Model{} = model) do

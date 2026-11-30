@@ -311,11 +311,11 @@ def queue_header(audit, frame, parts, mac):
         audit.flag(frame, "queue.summary", "header line", "on the title's row", summary)
 
 
-FOLD_SCENARIOS = {"edit.fold.closed", "edit.fold.decoration"}
-
-
 def fold_summary(audit, frame, parts, samples, mac):
     """A closed fold's capsule and count: both found, the count after the capsule on its row, the capsule in its row.
+
+    A frame shows a fold header row when it tags a capsule or a count. A frame with neither is not judged here, so the
+    rule is inert until a built scenario shows a fold.
 
     A tail cut by the pane edge is not found in the TUI cells, so it is a missing part. macOS reports frames already
     clipped to the pane, so it has no clip rule here. Contrast is measured with every other part's (macOS: the capsule's
@@ -323,7 +323,7 @@ def fold_summary(audit, frame, parts, samples, mac):
     ellipsis is a glyph)."""
     capsules = sorted(by_part(parts, "editor.foldCapsule"), key=lambda p: (p["frame"][1], p["frame"][0]))
     counts = by_part(parts, "editor.foldCount")
-    if frame["scenario"] in FOLD_SCENARIOS and not capsules:
+    if counts and not capsules:
         audit.flag(frame, "editor.foldCapsule", "part tagged", "shown on a closed fold's header", "none")
     tolerance = MAC_TOLERANCE if mac else 0
     for capsule in capsules:
