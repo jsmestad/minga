@@ -294,9 +294,16 @@ defmodule Minga.Parser.BufferRegistration do
   def release_holds(%__MODULE__{} = registration),
     do: %{registration | requests: :allowed, slow_requests: 0}
 
-  @doc "Returns whether the parser is synchronized through the required buffer sequence."
+  @doc """
+  Returns whether the parser is synchronized through the required buffer sequence.
+
+  A registration that still needs its full parse is not synchronized at any sequence. A new registration, one registered again, and one restarted have no tree in the parser until that parse completes, so a request must wait for it. Without this, `synced_sequence` 0 satisfies a request on an unedited buffer, and while another buffer holds parse admission the request reaches the parser before the buffer's tree does and is answered `nil`.
+  """
   @spec synchronized?(t(), ChangeLog.sequence()) :: boolean()
-  def synchronized?(%__MODULE__{phase: :idle, synced_sequence: synced}, required_sequence) do
+  def synchronized?(
+        %__MODULE__{phase: :idle, force_full?: false, synced_sequence: synced},
+        required_sequence
+      ) do
     synced >= required_sequence
   end
 

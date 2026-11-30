@@ -118,6 +118,21 @@ defmodule Minga.Parser.BufferRegistrationTest do
     assert BufferRegistration.pumpable?(registration)
   end
 
+  test "a registration waiting for its full parse is not synchronized, even for an unedited buffer" do
+    registration = BufferRegistration.new(1, %BufferConfig{language: "elixir"}, make_ref())
+
+    refute BufferRegistration.synchronized?(registration, 0)
+
+    {:ok, parsed} =
+      registration
+      |> BufferRegistration.await_snapshot(make_ref())
+      |> BufferRegistration.begin_parse(1, 0, true)
+      |> BufferRegistration.complete_parse(1)
+
+    assert BufferRegistration.synchronized?(parsed, 0)
+    refute BufferRegistration.synchronized?(BufferRegistration.restart(parsed), 0)
+  end
+
   describe "quarantine across every phase" do
     # Every registration has parsed and seen changes through sequence 6; the quarantined ones were quarantined at 6.
     # An idle registration that is synchronized is not pumpable; its next change makes it pumpable (`mark_dirty`).
