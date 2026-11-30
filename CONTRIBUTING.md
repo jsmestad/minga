@@ -49,8 +49,10 @@ For a one-off source smoke run that should not use the worktree profile, run `py
 
 ## Running Tests
 
+In a fresh worktree, run `mix native.build.support` before running tests that need the parser or native helpers. Rebuild when their inputs or the toolchain change.
+
 ```bash
-mix test.llm                   # Non-heavy Elixir suite (LLM-friendly summary)
+mix test.llm test/minga/buffer/document_test.exs # Example: focused Elixir tests
 cd go/tui && go test ./...     # Go/Bubble Tea terminal renderer tests
 cd zig && zig build test       # Zig parser and helper tests
 ```
@@ -71,16 +73,16 @@ Use `--output-dir PATH` to retain evidence elsewhere (default: `macos-unit-evide
 
 ## Before Committing
 
-Run `make done` (or `make lint` for fast lint only) before requesting review. CI owns the full gate; `make lint.full` exists for reproducing a CI failure locally.
+Run the focused tests and static checks that cover your change and its callers, then request review. For a change limited to buffer documents, for example, run `mix test.llm test/minga/buffer/document_test.exs`. Include any required native or visual evidence. Open or update the PR without waiting for an optional local full suite. All required hosted checks must pass on the exact PR head before merge. See [local validation and the hosted merge gate](AGENTS.md#local-validation-and-hosted-merge-gate) for the review order.
 
 ```bash
-make lint                         # Formatting + changed Credo + ExDNA, in parallel with compile -> incremental Dialyzer + Reach arch policy (~25s warm)
-make done                         # Fast lint + mix test.llm + site/macOS gates when relevant files changed
-make lint.full                    # Same plus full Credo, Reach smells, and classic Dialyzer (minutes)
-mix test.llm                      # Non-heavy test suite with an LLM-friendly summary
+make lint                         # Optional local static checks, including changed-file Credo and incremental Dialyzer
+make done                         # Optional broader local run: lint, non-heavy tests, and applicable site/macOS checks
+make lint.full                    # Reproduce broader CI lint findings locally
+mix test.llm                      # Run the non-heavy test suite locally when needed
 ```
 
-Both gates run every independent check even when one fails (Dialyzer and Reach are skipped only when compile fails) and print one status line per check followed by the logs of the failed ones. The fast gate skips compile, Dialyzer, Reach, and ExDNA on branches with no Elixir-relevant change; `site/`-only branches skip Elixir and Swift checks and run site bundle and link checks instead. CI also runs full Credo, ExDNA, Reach architecture checks, and classic Dialyzer before merge.
+The lint commands report each independent check and print failure logs. The fast gate skips compile, Dialyzer, Reach, and ExDNA on branches with no Elixir-relevant change. The local `make done` target runs site bundle and link checks for site changes. CI still runs all required checks, including full Credo, ExDNA, Reach architecture checks, and classic Dialyzer.
 
 The [Reach smells workflow](https://github.com/jsmestad/minga/blob/main/.github/workflows/reach-smells.yml) reports advisory findings weekly or on demand. It does not block PRs. The required `Swift (macOS GUI)` check passes only when both the macOS correctness and performance jobs pass.
 
