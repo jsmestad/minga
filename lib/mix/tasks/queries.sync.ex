@@ -56,19 +56,16 @@ defmodule Mix.Tasks.Queries.Sync do
 
     {synced, skipped} =
       Enum.reduce(@languages, {0, 0}, fn lang, {s, sk} ->
-        cond do
-          not File.exists?(Path.join([nvim_queries, lang, "highlights.scm"])) ->
-            Mix.shell().info([:yellow, "SKIP (not found): #{lang}", :reset])
-            {s, sk + 1}
+        src = Path.join([nvim_queries, lang, "highlights.scm"])
 
-          true ->
-            src = Path.join([nvim_queries, lang, "highlights.scm"])
-            dst = Path.join([target_dir, lang, "highlights.scm"])
-            content = File.read!(src)
-            transformed = transform_query(content)
-            File.write!(dst, transformed)
-            Mix.shell().info([:green, "SYNCED: #{lang}", :reset])
-            {s + 1, sk}
+        if File.exists?(src) do
+          dst = Path.join([target_dir, lang, "highlights.scm"])
+          File.write!(dst, src |> File.read!() |> transform_query())
+          Mix.shell().info([:green, "SYNCED: #{lang}", :reset])
+          {s + 1, sk}
+        else
+          Mix.shell().info([:yellow, "SKIP (not found): #{lang}", :reset])
+          {s, sk + 1}
         end
       end)
 
