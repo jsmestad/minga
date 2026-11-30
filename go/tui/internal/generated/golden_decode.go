@@ -238,6 +238,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowContentHeader":
 		v, n, err := DecodeGuiWindowContentHeader(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowContentHiddenRows":
+		v, n, err := DecodeGuiWindowContentHiddenRows(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowContentRows":
 		v, n, err := DecodeGuiWindowContentRows(payload, 0, len(payload))
 		return v, n, err
@@ -256,6 +259,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiWindowRowsDeltaHeader":
 		v, n, err := DecodeGuiWindowRowsDeltaHeader(payload, 0, len(payload))
 		return v, n, err
+	case "GuiWindowRowsDeltaHiddenRows":
+		v, n, err := DecodeGuiWindowRowsDeltaHiddenRows(payload, 0, len(payload))
+		return v, n, err
 	case "GuiWindowRowsDeltaRows":
 		v, n, err := DecodeGuiWindowRowsDeltaRows(payload, 0, len(payload))
 		return v, n, err
@@ -264,6 +270,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiWindowViewportDeltaHeader":
 		v, n, err := DecodeGuiWindowViewportDeltaHeader(payload, 0, len(payload))
+		return v, n, err
+	case "GuiWindowViewportDeltaHiddenRows":
+		v, n, err := DecodeGuiWindowViewportDeltaHiddenRows(payload, 0, len(payload))
 		return v, n, err
 	case "GuiWindowViewportDeltaRows":
 		v, n, err := DecodeGuiWindowViewportDeltaRows(payload, 0, len(payload))

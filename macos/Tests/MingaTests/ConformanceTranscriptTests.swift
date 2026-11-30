@@ -227,6 +227,17 @@ struct ConformanceTranscriptTests {
 
             case "frame":
                 frameReset = false
+                let expectsRejection = (step["expect"] as? [String: Any])?["store_rejected"] as? Bool == true
+                if expectsRejection {
+                    // The production decoder and final-store check must refuse the frame; the retained store stays.
+                    let refused = Self.productionRefusesStoreFrame(step, gui: gui, index: i, name: entry.name)
+                    #expect(refused, "\(entry.name) step \(i): store_rejected frame was accepted")
+                    if let expect = step["expect"] as? [String: Any] {
+                        Self.assertFrame(expect, gui: gui, windowId: Self.firstWindowId(in: step) ?? 1,
+                                         offsetDiscarded: frameReset, index: i, name: entry.name)
+                    }
+                    if refused { continue }
+                }
                 let commands = try Self.decodeCommands(step, index: i, name: entry.name)
                 transactionResult = nil
                 for command in commands {
@@ -482,6 +493,17 @@ struct ConformanceTranscriptTests {
             } else {
                 Issue.record("\(name) step \(index): line_ranks expected but window \(windowId) has no store")
             }
+        }
+
+        if let wantHidden = expect["hidden_ranges"] as? [[String: Any]] {
+            let want = wantHidden.map { ($0["start_row"] as? Int ?? -1)..<(($0["start_row"] as? Int ?? -1) + ($0["row_count"] as? Int ?? 0)) }
+            let actual = window?.hiddenRows.storeRanges ?? []
+            #expect(actual == want, "\(name) step \(index): hidden_ranges = \(actual), want \(want)")
+        }
+
+        if let wantVisible = expect["visible_rows"] as? Int {
+            #expect(window?.presentationRowCount == wantVisible,
+                    "\(name) step \(index): visible_rows = \(String(describing: window?.presentationRowCount)), want \(wantVisible)")
         }
 
         if let wantBounds = expect["scroll_bounds"] as? [String: Any] {
@@ -890,6 +912,42 @@ struct ConformanceTranscriptTests {
             #expect(bufferLine == want,
                     "\(name) step \(index): normalized_buffer_line = \(bufferLine), want \(want)")
         }
+        if let expect = step["expect"] as? [String: Any], let want = expect["normalized_store_index"] as? Int {
+            let storeIndex = hit?.storeIndex ?? -1
+            #expect(storeIndex == want,
+                    "\(name) step \(index): normalized_store_index = \(storeIndex), want \(want)")
+        }
+    }
+
+    /// Whether the production decoder, row-delta application or final-store check refuses a store frame, so a transaction would publish none of it.
+    @MainActor
+    static func productionRefusesStoreFrame(_ step: [String: Any], gui: GUIState, index: Int, name: String) -> Bool {
+        guard let commands = try? decodeCommands(step, index: index, name: name) else { return true }
+        var staged = gui.windowContents
+        var touched = Set<UInt16>()
+        for command in commands {
+            let candidate: GUIWindowContent
+            switch command {
+            case .guiWindowContent(let content):
+                candidate = content
+            case .guiWindowRowsDelta(let delta), .guiWindowViewportDelta(let delta):
+                guard let current = staged[delta.windowId],
+                      case .success(let applied) = current.applyingRowsDeltaChecked(delta) else { return true }
+                candidate = applied
+            default:
+                continue
+            }
+            staged[candidate.windowId] = candidate
+            touched.insert(candidate.windowId)
+        }
+        return touched.contains { id in staged[id].map { $0.rowStore.mode.isResident && !$0.residentGeometryIsValid } ?? false }
+    }
+
+    /// The window a frame step names, decoded without failing the step.
+    static func firstWindowId(in step: [String: Any]) -> UInt16? {
+        guard let b64 = step["payload_base64"] as? String, let payload = Data(base64Encoded: b64),
+              let (command, _) = try? decodeCommand(data: payload, offset: 0), let command else { return nil }
+        return windowId(of: command)
     }
 
     // MARK: - Decoding

@@ -926,8 +926,9 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
-		row := int(semantics.cursor.Row)
-		if row < start || row >= start+height {
+		// The cursor names a store index; a hidden row has no rank and draws no cursor.
+		row, shown := m.residentRows[id].hidden.rankOf(int(semantics.cursor.Row))
+		if !shown || row < start || row >= start+height {
 			continue
 		}
 		scrollLeft := m.presentationScrollEffectiveLeft(window)
@@ -1434,6 +1435,9 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 					}
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
 				}
+				if next, err = next.withHiddenRows(command.Window); err != nil {
+					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
+				}
 				stores[command.Window.ID] = next
 				if len(command.Window.RowSplices) > 0 {
 					previous.Rows = compatibilityRows(next)
@@ -1453,6 +1457,9 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				next, refMiss, err := store.resolveRows(command.Window.Rows)
 				if err != nil {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: refMiss}
+				}
+				if next, err = next.withHiddenRows(command.Window); err != nil {
+					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
 				}
 				stores[command.Window.ID] = next
 				previous.Rows = compatibilityRows(next)
@@ -1759,7 +1766,11 @@ func buildWindowRowStore(window protocol.WindowContent) (residentRows, error) {
 	} else if window.ResidentRows {
 		mode = residentMode
 	}
-	return newResidentRows(window.Rows, mode)
+	store, err := newResidentRows(window.Rows, mode)
+	if err != nil {
+		return residentRows{}, err
+	}
+	return store.withHiddenRows(window)
 }
 
 func (m *Model) publishWindow(window protocol.WindowContent, store residentRows) {
@@ -1775,6 +1786,8 @@ func (m *Model) publishWindow(window protocol.WindowContent, store residentRows)
 	}
 	m.reconcilePresentationScroll(window)
 	window.Scroll.ResetRequired = false
+	// The store owns the applied hidden list; the window keeps no second copy that a later delta would leave stale.
+	window.HiddenRows, window.HiddenRowsSet = nil, false
 	m.windows[window.ID] = window
 }
 

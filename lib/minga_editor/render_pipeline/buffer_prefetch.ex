@@ -1289,9 +1289,10 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       rows_within_limit?(layout) and
         resident_source_limit(buffer, RowLayout.line_count(layout)) != nil
 
+  # A resident store holds a row for every line, hidden or not, so the limit counts the store's rows.
   @spec rows_within_limit?(RowLayout.t() | nil) :: boolean()
   defp rows_within_limit?(%RowLayout{} = layout),
-    do: RowLayout.total_rows(layout) <= @resident_store_max_lines
+    do: RowLayout.store_rows(layout) <= @resident_store_max_lines
 
   defp rows_within_limit?(nil), do: false
 

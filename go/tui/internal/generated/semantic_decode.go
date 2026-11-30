@@ -294,6 +294,24 @@ func DecodeDiagnosticRange(data []byte, offset int, windowEnd int) (DiagnosticRa
 	}, pos, nil
 }
 
+func DecodeHiddenRowRange(data []byte, offset int, windowEnd int) (HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "start_row"); err != nil {
+		return HiddenRowRange{}, offset, err
+	}
+	startRow := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "row_count"); err != nil {
+		return HiddenRowRange{}, offset, err
+	}
+	rowCount := decodeU32(data, pos)
+	pos += 4
+	return HiddenRowRange{
+		StartRow: startRow,
+		RowCount: rowCount,
+	}, pos, nil
+}
+
 func DecodeAccessibilityRange(data []byte, offset int, windowEnd int) (AccessibilityRange, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+2, "row"); err != nil {
@@ -3059,6 +3077,28 @@ func DecodeGuiWindowContentAccessibility(data []byte, offset int, windowEnd int)
 	}, pos, nil
 }
 
+func DecodeGuiWindowContentHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
+}
+
 // Section decoders for gui_window_rows_delta
 
 func DecodeGuiWindowRowsDeltaHeader(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaHeader, int, error) {
@@ -3175,6 +3215,28 @@ func DecodeGuiWindowRowsDeltaAccessibility(data []byte, offset int, windowEnd in
 	}, pos, nil
 }
 
+func DecodeGuiWindowRowsDeltaHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
+}
+
 // Section decoders for gui_window_viewport_delta
 
 func DecodeGuiWindowViewportDeltaHeader(data []byte, offset int, windowEnd int) (GuiWindowViewportDeltaHeader, int, error) {
@@ -3289,6 +3351,28 @@ func DecodeGuiWindowViewportDeltaAccessibility(data []byte, offset int, windowEn
 		SelectionRanges: selectionRanges,
 		Label:           label,
 	}, pos, nil
+}
+
+func DecodeGuiWindowViewportDeltaHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Command field decoder for gui_tab_bar

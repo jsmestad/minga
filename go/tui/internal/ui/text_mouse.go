@@ -164,13 +164,13 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	}
 	scrollY := edgeDirection(bodyY, placement.row, placement.row+height)
 	localRow := clampInt(bodyY-placement.row, 0, height-1)
-	rowCount := m.windowRowCount(window)
-	sourceRowIndex := sourceStart + localRow
-	if capturedWindowID == 0 && window.Scroll.Wrapped && sourceRowIndex >= rowCount {
+	// The pointer hits a visible rank; the BEAM names the row by its store index and id.
+	rowCount := m.windowVisibleRowCount(window)
+	rank := sourceStart + localRow
+	if capturedWindowID == 0 && window.Scroll.Wrapped && rank >= rowCount {
 		return editorTextTarget{onFill: true}, false
 	}
-	sourceRowIndex = min(sourceRowIndex, rowCount-1)
-	row, ok := m.windowRow(window, sourceRowIndex)
+	row, sourceRowIndex, ok := m.windowVisibleRow(window, min(rank, rowCount-1))
 	if !ok || row.ID == 0 {
 		return editorTextTarget{}, false
 	}

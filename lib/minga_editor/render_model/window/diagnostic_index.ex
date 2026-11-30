@@ -215,8 +215,8 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     {start_pos, end_pos} =
       case ResidentStore.source_row(store, range.start_line) do
         {:ok, start_entry} -> project_positions(diagnostic, start_entry, store, wrapped?)
-        # The line is inside a closed fold and has no row. The diagnostic keeps its place in the index and is
-        # drawn when a splice gives the line a row again.
+        # The line has no row: it is past the store's last line. The diagnostic keeps its place in the index and
+        # is drawn when a splice gives the line a row. A line a closed fold hides keeps its row, so it is projected.
         :error -> {:hidden, :hidden}
       end
 
@@ -235,7 +235,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
           {_, end_byte} = Diagnostic.end_position(diagnostic, end_entry.source_text)
           project_endpoint(store, end_line, end_byte, :end, wrapped?)
 
-        # The range ends inside a closed fold, so it is drawn up to the start of the fold's header.
+        # The range ends on a line with no row, past the store's last line, so its end is that line's first row.
         :error ->
           {0, 0}
       end
@@ -346,9 +346,9 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     end
   end
 
-  # A diagnostic's rows are counted from the row that carries its line's count: the line's own row, or the header of
-  # the closed fold that hides it. Rows above the line, in the group of the line before it, come before that row.
-  # At the end of the document that is the row count.
+  # A diagnostic's rows are counted from the row that carries its line's count: the line's own row, which a line a
+  # closed fold hides also has (frontends do not draw it). Rows above the line, in the group of the line before it,
+  # come before that row. At the end of the document that is the row count.
   defp line_rank(store, line),
     do: ResidentStore.count_row_rank(store, line) || ResidentStore.visual_rank(store, line)
 
@@ -361,7 +361,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     end)
   end
 
-  # A diagnostic on a line inside a closed fold has no row to start on.
+  # A diagnostic on a line past the store's last line has no row to start on.
   defp start_offset({_, _, _, _, _, :hidden, _}), do: nil
   defp start_offset({_, _, _, _, _, {offset, _}, _}), do: offset
 

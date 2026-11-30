@@ -32,6 +32,20 @@ struct WindowContentBuilder {
     var accessibilityGeneration: UInt64 = 0
     var accessibilityCursor: (row: UInt16, utf16: UInt32)?
     var accessibilitySelectionRanges: [GUIAccessibilityRange] = []
+    /// Section 0x0D payload, written after the other sections or, with `hiddenRowsFirst`, before the header.
+    var hiddenRowsPayload: Data?
+    var hiddenRowsFirst = false
+
+    /// A section 0x0D payload: `range_count:u32` then `start_row:u32, row_count:u32` per range.
+    static func hiddenRowsPayload(_ ranges: [(UInt32, UInt32)]) -> Data {
+        var data = Data()
+        appendU32(&data, UInt32(ranges.count))
+        for (start, count) in ranges {
+            appendU32(&data, start)
+            appendU32(&data, count)
+        }
+        return data
+    }
 
     struct RowBuilder {
         var rowType: UInt8 = 0  // normal
@@ -167,6 +181,10 @@ struct WindowContentBuilder {
             appendU16(&payload, UInt16(bytes.count))
             payload.append(contentsOf: bytes)
             sections.append(buildSection(0x0C, payload))
+        }
+        if let hiddenRowsPayload {
+            let section = buildSection(0x0D, hiddenRowsPayload)
+            if hiddenRowsFirst { sections.insert(section, at: 0) } else { sections.append(section) }
         }
 
         var data = Data()
@@ -1632,5 +1650,168 @@ struct WindowContentDecoderTests {
         #expect(content.diagnosticUnderlines[0].severity == .warning)
         #expect(content.documentHighlights.count == 1)
         #expect(content.documentHighlights[0].kind == .read)
+    }
+}
+
+// MARK: - Hidden rows (protocol 66)
+
+extension WindowContentDecoderTests {
+    /// Lines 0 to 4 with a closed fold over lines 1 to 3: the header is store row 1, and rows 2 and 3 are hidden.
+    private func foldedBuilder(flags: UInt8 = 0x07, hidden: [(UInt32, UInt32)]? = [(2, 2)]) -> WindowContentBuilder {
+        var builder = WindowContentBuilder()
+        builder.flags = flags
+        builder.rows = [
+            .init(rowId: 1, bufLine: 0, text: "line 0"),
+            .init(rowType: 1, rowId: 2, bufLine: 1, text: "fold 1"),
+            .init(rowId: 3, bufLine: 2, text: "line 2"),
+            .init(rowId: 4, bufLine: 3, text: "line 3"),
+            .init(rowId: 5, bufLine: 4, text: "line 4"),
+        ]
+        builder.hiddenRowsPayload = hidden.map(WindowContentBuilder.hiddenRowsPayload)
+        return builder
+    }
+
+    private func decodedContent(_ builder: WindowContentBuilder) throws -> GUIWindowContent {
+        let (command, _) = try decodeCommand(data: builder.build(), offset: 0)
+        guard case .guiWindowContent(let content) = command else { throw ProtocolDecodeError.malformed }
+        return content
+    }
+
+    @Test("0x80 section 0x0D sets the hidden rows of an unwrapped resident store, before or after the header", arguments: [false, true])
+    func decodesHiddenRows(sectionFirst: Bool) throws {
+        var builder = foldedBuilder()
+        builder.hiddenRowsFirst = sectionFirst
+        let content = try decodedContent(builder)
+        #expect(content.rowStore.mode == .resident)
+        #expect(content.rowStore.count == 5)
+        #expect(content.hiddenRows.storeRanges == [2..<4])
+        #expect(content.presentationRowCount == 3)
+    }
+
+    @Test("an absent 0x0D section means no hidden rows")
+    func absentHiddenRowsMeansNone() throws {
+        let content = try decodedContent(foldedBuilder(hidden: nil))
+        #expect(content.hiddenRows == .empty)
+        #expect(content.presentationRowCount == 5)
+    }
+
+    @Test("0x80 rejects a hidden-row list that breaks the wire rules", arguments: [
+        // Row 0 hidden, an empty range, overlapping ranges, ranges with no visible row between them, and unsorted ranges.
+        [(UInt32(0), UInt32(1))],
+        [(UInt32(2), UInt32(0))],
+        [(UInt32(1), UInt32(2)), (UInt32(2), UInt32(1))],
+        [(UInt32(1), UInt32(1)), (UInt32(2), UInt32(1))],
+        [(UInt32(3), UInt32(1)), (UInt32(1), UInt32(1))],
+    ])
+    func rejectsInvalidHiddenRows(ranges: [(UInt32, UInt32)]) {
+        #expect(throws: ProtocolDecodeError.self) { try decodedContent(foldedBuilder(hidden: ranges)) }
+    }
+
+    @Test("0x80 rejects a 0x0D section whose length disagrees with its range count")
+    func rejectsHiddenRowsLength() {
+        var builder = foldedBuilder()
+        var payload = WindowContentBuilder.hiddenRowsPayload([(2, 2)])
+        payload.append(0)
+        builder.hiddenRowsPayload = payload
+        #expect(throws: ProtocolDecodeError.self) { try decodedContent(builder) }
+        var short = WindowContentBuilder.hiddenRowsPayload([(2, 2)])
+        short[3] = 2
+        builder.hiddenRowsPayload = short
+        // The generated section reader reports the missing range bytes.
+        #expect(throws: (any Error).self) { try decodedContent(builder) }
+    }
+
+    @Test("0x80 rejects hidden rows on a windowed or wrapped store, even an empty list", arguments: [UInt8(0x03), UInt8(0x0B)])
+    func rejectsHiddenRowsOutsideUnwrappedResident(flags: UInt8) {
+        #expect(throws: ProtocolDecodeError.self) { try decodedContent(foldedBuilder(flags: flags, hidden: [])) }
+    }
+
+    @Test("an unwrapped resident fold header must stand for its own line only, while a windowed one keeps its range")
+    func residentHeaderCountsOne() throws {
+        var builder = foldedBuilder(hidden: nil)
+        builder.rows = [.init(rowId: 1, bufLine: 0, text: "line 0"), .init(rowType: 1, rowId: 2, bufLine: 1, sourceLines: 3, text: "fold 1")]
+        #expect(throws: (any Error).self) { try decodedContent(builder) }
+        builder.flags = 0x03
+        #expect(try decodedContent(builder).rows[1].sourceLineCount == 3)
+    }
+
+    @Test("A2 carries section 0x0D into the delta, and A1 does too", arguments: [true, false])
+    func decodesDeltaHiddenRows(splices: Bool) throws {
+        var header = Data()
+        deltaAppendU16(&header, 7)
+        deltaAppendU32(&header, 42)
+        header.append(1)
+        deltaAppendU16(&header, 1)
+        deltaAppendU16(&header, 3)
+        header.append(1)
+        deltaAppendU16(&header, 2)
+        var body = Data()
+        if splices {
+            deltaAppendU32(&body, 5)
+            deltaAppendU32(&body, 5)
+            deltaAppendU32(&body, 0)
+        } else {
+            deltaAppendU32(&body, 0)
+        }
+        let sections = [
+            deltaSection(0x01, header),
+            deltaSection(splices ? 0x0B : 0x02, body),
+            deltaSection(0x0D, WindowContentBuilder.hiddenRowsPayload([(2, 2)])),
+        ]
+        var data = Data([splices ? OP_GUI_WINDOW_ROWS_DELTA : OP_GUI_WINDOW_VIEWPORT_DELTA, UInt8(sections.count)])
+        for section in sections { data.append(section) }
+        let (command, _) = try decodeCommand(data: data, offset: 0)
+        let delta: GUIWindowRowsDelta
+        switch command {
+        case .guiWindowRowsDelta(let decoded)?, .guiWindowViewportDelta(let decoded)?: delta = decoded
+        default: Issue.record("Expected a rows delta"); return
+        }
+        #expect(delta.hiddenRows?.storeRanges == [2..<4])
+    }
+
+    private func spliceDelta(hiddenRows: HiddenRowRanges?, rowCount: UInt32 = 50) -> GUIWindowRowsDelta {
+        GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block, scrollLeft: 0,
+            baseRowCount: rowCount, resultRowCount: rowCount, rowSplices: [],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, hiddenRows: hiddenRows
+        )
+    }
+
+    @Test("an A2 delta names the complete list: a present section replaces it and an absent one clears it")
+    func rowsDeltaReplacesHiddenRows() throws {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        let other = try #require(HiddenRowRanges(ranges: [(startRow: 40, rowCount: 2)]))
+        let replaced = try content.applyingRowsDeltaChecked(spliceDelta(hiddenRows: other)).get()
+        #expect(replaced.hiddenRows == other)
+        #expect(replaced.presentationRowCount == 48)
+        let cleared = try content.applyingRowsDeltaChecked(spliceDelta(hiddenRows: nil)).get()
+        #expect(cleared.hiddenRows == .empty)
+    }
+
+    @Test("A1 and A2 hidden rows are rejected on a store that is not unwrapped resident")
+    func rowsDeltaRejectsHiddenRowsOutsideUnwrappedResident() throws {
+        let windowed = try FoldedResidentFixture.plain.content(anchorTop: 0, mode: .windowed)
+        #expect(throws: ResidentRowStoreError.hiddenRowsOutsideUnwrappedResidentStore) {
+            try windowed.applyingRowsDeltaChecked(spliceDelta(hiddenRows: .empty)).get()
+        }
+        let snapshot = GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block, scrollLeft: 0,
+            rows: [], selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, hiddenRows: .empty
+        )
+        #expect(throws: ResidentRowStoreError.hiddenRowsOutsideUnwrappedResidentStore) {
+            try windowed.applyingRowsDeltaChecked(snapshot).get()
+        }
+    }
+
+    @Test("an A0 cursor delta keeps the retained hidden rows")
+    func overlayDeltaKeepsHiddenRows() throws {
+        let content = try FoldedResidentFixture.middle.content(anchorTop: 5)
+        let moved = try #require(content.applyingOverlayDelta(GUIWindowOverlayDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 2, cursorCol: 0, cursorShape: .block, cursorline: nil
+        )))
+        #expect(moved.hiddenRows == content.hiddenRows)
+        #expect(moved.presentationRowCount == 30)
     }
 }

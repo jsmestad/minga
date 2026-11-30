@@ -928,6 +928,10 @@ public enum ResidentRowStoreError: Error, Sendable, Equatable {
     case resourcePolicy
     /// An unwrapped resident store received a soft-wrap continuation row.
     case wrapContinuationInUnwrappedStore(rowID: UInt64)
+    /// An unwrapped resident store received a fold header that stands for more than its own line. Such a store holds a row for every hidden line, so a header stands for exactly one.
+    case foldHeaderSpansLinesInUnwrappedStore(rowID: UInt64)
+    /// A row update carried a hidden-row section for a store that is not unwrapped resident.
+    case hiddenRowsOutsideUnwrappedResidentStore
 }
 
 /// The rows that one source line resolves to in a resident store.
@@ -1764,7 +1768,7 @@ public struct ResidentRowStore: Sendable {
 
     /// Returns the first visual row of `bufferLine`, or `count` when no row has it.
     ///
-    /// A windowed store searches its explicit buffer lines. A resident store returns the first rank of the line's group, so a line hidden in a fold resolves to the fold.
+    /// A windowed store searches its explicit buffer lines. A resident store returns the first index of the line's group. An unwrapped store holds a row for every line, so a line a closed fold hides resolves to its own hidden row; the window's `HiddenRowRanges` tell whether it shows.
     public func lowerBound(bufferLine: UInt32) -> Int {
         guard mode.isResident else {
             return Self.lowerBound(node: storage.root, bufferLine: bufferLine, base: 0) ?? count
@@ -2313,6 +2317,9 @@ public struct ResidentRowStore: Sendable {
             }
             if mode == .resident, row.rowType == .wrapContinuation {
                 throw ResidentRowStoreError.wrapContinuationInUnwrappedStore(rowID: row.rowId)
+            }
+            if mode == .resident, case .foldStart(let sourceLines) = row.kind, sourceLines != 1 {
+                throw ResidentRowStoreError.foldHeaderSpansLinesInUnwrappedStore(rowID: row.rowId)
             }
             if mode == .windowed, let previousBufferLine, previousBufferLine > row.bufLine {
                 throw ResidentRowStoreError.unsortedBufferLine(previous: previousBufferLine, next: row.bufLine)

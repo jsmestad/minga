@@ -169,7 +169,8 @@ samples =
 Process.sleep(500)
 
 # A wheel scroll from the top of the file to its end, five rows every 4 ms. The frontend holds every row, so the
-# BEAM should send none and read none while this runs.
+# BEAM should send none and read none while this runs. A wheel scroll moves through visible rows: the store holds a
+# row for every line (wire version 66), and the rows closed folds hide are skipped.
 since = now.()
 act.({:scroll_to_line, window_id, 0, 0})
 await_frame.(since)
@@ -247,7 +248,9 @@ end
     |> Enum.map(&inspect(elem(&1, 1))),
   pipeline_exceptions: Enum.count(rows, &match?({:exception, _, _}, &1)),
   scroll: %{
-    rows_in_store: visible_rows,
+    # The file has no virtual lines, so the store holds one row per line, hidden or not.
+    rows_in_store: line_count,
+    visible_rows: visible_rows,
     top_after_scroll: scrolled_top,
     frames:
       Enum.count(

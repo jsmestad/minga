@@ -1037,7 +1037,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.guiGutter(data: gutter))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let snapshot = try #require(dispatcher.committedEditorSnapshot)
-        #expect(snapshot.surface(for: 1)?.visibleRowRange == 3..<5)
+        #expect(snapshot.surface(for: 1)?.visibleRanks == 3..<5)
         dispatcher.promoteVisibleEditorPresentation(
             snapshot: snapshot,
             localTransform: EditorLocalPresentationTransform(
@@ -1101,7 +1101,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         let eof = try #require(dispatcher.committedEditorSnapshot)
         let surface = try #require(eof.surface(for: 1))
-        #expect(surface.visibleRowRange == 0..<3)
+        #expect(surface.visibleRanks == 0..<3)
         #expect(surface.content.rowStore.row(at: 0)?.rowId == 6)
         #expect((editor.prepareLocalScrollPresentationForTesting(committedSnapshot: eof).presentation?.offset.y ?? 0) == 0)
     }
@@ -1920,16 +1920,17 @@ struct ContentViewTests {
             #expect(snapshot.frameSeq == frameSeq)
             return snapshot
         }
-        /// An A2 delta from a store of `base` rows to `target`'s shape, anchored at `anchorTop`.
+        /// An A2 delta from a store of `base` rows to `target`'s shape and hidden rows, anchored at `anchorTop`.
         func splice(_ frameSeq: UInt32, base: FoldedResidentFixture, to target: FoldedResidentFixture, anchorTop: UInt32,
                     _ splices: [GUIWindowRowSplice]) throws -> CommittedEditorSnapshot {
             let shape = try target.content(anchorTop: anchorTop)
             begin(frameSeq)
             dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
                 windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
-                scrollLeft: 0, baseRowCount: UInt32(base.plan.count), resultRowCount: UInt32(target.plan.count),
+                scrollLeft: 0, baseRowCount: UInt32(base.rows.count), resultRowCount: UInt32(target.rows.count),
                 rowSplices: splices, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
-                lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation
+                lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation,
+                hiddenRows: target.hiddenRows.isEmpty ? nil : target.hiddenRows
             )))
             return try commit(frameSeq)
         }
@@ -1949,11 +1950,12 @@ struct ContentViewTests {
         editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 30, settling: false)
         #expect(shownTopLine(start) == 33)
 
-        // Lines 5 to 14 fold above the anchor: the anchor moves from rank 30 to rank 21 and line 33 stays on top.
-        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 10), rowId: 1_001, bufLine: 5, contentHash: 1_001, text: "fold 5", spans: [])
+        // Lines 5 to 14 fold above the anchor: one row becomes the header, nine rows hide, the anchor moves from rank 30 to rank 21 and line 33 stays on top.
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1_001, bufLine: 5, contentHash: 1_001, text: "fold 5", spans: [])
         let closed = try splice(2, base: plain, to: folded, anchorTop: 30, [
-            GUIWindowRowSplice(startIndex: 5, deleteCount: 10, insertEntries: [.full(foldRow)])
+            GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: [.full(foldRow)])
         ])
+        #expect(closed.content(for: 1)?.rowStore.count == 50)
         #expect(closed.content(for: 1)?.residentAnchorRank == 21)
         #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed).unconfirmedLines == 3)
         #expect(shownTopLine(closed) == 33)
@@ -1965,15 +1967,9 @@ struct ContentViewTests {
 
         // The fold opens again above the anchor: line 33 stays on top.
         // Each step is typed on its own line: one nested expression here is too much for the type checker.
-        let reopened: [GUIWindowRowDeltaEntry] = (5..<15).map { (line: Int) -> GUIWindowRowDeltaEntry in
-            let identity = 2_000 + line
-            let row = GUIVisualRow(
-                kind: .normal, rowId: UInt64(identity), bufLine: UInt32(line), contentHash: UInt32(identity),
-                text: "line \(line)", spans: []
-            )
-            return GUIWindowRowDeltaEntry.full(row)
-        }
-        let reopen = GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: reopened)
+        // The header row becomes line 5's row again; the hidden rows were never removed.
+        let lineRow = GUIVisualRow(kind: .normal, rowId: 2_005, bufLine: 5, contentHash: 2_005, text: "line 5", spans: [])
+        let reopen = GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: [.full(lineRow)])
         let opened = try splice(4, base: folded, to: plain, anchorTop: 32, [reopen])
         #expect(opened.content(for: 1)?.residentAnchorRank == 32)
         #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: opened).unconfirmedLines == 1)
@@ -2018,7 +2014,7 @@ struct ContentViewTests {
         #expect(resets == 0)
     }
 
-    @Test("a pending wheel offset is discarded when its echo lands inside a fold closing in the same commit")
+    @Test("a pending wheel offset is discarded when a fold closing in the same commit hides its anchor")
     @MainActor func unwrappedResidentEchoHiddenByFoldDiscardsPrediction() throws {
         let gui = GUIState()
         let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
@@ -2034,15 +2030,17 @@ struct ContentViewTests {
         editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
 
         // The BEAM applies the three rows (top line 23) and closes a fold over lines 18 to 30 in the same commit.
-        let shape = try folded.content(anchorTop: 23)
-        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 13), rowId: 1_001, bufLine: 18, contentHash: 1_001, text: "fold 18", spans: [])
+        // Line 23 is hidden then, so the committed anchor is the fold header's line.
+        let shape = try folded.content(anchorTop: 18)
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1_001, bufLine: 18, contentHash: 1_001, text: "fold 18", spans: [])
         dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
         dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
             windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
-            scrollLeft: 0, baseRowCount: 50, resultRowCount: 38,
-            rowSplices: [GUIWindowRowSplice(startIndex: 18, deleteCount: 13, insertEntries: [.full(foldRow)])],
+            scrollLeft: 0, baseRowCount: 50, resultRowCount: 50,
+            rowSplices: [GUIWindowRowSplice(startIndex: 18, deleteCount: 1, insertEntries: [.full(foldRow)])],
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
-            lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation
+            lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation,
+            hiddenRows: folded.hiddenRows
         )))
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         let closed = try #require(dispatcher.committedEditorSnapshot)

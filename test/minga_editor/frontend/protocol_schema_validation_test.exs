@@ -262,11 +262,22 @@ defmodule MingaEditor.Frontend.ProtocolSchemaValidationTest do
         sections["gui_window_content"]
         |> Map.new(fn s -> {s["id"], s["name"]} end)
 
-      window = full_render_window()
-      binary = WindowEncoder.encode_window_content(window)
+      # A windowed frame carries every section but the hidden rows, which only an unwrapped resident store with a
+      # closed fold carries.
+      windowed = WindowEncoder.encode_window_content(full_render_window())
 
-      {section_count, sections_binary} = window_sections(binary)
-      actual_ids = extract_section_ids(sections_binary, section_count)
+      resident =
+        WindowEncoder.encode_window_content(%{
+          full_render_window()
+          | row_store_mode: {:resident, 3},
+            hidden_ranges: [{1, 1}]
+        })
+
+      actual_ids =
+        Enum.flat_map([windowed, resident], fn binary ->
+          {section_count, sections_binary} = window_sections(binary)
+          extract_section_ids(sections_binary, section_count)
+        end)
 
       for {id, name} <- schema_section_ids do
         assert id in actual_ids,
