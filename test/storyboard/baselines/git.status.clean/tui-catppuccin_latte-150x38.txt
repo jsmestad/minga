@@ -10,7 +10,7 @@
 git main  ahead 2             │ 1▾   defmodule Storyboard do
                               │ 1      @moduledoc "A small file every storyboard scenario starts in."
    ● Nothing to commit on     │ 2
-     main.                    │ 3▾     def greet(name) do
+     main.                    │ 3      def greet(name) do
    2 commits to push.         │ 4      │ "Hello, " <> name
                               │ 5      end
    P Push to remote           │ 6    end
@@ -65,7 +65,7 @@ git main  ahead 2             │ 1▾   defmodule Storyboard do
 2 0-29 #8c8fa1 #ccd0da bold
 2 30-30 #8c8fa1 #eff1f5 -
 2 31-32 #1650c0 #ccd0da bold
-2 33-33 #8c8fa1 #ccd0da bold
+2 33-33 #5c5f77 #ccd0da bold
 2 34-35 #1650c0 #ccd0da bold
 2 36-36 #4c4f69 #eff1f5 -
 2 37-45 #8839ef #eff1f5 bold
@@ -93,9 +93,7 @@ git main  ahead 2             │ 1▾   defmodule Storyboard do
 5 3-9 #4c4f69 #ccd0da bold
 5 10-29 #4c4f69 #ccd0da -
 5 30-30 #8c8fa1 #eff1f5 -
-5 31-32 #5c5f77 #eff1f5 -
-5 33-33 #8c8fa1 #eff1f5 -
-5 34-35 #5c5f77 #eff1f5 -
+5 31-35 #5c5f77 #eff1f5 -
 5 36-38 #4c4f69 #eff1f5 -
 5 39-41 #8839ef #eff1f5 bold
 5 42-42 #4c4f69 #eff1f5 -

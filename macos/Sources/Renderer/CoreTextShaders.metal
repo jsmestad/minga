@@ -29,7 +29,38 @@ struct QuadInstance {
 };
 
 // Shared with QuadPaint in CoreTextMetalRenderer.swift.
-enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign };
+enum QuadPaint : uint { Solid, Wave, Dots, ErrorSign, WarningSign, Capsule, TriangleRight, TriangleDown };
+
+/// Inset in points between a fold triangle and the edges of its quad, so the anti-aliased edge is never cut.
+constant float foldTriangleInset = 1.0;
+/// Width over height of the closed fold triangle; the open one is the same triangle turned down.
+constant float foldTriangleAspect = 0.75;
+
+/// Signed distance from `p` to the triangle `a b c`, negative inside (Inigo Quilez's exact form).
+inline float triangleDistance(float2 p, float2 a, float2 b, float2 c) {
+    float2 e0 = b - a, e1 = c - b, e2 = a - c;
+    float2 v0 = p - a, v1 = p - b, v2 = p - c;
+    float2 q0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    float2 q1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    float2 q2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d = min(min(float2(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)),
+                       float2(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))),
+                   float2(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
+/// The fold mark: a solid triangle pointing right (closed) or down (open) inside its inset quad.
+/// The quad is clipped only vertically, so its width fixes the triangle's size.
+inline float foldTriangleDistance(float2 p, float quadWidth, bool open) {
+    float w = quadWidth - 2.0 * foldTriangleInset;
+    float h = open ? w * foldTriangleAspect : w / foldTriangleAspect;
+    float2 o = float2(foldTriangleInset);
+    if (open) {
+        return triangleDistance(p, o, o + float2(w, 0.0), o + float2(w * 0.5, h));
+    }
+    return triangleDistance(p, o, o + float2(w, h * 0.5), o + float2(0.0, h));
+}
 
 /// Per-line instance data for the texture blit pass.
 struct LineInstance {
@@ -126,6 +157,14 @@ fragment float4 ct_bg_fragment(
         } else if (in.paint == Dots) {
             float dotX = fmod(point.x, 3.0) - 1.5;
             distance = length(float2(dotX, point.y - 1.5)) - 0.65;
+        } else if (in.paint == Capsule) {
+            // A pill filling an unclipped quad: its radius is half its height.
+            float2 size = in.quadSize / params.scale;
+            float r = size.y * 0.5;
+            float2 d = abs(point - size * 0.5) - (size * 0.5 - float2(r));
+            distance = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+        } else if (in.paint == TriangleRight || in.paint == TriangleDown) {
+            distance = foldTriangleDistance(point, in.quadSize.x / params.scale, in.paint == TriangleDown);
         } else {
             float2 halfSize = float2(in.quadSize.x / params.scale * 0.5, 6.0);
             float2 d = abs(point - halfSize) - (halfSize - 1.5);

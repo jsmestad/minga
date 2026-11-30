@@ -345,7 +345,12 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 						window: window.ID, revision: gutter.Authorship.Revision, head: twist.head, authored: true,
 					})
 				}
-				if glyph := gutterFoldGlyph(entry); hasEntry && gutter.SignColWidth > gutterSignCells && glyph != "" {
+				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" {
+					// An open fold off the cursor row keeps its click target on the blank cell its mark leaves.
+					glyph := gutterFoldMark(entry, cursor)
+					if glyph == "" {
+						glyph = " "
+					}
 					*gutterHits = append(*gutterHits, gutterActHit{
 						x: x + gutterNumberCells(gutter), y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
@@ -1434,7 +1439,7 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
 	signWidth := int(gutter.SignColWidth)
 	if signWidth > gutterSignCells {
-		fold := gutterFoldGlyph(entry)
+		fold := gutterFoldMark(entry, cursor)
 		if fold == "" {
 			content += cellStyle.Render(" ")
 		} else {
@@ -1521,6 +1526,15 @@ func (m Model) gutterSign(entry protocol.GutterEntry) string {
 	return strings.Repeat(" ", gutterSignCells)
 }
 
+// gutterFoldMark is the fold mark the gutter draws: ▸ on every closed fold, and ▾ only on the cursor's row when that row starts an open fold.
+func gutterFoldMark(entry protocol.GutterEntry, cursor gutterCursor) string {
+	if entry.DisplayType == 4 && entry.BufferLine != cursor.row {
+		return ""
+	}
+	return gutterFoldGlyph(entry)
+}
+
+// gutterFoldGlyph is the mark of the fold a gutter entry starts, closed or open, whether or not it is drawn.
 func gutterFoldGlyph(entry protocol.GutterEntry) string {
 	switch entry.DisplayType {
 	case 1:

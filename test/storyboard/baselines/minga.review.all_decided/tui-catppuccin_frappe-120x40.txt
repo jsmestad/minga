@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan limit message (2 tabs)
  󰚩 Clarify the plan limit …   ▌  storyboard.ex
- 6    Clarify the plan limit message                       │ 3▾   defmodule UsageLimit do
+ 6    Clarify the plan limit message                       │ 3    defmodule UsageLimit do
  5    Done · 1 file                                        │ 2      def label, do: "Rate limited"
  4    ↩ Reply to Minga  q Close                            │ 1   │  def window, do: 45
  3                                                         │ 4   │  def retry?, do: true
@@ -59,9 +59,7 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 2 0-4 #949cbb #303446 -
 2 5-58 #c6d0f5 #303446 -
 2 59-59 #838ba7 #303446 -
-2 60-61 #949cbb #303446 -
-2 62-62 #838ba7 #303446 -
-2 63-64 #949cbb #303446 -
+2 60-64 #949cbb #303446 -
 2 65-65 #c6d0f5 #303446 -
 2 66-74 #ca9ee6 #303446 bold
 2 75-75 #c6d0f5 #303446 -

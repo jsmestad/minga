@@ -51,7 +51,7 @@
 1 5-73 #4c4f69 #eff1f5 -
 1 74-74 #7c7f93 #eff1f5 -
 1 75-76 #1650c0 #eff1f5 bold
-1 77-77 #8c8fa1 #eff1f5 bold
+1 77-77 #5c5f77 #eff1f5 bold
 1 78-79 #1650c0 #eff1f5 bold
 1 80-80 #4c4f69 #eff1f5 -
 1 81-89 #8839ef #eff1f5 bold

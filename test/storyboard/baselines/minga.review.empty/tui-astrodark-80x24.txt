@@ -37,7 +37,7 @@
 1 5-38 #adb0bb #1a1d23 -
 1 39-39 #696c76 #1a1d23 -
 1 40-41 #adb0bb #1a1d23 bold
-1 42-42 #595c66 #1a1d23 bold
+1 42-42 #858892 #1a1d23 bold
 1 43-44 #adb0bb #1a1d23 bold
 1 45-45 #adb0bb #1a1d23 -
 1 46-54 #dd97f1 #1a1d23 bold

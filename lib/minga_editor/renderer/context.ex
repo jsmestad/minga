@@ -52,6 +52,7 @@ defmodule MingaEditor.Renderer.Context do
               hint_fg: 0x555555,
               fold_fg: 0x555555
             },
+            fold_summary_colors: %{capsule_fg: 0xBBC2CF, capsule_bg: 0x36383E, count_fg: 0x555555},
             show_invisible: false,
             tab_width: 2,
             whitespace_face: nil,
@@ -101,6 +102,7 @@ defmodule MingaEditor.Renderer.Context do
           paint_composition_key: tuple() | nil,
           git_colors: MingaEditor.UI.Theme.Git.t(),
           gutter_colors: MingaEditor.UI.Theme.Gutter.t(),
+          fold_summary_colors: MingaEditor.UI.Theme.fold_summary_colors(),
           show_invisible: boolean(),
           tab_width: pos_integer(),
           whitespace_face: Face.t() | nil,

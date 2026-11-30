@@ -26,6 +26,7 @@ defmodule MingaEditor.MouseTest do
   alias MingaEditor.Viewport
   alias MingaEditor.WindowTree
 
+  @shift 0x01
   @ctrl 0x02
   @super 0x08
 
@@ -757,6 +758,86 @@ defmodule MingaEditor.MouseTest do
 
       assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
     end
+  end
+
+  describe "fold capsule clicks" do
+    test "a click on a window fold's capsule opens the fold and leaves the cursor" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      target = capsule_target(state, buffer, 0)
+
+      clicked = Mouse.handle_text_event(state, text_event(state, :press), target)
+
+      refute FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+      assert BufferProcess.cursor(buffer) == {3, 0}
+    end
+
+    test "a click on a decoration fold's capsule opens the region" do
+      {state, buffer} = start_mouse_state("agent output\nline two\nline three")
+
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, 0, 2, closed: true)
+        decs
+      end)
+
+      Mouse.handle_text_event(state, text_event(state, :press), capsule_target(state, buffer, 0))
+
+      assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
+    end
+
+    test "a decoration fold's capsule inside an open window fold range opens the region, not the window fold" do
+      {state, buffer} = start_mouse_state("def f do\n  agent output\n  more\n  last\nend")
+      state = set_active_fold_ranges(state, [FoldRange.new!(0, 4)])
+
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, 1, 3, closed: true)
+        decs
+      end)
+
+      folds = SessionState.active_window_struct(state.workspace).fold_map
+
+      clicked =
+        Mouse.handle_text_event(
+          state,
+          text_event(state, :press),
+          capsule_target(state, buffer, 1)
+        )
+
+      assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
+      assert SessionState.active_window_struct(clicked.workspace).fold_map == folds
+    end
+
+    test "a modified click on the capsule acts on the end of the header's line" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      event = %{text_event(state, :press) | mods: @shift}
+
+      clicked = Mouse.handle_text_event(state, event, capsule_target(state, buffer, 0))
+
+      assert FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+      assert BufferProcess.cursor(buffer) == {0, 7}
+    end
+
+    test "a capsule from an older buffer version toggles nothing" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      target = capsule_target(state, buffer, 0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+
+      clicked = Mouse.handle_text_event(state, text_event(state, :press), target)
+
+      assert FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+    end
+  end
+
+  defp capsule_target(state, buffer, line) do
+    [text] = BufferProcess.lines(buffer, line, 1)
+
+    {:fold_capsule,
+     text_target(state, buffer, BufferProcess.version(buffer), {line, byte_size(text) - 1})}
   end
 
   describe "Cmd/Ctrl+hover link preview (#2630)" do

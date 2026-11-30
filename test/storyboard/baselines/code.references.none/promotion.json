@@ -20,21 +20,21 @@
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
+    "reason": "an open fold's mark now shows only on the cursor's row and fold marks use the line-number colour; macOS draws the same rule, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "code.references.none",
   "tui": {
-    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
+    "commit": "d800bcc55ee8276258d80fb524f2369784833493-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "297d287d45c1841b2b91d2cdc21278e5ea38799cdbb0f6d23f8178b1ccddc189",
-      "tui-astrodark-150x38.txt": "2b8b63f676e0e1ac814adb802da23dfd107408224e82efab6b24d9e58d26adfc",
-      "tui-astrodark-80x24.txt": "16b59cd40229916eb4c9c965d8667df2a5ba6a5ff55d851f5aaddab0bb818041",
-      "tui-catppuccin_frappe-120x40.txt": "20e02c03cc87fe9decffa6d051f1f2b877f2b4628d8d3df0ca922a17746b9324",
-      "tui-catppuccin_frappe-150x38.txt": "e81194067d22cc416979b66a49bd3031e8e968baa93c2b26918c10222b7893b7",
-      "tui-catppuccin_frappe-80x24.txt": "b3fc6254c3144aa0a317287941671149e31fd8508ac14cce7a1f0191364f2aaa",
-      "tui-catppuccin_latte-120x40.txt": "c5332c1ebec23e0b000899d0b641ac4b005c16a66c48cd586ee444880943e083",
-      "tui-catppuccin_latte-150x38.txt": "4364aeebb552540549c503cc4091cf682b95c3405fd7c2a5f6c3425e0090b9dd",
-      "tui-catppuccin_latte-80x24.txt": "cbd8d7cdd654d4c90639d6bd7a6226132130b1766cbe49b520b7d3b2f653c68f"
+      "tui-astrodark-120x40.txt": "22a7979a39731cda8ba17527fbb4af808f155d14887d072c9e8a4d43ec8d636f",
+      "tui-astrodark-150x38.txt": "013bf2ccaa6da261b90a100153c7318037bc850566f2d154bd27be8001d05c00",
+      "tui-astrodark-80x24.txt": "6d6079ef5449b9cdda3dff37b39daa4e57aef89e5bd60dc957fc70adcc8806ad",
+      "tui-catppuccin_frappe-120x40.txt": "8c727bd00529d6f93259dd680971caef4e9e68a4b7554955a4c1911cc3f75ac4",
+      "tui-catppuccin_frappe-150x38.txt": "bf0c6c8dcfa8d14200190da15080ac776b997b72afed1c789a90501954f4a830",
+      "tui-catppuccin_frappe-80x24.txt": "7d1200b7d4185cb7ccf5cb07508a1423c44dc9fb541808ffe6482e298e82abcb",
+      "tui-catppuccin_latte-120x40.txt": "747eb222c2ce2582544c8b1f502c3d6c41d21df0f3b22bbc95ab087f643857c6",
+      "tui-catppuccin_latte-150x38.txt": "58db1ee9b1ae9e91ae473afac3be860c67cf76d8d458ecaab6f2c7ab55827c83",
+      "tui-catppuccin_latte-80x24.txt": "369390a63859cee80d33aca02b0b01e29eafe65b5c5524a7219c2063027ef1c7"
     }
   }
 }

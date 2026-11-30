@@ -1756,7 +1756,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert model.hidden_ranges == [{101, 80}]
       assert splice_shapes(model) == [{100, 1, 1}]
 
-      [%Row{row_type: :fold_start, source_lines: 1, text: " ··· 80 lines"}] =
+      [%Row{row_type: :fold_start, source_lines: 1, text: " ⋯  80 lines"}] =
         hd(model.row_delta.splices).insert_rows
 
       {{model, state}, hydrations} =
@@ -1767,6 +1767,32 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert model.hidden_ranges == []
       assert splice_shapes(model) == [{100, 1, 1}]
       assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+
+    test "a new theme repaints a closed fold's capsule and count in its colours" do
+      state = 300 |> resident_state() |> fresh_state() |> warm() |> close_fold(100, 180)
+      {_model, state} = build_frame(state)
+      held = fresh_resident_frame(state.editor).rows
+      theme = Theme.OneLight.theme()
+      old_colors = Theme.fold_summary_colors(state.editor.appearance.theme)
+      colors = Theme.fold_summary_colors(theme)
+      refute colors == old_colors
+
+      editor =
+        state.editor
+        |> EditorState.apply_theme(theme)
+        |> EditorState.reset_frontend_render_state()
+
+      {model, state} = build_frame(%{state | editor: editor})
+      held = apply_row_update(held, model)
+
+      assert [%Row{spans: spans}] = Enum.filter(held, &(&1.row_type == :fold_start))
+      assert [capsule, count] = Enum.take(spans, -2)
+
+      assert {capsule.fg, capsule.bg, count.fg} ==
+               {colors.capsule_fg, colors.capsule_bg, colors.count_fg}
+
+      assert held == fresh_resident_frame(state.editor).rows
     end
 
     test "a block decoration makes the window windowed, and removing it makes it resident again" do

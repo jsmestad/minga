@@ -10,7 +10,7 @@
                              │ 1▾   defmodule Storyboard do
    notes/ is empty.          │ 1      @moduledoc "A small file every storyboard scenario starts in."
    Make the first file or    │ 2
-   folder here.              │ 3▾     def greet(name) do
+   folder here.              │ 3      def greet(name) do
                              │ 4      │ "Hello, " <> name
    a New file                │ 5      end
    A New folder              │ 6    end
@@ -66,7 +66,7 @@
 2 0-28 #4c4f69 #ccd0da -
 2 29-29 #1e66f5 #ccd0da -
 2 30-31 #1650c0 #ccd0da bold
-2 32-32 #8c8fa1 #ccd0da bold
+2 32-32 #5c5f77 #ccd0da bold
 2 33-34 #1650c0 #ccd0da bold
 2 35-35 #4c4f69 #eff1f5 -
 2 36-44 #8839ef #eff1f5 bold
@@ -95,9 +95,7 @@
 5 3-14 #8c8fa1 #ccd0da -
 5 15-28 #4c4f69 #ccd0da -
 5 29-29 #1e66f5 #ccd0da -
-5 30-31 #5c5f77 #eff1f5 -
-5 32-32 #8c8fa1 #eff1f5 -
-5 33-34 #5c5f77 #eff1f5 -
+5 30-34 #5c5f77 #eff1f5 -
 5 35-37 #4c4f69 #eff1f5 -
 5 38-40 #8839ef #eff1f5 bold
 5 41-41 #4c4f69 #eff1f5 -

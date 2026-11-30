@@ -9,7 +9,7 @@
  1▾   defmodule Storyboard do
  1      @moduledoc "A small file every storyboard scenario starts in."
  2
- 3▾     def greet(name) do
+ 3      def greet(name) do
  4      │ "Hello, " <> name
  5      end
  6  ╭──────────────────────────────────────────────────────────────────────╮
@@ -34,7 +34,7 @@
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-79 #4c4f69 #eff1f5 -
 1 0-1 #1650c0 #ccd0da bold
-1 2-2 #8c8fa1 #ccd0da bold
+1 2-2 #5c5f77 #ccd0da bold
 1 3-4 #1650c0 #ccd0da bold
 1 5-5 #4c4f69 #eff1f5 -
 1 6-14 #8839ef #eff1f5 bold
@@ -51,9 +51,7 @@
 2 70-79 #4c4f69 #eff1f5 -
 3 0-4 #5c5f77 #eff1f5 -
 3 5-79 #4c4f69 #eff1f5 -
-4 0-1 #5c5f77 #eff1f5 -
-4 2-2 #8c8fa1 #eff1f5 -
-4 3-4 #5c5f77 #eff1f5 -
+4 0-4 #5c5f77 #eff1f5 -
 4 5-7 #4c4f69 #eff1f5 -
 4 8-10 #8839ef #eff1f5 bold
 4 11-11 #4c4f69 #eff1f5 -

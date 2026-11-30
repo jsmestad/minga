@@ -258,6 +258,237 @@ struct TemporalOffscreenMetalTests {
         #expect(abs(codeTop - messageTop) <= 2)
     }
 
+    // Catppuccin Frappé, as the BEAM sends it: text, muted text, the fold capsule's tint and the cursor line.
+    private static let frappeBg: UInt32 = 0x30_34_46
+    private static let frappeText: UInt32 = 0xC6_D0_F5
+    private static let frappeMuted: UInt32 = 0x94_9C_BB
+    private static let frappeCapsule: UInt32 = 0x4E_53_69
+    private static let frappeCursorline: UInt32 = 0x41_45_59
+
+    private func span(_ start: Int, _ end: Int, fg: UInt32, bg: UInt32 = 0) -> GUIHighlightSpan {
+        GUIHighlightSpan(startCol: UInt16(start), endCol: UInt16(end), fg: fg, bg: bg, attrs: 0, fontWeight: 0, fontId: 0)
+    }
+
+    /// A closed fold header's tail as the BEAM composes it: the capsule from `capsule`, then the count.
+    private func foldTailSpans(capsule: Int, count: String) -> [GUIHighlightSpan] {
+        [span(capsule, capsule + 3, fg: Self.frappeText, bg: Self.frappeCapsule),
+         span(capsule + 4, capsule + 4 + count.count, fg: Self.frappeMuted)]
+    }
+
+    private struct FoldFixture {
+        let image: ReadbackImage
+        let cellW: Float
+        /// The row pitch, including line spacing.
+        let cellH: Float
+        /// The height of a text line, without line spacing.
+        let textH: Float
+        let foldX: Int
+    }
+
+    /// Renders rows and their gutter entries, at 2x unless told otherwise, in Frappé colours, and writes a PNG when
+    /// `MINGA_FOLD_CAPTURE_DIR` names a directory (pass it to xcodebuild as `TEST_RUNNER_MINGA_FOLD_CAPTURE_DIR`).
+    @MainActor
+    private func renderFoldFixture(
+        name: String, rows: [GUIVisualRow], entries: [Wire.GutterEntry], cursorLine: UInt32, cursorRow: UInt16,
+        scale: Float = 2, lineSpacing: Float = 1
+    ) async throws -> FoldFixture? {
+        guard let (device, queue) = requireDevice() else { return nil }
+        let font = FontManager(name: "Menlo", size: 13, scale: CGFloat(scale))
+        let cellW = Float(font.cellWidth) * scale
+        let cellH = Float(font.cellHeight) * scale * lineSpacing
+        let cols: UInt16 = 44, count = UInt16(rows.count)
+        let width = Int(ceil(Float(cols) * cellW)), height = Int(ceil(Float(count) * cellH))
+        var frameState = FrameState(cols: cols, rows: count)
+        frameState.lineSpacing = lineSpacing
+        frameState.defaultBg = Self.frappeBg
+        frameState.gutterColors.fg = Self.frappeMuted
+        frameState.gutterColors.currentFg = 0xBA_BB_F1
+        frameState.gutterColors.foldFg = Self.frappeMuted
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, cursorRow: cursorRow, cursorCol: 0, cursorShape: .beam,
+            scrollLeft: 0, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [],
+            documentHighlights: [], cursorline: GUICursorline(row: cursorRow, bg: Self.frappeCursorline)
+        )
+        let gutter = Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: count, isActive: true, contentWidth: cols,
+            cursorLine: cursorLine, lineNumberStyle: .absolute, lineNumberWidth: 3, signColWidth: 3,
+            entries: Wire.GutterEntries(entries)
+        )
+        let waiter = PresentationWaiter()
+        var factories = nativeTestFactories()
+        factories.reportFailure = { waiter.fail($0) }
+        let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
+        let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
+        let drawable = ReadbackDrawable(texture: texture)
+        let outcome = await waiter.awaitOutcome {
+            renderer.render(
+                frameState: frameState, fontManager: font, windowContents: [1: content], windowGutters: [1: gutter],
+                drawableProvider: { drawable }, viewportSize: CGSize(width: width, height: height),
+                contentScale: scale, onPresented: { waiter.succeed($0) }
+            )
+        }
+        guard case .presented = outcome else {
+            Issue.record("\(name) did not present: \(outcome)")
+            return nil
+        }
+        let image = try #require(await OffscreenReadback.read(texture: texture, queue: queue))
+        try writeEvidence(image, name: name)
+        let foldX = Int((Float(CoreTextMetalRenderer.gutterLeftMarginPt) * scale).rounded()
+            + Float(CoreTextMetalRenderer.foldColumnOffset(gutter)) * cellW)
+        return FoldFixture(image: image, cellW: cellW, cellH: cellH, textH: cellH / lineSpacing, foldX: foldX)
+    }
+
+    private func writeEvidence(_ image: ReadbackImage, name: String) throws {
+        guard let directory = ProcessInfo.processInfo.environment["MINGA_FOLD_CAPTURE_DIR"],
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: Data(image.bytes) as CFData),
+              let cgImage = CGImage(
+                  width: image.width, height: image.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: image.bytesPerRow, space: space,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                      | CGImageAlphaInfo.premultipliedFirst.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ),
+              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else { return }
+        try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+    }
+
+    /// Pixels of `color` in the cell-wide column at `x` on presentation row `row`.
+    private func ink(_ fixture: FoldFixture, row: Int, x: Int, color: UInt32) -> [(x: Int, y: Int)] {
+        let reference = Self.expectedColor(color)
+        let top = Int(Float(row) * fixture.cellH), bottom = Int(Float(row + 1) * fixture.cellH)
+        return (top..<bottom).flatMap { y in
+            (x..<x + Int(fixture.cellW)).compactMap { px in
+                fixture.image.pixel(x: px, y: y).rgbDistanceSquared(to: reference) < 0.01 ? (px, y) : nil
+            }
+        }
+    }
+
+    @Test("a closed fold draws a solid ▸ clear of the line number and a rounded capsule on its header")
+    @MainActor
+    func closedFoldMarkAndCapsule() async throws {
+        let header = "def merge(a, b) do  ⋯  6 lines"
+        let rows = [
+            GUIVisualRow(kind: .normal, rowId: 1, bufLine: 28, contentHash: 1,
+                         text: "@spec merge(t(), t()) :: t()", spans: [span(0, 5, fg: 0xEF_9F_76)]),
+            GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 2, bufLine: 29, contentHash: 2, text: header,
+                         spans: [span(0, 3, fg: 0xCA_9E_E6), span(4, 9, fg: 0x8C_AA_EE)]
+                            + foldTailSpans(capsule: 19, count: "6 lines")),
+            GUIVisualRow(kind: .normal, rowId: 3, bufLine: 36, contentHash: 3, text: "", spans: []),
+        ]
+        let entries: [Wire.GutterEntry] = [
+            .init(bufLine: 28, displayType: .normal, signType: .none),
+            .init(bufLine: 29, displayType: .foldStart, signType: .gitModified, foldEndLine: 35),
+            .init(bufLine: 36, displayType: .normal, signType: .none),
+        ]
+        guard let fixture = try await renderFoldFixture(
+            name: "macos-closed-fold-2x", rows: rows, entries: entries, cursorLine: 29, cursorRow: 1) else { return }
+
+        // The triangle is 0.36 of the row tall and fills its own cell, not the line number's pad cell.
+        let mark = ink(fixture, row: 1, x: fixture.foldX, color: Self.frappeMuted)
+        let ys = mark.map(\.y), xs = mark.map(\.x)
+        let markHeight = Float(try #require(ys.max()) - (try #require(ys.min())) + 1)
+        #expect(abs(markHeight - fixture.textH * 0.36) <= 3, "triangle is \(markHeight) px tall")
+        let padCell = fixture.foldX - Int(3 * fixture.cellW)
+        #expect(ink(fixture, row: 1, x: padCell, color: Self.frappeMuted).isEmpty)
+        #expect(try #require(xs.min()) - padCell >= Int(fixture.cellW * 1.5), "the mark sits clear of the digits")
+        // ▸ points right: its left column is taller than its right column.
+        let left = mark.filter { $0.x == xs.min()! + 1 }.count, right = mark.filter { $0.x == xs.max()! - 1 }.count
+        #expect(left > right * 2)
+
+        // The capsule is a pill 0.62 of the row tall, drawn over the cursor line: the top of the row has no tint,
+        // and its corners are round.
+        // The pill is the longest run of its tint just above the ellipsis; glyph edges never make a run that long.
+        let tint = Self.expectedColor(Self.frappeCapsule)
+        func tinted(_ x: Int, _ y: Int) -> Bool { fixture.image.pixel(x: x, y: y).rgbDistanceSquared(to: tint) < 0.002 }
+        let centerY = Int(1.5 * fixture.cellH - 0.15 * fixture.textH)
+        var runs: [ClosedRange<Int>] = [], start: Int?
+        for x in 0...fixture.image.width {
+            if x < fixture.image.width, tinted(x, centerY) { start = start ?? x } else if let first = start {
+                runs.append(first...(x - 1)); start = nil
+            }
+        }
+        let pill = try #require(runs.max { $0.count < $1.count })
+        #expect(abs(Float(pill.count) - 3 * fixture.cellW) <= 2, "capsule is \(pill.count) px wide")
+        // Measure where the round end has reached full height, inside the first padding cell, clear of the dots.
+        let midX = pill.lowerBound + Int(0.31 * fixture.textH) + 2
+        var top = centerY, bottom = centerY
+        while tinted(midX, top - 1) { top -= 1 }
+        while tinted(midX, bottom + 1) { bottom += 1 }
+        #expect(abs(Float(bottom - top + 1) - fixture.textH * 0.62) <= 3, "capsule is \(bottom - top + 1) px tall")
+        #expect(!tinted(pill.lowerBound, top), "the capsule's corner is square")
+
+        // At 1x the mark and the capsule still land on whole pixels in their cells.
+        guard let small = try await renderFoldFixture(
+            name: "macos-closed-fold-1x", rows: rows, entries: entries, cursorLine: 29, cursorRow: 1, scale: 1) else { return }
+        #expect(!ink(small, row: 1, x: small.foldX, color: Self.frappeMuted).isEmpty)
+    }
+
+    @Test("an open fold shows ▾ only on the cursor's row")
+    @MainActor
+    func openFoldMarkFollowsTheCursor() async throws {
+        let rows = [
+            GUIVisualRow(kind: .normal, rowId: 1, bufLine: 29, contentHash: 1, text: "def merge(a, b) do",
+                         spans: [span(0, 3, fg: 0xCA_9E_E6), span(4, 9, fg: 0x8C_AA_EE)]),
+            GUIVisualRow(kind: .normal, rowId: 2, bufLine: 30, contentHash: 2,
+                         text: "  Enum.map(a, fn line ->", spans: []),
+            GUIVisualRow(kind: .normal, rowId: 3, bufLine: 31, contentHash: 3, text: "    line + 1", spans: []),
+            GUIVisualRow(kind: .normal, rowId: 4, bufLine: 32, contentHash: 4, text: "  end)", spans: []),
+            GUIVisualRow(kind: .normal, rowId: 5, bufLine: 33, contentHash: 5, text: "end", spans: [span(0, 3, fg: 0xCA_9E_E6)]),
+        ]
+        let entries: [Wire.GutterEntry] = [
+            .init(bufLine: 29, displayType: .foldOpen, signType: .none, foldEndLine: 33),
+            .init(bufLine: 30, displayType: .foldOpen, signType: .none, foldEndLine: 32),
+            .init(bufLine: 31, displayType: .normal, signType: .none),
+            .init(bufLine: 32, displayType: .normal, signType: .none),
+            .init(bufLine: 33, displayType: .normal, signType: .none),
+        ]
+        guard let fixture = try await renderFoldFixture(
+            name: "macos-open-fold-cursor-2x", rows: rows, entries: entries, cursorLine: 29, cursorRow: 0) else { return }
+
+        let cursorMark = ink(fixture, row: 0, x: fixture.foldX, color: Self.frappeMuted)
+        #expect(!cursorMark.isEmpty)
+        #expect(ink(fixture, row: 1, x: fixture.foldX, color: Self.frappeMuted).isEmpty)
+        // ▾ points down: its top row is wider than its bottom row.
+        let ys = cursorMark.map(\.y)
+        let topRow = cursorMark.filter { $0.y == ys.min()! + 1 }.count, bottomRow = cursorMark.filter { $0.y == ys.max()! - 1 }.count
+        #expect(topRow > bottomRow * 2)
+
+        // With wide line spacing the mark grows with the row but stays inside its cell.
+        guard let spaced = try await renderFoldFixture(
+            name: "macos-open-fold-cursor-2x-spacing-1.6", rows: rows, entries: entries, cursorLine: 29, cursorRow: 0,
+            lineSpacing: 1.6) else { return }
+        let spacedMark = ink(spaced, row: 0, x: spaced.foldX - Int(spaced.cellW), color: Self.frappeMuted)
+            + ink(spaced, row: 0, x: spaced.foldX + Int(spaced.cellW), color: Self.frappeMuted)
+        #expect(!ink(spaced, row: 0, x: spaced.foldX, color: Self.frappeMuted).isEmpty)
+        #expect(spacedMark.isEmpty, "the ▾ spills out of its cell at 1.6 line spacing")
+    }
+
+    @Test("a decoration fold's row starts with its capsule")
+    @MainActor
+    func decorationFoldCapsule() async throws {
+        let rows = [
+            GUIVisualRow(kind: .normal, rowId: 1, bufLine: 4, contentHash: 1, text: "Read lib/minga/fold.ex", spans: []),
+            GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 5, contentHash: 2, text: " ⋯  6 lines",
+                         spans: foldTailSpans(capsule: 0, count: "6 lines")),
+            GUIVisualRow(kind: .normal, rowId: 3, bufLine: 12, contentHash: 3, text: "Done.", spans: []),
+        ]
+        let entries: [Wire.GutterEntry] = [
+            .init(bufLine: 4, displayType: .normal, signType: .none),
+            .init(bufLine: 5, displayType: .foldStart, signType: .none, foldEndLine: 11),
+            .init(bufLine: 12, displayType: .normal, signType: .none),
+        ]
+        guard let fixture = try await renderFoldFixture(
+            name: "macos-decoration-fold-2x", rows: rows, entries: entries, cursorLine: 12, cursorRow: 2) else { return }
+
+        #expect(!ink(fixture, row: 1, x: fixture.foldX, color: Self.frappeMuted).isEmpty)
+        let tint = Self.expectedColor(Self.frappeCapsule)
+        let tinted = (Int(fixture.cellH)..<Int(2 * fixture.cellH)).contains { y in
+            (0..<fixture.image.width).contains { fixture.image.pixel(x: $0, y: y).rgbDistanceSquared(to: tint) < 0.002 }
+        }
+        #expect(tinted)
+    }
+
     private func horizontalGeometry(cols: UInt16, rows: UInt16, left: UInt16) -> GUIPaneGeometry {
         let pane = GUICellRect(row: 0, col: 0, width: cols, height: rows)
         return GUIPaneGeometry(

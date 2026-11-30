@@ -136,7 +136,7 @@ Which run takes the quickfix list:
 
 ### Entry marks
 
-The first columns are the code gutter's sign column and fold column, three cells together: the severity sign and `→` in the sign column on entry rows, the chevron in the fold column on header rows. Then the 10 pt authorship column. Each entry row carries the diagnostic severity sign from `marks.md`. The current quickfix entry has a `→` in the accent role before its sign. `▸` and `▾` mean folded and open and nothing else.
+The first columns are the code gutter's sign column and fold column, three cells together: the severity sign and `→` in the sign column on entry rows, the chevron in the fold column on header rows. The chevron is the code gutter's fold mark ([marks](marks.md#folds)): a solid `▸` on a folded block, and a solid `▾` on an open one only on the cursor's row. Then the 10 pt authorship column. Each entry row carries the diagnostic severity sign from `marks.md`. The current quickfix entry has a `→` in the accent role before its sign. `▸` and `▾` mean folded and open and nothing else.
 
 ## 7. The drawer
 

@@ -51,7 +51,7 @@
 1 5-73 #adb0bb #1a1d23 -
 1 74-74 #696c76 #1a1d23 -
 1 75-76 #adb0bb #1a1d23 bold
-1 77-77 #595c66 #1a1d23 bold
+1 77-77 #858892 #1a1d23 bold
 1 78-79 #adb0bb #1a1d23 bold
 1 80-80 #adb0bb #1a1d23 -
 1 81-89 #dd97f1 #1a1d23 bold

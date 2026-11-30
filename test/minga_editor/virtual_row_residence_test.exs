@@ -479,7 +479,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     # Line 15 is inside the closed fold, so the cursor's row is the fold's header. A decoration fold's header shows
     # its summary and not the line's text.
     send_keys_sync(ctx, ":16<CR>")
-    assert cursor_text(ctx) =~ "··· 10 lines"
+    assert cursor_text(ctx) =~ "⋯  10 lines"
 
     send_keys_sync(ctx, "gg/line 3<CR>")
     assert buffer_cursor(ctx) == {3, 0}

@@ -715,6 +715,42 @@ struct MouseInputTests {
         #expect(spy.mouseEventCalls.isEmpty)
     }
 
+    @Test("the fold mark's click target is the last sign-and-fold cell, clear of the line number")
+    @MainActor func foldMarkClickTargetFollowsItsCell() throws {
+        let gutter = Wire.WindowGutter(
+            windowId: 7, contentRow: 0, contentCol: 0, contentHeight: 24,
+            isActive: true, contentWidth: 80, cursorLine: 0, lineNumberStyle: .absolute,
+            lineNumberWidth: 4, signColWidth: 3,
+            entries: [Wire.GutterEntry(bufLine: 0, displayType: .foldStart, signType: .none, foldEndLine: 5)]
+        )
+        #expect(CoreTextMetalRenderer.foldColumnOffset(gutter) == 6)
+
+        for (column, toggles) in [(6.5, true), (3.5, false), (4.5, false)] {
+            let spy = SpyEncoder()
+            let view = try #require(makeView(spy: spy, factories: offscreenNativeTestFactories()))
+            let header = GUIVisualRow(kind: .foldStart(sourceLines: 6), rowId: 1, bufLine: 0, contentHash: 1,
+                                      text: "def f do  ⋯  5 lines", spans: [])
+            let content = try windowContent(
+                for: gutter, rows: [header],
+                scrollPresentation: GUIScrollPresentation(
+                    windowId: 7, resetRequired: false, anchorTop: 0, anchorLeft: 0, anchorVisualRowOffset: 0,
+                    visibleStartLine: 0, visibleEndLine: 1, overscanStartLine: 0, overscanEndLine: 1,
+                    contentEpoch: 1, layoutGeneration: 1
+                ),
+                accessibilityGeneration: 9
+            )
+            try commitEditorFrame(view, contents: [content], gutters: [gutter])
+            let x = CoreTextMetalRenderer.gutterLeftMarginPt + view.cellWidth * column
+            // Without a window the view flips the event's y, so the first row is at the top of its frame.
+            let y = view.frame.height - view.cellHeight * 0.5
+            let event = try #require(mouseEvent(type: .leftMouseDown, location: NSPoint(x: x, y: y)))
+            view.mouseDown(with: event)
+
+            let toggled = spy.actions.contains(.foldToggleAtLine(windowID: 7, generation: 9, bufferLine: 0))
+            #expect(toggled == toggles, "a press at column \(column) toggled \(toggled): \(spy.actions)")
+        }
+    }
+
     @Test("mouseDown ignores committed-but-unpresented gutter data")
     @MainActor func staleGutterIgnoredForHitTesting() throws {
         let spy = SpyEncoder()

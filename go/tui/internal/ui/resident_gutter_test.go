@@ -236,7 +236,12 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 					}
 					want, got := paint(plain), paint(folded)
 					sign := got.CellAt(foldCol, 0)
-					if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
+					// An open fold's mark shows only on the cursor's row.
+					if fold.display == 4 && !current {
+						if sign == nil || sign.Content != " " {
+							t.Fatalf("an open fold off the cursor row drew a mark: %+v", sign)
+						}
+					} else if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
 						t.Fatalf("fold sign lost its glyph or ink: %+v", sign)
 					}
 					for col := 0; col < width; col++ {
@@ -322,6 +327,44 @@ func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
 			if packet, ok := model.semanticMousePacket(click); ok {
 				t.Errorf("unclaimed painted cell was retargeted to %x", packet)
 			}
+		}
+	}
+}
+
+func TestOpenFoldMarkFollowsTheCursorRowAndKeepsItsClickTarget(t *testing.T) {
+	const windowID, epoch = 7, 10
+	window := residentWindowCommand(windowID, epoch, 3, protocol.CommandWindowContent)
+	window.Window.AccessibilityGeneration = 41
+	window.Window.Geometry.ContentRect = protocol.Rect{Width: 32, Height: 3}
+	window.Window.Geometry.ViewportRows = 3
+	open := map[uint32]protocol.GutterEntry{0: {BufferLine: 0, DisplayType: 4, FoldEndLine: 2}}
+	gutterAt := func(cursor uint32, retain bool) protocol.Command {
+		gutter := residentGutterCommand(windowID, epoch, 3, retain, open)
+		gutter.Chrome.WindowGutter.LineNumberWidth = 4
+		gutter.Chrome.WindowGutter.SignColWidth = 3
+		gutter.Chrome.WindowGutter.CursorLine = cursor
+		return gutter
+	}
+	model := applyTo(t, New(40, 8, nil), beginFrame(1, 0), testThemeCommand(), window, gutterAt(0, false), commitFrame(1))
+
+	for seq, tc := range []struct {
+		cursor uint32
+		mark   bool
+	}{{0, true}, {1, false}, {0, true}} {
+		if seq > 0 {
+			frame := uint32(seq + 1)
+			model = applyTo(t, model, beginFrame(frame, frame-1), gutterAt(tc.cursor, false), commitFrame(frame))
+		}
+		rows := model.renderWindowRows(model.windows[windowID])
+		if got := strings.Contains(rows[0], "▾"); got != tc.mark {
+			t.Errorf("cursor on line %d: open mark shown %t, want %t", tc.cursor, got, tc.mark)
+		}
+		shown := model.View()
+		click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + 3, Y: model.layout.body.Y, Button: tea.MouseLeft})
+		shown.OnMouse(click)
+		hit := model.presentedClick.take()
+		if want := protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0); !hit.claimed || !bytes.Equal(hit.packet, want) {
+			t.Errorf("cursor on line %d: fold cell sent %x; want %x", tc.cursor, hit.packet, want)
 		}
 	}
 }

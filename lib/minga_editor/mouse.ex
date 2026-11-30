@@ -35,6 +35,7 @@ defmodule MingaEditor.Mouse do
   alias Minga.Editing.Scroll
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.View.Preview
+  alias MingaEditor.BufferDecorations
   alias MingaEditor.FocusTree.Node, as: FocusNode
   alias MingaEditor.Layout
   alias MingaEditor.Layout.SurfaceRegistry
@@ -91,6 +92,17 @@ defmodule MingaEditor.Mouse do
           state()
   def handle_text_event(
         state,
+        %TextEvent{button: :left, event_type: :press, mods: 0, click_count: 1},
+        {:fold_capsule, %TextTarget{} = target}
+      ),
+      do: toggle_fold_at_capsule(state, target)
+
+  # Every other pointer event on the capsule acts on the end of the header's line, as it did before the capsule.
+  def handle_text_event(state, %TextEvent{} = event, {:fold_capsule, %TextTarget{} = target}),
+    do: handle_text_event(state, event, target)
+
+  def handle_text_event(
+        state,
         %TextEvent{button: :left, event_type: :release, mods: mods},
         target
       ) do
@@ -131,6 +143,38 @@ defmodule MingaEditor.Mouse do
 
   def handle_text_event(state, %TextEvent{} = event, %TextTarget{} = target),
     do: apply_text_event(state, event, target)
+
+  # A click on a closed fold's capsule opens the fold whose header it is: the window's closed fold on that line, else
+  # the closed decoration region that starts there. The header line is checked against the buffer's current version,
+  # so a stale presentation never toggles a moved line.
+  @spec toggle_fold_at_capsule(state(), TextTarget.t()) :: state()
+  defp toggle_fold_at_capsule(state, %TextTarget{window_id: window_id, line: line} = target) do
+    with {:ok, _position} <- validate_target(target),
+         %Window{fold_map: fold_map} <- Map.get(state.workspace.windows.map, window_id) do
+      open_capsule_fold(state, target, MingaEditor.FoldMap.fold_start?(fold_map, line))
+    else
+      _stale_or_closed_window -> state
+    end
+  catch
+    :exit, _reason -> state
+  end
+
+  @spec open_capsule_fold(state(), TextTarget.t(), boolean()) :: state()
+  defp open_capsule_fold(state, %TextTarget{window_id: window_id, line: line}, true),
+    do: MingaEditor.Commands.Folding.execute_at_line(state, window_id, line)
+
+  defp open_capsule_fold(state, %TextTarget{buffer: buffer, line: line}, false) do
+    state
+    |> BufferDecorations.compose(buffer)
+    |> Decorations.closed_fold_regions()
+    |> Enum.find(&(&1.start_line == line))
+    |> case do
+      nil -> :ok
+      region -> toggle_decoration_fold(buffer, region.id)
+    end
+
+    state
+  end
 
   @spec visit_clicked_result(
           state(),

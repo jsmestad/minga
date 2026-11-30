@@ -68,7 +68,8 @@ defmodule MingaEditor.UI.Theme.DoomOne do
         warning_fg: @yellow,
         info_fg: @blue,
         hint_fg: @base5,
-        fold_fg: @base5,
+        # The fold mark shares the line numbers' colour to reach its 3:1 glyph target.
+        fold_fg: 0x9299A0,
         separator_fg: @base5
       },
       git: %MingaEditor.UI.Theme.Git{
