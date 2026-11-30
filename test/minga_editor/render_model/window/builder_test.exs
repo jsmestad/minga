@@ -26,6 +26,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
   alias MingaEditor.Renderer.Context
   alias MingaEditor.Renderer.RenderWindow
   alias MingaEditor.Renderer.TextPresentation
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
   alias MingaEditor.Renderer.WindowCache
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Highlighting
@@ -130,6 +131,23 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     {_id, decs} = Decorations.add_conceal(decs, start_pos, end_pos, group: :test)
     decs
   end
+
+  # The capsule and count spans of a fold header whose capsule starts at `capsule_start`.
+  defp expected_fold_spans(state, capsule_start) do
+    colors = MingaEditor.UI.Theme.fold_summary_colors(state.appearance.theme)
+    count_start = capsule_start + 4
+
+    [
+      Window.Span.from_face(
+        Face.new(fg: colors.capsule_fg, bg: colors.capsule_bg),
+        capsule_start,
+        capsule_start + 3
+      ),
+      Window.Span.from_face(Face.new(fg: colors.count_fg), count_start, count_start + 7)
+    ]
+  end
+
+  defp fold_summary_spans(%Row{spans: spans}), do: Enum.take(spans, -2)
 
   defp has_span?(%Row{spans: spans}, start_col, end_col) do
     Enum.any?(spans, fn span ->
@@ -428,12 +446,27 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert model.geometry.gutter_metrics.line_number_width == 3
       assert model.geometry.gutter_metrics.sign_col_width == 3
 
+      # Number (3 cells), sign (2 cells), then the fold control in the gutter's last cell.
       assert Enum.find(model.geometry.hit_regions, &(&1.kind == :fold_control)).rect ==
-               {0, 2, 1, 24}
+               {0, 5, 1, 24}
 
       assert Enum.map(model.geometry.hit_regions, & &1.kind) == [:text, :gutter, :fold_control]
       assert is_integer(model.content_epoch)
       assert model.full_refresh == true
+    end
+
+    test "with line numbers off the fold control is still the gutter's last cell" do
+      state = gui_state(content: "hello\nworld")
+
+      assert {:ok, :none} =
+               BufferProcess.set_option(state.workspace.buffers.active, :line_numbers, :none)
+
+      {[wf], _cursor, _state} = build_content(state)
+
+      assert wf.window_model.geometry.gutter_rect == {0, 0, 3, 24}
+
+      assert Enum.find(wf.window_model.geometry.hit_regions, &(&1.kind == :fold_control)).rect ==
+               {0, 2, 1, 24}
     end
 
     test "split pane geometry includes divider hit regions" do
@@ -853,7 +886,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
         |> SessionState.transition_mode(:insert)
 
       {[wf], _cursor, _state} = build_content(%{state | workspace: workspace})
-      assert [%{row_type: :fold_start, text: "x ··· 2 lines"} | _] = wf.window_model.rows
+      assert [%{row_type: :fold_start, text: "x  ⋯  2 lines"} | _] = wf.window_model.rows
       assert wf.window_model.cursor_col == 1
       assert wf.window_model.accessibility_cursor == {0, 1}
     end
@@ -1580,8 +1613,9 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert fold_row.row_type == :fold_start
       assert fold_row.buf_line == 1
       assert fold_row.row_id == Row.stable_id(:fold_start, 1)
-      assert fold_row.text == "def f ··· 2 lines"
+      assert fold_row.text == "def f  ⋯  2 lines"
       assert has_span?(fold_row, 0, 3)
+      assert fold_summary_spans(fold_row) == expected_fold_spans(state, 6)
 
       assert visible_row.buf_line == 4
       assert visible_row.row_id == Row.stable_id(:normal, 4)
@@ -1590,8 +1624,18 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
 
       presentation = RenderWindow.text_presentation(Map.fetch!(input.windows.map, win_id))
 
-      assert {:ok, %{line: 1, byte: 5}} =
+      # The capsule starts at column 6: a hit there opens the fold, a hit on the line's text places the cursor.
+      assert {:ok, {:fold_capsule, %{line: 1, byte: 5}}} =
                TextPresentation.resolve(presentation, 0, fold_row.row_id, 8)
+
+      assert {:ok, {:fold_capsule, %{line: 1}}} =
+               TextPresentation.resolve(presentation, 0, fold_row.row_id, 6)
+
+      assert {:ok, %TextTarget{line: 1, byte: 5}} =
+               TextPresentation.resolve(presentation, 0, fold_row.row_id, 5)
+
+      assert {:ok, %TextTarget{line: 1, byte: 2}} =
+               TextPresentation.resolve(presentation, 0, fold_row.row_id, 2)
     end
 
     test "decoration fold rows keep stable ids and map summary hits to the source line" do
@@ -1610,15 +1654,52 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       [fold_row] = Enum.filter(wf.window_model.rows, &(&1.row_type == :fold_start))
       [fold_gutter] = Enum.filter(wf.window_model.gutter.entries, &(&1.buf_line == 0))
       assert fold_row.row_id == Row.stable_id(:decoration_fold, 0, 0)
-      assert fold_row.text == " ··· 2 lines"
-      assert fold_row.spans == []
+      assert fold_row.text == " ⋯  2 lines"
+      assert fold_row.spans == expected_fold_spans(state, 0)
       assert fold_gutter.display_type == :fold_start
 
       win_id = state.workspace.windows.active
       presentation = RenderWindow.text_presentation(Map.fetch!(input.windows.map, win_id))
 
-      assert {:ok, %{line: 0, byte: 6}} =
+      # A decoration fold's row starts with its capsule, so every hit on it opens the fold.
+      assert {:ok, {:fold_capsule, %{line: 0, byte: 6}}} =
                TextPresentation.resolve(presentation, 0, fold_row.row_id, 8)
+
+      assert {:ok, {:fold_capsule, %{line: 0}}} =
+               TextPresentation.resolve(presentation, 0, fold_row.row_id, 0)
+    end
+
+    test "a window fold on an empty line keeps the line's cell, so only the capsule opens it" do
+      state = gui_state(content: "top\n\n  body\n  more\nend")
+      assert {:ok, false} = BufferProcess.set_option(state.workspace.buffers.active, :wrap, false)
+      win_id = state.workspace.windows.active
+
+      window =
+        state.workspace.windows.map
+        |> Map.fetch!(win_id)
+        |> EditorWindow.set_fold_ranges([FoldRange.new!(1, 3)])
+        |> EditorWindow.fold_at(1)
+
+      windows =
+        Windows.set_map(
+          state.workspace.windows,
+          Map.put(state.workspace.windows.map, win_id, window)
+        )
+
+      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      {[wf], _cursor, input} = build_content(state)
+
+      [fold_row] = Enum.filter(wf.window_model.rows, &(&1.row_type == :fold_start))
+      assert fold_row.text == "  ⋯  2 lines"
+      assert fold_summary_spans(fold_row) == expected_fold_spans(state, 1)
+
+      presentation = RenderWindow.text_presentation(Map.fetch!(input.windows.map, win_id))
+
+      assert {:ok, %TextTarget{line: 1, byte: 0}} =
+               TextPresentation.resolve(presentation, 1, fold_row.row_id, 0)
+
+      assert {:ok, {:fold_capsule, %{line: 1}}} =
+               TextPresentation.resolve(presentation, 1, fold_row.row_id, 1)
     end
 
     test "a fold that hides one line names one line" do
@@ -1635,7 +1716,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       {[wf], _cursor, _input} = build_content(state)
 
       [fold_row] = Enum.filter(wf.window_model.rows, &(&1.row_type == :fold_start))
-      assert fold_row.text == " ··· 1 line"
+      assert fold_row.text == " ⋯  1 line"
     end
 
     test "first windowed wrapped paint does not advertise an exact document extent" do

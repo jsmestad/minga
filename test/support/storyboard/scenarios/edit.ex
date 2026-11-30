@@ -24,6 +24,11 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   @doc "Every `edit` entry."
   @spec entries() :: [Entry.t()]
   def entries do
+    editing_entries()
+  end
+
+  @spec editing_entries() :: [Entry.t()]
+  defp editing_entries do
     [
       Entry.built("edit.plain",
         reach: "1",

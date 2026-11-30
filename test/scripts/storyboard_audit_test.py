@@ -137,6 +137,47 @@ class RuleTest(unittest.TestCase):
         audit.mac_contrast(self.audit, FRAME, {"samples": [], "code": {}})
         self.assertEqual(self.rules(), {("editor.code", "pixels sampled")})
 
+    def test_a_fold_capsule_glyph_is_judged_at_the_glyph_target_and_its_count_at_the_text_target(self):
+        export = {"samples": [
+            {"part": "editor.foldCapsule", "text": "⋯", "bg": "#4e5369", "inks": ["#a0a8c8"]},
+            {"part": "editor.foldCount", "text": "3 lines", "bg": "#303446", "inks": ["#838ba7"]},
+        ], "code": {"bg": "#303446", "inks": ["#c6d0f5"], "cursor": "#007aff"}}
+        audit.mac_contrast(self.audit, FRAME, export)
+        self.assertEqual([(f["part"], f["expected"]) for f in self.audit.findings], [("editor.foldCount", 4.5)])
+        self.assertGreater(audit.contrast("#a0a8c8", "#4e5369"), 3.0)
+
+    def test_the_fold_capsule_ellipsis_is_a_glyph_in_the_terminal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = Path(tmp) / "tui-t-3x1.txt"
+            frame.write_text("# size: 3x1\n## text\n ⋯ \n## styles (row start-end fg bg attrs)\n0 0-2 #a0a8c8 #4e5369 -\n")
+            audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame)
+        self.assertEqual(self.audit.findings, [])
+
+    def test_a_fold_capsule_needs_its_count_after_it_and_stays_in_its_row(self):
+        frame = FRAME
+        samples = [{"part": "editor.foldCapsule", "text": "⋯", "inks": ["#c6d0f5"], "bg": "#4e5369"},
+                   {"part": "editor.foldCount", "text": "3 lines", "inks": ["#949cbb"], "bg": "#303446"}]
+        capsule = part("editor.foldCapsule", 264, 126, 24, 12, text="⋯")
+        count = part("editor.foldCount", 296, 122, 56, 19, text="3 lines")
+        audit.fold_summary(self.audit, frame, [capsule, count], samples, mac=True)
+        self.assertEqual(self.audit.findings, [])
+
+        audit.fold_summary(self.audit, frame, [part("editor.foldCapsule", 264, 118, 24, 12, text="⋯"),
+                                               part("editor.foldCount", 296, 122, 56, 19, text="3 lines")],
+                           samples[:1], mac=True)
+        self.assertEqual(self.rules(), {("editor.foldCapsule", "within its row"), ("editor.foldCount", "pixels sampled")})
+
+    def test_a_frame_without_a_fold_header_row_is_not_judged_by_the_fold_rules(self):
+        audit.fold_summary(self.audit, FRAME, [], [], mac=False)
+        self.assertEqual(self.audit.findings, [])
+
+    def test_a_fold_header_row_without_its_capsule_or_with_the_count_before_it_is_a_finding(self):
+        audit.fold_summary(self.audit, FRAME, [part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
+        audit.fold_summary(self.audit, {**FRAME, "frontend": "tui"},
+                           [part("editor.foldCapsule", 20, 4, 3, 1), part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
+        self.assertEqual(self.rules(), {("editor.foldCapsule", "part tagged"),
+                                        ("editor.foldCount", "after the capsule on its row")})
+
     def test_a_part_the_locator_could_not_find_is_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)

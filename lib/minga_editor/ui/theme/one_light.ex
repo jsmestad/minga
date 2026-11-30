@@ -94,7 +94,8 @@ defmodule MingaEditor.UI.Theme.OneLight do
         current_fg: @mono_1,
         warning_fg: @hue_6,
         hint_fg: @syntax_gutter,
-        fold_fg: @syntax_gutter,
+        # The fold mark shares the line numbers' colour to reach its 3:1 glyph target.
+        fold_fg: @mono_2,
         separator_fg: @syntax_gutter
       },
       modeline: %{

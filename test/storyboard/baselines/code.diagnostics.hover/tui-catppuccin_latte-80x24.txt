@@ -33,8 +33,9 @@
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-79 #4c4f69 #eff1f5 -
-1 0-2 #1650c0 #ccd0da bold
-1 3-4 #694104 #ccd0da -
+1 0-1 #1650c0 #ccd0da bold
+1 2-3 #694104 #ccd0da -
+1 4-4 #1650c0 #ccd0da bold
 1 5-5 #4c4f69 #eff1f5 -
 1 6-6 #eff1f5 #694104 reverse,underline
 1 7-10 #694104 #eff1f5 underline

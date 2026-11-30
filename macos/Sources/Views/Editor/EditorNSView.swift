@@ -3666,7 +3666,7 @@ final class EditorNSView: MTKView {
         guard Int(gutter.signColWidth) >= 3 else { return nil }
 
         let gutterX = CGFloat(gutter.contentCol) * cellWidth + CoreTextMetalRenderer.gutterLeftMarginPt
-        let foldColumnOffset = CGFloat(CoreTextMetalRenderer.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth))
+        let foldColumnOffset = CGFloat(CoreTextMetalRenderer.foldColumnOffset(gutter))
         let foldStartX = gutterX + foldColumnOffset * cellWidth
         guard point.x >= foldStartX && point.x < foldStartX + cellWidth else { return nil }
 

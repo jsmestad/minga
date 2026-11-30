@@ -302,7 +302,7 @@ func TestReviewRibbonActUsesPaintedStickyHeadNotItsBody(t *testing.T) {
 			t.Fatalf("physical press at row %d button=%v = %x, want %x", tc.row, tc.button, ribbon, want)
 		}
 	}
-	foldX := int(window.Window.Geometry.ContentRect.Col) + 2 // after the two visible number cells
+	foldX := int(window.Window.Geometry.ContentRect.Col) + gutterFoldCell(gutter.Chrome.WindowGutter) // after the number and the sign
 	if cell := canvas.CellAt(foldX, topY); cell == nil || cell.Content != "▸" {
 		t.Fatalf("physical fold cell %d,%d = %+v; want closed chevron", foldX, topY, cell)
 	}

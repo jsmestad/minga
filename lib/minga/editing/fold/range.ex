@@ -30,7 +30,7 @@ defmodule Minga.Editing.Fold.Range do
 
   - `start_line` — first line of the range (the "summary" line shown when folded)
   - `end_line` — last line of the range (inclusive)
-  - `summary` — optional text shown after the fold line (e.g., "··· 12 lines")
+  - `summary` — optional text shown after the fold line (e.g., "12 lines")
   - `kind` — the type of fold range
   """
   @type t :: %__MODULE__{

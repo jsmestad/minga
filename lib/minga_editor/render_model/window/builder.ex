@@ -25,7 +25,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.Core.Decorations.HighlightRange
   alias Minga.Core.HlTodo
   alias Minga.Core.IndentGuide
-  alias Minga.Core.Plural
   alias Minga.Core.Unicode
   alias Minga.Core.WrapMap
   alias Minga.Diagnostics.Diagnostic
@@ -45,6 +44,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.RenderModel.Window, as: RenderWindow
   alias Minga.RenderModel.Window.ContentDigest
   alias MingaEditor.RenderModel.Window.BuildResult
+  alias MingaEditor.RenderModel.Window.FoldSummary
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentSemanticState
   alias MingaEditor.Renderer.SearchHighlight
@@ -1199,7 +1199,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          ctx,
          retain_ctx
        ) do
-    text = decoration_fold_summary(hidden)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
     line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx)
 
     %Row{
@@ -1207,17 +1207,17 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       row_type: :fold_start,
       buf_line: buf_line,
       text: text,
-      spans: [],
+      spans: spans,
       source_lines: 1,
-      content_hash: Row.compute_fold_hash(text, [], 1)
+      content_hash: Row.compute_fold_hash(text, spans, 1)
     }
     |> visual_entry(line_text, ctx, 0, Unicode.display_width(text), 0)
-    |> VisualRow.with_retention(row_input_hash(retain_ctx, {:decoration_fold, hidden}), false)
+    |> VisualRow.with_retention(
+      row_input_hash(retain_ctx, {:decoration_fold, hidden, ctx.fold_summary_colors}),
+      false
+    )
     |> VisualRow.with_wrap_line_hash(row_input_hash(retain_ctx, line_key))
   end
-
-  @spec decoration_fold_summary(pos_integer()) :: String.t()
-  defp decoration_fold_summary(hidden), do: " ··· #{Plural.count(hidden, "line", "lines")}"
 
   # The virtual rows of one placement on one line, as the windowed path draws them. A row is known by its anchor
   # line, its placement and its place among that placement's rows, never by its decoration's id, so the same text
@@ -1910,7 +1910,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       compose_or_reuse(
         retain_ctx,
         row_id,
-        {:fold_header, line_key, hidden},
+        {:fold_header, line_key, hidden, ctx.fold_summary_colors},
         font_registry,
         fn registry ->
           build_visual_row_entry(
@@ -2860,7 +2860,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {composed, spans, font_registry} =
       compose_line(line_text, hl_segments, ctx, buf_line, font_registry)
 
-    {composed, spans} = append_fold_summary(composed, spans, hidden_count, ctx)
+    {composed, spans} = FoldSummary.append(composed, spans, hidden_count, ctx.fold_summary_colors)
 
     {%Row{
        row_id: Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line)),
@@ -2937,14 +2937,14 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp build_visual_row_entry(
          buf_line,
          {:decoration_fold, fold},
-         _ctx,
+         ctx,
          _row_source,
          _index,
          retain_ctx,
          font_registry
        ) do
     hidden = FoldRegion.hidden_count(fold)
-    text = decoration_fold_summary(hidden)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
 
     {%Row{
        row_id:
@@ -2956,9 +2956,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        row_type: :fold_start,
        buf_line: buf_line,
        text: text,
-       spans: [],
+       spans: spans,
        source_lines: hidden + 1,
-       content_hash: Row.compute_fold_hash(text, [], hidden + 1)
+       content_hash: Row.compute_fold_hash(text, spans, hidden + 1)
      }, font_registry}
   end
 
@@ -3027,19 +3027,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp maybe_reveal_conceals(%Context{} = ctx, _buf_line), do: ctx
-
-  @spec append_fold_summary(String.t(), [Span.t()], non_neg_integer(), Context.t()) ::
-          {String.t(), [Span.t()]}
-  defp append_fold_summary(composed, spans, hidden_count, ctx) do
-    suffix = " ··· #{Plural.count(hidden_count, "line", "lines")}"
-    start_col = Unicode.display_width(composed)
-    end_col = start_col + Unicode.display_width(suffix)
-
-    fold_span =
-      Span.from_face(Minga.Core.Face.new(fg: ctx.gutter_colors.fold_fg), start_col, end_col)
-
-    {composed <> suffix, Enum.concat(spans, [fold_span])}
-  end
 
   @spec todo_highlight_ranges(String.t(), non_neg_integer(), Context.t()) :: [HighlightRange.t()]
   defp todo_highlight_ranges(line_text, buf_line, ctx) do
@@ -3668,7 +3655,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          {row, col, width, height} = gutter_rect,
          %GutterMetrics{} = metrics
        ) do
-    fold_col = col + max(metrics.sign_col_width - 1, 0)
+    # The gutter reads number, sign, fold mark: the fold control is the last sign-and-fold cell, after the number.
+    fold_col = col + metrics.line_number_width + max(metrics.sign_col_width - 1, 0)
     fold_width = if metrics.sign_col_width > 0 and fold_col < col + width, do: 1, else: 0
 
     [

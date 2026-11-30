@@ -26,6 +26,7 @@ defmodule MingaEditor.MouseTest do
   alias MingaEditor.Viewport
   alias MingaEditor.WindowTree
 
+  @shift 0x01
   @ctrl 0x02
   @super 0x08
 
@@ -757,6 +758,168 @@ defmodule MingaEditor.MouseTest do
 
       assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
     end
+  end
+
+  describe "fold capsule clicks" do
+    test "a click on a window fold's capsule opens the fold and leaves the cursor" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      target = capsule_target(state, buffer, 0)
+
+      clicked = Mouse.handle_text_event(state, text_event(state, :press), target)
+
+      refute FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+      assert BufferProcess.cursor(buffer) == {3, 0}
+    end
+
+    test "a click on a decoration fold's capsule opens the region" do
+      {state, buffer} = start_mouse_state("agent output\nline two\nline three")
+
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, 0, 2, closed: true)
+        decs
+      end)
+
+      Mouse.handle_text_event(state, text_event(state, :press), capsule_target(state, buffer, 0))
+
+      assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
+    end
+
+    test "a decoration fold's capsule inside an open window fold range opens the region, not the window fold" do
+      {state, buffer} = start_mouse_state("def f do\n  agent output\n  more\n  last\nend")
+      state = set_active_fold_ranges(state, [FoldRange.new!(0, 4)])
+
+      BufferProcess.batch_decorations(buffer, fn decs ->
+        {_id, decs} = Decorations.add_fold_region(decs, 1, 3, closed: true)
+        decs
+      end)
+
+      folds = SessionState.active_window_struct(state.workspace).fold_map
+
+      clicked =
+        Mouse.handle_text_event(
+          state,
+          text_event(state, :press),
+          capsule_target(state, buffer, 1)
+        )
+
+      assert Decorations.closed_fold_regions(BufferProcess.decorations(buffer)) == []
+      assert SessionState.active_window_struct(clicked.workspace).fold_map == folds
+    end
+
+    test "a modified click on the capsule acts on the end of the header's line" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      event = %{text_event(state, :press) | mods: @shift}
+
+      clicked = Mouse.handle_text_event(state, event, capsule_target(state, buffer, 0))
+
+      assert FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+      assert BufferProcess.cursor(buffer) == {0, 7}
+    end
+
+    test "a native double or triple click on a closed capsule toggles nothing and selects nothing" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+
+      for count <- [2, 3] do
+        event = %{text_event(state, :press) | click_count: count}
+        clicked = Mouse.handle_text_event(state, event, capsule_target(state, buffer, 0))
+
+        assert FoldMap.fold_start?(
+                 SessionState.active_window_struct(clicked.workspace).fold_map,
+                 0
+               )
+
+        assert clicked.workspace.editing.mode == :normal
+        assert BufferProcess.cursor(buffer) == {3, 0}
+      end
+    end
+
+    # The first press opens the fold, so the next frame shows the header as a normal row and the rest of the click
+    # series lands on the header's own text: natively counted on macOS, counted by the BEAM in the terminal.
+    for {frontend, counts} <- [macos: [1, 2, 3], tui: [1, 1, 1]] do
+      test "a #{frontend} triple click on the capsule opens the fold once and selects nothing" do
+        {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+
+        state =
+          state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+
+        :ok = BufferProcess.move_to(buffer, {3, 0})
+        [first, second, third] = unquote(counts)
+        press = text_event(state, :press)
+
+        state =
+          Mouse.handle_text_event(
+            state,
+            %{press | click_count: first},
+            capsule_target(state, buffer, 0)
+          )
+
+        refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+
+        header_end = text_target(state, buffer, BufferProcess.version(buffer), {0, 7})
+        state = Mouse.handle_text_event(state, %{press | click_count: second}, header_end)
+        state = Mouse.handle_text_event(state, %{press | click_count: third}, header_end)
+
+        refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+        assert state.workspace.editing.mode == :normal
+        assert BufferProcess.cursor(buffer) == {3, 0}
+      end
+    end
+
+    test "a repeat press that still lands on the capsule, before the opened frame arrives, does not close it again" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      target = capsule_target(state, buffer, 0)
+      press = text_event(state, :press)
+
+      state = Mouse.handle_text_event(state, press, target)
+      state = Mouse.handle_text_event(state, press, target)
+
+      refute FoldMap.fold_start?(SessionState.active_window_struct(state.workspace).fold_map, 0)
+    end
+
+    for {frontend, counts} <- [macos: [1, 2], tui: [1, 1]] do
+      test "a #{frontend} double click on a folded header's own text still selects a word" do
+        {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+
+        state =
+          state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+
+        [first, second] = unquote(counts)
+        press = text_event(state, :press)
+        word = text_target(state, buffer, BufferProcess.version(buffer), {0, 1})
+
+        state = Mouse.handle_text_event(state, %{press | click_count: first}, word)
+        state = Mouse.handle_text_event(state, %{press | click_count: second}, word)
+
+        assert state.workspace.editing.mode == :visual
+        assert BufferProcess.cursor(buffer) == {0, 2}
+      end
+    end
+
+    test "a capsule from an older buffer version toggles nothing" do
+      {state, buffer} = start_mouse_state("def f do\n  body\nend\nafter")
+      state = state |> set_active_fold_ranges([FoldRange.new!(0, 2)]) |> fold_active_window_at(0)
+      target = capsule_target(state, buffer, 0)
+      :ok = BufferProcess.move_to(buffer, {3, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+
+      clicked = Mouse.handle_text_event(state, text_event(state, :press), target)
+
+      assert FoldMap.fold_start?(SessionState.active_window_struct(clicked.workspace).fold_map, 0)
+    end
+  end
+
+  defp capsule_target(state, buffer, line) do
+    [text] = BufferProcess.lines(buffer, line, 1)
+
+    {:fold_capsule,
+     text_target(state, buffer, BufferProcess.version(buffer), {line, byte_size(text) - 1})}
   end
 
   describe "Cmd/Ctrl+hover link preview (#2630)" do

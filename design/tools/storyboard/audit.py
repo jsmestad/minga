@@ -134,8 +134,11 @@ def cells(text):
     return out
 
 
-# Box drawing, block and geometric shapes, arrows, dingbats, bullets and Nerd Font private-use icons are glyphs (3:1).
-GLYPH = re.compile("[\\u2500-\\u25ff\\u2190-\\u21ff\\u2700-\\u27bf\\u2022\\u203a\\u2039\\u00b7~\\ue000-\\uf8ff\\U000f0000-\\U000fffff]")
+# Box drawing, block and geometric shapes, arrows, dingbats, bullets, the fold capsule's midline ellipsis and Nerd Font
+# private-use icons are glyphs (3:1).
+GLYPH = re.compile("[\\u2500-\\u25ff\\u2190-\\u21ff\\u2700-\\u27bf\\u2022\\u203a\\u2039\\u00b7\\u22ef~\\ue000-\\uf8ff\\U000f0000-\\U000fffff]")
+# macOS parts whose sampled ink is a glyph, judged at the glyph target rather than the text target.
+GLYPH_PARTS = {"editor.foldCapsule"}
 
 
 # -- findings --------------------------------------------------------------------------------------------------------
@@ -308,6 +311,40 @@ def queue_header(audit, frame, parts, mac):
         audit.flag(frame, "queue.summary", "header line", "on the title's row", summary)
 
 
+def fold_summary(audit, frame, parts, samples, mac):
+    """A closed fold's capsule and count: both found, the count after the capsule on its row, the capsule in its row.
+
+    A frame shows a fold header row when it tags a capsule or a count. A frame with neither is not judged here, so the
+    rule is inert until a built scenario shows a fold.
+
+    A tail cut by the pane edge is not found in the TUI cells, so it is a missing part. macOS reports frames already
+    clipped to the pane, so it has no clip rule here. Contrast is measured with every other part's (macOS: the capsule's
+    glyph on its fill at the glyph target, the count on the editor at the text target; TUI: every cell, where the
+    ellipsis is a glyph)."""
+    capsules = sorted(by_part(parts, "editor.foldCapsule"), key=lambda p: (p["frame"][1], p["frame"][0]))
+    counts = by_part(parts, "editor.foldCount")
+    if counts and not capsules:
+        audit.flag(frame, "editor.foldCapsule", "part tagged", "shown on a closed fold's header", "none")
+    tolerance = MAC_TOLERANCE if mac else 0
+    for capsule in capsules:
+        if capsule.get("missing"):
+            continue
+        x, y, w, h = capsule["frame"]
+        row = [c for c in counts if not c.get("missing") and c["frame"][1] < y + h and y < c["frame"][1] + c["frame"][3]]
+        after = [c for c in row if c["frame"][0] >= x + w - tolerance]
+        if not after:
+            audit.flag(frame, "editor.foldCount", "after the capsule on its row", "the hidden-line count", capsule["frame"])
+            continue
+        count = min(after, key=lambda c: c["frame"][0])["frame"]
+        if mac and (y < count[1] - tolerance or y + h > count[1] + count[3] + tolerance):
+            audit.flag(frame, "editor.foldCapsule", "within its row", count, capsule["frame"])
+    if mac:
+        measured = {(s["part"], s["text"]) for s in samples if s.get("inks")}
+        for part in capsules + counts:
+            if part.get("text") and (part["part"], part["text"]) not in measured:
+                audit.flag(frame, part["part"], "pixels sampled", "visible ink", part["text"])
+
+
 ACT_MENU_SCENARIOS = {"minga.act_menu", "minga.act_menu.filtered", "minga.act_menu.selection"}
 ACT_MENU_RULES = frozenset("╭╮╰╯─│├┤")
 
@@ -386,10 +423,11 @@ def mac_contrast(audit, frame, export):
     if not export.get("samples") or (code_shown and not export["code"].get("inks")):
         audit.flag(frame, "editor.code", "pixels sampled", "colours under the text parts and in the editor", "none")
     for sample in export.get("samples", []):
+        target = audit.scale.glyph_contrast if sample["part"] in GLYPH_PARTS else audit.scale.text_contrast
         for ink in sample["inks"]:
             ratio = contrast(ink, sample["bg"])
-            if ratio < audit.scale.text_contrast:
-                audit.flag(frame, sample["part"], "contrast", audit.scale.text_contrast,
+            if ratio < target:
+                audit.flag(frame, sample["part"], "contrast", target,
                            f"{ratio} ('{sample['text'][:16]}')", pair=f"{ink} on {sample['bg']}")
     code = export.get("code") or {}
     cursor = code.get("cursor")
@@ -495,6 +533,7 @@ def run_audit(out, frontends):
             modeline(audit, frame, parts, mac)
             queue_header(audit, frame, parts, mac)
             panel = act_menu(audit, frame, parts, export.get("samples", []), mac)
+            fold_summary(audit, frame, parts, export.get("samples", []), mac)
             if mac:
                 mac_contrast(audit, frame, export)
             else:

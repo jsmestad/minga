@@ -35,7 +35,7 @@ struct QuadGPU {
 
 // Shared with QuadPaint in CoreTextShaders.metal.
 private enum QuadPaint: UInt32 {
-    case solid, wave, dots, errorSign, warningSign
+    case solid, wave, dots, errorSign, warningSign, capsule, triangleRight, triangleDown
 }
 
 /// GPU line instance for texture blitting (must match LineInstance in CoreTextShaders.metal).
@@ -766,6 +766,9 @@ final class CoreTextMetalRenderer {
         // their line textures come from WindowContentRenderer instead.
         // Selection, search, and diagnostic overlays are drawn as Metal quads.
         var semanticOverlayQuads: [QuadGPU] = []
+        // A closed fold's capsule draws after the cursor line and the selection, so neither hides it.
+        var foldCapsuleQuads: [QuadGPU] = []
+        var foldSummaries: [PresentedEditorGeometry.FoldSummary] = []
         var textMarkQuads: [QuadGPU] = []
 
         if let wcr = windowContentRenderer {
@@ -984,10 +987,31 @@ final class CoreTextMetalRenderer {
                     if !renderingPrompt, preparedRows.rows.indices.contains(sourceRowIndex),
                        let clippedRow = CoreTextMetalRenderer.clipVerticalQuad(y: yPos, height: displayCellH * scale, top: contentTopPx, bottom: contentBottomPx) {
                         let rowOriginX = contentColOffset - Float(scrollLeftInt) * cellW * scale - scrollableWindowColOffset
-                        for span in preparedRows.rows[sourceRowIndex].spans where span.bg != 0 && span.endCol > span.startCol {
-                            let left = max(rowOriginX + Float(span.startCol) * cellW * scale, contentColOffset)
-                            let right = min(rowOriginX + Float(span.endCol) * cellW * scale, contentRightPx)
+                        let sourceRow = preparedRows.rows[sourceRowIndex]
+                        let capsule = Self.foldCapsuleSpan(of: sourceRow)
+                        for span in sourceRow.spans where span.bg != 0 && span.endCol > span.startCol {
+                            let rawLeft = rowOriginX + Float(span.startCol) * cellW * scale
+                            let rawRight = rowOriginX + Float(span.endCol) * cellW * scale
+                            let left = max(rawLeft, contentColOffset)
+                            let right = min(rawRight, contentRightPx)
                             guard right > left else { continue }
+                            if let capsule, span.startCol == capsule.startCol, span.endCol == capsule.endCol {
+                                if let drawn = appendFoldCapsule(
+                                    left: rawLeft, right: rawRight, rowY: yPos, rowHeight: displayCellH * scale,
+                                    textHeight: cellH * scale,
+                                    clipLeft: contentColOffset, clipRight: contentRightPx,
+                                    clipTop: contentTopPx, clipBottom: contentBottomPx,
+                                    color: colorFromU24(span.bg, default: defaultBg), quads: &foldCapsuleQuads
+                                ), let summary = Self.foldSummary(
+                                    capsule: drawn, row: sourceRow, rowOriginX: rowOriginX, rowY: yPos,
+                                    rowHeight: displayCellH * scale, cellWidth: cellW * scale,
+                                    clipLeft: contentColOffset, clipRight: contentRightPx,
+                                    clipTop: contentTopPx, clipBottom: contentBottomPx, scale: scale
+                                ) {
+                                    foldSummaries.append(summary)
+                                }
+                                continue
+                            }
                             var quad = QuadGPU()
                             quad.position = SIMD2<Float>(left, clippedRow.y)
                             quad.size = SIMD2<Float>(right - left, clippedRow.height)
@@ -1277,7 +1301,7 @@ final class CoreTextMetalRenderer {
             smoothScrollOffsetPx: smoothScrollOffsetPx
         )
         let quadPassCounts = [bgQuads.count] + guidePassCounts
-            + [semanticOverlayQuads.count, textMarkQuads.count, gutterChromeQuads.count]
+            + [semanticOverlayQuads.count, foldCapsuleQuads.count, textMarkQuads.count, gutterChromeQuads.count]
             + [gutterMarkQuads.count]
         let bufferDemand: NativeDrawBufferDemand
         do {
@@ -1581,6 +1605,15 @@ final class CoreTextMetalRenderer {
                                             encoder: encoder, uniforms: &uniforms)
         }
 
+        // Pass 1.6: Closed folds' capsules, over the cursor line and the selection and under the text, so the
+        // capsule shows whether or not its header row is selected.
+        if !foldCapsuleQuads.isEmpty {
+            encoder.setRenderPipelineState(bgPipeline)
+            drawQuadBatches(foldCapsuleQuads, buffer: candidateQuadBuffer,
+                                            writeOffset: &candidateQuadWriteOffset,
+                                            encoder: encoder, uniforms: &uniforms)
+        }
+
         // Pass 2: Cursor background (drawn BEFORE text so text is visible on top).
         // For block cursors, draw the cursor bg here so the text pass composites over it.
         // Beam and underline cursors are drawn AFTER text (pass 5).
@@ -1607,7 +1640,8 @@ final class CoreTextMetalRenderer {
             return visible.isNull || visible.isEmpty ? nil : visible
         }
         let candidateGeometry = PresentedEditorGeometry(
-            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks
+            cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks,
+            foldSummaries: renderingPrompt ? [] : foldSummaries
         )
         let renderCursor = animatedCursor(for: resolvedCursor, teleportLineThresholdPx: displayCellH * scale * 50.0)
         if let renderCursor, cursorBlinkVisible, renderCursor.shape == .block {
@@ -2262,7 +2296,12 @@ final class CoreTextMetalRenderer {
             guard CoreTextMetalRenderer.clipVerticalQuad(y: rowY, height: cellH * scale, top: clipTop, bottom: clipBottom) != nil else { continue }
             let yPos = rowY
             let xOffset = Float(baseCol) * cellW * scale + gutterLeftMarginPx
-            let foldX = xOffset + Float(Self.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth)) * cellW * scale
+            // With a fold cell the sign starts right after the line-number cells, or at the gutter's edge with
+            // numbers off, so the columns read number, sign, mark. Without one it keeps its older place.
+            let signX = signColWidth >= 3
+                ? xOffset + Float(gutter.lineNumberWidth) * cellW * scale
+                : xOffset + Float(max(Int(gutter.lineNumberWidth) - 1, 0)) * cellW * scale
+            let foldX = xOffset + Float(Self.foldColumnOffset(gutter)) * cellW * scale
 
             // Use the code-facing point gap without moving the sign, line number or text rectangles.
             if let authorship = gutter.authorship, row.showsSourceText {
@@ -2321,7 +2360,7 @@ final class CoreTextMetalRenderer {
             if signColWidth > 0 {
                 renderGutterSign(
                     entry: entry, windowId: gutter.windowId, atlasRow: atlasRow, yPos: yPos,
-                    xOffset: foldX + (signColWidth >= 3 ? cellW * scale : 0),
+                    xOffset: signX,
                     cellW: cellW, cellH: cellH, scale: scale,
                     frameState: frameState,
                     clipTop: clipTop, clipBottom: clipBottom,
@@ -2594,11 +2633,23 @@ final class CoreTextMetalRenderer {
         return endRank - headerRank
     }
 
-    static func foldColumnOffset(lineNumberWidth: UInt8) -> Int {
-        max(Int(lineNumberWidth) - 1, 0)
+    /// The gutter cell, counted from the gutter's left edge, that holds the fold mark: the last of the three
+    /// sign-and-fold cells after the line numbers, so the mark sits clear of the digits and of the sign.
+    static func foldColumnOffset(_ gutter: Wire.WindowGutter) -> Int {
+        Int(gutter.lineNumberWidth) + max(Int(gutter.signColWidth) - 1, 0)
     }
 
-    /// Renders the fold indicator for one gutter row as a path-style chevron.
+    /// The fold triangle's long side as a fraction of the row height.
+    static let foldTriangleHeightRatio: Float = 0.36
+    /// The fold triangle's short side over its long side; matches `foldTriangleAspect` in the shader.
+    static let foldTriangleAspect: Float = 0.75
+    /// Transparent margin around the triangle in its quad, in points; matches `foldTriangleInset` in the shader.
+    static let foldTriangleInsetPt: Float = 1.0
+    /// The fold capsule's height as a fraction of the row height.
+    static let foldCapsuleHeightRatio: Float = 0.62
+
+    /// Renders the fold mark for one gutter row: ▸ on a closed fold, and ▾ on an open fold while the pointer
+    /// is in the gutter or the row is the cursor's line.
     private func renderGutterFoldIndicator(
         entry: Wire.GutterEntry, yPos: Float, foldX: Float,
         cellW: Float, cellH: Float, scale: Float,
@@ -2609,47 +2660,106 @@ final class CoreTextMetalRenderer {
         clipTop: Float, clipBottom: Float,
         bgQuads: inout [QuadGPU],
     ) {
-        let collapsed: Bool
+        let open: Bool
         switch entry.displayType {
         case .foldStart:
-            collapsed = true
+            open = false
         case .foldOpen:
-            guard isMouseInGutter && gutterHoverWindowId == gutter.windowId else { return }
-            collapsed = false
+            let hovered = isMouseInGutter && gutterHoverWindowId == gutter.windowId
+            guard hovered || entry.bufLine == gutter.cursorLine else { return }
+            open = true
         case .normal, .foldContinuation, .wrapContinuation, .blank:
             return
         }
 
-        let centerX = foldX + cellW * scale * 0.5
-        let centerY = yPos + cellH * scale * 0.5
-        let size = cellH * scale * 0.42
-        let half = size * 0.5
-        let color = colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33))
-        let lineWidth = max(1.0, round(1.5 * scale))
-
-        if collapsed {
-            appendChevronSegment(from: SIMD2<Float>(centerX - half * 0.35, centerY - half), to: SIMD2<Float>(centerX + half * 0.35, centerY), lineWidth: lineWidth, color: color, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
-            appendChevronSegment(from: SIMD2<Float>(centerX + half * 0.35, centerY), to: SIMD2<Float>(centerX - half * 0.35, centerY + half), lineWidth: lineWidth, color: color, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
-        } else {
-            appendChevronSegment(from: SIMD2<Float>(centerX - half, centerY - half * 0.25), to: SIMD2<Float>(centerX, centerY + half * 0.45), lineWidth: lineWidth, color: color, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
-            appendChevronSegment(from: SIMD2<Float>(centerX, centerY + half * 0.45), to: SIMD2<Float>(centerX + half, centerY - half * 0.25), lineWidth: lineWidth, color: color, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
-        }
+        appendFoldTriangle(
+            open: open, cellX: foldX, rowY: yPos, cellW: cellW, rowH: cellH,
+            textH: cellH / max(frameState.lineSpacing, 1), scale: scale,
+            color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)),
+            clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads
+        )
     }
 
-    /// Approximates a diagonal chevron stroke with overlapping square Metal quads.
-    private func appendChevronSegment(
-        from start: SIMD2<Float>, to end: SIMD2<Float>, lineWidth: Float,
+    /// Draws a solid fold triangle, ▸ pointing right or ▾ pointing down, 0.36 of a text line tall, centred in its cell.
+    private func appendFoldTriangle(
+        open: Bool, cellX: Float, rowY: Float, cellW: Float, rowH: Float, textH: Float, scale: Float,
         color: SIMD3<Float>, clipTop: Float, clipBottom: Float, quads: inout [QuadGPU]
     ) {
-        let delta = end - start
-        let length = max(1.0, sqrt(delta.x * delta.x + delta.y * delta.y))
-        let steps = max(2, Int(ceil(length / max(1.0, lineWidth * 0.55))))
+        let inset = Self.foldTriangleInsetPt
+        // Line spacing adds air around a row, not size to its glyphs, and a triangle never leaves its cell.
+        let long = min(textH * Self.foldTriangleHeightRatio, cellW - 2 * inset)
+        let short = long * Self.foldTriangleAspect
+        let width = ((open ? long : short) + 2 * inset) * scale
+        let height = ((open ? short : long) + 2 * inset) * scale
+        // A triangle's mass sits toward its base, so ▸ moves a little right and ▾ a little down to look centred.
+        let nudgeX = open ? 0 : short * 0.1 * scale
+        let nudgeY = open ? short * 0.1 * scale : 0
+        let x = Self.snapToPixel(cellX + (cellW * scale - width) / 2 + nudgeX)
+        let y = Self.snapToPixel(rowY + (rowH * scale - height) / 2 + nudgeY)
+        guard let clipped = Self.clipVerticalQuad(y: y, height: height, top: clipTop, bottom: clipBottom) else { return }
+        var quad = QuadGPU()
+        quad.position = SIMD2<Float>(x, clipped.y)
+        quad.size = SIMD2<Float>(width, clipped.height)
+        quad.color = color
+        quad.alpha = 1.0
+        quad.paint = (open ? QuadPaint.triangleDown : .triangleRight).rawValue
+        quad.paintOffset = SIMD2<Float>(0, clipped.y - y)
+        quads.append(quad)
+    }
 
-        for index in 0...steps {
-            let t = Float(index) / Float(steps)
-            let point = start + delta * t
-            appendClippedGutterQuad(x: CoreTextMetalRenderer.snapToPixel(point.x - lineWidth * 0.5), y: CoreTextMetalRenderer.snapToPixel(point.y - lineWidth * 0.5), width: lineWidth, height: lineWidth, color: color, alpha: 1.0, clipTop: clipTop, clipBottom: clipBottom, quads: &quads)
-        }
+    /// The capsule span of a closed fold's header: the BEAM ends the row with the capsule, then the count.
+    nonisolated static func foldCapsuleSpan(of row: GUIVisualRow) -> GUIHighlightSpan? {
+        guard row.rowType == .foldStart, row.spans.count >= 2 else { return nil }
+        let capsule = row.spans[row.spans.count - 2]
+        return capsule.bg != 0 ? capsule : nil
+    }
+
+    /// Draws a closed fold's capsule: a pill 0.62 of a text line tall, centred on the row, as wide as its span's cells.
+    /// A capsule cut by the pane edge draws as a flat tint, because the pill's shape needs its whole quad.
+    /// Returns the drawn quad in pixels, or nil when the capsule is outside the clip.
+    private func appendFoldCapsule(
+        left: Float, right: Float, rowY: Float, rowHeight: Float, textHeight: Float,
+        clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float,
+        color: SIMD3<Float>, quads: inout [QuadGPU]
+    ) -> CGRect? {
+        let height = Self.snapToPixel(textHeight * Self.foldCapsuleHeightRatio)
+        let y = Self.snapToPixel(rowY + (rowHeight - height) / 2)
+        guard let vertical = Self.clipVerticalQuad(y: y, height: height, top: clipTop, bottom: clipBottom),
+              let horizontal = Self.clipHorizontalRect(x: left, width: right - left, left: clipLeft, right: clipRight) else { return nil }
+        let whole = vertical.height == height && horizontal.width == right - left
+        var quad = QuadGPU()
+        quad.position = SIMD2<Float>(horizontal.x, vertical.y)
+        quad.size = SIMD2<Float>(horizontal.width, vertical.height)
+        quad.color = color
+        quad.alpha = 1.0
+        quad.paint = (whole ? QuadPaint.capsule : .solid).rawValue
+        quads.append(quad)
+        return CGRect(x: CGFloat(horizontal.x), y: CGFloat(vertical.y),
+                      width: CGFloat(horizontal.width), height: CGFloat(vertical.height))
+    }
+
+    /// A drawn capsule and the hidden-line count after it, in view points: the count is its span's cells over the row,
+    /// clipped to the pane. The capsule's span is the row's last but one, the count's its last (`foldCapsuleSpan`).
+    nonisolated static func foldSummary(
+        capsule: CGRect, row: GUIVisualRow, rowOriginX: Float, rowY: Float, rowHeight: Float,
+        cellWidth: Float, clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float, scale: Float
+    ) -> PresentedEditorGeometry.FoldSummary? {
+        guard let capsuleSpan = foldCapsuleSpan(of: row), let count = row.spans.last, count.endCol > count.startCol,
+              let vertical = clipVerticalQuad(y: rowY, height: rowHeight, top: clipTop, bottom: clipBottom),
+              let horizontal = clipHorizontalRect(
+                  x: rowOriginX + Float(count.startCol) * cellWidth,
+                  width: Float(count.endCol - count.startCol) * cellWidth, left: clipLeft, right: clipRight
+              ) else { return nil }
+        let points = CGFloat(scale)
+        return PresentedEditorGeometry.FoldSummary(
+            capsule: CGRect(x: capsule.minX / points, y: capsule.minY / points,
+                            width: capsule.width / points, height: capsule.height / points),
+            count: CGRect(x: CGFloat(horizontal.x) / points, y: CGFloat(vertical.y) / points,
+                          width: CGFloat(horizontal.width) / points, height: CGFloat(vertical.height) / points),
+            rowText: row.text,
+            capsuleColumns: Int(capsuleSpan.startCol)..<Int(capsuleSpan.endCol),
+            countColumns: Int(count.startCol)..<Int(count.endCol)
+        )
     }
 
     private func indentGuideQuadCounts(

@@ -1046,10 +1046,7 @@ struct ContentViewTests {
         )
 
         func click(row: CGFloat) throws {
-            let point = NSPoint(
-                x: CoreTextMetalRenderer.gutterLeftMarginPt + editor.cellWidth * 3.5,
-                y: row * editor.cellHeight
-            )
+            let point = NSPoint(x: foldMarkCenterX(gutter, cellWidth: editor.cellWidth), y: row * editor.cellHeight)
             editor.mouseDown(with: try #require(mouseEvent(
                 type: .leftMouseDown, locationInWindow: editor.convert(point, to: nil), windowNumber: 0
             )))
@@ -1289,6 +1286,12 @@ struct ContentViewTests {
             accessibilityGeneration: UInt64(contentEpoch),
             accessibilityCursor: GUIAccessibilityCursor(row: cursorRow, utf16: UInt32(cursorCol))
         )
+    }
+
+    /// The centre x of a gutter's fold-mark cell, placed as `foldChevronEntry` places it, so a press lands on the mark.
+    private func foldMarkCenterX(_ gutter: Wire.WindowGutter, cellWidth: CGFloat) -> CGFloat {
+        let foldCell = CGFloat(CoreTextMetalRenderer.foldColumnOffset(gutter)) + 0.5
+        return CGFloat(gutter.contentCol) * cellWidth + CoreTextMetalRenderer.gutterLeftMarginPt + foldCell * cellWidth
     }
 
     private func nativeFoldGutter(
@@ -2472,7 +2475,10 @@ struct ContentViewTests {
         #expect(spy.mouseEventCalls.last?.col == 11)
 
         dispatcher.promoteVisibleEditorPresentation(snapshot: visibleSnapshot, localTransform: nil)
-        let foldPoint = NSPoint(x: CoreTextMetalRenderer.gutterLeftMarginPt + editorView.cellWidth * 3.5, y: editorView.cellHeight * 0.5)
+        let foldPoint = NSPoint(
+            x: foldMarkCenterX(nativeFoldGutter(foldLine: 101), cellWidth: editorView.cellWidth),
+            y: editorView.cellHeight * 0.5
+        )
         let foldEvent = try #require(mouseEvent(
             type: .leftMouseDown,
             locationInWindow: editorView.convert(foldPoint, to: nil),

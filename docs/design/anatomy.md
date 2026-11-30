@@ -213,6 +213,22 @@ Every empty state and every notice with actions, as listed in [surfaces.md](surf
 
 The title uses `emphasis` semibold; the why line uses `body` in the secondary colour; action keys use `Typography.monospacedSmall` in the accent colour; labels use `body`. The first action is preselected with a list-row selection.
 
+## Fold summary
+
+The tail of a closed fold's header row: a capsule that stands for the hidden lines, then how many lines it hides (see [marks.md](marks.md#folds)). Both are measured in cells because the BEAM lays them out in the row's text.
+
+| Part | Token | macOS | TUI |
+|---|---|---|---|
+| Line text to capsule | one cell | one unpainted cell | 1 column |
+| Capsule padding | one cell each side of the ellipsis | one cell each side | 1 column each side |
+| Capsule height | text line | 0.62 of a text line, centred on the row | 1 row |
+| Capsule corner | fully round | half the capsule's height | square, a tinted block |
+| Capsule to count | one cell | one unpainted cell | 1 column |
+
+The ellipsis is primary text on the capsule's tint and must reach the glyph target (3:1) against it; the count is `text_muted` text and must reach the text target (4.5:1) against the editor background. [themes.md](themes.md) sets both targets.
+
+Record `editor.foldCapsule` (the ellipsis, measured on the capsule's tint) and `editor.foldCount` (the count's cells over the row). Metal draws both, so on macOS the renderer reports their frames with the frame's other presented geometry, and the storyboard export samples the ellipsis in the capsule's middle cell, clear of the round ends. The layout audit checks that any frame whose fold header row tags a capsule or a count shows both parts (a frame with no fold header row is not judged), that the count follows the capsule on its row, that the capsule stays within its row on macOS, and their contrast. In the TUI a tail cut by the pane edge is not found in the cells, so it is a missing part; macOS reports frames already clipped to the pane and has no clip rule yet. It leaves the capsule out of the editor's code inks, because its tint and ellipsis are not code text.
+
 ## Notice
 
 Notices live in the echo line, not in floating toasts, on both frontends. A notice that lasts becomes a persistent modeline segment (see [surfaces.md](surfaces.md#errors-and-notices)).
@@ -260,10 +276,10 @@ What it measures, per frontend, theme and size:
 | Nothing clips; truncated text ends in `…` | a part outside its container | a label shown as a prefix without `…` |
 | Hit targets at least one row pitch tall | the modeline and its controls | not applicable |
 | Every part the semantic model shows is found | not applicable (the view reports its own frame) | a which-key panel, entry or left modeline segment not found in the cells is a finding, not a skipped rule |
-| Contrast: 4.5:1 for text, 3:1 for glyphs and borders | every ink under each text part and every ink colour in the editor, syntax colours included; the block cursor is left out | every cell's effective colours (a faint cell halfway to its surface), syntax colours included |
+| Contrast: 4.5:1 for text, 3:1 for glyphs and borders | every ink under each text part and every ink colour in the editor, syntax colours included; the block cursor and a fold's capsule are left out of the editor's inks and the capsule's ellipsis is judged as a glyph | every cell's effective colours (a faint cell halfway to its surface), syntax colours included; the capsule's `⋯` is a glyph |
 | The same part measures the same everywhere | across scenarios at one theme and size | the same |
 
-Parts measured today: the which-key panel and its entries, the modeline with its segments and controls, and the tab bar and the breadcrumb (contrast only). A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
+Parts measured today: the which-key panel and its entries, the modeline with its segments and controls, a closed fold's capsule and count, and the tab bar and the breadcrumb (contrast only). A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
 
 **Exceptions.** A violation that a later ticket fixes is listed in `test/storyboard/audit_exceptions.toml` with its scenarios, frontend, part, rule, reason and the issue that removes it. A contrast exception also names its theme and lists the exact colour pairs it excuses (macOS pairs match within a sampling step), so a new failing colour is a new finding. Every listed scenario and colour pair that no longer matches a finding fails the audit, so the list only shrinks.
 
