@@ -161,12 +161,12 @@ defmodule MingaEditor.Journeys.AgentOpenTest do
     send_gui_action(ctx, {:select_tab, manual.id})
     refute match?(%{visible?: true}, agent_chat(ctx))
 
-    frame = HeadlessPort.prepare_await(ctx.port)
-    send(ctx.editor, {:minga_input, {:gui_action, {:select_tab, agent.id}}})
+    # Any Editor render between a waiter and the click commits a frame of the old tab, so this waits for the
+    # conversation instead of reading the first frame. The slow-Session test below owns the first-frame promise.
+    send_gui_action(ctx, {:select_tab, agent.id})
 
-    assert {:ok,
-            %{agent_chat: %{visible?: true, lifecycle: :conversation, prompt: "arrival draft"}}} =
-             HeadlessPort.collect_frame(frame)
+    assert %{visible?: true, lifecycle: :conversation, prompt: "arrival draft"} =
+             await_conversation(ctx, prompt: "arrival draft")
 
     send_keys_async(ctx, "<SPC>aSnsecond draft<Esc>")
 
