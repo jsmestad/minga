@@ -417,10 +417,11 @@ jobs:
 
   macos-work:
     name: macOS work (Xcode 27)
-    needs: [changes, storyboard]
+    needs: [changes, storyboard, test]
+    # Elixir test failures block frontend allocations on PRs, but not on main.
     # A failed producer blocks only the lanes that require its result.
     if: >-
-      ${{ !cancelled() && (
+      ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') && (
         (needs.changes.outputs.native_detection == 'success' && (
           needs.changes.outputs.swift == 'true' ||
           needs.changes.outputs.swift_performance == 'true' ||
@@ -894,6 +895,8 @@ jobs:
 
   test-go-tui:
     name: Test (Go TUI)
+    needs: test
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -919,6 +922,8 @@ jobs:
 
   go-tui-boot-smoke:
     name: Go TUI Boot Smoke
+    needs: test
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
