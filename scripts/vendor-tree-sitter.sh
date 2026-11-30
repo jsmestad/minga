@@ -126,13 +126,12 @@ vendor_grammar() {
 
   local grammar_src="$repo_dir/${src_subdir}"
   [ -d "$grammar_src" ] || err "Source dir not found: ${grammar_src}"
+  # Checked before the vendored copy is removed, so a release that ships no generated parser leaves it in place.
+  [ -f "$grammar_src/parser.c" ] || err "No parser.c in ${grammar_src}"
 
   local target="$VENDOR_DIR/grammars/${name}"
   rm -rf "$target"
   mkdir -p "$target/src"
-
-  # Copy parser.c (required)
-  [ -f "$grammar_src/parser.c" ] || err "No parser.c in ${grammar_src}"
 
   # Copy all .c, .h files and subdirectories from src/ (scanners may
   # #include sibling files like tag.h, schema.*.c, etc.)
@@ -157,7 +156,7 @@ vendor_grammar() {
         info "  + common_scanner.h (patched include)"
       fi
       ;;
-    typescript|tsx)
+    typescript|tsx|php)
       # scanner.c includes ../../common/scanner.h — copy it locally
       if [ -f "$repo_dir/common/scanner.h" ]; then
         cp "$repo_dir/common/scanner.h" "$target/src/common_scanner.h"
@@ -168,12 +167,15 @@ vendor_grammar() {
       ;;
   esac
 
-  # Copy highlight queries
+  # Copy highlight queries. A query_subdir of "-" means Minga owns the grammar's queries in priv/queries (highlights
+  # curated from nvim-treesitter, and folds, indents and text objects upstream does not ship), so they are left alone.
   local full_query_dir="$repo_dir/${query_subdir}"
   local query_target="$QUERIES_DIR/${name}"
-  rm -rf "$query_target"
 
-  if [ "$query_subdir" != "-" ] && [ -d "$full_query_dir" ] && ls "$full_query_dir"/*.scm >/dev/null 2>&1; then
+  if [ "$query_subdir" = "-" ]; then
+    info "  (queries are Minga's; left as they are)"
+  elif [ -d "$full_query_dir" ] && ls "$full_query_dir"/*.scm >/dev/null 2>&1; then
+    rm -rf "$query_target"
     mkdir -p "$query_target"
     cp "$full_query_dir"/*.scm "$query_target/"
     info "  + queries → priv/queries/${name}/"
