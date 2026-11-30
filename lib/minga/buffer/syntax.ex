@@ -288,29 +288,29 @@ defmodule Minga.Buffer.Syntax do
     * P above M: `:ahead`. The copy has not followed the edits up to P yet; the caller holds the publication and adopts it again after following them.
     * M above S, or `:unavailable` deltas: `:unaligned`. The copy is left as it is, never blanked.
 
-  A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records and cannot place it: every line is repainted, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates only the names and the parse correlation.
+  A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records, whether or not it aligns: every line is repainted under a new identity, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates only the names and the parse correlation.
   """
   @spec adopt(t(), t(), deltas()) :: adoption()
   def adopt(%__MODULE__{} = copy, %__MODULE__{lines: nil} = publication, _deltas),
     do: {:adopted, %{publication | sequence: copy.sequence, result: copy.result + 1, source: nil}}
 
-  def adopt(%__MODULE__{source: source} = copy, %__MODULE__{} = publication, deltas) do
-    if source == source(publication),
-      do: {:adopted, adopt_correlation(copy, publication)},
-      else: copy |> adopt_records(publication, deltas) |> adopt_without_records(copy, publication)
-  end
-
-  # Records the copy cannot place are adopted anyway when there are none: no line can keep what they withdrew.
-  @spec adopt_without_records(adoption(), t(), t()) :: adoption()
-  defp adopt_without_records(:unaligned, copy, %__MODULE__{lines: published} = publication) do
+  def adopt(
+        %__MODULE__{source: source} = copy,
+        %__MODULE__{lines: published} = publication,
+        deltas
+      ) do
     cond do
-      LineSpans.any_records?(published) -> :unaligned
-      has_records?(copy) -> {:adopted, adopt_withdrawn(copy, publication)}
-      true -> :unaligned
+      source == source(publication) -> {:adopted, adopt_correlation(copy, publication)}
+      withdraws?(copy, published) -> {:adopted, adopt_withdrawn(copy, publication)}
+      true -> adopt_records(copy, publication, deltas)
     end
   end
 
-  defp adopt_without_records(adoption, _copy, _publication), do: adoption
+  # A store without records withdraws every record the copy has, wherever it would align: no line keeps any, so
+  # every line is repainted under a new identity, which also repaints lines another layer painted over.
+  @spec withdraws?(t(), LineSpans.t()) :: boolean()
+  defp withdraws?(copy, published),
+    do: has_records?(copy) and not LineSpans.any_records?(published)
 
   @spec adopt_records(t(), t(), deltas()) :: adoption()
   defp adopt_records(_copy, _publication, :unavailable), do: :unaligned

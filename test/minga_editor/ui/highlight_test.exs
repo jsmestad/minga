@@ -236,6 +236,27 @@ defmodule Minga.HighlightTest do
       refute Highlight.has_line_spans?(passed)
     end
 
+    # A semantic layer keeps spans on screen, so only a new store identity tells the renderer to repaint every line.
+    test "a withdrawn syntax that aligns with the copy still repaints every line under semantic tokens" do
+      generation = make_ref()
+      published = publication(generation, 1, 0, [0, 1])
+      {:ok, cleared} = Syntax.clear_syntax(published, generation)
+
+      copy =
+        Highlight.new()
+        |> Highlight.adopt(published, [])
+        |> Highlight.with_semantic(semantic_layer([{0, 3, 0}]))
+
+      followed = Highlight.apply_buffer_change(copy, line_break(), 1)
+
+      # At the copy's own sequence, and one edit behind it with that edit published.
+      for {before, deltas} <- [{copy, []}, {followed, [line_break()]}] do
+        adopted = Highlight.adopt(before, cleared, deltas)
+        assert Highlight.lines_changed_since(adopted, Highlight.cursor(before)) == :all
+        refute Syntax.has_records?(Highlight.syntax(adopted))
+      end
+    end
+
     test "a parse is settled only when the buffer published its completion" do
       generation = make_ref()
       published = publication(generation, 1, 0, [0])

@@ -100,8 +100,8 @@ defmodule Minga.Parser.ManagerTest do
       refute :highlight_line_spans in kinds
       refute :highlight_names in kinds
 
-      # One highlight result per parse (#4475), delivered to the buffer before parse_complete left the parser.
-      syntax = Minga.Buffer.syntax(buffer)
+      # One highlight result per parse (#4475), which the buffer publishes as it takes it.
+      syntax = await_syntax(buffer, &Syntax.parse_settled?/1)
       assert syntax.result == 1
       assert Syntax.has_records?(syntax)
     end
@@ -379,21 +379,29 @@ defmodule Minga.Parser.ManagerTest do
       server = start_parser_manager()
       content = "defmodule Recovered do\nend\n"
       buffer = start_buffer(content)
+      :ok = Manager.subscribe(server)
 
       buffer_id =
         Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: server)
 
-      :ok = Manager.subscribe(server)
+      # The first program's parse settles, and nothing it published is left to mistake for the restart's.
+      before = await_syntax(buffer, &(Syntax.parse_settled?(&1) and Syntax.line_store(&1) != nil))
+      flush_syntax(buffer)
+      %{port: %{os_pid: first_os_pid}} = :sys.get_state(server)
 
       assert :ok = Manager.restart(server)
       assert Manager.buffer_id(buffer, server) == buffer_id
       assert Minga.Parser.Worker.resolve_buffer(buffer_id, server) == buffer
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
+      refute :sys.get_state(server).port.os_pid == first_os_pid
 
-      # The buffer counts versions from 0 again, then takes the restarted parser's names and spans.
-      await_syntax(buffer, &(&1.version == 0 and Syntax.completed(&1) == nil))
-      syntax = await_lines(buffer)
+      # The buffer first counts versions from 0 again, keeping its records, then takes the new program's result.
+      reset = await_syntax(buffer, fn _syntax -> true end)
+      assert {reset.version, Syntax.completed(reset), reset.result} == {0, nil, before.result}
+
+      syntax = await_syntax(buffer, &(&1.result > before.result and Syntax.parse_settled?(&1)))
       assert tuple_size(Syntax.capture_names(syntax)) > 0
+      assert Syntax.has_records?(syntax)
     end
   end
 
@@ -592,6 +600,18 @@ defmodule Minga.Parser.ManagerTest do
 
       registry ->
         registry
+    end
+  end
+
+  # Drops every publication the buffer made so far; the call returns after the buffer sent them.
+  defp flush_syntax(buffer) do
+    _ = Minga.Buffer.syntax(buffer)
+
+    receive do
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer}} ->
+        flush_syntax(buffer)
+    after
+      0 -> :ok
     end
   end
 
