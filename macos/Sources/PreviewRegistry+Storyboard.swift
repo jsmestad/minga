@@ -572,6 +572,8 @@ enum StoryboardCapture {
         configuration.height = height
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
+        // Compare frames in a fixed color space, not the connected display's profile.
+        configuration.colorSpaceName = CGColorSpace.sRGB
         return try await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
     }
