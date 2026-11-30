@@ -3379,7 +3379,7 @@ fn qlTags(comptime name: []const u8) ?[]const u8 {
     return comptime query_loader.resolve(name, .tags);
 }
 
-const builtin_grammars = [_]BuiltinGrammar{
+pub const builtin_grammars = [_]BuiltinGrammar{
     .{ .name = "elixir", .func = tree_sitter_elixir, .query = ql("elixir"), .injection_query = qlInj("elixir"), .fold_query = qlFold("elixir"), .indent_query = qlIndent("elixir"), .textobject_query = qlTextobj("elixir"), .tags_query = qlTags("elixir") },
     .{ .name = "heex", .func = tree_sitter_heex },
     .{ .name = "json", .func = tree_sitter_json, .query = ql("json"), .fold_query = qlFold("json"), .indent_query = qlIndent("json") },
