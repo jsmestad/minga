@@ -43,7 +43,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "Parser crashed while parsing lib/a.ex"
       assert text =~ "until it is reopened or :reload-highlights runs"
-      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
 
       restart(server)
       assert_unhighlighted(a)
@@ -67,7 +67,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       {token, _} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       die(server, 134)
-      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
       restart(server)
       assert_unhighlighted(a)
 
@@ -76,7 +76,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
 
       refute_received {:snapshot_requested, ^a, _, _}
       refute InFlight.busy?(in_flight(server))
-      refute_received {:minga_highlight, :parser_crashed}
+      refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
       assert syntax_off?(server, a)
     end
 
@@ -242,7 +242,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
         end)
 
       assert backoffs == [200, 400, 800, 1_600, 3_200, 5_000, 5_000, 5_000]
-      refute_received {:minga_highlight, :parser_unavailable}
+      refute_received {:minga_highlight, {:parser_unavailable, _index}}
       refute_received {:minga_event, :log_message, _}
 
       # A successful parse resets the backoff, so the next failure restarts after 100 ms again. The token is the
@@ -298,28 +298,28 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       path = Path.join(ctx.tmp_dir, "minga-parser")
       server = start_manager(ctx, parser_path: path)
 
-      assert_receive {:minga_highlight, :parser_unavailable}
+      assert_receive {:minga_highlight, {:parser_unavailable, 0}}
       refute Manager.available?(server)
 
       # A later subscriber, such as the editor at startup, is told too.
       late = Task.async(fn -> Manager.subscribe(server) && receive(do: (message -> message)) end)
-      assert Task.await(late) == {:minga_highlight, :parser_unavailable}
+      assert Task.await(late) == {:minga_highlight, {:parser_unavailable, 0}}
 
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, :parser_restarted}, 400
+      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 400
       refute Manager.available?(server)
 
       assert :ok = Manager.restart(server)
-      assert_receive {:minga_highlight, :parser_restarted}
+      assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
       assert Manager.available?(server)
-      refute_received {:minga_highlight, :parser_unavailable}
+      refute_received {:minga_highlight, {:parser_unavailable, _index}}
 
       # A manual restart that finds it gone again says so, and schedules nothing either.
       File.rm!(path)
       assert Manager.restart(server) == {:error, :binary_not_found}
-      assert_receive {:minga_highlight, :parser_unavailable}
+      assert_receive {:minga_highlight, {:parser_unavailable, 0}}
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, :parser_restarted}, 400
+      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 400
     end
 
     test "a restart that finds it gone schedules no retry", ctx do
@@ -331,16 +331,16 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
 
       File.rm!(path)
       die(server, 1)
-      assert_receive {:minga_highlight, :parser_crashed}
-      assert_receive {:minga_highlight, :parser_unavailable}, 2_000
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
+      assert_receive {:minga_highlight, {:parser_unavailable, 0}}, 2_000
       refute Manager.available?(server)
 
       File.cp!(System.find_executable("cat"), path)
-      refute_receive {:minga_highlight, :parser_restarted}, 600
-      refute_received {:minga_highlight, :parser_unavailable}
+      refute_receive {:minga_highlight, {:parser_restarted, _index, _buffers}}, 600
+      refute_received {:minga_highlight, {:parser_unavailable, _index}}
 
       assert :ok = Manager.restart(server)
-      assert_receive {:minga_highlight, :parser_restarted}
+      assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
       assert {_token, :full} = await_snapshot(a)
     end
   end
@@ -358,7 +358,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert_receive {:parser_os_process_killed, ^os_pid}
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "Parser stopped answering while parsing lib/a.ex"
-      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
 
       restart(server)
       assert_unhighlighted(a)
@@ -408,7 +408,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       :sys.get_state(server)
       {_, 0} = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
 
-      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "Parser crashed while parsing lib/a.ex"
       assert Process.whereis(server) == manager
@@ -450,7 +450,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
       assert text =~ "parses of lib/a.ex in a row without finishing them"
       assert text =~ "until it is reopened or :reload-highlights runs"
-      refute_received {:minga_highlight, :parser_restarted}
+      refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
 
       edit(server, a, 2)
       :sys.get_state(server)
@@ -470,7 +470,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
 
       die(server, 139)
       assert Task.await(request) == nil
-      assert_receive {:minga_highlight, :parser_crashed}
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
       refute_received {:minga_event, :log_message, _}
 
       restart(server)
@@ -545,6 +545,17 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert_receive {:minga_highlight, {:grammar_loaded, false, "mine"}}
     end
 
+    test "a worker other than worker 0 loads a grammar without announcing it, loaded or failed",
+         ctx do
+      server = start_manager(ctx, index: 1)
+      Manager.load_grammar("mine", "/tmp/libmine.so", server)
+      wait_for_head(server, &match?({:mirror, {:grammar, "mine"}}, &1))
+      grammar_loaded(server, true, "mine")
+      grammar_loaded(server, false, "mine")
+      :sys.get_state(server)
+      refute_received {:minga_highlight, {:grammar_loaded, _loaded?, "mine"}}
+    end
+
     test "a replayed grammar load that kills the parser is forgotten like a first one", ctx do
       server = start_manager(ctx)
       Manager.load_grammar("mine", "/tmp/libmine.so", server)
@@ -559,6 +570,22 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       assert text =~ "while loading the grammar mine"
       restart(server)
       assert InFlight.head(in_flight(server)) == :idle
+    end
+  end
+
+  # The parser pool's visible-first admission (#4560), on one worker.
+  describe "buffers some window shows" do
+    test "are parsed before buffers queued earlier that no window shows", ctx do
+      server = start_manager(ctx)
+      first = register(server, "lib/first.ex")
+      hidden = register(server, "lib/hidden.ex")
+      shown = register(server, "lib/shown.ex")
+
+      # The first buffer was admitted at once; the others wait behind it in arrival order until the windows are known.
+      :ok = Manager.set_visible([shown], server)
+      parse_round(server, first, 1)
+      parse_round(server, shown, 1)
+      parse_round(server, hidden, 1)
     end
   end
 
@@ -586,8 +613,8 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       complete_parse(server, b)
 
       assert %{port: %{handle: ^port, os_pid: ^os_pid}} = :sys.get_state(server)
-      refute_received {:minga_highlight, :parser_crashed}
-      refute_received {:minga_highlight, :parser_restarted}
+      refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
+      refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
       refute_received {:parser_os_process_killed, _}
       assert syntax_off?(server, a)
       refute_received {:snapshot_requested, ^a, _, _}
@@ -739,7 +766,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       # The stopped snippet's barrier, then the barrier of the command that closes its buffer.
       answer_barrier(server)
       answer_barrier(server)
-      refute_received {:minga_highlight, :parser_restarted}
+      refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
 
       again = snippet_written(server, source)
       Task.shutdown(again, :brutal_kill)
@@ -778,7 +805,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
         :sys.get_state(server)
 
         assert Manager.available?(server)
-        refute_received {:minga_highlight, :parser_crashed}
+        refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
         assert backoff(server) == 100
       after
         System.cmd("kill", ["-CONT", Integer.to_string(os_pid)])
@@ -808,7 +835,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
         opts
       )
 
-    start_supervised!({Manager, opts}, id: name)
+    start_supervised!({Minga.Parser.Worker, opts}, id: name)
     :ok = Manager.subscribe(name)
     name
   end
@@ -947,7 +974,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
 
   defp restart(server) do
     send(server, :restart_parser)
-    assert_receive {:minga_highlight, :parser_restarted}
+    assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
   end
 
   # The manager tells the editor the buffer has no syntax, for the buffer's registration generation.

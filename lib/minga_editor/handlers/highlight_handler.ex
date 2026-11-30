@@ -8,7 +8,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   parser logs, and eviction timers all execute from the Editor process;
   `Process.send_after/3` therefore targets the process that receives the timer.
 
-  Parser work remains supervised by `Minga.Parser.Manager`. Prettification is
+  Parser work remains supervised by `Minga.Parser.Pool`. Prettification is
   admitted to its Buffer-keyed latest-wins typed effect with immutable
   highlight/filetype input. Parser failures become status/log transitions,
   while stale or unknown messages are ignored.
@@ -157,22 +157,23 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   # ── parser_crashed ───────────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_crashed}) do
-    {%{state | parser: ParserState.report_status(state.parser, :restarting)}, []}
+  # One program of the pool died or stalled. Buffers on the other programs keep their colors.
+  def handle(state, {:minga_highlight, {:parser_crashed, index, _buffers}}) do
+    {%{state | parser: ParserState.report_worker_status(state.parser, index, :restarting)}, []}
   end
 
   # ── parser_restarted ─────────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_restarted}) do
-    handle_parser_restarted(state)
+  def handle(state, {:minga_highlight, {:parser_restarted, index, buffers}}) do
+    handle_parser_restarted(state, index, buffers)
   end
 
   # ── parser_unavailable ───────────────────────────────────────────────────
 
-  # The parser binary is missing. The manager does not retry, so the status bar says the parser failed until
-  # :parser-restart finds the binary. *Messages* already has the manager's one warning about it.
-  def handle(state, {:minga_highlight, :parser_unavailable}) do
-    {%{state | parser: ParserState.report_status(state.parser, :unavailable)}, []}
+  # The parser binary is missing. The worker does not retry, so the status bar says the parser failed until
+  # :parser-restart finds the binary. *Messages* already has the worker's warning about it.
+  def handle(state, {:minga_highlight, {:parser_unavailable, index}}) do
+    {%{state | parser: ParserState.report_worker_status(state.parser, index, :unavailable)}, []}
   end
 
   # ── evict_parser_trees ───────────────────────────────────────────────────
@@ -459,11 +460,21 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     end)
   end
 
-  @spec handle_parser_restarted(EditorState.t()) :: {EditorState.t(), [highlight_effect()]}
-  defp handle_parser_restarted(state) do
+  # Only the buffers of the restarted program start over; buffers on other programs keep their results.
+  @spec handle_parser_restarted(EditorState.t(), non_neg_integer(), [pid()]) ::
+          {EditorState.t(), [highlight_effect()]}
+  defp handle_parser_restarted(state, index, buffers) do
+    highlights = state.parser.highlighting.highlights
+
     reset_highlights =
-      Map.new(state.parser.highlighting.highlights, fn {pid, buffer_highlight} ->
-        {pid, Highlight.reset_parser_version(buffer_highlight)}
+      Enum.reduce(buffers, highlights, fn pid, acc ->
+        case Map.fetch(acc, pid) do
+          {:ok, buffer_highlight} ->
+            Map.put(acc, pid, Highlight.reset_parser_version(buffer_highlight))
+
+          :error ->
+            acc
+        end
       end)
 
     highlighting = Highlighting.set_highlights(state.parser.highlighting, reset_highlights)
@@ -473,11 +484,11 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     parser =
       state.parser
       |> ParserState.accept_highlighting(highlighting)
-      |> ParserState.accept_injection_ranges(%{})
+      |> ParserState.forget_injection_ranges(buffers)
 
     state = %{
       state
-      | parser: ParserState.report_status(parser, :available)
+      | parser: ParserState.report_worker_status(parser, index, :available)
     }
 
     new_state = EditorState.reset_frontend_render_state(state)
@@ -506,22 +517,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   end
 
   @spec parser_eviction_protected_pids(EditorState.t()) :: [pid()]
-  defp parser_eviction_protected_pids(state) do
-    state
-    |> visible_window_buffers()
-    |> Enum.filter(&is_pid/1)
-    |> Enum.uniq()
-  end
-
-  @spec visible_window_buffers(EditorState.t()) :: [pid()]
-  defp visible_window_buffers(state) do
-    state.workspace.windows.map
-    |> Map.values()
-    |> Enum.flat_map(fn
-      %{content: {:buffer, buffer}} -> [buffer]
-      _semantic_window -> []
-    end)
-  end
+  defp parser_eviction_protected_pids(state), do: HighlightSync.shown_buffers(state)
 
   # Returns true if the given buffer PID is visible in any window.
   @spec buffer_visible_in_window?(EditorState.t(), pid()) :: boolean()

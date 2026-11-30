@@ -23,7 +23,7 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
 
   setup do
     if Process.whereis(Minga.Parser.Manager) == nil do
-      start_supervised!({ParserManager, []})
+      start_supervised!({Minga.Parser.Pool, []})
     end
 
     :ok = ParserManager.subscribe()

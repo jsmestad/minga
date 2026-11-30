@@ -7,7 +7,7 @@ defmodule MingaEditor.Integration.MatchItemTest do
 
   setup do
     if Process.whereis(Minga.Parser.Manager) == nil do
-      start_supervised!({Minga.Parser.Manager, []})
+      start_supervised!({Minga.Parser.Pool, []})
     end
 
     :ok

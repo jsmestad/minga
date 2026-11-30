@@ -3,7 +3,7 @@ defmodule Minga.Parser.RequestState do
   Owned state for sequence-fenced synchronous parser requests.
 
   Request handlers perform replies and Port writes; this module alone constructs
-  and updates the request aggregate installed by `Minga.Parser.Manager`.
+  and updates the request aggregate installed by `Minga.Parser.Worker`.
   """
 
   @type command_builder :: (pos_integer(), non_neg_integer() -> binary())

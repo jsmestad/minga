@@ -48,6 +48,14 @@ defmodule MingaEditor.HighlightSync do
   """
   @spec ensure_shown_buffers(EditorState.t()) :: EditorState.t()
   def ensure_shown_buffers(%EditorState{} = state) do
+    state
+    |> shown_buffers()
+    |> Enum.reduce(state, &request_buffer_ensure(&2, &1))
+  end
+
+  @doc "Returns the buffers on screen: the active buffer and every buffer a window shows, each once."
+  @spec shown_buffers(EditorState.t()) :: [pid()]
+  def shown_buffers(%EditorState{} = state) do
     shown =
       for {_id, %Window{content: {:buffer, buffer}}} <- state.workspace.windows.map,
           do: buffer
@@ -55,7 +63,23 @@ defmodule MingaEditor.HighlightSync do
     [state.workspace.buffers.active | shown]
     |> Enum.filter(&is_pid/1)
     |> Enum.uniq()
-    |> Enum.reduce(state, &request_buffer_ensure(&2, &1))
+  end
+
+  @doc """
+  Tells the parser pool which buffers are on screen, so it parses them first, when they differ from the last set sent.
+
+  Call this after the Editor handles an event; sending is a cast, and an unchanged set sends nothing.
+  """
+  @spec sync_visible(EditorState.t()) :: EditorState.t()
+  def sync_visible(%EditorState{} = state) do
+    shown = state |> shown_buffers() |> MapSet.new()
+
+    if MingaEditor.State.Parser.visible_changed?(state.parser, shown) do
+      :ok = ParserManager.set_visible(MapSet.to_list(shown), state.parser.parser_manager)
+      %{state | parser: MingaEditor.State.Parser.record_visible_sent(state.parser, shown)}
+    else
+      state
+    end
   end
 
   @doc """

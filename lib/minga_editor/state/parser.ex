@@ -5,6 +5,10 @@ defmodule MingaEditor.State.Parser do
   Highlight caches, injection ranges, and per-buffer face registries are kept
   together so buffer retirement and parser availability transitions cannot
   leave one parser-derived surface behind.
+
+  The parser runs as a pool of programs (`Minga.Parser.Pool`). Each program reports its own status, and
+  `parser_status` is the worst of them, so the status bar says the parser failed when any program cannot start.
+  `visible_sent` is the set of shown buffers last sent to the pool, so the Editor sends a new set only when it changes.
   """
 
   alias MingaEditor.State.Highlighting
@@ -17,6 +21,8 @@ defmodule MingaEditor.State.Parser do
   @type t :: %__MODULE__{
           parser_manager: GenServer.server(),
           parser_status: status(),
+          worker_statuses: %{non_neg_integer() => status()},
+          visible_sent: MapSet.t(pid()) | nil,
           highlighting: Highlighting.t(),
           injection_ranges: injection_ranges(),
           face_override_registries: face_override_registries()
@@ -24,6 +30,8 @@ defmodule MingaEditor.State.Parser do
 
   defstruct parser_manager: Minga.Parser.Manager,
             parser_status: :available,
+            worker_statuses: %{},
+            visible_sent: nil,
             highlighting: %Highlighting{},
             injection_ranges: %{},
             face_override_registries: %{}
@@ -38,10 +46,36 @@ defmodule MingaEditor.State.Parser do
   def connect_manager(%__MODULE__{} = parser, manager),
     do: %{parser | parser_manager: manager}
 
-  @doc "Records parser availability for editor presentation."
+  @doc "Records the availability of the whole parser pool, such as the result of `:parser-restart`, replacing every program's status."
   @spec report_status(t(), status()) :: t()
   def report_status(%__MODULE__{} = parser, status),
-    do: %{parser | parser_status: status}
+    do: %{parser | parser_status: status, worker_statuses: %{}}
+
+  @doc "Records the availability of one parser program; the shown status is the worst of all programs."
+  @spec report_worker_status(t(), non_neg_integer(), status()) :: t()
+  def report_worker_status(%__MODULE__{} = parser, index, status)
+      when is_integer(index) and index >= 0 do
+    statuses = Map.put(parser.worker_statuses, index, status)
+    %{parser | worker_statuses: statuses, parser_status: worst_status(Map.values(statuses))}
+  end
+
+  @spec worst_status([status()]) :: status()
+  defp worst_status(statuses) do
+    cond do
+      :unavailable in statuses -> :unavailable
+      :restarting in statuses -> :restarting
+      true -> :available
+    end
+  end
+
+  @doc "Returns whether `shown` differs from the set of shown buffers last sent to the parser pool."
+  @spec visible_changed?(t(), MapSet.t(pid())) :: boolean()
+  def visible_changed?(%__MODULE__{visible_sent: sent}, %MapSet{} = shown), do: sent != shown
+
+  @doc "Records the set of shown buffers just sent to the parser pool."
+  @spec record_visible_sent(t(), MapSet.t(pid())) :: t()
+  def record_visible_sent(%__MODULE__{} = parser, %MapSet{} = shown),
+    do: %{parser | visible_sent: shown}
 
   @doc "Commits syntax-highlight presentation caches."
   @spec accept_highlighting(t(), Highlighting.t()) :: t()
@@ -59,9 +93,12 @@ defmodule MingaEditor.State.Parser do
   The parser treats the new registration as a new buffer and reports an empty list only after it reported some,
   so regions kept from the old registration would never be cleared.
   """
-  @spec forget_injection_ranges(t(), pid()) :: t()
+  @spec forget_injection_ranges(t(), pid() | [pid()]) :: t()
   def forget_injection_ranges(%__MODULE__{} = parser, buffer_pid) when is_pid(buffer_pid),
     do: %{parser | injection_ranges: Map.delete(parser.injection_ranges, buffer_pid)}
+
+  def forget_injection_ranges(%__MODULE__{} = parser, buffer_pids) when is_list(buffer_pids),
+    do: %{parser | injection_ranges: Map.drop(parser.injection_ranges, buffer_pids)}
 
   @doc "Reconciles the face override registry associated with a buffer."
   @spec reconcile_face_overrides(t(), pid(), Registry.t() | nil) :: t()

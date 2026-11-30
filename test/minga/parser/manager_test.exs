@@ -338,17 +338,17 @@ defmodule Minga.Parser.ManagerTest do
 
       # The write finds the Port closed and waits for its exit, which a real Port sends after its last answer.
       :sys.get_state(server)
-      refute_received {:minga_highlight, :parser_restarted}
+      refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
       send(manager, {port, {:exit_status, 0}})
 
       assert :gen_server.wait_response(request, 2_000) == {:reply, nil}
-      assert_receive {:minga_highlight, :parser_restarted}, 2_000
+      assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
       assert_receive {:request_sync_snapshot, :full, ^manager, retry_token}
       refute retry_token == snapshot_token
-      refute_received {:minga_highlight, :parser_crashed}
+      refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
 
       assert Manager.buffer_id(buffer, server) == buffer_id
-      assert Manager.resolve_buffer(buffer_id, server) == buffer
+      assert Minga.Parser.Worker.resolve_buffer(buffer_id, server) == buffer
       send_snapshot(manager, buffer, retry_token, content)
 
       assert_receive {:minga_highlight,
@@ -381,9 +381,9 @@ defmodule Minga.Parser.ManagerTest do
       {:os_pid, os_pid} = Port.info(port, :os_pid)
       {_, 0} = System.cmd("kill", ["-9", Integer.to_string(os_pid)])
 
-      assert_receive {:minga_highlight, :parser_crashed}, 2_000
+      assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}, 2_000
       send(server, :restart_parser)
-      assert_receive {:minga_highlight, :parser_restarted}, 2_000
+      assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
 
       # The buffer is told it has no highlights, and it is not parsed again until it is registered again.
       assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, _generation}}
@@ -404,8 +404,8 @@ defmodule Minga.Parser.ManagerTest do
 
       assert :ok = Manager.restart(server)
       assert Manager.buffer_id(buffer, server) == buffer_id
-      assert Manager.resolve_buffer(buffer_id, server) == buffer
-      assert_receive {:minga_highlight, :parser_restarted}, 2_000
+      assert Minga.Parser.Worker.resolve_buffer(buffer_id, server) == buffer
+      assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
 
       assert_receive {:minga_highlight,
                       {:buffer_event, ^buffer, _correlation, {:highlight_names, _names}}},
@@ -466,7 +466,7 @@ defmodule Minga.Parser.ManagerTest do
 
       assert Manager.buffer_id(stalled, server) == nil
       assert Manager.available?(server)
-      refute_received {:minga_highlight, :parser_crashed}
+      refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
     end
   end
 
@@ -682,7 +682,7 @@ defmodule Minga.Parser.ManagerTest do
   defp start_parser_manager(opts \\ []) do
     parser_path = Keyword.get(opts, :parser_path, parser_path())
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
-    start_supervised!({Manager, name: name, parser_path: parser_path})
+    start_supervised!({Minga.Parser.Worker, name: name, parser_path: parser_path})
     name
   end
 

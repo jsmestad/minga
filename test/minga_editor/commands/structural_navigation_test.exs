@@ -14,7 +14,7 @@ defmodule MingaEditor.Commands.StructuralNavigationTest do
   @alt 0x04
 
   setup do
-    start_supervised!({ParserManager, name: ParserManager, parser_path: parser_path()})
+    start_supervised!({Minga.Parser.Pool, name: ParserManager, parser_path: parser_path()})
     :ok = ParserManager.subscribe()
     :ok
   end

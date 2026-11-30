@@ -268,10 +268,10 @@ defmodule MingaEditor.SyntaxRegistrationTest do
     )
   end
 
-  # A parser manager in front of the shared one that counts registrations. Calls are forwarded with the caller's
-  # `from`, so the shared manager answers the caller directly, and every other message is forwarded unchanged.
+  # A parser worker in front of the shared pool's one worker that counts registrations. Calls are forwarded with the
+  # caller's `from`, so the shared worker answers the caller directly, and every other message is forwarded unchanged.
   defp start_counting_manager do
-    shared = Process.whereis(@shared_parser)
+    [shared] = Minga.Parser.Pool.worker_pids(@shared_parser)
     test = self()
 
     pid =

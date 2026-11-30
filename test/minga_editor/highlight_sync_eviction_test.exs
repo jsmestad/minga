@@ -15,7 +15,10 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
 
   setup do
     name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
-    manager = start_supervised!({Manager, name: name, parser_path: "/missing/minga-parser"})
+
+    manager =
+      start_supervised!({Minga.Parser.Pool, name: name, parser_path: "/missing/minga-parser"})
+
     Process.put(:parser_manager, manager)
     :ok
   end
@@ -55,7 +58,7 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
       new_state = HighlightSync.evict_inactive(state, ttl_ms: 0)
 
       assert Manager.buffer_id(stale, manager()) == nil
-      assert Manager.resolve_buffer(id, manager()) == nil
+      assert Minga.Parser.Worker.resolve_buffer(id, Manager.worker_for(stale, manager())) == nil
       refute Map.has_key?(new_state.parser.highlighting.highlights, stale)
       refute Map.has_key?(new_state.parser.injection_ranges, stale)
     end
@@ -136,7 +139,10 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
       new_state = HighlightSync.close_buffer(state, buffer_pid)
 
       assert Manager.buffer_id(buffer_pid, manager()) == nil
-      assert Manager.resolve_buffer(id, manager()) == nil
+
+      assert Minga.Parser.Worker.resolve_buffer(id, Manager.worker_for(buffer_pid, manager())) ==
+               nil
+
       refute Map.has_key?(new_state.parser.highlighting.highlights, buffer_pid)
       refute Map.has_key?(new_state.parser.injection_ranges, buffer_pid)
     end

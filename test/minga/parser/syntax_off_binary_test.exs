@@ -62,11 +62,11 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     _ = Manager.register_buffer(good_json, %BufferConfig{language: "json"}, server: server)
     _ = Manager.register_buffer(good_toml, hostile, server: server, label: "good.toml")
 
-    assert_receive {:minga_highlight, :parser_crashed}
+    assert_receive {:minga_highlight, {:parser_crashed, 0, _buffers}}
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
     assert text =~ "Parser crashed while parsing bad.toml"
     assert text =~ "until it is reopened or :reload-highlights runs"
-    assert_receive {:minga_highlight, :parser_restarted}
+    assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
 
     assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
 
@@ -82,7 +82,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
 
     # An edit that keeps the fatal text is not parsed, so the parser does not die on it again.
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, 0, "# still bad\n")
-    refute_receive {:minga_highlight, :parser_crashed}, 1_000
+    refute_receive {:minga_highlight, {:parser_crashed, _index, _buffers}}, 1_000
     refute_received {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}
     refute_received {:minga_event, :log_message, _}
     assert syntax_off?(server, bad)
@@ -99,7 +99,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
 
     assert records?(lines)
     refute syntax_off?(server, bad)
-    refute_received {:minga_highlight, :parser_crashed}
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
   end
 
   test "a scanner that never returns has its OS process killed, the bad buffer loses its colors, and the others are colored again",
@@ -125,7 +125,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     assert text =~ "Parser stopped answering while parsing hang.toml"
     assert_gone(os_pid)
 
-    assert_receive {:minga_highlight, :parser_restarted}
+    assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
     assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
 
     assert_receive {:minga_highlight,
@@ -143,7 +143,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
 
     start_supervised!(
-      {Manager,
+      {Minga.Parser.Worker,
        [
          name: name,
          parser_path: @parser_path,

@@ -1,6 +1,6 @@
 defmodule Minga.Parser.ParseSync do
   @moduledoc """
-  Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the manager process; the port stays explicit and the manager owns recovery after write failure.
+  Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the worker process; the port stays explicit and the worker owns recovery after write failure.
 
   Admission holds one buffer from its snapshot request until its parse completes. The parser's progress is watched by `Minga.Parser.InFlight`, not by admission: a parse that the parser finishes without a `parse_complete` is ended when its barrier is answered, and a parser that stops answering is detected by the stall timer of the unit at the head of the record.
 
@@ -189,15 +189,26 @@ defmodule Minga.Parser.ParseSync do
   def pump(work, nil, _buffer_pid), do: work
 
   def pump(work, port, buffer_pid) do
+    work
+    |> enqueue_pumpable(buffer_pid)
+    |> dispatch_next(port)
+  end
+
+  @spec enqueue_pumpable(t(), pid()) :: t()
+  defp enqueue_pumpable(work, buffer_pid) do
     case pumpable_registration(work, buffer_pid) do
       %BufferRegistration{} ->
-        scheduler = ParseScheduler.enqueue(work.scheduler, buffer_pid)
-        dispatch_next(%{work | scheduler: scheduler}, port)
+        %{work | scheduler: ParseScheduler.enqueue(work.scheduler, buffer_pid)}
 
       nil ->
         work
     end
   end
+
+  @doc "Records the buffers some window shows, so queued and later parses admit them first."
+  @spec set_visible(t(), [pid()]) :: t()
+  def set_visible(work, buffer_pids),
+    do: %{work | scheduler: ParseScheduler.set_visible(work.scheduler, buffer_pids)}
 
   @doc "Activates the next queued parse synchronization operation."
   @spec dispatch_next(t(), port() | nil) :: t()
@@ -291,11 +302,19 @@ defmodule Minga.Parser.ParseSync do
     buffers = BufferRegistry.restart_all(work.buffers)
     work = reset_admission(%{work | buffers: buffers})
 
+    # Every buffer is queued before the first is admitted, so shown buffers are parsed first.
     buffers
     |> BufferRegistry.entries()
     |> Map.keys()
-    |> Enum.reduce(work, fn buffer_pid, work -> pump(work, port, buffer_pid) end)
+    |> then(&enqueue_all(work, port, &1))
+    |> dispatch_next(port)
   end
+
+  @spec enqueue_all(t(), port() | nil, [pid()]) :: t()
+  defp enqueue_all(work, nil, _buffer_pids), do: work
+
+  defp enqueue_all(work, _port, buffer_pids),
+    do: Enum.reduce(buffer_pids, work, &enqueue_pumpable(&2, &1))
 
   @doc "Builds parser setup commands for a registered buffer configuration."
   @spec setup_commands(pos_integer(), BufferConfig.t()) :: [binary()]
