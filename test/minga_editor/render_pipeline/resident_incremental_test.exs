@@ -102,7 +102,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    %EventCorrelation{} = registered = highlight.parser_correlation
+    %EventCorrelation{} = registered = Highlight.parser_correlation(highlight)
     correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
 
@@ -3636,7 +3636,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state = semantic_state()
       buffer = state.editor.workspace.buffers.active
       highlight = Map.fetch!(state.editor.parser.highlighting.highlights, buffer)
-      {:ok, cleared} = Highlight.clear_syntax(highlight, highlight.parser_correlation.generation)
+      {:ok, cleared} = Highlight.clear_syntax(highlight, Highlight.parser_generation(highlight))
       highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, cleared)
 
       editor = %{

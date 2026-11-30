@@ -7,6 +7,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   use ExUnitProperties
 
   alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
   alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
@@ -105,12 +106,12 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   # The absolute spans the naive painter reads, under one names tuple: the semantic names follow the parser's, and
   # the two sets are ordered by start, the parser's first on equal starts.
-  defp absolute(hl, spans, nil), do: {spans, hl.capture_names}
+  defp absolute(hl, spans, nil), do: {spans, Highlight.capture_names(hl)}
 
   defp absolute(hl, spans, semantic) do
-    shift = tuple_size(hl.capture_names)
+    shift = tuple_size(Highlight.capture_names(hl))
     shifted = Enum.map(semantic, &%{&1 | capture_id: &1.capture_id + shift})
-    names = List.to_tuple(Tuple.to_list(hl.capture_names) ++ @semantic_names)
+    names = List.to_tuple(Tuple.to_list(Highlight.capture_names(hl)) ++ @semantic_names)
     {Enum.sort_by(spans ++ shifted, & &1.start_byte), names}
   end
 
@@ -173,7 +174,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert listed ==
                Enum.map(spans, fn span ->
                  {span.start_byte, span.end_byte - span.start_byte,
-                  elem(hl.capture_names, span.capture_id)}
+                  elem(Highlight.capture_names(hl), span.capture_id)}
                end)
     end
   end
@@ -407,7 +408,9 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
         assert projected.semantic == nil
         assert Highlight.matches?(projected, 5)
-        assert projected.syntax == synced.syntax
+
+        assert Syntax.line_store(Highlight.syntax(projected)) ==
+                 Syntax.line_store(Highlight.syntax(synced))
 
         # The frame painted without the layer remembers no semantic identity, so attaching it compares every line.
         attached =

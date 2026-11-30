@@ -56,7 +56,8 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     lines = LineSpansEncoder.encode([Span.new(0, 9, 0)], File.read!(second_path))
 
     %EventCorrelation{} =
-      registered = HighlightSync.get_highlight(with_names, second_buffer).parser_correlation
+      registered =
+      with_names |> HighlightSync.get_highlight(second_buffer) |> Highlight.parser_correlation()
 
     parse = %{registered | version: registered.version + 1}
 
@@ -69,7 +70,7 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     switched = MingaEditor.TabWorkflow.switch(with_spans, second_tab.id)
     highlight = HighlightSync.get_highlight(switched, second_buffer)
 
-    assert highlight.capture_names == {"keyword"}
+    assert Highlight.capture_names(highlight) == {"keyword"}
     assert Highlight.has_line_spans?(highlight)
     assert highlight == HighlightSync.get_highlight(with_spans, second_buffer)
     assert switched.parser.highlighting == with_spans.parser.highlighting

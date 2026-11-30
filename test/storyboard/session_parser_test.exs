@@ -51,7 +51,10 @@ defmodule Minga.Storyboard.SessionParserTest do
   defp highlighted_extent(session) do
     state = Minga.Test.EditorCase.editor_state(session.ctx)
 
-    case MingaEditor.HighlightSync.get_active_highlight(state).syntax do
+    case state
+         |> MingaEditor.HighlightSync.get_active_highlight()
+         |> MingaEditor.UI.Highlight.syntax()
+         |> Minga.Buffer.Syntax.line_store() do
       nil ->
         0
 

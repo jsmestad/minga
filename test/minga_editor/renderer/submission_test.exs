@@ -289,7 +289,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     retained = :sys.get_state(renderer)
     assert {:awaiting_ack, lease, %FrameAttempt{seq: 3}} = retained.frame_credit
     assert lease.attempt.intent.frame.highlighting.highlights[buffer] == highlight
-    assert retained.highlights[buffer].capture_names == {"function"}
+    assert Highlight.capture_names(retained.highlights[buffer]) == {"function"}
 
     Server.frame_status(renderer, {:frame_applied, generation, 1})
     assert_receive {:presented, 3, ^generation, false, ["function"]}, 1_000
@@ -530,7 +530,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
       names =
         input.intent.frame.highlighting.highlights
         |> Map.values()
-        |> Enum.map(&elem(&1.capture_names, 0))
+        |> Enum.map(&elem(Highlight.capture_names(&1), 0))
 
       send(
         parent,

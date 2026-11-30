@@ -219,7 +219,7 @@ defmodule MingaEditor.HighlightSyncTest do
 
       second = HighlightSync.ensure_buffer(named, buffer)
 
-      assert HighlightSync.get_highlight(second, buffer).capture_names == {"keyword"}
+      assert Highlight.capture_names(HighlightSync.get_highlight(second, buffer)) == {"keyword"}
     end
 
     test "registers a shown buffer that is not active, and skips a process that is not a buffer" do
@@ -257,7 +257,7 @@ defmodule MingaEditor.HighlightSyncTest do
         )
 
       again = HighlightSync.setup_for_buffer(named)
-      assert HighlightSync.get_highlight(again, buffer).capture_names == {}
+      assert Highlight.capture_names(HighlightSync.get_highlight(again, buffer)) == {}
 
       :ok = BufferProcess.set_filetype(buffer, :text)
       plain = HighlightSync.setup_for_buffer(again)
@@ -291,7 +291,7 @@ defmodule MingaEditor.HighlightSyncTest do
       }
 
       reparsed = HighlightSync.request_reparse(state)
-      assert get_hl(reparsed).capture_names == {}
+      assert Highlight.capture_names(get_hl(reparsed)) == {}
       assert Manager.buffer_id(buffer, manager()) == nil
     end
 
@@ -309,7 +309,7 @@ defmodule MingaEditor.HighlightSyncTest do
       }
 
       state = HighlightSync.setup_for_buffer(state)
-      assert get_hl(state).capture_names == {}
+      assert Highlight.capture_names(get_hl(state)) == {}
 
       assert HighlightSync.request_reparse(state) == state
       assert is_integer(Manager.buffer_id(buffer, manager()))

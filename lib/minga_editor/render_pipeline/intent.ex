@@ -85,8 +85,10 @@ defmodule MingaEditor.RenderPipeline.Intent do
   defp displayed_highlight(frame, buffer) do
     case {Map.fetch(frame.highlighting.highlights, buffer),
           Map.get(frame.semantic_tokens, buffer)} do
-      {{:ok, %Highlight{capture_names: {}}}, nil} ->
-        nil
+      {{:ok, highlight}, nil} ->
+        if Highlight.capture_names(highlight) == {},
+          do: nil,
+          else: Highlight.with_semantic(highlight, nil)
 
       {{:ok, highlight}, semantic} ->
         Highlight.with_semantic(highlight, semantic)
