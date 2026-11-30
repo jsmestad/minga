@@ -11,6 +11,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
   use ExUnitProperties
 
   alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.Span
   alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
@@ -116,7 +117,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
     {hl, new_text, mapped} = edited(text, spans, p, q, inserted)
     names = List.to_tuple(@names)
 
-    assert shapes(LineSpans.lines(hl.syntax), new_text) ==
+    assert shapes(LineSpans.lines(Syntax.line_store(Highlight.syntax(hl))), new_text) ==
              shapes(LineSpansEncoder.encode(mapped, new_text), new_text)
 
     for byte <- 0..byte_size(new_text)//1 do
@@ -173,7 +174,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
       hl = assert_exact(text, [doc], at, at, "\n")
       new_text = ~s(defmodule A do\n\n  @moduledoc """\n  Docs\n  """\nend\n)
 
-      assert LineSpans.records(hl.syntax, 1) == []
+      assert Syntax.records(Highlight.syntax(hl), 1) == []
       assert Highlight.scope_at(hl, {2, 0}, line_text(new_text)) == :code
       assert Highlight.scope_at(hl, {2, 13}, line_text(new_text)) == :comment
 

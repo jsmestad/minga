@@ -98,7 +98,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       # Every highlight forgets the old parser's versions, so the new parser's first parse is accepted.
       assert Enum.all?(restarted.parser.highlighting.highlights, fn {_pid, hl} ->
-               hl.completed_parse == nil
+               Highlight.completed_parse(hl) == nil
              end)
 
       assert {:log_message, "Parser restarted, syntax highlighting recovered"} in effects
@@ -170,7 +170,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           {:minga_highlight, {:highlight_names, buf, ["keyword"]}}
         )
 
-      assert HighlightSync.get_highlight(new_state, buf).capture_names == {"keyword"}
+      assert Highlight.capture_names(HighlightSync.get_highlight(new_state, buf)) == {"keyword"}
 
       {state, other_buf} = state_with_other_buffer(base_state())
       state = with_highlight(state, other_buf)
@@ -181,7 +181,8 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
           {:minga_highlight, {:highlight_names, other_buf, ["string"]}}
         )
 
-      assert HighlightSync.get_highlight(new_state, other_buf).capture_names == {"string"}
+      assert Highlight.capture_names(HighlightSync.get_highlight(new_state, other_buf)) ==
+               {"string"}
     end
 
     test "an old queued event is rejected after registration presentation replacement" do
@@ -216,7 +217,9 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
 
       {accepted, effects} = HighlightHandler.handle(state, current_event)
       assert effects == [{:prettify_symbols, buffer}, :render]
-      assert HighlightSync.get_highlight(accepted, buffer).parser_correlation.version == 1
+
+      assert Highlight.parser_correlation(HighlightSync.get_highlight(accepted, buffer)).version ==
+               1
     end
 
     test "queued parser events cannot recreate removed presentation state" do
@@ -463,7 +466,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       {state, effects} = HighlightHandler.handle(state, span_event)
       assert effects == [{:prettify_symbols, buffer}, :render]
 
-      assert %{parser_correlation: ^parse} = HighlightSync.get_highlight(state, buffer)
+      assert Highlight.parser_correlation(HighlightSync.get_highlight(state, buffer)) == parse
 
       refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
 
@@ -516,7 +519,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       # A parse result does not ask for semantic tokens: the language server's synced document does (#4483).
       assert line_effects == [{:prettify_symbols, buffer}, :render]
 
-      assert highlight.parser_correlation == parse
+      assert Highlight.parser_correlation(highlight) == parse
       assert Highlight.has_line_spans?(highlight)
       assert Highlight.matches?(highlight, parse.sequence)
 

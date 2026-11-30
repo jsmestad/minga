@@ -1109,9 +1109,17 @@ defmodule Minga.Test.Storyboard.Session do
 
   # Every span has exactly one record that is not continued from the line above.
   @spec syntax_span_count(MingaEditor.UI.Highlight.t()) :: non_neg_integer()
-  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: nil}), do: 0
+  defp syntax_span_count(%MingaEditor.UI.Highlight{} = highlight) do
+    highlight
+    |> MingaEditor.UI.Highlight.syntax()
+    |> Minga.Buffer.Syntax.line_store()
+    |> span_count()
+  end
 
-  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: store}) do
+  @spec span_count(Minga.Language.Highlight.LineSpans.t() | nil) :: non_neg_integer()
+  defp span_count(nil), do: 0
+
+  defp span_count(store) do
     store
     |> Minga.Language.Highlight.LineSpans.lines()
     |> Tuple.to_list()

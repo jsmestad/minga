@@ -281,13 +281,12 @@ defmodule MingaEditor.HighlightSync do
   @spec forget_replaced_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
           EditorState.t()
   defp forget_replaced_registration(state, buf_pid, correlation) do
-    case Map.get(state.parser.highlighting.highlights, buf_pid) do
-      %Highlight{parser_correlation: %{generation: generation}}
-      when generation == correlation.generation ->
-        state
+    highlight = Map.get(state.parser.highlighting.highlights, buf_pid)
 
-      _replaced_or_new ->
-        %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buf_pid)}
+    if highlight != nil and Highlight.parser_generation(highlight) == correlation.generation do
+      state
+    else
+      %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buf_pid)}
     end
   end
 

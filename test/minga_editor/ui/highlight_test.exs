@@ -1,6 +1,7 @@
 defmodule Minga.HighlightTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer.Syntax
   alias Minga.Core.Face
   alias Minga.Language.Highlight.Span
   alias Minga.Parser.EventCorrelation
@@ -190,7 +191,7 @@ defmodule Minga.HighlightTest do
   describe "state construction and versioning" do
     test "new, custom themes and capture names keep their public contracts" do
       hl = Highlight.new()
-      assert hl.capture_names == {}
+      assert Highlight.capture_names(hl) == {}
       refute Highlight.has_line_spans?(hl)
       assert is_map(hl.theme)
       assert map_size(hl.theme) > 0
@@ -200,7 +201,7 @@ defmodule Minga.HighlightTest do
 
       assert Highlight.new()
              |> Highlight.put_names(["keyword", "string"])
-             |> Map.fetch!(:capture_names) == {"keyword", "string"}
+             |> Highlight.capture_names() == {"keyword", "string"}
     end
 
     test "a semantic layer paints over the parser's spans in its own names, and leaves the parser's alone" do
@@ -232,8 +233,8 @@ defmodule Minga.HighlightTest do
 
       composed = Highlight.with_semantic(stored_parser, layer)
 
-      assert composed.capture_names == {"keyword", "@lsp.type.variable"}
-      assert composed.syntax == stored_parser.syntax
+      assert Highlight.capture_names(composed) == {"keyword", "@lsp.type.variable"}
+      assert line_store(composed) == line_store(stored_parser)
 
       assert Highlight.captures_starting_on_line(composed, 0) == [
                {0, 3, "keyword"},
@@ -643,8 +644,8 @@ defmodule Minga.HighlightTest do
       rethemed = Highlight.retheme(hl, one_light)
 
       # Parse results are theme-independent and survive the swap.
-      assert rethemed.syntax == hl.syntax
-      assert rethemed.capture_names == {"keyword"}
+      assert line_store(rethemed) == line_store(hl)
+      assert Highlight.capture_names(rethemed) == {"keyword"}
 
       # Colors come from the new theme.
       assert rethemed.theme == one_light.syntax
@@ -666,4 +667,6 @@ defmodule Minga.HighlightTest do
          into: <<>>,
          do: LineSpans.line_record(start_col, end_col, id, 0, 2)
        )}
+
+  defp line_store(hl), do: hl |> Highlight.syntax() |> Syntax.line_store()
 end

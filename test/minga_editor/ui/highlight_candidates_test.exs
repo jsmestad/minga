@@ -342,7 +342,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
         assert Oracle.merge(Highlight.styles_for_line(model.hl, index, line, nil)) ==
                  Oracle.styles_for_line(
                    final,
-                   model.hl.capture_names,
+                   Highlight.capture_names(model.hl),
                    model.hl.face_registry,
                    line,
                    offset

@@ -54,7 +54,7 @@ defmodule MingaEditor.UI.PrettifySymbolsEffect do
   def schedule(%EditorState{} = state, buffer) when is_pid(buffer) do
     highlight = HighlightSync.get_highlight(state, buffer)
 
-    if PrettifySymbols.enabled?() and highlight.capture_names != {} and
+    if PrettifySymbols.enabled?() and Highlight.capture_names(highlight) != {} and
          Highlight.has_line_spans?(highlight) do
       filetype = buffer |> Buffer.file_path() |> Language.detect_filetype()
       schedule_request(state, request(buffer, highlight, filetype))
