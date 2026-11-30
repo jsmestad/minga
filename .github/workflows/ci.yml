@@ -23,12 +23,17 @@ jobs:
     permissions:
       contents: read
     outputs:
+      native_detection: ${{ steps.classify.outcome }}
       swift: ${{ steps.classify.outputs.swift }}
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
       release: ${{ steps.classify.outputs.release }}
+      capture_required: ${{ steps.paths.outputs.capture_required }}
+      preview_detection: ${{ steps.paths.outcome }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -181,24 +186,9 @@ jobs:
                   print(f"{name}: {value}")
           PY
 
-  detect-changes:
-    name: Detect preview changes
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      capture_required: ${{ steps.paths.outputs.capture_required }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # Compare the tested merge tree with its first parent, not the raw PR branch.
-          ref: ${{ github.sha }}
-          fetch-depth: 2
-          persist-credentials: false
-
       - name: Decide whether captures are required
         id: paths
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
         run: |
           python3 - <<'PY'
           import os
@@ -427,20 +417,20 @@ jobs:
 
   macos-work:
     name: macOS work (Xcode 27)
-    needs: [changes, storyboard, detect-changes]
+    needs: [changes, storyboard]
     # A failed producer blocks only the lanes that require its result.
     if: >-
       ${{ !cancelled() && (
-        (needs.changes.result == 'success' && (
+        (needs.changes.outputs.native_detection == 'success' && (
           needs.changes.outputs.swift == 'true' ||
           needs.changes.outputs.swift_performance == 'true' ||
           needs.changes.outputs.release == 'true')) ||
         (needs.storyboard.result == 'success' && (
           github.event_name == 'push' ||
-          (needs.changes.result == 'success' && needs.changes.outputs.swift == 'true') ||
+          (needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true') ||
           needs.storyboard.outputs.macos_required == 'true')) ||
-        (github.event_name == 'pull_request' && needs.detect-changes.result == 'success' &&
-          needs.detect-changes.outputs.capture_required == 'true')
+        (github.event_name == 'pull_request' && needs.changes.outputs.preview_detection == 'success' &&
+          needs.changes.outputs.capture_required == 'true')
       ) }}
     runs-on: xcode-27
     timeout-minutes: 240
@@ -487,14 +477,14 @@ jobs:
       # Only the outer lane tolerates failure. Its outcome (not conclusion) is reported below.
       - name: Swift performance
         id: swift-performance
-        if: needs.changes.result == 'success' && needs.changes.outputs.swift_performance == 'true'
+        if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true'
         continue-on-error: true
         timeout-minutes: 30
         uses: ./.github/actions/swift-performance
 
       - name: Swift correctness
         id: swift-tests
-        if: needs.changes.result == 'success' && needs.changes.outputs.swift == 'true'
+        if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true'
         continue-on-error: true
         timeout-minutes: 45
         uses: ./.github/actions/swift-correctness
@@ -503,7 +493,7 @@ jobs:
 
       - name: Swift protocol integration
         id: swift-integration
-        if: needs.changes.result == 'success' && needs.changes.outputs.swift == 'true'
+        if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true'
         continue-on-error: true
         timeout-minutes: 15
         uses: ./.github/actions/swift-integration
@@ -513,7 +503,7 @@ jobs:
         if: >-
           ${{ needs.storyboard.result == 'success' && (
             github.event_name == 'push' ||
-            (needs.changes.result == 'success' && needs.changes.outputs.swift == 'true') ||
+            (needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true') ||
             needs.storyboard.outputs.macos_required == 'true'
           ) }}
         continue-on-error: true
@@ -525,7 +515,7 @@ jobs:
 
       - name: Chrome preview capture
         id: chrome-preview
-        if: github.event_name == 'pull_request' && needs.detect-changes.result == 'success' && needs.detect-changes.outputs.capture_required == 'true'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.preview_detection == 'success' && needs.changes.outputs.capture_required == 'true'
         continue-on-error: true
         timeout-minutes: 60
         uses: ./.github/actions/chrome-preview-evidence
@@ -533,7 +523,7 @@ jobs:
       # Python setup changes PATH, so do this after the Storyboard and preview lanes.
       - name: Native release prerequisites
         id: release
-        if: needs.changes.result == 'success' && needs.changes.outputs.release == 'true'
+        if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true'
         continue-on-error: true
         timeout-minutes: 30
         uses: ./.github/actions/native-release-prerequisites
@@ -561,7 +551,7 @@ jobs:
     if: >-
       ${{ !cancelled() && !(
         github.event_name == 'pull_request' &&
-        needs.changes.result == 'success' && needs.changes.outputs.swift == 'false' &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false' &&
         needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_required == 'false'
       ) }}
     runs-on: ubuntu-latest
@@ -572,7 +562,7 @@ jobs:
           SELECTED: >-
             ${{ needs.storyboard.result == 'success' && (
               github.event_name == 'push' ||
-              (needs.changes.result == 'success' && needs.changes.outputs.swift == 'true') ||
+              (needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true') ||
               needs.storyboard.outputs.macos_required == 'true'
             ) }}
           WORKER: ${{ needs.macos-work.result }}
@@ -584,17 +574,17 @@ jobs:
 
   evidence:
     name: Same-runner before and after captures
-    needs: [detect-changes, macos-work]
+    needs: [changes, macos-work]
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request' &&
-        !(needs.detect-changes.result == 'success' && needs.detect-changes.outputs.capture_required == 'false')
+        !(needs.changes.outputs.preview_detection == 'success' && needs.changes.outputs.capture_required == 'false')
       }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require the selected macOS lane to succeed
         env:
-          SELECTED: ${{ needs.detect-changes.result == 'success' && needs.detect-changes.outputs.capture_required == 'true' }}
+          SELECTED: ${{ needs.changes.outputs.preview_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
           WORKER: ${{ needs.macos-work.result }}
           OUTCOME: ${{ needs.macos-work.outputs.chrome_preview }}
         run: *require-macos-outcome
@@ -604,12 +594,12 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     permissions: {}
-    needs: [detect-changes, evidence]
+    needs: [changes, evidence]
     steps:
       - name: Require captures or an explicit no-capture decision
         env:
-          DETECTOR: ${{ needs.detect-changes.result }}
-          REQUIRED: ${{ needs.detect-changes.outputs.capture_required }}
+          DETECTOR: ${{ needs.changes.outputs.preview_detection }}
+          REQUIRED: ${{ needs.changes.outputs.capture_required }}
           EVIDENCE: ${{ needs.evidence.result }}
         run: |
           printf 'Detector: %s; preview capture required: %s; evidence: %s\n' "$DETECTOR" "$REQUIRED" "$EVIDENCE"
@@ -644,7 +634,7 @@ jobs:
           MACOS: ${{ needs.storyboard-macos.result }}
           MACOS_UNSELECTED: >-
             ${{ github.event_name == 'pull_request' &&
-              needs.changes.result == 'success' && needs.changes.outputs.swift == 'false' &&
+              needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false' &&
               needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_required == 'false'
             }}
         run: |
@@ -959,13 +949,13 @@ jobs:
   swift-tests:
     name: Swift (macOS correctness)
     needs: [changes, macos-work]
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.swift == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require the selected macOS lane to succeed
         env:
-          SELECTED: ${{ needs.changes.result == 'success' && needs.changes.outputs.swift == 'true' }}
+          SELECTED: ${{ needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
           WORKER: ${{ needs.macos-work.result }}
           OUTCOME: ${{ needs.macos-work.outputs.swift_tests }}
         run: *require-macos-outcome
@@ -973,13 +963,13 @@ jobs:
   swift-performance:
     name: Swift (macOS performance)
     needs: [changes, macos-work]
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.swift_performance == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require the selected macOS lane to succeed
         env:
-          SELECTED: ${{ needs.changes.result == 'success' && needs.changes.outputs.swift_performance == 'true' }}
+          SELECTED: ${{ needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
           WORKER: ${{ needs.macos-work.result }}
           OUTCOME: ${{ needs.macos-work.outputs.swift_performance }}
         run: *require-macos-outcome
@@ -995,7 +985,7 @@ jobs:
     steps:
       - name: Require Swift correctness and performance
         env:
-          DETECTOR: ${{ needs.changes.result }}
+          DETECTOR: ${{ needs.changes.outputs.native_detection }}
           CORRECTNESS: ${{ needs.swift-tests.result }}
           CORRECTNESS_REQUIRED: ${{ needs.changes.outputs.swift }}
           PERFORMANCE: ${{ needs.swift-performance.result }}
@@ -1009,13 +999,13 @@ jobs:
   swift-integration:
     name: Swift Protocol Integration
     needs: [changes, macos-work]
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.swift == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require the selected macOS lane to succeed
         env:
-          SELECTED: ${{ needs.changes.result == 'success' && needs.changes.outputs.swift == 'true' }}
+          SELECTED: ${{ needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
           WORKER: ${{ needs.macos-work.result }}
           OUTCOME: ${{ needs.macos-work.outputs.swift_integration }}
         run: *require-macos-outcome
@@ -1086,7 +1076,7 @@ jobs:
   release-prerequisites:
     name: Native release prerequisites (${{ matrix.runner }})
     needs: changes
-    if: needs.changes.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: ${{ matrix.runner }}
     # The Linux x86_64 runner also builds package repositories and installs from them in four containers.
     timeout-minutes: 30
@@ -1117,13 +1107,13 @@ jobs:
     # Retain the existing check name; it no longer describes the worker's runner label.
     name: Native release prerequisites (macos-15)
     needs: [changes, macos-work]
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.release == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require the selected macOS lane to succeed
         env:
-          SELECTED: ${{ needs.changes.result == 'success' && needs.changes.outputs.release == 'true' }}
+          SELECTED: ${{ needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
           WORKER: ${{ needs.macos-work.result }}
           OUTCOME: ${{ needs.macos-work.outputs.release }}
         run: *require-macos-outcome
@@ -1137,7 +1127,6 @@ jobs:
     # Swift and Storyboard aggregate their own lanes; docs deploys only on main.
     needs:
       - changes
-      - detect-changes
       - macos-work
       - chrome-preview-gate
       - lint
@@ -1168,19 +1157,21 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           changes = needs["changes"]
           storyboard = needs["storyboard"]
-          preview = needs["detect-changes"]
           push = os.environ["GITHUB_EVENT_NAME"] == "push"
 
-          def unselected(producer, selector):
-              return producer["result"] == "success" and producer.get("outputs", {}).get(selector) == "false"
-
-          no_swift = unselected(changes, "swift")
-          no_performance = unselected(changes, "swift_performance")
-          no_release = unselected(changes, "release")
-          no_storyboard_macos = os.environ["GITHUB_EVENT_NAME"] == "pull_request" and unselected(storyboard, "macos_required")
-          no_preview = push or unselected(preview, "capture_required")
+          decisions = changes.get("outputs", {})
+          native_valid = decisions.get("native_detection") == "success"
+          no_swift = native_valid and decisions.get("swift") == "false"
+          no_performance = native_valid and decisions.get("swift_performance") == "false"
+          no_release = native_valid and decisions.get("release") == "false"
+          no_storyboard_macos = (
+              not push and storyboard["result"] == "success" and
+              storyboard.get("outputs", {}).get("macos_required") == "false"
+          )
+          no_preview = push or (
+              decisions.get("preview_detection") == "success" and decisions.get("capture_required") == "false"
+          )
           skippable = {
-              "detect-changes": push,
               "chrome-preview-gate": push,
               "macos-work": no_swift and no_performance and no_release and no_storyboard_macos and no_preview,
               "swift-integration": no_swift,
