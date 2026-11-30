@@ -742,13 +742,18 @@ defmodule Minga.Project.FileTree do
 
         children
         |> visible_children(context)
-        |> Enum.reduce(requests, fn {_name, full, _dir?, _symlink?, _identity} = child, acc ->
-          if descend?(child, tree), do: listing_requests(full, tree, context, acc), else: acc
-        end)
+        |> Enum.reduce(requests, &child_requests(&1, tree, context, &2))
 
       :error ->
         [dir | requests]
     end
+  end
+
+  @spec child_requests(child(), t(), listing_context(), [String.t()]) :: [String.t()]
+  defp child_requests({_name, full, _dir?, _symlink?, _identity} = child, tree, context, requests) do
+    if descend?(child, tree),
+      do: listing_requests(full, tree, context, requests),
+      else: requests
   end
 
   # Expanded real directories are descended. Symlinks are shown but never followed.
