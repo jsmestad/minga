@@ -21,24 +21,24 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   end
   """
 
-  # A closed fold needs a block a few lines from the top. Its header reads "def merge(a, b) do  ⋯  6 lines".
+  # The default storyboard file (Session's @default_content) with one edit: the body of `greet` takes two lines, so its
+  # do block hides three lines. The edit.plain text has no block of three hidden lines below line 1. The edit uses only
+  # token kinds edit.plain already shows (keywords, identifiers, strings, the <> operator).
+  # A closed fold's header reads "def greet(name) do  ⋯  3 lines".
   @fold_content """
-  defmodule Merge do
-    @moduledoc "Merges two maps and keeps the result in key order."
+  defmodule Storyboard do
+    @moduledoc "A small file every storyboard scenario starts in."
 
-    def merge(a, b) do
-      a
-      |> Map.merge(b)
-      |> Map.reject(fn {_key, value} -> is_nil(value) end)
-      |> Enum.sort()
-      |> Map.new()
+    def greet(name) do
+      greeting = "Hello, " <> name
+      greeting <> "!"
     end
-
-    def empty, do: %{}
   end
   """
-  @fold_file "lib/merge.ex"
-  # The source line of `def merge`, whose do block the parser folds through its `end`.
+  # Another name than lib/storyboard.ex keeps the fold recognizers apart from edit.plain.
+  # Both recognize the same text, so the file name is what tells them apart.
+  @fold_file "lib/storyboard_fold.ex"
+  # The source line of `def greet`, whose do block the parser folds through its `end`.
   @fold_header 3
 
   @doc "Every `edit` entry."
@@ -75,10 +75,10 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
         start: [
           content: @fold_content,
           file_name: @fold_file,
-          decoration_folds: [{@fold_header, @fold_header + 6}]
+          decoration_folds: [{@fold_header, @fold_header + 3}]
         ],
-        reach: "G",
-        recognize: &fold_file_at?(&1, @fold_header + 10),
+        reach: "2 G",
+        recognize: &fold_file_at?(&1, 1),
         checks: [
           Check.new("a resting view: nothing transient, nothing pending", &assert_resting/1)
         ]

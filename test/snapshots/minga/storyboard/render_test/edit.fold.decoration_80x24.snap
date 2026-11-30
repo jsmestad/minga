@@ -1,0 +1,28 @@
+# Screen: 80x23
+# Cursor: (2, 6) block
+# Mode: normal
+────────────────────────────────────────────────────────────────────────────────
+00│[storyboard_fold.ex]
+01│    1 defmodule Storyboard do
+02│    2   @moduledoc "A small file every storyboard scenario starts in."
+03│    1
+04│    2  ⋯  3 lines
+05│    6 end
+06│    7
+07│      ~
+08│      ~
+09│      ~
+10│      ~
+11│      ~
+12│      ~
+13│      ~
+14│      ~
+15│      ~
+16│      ~
+17│      ~
+18│      ~
+19│      ~
+20│      ~
+21│NORMAL storyboard_fold.ex 2:1/9
+22│
+────────────────────────────────────────────────────────────────────────────────

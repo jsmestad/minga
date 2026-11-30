@@ -416,7 +416,7 @@ status = "designed"
 boards = { macos = "V41Edit.dc.html", tui = "V41TuiEdit.dc.html" }
 home = true
 exits = []
-notes = "A closed decoration fold region, the kind an agent block or the run drawer closes, over the block edit.fold.closed folds. A decoration fold has no line text, so its row starts with the capsule (marks.md#folds). An unwrapped pane, on the resident path. A state of plain editing rather than a place, so it lists no exits: a click on the capsule opens the region."
+notes = "A closed decoration fold region, the kind an agent block or the run drawer closes, over the block edit.fold.closed folds. A decoration fold has no line text, so its row starts with the capsule (marks.md#folds). By design, a decoration fold shows only the capsule and the count, with no line text: it is how tool output and, later, finished runs collapse. An unwrapped pane, on the resident path. A state of plain editing rather than a place, so it lists no exits: a click on the capsule opens the region."
 
 [[scenario]]
 id = "edit.whichkey.leader"
