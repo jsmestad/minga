@@ -153,46 +153,45 @@ class RuleTest(unittest.TestCase):
             audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame)
         self.assertEqual(self.audit.findings, [])
 
-    def test_a_fold_capsule_needs_its_count_after_it_and_stays_in_its_row(self):
+    def test_a_decoration_fold_capsule_needs_its_count_after_it_and_stays_in_its_row(self):
         frame = FRAME
         samples = [{"part": "editor.foldCapsule", "text": "⋯", "inks": ["#c6d0f5"], "bg": "#4e5369"},
                    {"part": "editor.foldCount", "text": "3 lines", "inks": ["#949cbb"], "bg": "#303446"}]
-        capsule = part("editor.foldCapsule", 264, 126, 24, 12, text="⋯")
+        capsule = part("editor.foldCapsule", 264, 126, 24, 12, text="⋯", fold="decoration")
         count = part("editor.foldCount", 296, 122, 56, 19, text="3 lines")
         audit.fold_summary(self.audit, frame, [capsule, count], samples, mac=True)
         self.assertEqual(self.audit.findings, [])
 
-        audit.fold_summary(self.audit, frame, [part("editor.foldCapsule", 264, 118, 24, 12, text="⋯"),
+        audit.fold_summary(self.audit, frame, [part("editor.foldCapsule", 264, 118, 24, 12, text="⋯", fold="decoration"),
                                                part("editor.foldCount", 296, 122, 56, 19, text="3 lines")],
                            samples[:1], mac=True)
         self.assertEqual(self.rules(), {("editor.foldCapsule", "within its row"), ("editor.foldCount", "pixels sampled")})
 
-    def test_a_fold_capsule_may_be_followed_by_its_closer_alone_or_its_closer_then_its_count(self):
-        samples = [{"part": "editor.foldCapsule", "text": "⋯", "inks": ["#c6d0f5"], "bg": "#4e5369"},
-                   {"part": "editor.foldCount", "text": "6 lines", "inks": ["#949cbb"], "bg": "#303446"}]
+    def test_a_window_fold_capsule_may_be_followed_by_its_closer_or_by_nothing_but_never_by_a_count(self):
+        samples = [{"part": "editor.foldCapsule", "text": "⋯", "inks": ["#c6d0f5"], "bg": "#4e5369"}]
         capsule = part("editor.foldCapsule", 264, 126, 24, 12, text="⋯")
         closer = part("editor.foldCloser", 296, 122, 24, 19, text="end")
-        count = part("editor.foldCount", 336, 122, 56, 19, text="6 lines")
-        audit.fold_summary(self.audit, FRAME, [capsule, closer], samples[:1], mac=True)
-        audit.fold_summary(self.audit, FRAME, [capsule, closer, count], samples, mac=True)
+        audit.fold_summary(self.audit, FRAME, [capsule, closer], samples, mac=True)
+        audit.fold_summary(self.audit, FRAME, [capsule], samples, mac=True)
         self.assertEqual(self.audit.findings, [])
 
         audit.fold_summary(self.audit, {**FRAME, "frontend": "tui"},
-                           [part("editor.foldCapsule", 20, 4, 3, 1), part("editor.foldCloser", 32, 4, 3, 1),
-                            part("editor.foldCount", 24, 4, 7, 1)], [], mac=False)
+                           [part("editor.foldCapsule", 20, 4, 3, 1), part("editor.foldCloser", 24, 4, 3, 1),
+                            part("editor.foldCount", 29, 4, 7, 1)], [], mac=False)
         audit.fold_summary(self.audit, FRAME, [part("editor.foldCloser", 10, 4, 3, 1)], [], mac=False)
-        self.assertEqual(self.rules(), {("editor.foldCloser", "before the count"), ("editor.foldCapsule", "part tagged")})
+        self.assertEqual(self.rules(), {("editor.foldCount", "on a window fold"), ("editor.foldCapsule", "part tagged")})
 
     def test_a_frame_without_a_fold_header_row_is_not_judged_by_the_fold_rules(self):
         audit.fold_summary(self.audit, FRAME, [], [], mac=False)
         self.assertEqual(self.audit.findings, [])
 
-    def test_a_fold_header_row_without_its_capsule_or_with_the_count_before_it_is_a_finding(self):
+    def test_a_fold_header_row_without_its_capsule_or_a_decoration_capsule_without_its_count_after_it_is_a_finding(self):
         audit.fold_summary(self.audit, FRAME, [part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
         audit.fold_summary(self.audit, {**FRAME, "frontend": "tui"},
-                           [part("editor.foldCapsule", 20, 4, 3, 1), part("editor.foldCount", 10, 4, 7, 1)], [], mac=False)
+                           [part("editor.foldCapsule", 20, 4, 3, 1, fold="decoration"), part("editor.foldCount", 10, 4, 7, 1)],
+                           [], mac=False)
         self.assertEqual(self.rules(), {("editor.foldCapsule", "part tagged"),
-                                        ("editor.foldCount", "after the capsule on its row")})
+                                        ("editor.foldCount", "after a decoration fold's capsule")})
 
     def test_a_part_the_locator_could_not_find_is_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:

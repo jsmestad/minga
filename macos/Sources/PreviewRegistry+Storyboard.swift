@@ -601,11 +601,13 @@ enum StoryboardCapture {
         }
     }
 
-    /// A closed fold's capsule and count as the renderer drew them, in window points with a top-left origin. Metal draws
-    /// them, so no view can tag them with `anatomyPart`; the renderer reports them with the frame's other geometry.
+    /// A closed fold's capsule, closer and count as the renderer drew them, in window points with a top-left origin. Metal
+    /// draws them, so no view can tag them with `anatomyPart`; the renderer reports them with the frame's other geometry.
+    /// Only a decoration fold has a count, so its capsule is marked for the audit.
     private struct FoldSummaryFrame {
         let capsule: CGRect
         let capsuleText: String
+        let decoration: Bool
         let closer: CGRect?
         let closerText: String?
         let count: CGRect?
@@ -619,7 +621,7 @@ enum StoryboardCapture {
             return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
         }
         return summaries.map {
-            FoldSummaryFrame(capsule: inWindow($0.capsule), capsuleText: $0.capsuleText,
+            FoldSummaryFrame(capsule: inWindow($0.capsule), capsuleText: $0.capsuleText, decoration: $0.decoration,
                              closer: $0.closer.map(inWindow), closerText: $0.closerText,
                              count: $0.count.map(inWindow), countText: $0.countText)
         }
@@ -714,10 +716,12 @@ enum StoryboardCapture {
                                                       ("editor.foldCloser", fold.closer, fold.closerText),
                                                       ("editor.foldCount", fold.count, fold.countText)]
             for case let (name, frame?, text?) in tail {
-                measured.append([
+                var entry: [String: Any] = [
                     "part": name, "text": text,
                     "frame": [half(frame.minX), half(frame.minY), half(frame.width), half(frame.height)],
-                ])
+                ]
+                if name == "editor.foldCapsule", fold.decoration { entry["fold"] = "decoration" }
+                measured.append(entry)
             }
         }
         if let tooltip = nativeTooltip {

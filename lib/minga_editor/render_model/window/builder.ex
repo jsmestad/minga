@@ -3005,7 +3005,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         ) :: {Row.t(), FontRegistry.t()}
   defp build_visual_row_entry(
          buf_line,
-         {:fold_start, hidden_count, source_lines, closer},
+         {:fold_start, _hidden_count, source_lines, closer},
          ctx,
          {line_text, _line_byte_offset, hl_segments},
          _index,
@@ -3018,7 +3018,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {closer, font_registry} = compose_closer(closer, ctx, font_registry)
 
     {composed, spans} =
-      FoldSummary.append(composed, spans, hidden_count, ctx.fold_summary_colors, closer)
+      FoldSummary.append(composed, spans, ctx.fold_summary_colors, closer)
 
     {%Row{
        row_id: Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line)),

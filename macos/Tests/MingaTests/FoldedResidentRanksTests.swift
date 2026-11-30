@@ -1,4 +1,5 @@
 import CoreGraphics
+import simd
 import Testing
 import MingaProtocol
 
@@ -777,7 +778,7 @@ struct HiddenRowRangesTests {
 
     /// The header row the BEAM sends when the fold closes: a new identity, its line and the capsule's tail. Fixture rows number from 1, so these identities stay clear of them.
     private let closedHeader = GUIVisualRow(
-        kind: .foldStart(sourceLines: 1), rowId: 900_001, bufLine: 10, contentHash: 9001, text: "fold 10  ⋯  6 lines",
+        kind: .foldStart(sourceLines: 1), rowId: 900_001, bufLine: 10, contentHash: 9001, text: "fold 10  ⋯ ",
         spans: [GUIHighlightSpan(startCol: 8, endCol: 11, fg: 0xFFFFFF, bg: 0x4E5369, attrs: 0, fontWeight: 0, fontId: 0)]
     )
     /// The header row the BEAM sends when the fold opens: a new identity and its plain line.
@@ -920,10 +921,26 @@ struct HiddenRowRangesTests {
         #expect(cursorMoved.rowsUpdate == .splices)
     }
 
-    /// Ease-out cubic at 0, 0.25, 0.5, 0.75 and 1.
-    nonisolated private static let eased: [Float] = [0, 0.578125, 0.875, 0.984375, 1]
+    /// CSS `ease-out`, `cubic-bezier(0, 0, 0.58, 1)`, at 0, 0.25, 0.5, 0.75 and 1, from a 200-step bisection outside Swift.
+    nonisolated private static let eased: [Float] = [0, 0.378138, 0.684643, 0.906535, 1]
 
-    @Test("an opening fold widens its gap, fades its capsule and turns its mark over 160 ms", arguments: zip([0.0, 0.25, 0.5, 0.75, 1.0], eased))
+    @Test("CSS ease-out starts at 0, ends at 1, passes 0.685 halfway and never falls back")
+    func cssEaseOutCurve() {
+        let curve = CubicBezierEasing.cssEaseOut
+        #expect(curve == CubicBezierEasing(x1: 0, y1: 0, x2: 0.58, y2: 1))
+        #expect(curve.value(at: 0) == 0)
+        #expect(curve.value(at: 1) == 1)
+        #expect(curve.value(at: -1) == 0 && curve.value(at: 2) == 1)
+        // Values from the same curve solved outside Swift; the cubic this replaced gives 0.875 halfway, the identity 0.5.
+        #expect(abs(curve.value(at: 0.5) - 0.684643) < 0.000001)
+        #expect(abs(curve.value(at: 0.125) - 0.198580) < 0.000001)
+        #expect(abs(curve.value(at: 0.75) - 0.906535) < 0.000001)
+        let samples = (0...1000).map { curve.value(at: Double($0) / 1000) }
+        #expect(zip(samples, samples.dropFirst()).allSatisfy { $0 <= $1 }, "the curve falls back somewhere")
+        #expect(FoldTransition.easing == curve, "the slide, the fades, the shrink and the turn share CSS ease-out")
+    }
+
+    @Test("an opening fold widens its gap, fades and shrinks its capsule, closes up its tail and turns its mark over 160 ms", arguments: zip([0.0, 0.25, 0.5, 0.75, 1.0], eased))
     func openingFrames(progress: Double, eased: Float) throws {
         let previous = try closed.content(anchorTop: 0)
         let transition = try #require(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [])))
@@ -940,8 +957,33 @@ struct HiddenRowRangesTests {
         #expect(frame.gapBottomBelowRowTopPx(row: 10, pitchPx: 10) == nil && frame.gapBottomBelowRowTopPx(row: 17, pitchPx: 10) == nil)
         #expect(abs(frame.capsuleOpacity - (1 - eased)) < 0.0001)
         #expect(abs(frame.capsuleScale - (0.6 + 0.4 * (1 - eased))) < 0.0001)
+        #expect(abs(frame.capsuleWidth - (1 - eased)) < 0.0001)
         #expect(abs(frame.markTurn - eased) < 0.0001)
+        #expect(abs(frame.markAngle - eased * .pi / 2) < 0.0001)
         #expect(transition.isFinished(at: 5 + progress * FoldTransition.duration) == (progress == 1))
+    }
+
+    @Test("an opening fold starts closed and lands open, and a closing fold the reverse")
+    func motionEndsOnTheRestingStates() throws {
+        let closedContent = try closed.content(anchorTop: 0)
+        let opening = try #require(begin(closedContent, try spliced(closedContent, at: 10, inserting: [openHeader], hidden: [])))
+        let start = opening.frame(at: 5), end = opening.frame(at: 5 + FoldTransition.duration)
+        #expect(start.capsuleOpacity == 1 && start.capsuleScale == 1 && start.capsuleWidth == 1 && start.markAngle == 0)
+        #expect(end.capsuleOpacity == 0 && abs(end.capsuleScale - 0.6) < 0.0001 && end.capsuleWidth == 0)
+        #expect(abs(end.markAngle - .pi / 2) < 0.0001)
+        let openContent = try open.content(anchorTop: 0)
+        let closing = try #require(begin(openContent, try spliced(openContent, at: 10, inserting: [closedHeader], hidden: [(11, 6)])))
+        let closingStart = closing.frame(at: 5), closingEnd = closing.frame(at: 5 + FoldTransition.duration)
+        #expect(closingStart.capsuleOpacity == 0 && closingStart.capsuleWidth == 0 && abs(closingStart.markAngle - .pi / 2) < 0.0001)
+        #expect(closingEnd.capsuleOpacity == 1 && closingEnd.capsuleScale == 1 && closingEnd.capsuleWidth == 1 && closingEnd.markAngle == 0)
+    }
+
+    @Test("with Reduce Motion a fold opens and closes at once: no transition, so the committed frame draws")
+    func reduceMotionShowsTheFinalState() throws {
+        let closedContent = try closed.content(anchorTop: 0)
+        #expect(begin(closedContent, try spliced(closedContent, at: 10, inserting: [openHeader], hidden: []), reduceMotion: true) == nil)
+        let openContent = try open.content(anchorTop: 0)
+        #expect(begin(openContent, try spliced(openContent, at: 10, inserting: [closedHeader], hidden: [(11, 6)]), reduceMotion: true) == nil)
     }
 
     @Test("a closing fold narrows its gap, grows its capsule back and turns its mark back over 160 ms", arguments: zip([0.0, 0.25, 0.5, 0.75, 1.0], eased))
@@ -955,7 +997,9 @@ struct HiddenRowRangesTests {
         #expect(abs(frame.clipBottomPx(row: 12, originPx: 0, pitchPx: 10, paneBottom: 1000) - (110 + 60 * openness)) < 0.001)
         #expect(abs(frame.capsuleOpacity - eased) < 0.0001)
         #expect(abs(frame.capsuleScale - (0.6 + 0.4 * eased)) < 0.0001)
+        #expect(abs(frame.capsuleWidth - eased) < 0.0001)
         #expect(abs(frame.markTurn - openness) < 0.0001)
+        #expect(abs(frame.markAngle - openness * .pi / 2) < 0.0001)
     }
 
     @Test("each drawn row maps to its committed place: a closing fold's rows have none, the rows after it keep theirs")
@@ -1013,6 +1057,106 @@ struct HiddenRowRangesTests {
         let frame = transition.frame(at: 5)
         let after = try #require(prepared.commands.first { $0.row.bufLine == 10_011 })
         #expect(Float(after.presentationRow) + frame.shiftRows(row: after.presentationRow) == 11)
+    }
+}
+
+@Suite("A closed fold's capsule, tail and mark as macOS draws them")
+struct FoldCapsulePresentationTests {
+    private func span(_ start: UInt16, _ end: UInt16, fg: UInt32 = 0, bg: UInt32 = 0) -> GUIHighlightSpan {
+        GUIHighlightSpan(startCol: start, endCol: end, fg: fg, bg: bg, attrs: 0, fontWeight: 0, fontId: 0)
+    }
+
+    /// `def merge(a) do  ⋯  end`: the line ends at 15, the capsule is 16 to 19 and `end` 20 to 23. A window fold draws no count.
+    private var header: GUIVisualRow {
+        GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1, bufLine: 0, contentHash: 1,
+                     text: "def merge(a) do  ⋯  end", spans: [span(16, 19, fg: 0xFFFFFF, bg: 0x4E5369), span(20, 23, fg: 0xCA9EE6)])
+    }
+
+    @Test("a window fold without a closer ends at its capsule, so nothing follows it as the fold opens")
+    func capsuleOnlyTail() throws {
+        let row = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 2, bufLine: 0, contentHash: 2, text: "def merge(a) do  ⋯ ",
+                               spans: [span(16, 19, fg: 0xFFFFFF, bg: 0x4E5369)])
+        let capsule = try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: row))
+        let parts = CoreTextMetalRenderer.foldTailParts(of: row, after: capsule)
+        #expect(parts.closer == nil && parts.count == nil)
+        let tail = CoreTextMetalRenderer.foldTailMotion(of: row, capsule: capsule, widthFactor: 0.5)
+        #expect(tail.tailStart == 19)
+        #expect(abs(tail.capsuleLeft - 15.5) < 0.0001 && abs(tail.capsuleWidth - 1.5) < 0.0001)
+    }
+
+    @Test("a moving tail keeps its cells at rest and closes up to the line's text when open", arguments: [Float(1), 0.5, 0])
+    func tailClosesUp(width: Float) throws {
+        let row = header
+        let capsule = try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: row))
+        let tail = CoreTextMetalRenderer.foldTailMotion(of: row, capsule: capsule, widthFactor: width)
+        // The capsule's box starts after the one-cell margin and keeps `width` of its three cells.
+        #expect(abs(tail.capsuleLeft - (15 + width)) < 0.0001)
+        #expect(abs(tail.capsuleWidth - 3 * width) < 0.0001)
+        // The closer leads the tail and moves left by what the margins and the capsule gave up: five cells when open.
+        #expect(tail.tailStart == 20)
+        #expect(abs(tail.tailShift - 5 * (1 - width)) < 0.0001)
+    }
+
+    @Test("a decoration fold's capsule has no left margin, and a tail without a closer starts at the count")
+    func decorationTailClosesUpToTheRowStart() throws {
+        let row = GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 5, contentHash: 2, text: " ⋯  6 lines",
+                               spans: [span(0, 3, fg: 0xFFFFFF, bg: 0x4E5369), span(4, 11, fg: 0x949CBB)])
+        let capsule = try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: row))
+        let open = CoreTextMetalRenderer.foldTailMotion(of: row, capsule: capsule, widthFactor: 0)
+        #expect(open.capsuleLeft == 0 && open.capsuleWidth == 0)
+        #expect(open.tailStart == 4 && open.tailShift == 4)
+        let closed = CoreTextMetalRenderer.foldTailMotion(of: row, capsule: capsule, widthFactor: 1)
+        #expect(closed.capsuleLeft == 0 && closed.capsuleWidth == 3 && closed.tailShift == 0)
+    }
+
+    @Test("a hovered capsule mixes muted text over the background at 48% where its resting tint mixes 30%")
+    func hoverFill() {
+        // Muted text and a background, and the BEAM's resting tint from them.
+        let muted = SIMD3<Float>(0.6, 0.62, 0.74), surface = SIMD3<Float>(0.19, 0.2, 0.27)
+        let rest = surface + (muted - surface) * 0.30
+        let hover = CoreTextMetalRenderer.foldCapsuleHoverFill(rest, surface: surface)
+        let expected = surface + (muted - surface) * 0.48
+        #expect(simd_length(hover - expected) < 0.0001)
+        // It lightens a dark theme's tint and darkens a light theme's.
+        #expect(hover.x > rest.x)
+        let light = SIMD3<Float>(0.95, 0.95, 0.97), lightRest = light + (muted - light) * 0.30
+        #expect(CoreTextMetalRenderer.foldCapsuleHoverFill(lightRest, surface: light).x < lightRest.x)
+    }
+
+    @Test("the capsule under the pointer is the one the frame drew there, and a point beside every capsule hits none")
+    func capsuleHit() {
+        let first = CGRect(x: 100, y: 20, width: 24, height: 10), second = CGRect(x: 100, y: 60, width: 24, height: 10)
+        var geometry = PresentedEditorGeometry(cellSize: CGSize(width: 8, height: 16), caret: nil, ribbonMarks: [])
+        geometry.foldCapsules = [first, second]
+        #expect(geometry.foldCapsuleHit(at: CGPoint(x: 110, y: 25)) == first)
+        #expect(geometry.foldCapsuleHit(at: CGPoint(x: 123, y: 65)) == second)
+        #expect(geometry.foldCapsuleHit(at: CGPoint(x: 130, y: 25)) == nil)
+        #expect(geometry.foldCapsuleHit(at: CGPoint(x: 110, y: 35)) == nil, "the row around the pill is not the capsule")
+    }
+
+    @Test("the fold mark turns about one point: a quarter turn of the resting ▸ is the resting ▾", arguments: [Float(1), 2])
+    func markTurnsBetweenTheRestingMarks(scale: Float) {
+        let cellW: Float = 7.8, rowH: Float = 18, textH: Float = 15, cellX: Float = 40, rowY: Float = 72
+        let inset = CoreTextMetalRenderer.foldTriangleInsetPt
+        let long = textH * CoreTextMetalRenderer.foldTriangleHeightRatio, short = long * CoreTextMetalRenderer.foldTriangleAspect
+        func centre(_ turn: Float) -> SIMD2<Float> {
+            let quad = CoreTextMetalRenderer.foldMarkQuad(turn: turn, cellX: cellX, rowY: rowY, cellW: cellW, rowH: rowH, textH: textH, scale: scale)
+            return quad.origin + quad.side / 2
+        }
+        // The resting ▸ box, centred in the cell and nudged right; its turning point is 0.1 of the short side behind its centre.
+        let closedBoxX = (cellX + (cellW * scale - (short + 2 * inset) * scale) / 2 + short * 0.1 * scale).rounded()
+        let closedBoxY = (rowY + (rowH * scale - (long + 2 * inset) * scale) / 2).rounded()
+        #expect(simd_length(centre(0) - SIMD2(closedBoxX + (inset + 0.4 * short) * scale, closedBoxY + (inset + 0.5 * long) * scale)) < 0.001)
+        // The resting ▾ box, nudged down; its turning point is 0.1 of the short side above its centre.
+        let openBoxX = (cellX + (cellW * scale - (long + 2 * inset) * scale) / 2).rounded()
+        let openBoxY = (rowY + (rowH * scale - (short + 2 * inset) * scale) / 2 + short * 0.1 * scale).rounded()
+        #expect(simd_length(centre(1) - SIMD2(openBoxX + (inset + 0.5 * long) * scale, openBoxY + (inset + 0.4 * short) * scale)) < 0.001)
+        // The two points differ only by snapping, so the triangle never wanders on its way.
+        #expect(simd_length(centre(1) - centre(0)) <= scale)
+        // The quad holds the triangle at any angle: its half side is the farthest corner plus the inset.
+        let quad = CoreTextMetalRenderer.foldMarkQuad(turn: 0.5, cellX: cellX, rowY: rowY, cellW: cellW, rowH: rowH, textH: textH, scale: scale)
+        let farthest = ((0.4 * short) * (0.4 * short) + (0.5 * long) * (0.5 * long)).squareRoot()
+        #expect(abs(quad.side - 2 * (farthest + inset) * scale) < 0.001)
     }
 }
 

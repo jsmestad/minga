@@ -312,13 +312,14 @@ def queue_header(audit, frame, parts, mac):
 
 
 def fold_summary(audit, frame, parts, samples, mac):
-    """A closed fold's capsule, closer and count: the capsule found, then on its row the closer, the count or both, the
-    closer first, and the capsule in its row.
+    """A closed fold's capsule, closer and count: the capsule found, then on its row what its kind of fold puts after it,
+    and the capsule in its row.
 
-    A header keeps its fold's closing word after the capsule when the fold has one, and a fold that hides only that line
-    draws no count, so the capsule must be followed by the closer or the count. A frame shows a fold header row when it
-    tags a capsule, a closer or a count. A frame with none is not judged here, so the rule is inert until a built
-    scenario shows a fold.
+    A window fold's header keeps its closing word after the capsule when the fold has one and draws no count, because
+    its line and the line numbers already say what it hides, so its capsule is followed by the closer or by nothing. A
+    decoration fold's row has no other text, so its capsule (tagged `fold: decoration`) is followed by the count. A frame
+    shows a fold header row when it tags a capsule, a closer or a count. A frame with none is not judged here, so the
+    rule is inert until a built scenario shows a fold.
 
     A tail cut by the pane edge is not found in the TUI cells, so it is a missing part. macOS reports frames already
     clipped to the pane, so it has no clip rule here. Contrast is measured with every other part's (macOS: the capsule's
@@ -340,12 +341,16 @@ def fold_summary(audit, frame, parts, samples, mac):
             return sorted((c for c in row if c["frame"][0] >= x + w - tolerance), key=lambda c: c["frame"][0])
 
         closer, count = after(closers), after(counts)
+        if capsule.get("fold") == "decoration":
+            if not count:
+                audit.flag(frame, "editor.foldCount", "after a decoration fold's capsule", "the hidden-line count",
+                           capsule["frame"])
+                continue
+        elif count:
+            audit.flag(frame, "editor.foldCount", "on a window fold", "none: the capsule or the closer ends the row",
+                       count[0]["frame"])
         if not closer and not count:
-            audit.flag(frame, "editor.foldCount", "after the capsule on its row", "the closer or the hidden-line count",
-                       capsule["frame"])
             continue
-        if closer and count and count[0]["frame"][0] < closer[0]["frame"][0]:
-            audit.flag(frame, "editor.foldCloser", "before the count", count[0]["frame"], closer[0]["frame"])
         nearest = min(closer[:1] + count[:1], key=lambda c: c["frame"][0])["frame"]
         if mac and (y < nearest[1] - tolerance or y + h > nearest[1] + nearest[3] + tolerance):
             audit.flag(frame, "editor.foldCapsule", "within its row", nearest, capsule["frame"])

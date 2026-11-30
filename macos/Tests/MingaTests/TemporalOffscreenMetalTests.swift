@@ -269,7 +269,14 @@ struct TemporalOffscreenMetalTests {
         GUIHighlightSpan(startCol: UInt16(start), endCol: UInt16(end), fg: fg, bg: bg, attrs: 0, fontWeight: 0, fontId: 0)
     }
 
-    /// A closed fold header's tail as the BEAM composes it: the capsule from `capsule`, then the count.
+    /// A window fold header's tail as the BEAM composes it: the capsule from `capsule`, and the closer after it when there is one.
+    private func windowFoldTailSpans(capsule: Int, closer: String? = nil) -> [GUIHighlightSpan] {
+        let pill = span(capsule, capsule + 3, fg: Self.frappeText, bg: Self.frappeCapsule)
+        guard let closer else { return [pill] }
+        return [pill, span(capsule + 4, capsule + 4 + closer.count, fg: 0xCA_9E_E6)]
+    }
+
+    /// A decoration fold's row as the BEAM composes it: the capsule from `capsule`, then the count.
     private func foldTailSpans(capsule: Int, count: String) -> [GUIHighlightSpan] {
         [span(capsule, capsule + 3, fg: Self.frappeText, bg: Self.frappeCapsule),
          span(capsule + 4, capsule + 4 + count.count, fg: Self.frappeMuted)]
@@ -380,13 +387,13 @@ struct TemporalOffscreenMetalTests {
     @Test("a closed fold draws a solid ▸ clear of the line number and a rounded capsule on its header")
     @MainActor
     func closedFoldMarkAndCapsule() async throws {
-        let header = "def merge(a, b) do  ⋯  6 lines"
+        let header = "def merge(a, b) do  ⋯  end"
         let rows = [
             GUIVisualRow(kind: .normal, rowId: 1, bufLine: 28, contentHash: 1,
                          text: "@spec merge(t(), t()) :: t()", spans: [span(0, 5, fg: 0xEF_9F_76)]),
             GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 2, bufLine: 29, contentHash: 2, text: header,
                          spans: [span(0, 3, fg: 0xCA_9E_E6), span(4, 9, fg: 0x8C_AA_EE)]
-                            + foldTailSpans(capsule: 19, count: "6 lines")),
+                            + windowFoldTailSpans(capsule: 19, closer: "end")),
             GUIVisualRow(kind: .normal, rowId: 3, bufLine: 36, contentHash: 3, text: "", spans: []),
         ]
         let entries: [Wire.GutterEntry] = [
@@ -431,23 +438,24 @@ struct TemporalOffscreenMetalTests {
         #expect(abs(Float(bottom - top + 1) - fixture.textH * 0.62) <= 3, "capsule is \(bottom - top + 1) px tall")
         #expect(!tinted(pill.lowerBound, top), "the capsule's corner is square")
 
-        // The renderer reports the pill it drew and the count after it, for the storyboard's layout audit.
+        // The renderer reports the pill it drew and the closer after it, for the storyboard's layout audit. A window fold
+        // draws no count.
         let summary = try #require(fixture.foldSummaries.first)
         #expect(fixture.foldSummaries.count == 1)
         #expect(summary.capsuleText == "⋯")
-        #expect(summary.countText == "6 lines")
-        #expect(summary.closer == nil, "the fold has no closing word")
-        let count = try #require(summary.count)
+        #expect(summary.closerText == "end")
+        #expect(summary.count == nil && !summary.decoration, "a window fold has no count")
+        let closer = try #require(summary.closer)
         let scale = CGFloat(2)
         #expect(abs(summary.capsule.minX * scale - CGFloat(pill.lowerBound)) <= 1, "reported capsule \(summary.capsule)")
         #expect(abs(summary.capsule.width * scale - CGFloat(pill.count)) <= 2)
         #expect(abs(summary.capsule.minY * scale - CGFloat(top)) <= 1)
         #expect(abs(summary.capsule.maxY * scale - CGFloat(bottom + 1)) <= 1)
-        #expect(abs(count.minX - summary.capsule.maxX - CGFloat(fixture.cellW) / scale) <= 0.5,
-                "one unpainted cell between the capsule and the count")
-        #expect(abs(count.width - 7 * CGFloat(fixture.cellW) / scale) <= 0.5)
-        #expect(abs(count.minY - CGFloat(fixture.cellH) / scale) <= 0.5 && abs(count.height - CGFloat(fixture.cellH) / scale) <= 0.5,
-                "the count spans its row")
+        #expect(abs(closer.minX - summary.capsule.maxX - CGFloat(fixture.cellW) / scale) <= 0.5,
+                "one unpainted cell between the capsule and the closer")
+        #expect(abs(closer.width - 3 * CGFloat(fixture.cellW) / scale) <= 0.5)
+        #expect(abs(closer.minY - CGFloat(fixture.cellH) / scale) <= 0.5 && abs(closer.height - CGFloat(fixture.cellH) / scale) <= 0.5,
+                "the closer spans its row")
 
         // At 1x the mark and the capsule still land on whole pixels in their cells.
         guard let small = try await renderFoldFixture(
@@ -458,11 +466,11 @@ struct TemporalOffscreenMetalTests {
     @Test("a closed fold's capsule stays visible on the cursor line under a selection that covers its header")
     @MainActor
     func closedFoldCapsuleOverSelection() async throws {
-        let header = "def merge(a, b) do  ⋯  6 lines"
+        let header = "def merge(a, b) do  ⋯ "
         let rows = [
             GUIVisualRow(kind: .normal, rowId: 1, bufLine: 28, contentHash: 1, text: "@spec merge(t(), t()) :: t()", spans: []),
             GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 29, contentHash: 2, text: header,
-                         spans: foldTailSpans(capsule: 19, count: "6 lines")),
+                         spans: windowFoldTailSpans(capsule: 19)),
             GUIVisualRow(kind: .normal, rowId: 3, bufLine: 36, contentHash: 3, text: "@doc false", spans: []),
         ]
         let entries: [Wire.GutterEntry] = [
@@ -551,6 +559,9 @@ struct TemporalOffscreenMetalTests {
             name: "macos-decoration-fold-2x", rows: rows, entries: entries, cursorLine: 12, cursorRow: 2) else { return }
 
         #expect(!ink(fixture, row: 1, x: fixture.foldX, color: Self.frappeMuted).isEmpty)
+        // Only a decoration fold keeps a count, so the renderer marks it for the audit.
+        let summary = try #require(fixture.foldSummaries.first)
+        #expect(summary.decoration && summary.countText == "6 lines" && summary.closer == nil)
         let tint = Self.expectedColor(Self.frappeCapsule)
         let tinted = (Int(fixture.cellH)..<Int(2 * fixture.cellH)).contains { y in
             (0..<fixture.image.width).contains { fixture.image.pixel(x: $0, y: y).rgbDistanceSquared(to: tint) < 0.002 }
@@ -575,17 +586,24 @@ struct TemporalOffscreenMetalTests {
     ]
 
     /// One window of the fold strip in a resident store, with the fold over lines 2 to 7 closed or open. A closed header has its own identity and the capsule's tail, as the BEAM sends it.
-    private func foldStripContent(closed: Bool) throws -> GUIWindowContent {
+    ///
+    /// With `closer`, the fold also covers its `end` on line 8 and the closed header keeps that word after the capsule, as the BEAM sends a fold whose last line closes it: `def merge(edit_splices, changed_lines) do  ⋯  end`. A window fold draws no count.
+    private func foldStripContent(closed: Bool, closer: Bool = false, cols: UInt16 = 64) throws -> GUIWindowContent {
         let rows = Self.foldStripLines.enumerated().map { index, text in
             let keyword = text.hasPrefix("def ") ? [span(0, 3, fg: 0xCA_9E_E6)] : text == "end" ? [span(0, 3, fg: 0xCA_9E_E6)] : []
             guard index == 1, closed else {
                 return GUIVisualRow(kind: .normal, rowId: UInt64(index + 1), bufLine: UInt32(index),
                                     contentHash: UInt32(index + 1), text: text, spans: keyword)
             }
-            return GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 100, bufLine: 1, contentHash: 100,
-                                text: text + "  ⋯  6 lines", spans: keyword + foldTailSpans(capsule: text.count + 1, count: "6 lines"))
+            let capsule = text.count + 1
+            guard closer else {
+                return GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 100, bufLine: 1, contentHash: 100,
+                                    text: text + "  ⋯ ", spans: keyword + windowFoldTailSpans(capsule: capsule))
+            }
+            return GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 101, bufLine: 1, contentHash: 101,
+                                text: text + "  ⋯  end", spans: keyword + windowFoldTailSpans(capsule: capsule, closer: "end"))
         }
-        let lines = UInt16(rows.count), cols: UInt16 = 64, gutterCols: UInt16 = 6
+        let lines = UInt16(rows.count), gutterCols: UInt16 = 6
         let total = GUICellRect(row: 0, col: 0, width: cols, height: lines)
         let geometry = GUIPaneGeometry(
             windowId: 1, totalRect: total, contentRect: total,
@@ -606,24 +624,24 @@ struct TemporalOffscreenMetalTests {
             rowStoreMode: .resident, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [],
             documentHighlights: [], paneGeometry: geometry,
             cursorline: GUICursorline(row: 1, bg: Self.frappeCursorline), scrollPresentation: scroll,
-            hiddenRows: closed ? try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 6)])) : .empty
+            hiddenRows: closed ? try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: closer ? 7 : 6)])) : .empty
         )
     }
 
     /// The fold strip's gutter: line numbers, and the header's fold mark closed or open.
-    private func foldStripGutter(closed: Bool) throws -> Wire.WindowGutter {
-        let header = Wire.GutterEntry(bufLine: 1, displayType: closed ? .foldStart : .foldOpen, signType: .none, foldEndLine: 7)
+    private func foldStripGutter(closed: Bool, closer: Bool = false, cols: UInt16 = 64) throws -> Wire.WindowGutter {
+        let header = Wire.GutterEntry(bufLine: 1, displayType: closed ? .foldStart : .foldOpen, signType: .none, foldEndLine: closer ? 8 : 7)
         let lines = UInt16(Self.foldStripLines.count)
         return Wire.WindowGutter(
-            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: lines, isActive: true, contentWidth: 64,
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: lines, isActive: true, contentWidth: cols,
             cursorLine: 1, lineNumberStyle: .absolute, lineNumberWidth: 3, signColWidth: 3,
             entries: try #require(Wire.GutterEntries.resident(contentEpoch: 3, lineCount: UInt32(lines), overrides: [header]))
         )
     }
 
     /// The A2 row splice the BEAM sends when the fold opens or closes: the header row replaced, and the new hidden-row list.
-    private func foldStripSplice(from previous: GUIWindowContent, closing: Bool) throws -> GUIWindowContent {
-        let header = try foldStripContent(closed: closing).rowStore.row(at: 1)
+    private func foldStripSplice(from previous: GUIWindowContent, closing: Bool, closer: Bool = false, cols: UInt16 = 64) throws -> GUIWindowContent {
+        let header = try foldStripContent(closed: closing, closer: closer, cols: cols).rowStore.row(at: 1)
         let count = UInt32(previous.rowStore.count)
         let delta = GUIWindowRowsDelta(
             windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 1, cursorCol: 0, cursorShape: .beam,
@@ -632,7 +650,7 @@ struct TemporalOffscreenMetalTests {
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
             paneGeometry: nil, cursorline: GUICursorline(row: 1, bg: Self.frappeCursorline),
             scrollPresentation: previous.scrollPresentation,
-            hiddenRows: closing ? try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 6)])) : nil
+            hiddenRows: closing ? try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: closer ? 7 : 6)])) : nil
         )
         return try #require(previous.applyingRowsDelta(delta))
     }
@@ -688,9 +706,12 @@ struct TemporalOffscreenMetalTests {
     @MainActor
     private func renderFoldStripFrame(
         name: String, content: GUIWindowContent, gutter: Wire.WindowGutter?, motion: FoldMotionFrame?,
-        semantics: ResidentSemanticStore? = nil, drawer: FoldStripDrawer? = nil,
+        semantics: ResidentSemanticStore? = nil, drawer: FoldStripDrawer? = nil, capsuleHover: CGPoint? = nil,
         cols: UInt16 = 64, rows: UInt16 = UInt16(TemporalOffscreenMetalTests.foldStripLines.count)
-    ) async throws -> (image: ReadbackImage, rowPitch: Float, layout: PresentedTextLayout?, foldSummaries: [PresentedEditorGeometry.FoldSummary])? {
+    ) async throws -> (
+        image: ReadbackImage, rowPitch: Float, layout: PresentedTextLayout?,
+        foldSummaries: [PresentedEditorGeometry.FoldSummary], foldCapsules: [CGRect]
+    )? {
         guard let (device, queue) = requireDevice() else { return nil }
         let scale: Float = 2
         let drawer = try drawer ?? makeFoldStripDrawer()
@@ -725,6 +746,7 @@ struct TemporalOffscreenMetalTests {
             drawer.renderer.render(
                 snapshot: snapshot, fontManager: font, drawableProvider: { drawable },
                 viewportSize: CGSize(width: width, height: height), contentScale: scale, foldMotion: motion,
+                foldCapsuleHoverPoint: capsuleHover,
                 onPresented: { waiter.succeed($0) },
                 onInteractionPresented: { _, presented, presentedGeometry in
                     layout = presented
@@ -740,7 +762,7 @@ struct TemporalOffscreenMetalTests {
         for _ in 0..<100 where layout == nil { await Task.yield() }
         let image = try #require(await OffscreenReadback.read(texture: texture, queue: queue))
         try writeEvidence(image, name: name)
-        return (image, cellH, layout, geometry?.foldSummaries ?? [])
+        return (image, cellH, layout, geometry?.foldSummaries ?? [], geometry?.foldCapsules ?? [])
     }
 
     /// Pixels in rows `rows` (in row pitches) whose colour differs between two images of one size.
@@ -796,7 +818,7 @@ struct TemporalOffscreenMetalTests {
             #expect(differingPixels(frame, after.image, rows: 2..<rows, rowPitch: pitch) > 0)
         }
         // A fold's own rows sit at their open places: once the gap passes the first body row, that row matches the open frame.
-        // The gap is 5.25 rows halfway through an opening and 2.53 rows a quarter into a closing.
+        // The gap is 4.11 rows halfway through an opening and 3.73 rows a quarter into a closing.
         let openImage = opening ? after.image : before.image
         let halfway = opening ? frames[2] : frames[1]
         #expect(differingPixels(halfway, openImage, rows: 2..<3, rowPitch: pitch) == 0)
@@ -824,21 +846,158 @@ struct TemporalOffscreenMetalTests {
         #expect(differingPixels(marked[1], marksAfter.image, rows: 2..<rows, rowPitch: pitch) > 0)
     }
 
+    /// The pixels of row `row`, from `x` rightward, that differ from `background`, as (x, y). Two pixels at each edge of the
+    /// row are left out, where its fill meets its neighbours' and the image's rounded-up last column.
+    private func ink(in image: ReadbackImage, row: Int, rowPitch: Float, from x: Int, background: UInt32) -> [(x: Int, y: Int)] {
+        let reference = Self.expectedColor(background)
+        let top = Int(Float(row) * rowPitch) + 2, bottom = min(Int(Float(row + 1) * rowPitch) - 2, image.height)
+        return (top..<bottom).flatMap { y in
+            (x..<(image.width - 2)).compactMap { px in image.pixel(x: px, y: y).rgbDistanceSquared(to: reference) > 0.0004 ? (px, y) : nil }
+        }
+    }
+
+    @Test("a closed fold matches the approved mock-up: no count, a hover tint, a turning mark and a closer that closes up", arguments: [true, false])
+    @MainActor
+    func foldMatchesTheMockup(opening: Bool) async throws {
+        // 72 columns, so the closed header's whole tail fits in the pane.
+        let cols: UInt16 = 72
+        let closedContent = try foldStripContent(closed: true, closer: true, cols: cols)
+        let openContent = try foldStripContent(closed: false, cols: cols)
+        let closedGutter = try foldStripGutter(closed: true, closer: true, cols: cols)
+        let openGutter = try foldStripGutter(closed: false, closer: true, cols: cols)
+        guard let closedRest = try await renderFoldStripFrame(
+                  name: "mockup-closed-rest", content: closedContent, gutter: closedGutter, motion: nil, cols: cols),
+              let openRest = try await renderFoldStripFrame(
+                  name: "mockup-open-rest", content: openContent, gutter: openGutter, motion: nil, cols: cols)
+        else { return }
+        let pitch = closedRest.rowPitch
+        let font = FontManager(name: "Menlo", size: 13, scale: 2)
+        let cellW = Float(font.cellWidth) * 2
+        let summary = try #require(closedRest.foldSummaries.first)
+        let closerLeft = Int(try #require(summary.closer).minX * 2)
+        #expect(summary.closerText == "end" && summary.count == nil)
+
+        // Where the resting tail's last ink ends; the motion below measures the close-up against it.
+        let closerRight = try #require(
+            ink(in: closedRest.image, row: 1, rowPitch: pitch, from: closerLeft, background: Self.frappeCursorline).map(\.x).max()
+        )
+
+        // At rest the frame reports its capsule for hover; a hover over it lightens only the capsule.
+        let capsule = try #require(closedRest.foldCapsules.first)
+        #expect(closedRest.foldCapsules.count == 1)
+        #expect(abs(capsule.minX - summary.capsule.minX) < 0.5 && abs(capsule.width - summary.capsule.width) < 0.5)
+        guard let hovered = try await renderFoldStripFrame(
+            name: "mockup-closed-hover", content: closedContent, gutter: closedGutter, motion: nil,
+            capsuleHover: CGPoint(x: capsule.midX, y: capsule.midY), cols: cols
+        ) else { return }
+        // The pill's first padding cell, clear of the ellipsis.
+        let padX = Int((capsule.minX + capsule.height / 2) * 2) + 2, padY = Int(capsule.midY * 2)
+        let restPixel = closedRest.image.pixel(x: padX, y: padY), hoverPixel = hovered.image.pixel(x: padX, y: padY)
+        #expect(restPixel.rgbDistanceSquared(to: Self.expectedColor(Self.frappeCapsule)) < 0.002)
+        let surface = SIMD3<Float>(0x30, 0x34, 0x46) / 255, fill = SIMD3<Float>(0x4E, 0x53, 0x69) / 255
+        let lit = CoreTextMetalRenderer.foldCapsuleHoverFill(fill, surface: surface)
+        let litColor = PixelColor(r: Double(lit.x), g: Double(lit.y), b: Double(lit.z), a: 1)
+        #expect(hoverPixel.rgbDistanceSquared(to: litColor) < 0.002, "the hovered capsule is \(hoverPixel), not \(litColor)")
+        #expect(differingPixels(hovered.image, closedRest.image, rows: 0..<1, rowPitch: pitch) == 0)
+        #expect(differingPixels(hovered.image, closedRest.image, rows: 2..<Float(Self.foldStripLines.count), rowPitch: pitch) == 0)
+        // A pointer beside the capsule tints nothing.
+        guard let beside = try await renderFoldStripFrame(
+            name: "mockup-closed-beside", content: closedContent, gutter: closedGutter, motion: nil,
+            capsuleHover: CGPoint(x: capsule.maxX + 4, y: capsule.midY), cols: cols
+        ) else { return }
+        #expect(differingPixels(beside.image, closedRest.image, rows: 0..<Float(Self.foldStripLines.count), rowPitch: pitch) == 0)
+
+        // The motion: frames at 0, 40, 80, 120 and 160 ms.
+        let previous = opening ? closedContent : openContent
+        let next = try foldStripSplice(from: previous, closing: !opening, closer: true, cols: cols)
+        let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
+        #expect(transition.bodyRows == 7)
+        let direction = opening ? "open" : "close"
+        let nextGutter = opening ? openGutter : closedGutter
+        var frames: [ReadbackImage] = []
+        for ms in [0, 40, 80, 120, 160] {
+            let motion = transition.frame(at: Double(ms) / 1000)
+            guard let frame = try await renderFoldStripFrame(
+                name: "mockup-\(direction)-\(String(format: "%03d", ms))ms", content: next, gutter: nextGutter, motion: motion,
+                capsuleHover: CGPoint(x: capsule.midX, y: capsule.midY), cols: cols
+            ) else { return }
+            frames.append(frame.image)
+            // A slide drops hover: the frame reports no capsule to hover, and the moving capsule keeps its resting tint.
+            #expect(frame.foldCapsules.isEmpty, "a capsule reported for hover at \(ms) ms")
+            // The tail closes up toward the line: its last ink moves left by the cells the capsule and its margins gave up.
+            let tail = CoreTextMetalRenderer.foldTailMotion(
+                of: transition.closedHeader, capsule: try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: transition.closedHeader)),
+                widthFactor: motion.capsuleWidth
+            )
+            if motion.capsuleOpacity > 0.05 {
+                let right = try #require(ink(in: frame.image, row: 1, rowPitch: pitch, from: closerLeft - Int(6 * cellW), background: Self.frappeCursorline).map(\.x).max())
+                #expect(abs(Float(closerRight - right) - tail.tailShift * cellW) <= 2,
+                        "at \(ms) ms the tail moved \(closerRight - right) px, not \(tail.tailShift * cellW)")
+            }
+        }
+        // The motion starts on the frame the user saw and ends on the committed frame.
+        let closedImage = closedRest.image, openImage = openRest.image
+        let rows = Float(Self.foldStripLines.count)
+        #expect(differingPixels(frames[0], opening ? closedImage : openImage, rows: 0..<rows, rowPitch: pitch) == 0)
+        #expect(differingPixels(frames[4], opening ? openImage : closedImage, rows: 0..<rows, rowPitch: pitch) == 0)
+        // The mark turns: its cell differs from both resting marks halfway.
+        let markColumns = 0..<Int(6 * cellW)
+        func markDiffers(_ a: ReadbackImage, _ b: ReadbackImage) -> Bool {
+            (Int(pitch)..<Int(2 * pitch)).contains { y in markColumns.contains { a.pixel(x: $0, y: y).rgbDistanceSquared(to: b.pixel(x: $0, y: y)) > 0.0004 } }
+        }
+        #expect(markDiffers(frames[2], closedImage) && markDiffers(frames[2], openImage))
+    }
+
+    /// Strips of 58 and 52 columns leave 52 and 46 for text: the 50-column closed header's `end` ends two columns before the
+    /// pane's edge, or four past it, where the slide brings it into view.
+    nonisolated private static let edgeCases: [(opening: Bool, cols: UInt16)] = [(true, 58), (false, 58), (true, 52), (false, 52)]
+
+    @Test("a fold header's closer near or past the pane's edge draws whole while its tail slides", arguments: edgeCases)
+    @MainActor
+    func slidingCloserKeepsItsInkNearThePaneEdge(opening: Bool, cols: UInt16) async throws {
+        func midFrame(cols: UInt16) async throws -> ReadbackImage? {
+            let previous = try foldStripContent(closed: opening, closer: opening, cols: cols)
+            let next = try foldStripSplice(from: previous, closing: !opening, closer: true, cols: cols)
+            let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
+            // The frame before the change is drawn first, as on screen, so the closed header's cached texture is the one it made.
+            let drawer = try makeFoldStripDrawer()
+            guard try await renderFoldStripFrame(
+                name: "mockup-edge-\(opening ? "open" : "close")-\(cols)-before", content: previous,
+                gutter: try foldStripGutter(closed: opening, closer: true, cols: cols), motion: nil, drawer: drawer, cols: cols
+            ) != nil else { return nil }
+            return try await renderFoldStripFrame(
+                name: "mockup-edge-\(opening ? "open" : "close")-\(cols)", content: next,
+                gutter: try foldStripGutter(closed: !opening, closer: true, cols: cols),
+                motion: transition.frame(at: opening ? 0.08 : 0.04), drawer: drawer, cols: cols
+            )?.image
+        }
+        // At 80 ms into an opening and 40 ms into a closing the tail has slid about three columns, so a closer past the edge
+        // is partly in view while the capsule is narrow enough to stay whole; a capsule cut by the edge is flat by design.
+        guard let narrow = try await midFrame(cols: cols), let wide = try await midFrame(cols: 72) else { return }
+        // On the header row, every pixel the narrow pane shows matches the wide pane, where nothing cuts the tail.
+        let pitch = Float(narrow.height) / Float(Self.foldStripLines.count)
+        let top = Int(pitch) + 2, bottom = Int(2 * pitch) - 2
+        let differing = (top..<bottom).reduce(0) { total, y in
+            total + (0..<(narrow.width - 2)).filter { narrow.pixel(x: $0, y: y).rgbDistanceSquared(to: wide.pixel(x: $0, y: y)) > 0.0004 }.count
+        }
+        #expect(differing == 0, "\(differing) header pixels differ from the uncut tail")
+    }
+
     @Test("a cursor on a row an opening fold reveals shows only inside the fold's open part")
     @MainActor
     func revealedCursorClipsToTheGap() async throws {
         let previous = try foldStripContent(closed: true)
         let next = try foldStripSplice(from: previous, closing: false)
         let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
-        let motion = transition.frame(at: 0.25 * FoldTransition.duration)
-        // A quarter into the opening the gap is 3.47 rows, so its edge cuts through row 5, the fold's fourth line.
+        let motion = transition.frame(at: 0.4 * FoldTransition.duration)
+        // 0.4 into the opening the gap is 3.43 rows, so its edge cuts through row 5, the fold's fourth line.
         let gapEnd = Float(motion.headerRow + 1) + motion.gapRows
         #expect(gapEnd > 5 && gapEnd < 6)
         guard let revealed = try await renderFoldStripFrame(
-                  name: "macos-fold-open-cursor-revealed-25", content: next, gutter: try foldStripGutter(closed: false),
+                  name: "macos-fold-open-cursor-revealed-40", content: next, gutter: try foldStripGutter(closed: false),
                   motion: motion, semantics: try foldStripSemantics(for: next, cursorRow: 5)),
               let above = try await renderFoldStripFrame(
-                  name: "macos-fold-open-cursor-above-25", content: next, gutter: try foldStripGutter(closed: false),
+                  name: "macos-fold-open-cursor-above-40", content: next, gutter: try foldStripGutter(closed: false),
                   motion: motion, semantics: try foldStripSemantics(for: next, cursorRow: 0))
         else { return }
         let pitch = revealed.rowPitch
@@ -918,8 +1077,8 @@ struct TemporalOffscreenMetalTests {
         let next = try openingSplice(of: previous, header: 4)
         let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
         #expect(transition.bodyRows == 10)
-        // An eighth of the way through, ease-out has opened a third of the gap: it ends 3.3 rows below the header, at 8.3 rows.
-        let motion = transition.frame(at: 0.125 * FoldTransition.duration)
+        // 0.215 of the way through, ease-out has opened a third of the gap: it ends 3.3 rows below the header, at 8.3 rows.
+        let motion = transition.frame(at: 0.215 * FoldTransition.duration)
         #expect(motion.gapRows > 3.25 && motion.gapRows < 3.35)
         guard let frame = try await renderFoldStripFrame(
             name: "macos-fold-open-press-12", content: next, gutter: nil, motion: motion, cols: 80, rows: 20

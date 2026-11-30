@@ -105,6 +105,12 @@ final class EditorNSView: MTKView {
     /// Current resize cursor pushed for split divider hover or drag.
     private var dividerCursorState: DividerCursorState = .none
 
+    /// The closed fold capsule under the pointer, in view points, as the last presented frame drew it. Local presentation
+    /// only: it tints the capsule and shows the pointing hand, and a slide, a pointer exit or a reset drops it.
+    private var hoveredFoldCapsule: CGRect?
+    /// Whether the pointing hand for a hovered capsule is pushed.
+    private var foldCapsuleCursorActive = false
+
     /// Whether the BEAM currently reports a navigable go-to-definition symbol
     /// under the pointer (Cmd+hover, #2630). Drives the pointing-hand cursor.
     private var linkCursorActive = false
@@ -322,6 +328,8 @@ final class EditorNSView: MTKView {
         cancelThumbDragWithFlush()
         resetSmoothScrollState()
         foldTransition = nil
+        // A pushed pointing hand must not outlive the window it was pushed for.
+        setFoldCapsuleHover(nil)
         scrollerStyleTask?.cancel()
         scrollerStyleTask = nil
         scrollFadeTask?.cancel()
@@ -676,6 +684,7 @@ final class EditorNSView: MTKView {
         isMouseInGutter = false
         gutterHoverWindowId = nil
         gutterHoverRowIndex = nil
+        setFoldCapsuleHover(nil)
         leftMouseDownPoint = nil
         leftMouseDragStarted = false
         thumbDragSession = nil
@@ -779,6 +788,7 @@ final class EditorNSView: MTKView {
             ),
             presentationWindowId: localScrollPresentation?.windowId,
             foldMotion: foldMotion,
+            foldCapsuleHoverPoint: hoveredFoldCapsule.map { CGPoint(x: $0.midX, y: $0.midY) },
             promptPlacement: promptPlacement,
             agentPromptVisible: agentChatVisible,
             presentationInputSeq: presentationInputSeq,
@@ -896,6 +906,8 @@ final class EditorNSView: MTKView {
         )
         cancelIMECompositionIfTargetChanged()
         publishAccessibilityPresentationChanges()
+        // A capsule the presented frame no longer draws there (opened at once, edited away) is no longer hovered.
+        if let hovered = hoveredFoldCapsule, !geometry.foldCapsules.contains(hovered) { setFoldCapsuleHover(nil) }
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self else { return }
@@ -939,6 +951,8 @@ final class EditorNSView: MTKView {
             watched[windowId] = content
         }
         foldWatchedContents = watched
+        // A slide drops hover: the capsule under the pointer is moving or gone.
+        if active != nil, foldTransition == nil { setFoldCapsuleHover(nil) }
         foldTransition = active
         guard let active else { return nil }
         return active.frame(at: now)
@@ -2251,7 +2265,12 @@ final class EditorNSView: MTKView {
         }
         let point = convert(event.locationInWindow, from: nil)
         if editorPresentation?.textLayout?.promptTransform == nil {
-            setDividerCursorState(dividerHitState(at: point))
+            let divider = dividerHitState(at: point)
+            let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
+            // Cursors are a stack: pop the hand before the divider pushes its cursor, and push it only after the divider popped.
+            if capsule == nil { setFoldCapsuleHover(nil) }
+            setDividerCursorState(divider)
+            if capsule != nil { setFoldCapsuleHover(capsule) }
             updateGutterHover(at: point)
         }
         let (row, col) = cellPosition(from: event)
@@ -2268,6 +2287,7 @@ final class EditorNSView: MTKView {
             setDividerCursorState(.none)
         }
         clearGutterHover()
+        setFoldCapsuleHover(nil)
         if trackpadGesture == nil, scrollHorizontalWindowId == nil { resetSmoothScrollState() }
         super.mouseExited(with: event)
     }
@@ -3792,6 +3812,17 @@ final class EditorNSView: MTKView {
         isMouseInGutter = nextInGutter
         gutterHoverWindowId = nextWindowId
         gutterHoverRowIndex = nextRowIndex
+        needsDisplay = true
+    }
+
+    /// Hovers `capsule`, or no capsule: the next frame tints it and the pointer shows a pointing hand over it.
+    private func setFoldCapsuleHover(_ capsule: CGRect?) {
+        guard capsule != hoveredFoldCapsule else { return }
+        hoveredFoldCapsule = capsule
+        if (capsule != nil) != foldCapsuleCursorActive {
+            foldCapsuleCursorActive = capsule != nil
+            if foldCapsuleCursorActive { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
         needsDisplay = true
     }
 

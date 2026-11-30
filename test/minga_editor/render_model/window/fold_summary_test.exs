@@ -7,31 +7,21 @@ defmodule MingaEditor.RenderModel.Window.FoldSummaryTest do
 
   @colors %{capsule_fg: 0xC6D0F5, capsule_bg: 0x4A4F67, count_fg: 0x949CBB}
 
-  describe "append/4" do
-    test "a window fold's header keeps its line, then one cell, the capsule, one cell and the count" do
+  describe "append/3" do
+    test "a window fold's header keeps its line, then one cell and the capsule, and draws no count" do
       line_span = Span.from_face(Face.new(fg: 0xCA9EE6), 0, 3)
 
-      assert FoldSummary.append("def merge(a, b) do", [line_span], 6, @colors) ==
-               {"def merge(a, b) do  ⋯  6 lines",
-                [
-                  line_span,
-                  Span.from_face(Face.new(fg: 0xC6D0F5, bg: 0x4A4F67), 19, 22),
-                  Span.from_face(Face.new(fg: 0x949CBB), 23, 30)
-                ]}
+      assert FoldSummary.append("def merge(a, b) do", [line_span], @colors) ==
+               {"def merge(a, b) do  ⋯ ",
+                [line_span, Span.from_face(Face.new(fg: 0xC6D0F5, bg: 0x4A4F67), 19, 22)]}
     end
 
     test "a window fold on an empty line keeps the line's cell before the capsule" do
-      assert {"  ⋯  6 lines", [%Span{start_col: 1, end_col: 4}, %Span{start_col: 5, end_col: 12}]} =
-               FoldSummary.append("", [], 6, @colors)
-    end
-
-    test "a fold that hides one line names one line" do
-      assert {"x  ⋯  1 line", [_capsule, %Span{start_col: 6, end_col: 12}]} =
-               FoldSummary.append("x", [], 1, @colors)
+      assert {"  ⋯ ", [%Span{start_col: 1, end_col: 4}]} = FoldSummary.append("", [], @colors)
     end
 
     test "spans count display columns, so wide text before the capsule moves it by its width" do
-      {_text, [capsule, _count]} = FoldSummary.append("日本", [], 2, @colors)
+      {_text, [capsule]} = FoldSummary.append("日本", [], @colors)
       assert {capsule.start_col, capsule.end_col} == {5, 8}
     end
   end
@@ -131,37 +121,24 @@ defmodule MingaEditor.RenderModel.Window.FoldSummaryTest do
     end
   end
 
-  describe "append/5 with a closer" do
-    test "the header keeps its line, the capsule, the closer in its colours, then the lines the reader cannot see" do
+  describe "append/4 with a closer" do
+    test "the header keeps its line, the capsule and the closer in its colours, and ends there" do
       keyword = Span.from_face(Face.new(fg: 0xCA9EE6), 0, 3)
 
-      assert FoldSummary.append("def merge(a, b) do", [], 7, @colors, {"end", [keyword]}) ==
-               {"def merge(a, b) do  ⋯  end  6 lines",
+      assert FoldSummary.append("def merge(a, b) do", [], @colors, {"end", [keyword]}) ==
+               {"def merge(a, b) do  ⋯  end",
                 [
                   Span.from_face(Face.new(fg: 0xC6D0F5, bg: 0x4A4F67), 19, 22),
-                  Span.from_face(Face.new(fg: 0xCA9EE6), 23, 26),
-                  Span.from_face(Face.new(fg: 0x949CBB), 28, 35)
+                  Span.from_face(Face.new(fg: 0xCA9EE6), 23, 26)
                 ]}
     end
 
-    test "a fold that hides only its closing line draws no count" do
-      closer = Span.from_face(Face.new(), 0, 1)
-
-      assert FoldSummary.append("a = [", [], 1, @colors, {"]", [closer]}) ==
-               {"a = [  ⋯  ]",
-                [
-                  Span.from_face(Face.new(fg: 0xC6D0F5, bg: 0x4A4F67), 6, 9),
-                  Span.from_face(Face.new(), 10, 11)
-                ]}
-    end
-
-    test "a wide closer moves the count by its width" do
+    test "a wide closer takes its display width after the capsule" do
       closer = Span.from_face(Face.new(), 0, 4)
-      {text, [_capsule, word, count]} = FoldSummary.append("x", [], 3, @colors, {"日本", [closer]})
+      {text, [_capsule, word]} = FoldSummary.append("x", [], @colors, {"日本", [closer]})
 
-      assert text == "x  ⋯  日本  2 lines"
+      assert text == "x  ⋯  日本"
       assert {word.start_col, word.end_col} == {6, 10}
-      assert {count.start_col, count.end_col} == {12, 19}
     end
   end
 
@@ -178,12 +155,12 @@ defmodule MingaEditor.RenderModel.Window.FoldSummaryTest do
 
   describe "capsule_column/1" do
     test "finds the capsule of a composed header" do
-      {text, [capsule | _]} = FoldSummary.append("def merge(a, b) do", [], 6, @colors)
+      {text, [capsule | _]} = FoldSummary.append("def merge(a, b) do", [], @colors)
       assert FoldSummary.capsule_column(text) == capsule.start_col
     end
 
     test "an ellipsis in the line's own text is not the capsule" do
-      {text, [capsule | _]} = FoldSummary.append("a ⋯ b ⋯", [], 12, @colors)
+      {text, [capsule | _]} = FoldSummary.append("a ⋯ b ⋯", [], @colors)
       assert FoldSummary.capsule_column(text) == capsule.start_col
     end
 
@@ -192,12 +169,11 @@ defmodule MingaEditor.RenderModel.Window.FoldSummaryTest do
         FoldSummary.append(
           "a = [\" ⋯ \"",
           [],
-          4,
           @colors,
           {"]", [Span.from_face(Face.new(), 0, 1)]}
         )
 
-      assert text == "a = [\" ⋯ \"  ⋯  ]  3 lines"
+      assert text == "a = [\" ⋯ \"  ⋯  ]"
       assert FoldSummary.capsule_column(text) == capsule.start_col
     end
 

@@ -18,12 +18,14 @@ const (
 	foldTestCapsule = 0x4E5369
 )
 
-// foldTail returns the capsule and count spans the BEAM appends to a fold header whose capsule starts at col.
+// foldTail returns the spans the BEAM appends to a fold header whose capsule starts at col: the capsule, then the count
+// when count is not empty. Only a decoration fold has a count; a window fold's header ends with its capsule or closer.
 func foldTail(col uint16, count string) []generated.Span {
-	return []generated.Span{
-		{StartCol: col, EndCol: col + 3, FG: foldTestText, BG: foldTestCapsule},
-		{StartCol: col + 4, EndCol: col + 4 + uint16(len(count)), FG: foldTestMuted},
+	spans := []generated.Span{{StartCol: col, EndCol: col + 3, FG: foldTestText, BG: foldTestCapsule}}
+	if count == "" {
+		return spans
 	}
+	return append(spans, generated.Span{StartCol: col + 4, EndCol: col + 4 + uint16(len(count)), FG: foldTestMuted})
 }
 
 // renderFoldWindow draws one windowed pane and returns its rows as cells, writing a text grid when
@@ -55,11 +57,12 @@ func renderFoldWindow(t *testing.T, name string, rows []protocol.WindowRow, entr
 	return canvas
 }
 
-func TestFoldCapsuleIsATintedThreeCellBlockBeforeAMutedCount(t *testing.T) {
-	header := "def merge(a, b) do  ⋯  6 lines"
+func TestFoldCapsuleIsATintedThreeCellBlockBeforeItsCloser(t *testing.T) {
+	header := "def merge(a, b) do  ⋯  end"
 	rows := []protocol.WindowRow{
 		{ID: 1, ContentHash: 1, BufferLine: 28, SourceLines: 1, Text: "@spec merge(t(), t()) :: t()"},
-		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header, Spans: foldTail(19, "6 lines")},
+		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header,
+			Spans: append(foldTail(19, ""), generated.Span{StartCol: 23, EndCol: 26, FG: 0xCA9EE6})},
 		{ID: 3, ContentHash: 3, BufferLine: 36, SourceLines: 1, Text: "@doc false"},
 	}
 	entries := []protocol.GutterEntry{{BufferLine: 28}, {BufferLine: 29, DisplayType: 1, FoldEndLine: 35}, {BufferLine: 36}}
@@ -92,8 +95,12 @@ func TestFoldCapsuleIsATintedThreeCellBlockBeforeAMutedCount(t *testing.T) {
 	if cell := canvas.CellAt(text+18, 1); cell == nil || effectiveStyle(cell.Style, "", "").bg != "#414559" {
 		t.Errorf("the unpainted cell before the capsule is %+v; want the cursor line", cell)
 	}
-	if cell := canvas.CellAt(text+23, 1); cell == nil || effectiveStyle(cell.Style, "", "").fg != "#949cbb" || cell.Content != "6" {
-		t.Errorf("the count starts %+v; want 6 in the muted role", cell)
+	// A window fold draws no count: its closer, in the closing line's colours, ends the row.
+	if cell := canvas.CellAt(text+23, 1); cell == nil || effectiveStyle(cell.Style, "", "").fg != "#ca9ee6" || cell.Content != "e" {
+		t.Errorf("the closer starts %+v; want e in the keyword colour", cell)
+	}
+	if cell := canvas.CellAt(text+27, 1); cell != nil && cell.Content != " " && cell.Content != "" {
+		t.Errorf("the cell after the closer holds %q; want nothing", cell.Content)
 	}
 }
 

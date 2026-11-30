@@ -737,7 +737,7 @@ struct MouseInputTests {
             let spy = SpyEncoder()
             let view = try #require(makeView(spy: spy, factories: offscreenNativeTestFactories()))
             let header = GUIVisualRow(kind: .foldStart(sourceLines: 6), rowId: 1, bufLine: 0, contentHash: 1,
-                                      text: "def f do  ⋯  5 lines", spans: [])
+                                      text: "def f do  ⋯ ", spans: [])
             let content = try windowContent(
                 for: gutter, rows: [header],
                 scrollPresentation: GUIScrollPresentation(

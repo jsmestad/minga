@@ -20,7 +20,7 @@ import (
 )
 
 // foldScene is an unwrapped resident window of plain lines with one fold, from line first to line last, that the
-// BEAM closes and opens with one-row A2 frames. A closed header carries the capsule and the count as the BEAM sends them.
+// BEAM closes and opens with one-row A2 frames. A closed header carries the capsule as the BEAM sends it.
 type foldScene struct {
 	lines, first, last, viewport int
 	anchor                       uint32
@@ -37,17 +37,16 @@ func (s foldScene) shape(closed bool) []shapeRow {
 func (s foldScene) rows(closed bool) []protocol.WindowRow {
 	rows := shapeRows(1, s.shape(closed)...)
 	if closed {
-		rows[s.first] = capsuleHeader(rows[s.first], s.last-s.first)
+		rows[s.first] = capsuleHeader(rows[s.first])
 	}
 	return rows
 }
 
-// capsuleHeader appends the capsule and the count to a fold header the way the BEAM does.
-func capsuleHeader(row protocol.WindowRow, hidden int) protocol.WindowRow {
-	count := fmt.Sprintf("%d lines", hidden)
+// capsuleHeader appends the capsule to a window fold header the way the BEAM does; a window fold draws no count.
+func capsuleHeader(row protocol.WindowRow) protocol.WindowRow {
 	col := uint16(displayWidth(row.Text)) + 1
-	row.Text += "  ⋯  " + count
-	row.Spans = foldTail(col, count)
+	row.Text += "  ⋯ "
+	row.Spans = foldTail(col, "")
 	row.ContentHash += 1_000_000
 	return row
 }
@@ -203,7 +202,7 @@ func TestFoldRevealUnrollsAndRollsUpWholeRowsOnTheSpring(t *testing.T) {
 	}
 }
 
-// stripCapsule drops the capsule and count, so a comparison sees only which rows show.
+// stripCapsule drops the capsule, so a comparison sees only which rows show.
 func stripCapsule(frame []string) []string {
 	out := make([]string, len(frame))
 	for i, line := range frame {
@@ -784,16 +783,15 @@ func TestFoldRevealPaintsRowsTheCommittedListHidesBesideLegacyIndentGuides(t *te
 	}
 }
 
-// A header's closer and count fade with its capsule; its own line keeps its colours. The closer's spans cover all of
-// its cells, so a closer in the default colour fades from the text colour.
-func TestFoldTailFadeTakesTheCloserAndTheCountWithTheCapsule(t *testing.T) {
-	row := protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end;  6 lines",
+// A header's closer fades with its capsule; its own line keeps its colours. The closer's spans cover all of its cells,
+// so a closer in the default colour fades from the text colour.
+func TestFoldTailFadeTakesTheCloserWithTheCapsule(t *testing.T) {
+	row := protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end;",
 		Spans: []protocol.Span{
 			{StartCol: 0, EndCol: 3, FG: 0xCA9EE6},
 			{StartCol: 19, EndCol: 22, FG: foldTestText, BG: foldTestCapsule},
 			{StartCol: 23, EndCol: 26, FG: 0xCA9EE6},
 			{StartCol: 26, EndCol: 27},
-			{StartCol: 29, EndCol: 36, FG: foldTestMuted},
 		}}
 	tones := foldTones{background: 0x101010, text: 0xF0F0F0}
 	faded := fadeFoldTail(row, tones, 0)

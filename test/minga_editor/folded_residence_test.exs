@@ -41,7 +41,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(window.rows) == @lines
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header - 1) =~ "line 9"
     assert screen_row(ctx, header + 1) =~ "line 31"
@@ -53,7 +53,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     send_keys_sync(ctx, "10j")
     assert buffer_cursor(ctx) == {10, 0}
     {header_row, _col} = screen_cursor(ctx)
-    assert screen_row(ctx, header_row) =~ "line 10  ⋯  20 lines"
+    assert screen_row(ctx, header_row) =~ ~r/line 10  ⋯\s*$/
 
     send_keys_sync(ctx, "j")
     assert buffer_cursor(ctx) == {31, 0}
@@ -86,7 +86,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     row = Enum.find_index(screen_rows(ctx), &(&1 =~ "hello below"))
     assert row != nil
     assert screen_row(ctx, row + 1) =~ "line 35"
-    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert length(frontend_window(ctx).rows) == @lines + 1
   end
 
@@ -100,13 +100,13 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(window.rows) == @lines + 1
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
     assert screen_row(ctx, 1) =~ "on top"
   end
 
-  test "a change among the lines a fold hides updates its header and nothing else on screen" do
+  test "a change among the lines a fold hides keeps them hidden and changes nothing else on screen" do
     ctx = start_folded()
     buffer = editor_state(ctx).workspace.buffers.active
     before = screen_rows(ctx)
@@ -121,7 +121,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(window.rows) == @lines + 1
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10  ⋯  21 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
     refute Enum.any?(screen_rows(ctx), &(&1 =~ "added inside"))
@@ -172,7 +172,7 @@ defmodule MingaEditor.FoldedResidenceTest do
 
     # A line inside the fold shows the fold's header on top.
     send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 20})
-    assert screen_row(ctx, 1) =~ "line 10  ⋯  20 lines"
+    assert screen_row(ctx, 1) =~ ~r/line 10  ⋯\s*$/
     assert frontend_window(ctx).geometry.viewport.top == 10
   end
 
@@ -186,7 +186,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(frontend_window(ctx).rows) == @lines
 
     send_keys_sync(ctx, "zM")
-    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert length(frontend_window(ctx).rows) == @lines
     assert frontend_window(ctx).sequential_rows
   end
@@ -253,10 +253,10 @@ defmodule MingaEditor.FoldedResidenceTest do
       send_keys_sync(ctx, "za")
       rows = screen_rows(ctx)
       assert Enum.any?(rows, &(&1 =~ ~r/line 11\s*$/))
-      refute Enum.any?(rows, &(&1 =~ "20 lines"))
+      refute Enum.any?(rows, &(&1 =~ "line 10  ⋯"))
 
       send_keys_sync(ctx, "za")
-      assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+      assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
       assert buffer_cursor(ctx) == {10, 0}
     end
 
@@ -268,7 +268,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       send_keys_sync(ctx, "zc")
 
       assert buffer_cursor(ctx) == {10, 0}
-      header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10  ⋯  20 lines"))
+      header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
       assert header != nil
       assert screen_cursor(ctx) |> elem(0) == header
     end
