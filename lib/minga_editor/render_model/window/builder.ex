@@ -1895,6 +1895,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       prev: %{},
       prev_wrap: %{},
       compose_fp: 0,
+      compose_base_fp: 0,
       line_identity: line_identity,
       decoration_slots: %{}
     }
