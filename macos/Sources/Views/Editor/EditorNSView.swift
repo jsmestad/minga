@@ -928,25 +928,43 @@ final class EditorNSView: MTKView {
     /// A window's newly committed content is compared with the content it drew last. Newer content for the animating window ends the transition at its final state, and may start the next one.
     private func advanceFoldTransition(snapshot: CommittedEditorSnapshot, localScroll: LocalScrollPresentation?) -> FoldMotionFrame? {
         let now = CACurrentMediaTime()
-        if let transition = foldTransition,
-           !transition.continues(with: snapshot.content(for: transition.windowId)) || transition.isFinished(at: now) {
-            foldTransition = nil
-        }
+        var active = runningFoldTransition(in: snapshot, at: now)
+        var watched: [UInt16: GUIWindowContent] = [:]
         for surface in snapshot.surfaces {
+            let windowId = surface.windowId
             let content = surface.content
-            if foldTransition == nil, let previous = foldWatchedContents[surface.windowId],
-               previous.renderIdentity != content.renderIdentity {
-                foldTransition = FoldTransition.begin(
-                    from: previous, to: content, at: now,
-                    localMotion: localScroll?.windowId == surface.windowId || isSelectionDragActive
-                        || thumbDragSession?.windowId == surface.windowId,
-                    reduceMotion: !scrollAnimateEnabled
-                )
+            if active == nil {
+                active = startedFoldTransition(windowId: windowId, content: content, at: now, localScroll: localScroll)
             }
-            foldWatchedContents[surface.windowId] = content
+            watched[windowId] = content
         }
-        foldWatchedContents = foldWatchedContents.filter { snapshot.windowIds.contains($0.key) }
-        return foldTransition?.frame(at: now)
+        foldWatchedContents = watched
+        foldTransition = active
+        guard let active else { return nil }
+        return active.frame(at: now)
+    }
+
+    /// The transition in progress, or nil once its time is up or newer content arrived for its window.
+    ///
+    /// These steps are separate functions with plain locals on purpose: one function that read and wrote `foldTransition` inside the loop crashed the optimizer of Swift 6.2.4 (the CopyToBorrowOptimization pass) in optimized builds.
+    private func runningFoldTransition(in snapshot: CommittedEditorSnapshot, at now: CFTimeInterval) -> FoldTransition? {
+        guard let transition = foldTransition else { return nil }
+        if transition.isFinished(at: now) { return nil }
+        let content = snapshot.content(for: transition.windowId)
+        if !transition.continues(with: content) { return nil }
+        return transition
+    }
+
+    /// A new transition for a window whose content changed since its last draw, when the change is one fold opening or closing.
+    private func startedFoldTransition(
+        windowId: UInt16, content: GUIWindowContent, at now: CFTimeInterval, localScroll: LocalScrollPresentation?
+    ) -> FoldTransition? {
+        guard let previous = foldWatchedContents[windowId] else { return nil }
+        if previous.renderIdentity == content.renderIdentity { return nil }
+        let scrolling = localScroll?.windowId == windowId
+        let dragging = isSelectionDragActive || thumbDragSession?.windowId == windowId
+        return FoldTransition.begin(
+            from: previous, to: content, at: now, localMotion: scrolling || dragging, reduceMotion: !scrollAnimateEnabled)
     }
 
     /// Ends a fold transition at its final state: the next draw shows the committed frame.
