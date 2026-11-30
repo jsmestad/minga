@@ -394,6 +394,33 @@ jobs:
       - name: Install pinned XcodeGen
         run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
 
+      - &configure-xcode-compiler-cache
+        name: Configure Xcode compiler cache
+        id: compiler-cache
+        run: |
+          xcodebuild -version
+          xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
+          test -n "$xcode_build"
+          echo "xcode-build=$xcode_build" >> "$GITHUB_OUTPUT"
+          runner_temp=$(cd "$RUNNER_TEMP" && pwd -P)
+          cat > "$runner_temp/compiler-cache.xcconfig" <<EOF
+          COMPILATION_CACHE_ENABLE_CACHING = YES
+          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+          COMPILATION_CACHE_CAS_PATH = $runner_temp/xcode-compiler-cas
+          COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
+          COMPILATION_CACHE_LIMIT_SIZE = 1G
+          EOF
+          echo "XCODE_XCCONFIG_FILE=$runner_temp/compiler-cache.xcconfig" >> "$GITHUB_ENV"
+
+      # PreviewHost still builds and links on every run. Do not cache DerivedData or the app bundle.
+      - name: Restore PreviewHost compiler results
+        id: previewhost-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/xcode-compiler-cas
+          key: previewhost-xcode-cas-v1-${{ runner.arch }}-${{ steps.compiler-cache.outputs.xcode-build }}-${{ hashFiles('macos/**', '.tool-versions', 'docs/protocol_schema.toml', 'mix/protocol_generator.ex', 'mix/tasks/protocol.gen.ex', 'scripts/install_xcodegen') }}
+          restore-keys: previewhost-xcode-cas-v1-${{ runner.arch }}-${{ steps.compiler-cache.outputs.xcode-build }}-
+
       - name: Download transcripts
         uses: actions/download-artifact@v4
         with:
@@ -414,6 +441,13 @@ jobs:
             ${{ runner.temp }}/storyboard/renders/**/macos-*
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save PreviewHost compiler results
+        if: github.event_name == 'push' && steps.previewhost-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/xcode-compiler-cas
+          key: ${{ steps.previewhost-cache.outputs.cache-primary-key }}
 
   storyboard-renders:
     # The hard render gate (#4036): every frame matches its committed baseline, every built scenario has one, and a
@@ -810,21 +844,7 @@ jobs:
       - name: Install pinned XcodeGen
         run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
 
-      - name: Configure Xcode compiler cache
-        id: compiler-cache
-        run: |
-          xcodebuild -version
-          xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
-          test -n "$xcode_build"
-          echo "xcode-build=$xcode_build" >> "$GITHUB_OUTPUT"
-          cat > "$RUNNER_TEMP/compiler-cache.xcconfig" <<EOF
-          COMPILATION_CACHE_ENABLE_CACHING = YES
-          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
-          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/xcode-compiler-cas
-          COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
-          COMPILATION_CACHE_LIMIT_SIZE = 1G
-          EOF
-          echo "XCODE_XCCONFIG_FILE=$RUNNER_TEMP/compiler-cache.xcconfig" >> "$GITHUB_ENV"
+      - *configure-xcode-compiler-cache
 
       # Restore compiler results only. Xcode builds and links fresh apps, bundles, and test plans on every runner.
       - name: Cache Xcode compiler results
