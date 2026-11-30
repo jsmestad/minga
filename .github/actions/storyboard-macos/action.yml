@@ -1,0 +1,68 @@
+name: Storyboard macOS replay
+description: Draw the recorded transcripts through the production decoder, ContentView and Metal editor in PreviewHost
+inputs:
+  xcode-build:
+    description: Verified Xcode build version for the compiler cache key
+    required: true
+  source-hash:
+    description: PreviewHost source fingerprint taken before the macOS lanes ran
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-macos-beam
+
+    - run: mix deps.get
+      shell: bash
+
+    - name: Install pinned XcodeGen
+      shell: bash
+      run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
+
+    # PreviewHost still builds and links on every run. Do not cache DerivedData or the app bundle.
+    - name: Restore PreviewHost compiler results
+      id: previewhost-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/previewhost-compiler-cas
+        key: previewhost-xcode-cas-v1-${{ runner.arch }}-${{ inputs.xcode-build }}-${{ inputs.source-hash }}
+        restore-keys: previewhost-xcode-cas-v1-${{ runner.arch }}-${{ inputs.xcode-build }}-
+
+    - name: Download transcripts
+      uses: actions/download-artifact@v4
+      with:
+        name: storyboard-tui
+        path: ${{ runner.temp }}/storyboard
+
+    - name: Draw the macOS frames
+      env:
+        STORYBOARD_DERIVED_DATA: ${{ runner.temp }}/storyboard-derived
+      shell: bash
+      run: |
+        runner_temp=$(cd "$RUNNER_TEMP" && pwd -P)
+        cat > "$runner_temp/previewhost-cache.xcconfig" <<EOF
+        COMPILATION_CACHE_ENABLE_CACHING = YES
+        COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
+        COMPILATION_CACHE_CAS_PATH = $runner_temp/previewhost-compiler-cas
+        COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
+        COMPILATION_CACHE_LIMIT_SIZE = 1G
+        EOF
+        XCODE_XCCONFIG_FILE="$runner_temp/previewhost-cache.xcconfig" \
+          python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard" --interactive-tooltip
+
+    - name: Upload macOS frames
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: storyboard-macos
+        overwrite: ${{ github.run_attempt != '1' }}
+        path: ${{ runner.temp }}/storyboard/renders/**/macos-*
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Save PreviewHost compiler results
+      if: github.event_name == 'push' && steps.previewhost-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/previewhost-compiler-cas
+        key: ${{ steps.previewhost-cache.outputs.cache-primary-key }}
