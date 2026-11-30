@@ -1059,10 +1059,11 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end
   end
 
-  # A full rebuild of a large document composes its lines in chunks on every scheduler (ParallelRows). Each logical
-  # line composes and wraps alone from its text, highlight segments and buffer line, so the chunks' rows are the rows
-  # one run gives. Only the font registry carries from line to line: a chunk that registers a new font family could number it
-  # differently, so then the document is built in one run instead.
+  # A full rebuild of a large document composes its lines in chunks on every scheduler (ParallelRows).
+  # Each logical line composes and wraps alone from its text, highlight segments and buffer line.
+  # So the chunks' rows are the rows one run gives.
+  # Only the font registry carries from line to line.
+  # A chunk that registers a new font family could number it differently, so then the document is built in one run.
   @spec build_entries_in_parallel(
           [String.t()],
           non_neg_integer(),

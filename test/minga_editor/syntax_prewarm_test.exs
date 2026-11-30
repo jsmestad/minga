@@ -7,6 +7,7 @@ defmodule MingaEditor.SyntaxPrewarmTest do
     @moduledoc false
     use GenServer
 
+    @spec start_link([String.t()]) :: GenServer.on_start()
     def start_link(files), do: GenServer.start_link(__MODULE__, files)
     @impl true
     def init(files), do: {:ok, files}

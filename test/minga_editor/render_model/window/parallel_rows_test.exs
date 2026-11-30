@@ -22,9 +22,8 @@ defmodule MingaEditor.RenderModel.Window.ParallelRowsTest do
     assert Enum.flat_map(results, &elem(&1, 1)) == lines
     assert results |> Enum.map(&elem(&1, 0)) |> hd() == 5
 
-    assert Enum.all?(results, fn {_line, chunk} ->
-             length(chunk) >= 100 or chunk == elem(List.last(results), 1)
-           end)
+    {full, [_last]} = Enum.split(results, -1)
+    assert Enum.all?(full, fn {_line, chunk} -> Enum.count_until(chunk, 100) == 100 end)
   end
 
   test "an empty document has no chunks" do

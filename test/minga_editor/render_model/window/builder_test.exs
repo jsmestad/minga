@@ -811,9 +811,9 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       parallel = hydrated_rows_with_keywords(lines, false)
       one_run = hydrated_rows_with_keywords(Enum.take(lines, 1000), false)
 
-      assert length(parallel) == 1200
-      assert length(one_run) == 1000
       assert Enum.take(parallel, 1000) == one_run
+      assert {_hash, %{row: %{text: "plain 1199"}}} = Enum.at(parallel, 1199)
+      assert Enum.at(parallel, 1200) == nil
 
       assert Enum.all?(Enum.take_every(parallel, 5), fn {_hash, entry} ->
                has_span?(entry.row, 0, 3)
@@ -833,7 +833,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       parallel = hydrated_rows_with_keywords(lines, true)
       one_run = hydrated_rows_with_keywords(Enum.take(lines, 1000), true)
 
-      assert length(parallel) > 1200
+      assert Enum.count_until(parallel, 1201) > 1200
       assert Enum.take(parallel, length(one_run)) == one_run
     end
 
@@ -2079,8 +2079,8 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
     assert model.indent_guides.guide_cols == Enum.map(guides, & &1.col)
   end
 
-  # Hydrates a resident store for `lines`, wrapped or not, with a keyword span over the first three bytes of every line, and returns
-  # each row's content hash and row in document order.
+  # Hydrates a resident store for `lines`, wrapped or not, with a keyword span over the first three bytes of each line.
+  # Returns each row's content hash and row in document order.
   defp hydrated_rows_with_keywords(lines, wrap?) do
     content = Enum.join(lines, "\n")
     state = gui_state(rows: 12, cols: 40, content: content)
