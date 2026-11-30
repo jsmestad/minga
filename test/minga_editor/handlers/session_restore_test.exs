@@ -2,7 +2,6 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
   # Uses the application-wide buffer supervisor and event registry while restoring real file buffers.
   use ExUnit.Case, async: false
 
-  alias Minga.Parser.EventCorrelation
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
   alias Minga.Language.Highlight.Span
@@ -47,25 +46,18 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
 
     assert Manager.buffer_id(second_buffer, restored.parser.parser_manager) > 0
 
-    {with_names, []} =
-      HighlightHandler.handle(
-        restored,
-        {:minga_highlight, {:highlight_names, second_buffer, ["keyword"]}}
-      )
-
+    # The buffer publishes the parse result of its text, names and records together, after the restore.
     lines = LineSpansEncoder.encode([Span.new(0, 9, 0)], File.read!(second_path))
+    {_version, sequence} = Minga.Buffer.sync_revision(second_buffer)
 
-    %EventCorrelation{} =
-      registered =
-      with_names |> HighlightSync.get_highlight(second_buffer) |> Highlight.parser_correlation()
-
-    parse = %{registered | version: registered.version + 1}
+    event = %Minga.Events.BufferSyntaxEvent{
+      buffer: second_buffer,
+      syntax: Minga.Test.HighlightFixture.publication(["keyword"], lines, sequence),
+      deltas: []
+    }
 
     {with_spans, _effects} =
-      HighlightHandler.handle(
-        with_names,
-        {:minga_highlight, {:buffer_event, second_buffer, parse, {:highlight_line_spans, lines}}}
-      )
+      HighlightHandler.handle(restored, {:minga_event, :buffer_syntax_changed, event})
 
     switched = MingaEditor.TabWorkflow.switch(with_spans, second_tab.id)
     highlight = HighlightSync.get_highlight(switched, second_buffer)

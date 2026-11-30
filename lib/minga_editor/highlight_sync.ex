@@ -2,8 +2,7 @@ defmodule MingaEditor.HighlightSync do
   @moduledoc """
   Synchronizes syntax highlighting between the editor and the tree-sitter parser process.
 
-  Handles sending language/query/parse commands to the parser and processing
-  highlight response events back into editor state.
+  Registers buffers with the parser and keeps the Editor's presentation copy of each buffer's syntax. The buffer process owns the syntax; the copy follows its edits and adopts what the buffer publishes (`MingaEditor.UI.Highlight.adopt/3`).
   """
 
   alias Minga.Buffer
@@ -274,11 +273,11 @@ defmodule MingaEditor.HighlightSync do
         nil -> Highlight.from_theme(state.appearance.theme)
         syntax -> Highlight.new(syntax)
       end
-      |> Highlight.correlate(correlation)
 
     state =
       state
       |> forget_replaced_registration(buf_pid, correlation)
+      |> record_registration(buf_pid, correlation)
       |> put_highlight(buf_pid, highlight)
 
     case custom_syntax do
@@ -305,13 +304,28 @@ defmodule MingaEditor.HighlightSync do
   @spec forget_replaced_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
           EditorState.t()
   defp forget_replaced_registration(state, buf_pid, correlation) do
-    highlight = Map.get(state.parser.highlighting.highlights, buf_pid)
-
-    if highlight != nil and Highlight.parser_generation(highlight) == correlation.generation do
+    if MingaEditor.State.Parser.registration_generation(state.parser, buf_pid) ==
+         correlation.generation do
       state
     else
       %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buf_pid)}
     end
+  end
+
+  # Fold ranges, conceals and injected regions are taken only for this registration, from parses no older than the
+  # one the reply names. The buffer's syntax is the buffer's own and arrives on :buffer_syntax_changed.
+  @spec record_registration(EditorState.t(), pid(), Minga.Parser.EventCorrelation.t()) ::
+          EditorState.t()
+  defp record_registration(state, buf_pid, correlation) do
+    parser =
+      MingaEditor.State.Parser.record_registration(
+        state.parser,
+        buf_pid,
+        correlation.generation,
+        correlation.version
+      )
+
+    %{state | parser: parser}
   end
 
   # A buffer that had a highlight loses everything its parses produced: injected regions, folds and conceals. The
@@ -323,8 +337,13 @@ defmodule MingaEditor.HighlightSync do
     :ok = ParserManager.unregister_buffer(buffer, state.parser.parser_manager)
 
     # Face overrides belong to the buffer, not to its parses, so they stay.
+    parser =
+      state.parser
+      |> MingaEditor.State.Parser.forget_injection_ranges(buffer)
+      |> MingaEditor.State.Parser.forget_registration(buffer)
+
     state =
-      %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buffer)}
+      %{state | parser: parser}
       |> put_highlight(buffer, Highlight.from_theme(state.appearance.theme))
 
     if had_presentation?,

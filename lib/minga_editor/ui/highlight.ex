@@ -6,7 +6,7 @@ defmodule MingaEditor.UI.Highlight do
 
   ## The line store
 
-  `put_line_spans/3` keeps the records of one parse result. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and a result is compared line by line only when it was parsed from that sequence. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. `Minga.Buffer.Syntax` owns these transitions; the functions here pass the parser's correlation into it.
+  The buffer process owns its syntax and decides which parse result is current; the Editor keeps this presentation copy. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and `adopt/3` takes each publication of the buffer's syntax, carried through the buffer's edits since it to the copy's sequence and compared line by line, so only lines whose records changed are stamped. A publication ahead of the copy is held until the copy has followed the edits up to it. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. `Minga.Buffer.Syntax` owns these transitions.
 
   ## The semantic layer
 
@@ -18,7 +18,6 @@ defmodule MingaEditor.UI.Highlight do
   alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.LineSpans.Record
-  alias Minga.Parser.EventCorrelation
   alias MingaEditor.UI.Face.Registry, as: FaceRegistry
   alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.UI.Theme
@@ -28,7 +27,8 @@ defmodule MingaEditor.UI.Highlight do
     :syntax,
     :theme,
     :face_registry,
-    semantic: nil
+    semantic: nil,
+    pending: nil
   ]
 
   @typedoc "Highlight state for a buffer."
@@ -36,7 +36,8 @@ defmodule MingaEditor.UI.Highlight do
           syntax: Syntax.t(),
           theme: Theme.syntax(),
           face_registry: FaceRegistry.t(),
-          semantic: SemanticLayer.t() | nil
+          semantic: SemanticLayer.t() | nil,
+          pending: {Syntax.t(), Syntax.deltas()} | nil
         }
 
   @typedoc """
@@ -97,71 +98,12 @@ defmodule MingaEditor.UI.Highlight do
   @spec capture_names(t()) :: tuple()
   def capture_names(%__MODULE__{syntax: syntax}), do: Syntax.capture_names(syntax)
 
-  @doc "Returns the parser registration generation this presentation is correlated with, or `nil`."
-  @spec parser_generation(t()) :: EventCorrelation.generation() | nil
-  def parser_generation(%__MODULE__{syntax: syntax}), do: Syntax.parser_generation(syntax)
-
-  @doc "Returns the correlation of the newest parse this presentation has heard from, or `nil`."
-  @spec parser_correlation(t()) :: EventCorrelation.t() | nil
-  def parser_correlation(%__MODULE__{syntax: syntax}),
-    do: syntax |> Syntax.parse() |> correlation()
-
-  @doc "Returns the correlation of the newest parse the parser said it finished, or `nil`."
-  @spec completed_parse(t()) :: EventCorrelation.t() | nil
-  def completed_parse(%__MODULE__{syntax: syntax}),
-    do: syntax |> Syntax.completed() |> correlation()
-
-  @spec correlation(Syntax.parse() | nil) :: EventCorrelation.t() | nil
-  defp correlation(nil), do: nil
-
-  defp correlation({generation, version, sequence}),
-    do: EventCorrelation.new(generation, version, sequence)
-
-  @doc "Stores the manager-owned correlation for parser events targeting this presentation."
-  @spec correlate(t(), EventCorrelation.t()) :: t()
-  def correlate(%__MODULE__{} = highlight, %EventCorrelation{} = correlation),
-    do: put_syntax(highlight, correlate_syntax(highlight.syntax, correlation))
-
-  @doc """
-  Records that the parser finished the parse `correlation` names: every result of that parse has been applied.
-  """
-  @spec complete_parse(t(), EventCorrelation.t()) :: t()
-  def complete_parse(%__MODULE__{} = highlight, %EventCorrelation{} = correlation) do
-    %EventCorrelation{generation: generation, version: version, sequence: sequence} = correlation
-    put_syntax(highlight, Syntax.complete_parse(highlight.syntax, generation, version, sequence))
-  end
-
   @doc """
   Returns whether the newest parse this presentation has heard from is complete, so no fold ranges, conceals or
   symbols of it are still on their way.
   """
   @spec parse_settled?(t()) :: boolean()
   def parse_settled?(%__MODULE__{syntax: syntax}), do: Syntax.parse_settled?(syntax)
-
-  @doc "Returns whether an event belongs to the current generation and is not stale."
-  @spec accepts_correlation?(t(), EventCorrelation.t()) :: boolean()
-  def accepts_correlation?(%__MODULE__{syntax: syntax}, %EventCorrelation{} = correlation),
-    do: Syntax.accepts_correlation?(syntax, correlation.generation, correlation.version)
-
-  @doc "Advances the accepted parser correlation after applying an event."
-  @spec accept_correlation(t(), EventCorrelation.t()) :: t()
-  def accept_correlation(%__MODULE__{} = highlight, %EventCorrelation{} = correlation),
-    do: put_syntax(highlight, correlate_syntax(highlight.syntax, correlation))
-
-  @spec correlate_syntax(Syntax.t(), EventCorrelation.t()) :: Syntax.t()
-  defp correlate_syntax(syntax, %EventCorrelation{} = correlation),
-    do:
-      Syntax.correlate(syntax, correlation.generation, correlation.version, correlation.sequence)
-
-  @doc """
-  Resets only parser-version correlation while preserving its registration generation.
-
-  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses
-  its version is not settled until it completes.
-  """
-  @spec reset_parser_version(t()) :: t()
-  def reset_parser_version(%__MODULE__{} = highlight),
-    do: put_syntax(highlight, Syntax.reset_parser_version(highlight.syntax))
 
   @doc """
   Rebuilds the theme and face registry from a new `MingaEditor.UI.Theme.t()`.
@@ -238,8 +180,31 @@ defmodule MingaEditor.UI.Highlight do
   A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity and `lines_changed_since/2` reports every line.
   """
   @spec apply_buffer_change(t(), EditDelta.t() | nil, Minga.Buffer.ChangeLog.sequence()) :: t()
-  def apply_buffer_change(%__MODULE__{} = hl, delta, sequence),
-    do: put_syntax(hl, Syntax.apply_buffer_change(hl.syntax, delta, sequence))
+  def apply_buffer_change(%__MODULE__{} = hl, delta, sequence) do
+    hl
+    |> put_syntax(Syntax.apply_buffer_change(hl.syntax, delta, sequence))
+    |> adopt_pending()
+  end
+
+  @doc """
+  Adopts a publication of the buffer's syntax, with `deltas`, the buffer's edits since the publication's sequence when it published (`Minga.Buffer.Syntax.adopt/3`).
+
+  The copy decides nothing about which result is current: the buffer did. A publication ahead of the copy, because a `:buffer_changed` the buffer queued before it has not reached the copy yet, is held and adopted when `apply_buffer_change/3` brings the copy up to it, or dropped if the copy passes the edits it carries. A publication the copy cannot align leaves the copy as it is. A newer publication replaces a held one.
+  """
+  @spec adopt(t(), Syntax.t(), Syntax.deltas()) :: t()
+  def adopt(%__MODULE__{} = hl, %Syntax{} = publication, deltas) do
+    case Syntax.adopt(hl.syntax, publication, deltas) do
+      {:adopted, syntax} -> %{hl | syntax: syntax, pending: nil}
+      :ahead -> %{hl | pending: {publication, deltas}}
+      :unaligned -> %{hl | pending: nil}
+    end
+  end
+
+  @spec adopt_pending(t()) :: t()
+  defp adopt_pending(%__MODULE__{pending: nil} = hl), do: hl
+
+  defp adopt_pending(%__MODULE__{pending: {publication, deltas}} = hl),
+    do: adopt(hl, publication, deltas)
 
   @doc """
   Returns the highlight a frame of the text at buffer change `sequence` paints from, without changing this one.
@@ -267,28 +232,6 @@ defmodule MingaEditor.UI.Highlight do
 
   defp follow_semantic(%__MODULE__{semantic: %SemanticLayer{} = layer} = hl, sequence, edits),
     do: %{hl | semantic: SemanticLayer.following(layer, sequence, edits)}
-
-  @doc """
-  Stores the per-line records of one parse result, sliced by `Minga.Parser.Protocol`.
-
-  The correlation's sequence says which text the parse read. A result for the text the store matches is compared line by line. A result for later text than the store has seen is taken whole, every line stamped, and the store adopts its sequence, so the buffer changes up to it that arrive afterwards are skipped. A result for earlier text is dropped. The first result always replaces an empty store, stamping every line.
-  """
-  @spec put_line_spans(t(), EventCorrelation.t(), LineSpans.lines()) :: t()
-  def put_line_spans(%__MODULE__{} = hl, %EventCorrelation{sequence: sequence}, lines),
-    do: put_syntax(hl, Syntax.put_line_spans(hl.syntax, sequence, lines))
-
-  @doc """
-  Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.
-
-  The parser manager sends this for a buffer it holds out of parsing because the parser died on it. Unlike a parse result it carries no text to compare with the store, so neither the change sequence nor the parser version can make it stale: every line's records go, the result counter advances so render caches see a new result, the store takes a new identity so every line is repainted, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The parse counts as settled, since nothing more is coming for it. A highlight correlated with another generation, such as a buffer registered again with another language, is left alone (`:foreign`).
-  """
-  @spec clear_syntax(t(), EventCorrelation.generation()) :: {:ok, t()} | :foreign
-  def clear_syntax(%__MODULE__{} = hl, generation) do
-    case Syntax.clear_syntax(hl.syntax, generation) do
-      {:ok, syntax} -> {:ok, put_syntax(hl, syntax)}
-      :foreign -> :foreign
-    end
-  end
 
   @spec put_syntax(t(), Syntax.t()) :: t()
   defp put_syntax(%__MODULE__{} = hl, %Syntax{} = syntax), do: %{hl | syntax: syntax}

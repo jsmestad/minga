@@ -364,6 +364,7 @@ defmodule MingaEditor do
     EventBus.subscribe(:buffer_closed, events_registry)
     EventBus.subscribe(:buffer_crashed, events_registry)
     EventBus.subscribe(:buffer_filetype_changed, events_registry)
+    EventBus.subscribe(:buffer_syntax_changed, events_registry)
 
     # Refresh file tree state when buffers, project files, git, diagnostics, or project roots change.
     EventBus.subscribe(:buffer_saved, events_registry)

@@ -10,7 +10,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias Minga.Editing.Search.Index
   alias Minga.Events.BufferChangedEvent
   alias Minga.Language.Highlight.Span, as: HighlightSpan
-  alias Minga.Parser.EventCorrelation
   alias Minga.Search.IndexOwner
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
@@ -56,14 +55,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  # Installs `spans` the way a parse result does, as per-line records.
+  # Installs `spans` the way the buffer's published parse result does, as per-line records.
   # The records are for the buffer's current text and change sequence.
-  defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
+  defp with_spans(%Highlight{} = highlight, buffer, _version, spans) do
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    correlation = EventCorrelation.new(make_ref(), version, sequence)
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
-
-    Highlight.put_line_spans(highlight, correlation, lines)
+    Minga.Test.HighlightFixture.put_lines(highlight, lines, sequence)
   end
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
@@ -96,21 +93,22 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     follow_edit(state, EditDelta.insertion(byte, {line, 0}, text, {line, byte_size(text)}))
   end
 
-  # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
-  # It sends the result's line spans under the parse's correlation.
+  # Delivers a parse result of the buffer's current text through the highlight handler, as the buffer publishes it.
   defp deliver_parse(%{editor: editor} = state, spans) do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    %EventCorrelation{} = registered = Highlight.parser_correlation(highlight)
-    correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
+    names = highlight |> Highlight.capture_names() |> Tuple.to_list()
+
+    event = %Minga.Events.BufferSyntaxEvent{
+      buffer: buffer,
+      syntax: Minga.Test.HighlightFixture.publication(names, lines, sequence),
+      deltas: []
+    }
 
     {editor, _effects} =
-      HighlightHandler.handle(
-        editor,
-        {:minga_highlight, {:buffer_event, buffer, correlation, {:highlight_line_spans, lines}}}
-      )
+      HighlightHandler.handle(editor, {:minga_event, :buffer_syntax_changed, event})
 
     %{state | editor: editor}
   end
@@ -2618,7 +2616,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
             editor.appearance.theme
             |> Highlight.from_theme()
             |> Highlight.put_names(["comment", "string"])
-            |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         end
         |> with_spans(buffer, version, spans)
 
@@ -2926,7 +2923,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         editor.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["comment", "string", "keyword"])
-        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         |> with_spans(buffer, 1, letter_spans(content))
 
       highlighting =
@@ -3638,8 +3634,27 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       on_exit(fn -> File.rm(path) end)
       :ok = BufferProcess.open(buffer, path)
 
-      # No buffer change reaches the editor: the parse result moves the parser's store, the layer stays behind.
+      # The unknown change reaches the parser's store before the parse result the buffer publishes after it. The
+      # tokens never hear of it: the layer stays behind.
       {_replacement_frame, state} = build_frame(state)
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+
+      highlighting =
+        Highlighting.put_highlight(
+          state.editor.parser.highlighting,
+          buffer,
+          state.editor.parser.highlighting.highlights
+          |> Map.fetch!(buffer)
+          |> Highlight.apply_buffer_change(nil, sequence)
+        )
+
+      state = %{
+        state
+        | editor: %{
+            state.editor
+            | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+          }
+      }
 
       state =
         deliver_parse(state, [
@@ -3662,7 +3677,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state = semantic_state()
       buffer = state.editor.workspace.buffers.active
       highlight = Map.fetch!(state.editor.parser.highlighting.highlights, buffer)
-      {:ok, cleared} = Highlight.clear_syntax(highlight, Highlight.parser_generation(highlight))
+      cleared = Minga.Test.HighlightFixture.withdraw(highlight)
       highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, cleared)
 
       editor = %{
@@ -3733,7 +3748,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         editor.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["comment", "string", "keyword"])
-        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         |> with_spans(buffer, 1, scroll_spans(content))
 
       highlighting =

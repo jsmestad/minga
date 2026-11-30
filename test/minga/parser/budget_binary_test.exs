@@ -8,6 +8,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
   # async: false: every test spawns the real minga-parser OS process through Port.open/2.
   use ExUnit.Case, async: false
 
+  alias Minga.Buffer.Syntax
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
@@ -34,6 +35,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
     events = :"budget_binary_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
     :ok = Events.subscribe(:log_message, events)
+    :ok = Events.subscribe(:buffer_syntax_changed, events)
     %{events: events}
   end
 
@@ -64,8 +66,13 @@ defmodule Minga.Parser.BudgetBinaryTest do
     assert syntax_off?(server, bad)
 
     # An edit does not hold the parser for another full budget: the buffer is not parsed again.
+    flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, byte_size(@deep_json), "[1, 2]\n")
     refute_receive {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}, 1_000
+
+    refute_received {:minga_event, :buffer_syntax_changed,
+                     %Events.BufferSyntaxEvent{buffer: ^bad}}
+
     assert syntax_off?(server, bad)
 
     # Registering it again, as reopening it or :reload-highlights does, parses the edited text.
@@ -146,16 +153,34 @@ defmodule Minga.Parser.BudgetBinaryTest do
     )
   end
 
-  # Highlight records for the buffer, then the parse_complete that says the parse delivered all of its results.
+  # The parse_complete that says the parse delivered all of its results, and the buffer's syntax settled on it with
+  # highlight records.
   defp assert_highlighted(buffer) do
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, correlation, {:highlight_line_spans, lines}}},
+    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
                    30_000
 
-    assert lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
+    syntax = await_settled(buffer)
+    assert Syntax.has_records?(syntax)
+  end
 
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, ^correlation, :parse_complete}},
+  defp await_settled(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    30_000
+
+    if Syntax.parse_settled?(syntax), do: syntax, else: await_settled(buffer)
+  end
+
+  # Every publication the buffer has made so far; the call returns after the buffer sent them.
+  defp flush_syntax(buffer) do
+    _ = Minga.Buffer.syntax(buffer)
+
+    receive do
+      {:minga_event, :buffer_syntax_changed, %Events.BufferSyntaxEvent{buffer: ^buffer}} ->
+        flush_syntax(buffer)
+    after
+      0 -> :ok
+    end
   end
 
   # Every unit of work written to the parser takes the next barrier ID.

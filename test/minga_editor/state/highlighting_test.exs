@@ -1,6 +1,7 @@
 defmodule MingaEditor.State.HighlightingTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Language.Highlight.Span
   alias Minga.Test.HighlightFixture
   alias MingaEditor.State.Highlighting
   alias MingaEditor.UI.Face.Registry
@@ -41,19 +42,20 @@ defmodule MingaEditor.State.HighlightingTest do
     highlight =
       Highlight.new()
       |> Highlight.put_names(["keyword"])
-      |> HighlightFixture.with_spans([], "", 2)
+      |> HighlightFixture.with_spans([Span.new(0, 1, 0)], "x", 2)
 
     source = Highlighting.put_highlight(%Highlighting{}, buffer, highlight)
     assert Highlighting.put_highlight(source, buffer, highlight).revisions == source.revisions
 
-    stale = HighlightFixture.with_spans(highlight, [], "", 1)
+    # A result the copy cannot carry to its sequence is not adopted.
+    stale = HighlightFixture.with_spans(highlight, [Span.new(0, 1, 0)], "x", 1)
     assert Highlighting.put_highlight(source, buffer, stale).revisions == source.revisions
 
     replacement =
       Highlighting.put_highlight(
         source,
         buffer,
-        HighlightFixture.with_spans(highlight, [], "", 2)
+        HighlightFixture.with_spans(highlight, [Span.new(0, 1, 0)], "x", 2)
       )
 
     refute replacement.revisions == source.revisions

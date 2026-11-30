@@ -159,8 +159,8 @@ defmodule MingaEditor.Commands.StructuralNavigationTest do
     editor_state = :sys.get_state(editor, @sync_timeout)
     _state_with_presentation = HighlightSync.setup_for_buffer(editor_state)
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _lines}}},
+    # The parser sends the buffer its highlights, then subscribers the parse's completion.
+    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
                    @sync_timeout
 
     {editor, buffer}

@@ -11,6 +11,7 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
   @moduletag timeout: 30_000
 
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Buffer.Syntax
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
@@ -18,7 +19,6 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
   alias Minga.Parser.InFlight
   alias Minga.Parser.Manager
   alias Minga.Protocol.Opcodes
-  alias MingaEditor.UI.Highlight
 
   @elixir %BufferConfig{language: "elixir"}
 
@@ -146,41 +146,43 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       parse_round(server, a, 1)
-      assert_received {:minga_highlight, {:buffer_event, ^a, first, {:highlight_line_spans, _}}}
+      {first_generation, first_version, _} = await_line_spans(a)
       id = Manager.buffer_id(a, server)
 
       reply = Manager.register_buffer_correlated(a, @elixir, server: server, label: "lib/a.ex")
 
       assert Manager.buffer_id(a, server) == id
       assert %EventCorrelation{generation: generation, version: 0} = reply
-      assert generation == first.generation
+      assert generation == first_generation
+      assert_receive {:syntax_delivered, ^a, {:registered, ^generation}}
       parse_round(server, a, 1)
-      assert_received {:minga_highlight, {:buffer_event, ^a, second, {:highlight_line_spans, _}}}
-      assert second.version > first.version
+      {^generation, second_version, _} = second = await_line_spans(a)
+      assert second_version > first_version
 
-      # A presentation correlated with the reply accepts the new parse's results.
-      assert Highlight.new()
-             |> Highlight.correlate(reply)
-             |> Highlight.accepts_correlation?(second)
+      # The buffer's syntax, started over by the registration, accepts the new parse's results.
+      assert {:accepted, _syntax} =
+               generation |> Syntax.for_registration() |> Syntax.accept_result(second, {}, 1)
     end
 
     test "with another configuration, it gets a new generation and is parsed", ctx do
       server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       parse_round(server, a, 1)
-      assert_received {:minga_highlight, {:buffer_event, ^a, first, {:highlight_line_spans, _}}}
+      {first_generation, _version, _sequence} = await_line_spans(a)
 
       reply =
         Manager.register_buffer_correlated(a, %BufferConfig{language: "json"}, server: server)
 
-      assert reply.generation != first.generation
+      assert reply.generation != first_generation
+      generation = reply.generation
+      assert_receive {:syntax_delivered, ^a, {:registered, ^generation}}
       {token, :full} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       # The old generation's tree is closed first; the parse follows it.
       answer_barrier(server)
       complete_parse(server, a)
-      assert_received {:minga_highlight, {:buffer_event, ^a, second, {:highlight_line_spans, _}}}
-      assert second.generation == reply.generation
+      assert {generation, _version, _sequence} = await_line_spans(a)
+      assert generation == reply.generation
     end
 
     # Reopening the file, :reload-highlights, a file type change and a new path all register the buffer again.
@@ -201,12 +203,14 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       {token, :full} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
       complete_parse(server, a)
-      assert_received {:minga_highlight, {:buffer_event, ^a, parsed, {:highlight_line_spans, _}}}
+      parsed = await_line_spans(a)
 
-      # The fresh presentation settles on the parse the registration scheduled.
-      assert Highlight.new()
-             |> Highlight.correlate(reply)
-             |> Highlight.accepts_correlation?(parsed)
+      # The buffer's syntax, started over by the registration, takes the parse the registration scheduled.
+      generation = reply.generation
+      assert_receive {:syntax_delivered, ^a, {:registered, ^generation}}
+
+      assert {:accepted, _syntax} =
+               generation |> Syntax.for_registration() |> Syntax.accept_result(parsed, {}, 1)
     end
   end
 
@@ -853,7 +857,17 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
       {:request_sync_snapshot, cursor, _manager, token} ->
         send(test, {:snapshot_requested, self(), cursor, token})
         relay(test)
+
+      {:deliver_syntax, delivery} ->
+        send(test, {:syntax_delivered, self(), delivery})
+        relay(test)
     end
+  end
+
+  # The parse of the next line spans the parser delivered to the buffer.
+  defp await_line_spans(buffer) do
+    assert_receive {:syntax_delivered, ^buffer, {:result, parse, {:line_spans, _lines}}}
+    parse
   end
 
   defp await_snapshot(buffer) do

@@ -20,6 +20,10 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
                         targets. We sample the Editor `message_queue_len` during
                         the run so the mailbox depth is recorded honestly and
                         later work can show it shrinking (AC 1, AC 4).
+    * `syntax_typing` — 220x60, typing into the middle of a 7,000-line Elixir
+                        buffer whose syntax is loaded (#4562), every tenth key
+                        Enter. The syntax is delivered to the buffer once, as a
+                        parse result, because CI has no native parser.
 
   When `MingaEditor.Agent.Ingest` is present (#2289), the producer feeds the
   Ingest coalescer (the real subscriber) and the Editor receives batched
@@ -39,6 +43,7 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
   background contention. The active fixture makes no provider HTTP requests.
 
   Set `MINGA_BENCH_TRANSCRIPT_WORK=1` to collect work counts instead of timing.
+  Set `MINGA_BENCH_SCENARIOS=syntax_typing,large_frame` to run only the named scenarios.
   """
 
   alias Minga.Buffer.Process, as: BufferProcess
@@ -62,6 +67,7 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
   Code.require_file("fixtures/active_session_provider.exs", __DIR__)
 
   Code.require_file("fixtures/transcript_work_probe.exs", __DIR__)
+  Code.require_file("fixtures/highlight_fixtures.exs", __DIR__)
   Code.require_file("fixtures/transcript_work_scenario.exs", __DIR__)
 
   @warmup_keys 20
@@ -88,7 +94,8 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
     scenarios = [
       small_frame: &scenario_small_frame/0,
       large_frame: &scenario_large_frame/0,
-      agent_stream: &scenario_agent_stream/0
+      agent_stream: &scenario_agent_stream/0,
+      syntax_typing: &scenario_syntax_typing/0
     ]
 
     scenarios =
@@ -102,6 +109,15 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
           ]
       else
         scenarios
+      end
+
+    scenarios =
+      case System.get_env("MINGA_BENCH_SCENARIOS") do
+        nil ->
+          scenarios
+
+        names ->
+          Keyword.take(scenarios, names |> String.split(",") |> Enum.map(&String.to_atom/1))
       end
 
     results =
@@ -132,6 +148,94 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
       warmup(ctx)
       measure_typing(ctx, fn ctx, seq -> send_key(ctx, ?a, seq) end)
     end)
+  end
+
+  # Typing into a 7,000-line Elixir buffer whose syntax is loaded: every key edits the buffer's syntax as well as its
+  # text, and every tenth key is Enter, which splices a line into the syntax store. The syntax is seeded once, as one
+  # parse result for the text before the first key, delivered to the buffer as the parser delivers one, because CI
+  # runs this benchmark without the native parser. No later result arrives, so the Editor's copy follows every key.
+  @syntax_lines 7_000
+  @syntax_line 3_500
+  @syntax_enter_every 10
+  @syntax_names [
+    "keyword",
+    "function",
+    "variable",
+    "string",
+    "comment",
+    "number",
+    "operator",
+    "type"
+  ]
+
+  @spec scenario_syntax_typing() :: map()
+  defp scenario_syntax_typing do
+    content = Minga.Bench.HighlightFixtures.build(:elixir, @syntax_lines).content
+
+    opts = [
+      width: 220,
+      height: 60,
+      capabilities: @gui_caps,
+      content: content,
+      file_path: "bench_syntax.ex"
+    ]
+
+    with_editor(opts, fn ctx ->
+      Enum.each(Integer.digits(@syntax_line), &send_key(ctx, ?0 + &1, 0))
+      _ = send_key(ctx, ?G, 0)
+      seed_syntax(ctx, content)
+      _ = send_key(ctx, ?o, 0)
+      Enum.each(1..@warmup_keys, fn _ -> send_key(ctx, ?a, 0) end)
+
+      measure_typing(ctx, fn ctx, seq ->
+        key = if rem(seq, @syntax_enter_every) == 0, do: 13, else: ?a
+        send_key(ctx, key, seq)
+      end)
+    end)
+  end
+
+  # One record per word of `content`, as a parse result for the buffer's text now.
+  @spec seed_syntax(map(), String.t()) :: :ok
+  defp seed_syntax(%{editor: editor, buffer: buffer}, content) do
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+    names = List.to_tuple(@syntax_names)
+
+    spans =
+      ~r/\w+/
+      |> Regex.scan(content, return: :index)
+      |> Enum.with_index()
+      |> Enum.map(fn {[{start, length}], index} ->
+        %Minga.Language.Highlight.Span{
+          start_byte: start,
+          end_byte: start + length,
+          capture_id: rem(index, tuple_size(names))
+        }
+      end)
+
+    lines = Minga.Test.LineSpansEncoder.encode(spans, content)
+
+    # The Editor shows the buffer's syntax once it has a highlight for it; with no parser, nothing registered one.
+    :sys.replace_state(editor, fn state ->
+      highlight = MingaEditor.UI.Highlight.from_theme(state.appearance.theme)
+      MingaEditor.HighlightSync.put_highlight(state, buffer, highlight)
+    end)
+
+    # The buffer takes the result as it takes the parser's, and publishes it to the Editor.
+    generation = make_ref()
+    parse = {generation, 1, sequence}
+    :ok = Minga.Buffer.deliver_syntax(buffer, {:registered, generation})
+    :ok = Minga.Buffer.deliver_syntax(buffer, {:result, parse, {:names, @syntax_names}})
+    :ok = Minga.Buffer.deliver_syntax(buffer, {:result, parse, {:line_spans, lines}})
+    :ok = Minga.Buffer.deliver_syntax(buffer, {:result, parse, :parse_complete})
+    _ = BufferProcess.sync_revision(buffer)
+    state = :sys.get_state(editor, 30_000)
+
+    unless MingaEditor.UI.Highlight.has_line_spans?(
+             MingaEditor.HighlightSync.get_highlight(state, buffer)
+           ),
+           do: raise("the Editor did not adopt the seeded syntax")
+
+    :ok
   end
 
   # Inter-token interval for the synthetic producer. ~6ms ≈ 160 tokens/sec, a
@@ -493,7 +597,11 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
     port_opts = if capabilities, do: [{:capabilities, capabilities} | port_opts], else: port_opts
     {:ok, port} = HeadlessPort.start_link(port_opts)
 
-    {:ok, buffer} = BufferProcess.start_link(content: document(), file_path: "bench_elixir.ex")
+    {:ok, buffer} =
+      BufferProcess.start_link(
+        content: Keyword.get_lazy(opts, :content, &document/0),
+        file_path: Keyword.get(opts, :file_path, "bench_elixir.ex")
+      )
 
     {:ok, generation} =
       MingaEditor.GenerationSupervisor.start_editor_generation_link(

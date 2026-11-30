@@ -39,6 +39,7 @@ defmodule Minga.Buffer.Process do
     ReviewRibbon,
     SaveIntent,
     Selection,
+    Syntax,
     UndoHistory,
     UndoPatch
   }
@@ -944,6 +945,47 @@ defmodule Minga.Buffer.Process do
       when (cursor == :full or (is_integer(cursor) and cursor >= 0)) and is_pid(reply_to) and
              is_reference(token) do
     send(server, {:request_sync_snapshot, cursor, reply_to, token})
+    :ok
+  end
+
+  @typedoc """
+  What the parser tells a buffer about its syntax, as plain data (`Syntax.parse()` names a parse):
+
+    * `{:registered, generation}`: a new parser registration; the syntax starts over empty.
+    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, :parse_complete}`: output of one parse.
+    * `{:unavailable, generation}`: the parser turned the registration's syntax off.
+    * `:parser_restarted`: a new parser program counts versions from 1 again.
+    * `:unregistered`: the parser forgot the buffer.
+  """
+  @type syntax_delivery ::
+          {:registered, reference()}
+          | {:result, Syntax.parse(),
+             {:names, [String.t()]}
+             | {:line_spans, Minga.Language.Highlight.LineSpans.lines()}
+             | :parse_complete}
+          | {:unavailable, reference()}
+          | :parser_restarted
+          | :unregistered
+
+  @doc """
+  Delivers parser output for the buffer's syntax. The buffer decides what is current and publishes `:buffer_syntax_changed` when its syntax changes.
+
+  One sender delivers in order, so a registration reaches the buffer before the results of the parse it schedules.
+  """
+  @spec deliver_syntax(GenServer.server(), syntax_delivery()) :: :ok
+  def deliver_syntax(server, delivery) do
+    send(server, {:deliver_syntax, delivery})
+    :ok
+  end
+
+  @doc "Returns the buffer's accepted syntax, its records at the sequence they were parsed from."
+  @spec syntax(GenServer.server()) :: Syntax.t()
+  def syntax(server), do: GenServer.call(server, :syntax)
+
+  @doc "Asks the buffer to publish its syntax again on `:buffer_syntax_changed`, without waiting for it."
+  @spec request_syntax(GenServer.server()) :: :ok
+  def request_syntax(server) do
+    send(server, :republish_syntax)
     :ok
   end
 
@@ -2911,6 +2953,8 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call(:syntax, _from, state), do: {:reply, state.syntax, state}
+
   def handle_call(:sync_revision, _from, state) do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
   end
@@ -3612,6 +3656,14 @@ defmodule Minga.Buffer.Process do
       send(reply_to, {:buffer_lines, tag, :stale})
     end
 
+    {:noreply, state}
+  end
+
+  def handle_info({:deliver_syntax, delivery}, state),
+    do: {:noreply, receive_syntax(state, delivery)}
+
+  def handle_info(:republish_syntax, state) do
+    publish_syntax(state)
     {:noreply, state}
   end
 
@@ -4588,6 +4640,85 @@ defmodule Minga.Buffer.Process do
     )
 
     :ok
+  end
+
+  # The buffer alone decides which parse result is current. A syntax that changed is published at once: this is a
+  # handle_info turn, so no caller waits on it, and every :buffer_changed of the edits up to now was queued before it.
+  @spec receive_syntax(state(), syntax_delivery()) :: state()
+  defp receive_syntax(state, delivery) do
+    case next_syntax(state, delivery) do
+      {:accepted, syntax} ->
+        state = %{state | syntax: syntax}
+        publish_syntax(state)
+        state
+
+      :ahead ->
+        Minga.Log.warning(
+          :editor,
+          "Buffer: a parse result for text the buffer never held was dropped: #{inspect(elem(delivery, 1))}"
+        )
+
+        state
+
+      _stale ->
+        state
+    end
+  end
+
+  @spec next_syntax(state(), syntax_delivery()) ::
+          {:accepted, Syntax.t()} | :stale | :ahead | :foreign
+  defp next_syntax(_state, {:registered, generation}),
+    do: {:accepted, Syntax.for_registration(generation)}
+
+  defp next_syntax(state, {:result, parse, {:names, names}}),
+    do: Syntax.accept_names(state.syntax, parse, names)
+
+  defp next_syntax(state, {:result, parse, {:line_spans, lines}}),
+    do:
+      Syntax.accept_result(
+        state.syntax,
+        parse,
+        lines,
+        ChangeLog.sequence(state.change_log)
+      )
+
+  defp next_syntax(state, {:result, parse, :parse_complete}),
+    do: Syntax.accept_completion(state.syntax, parse)
+
+  defp next_syntax(state, {:unavailable, generation}) do
+    case Syntax.clear_syntax(state.syntax, generation) do
+      {:ok, syntax} -> {:accepted, syntax}
+      :foreign -> :foreign
+    end
+  end
+
+  defp next_syntax(state, :parser_restarted),
+    do: {:accepted, Syntax.reset_parser_version(state.syntax)}
+
+  defp next_syntax(_state, :unregistered), do: {:accepted, Syntax.new()}
+
+  # The publication carries the edits since the records' sequence, so a subscriber can carry them to the text it has.
+  @spec publish_syntax(state()) :: :ok
+  defp publish_syntax(state) do
+    Events.broadcast(
+      :buffer_syntax_changed,
+      %Events.BufferSyntaxEvent{
+        buffer: self(),
+        syntax: state.syntax,
+        deltas: syntax_deltas(state)
+      },
+      state.events_registry
+    )
+  end
+
+  @spec syntax_deltas(state()) :: Syntax.deltas()
+  defp syntax_deltas(%{syntax: %Syntax{lines: nil}}), do: []
+
+  defp syntax_deltas(state) do
+    case ChangeLog.changes_since(state.change_log, Syntax.sequence(state.syntax)) do
+      {:ok, _sequence, deltas} -> deltas
+      {:reset_required, _sequence} -> :unavailable
+    end
   end
 
   # Defers a :buffer_changed broadcast with delta and source to a

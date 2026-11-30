@@ -4,8 +4,11 @@ defmodule Minga.Parser.EventRouter do
 
   The manager supplies synchronization work and installs the returned values.
   Parser buffer IDs never escape to editor presentation.
+
+  A buffer's syntax output (capture names, line spans and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current. Fold ranges, conceals and injection ranges, and the completion as a wake-up, go to subscribers as `{:buffer_event, buffer, correlation, payload}`.
   """
 
+  alias Minga.Buffer
   alias Minga.Language.Grammar
   alias Minga.Log
   alias Minga.Parser.Budgets
@@ -375,19 +378,30 @@ defmodule Minga.Parser.EventRouter do
     with buffer_pid when is_pid(buffer_pid) <- BufferRegistry.resolve(buffers, buffer_id),
          {:ok, registration} <- BufferRegistry.fetch(buffers, buffer_pid),
          {:ok, correlation} <- BufferRegistration.correlation_for(registration, version) do
-      broadcast_buffer_event(subscribers, event, buffer_pid, correlation)
+      route_buffer_event(subscribers, strip_editor_identity(event), buffer_pid, correlation)
     end
 
     :ok
   end
 
+  @spec route_buffer_event(%{pid() => reference()}, term(), pid(), EventCorrelation.t()) :: :ok
+  defp route_buffer_event(_subscribers, {:highlight_names, names}, buffer_pid, correlation),
+    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:names, names}})
+
+  defp route_buffer_event(_subscribers, {:highlight_line_spans, lines}, buffer_pid, correlation),
+    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:line_spans, lines}})
+
+  defp route_buffer_event(subscribers, payload, buffer_pid, correlation),
+    do: broadcast_buffer_event(subscribers, payload, buffer_pid, correlation)
+
+  @spec parse(EventCorrelation.t()) :: Minga.Buffer.Syntax.parse()
+  defp parse(%EventCorrelation{generation: generation, version: version, sequence: sequence}),
+    do: {generation, version, sequence}
+
   @spec broadcast_buffer_event(%{pid() => reference()}, term(), pid(), EventCorrelation.t()) ::
           :ok
-  defp broadcast_buffer_event(subscribers, event, buffer_pid, correlation) do
-    broadcast(
-      subscribers,
-      {:minga_highlight, {:buffer_event, buffer_pid, correlation, strip_editor_identity(event)}}
-    )
+  defp broadcast_buffer_event(subscribers, payload, buffer_pid, correlation) do
+    broadcast(subscribers, {:minga_highlight, {:buffer_event, buffer_pid, correlation, payload}})
   end
 
   @spec strip_editor_identity(term()) :: term()
@@ -465,6 +479,7 @@ defmodule Minga.Parser.EventRouter do
            {:ok, next_work, completed} <-
              ParseSync.complete_parse(work, port, buffer_pid, version) do
         correlation = BufferRegistration.completed_correlation(completed)
+        Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), :parse_complete})
         broadcast_buffer_event(subscribers, :parse_complete, buffer_pid, correlation)
         {:parsed, next_work, snippets}
       else

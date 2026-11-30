@@ -1383,15 +1383,18 @@ defmodule Minga.Test.Storyboard.Session do
       else: :ok
   end
 
-  # The parser answers asynchronously: the editor applies the spans, then schedules a render; fold ranges and conceals
-  # follow, and parse_complete ends the parse. A session is ready when the newest parse is complete and, when it
-  # renders, the frame that shows all of it has reached the headless frontend (#4314). Parser events wake the wait
-  # early; the short timeout only re-checks a render that is still in flight.
+  # The parser answers asynchronously: the buffer takes the spans and publishes its syntax, the editor adopts it and
+  # schedules a render; fold ranges and conceals follow, and parse_complete ends the parse. A session is ready when the
+  # newest parse is complete and, when it renders, the frame that shows all of it has reached the headless frontend
+  # (#4314). Parser events and the buffer's publications wake the wait early; the short timeout only re-checks a
+  # render that is still in flight.
   @spec await_highlights!(EditorCase.editor_ctx(), GenServer.server()) :: :ok
   defp await_highlights!(ctx, parser) do
     :ok = Minga.Parser.Manager.subscribe(parser)
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: ctx.events_registry)
     deadline = System.monotonic_time(:millisecond) + @highlight_deadline_ms
     wait_for_highlights!(ctx, deadline)
+    :ok = Minga.Events.unsubscribe(:buffer_syntax_changed, registry: ctx.events_registry)
     flush_parser_events()
   end
 
@@ -1409,6 +1412,7 @@ defmodule Minga.Test.Storyboard.Session do
       true ->
         receive do
           {:minga_highlight, _event} -> :ok
+          {:minga_event, :buffer_syntax_changed, _event} -> :ok
         after
           @wake_ms -> :ok
         end
@@ -1473,6 +1477,7 @@ defmodule Minga.Test.Storyboard.Session do
   defp flush_parser_events do
     receive do
       {:minga_highlight, _event} -> flush_parser_events()
+      {:minga_event, :buffer_syntax_changed, _event} -> flush_parser_events()
     after
       0 -> :ok
     end

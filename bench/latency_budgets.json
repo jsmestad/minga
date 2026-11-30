@@ -21,6 +21,11 @@
       "agent_stream": {
         "p50_us": 4000,
         "p99_us": 6000
+      },
+      "syntax_typing": {
+        "_note": "Typing (every tenth key Enter) into a 7,000-line Elixir buffer with seeded syntax (#4562). Measured on Apple M-series at base 28626c4fb: p50 2008-2126us, p99 2871-3066us; after #4562: p50 2061-2187us, p99 2812-3097us. Bounds are about 2.3x those reads.",
+        "p50_us": 5000,
+        "p99_us": 7000
       }
     }
   },

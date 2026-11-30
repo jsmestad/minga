@@ -11,6 +11,7 @@ defmodule Minga.Buffer.State do
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.KeptReview.{Ledger, Observation}
   alias Minga.Buffer.SaveState
+  alias Minga.Buffer.Syntax
   alias Minga.Buffer.State.LocalPersistence
   alias Minga.Buffer.State.Swap, as: SwapState
   alias Minga.Buffer.UndoHistory
@@ -64,6 +65,7 @@ defmodule Minga.Buffer.State do
             persistent: false,
             conflict_index: @default_conflict_index,
             change_log: @default_change_log,
+            syntax: %Syntax{},
             decorations: %Decorations{},
             face_overrides: %{},
             options: %{},
@@ -116,6 +118,7 @@ defmodule Minga.Buffer.State do
           persistent: boolean(),
           conflict_index: ConflictIndex.t(),
           change_log: ChangeLog.t(),
+          syntax: Syntax.t(),
           decorations: Decorations.t(),
           face_overrides: %{String.t() => keyword()},
           options: %{atom() => term()},

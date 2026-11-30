@@ -3,7 +3,6 @@ defmodule MingaEditor.Renderer.SubmissionTest do
 
   alias Minga.Test.HighlightFixture
   alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Renderer.FrameAttempt
@@ -122,7 +121,6 @@ defmodule MingaEditor.Renderer.SubmissionTest do
   } do
     {render, first} = submit(render, editor)
     {receiver, _, _admission} = RendererState.receive_submission(RendererState.new([]), first)
-    correlation = EventCorrelation.new(make_ref(), 1)
 
     changes = [
       Highlight.put_names(highlight, ["function"]),
@@ -131,7 +129,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
         highlight,
         Registry.from_syntax(%{"keyword" => [fg: 0x123456]})
       ),
-      Highlight.correlate(highlight, correlation),
+      Highlight.adopt(highlight, HighlightFixture.publication(["keyword"], {}, 0), []),
       HighlightFixture.with_spans(highlight, [Span.new(1, 5, 0)], "word word")
     ]
 
@@ -461,12 +459,11 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     text = Enum.map_join(0..999, "\n", fn _ -> "word word" end)
     spans = for line <- 0..999, col <- 0..8, do: Span.new(line * 10 + col, line * 10 + col + 1, 0)
     lines = spans |> Minga.Test.LineSpansEncoder.encode(text) |> as_port_slices()
-    correlation = EventCorrelation.new(make_ref(), 1, 0)
 
     parsed =
       Highlight.new()
       |> Highlight.put_names(["keyword"])
-      |> Highlight.put_line_spans(correlation, lines)
+      |> HighlightFixture.put_lines(lines, 0)
 
     editor = put_highlight(editor, buffer, parsed)
     {render, first} = submit(render, editor)
@@ -486,8 +483,7 @@ defmodule MingaEditor.Renderer.SubmissionTest do
     {receiver, restored, _admission} = RendererState.receive_submission(receiver, after_edit)
     assert Map.fetch!(restored.frame.highlighting.highlights, buffer) == edited
 
-    reparsed =
-      Highlight.put_line_spans(edited, %{correlation | sequence: 1}, as_port_slices(lines))
+    reparsed = HighlightFixture.put_lines(edited, as_port_slices(lines), 1)
 
     {_render, after_parse} = submit(render, put_highlight(editor, buffer, reparsed))
     {_receiver, restored, _admission} = RendererState.receive_submission(receiver, after_parse)
