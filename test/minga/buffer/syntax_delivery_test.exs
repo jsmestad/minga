@@ -134,10 +134,4 @@ defmodule Minga.Buffer.SyntaxDeliveryTest do
     _ = Buffer.syntax(buffer)
     refute_received {:minga_event, :buffer_syntax_changed, _event}
   end
-
-  test "a republish request publishes the syntax as it is", %{buffer: buffer} do
-    :ok = Buffer.request_syntax(buffer)
-    syntax = Buffer.syntax(buffer)
-    assert_receive {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{syntax: ^syntax}}
-  end
 end

@@ -982,13 +982,6 @@ defmodule Minga.Buffer.Process do
   @spec syntax(GenServer.server()) :: Syntax.t()
   def syntax(server), do: GenServer.call(server, :syntax)
 
-  @doc "Asks the buffer to publish its syntax again on `:buffer_syntax_changed`, without waiting for it."
-  @spec request_syntax(GenServer.server()) :: :ok
-  def request_syntax(server) do
-    send(server, :republish_syntax)
-    :ok
-  end
-
   @doc """
   Returns edit deltas accumulated since the given consumer's last read.
 
@@ -3661,11 +3654,6 @@ defmodule Minga.Buffer.Process do
 
   def handle_info({:deliver_syntax, delivery}, state),
     do: {:noreply, receive_syntax(state, delivery)}
-
-  def handle_info(:republish_syntax, state) do
-    publish_syntax(state)
-    {:noreply, state}
-  end
 
   def handle_info({:deferred_broadcast, topic, payload}, state) do
     Events.broadcast(topic, payload, state.events_registry)

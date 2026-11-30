@@ -10,9 +10,9 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
 
   Scenarios (from the acceptance criteria):
 
-    * `small_frame`   — 100x40, a plain editor frame.
-    * `large_frame`   — 220x60 with the file tree sidebar and status bar visible.
-    * `agent_stream`  — typing while a deterministic synthetic agent producer
+    * `small_frame`: 100x40, a plain editor frame.
+    * `large_frame`: 220x60 with the file tree sidebar and status bar visible.
+    * `agent_stream`: typing while a deterministic synthetic agent producer
                         drives token deltas at a fixed rate CONCURRENTLY with
                         the keystrokes (a background process floods the
                         production subscriber's mailbox, not the gaps between
@@ -20,7 +20,7 @@ defmodule Minga.Bench.KeystrokeLatencyBaseline do
                         targets. We sample the Editor `message_queue_len` during
                         the run so the mailbox depth is recorded honestly and
                         later work can show it shrinking (AC 1, AC 4).
-    * `syntax_typing` — 220x60, typing into the middle of a 7,000-line Elixir
+    * `syntax_typing`: 220x60, typing into the middle of a 7,000-line Elixir
                         buffer whose syntax is loaded (#4562), every tenth key
                         Enter. The syntax is delivered to the buffer once, as a
                         parse result, because CI has no native parser.

@@ -959,10 +959,6 @@ defmodule Minga.Buffer do
   @spec syntax(t()) :: Minga.Buffer.Syntax.t()
   defdelegate syntax(server), to: BufferProcess
 
-  @doc "Asks the buffer to publish its syntax again, without waiting."
-  @spec request_syntax(t()) :: :ok
-  defdelegate request_syntax(server), to: BufferProcess
-
   # ── Edit deltas (for LSP incremental sync) ─────────────────────────
 
   @doc "Consume edit deltas accumulated since the given consumer's last read, or return `:reset_required` when the consumer must full-sync."
