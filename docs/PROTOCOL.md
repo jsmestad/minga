@@ -107,6 +107,7 @@ The cell-paradigm render opcodes (`draw_text`, `set_cursor`, `clear`, and the re
 | `0x42` | request_textobject_target | 21 | Request the next or previous text object start of one kind |
 | `0x43` | request_document_symbols | 9 | Request the buffer's document symbols |
 | `0x44` | set_budget | 5 | Time budget of the commands after it in the frame |
+| `0x46` | prepare_language | 3 + name_len | Compile a language's color queries before a buffer of it arrives |
 
 ### Frontend → BEAM (Input Events)
 
@@ -677,6 +678,18 @@ Total size: 13 bytes.
 **Behavior:** Check the injection ranges from the most recent highlight of this buffer. Another buffer's regions never apply. If the byte offset falls within an injection region, return that region's language name. Otherwise, return the buffer's own language name. Respond with `language_at_response` (opcode `0x33`). A buffer the parser has no state for, or one with no language, gets an empty name.
 
 **The Manager's barrier.** Today the only sender is `Minga.Parser.Manager`, and it uses the command as a barrier, not as a question. It writes every unit of work (a parse, a request, a snippet highlight, setup, a close) as its own frame, then a frame with one `query_language_at` for buffer `0xFFFFFFFF`, a buffer it never registers. The parser handles commands in the order it reads them and always answers this one, with an empty name, so the answer proves that every command written before it is finished (`Minga.Parser.InFlight`). Editor features that need the language at a position, such as comment toggling, ask the buffer process, which keeps its last `injection_ranges` and maps the position back through its edits since (`Minga.Buffer.language_at_line/2`), instead of asking the parser.
+
+### `0x46` prepare_language
+
+```
+opcode:       u8  = 0x46
+name_len:     u16
+name:         [name_len]u8
+```
+
+**Why:** a parser program compiles a language's queries the first time a buffer of it reaches that program, which costs tens of milliseconds for a large grammar (65 ms for Elixir) in front of that buffer's first colors. Buffers are spread over the programs of the pool by their pid, so the next buffer of a language often reaches a program that has not compiled it yet.
+
+**Behavior:** the parser compiles the language's highlight, injection and fold queries into its caches without taking the language: the current language, its queries and its tree stay as they are. A language the parser does not have, or one already compiled, does nothing. There is no answer. `Minga.Parser.Manager` sends it to every worker when a buffer registers; a worker sends it at most once per language and parser program, and not for a language one of its own buffers registered with.
 
 ### `0x44` set_budget
 

@@ -198,8 +198,11 @@ defmodule Minga.Parser.Manager do
   A convenience for callers that need the ID rather than the correlation; it registers exactly as `register_buffer_correlated/3` does.
   """
   @spec register_buffer(pid(), BufferConfig.t(), [register_opt()]) :: pos_integer()
-  def register_buffer(buffer_pid, %BufferConfig{} = config, opts \\ []) when is_pid(buffer_pid),
-    do: Worker.register_buffer(buffer_pid, config, route_opts(buffer_pid, opts))
+  def register_buffer(buffer_pid, %BufferConfig{} = config, opts \\ []) when is_pid(buffer_pid) do
+    buffer_id = Worker.register_buffer(buffer_pid, config, route_opts(buffer_pid, opts))
+    prepare_language(config.language, Keyword.get(opts, :server, __MODULE__))
+    buffer_id
+  end
 
   @doc """
   Registers a buffer and returns editor-facing event correlation metadata.
@@ -209,8 +212,20 @@ defmodule Minga.Parser.Manager do
   @spec register_buffer_correlated(pid(), BufferConfig.t(), [register_opt()]) ::
           EventCorrelation.t()
   def register_buffer_correlated(buffer_pid, %BufferConfig{} = config, opts \\ [])
-      when is_pid(buffer_pid),
-      do: Worker.register_buffer_correlated(buffer_pid, config, route_opts(buffer_pid, opts))
+      when is_pid(buffer_pid) do
+    correlation =
+      Worker.register_buffer_correlated(buffer_pid, config, route_opts(buffer_pid, opts))
+
+    prepare_language(config.language, Keyword.get(opts, :server, __MODULE__))
+    correlation
+  end
+
+  # A buffer reaches one worker, chosen by its pid, so the next buffer of the same language often reaches another. Every
+  # worker compiles the language's color queries now, while idle, instead of in front of that buffer's first parse.
+  # A worker that has the language already sends nothing.
+  @spec prepare_language(String.t(), GenServer.server()) :: :ok
+  defp prepare_language(language, server),
+    do: server |> all_workers() |> Enum.each(&Worker.prepare_language(&1, language))
 
   @spec route_opts(pid(), [register_opt()]) :: [register_opt()]
   defp route_opts(buffer_pid, opts),

@@ -343,6 +343,9 @@ fn handleCommand(
             saveTreeToBuffer(hl, bs);
         },
         .set_budget => |milliseconds| hl.budget.start(milliseconds),
+        // Compiling ahead is only an optimization: a language this program lacks is compiled, or rejected, when a
+        // buffer of it arrives, so the result is not reported.
+        .prepare_language => |name| _ = hl.prepareLanguage(name),
         .edit_buffer => {
             // Handled at dispatch level via handleEditBuffer().
         },

@@ -71,6 +71,7 @@ const (
 	OPRequestTextobjectTarget byte = 0x42
 	OPRequestDocumentSymbols  byte = 0x43
 	OPSetBudget               byte = 0x44
+	OPPrepareLanguage         byte = 0x46
 
 	// Parser Responses
 	OPHighlightNames         byte = 0x31

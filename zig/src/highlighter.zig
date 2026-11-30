@@ -1057,78 +1057,15 @@ pub const Highlighter = struct {
             c.ts_tree_delete(t);
             self.tree = null;
         }
-        // Restore cached queries, or compile this language on first use.
+        // Restore cached queries, or compile this language's color queries on first use.
         {
-            // Highlight query
-            if (self.query_cache.get(name)) |cached| {
-                self.query = cached;
-            } else {
-                self.query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.query) |query_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, query_source.ptr, @intCast(query_source.len), &err_off, &err_type)) |compiled| {
-                                self.query = compiled;
-                                self.query_cache.put(self.allocator, entry.name, compiled) catch {};
-                                // Build predicate table alongside the query
-                                if (self.predicate_cache.get(entry.name) == null) {
-                                    const table = predicates_mod.PredicateTable.init(compiled, self.allocator);
-                                    self.predicate_cache.put(self.allocator, entry.name, table) catch {};
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Restore predicate table and hot capture metadata for current language
-            if (self.predicate_cache.get(name)) |cached| {
-                self.current_predicates = cached;
-            } else {
-                self.current_predicates = null;
-            }
+            self.cacheColorQueries(registered.key_ptr.*, lang);
+            self.query = self.query_cache.get(name);
+            self.current_predicates = self.predicate_cache.get(name);
             self.current_conceal_capture_id = findCaptureId(self.query, "conceal");
-
-            // Injection query
-            if (self.injection_query_cache.get(name)) |cached| {
-                self.injection_query = cached;
-            } else {
-                self.injection_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.injection_query) |inj_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, inj_source.ptr, @intCast(inj_source.len), &err_off, &err_type)) |compiled| {
-                                self.injection_query = compiled;
-                                self.injection_query_cache.put(self.allocator, entry.name, compiled) catch {};
-                                self.cacheInjectionPredicates(entry.name, compiled);
-                            }
-                        }
-                    }
-                }
-            }
+            self.injection_query = self.injection_query_cache.get(name);
             self.current_injection_predicates = self.injection_predicate_cache.get(name);
-
-            // Fold query
-            if (self.fold_query_cache.get(name)) |cached| {
-                self.fold_query = cached;
-            } else {
-                self.fold_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.fold_query) |fold_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, fold_source.ptr, @intCast(fold_source.len), &err_off, &err_type)) |compiled| {
-                                self.fold_query = compiled;
-                                self.fold_query_cache.put(self.allocator, entry.name, compiled) catch {};
-                            }
-                        }
-                    }
-                }
-            }
+            self.fold_query = self.fold_query_cache.get(name);
 
             // Request-only queries: restored when this program compiled them before, otherwise compiled on first use.
             self.indent_query = self.indent_query_cache.get(name);
@@ -1139,6 +1076,59 @@ pub const Highlighter = struct {
             self.tags_attempted = false;
         }
         return true;
+    }
+
+    /// Compiles a registered language's color queries, without taking the language.
+    ///
+    /// A parser program pays this compile the first time any buffer of the language reaches it. The BEAM sends
+    /// `prepare_language` to the programs a language's buffers have not reached yet, so the compile runs while they
+    /// are idle instead of in front of a buffer's first parse. The current language, its queries and its tree are left
+    /// as they are. Returns false for a language this program does not have.
+    pub fn prepareLanguage(self: *Highlighter, name: []const u8) bool {
+        const registered = self.languages.getEntry(name) orelse return false;
+        self.cacheColorQueries(registered.key_ptr.*, registered.value_ptr.*);
+        return true;
+    }
+
+    /// Compiles into the caches whichever of a builtin language's highlight, injection and fold queries are not there.
+    /// Those three run on every parse that paints a buffer. `name` must outlive the caches, as a registry key does.
+    fn cacheColorQueries(self: *Highlighter, name: []const u8, lang: *const c.TSLanguage) void {
+        inline for (builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) {
+                if (self.query_cache.get(entry.name) == null) {
+                    if (entry.query) |query_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, query_source.ptr, @intCast(query_source.len), &err_off, &err_type)) |compiled| {
+                            self.query_cache.put(self.allocator, entry.name, compiled) catch {};
+                            if (self.predicate_cache.get(entry.name) == null) {
+                                const table = predicates_mod.PredicateTable.init(compiled, self.allocator);
+                                self.predicate_cache.put(self.allocator, entry.name, table) catch {};
+                            }
+                        }
+                    }
+                }
+                if (self.injection_query_cache.get(entry.name) == null) {
+                    if (entry.injection_query) |inj_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, inj_source.ptr, @intCast(inj_source.len), &err_off, &err_type)) |compiled| {
+                            self.injection_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                            self.cacheInjectionPredicates(entry.name, compiled);
+                        }
+                    }
+                }
+                if (self.fold_query_cache.get(entry.name) == null) {
+                    if (entry.fold_query) |fold_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, fold_source.ptr, @intCast(fold_source.len), &err_off, &err_type)) |compiled| {
+                            self.fold_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Compiles the current builtin language's indent query on its first use.
@@ -4917,6 +4907,32 @@ test "highlighter: predicates filter #any-of? correctly in Elixir" {
         }
     }
     try std.testing.expect(found_defmodule_keyword);
+}
+
+test "highlighter: prepareLanguage compiles color queries without taking the language" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    try std.testing.expect(hl.setLanguage("go"));
+    try hl.parse("package main\n");
+    const go_query = hl.query;
+    const go_tree = hl.tree;
+
+    try std.testing.expect(hl.prepareLanguage("elixir"));
+    try std.testing.expectEqualStrings("go", hl.current_language_name.?);
+    try std.testing.expectEqual(go_query, hl.query);
+    try std.testing.expectEqual(go_tree, hl.tree);
+    try std.testing.expect(hl.query_cache.get("elixir") != null);
+    try std.testing.expect(hl.injection_query_cache.get("elixir") != null);
+    try std.testing.expect(hl.fold_query_cache.get("elixir") != null);
+    try std.testing.expect(hl.tags_query_cache.get("elixir") == null);
+
+    // Taking the language afterwards uses the compiled queries.
+    const prepared = hl.query_cache.get("elixir").?;
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try std.testing.expectEqual(@as(?*c.TSQuery, prepared), hl.query);
+
+    try std.testing.expect(!hl.prepareLanguage("no-such-language"));
 }
 
 test "highlighter: collectSymbols returns definitions from tags query" {

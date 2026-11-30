@@ -89,6 +89,7 @@ pub const OP_SET_TAGS_QUERY = opcodes.OP_SET_TAGS_QUERY;
 pub const OP_REQUEST_TEXTOBJECT_TARGET = opcodes.OP_REQUEST_TEXTOBJECT_TARGET;
 pub const OP_REQUEST_DOCUMENT_SYMBOLS = opcodes.OP_REQUEST_DOCUMENT_SYMBOLS;
 pub const OP_SET_BUDGET = opcodes.OP_SET_BUDGET;
+pub const OP_PREPARE_LANGUAGE = opcodes.OP_PREPARE_LANGUAGE;
 
 // Parser Responses
 pub const OP_HIGHLIGHT_NAMES = opcodes.OP_HIGHLIGHT_NAMES;
@@ -451,6 +452,8 @@ pub const RenderCommand = union(enum) {
     set_tags_query: SetTagsQuery,
     /// Milliseconds the commands after it in its frame may run; 0 means no limit (#4476).
     set_budget: u32,
+    /// A language whose color queries to compile without taking it (`prepare_language`).
+    prepare_language: []const u8,
     load_grammar: LoadGrammar,
     query_language_at: QueryLanguageAt,
     close_buffer: u32, // buffer_id
@@ -1257,6 +1260,13 @@ pub fn decodeCommand(data: []const u8) DecodeError!RenderCommand {
                 .request_id = std.mem.readInt(u32, rest[4..8], .big),
             } };
         },
+        OP_PREPARE_LANGUAGE => {
+            // name_len:2, name
+            if (rest.len < 2) return error.Malformed;
+            const name_len: usize = std.mem.readInt(u16, rest[0..2], .big);
+            if (rest.len < 2 + name_len) return error.Malformed;
+            return .{ .prepare_language = rest[2 .. 2 + name_len] };
+        },
         OP_SET_BUDGET => {
             // milliseconds:4
             if (rest.len < 4) return error.Malformed;
@@ -1895,6 +1905,12 @@ fn parserCommandSize(payload: []const u8) ?usize {
         OP_REQUEST_TEXTOBJECT_TARGET => 21, // opcode(1) + buffer_id(4) + request_id(4) + row(4) + col(4) + kind(1) + direction(1) + count(2)
         OP_REQUEST_DOCUMENT_SYMBOLS => 9, // opcode(1) + buffer_id(4) + request_id(4)
         OP_SET_BUDGET => 5, // opcode(1) + milliseconds(4)
+        OP_PREPARE_LANGUAGE => blk: {
+            // opcode(1) + name_len(2) + name
+            if (payload.len < 3) break :blk payload.len;
+            const name_len: usize = std.mem.readInt(u16, payload[1..3], .big);
+            break :blk 3 + name_len;
+        },
         OP_CLOSE_BUFFER => 5, // opcode(1) + buffer_id(4)
         OP_EDIT_BUFFER => blk: {
             // opcode(1) + buffer_id(4) + version(4) + edit_count(2) + variable per edit
@@ -4032,6 +4048,14 @@ test "encodeBudgetExceeded byte layout" {
     var buf: [10]u8 = undefined;
     try std.testing.expectEqualSlices(u8, &.{ OP_BUDGET_EXCEEDED, 0, 1, 2, 3, 4, 0, 0, 0, 7 }, encodeBudgetExceeded(&buf, .parse, 0x01020304, 7));
     try std.testing.expectEqualSlices(u8, &.{ OP_BUDGET_EXCEEDED, 1, 0, 0, 0, 9, 0, 0, 0, 42 }, encodeBudgetExceeded(&buf, .request, 9, 42));
+}
+
+test "decode prepare_language" {
+    const frame = [_]u8{OP_PREPARE_LANGUAGE} ++ be(u16, 6) ++ "elixir".*;
+    const command = try decodeCommand(&frame);
+    try std.testing.expectEqualStrings("elixir", command.prepare_language);
+    try std.testing.expectEqual(@as(?usize, frame.len), parserCommandSize(&frame));
+    try std.testing.expectError(error.Malformed, decodeCommand(frame[0 .. frame.len - 1]));
 }
 
 test "decode set_budget" {
