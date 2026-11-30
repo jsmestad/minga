@@ -651,17 +651,45 @@ struct TemporalOffscreenMetalTests {
         return try ResidentSemanticStore().applying(update, content: content)
     }
 
+    /// One renderer that draws several fold strip frames in a row, as the view's renderer does, so state such as the cursor animation carries from one frame to the next.
+    @MainActor
+    private final class FoldStripDrawer {
+        let font: FontManager
+        let renderer: CoreTextMetalRenderer
+        let waiter: PresentationWaiter
+
+        init(font: FontManager, renderer: CoreTextMetalRenderer, waiter: PresentationWaiter) {
+            self.font = font
+            self.renderer = renderer
+            self.waiter = waiter
+        }
+    }
+
+    /// A renderer for the fold strip at 2x, with its font and the waiter its presentations report to.
+    @MainActor
+    private func makeFoldStripDrawer() throws -> FoldStripDrawer {
+        let font = FontManager(name: "Menlo", size: 13, scale: 2)
+        let waiter = PresentationWaiter()
+        var factories = nativeTestFactories()
+        factories.reportFailure = { waiter.fail($0) }
+        let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
+        return FoldStripDrawer(font: font, renderer: renderer, waiter: waiter)
+    }
+
     /// Renders one fold strip frame at 2x in Frappé colours, and writes it as `name`.png when `MINGA_FOLD_CAPTURE_DIR` is set. Returns the image, the row pitch in pixels, the text layout pointer hits would read and the fold summaries the storyboard audit would read.
+    ///
+    /// Each frame gets a new renderer unless `drawer` is given. The image is `cols` by `rows` cells.
     @MainActor
     private func renderFoldStripFrame(
-        name: String, content: GUIWindowContent, gutter: Wire.WindowGutter, motion: FoldMotionFrame?,
-        semantics: ResidentSemanticStore? = nil
+        name: String, content: GUIWindowContent, gutter: Wire.WindowGutter?, motion: FoldMotionFrame?,
+        semantics: ResidentSemanticStore? = nil, drawer: FoldStripDrawer? = nil,
+        cols: UInt16 = 64, rows: UInt16 = UInt16(TemporalOffscreenMetalTests.foldStripLines.count)
     ) async throws -> (image: ReadbackImage, rowPitch: Float, layout: PresentedTextLayout?, foldSummaries: [PresentedEditorGeometry.FoldSummary])? {
         guard let (device, queue) = requireDevice() else { return nil }
         let scale: Float = 2
-        let font = FontManager(name: "Menlo", size: 13, scale: CGFloat(scale))
+        let drawer = try drawer ?? makeFoldStripDrawer()
+        let font = drawer.font
         let cellW = Float(font.cellWidth) * scale, cellH = Float(font.cellHeight) * scale
-        let rows = UInt16(Self.foldStripLines.count), cols: UInt16 = 64
         let width = Int(ceil(Float(cols) * cellW)), height = Int(ceil(Float(rows) * cellH))
         var frameState = FrameState(cols: cols, rows: rows)
         frameState.defaultBg = Self.frappeBg
@@ -674,7 +702,7 @@ struct TemporalOffscreenMetalTests {
         let snapshot: CommittedEditorSnapshot
         switch CommittedEditorSnapshot.make(
             generation: 1, frameSeq: 1, frameState: frameState, themeColors: nil, windowContents: [1: content],
-            windowResidentSemantics: semantics.map { [1: $0] } ?? [:], windowGutters: [1: gutter],
+            windowResidentSemantics: semantics.map { [1: $0] } ?? [:], windowGutters: gutter.map { [1: $0] } ?? [:],
             windowIndentGuides: [:], metadata: metadata
         ) {
         case .success(let made): snapshot = made
@@ -682,16 +710,13 @@ struct TemporalOffscreenMetalTests {
             Issue.record("\(name) snapshot rejected: \(String(describing: rejection.logDescription))")
             return nil
         }
-        let waiter = PresentationWaiter()
-        var factories = nativeTestFactories()
-        factories.reportFailure = { waiter.fail($0) }
-        let renderer = try #require(makeRenderer(factories: factories, fontManager: font))
+        let waiter = drawer.waiter
         let texture = try #require(OffscreenReadback.makeDrawableTexture(device: device, width: width, height: height))
         let drawable = ReadbackDrawable(texture: texture)
         var layout: PresentedTextLayout?
         var geometry: PresentedEditorGeometry?
         let outcome = await waiter.awaitOutcome {
-            renderer.render(
+            drawer.renderer.render(
                 snapshot: snapshot, fontManager: font, drawableProvider: { drawable },
                 viewportSize: CGSize(width: width, height: height), contentScale: scale, foldMotion: motion,
                 onPresented: { waiter.succeed($0) },
@@ -744,11 +769,12 @@ struct TemporalOffscreenMetalTests {
             frames.append(frame.image)
             // The storyboard audit reads the committed frame's capsule at every point of the motion.
             #expect(frame.foldSummaries == after.foldSummaries, "fold summaries at \(progress)")
-            // A click at any point of the motion acts on the committed frame: its row 2 is the fold's first line when the fold opened and `end` when it closed.
+            // A click acts on the row drawn under it: the middle of row 2 shows the fold's first line while the gap covers it, and `end` otherwise.
+            let motion = transition.frame(at: progress * FoldTransition.duration)
             let layout = try #require(frame.layout)
             let pane = try #require(layout.panes.first)
             let hit = try #require(layout.hit(at: CGPoint(x: pane.rect.midX, y: CGFloat(2.5 * frame.rowPitch / 2))))
-            #expect(hit.target.rowID == (opening ? 3 : 9), "row 2 at \(progress) hits row \(hit.target.rowID)")
+            #expect(hit.target.rowID == (motion.gapRows > 0.5 ? 3 : 9), "row 2 at \(progress) hits row \(hit.target.rowID)")
         }
         let pitch = before.rowPitch, rows = Float(Self.foldStripLines.count)
         // The first frame is the frame the user saw before the change and the last is the committed frame, so starting and ending the motion never jumps.
@@ -814,6 +840,98 @@ struct TemporalOffscreenMetalTests {
         #expect(differingPixels(revealed.image, above.image, rows: 5..<gapEnd, rowPitch: pitch) > 0)
         // Below the edge, where `end` slides up, nothing of them draws; two pixels allow for snapping the cursor to the pixel grid.
         #expect(differingPixels(revealed.image, above.image, rows: (gapEnd + 2 / pitch)..<6, rowPitch: pitch) == 0)
+    }
+
+    /// The top pixel row of the cursor in `image`, found by its colour, or nil when no cursor pixel shows.
+    @MainActor
+    private func cursorTop(in image: ReadbackImage, renderer: CoreTextMetalRenderer) -> Int? {
+        let color = renderer.cursorColor
+        let ink = PixelColor(r: Double(color.x), g: Double(color.y), b: Double(color.z), a: 1)
+        return (0..<image.height).first { y in
+            (0..<image.width).contains { image.pixel(x: $0, y: y).rgbDistanceSquared(to: ink) < 0.002 }
+        }
+    }
+
+    @Test("a cursor below a fold rides its row on every step while the fold opens or closes", arguments: [true, false])
+    @MainActor
+    func cursorRidesItsRowBelowAMovingFold(opening: Bool) async throws {
+        let previous = try foldStripContent(closed: opening)
+        let next = try foldStripSplice(from: previous, closing: !opening)
+        let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
+        let direction = opening ? "open" : "close"
+        // One renderer draws the frame before the change and then every step, as the view's does, so its cursor animation sees the cursor's committed place jump six rows.
+        let drawer = try makeFoldStripDrawer()
+        guard try await renderFoldStripFrame(
+            name: "macos-fold-\(direction)-cursor-before", content: previous, gutter: try foldStripGutter(closed: opening),
+            motion: nil, semantics: try foldStripSemantics(for: previous), drawer: drawer
+        ) != nil else { return }
+        for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let motion = transition.frame(at: progress * FoldTransition.duration)
+            guard let frame = try await renderFoldStripFrame(
+                name: "macos-fold-\(direction)-cursor-\(Int(progress * 100))", content: next,
+                gutter: try foldStripGutter(closed: !opening), motion: motion,
+                semantics: try foldStripSemantics(for: next), drawer: drawer
+            ) else { return }
+            // The cursor is on `end`, store row 8, which the frame draws 2 + gap rows down.
+            let rowTop = Int(((2 + motion.gapRows) * frame.rowPitch).rounded())
+            let top = try #require(cursorTop(in: frame.image, renderer: drawer.renderer), "no cursor at \(progress)")
+            #expect(abs(top - rowTop) <= 1, "the cursor's top is \(top) px at \(progress), its row's is \(rowTop) px")
+            #expect(!drawer.renderer.cursorAnimating, "the cursor animates on its own at \(progress)")
+        }
+        // The committed frame after the motion starts no cursor animation either.
+        guard try await renderFoldStripFrame(
+            name: "macos-fold-\(direction)-cursor-after", content: next, gutter: try foldStripGutter(closed: !opening),
+            motion: nil, semantics: try foldStripSemantics(for: next), drawer: drawer
+        ) != nil else { return }
+        #expect(!drawer.renderer.cursorAnimating)
+    }
+
+    /// The A2 row splice the BEAM sends when `zo` opens the fold whose header is store row `header`: the header row replaced by a plain row, and no hidden rows.
+    private func openingSplice(of previous: GUIWindowContent, header: Int) throws -> GUIWindowContent {
+        let row = try #require(previous.rowStore.row(at: header))
+        let open = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: row.bufLine, contentHash: 9000, text: "line \(row.bufLine)", spans: [])
+        let count = UInt32(previous.rowStore.count)
+        let delta = GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: previous.contentEpoch, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
+            rowSplices: [GUIWindowRowSplice(startIndex: UInt32(header), deleteCount: 1, insertEntries: [.full(open)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation
+        )
+        return try #require(previous.applyingRowsDelta(delta))
+    }
+
+    @Test("a press during a fold's slide hits the row drawn under the pointer, and a row the gap hides is not hittable")
+    @MainActor
+    func pressDuringSlideHitsTheDrawnRow() async throws {
+        // Lines 0 to 3, a closed fold over lines 4 to 14 (ten hidden rows), then lines 15 to 29, in a 20-row window.
+        let fixture = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 4) + [.fold(11)] + Array(repeating: .line, count: 15), viewportRows: 20
+        )
+        let previous = try fixture.content(anchorTop: 0)
+        let next = try openingSplice(of: previous, header: 4)
+        let transition = try #require(FoldTransition.begin(from: previous, to: next, at: 0, localMotion: false, reduceMotion: false))
+        #expect(transition.bodyRows == 10)
+        // An eighth of the way through, ease-out has opened a third of the gap: it ends 3.3 rows below the header, at 8.3 rows.
+        let motion = transition.frame(at: 0.125 * FoldTransition.duration)
+        #expect(motion.gapRows > 3.25 && motion.gapRows < 3.35)
+        guard let frame = try await renderFoldStripFrame(
+            name: "macos-fold-open-press-12", content: next, gutter: nil, motion: motion, cols: 80, rows: 20
+        ) else { return }
+        let layout = try #require(frame.layout)
+        let pane = try #require(layout.panes.first)
+        func storeRow(atRow row: Float) throws -> Int {
+            let hit = try #require(layout.hit(at: CGPoint(x: pane.rect.midX, y: CGFloat(row * frame.rowPitch / 2))))
+            return Int(hit.target.rowIndex)
+        }
+        // Five rows below the header the committed layout has the fold's fifth line, store row 9. The frame shows line 16 there, which slid up from below the fold.
+        #expect(try storeRow(atRow: 9.5) == 16)
+        // The fold's fourth line shows only down to the gap's bottom edge, and a press on that sliver hits it.
+        #expect(try storeRow(atRow: 8.15) == 8)
+        // The fold's fifth line is cut away entirely, so a press where it would be hits line 15, painted there.
+        #expect(try storeRow(atRow: 9.15) == 15)
+        // No row the gap hides entirely can be hit.
+        #expect(!pane.rows.contains { (9..<15).contains(Int($0.rowIndex)) })
     }
 
     private func horizontalGeometry(cols: UInt16, rows: UInt16, left: UInt16) -> GUIPaneGeometry {

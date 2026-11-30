@@ -154,7 +154,8 @@ struct AccessibilitySelectionOverlay {
         clipLeft: Float, clipRight: Float, clipTop: Float, clipBottom: Float,
         to quads: inout [QuadGPU]
     ) {
-        let row = textRow.presentationRow
+        // A closing fold's row has no committed place, so no committed range lies on it.
+        guard let row = textRow.presentationRow else { return }
         var index = firstIndex(atOrAfter: row)
         guard index < ranges.count, Int(ranges[index].row) == row,
               let clipped = CoreTextMetalRenderer.clipVerticalQuad(y: y, height: height, top: clipTop, bottom: clipBottom) else { return }
@@ -758,7 +759,7 @@ final class CoreTextMetalRenderer {
             gutterLeftMarginPx: gutterLeftMarginPx,
             gutterPaddingPx: gutterPaddingPx
         )
-        // The cursor animates toward its committed place, so a fold in motion never retargets it; the draw passes move it with its row by this many pixels.
+        // The resolved cursor is its committed place; while a fold moves its window the draw passes move it with its row by this many pixels.
         var cursorFoldShiftPx: Float = 0
         // A cursor on a fold row in motion shows only inside the fold's open part, like its row; this is that edge, before the presentation offset.
         var cursorFoldClipBottomPx: Float = .infinity
@@ -1014,7 +1015,7 @@ final class CoreTextMetalRenderer {
                     let rowOriginX = contentColOffset - Float(scrollLeftInt) * cellW * scale - scrollableWindowColOffset
                     let movingCapsule = movingHeader.flatMap { Self.foldCapsuleSpan(of: $0.closedHeader) }
                     let movingCapsuleLeft = movingCapsule.map { rowOriginX + Float($0.startCol) * cellW * scale }
-                    // Pointer hits and accessibility read the committed layout, which has no rows in motion.
+                    // The row's committed place, which hover marks and the storyboard audit read; nil for a closing fold's row.
                     let committedRow: Int? = if let motion { motion.committedRow(presentationRow) } else { presentationRow }
 
                     // Span backgrounds cover their whole column range, including columns past the
@@ -1074,23 +1075,24 @@ final class CoreTextMetalRenderer {
                        ) {
                         foldSummaries.append(summary)
                     }
-                    // The layout lists the rows the committed frame shows, wherever a fold in motion draws them now.
-                    let inLayout = committedRow != nil
-                        && CoreTextMetalRenderer.clipVerticalQuad(y: committedY + textYOffset, height: Float(wcr.linePixelHeight), top: contentTopPx, bottom: contentBottomPx) != nil
                     let drawn = CoreTextMetalRenderer.clipVerticalQuad(y: rawLineY, height: Float(wcr.linePixelHeight), top: contentTopPx, bottom: rowBottomPx) != nil
-                    guard inLayout || drawn else { continue }
+                    // Pointer hits read each row where this frame draws it (docs/GUI_PROTOCOL.md): a fold row in motion stops at the gap's bottom edge.
+                    let hitHeight = Self.presentedRowHitHeight(row: presentationRow, pitch: displayCellH, motion: motion)
+                    let inLayout = motion == nil ? drawn
+                        : CoreTextMetalRenderer.clipVerticalQuad(y: yPos, height: hitHeight * scale, top: contentTopPx, bottom: contentBottomPx) != nil
+                    guard inLayout else { continue }
                     let rawLineX = contentColOffset + Float(command.composedStartColumn - scrollLeftInt) * cellW * scale - scrollableWindowColOffset
                     let ctLine = wcr.textLayout(row: command.row, windowId: content.windowId, contentEpoch: content.contentEpoch)
                     let textRow = PresentedTextLayout.Row(
                         rowIndex: command.rowIndex, rowID: command.row.rowId,
-                        presentationRow: committedRow ?? presentationRow,
+                        presentationRow: committedRow,
                         composedUTF16Start: command.composedUTF16Start,
                         composedUTF16End: command.composedUTF16End,
                         line: ctLine,
-                        origin: CGPoint(x: CGFloat(rawLineX / scale), y: CGFloat(committedY / scale)),
-                        rect: CGRect(x: CGFloat(contentColOffset / scale), y: CGFloat(committedY / scale), width: CGFloat((contentRightPx - contentColOffset) / scale), height: CGFloat(displayCellH))
+                        origin: CGPoint(x: CGFloat(rawLineX / scale), y: CGFloat(yPos / scale)),
+                        rect: CGRect(x: CGFloat(contentColOffset / scale), y: CGFloat(yPos / scale), width: CGFloat((contentRightPx - contentColOffset) / scale), height: CGFloat(hitHeight))
                     )
-                    if inLayout { textRows.append(textRow) }
+                    textRows.append(textRow)
                     guard drawn else { continue }
                     if let committedRow {
                         while hoverIndex < highlights.endIndex && Int(highlights[hoverIndex].startRow) < committedRow {
@@ -1164,7 +1166,8 @@ final class CoreTextMetalRenderer {
                         windowID: content.windowId, presentationID: presentationID,
                         rect: CGRect(x: CGFloat(contentColOffset / scale), y: CGFloat(contentTopPx / scale), width: CGFloat((contentRightPx - contentColOffset) / scale), height: CGFloat((contentBottomPx - contentTopPx) / scale)),
                         scrollOffset: CGPoint(x: CGFloat(presentationScrollOffsetPx.x / scale), y: CGFloat(presentationScrollOffsetPx.y / scale)),
-                        rows: textRows
+                        rows: textRows,
+                        foldInMotion: motion != nil
                     ))
                 }
 
@@ -1716,7 +1719,10 @@ final class CoreTextMetalRenderer {
             cellSize: presentedCellSize, caret: presentedCaret, ribbonMarks: renderingPrompt ? [] : ribbonMarks,
             foldSummaries: renderingPrompt ? [] : foldSummaries
         )
-        let renderCursor = animatedCursor(for: resolvedCursor, teleportLineThresholdPx: displayCellH * scale * 50.0)
+        let renderCursor = presentedCursor(
+            for: resolvedCursor, ridesFoldMotion: foldMotion.map { $0.windowId == resolvedCursor?.windowId } ?? false,
+            teleportLineThresholdPx: displayCellH * scale * 50.0
+        )
         if let renderCursor, cursorBlinkVisible, renderCursor.shape == .block {
             let cursorScrollLeft = cursorSurface?.content.scrollLeft ?? 0
             let cursorScrollOffsetPx = CoreTextMetalRenderer.presentationScrollOffset(
@@ -2372,8 +2378,6 @@ final class CoreTextMetalRenderer {
             let clipBottom = foldMotion?.clipBottomPx(row: presentationRow, originPx: rowOrigin, pitchPx: cellH * scale, paneBottom: paneClipBottom) ?? paneClipBottom
             guard CoreTextMetalRenderer.clipVerticalQuad(y: rowY, height: cellH * scale, top: clipTop, bottom: clipBottom) != nil else { continue }
             let yPos = rowY
-            // Pointer hits read the committed layout, so a review mark in motion records where its row ends up.
-            let ribbonShift: Float? = if let foldMotion { foldMotion.committedShiftPx(row: presentationRow, pitchPx: cellH * scale) } else { 0 }
             let xOffset = Float(baseCol) * cellW * scale + gutterLeftMarginPx
             // With a fold cell the sign starts right after the line-number cells, or at the gutter's edge with
             // numbers off, so the columns read number, sign, mark. Without one it keeps its older place.
@@ -2399,9 +2403,10 @@ final class CoreTextMetalRenderer {
                            x: x, y: yPos, width: markWidth, height: cellH * scale,
                            clipTop: clipTop + cellH * scale, clipBottom: clipBottom, atlas: atlas,
                            windowRenderer: windowRenderer, bgQuads: &gutterMarkQuads, lineInstances: &gutterMarkInstances
-                       ), let ribbonShift {
+                       ) {
+                        // A pointer hits the mark where this frame paints it, a mark on a row in motion included.
                         ribbonMarks.append(.init(
-                            rect: CGRect(x: CGFloat(x / scale), y: CGFloat((body.y + ribbonShift) / scale),
+                            rect: CGRect(x: CGFloat(x / scale), y: CGFloat(body.y / scale),
                                          width: CGFloat(Float(markWidth) / scale), height: CGFloat(body.height / scale)),
                             head: nil
                         ))
@@ -2421,13 +2426,11 @@ final class CoreTextMetalRenderer {
                         } else {
                             nil
                         }
-                        if let ribbonShift {
-                            ribbonMarks.append(.init(
-                                rect: CGRect(x: CGFloat(x / scale), y: CGFloat((painted.y + ribbonShift) / scale),
-                                             width: CGFloat(Float(markWidth) / scale), height: CGFloat(painted.height / scale)),
-                                head: head
-                            ))
-                        }
+                        ribbonMarks.append(.init(
+                            rect: CGRect(x: CGFloat(x / scale), y: CGFloat(painted.y / scale),
+                                         width: CGFloat(Float(markWidth) / scale), height: CGFloat(painted.height / scale)),
+                            head: head
+                        ))
                         // Following scrolled rows may reach into the sticky row. They
                         // must not paint over the head or its physical input target.
                         if pinned { twistClipTop = clipTop + cellH * scale }
@@ -2454,6 +2457,7 @@ final class CoreTextMetalRenderer {
             if signColWidth >= 3 {
                 appendFoldRangeHighlight(
                     entry: entry, rowIndex: rowIndex, store: rowStore, hiddenRows: hiddenRows, yPos: yPos,
+                    presentationRow: presentationRow, rowOrigin: rowOrigin, foldMotion: foldMotion,
                     gutter: gutter, xOffset: xOffset,
                     signColWidth: signColWidth,
                     cellW: cellW, cellH: cellH, scale: scale,
@@ -2662,8 +2666,10 @@ final class CoreTextMetalRenderer {
     }
 
     /// Draws a subtle range highlight while hovering an unfolded fold chevron.
+    /// With a fold in motion it ends where the row after the range draws, so it never tints rows that slide below the fold.
     private func appendFoldRangeHighlight(
         entry: Wire.GutterEntry, rowIndex: Int, store: ResidentRowStore, hiddenRows: HiddenRowRanges, yPos: Float,
+        presentationRow: Int, rowOrigin: Float, foldMotion: FoldMotionFrame?,
         gutter: Wire.WindowGutter, xOffset: Float,
         signColWidth: Int,
         cellW: Float, cellH: Float, scale: Float,
@@ -2691,7 +2697,10 @@ final class CoreTextMetalRenderer {
         let width = max(0, min(windowRightX, viewportWidthPx) - contentX)
         guard width > 0 else { return }
 
-        appendClippedGutterQuad(x: contentX, y: yPos, width: width, height: Float(rowsInRange) * cellH * scale, color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)), alpha: 0.10, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
+        let bottom = Self.foldRangeBottomPx(
+            headerRow: presentationRow, rowsInRange: rowsInRange, originPx: rowOrigin, cellHeight: cellH, scale: scale, motion: foldMotion
+        )
+        appendClippedGutterQuad(x: contentX, y: yPos, width: width, height: bottom - yPos, color: colorFromU24(frameState.gutterColors.foldFg, default: SIMD3<Float>(0.33, 0.33, 0.33)), alpha: 0.10, clipTop: clipTop, clipBottom: clipBottom, quads: &bgQuads)
     }
 
     /// Offset of the row the cursor diagnostic follows: the last row of the cursor line, or of the fold header that hides it.
@@ -2700,6 +2709,13 @@ final class CoreTextMetalRenderer {
     nonisolated static func cursorDiagnosticRowOffset(in rows: [GUIVisualRow], cursorLine: UInt32) -> Int? {
         guard let line = rows.first(where: { $0.showsSource(line: cursorLine) })?.bufLine else { return nil }
         return rows.lastIndex { $0.showsSourceText && $0.bufLine == line }
+    }
+
+    /// Where an open fold's range highlight ends: the top of the first row after its `rowsInRange` rows, as this frame draws it. For the fold in motion that is the gap's bottom edge.
+    nonisolated static func foldRangeBottomPx(
+        headerRow: Int, rowsInRange: Int, originPx: Float, cellHeight: Float, scale: Float, motion: FoldMotionFrame?
+    ) -> Float {
+        viewportLocalRowY(localRow: headerRow + rowsInRange, origin: originPx, cellHeight: cellHeight, scale: scale, motion: motion)
     }
 
     /// Rows an open fold's range highlight covers, from its header at store index `headerIndex` through the last row of `foldEndLine`.
@@ -3317,6 +3333,15 @@ final class CoreTextMetalRenderer {
         cursorAnimationScrollX = scrollX
     }
 
+    /// The cursor to draw. While a fold moves the cursor's window, the cursor rides its row instead: it is drawn at once and the animation waits at that place, so no second motion starts and none follows when the fold lands.
+    private func presentedCursor(for resolvedCursor: RenderCursor?, ridesFoldMotion: Bool, teleportLineThresholdPx: Float) -> RenderCursor? {
+        guard ridesFoldMotion, let resolvedCursor else {
+            return animatedCursor(for: resolvedCursor, teleportLineThresholdPx: teleportLineThresholdPx)
+        }
+        snapCursorAnimation(to: resolvedCursor)
+        return resolvedCursor
+    }
+
     func animatedCursor(for resolvedCursor: RenderCursor?, teleportLineThresholdPx: Float) -> RenderCursor? {
         guard let resolvedCursor else {
             cursorAnimating = false
@@ -3596,6 +3621,12 @@ final class CoreTextMetalRenderer {
     ) -> Float {
         let pitch = cellHeight * scale
         return origin + Float(localRow) * pitch + (motion?.shiftPx(row: localRow, pitchPx: pitch) ?? 0)
+    }
+
+    /// The height of `row` a pointer can hit: its pitch, or for a fold row in motion only the part above the gap's bottom edge, which may be none.
+    nonisolated static func presentedRowHitHeight(row: Int, pitch: Float, motion: FoldMotionFrame?) -> Float {
+        guard let gapBelow = motion?.gapBottomBelowRowTopPx(row: row, pitchPx: pitch) else { return pitch }
+        return min(pitch, max(gapBelow, 0))
     }
 
     nonisolated static func committedVisibleRows(paneGeometry: GUIPaneGeometry?, gutter: Wire.WindowGutter, fallback: Int) -> Int {

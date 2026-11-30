@@ -15,6 +15,8 @@ struct FoldedResidentFixture {
 
     var plan: [Planned]
     var viewportRows: UInt16 = 10
+    /// Gutter cells left of the text: line numbers, then three sign-and-fold cells. Zero draws no gutter.
+    var gutterCols: UInt16 = 0
 
     /// Store rows with their current source lines, and the store indices the folds hide.
     private var layout: (rows: [GUIVisualRow], hidden: [(startRow: UInt32, rowCount: UInt32)]) {
@@ -70,14 +72,17 @@ struct FoldedResidentFixture {
     ) throws -> GUIWindowContent {
         let rows = rows
         let rect = GUICellRect(row: 0, col: 0, width: 80, height: viewportRows)
+        let gutterRect = GUICellRect(row: 0, col: 0, width: gutterCols, height: viewportRows)
         let geometry = GUIPaneGeometry(
-            windowId: 1, totalRect: rect, contentRect: rect, textRect: rect,
-            gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: viewportRows), clipRect: rect,
+            windowId: 1, totalRect: rect, contentRect: rect,
+            textRect: GUICellRect(row: 0, col: gutterCols, width: 80 - gutterCols, height: viewportRows),
+            gutterRect: gutterRect, clipRect: rect,
             viewport: GUIViewportSummary(
-                top: anchorTop, left: 0, rows: viewportRows, cols: 80, totalLines: lineCount,
+                top: anchorTop, left: 0, rows: viewportRows, cols: 80 - gutterCols, totalLines: lineCount,
                 visualRowOffset: UInt32(anchorOffset), totalVisualRows: UInt32(rows.count)
             ),
-            gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
+            gutterMetrics: GUIGutterMetrics(lineNumberWidth: gutterCols == 0 ? 0 : gutterCols - 3, signColWidth: gutterCols == 0 ? 0 : 3),
+            hitRegions: gutterCols == 0 ? [] : [GUIHitRegion(kind: .gutter, rect: gutterRect, windowId: 1)]
         )
         let scroll = GUIScrollPresentation(
             windowId: 1, resetRequired: false, anchorTop: anchorTop, anchorLeft: 0,
@@ -91,6 +96,27 @@ struct FoldedResidentFixture {
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
             paneGeometry: geometry, scrollPresentation: scroll,
             hiddenRows: hiddenRows ?? (mode == .resident ? self.hiddenRows : .empty)
+        )
+    }
+
+    /// The gutter the BEAM sends for this plan when `gutterCols` is set: line numbers, and a fold mark on each fold's header, closed unless its line is in `openHeaders`.
+    func gutter(openHeaders: Set<UInt32> = [], epoch: UInt32 = 3) throws -> Wire.WindowGutter {
+        var headers: [Wire.GutterEntry] = []
+        var line: UInt32 = 0
+        for planned in plan {
+            switch planned {
+            case .line: line += 1
+            case .virtual: break
+            case .fold(let count):
+                let type: Wire.GutterDisplayType = openHeaders.contains(line) ? .foldOpen : .foldStart
+                headers.append(Wire.GutterEntry(bufLine: line, displayType: type, signType: .none, foldEndLine: line + count - 1))
+                line += count
+            }
+        }
+        return Wire.WindowGutter(
+            windowId: 1, contentRow: 0, contentCol: 0, contentHeight: viewportRows, isActive: true, contentWidth: 80,
+            cursorLine: 0, lineNumberStyle: .absolute, lineNumberWidth: UInt8(gutterCols - 3), signColWidth: 3,
+            entries: try #require(Wire.GutterEntries.resident(contentEpoch: epoch, lineCount: lineCount, overrides: headers))
         )
     }
 
@@ -931,7 +957,7 @@ struct HiddenRowRangesTests {
         #expect(abs(frame.markTurn - openness) < 0.0001)
     }
 
-    @Test("pointer hits read the committed rows: a closing fold's rows have none, the rows after it keep their committed place")
+    @Test("each drawn row maps to its committed place: a closing fold's rows have none, the rows after it keep theirs")
     func committedRows() throws {
         let previous = try open.content(anchorTop: 0)
         let closing = try #require(begin(previous, try spliced(previous, at: 10, inserting: [closedHeader], hidden: [(11, 6)]))).frame(at: 5)
@@ -944,6 +970,25 @@ struct HiddenRowRangesTests {
         #expect(opening.committedRow(17) == 17)
         // At its start the opening fold draws row 17 where the committed layout puts row 11.
         #expect(opening.committedShiftPx(row: 17, pitchPx: 10) == 60)
+    }
+
+    @Test("a hovered fold's range tint ends where the row after its range draws, so an opening fold tints only its open part")
+    func rangeTintEndsAtTheGap() throws {
+        let previous = try closed.content(anchorTop: 0)
+        let transition = try #require(begin(previous, try spliced(previous, at: 10, inserting: [openHeader], hidden: [])))
+        let frame = transition.frame(at: 5 + 0.25 * FoldTransition.duration)
+        // The frame shows all six fold rows, so the range covers the header and those six.
+        let rows = CoreTextMetalRenderer.foldRangeRowCount(
+            headerLine: 10, foldEndLine: 16, headerIndex: 10, store: transition.content.rowStore, hiddenRows: transition.content.hiddenRows
+        )
+        #expect(rows == 7)
+        // With 10 px rows, the tint ends at the gap's bottom edge, the edge the fold's last row is cut at, not 70 px below the header.
+        let bottom = CoreTextMetalRenderer.foldRangeBottomPx(headerRow: 10, rowsInRange: rows, originPx: 0, cellHeight: 10, scale: 1, motion: frame)
+        #expect(abs(bottom - frame.clipBottomPx(row: 16, originPx: 0, pitchPx: 10, paneBottom: 1000)) < 0.001)
+        #expect(bottom < 170)
+        // A fold above the moving one keeps its tint; without motion a tint covers its rows.
+        #expect(CoreTextMetalRenderer.foldRangeBottomPx(headerRow: 2, rowsInRange: 3, originPx: 0, cellHeight: 10, scale: 1, motion: frame) == 50)
+        #expect(CoreTextMetalRenderer.foldRangeBottomPx(headerRow: 10, rowsInRange: 7, originPx: 0, cellHeight: 10, scale: 1, motion: nil) == 170)
     }
 
     @Test("a 10,000-line fold moves only the rows below its header and prepares at most one extra viewport")

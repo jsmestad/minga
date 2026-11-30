@@ -2020,8 +2020,8 @@ final class EditorNSView: MTKView {
         // guard gates every geometry-hit-testing handler below; press/release pairs
         // that straddle a resize are completed by viewWillStartLiveResize instead.
         guard !inLiveResize else { return }
-        // A press acts on the committed layout, so a fold in motion ends first.
-        endFoldTransition()
+        // A press acts on the row the frame on screen drew under the pointer, so a fold in motion ends only after the hit tests below.
+        defer { endFoldTransition() }
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control {
             controlClickIsSecondary = true
             secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags.subtracting(.control)))
@@ -2096,7 +2096,8 @@ final class EditorNSView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        endFoldTransition()
+        // Hit-tested against the frame on screen first, as in mouseDown.
+        defer { endFoldTransition() }
         secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags))
     }
 
@@ -2149,7 +2150,8 @@ final class EditorNSView: MTKView {
         // Dropped during a live resize (see mouseDown). otherMouseUp stays ungated so a
         // press that straddles the resize still delivers its release.
         guard !inLiveResize else { return }
-        endFoldTransition()
+        // Hit-tested against the frame on screen first, as in mouseDown.
+        defer { endFoldTransition() }
         consumeMiddleGestureTail = false
         middleMousePressActive = true
         focusPolicy.pointerReturnedToEditor()
@@ -3756,6 +3758,9 @@ final class EditorNSView: MTKView {
 
     private func resolvedGutterHit(at point: NSPoint) -> (gutter: Wire.WindowGutter, rowIndex: Int, entry: Wire.GutterEntry)? {
         guard let (surface, gutter) = gutterHit(at: point) else { return nil }
+        if let pane = editorPresentation?.textLayout?.panes.first(where: { $0.windowID == gutter.windowId && $0.foldInMotion }) {
+            return foldMotionGutterHit(at: point, pane: pane, surface: surface, gutter: gutter)
+        }
 
         // Clip the physical point first, then invert the displayed vertical transform.
         // Rows just outside the committed viewport may now be visible at either edge.
@@ -3768,6 +3773,14 @@ final class EditorNSView: MTKView {
         guard let hit = surface.content.row(atPresentationRow: presentationRow),
               let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.storeIndex) else { return nil }
         return (gutter, hit.storeIndex, entry)
+    }
+
+    /// The gutter row under `point` while a fold moves its pane: the row the frame on screen drew there, read from that frame's rows, which already carry any local scroll.
+    private func foldMotionGutterHit(
+        at point: NSPoint, pane: PresentedTextLayout.Pane, surface: PresentedWindowSurface, gutter: Wire.WindowGutter
+    ) -> (gutter: Wire.WindowGutter, rowIndex: Int, entry: Wire.GutterEntry)? {
+        guard let row = pane.row(atY: point.y), let entry = surface.gutterEntry(atRowIndex: Int(row.rowIndex)) else { return nil }
+        return (gutter, Int(row.rowIndex), entry)
     }
 
     private func gutterHit(at point: NSPoint) -> (surface: PresentedWindowSurface, gutter: Wire.WindowGutter)? {
@@ -4355,6 +4368,7 @@ extension EditorNSView {
     }
 
     private func buildAccessibilityProjections() -> [EditorAccessibilityProjection] {
+        // Built from the committed snapshot, not the drawn rows: accessibility describes the document, so a fold in motion is already at its final layout here.
         guard let presentation = editorPresentation, cellWidth > 0, effectiveCellHeight > 0 else { return [] }
         let snapshot = presentation.snapshot
         return snapshot.surfaces

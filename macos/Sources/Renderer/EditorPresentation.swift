@@ -76,7 +76,7 @@ struct FoldMotionFrame: Sendable {
 
 /// A fold opening or closing in one window: 160 ms, ease-out cubic.
 ///
-/// A frontend-local presentation: the committed content is already final, this only decides where its rows draw for a moment. Any newer content for the window, pointer press, scroll or resize ends it at its final state. `frame(at:)` is a pure function of time.
+/// A frontend-local presentation: the committed content is already final, this only decides where its rows draw for a moment. Any newer content for the window, scroll or resize ends it at its final state; a pointer press ends it after acting on the row the frame on screen drew under it. `frame(at:)` is a pure function of time.
 struct FoldTransition: Sendable {
     /// How long a fold takes to open or close.
     static let duration: CFTimeInterval = 0.160
