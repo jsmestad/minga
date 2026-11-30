@@ -7,7 +7,11 @@ defmodule MingaEditor.HighlightSync do
   """
 
   alias Minga.Buffer
+  alias Minga.Core.Decorations
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Windows
+  alias MingaEditor.UI.PrettifySymbolsEffect
+  alias MingaEditor.Window
   alias MingaEditor.GuiSearchWorkflow
   alias MingaEditor.State.Highlighting
   alias Minga.Parser.BufferConfig
@@ -17,26 +21,82 @@ defmodule MingaEditor.HighlightSync do
   alias Minga.Language.Grammar
 
   @doc """
-  Sets up highlighting for the current buffer.
+  Registers the active buffer with the parser for a file event and installs a fresh, empty highlight for it.
 
-  Detects the filetype, sends set_language + set_highlight_query + parse_buffer
-  to the Zig port. Call this when a buffer is opened or switched to.
+  Call this only on a file event: the buffer was opened, its file type or path changed, its help content was replaced, or its queries were reloaded (`:reload_highlights`). The parser manager starts the buffer's parser state over on every registration and schedules the full parse that fills the fresh highlight. Activation, a frontend connecting and a restore use `request_buffer_ensure/2` and `ensure_shown_buffers/1`, and motions never register.
+
+  A file type without a grammar unregisters the buffer and retires what its parses produced (injected regions, folds and conceals), so a plain-text buffer costs the parser nothing. Switching back to a language with a grammar is then a new registration.
   """
   @spec setup_for_buffer(EditorState.t()) :: EditorState.t()
   def setup_for_buffer(%EditorState{workspace: %{buffers: %{active: nil}}} = state), do: state
 
-  def setup_for_buffer(%EditorState{} = state) do
-    filetype = Buffer.filetype(state.workspace.buffers.active)
-
-    case Grammar.language_for_filetype(filetype) do
+  def setup_for_buffer(%EditorState{workspace: %{buffers: %{active: buffer}}} = state) do
+    case Grammar.language_for_filetype(Buffer.filetype(buffer)) do
       {:ok, language} ->
         # Zig compiles embedded queries on first set_language, then reuses them.
-        Minga.Log.info(:editor, "Syntax: #{language} (tree-sitter)")
-        send_parse_only(state, language)
+        register_presentation(state, buffer, language, nil, announce: true)
 
       :unsupported ->
-        put_active_highlight(state, Highlight.from_theme(state.appearance.theme))
+        without_syntax(state, buffer)
     end
+  end
+
+  @doc """
+  Makes sure the parser knows every buffer a window shows, and the active buffer, registering only those with no highlight yet.
+
+  Call this when a frontend connects and after a restore rebuilds the windows. A buffer that already has a highlight keeps it, colors and all; only its activity is refreshed. A restarted Editor has no highlights, so each buffer it shows is registered again here and parsed again.
+  """
+  @spec ensure_shown_buffers(EditorState.t()) :: EditorState.t()
+  def ensure_shown_buffers(%EditorState{} = state) do
+    shown =
+      for {_id, %Window{content: {:buffer, buffer}}} <- state.workspace.windows.map,
+          do: buffer
+
+    [state.workspace.buffers.active | shown]
+    |> Enum.filter(&is_pid/1)
+    |> Enum.uniq()
+    |> Enum.reduce(state, &request_buffer_ensure(&2, &1))
+  end
+
+  @doc """
+  Makes sure the parser knows `buffer`, registering it only when it has no highlight yet.
+
+  Call this when a buffer becomes active or is shown. A headless Editor registers at once. Otherwise the registration is deferred with an `{:ensure_highlight, buffer}` message so the first paint is not blocked, and `ensure_buffer/2` checks again when it runs: two queued ensures of one buffer register it once.
+  """
+  @spec request_buffer_ensure(EditorState.t(), pid()) :: EditorState.t()
+  def request_buffer_ensure(%EditorState{} = state, buffer) when is_pid(buffer) do
+    cond do
+      Map.has_key?(state.parser.highlighting.highlights, buffer) -> touch_buffer(state, buffer)
+      state.frontend.backend == :headless -> ensure_buffer(state, buffer)
+      true -> defer_ensure(state, buffer)
+    end
+  end
+
+  @doc """
+  Registers `buffer` unless it already has a highlight or is no longer a live buffer; the handler of `{:ensure_highlight, buffer}`.
+
+  The active buffer goes through `setup_for_buffer/1`, which names its language in *Messages*; any other buffer through `setup_for_buffer_pid/3`.
+  """
+  @spec ensure_buffer(EditorState.t(), pid()) :: EditorState.t()
+  def ensure_buffer(%EditorState{} = state, buffer) when is_pid(buffer) do
+    cond do
+      Map.has_key?(state.parser.highlighting.highlights, buffer) -> touch_buffer(state, buffer)
+      not active_buffer_process?(buffer) -> state
+      buffer == state.workspace.buffers.active -> setup_for_buffer(state)
+      true -> setup_for_buffer_pid(state, buffer)
+    end
+  end
+
+  @spec defer_ensure(EditorState.t(), pid()) :: EditorState.t()
+  defp defer_ensure(state, buffer) do
+    send(self(), {:ensure_highlight, buffer})
+    state
+  end
+
+  @spec touch_buffer(EditorState.t(), pid()) :: EditorState.t()
+  defp touch_buffer(state, buffer) do
+    ParserManager.touch_buffer(buffer, state.parser.parser_manager)
+    state
   end
 
   @typedoc "Options for `setup_for_buffer_pid/3`."
@@ -59,7 +119,7 @@ defmodule MingaEditor.HighlightSync do
 
     case Grammar.language_for_filetype(filetype) do
       {:ok, language} ->
-        send_parse_for_pid(state, buf_pid, language, opts)
+        register_presentation(state, buf_pid, language, Keyword.get(opts, :syntax), [])
 
       :unsupported ->
         state
@@ -86,7 +146,7 @@ defmodule MingaEditor.HighlightSync do
        when is_pid(active_buffer) and active_buffer != old_buffer do
     state =
       if active_buffer_process?(active_buffer) do
-        ensure_active_buffer_setup(state, active_buffer)
+        request_buffer_ensure(state, active_buffer)
       else
         state
       end
@@ -103,15 +163,6 @@ defmodule MingaEditor.HighlightSync do
 
   defp ensure_presentation(%EditorState{} = state, _old_buffer), do: state
 
-  @spec ensure_active_buffer_setup(EditorState.t(), pid()) :: EditorState.t()
-  defp ensure_active_buffer_setup(%EditorState{} = state, active_buffer) do
-    if Map.has_key?(state.parser.highlighting.highlights, active_buffer) do
-      touch_active(state)
-    else
-      setup_active_buffer_presentation(state)
-    end
-  end
-
   @spec active_buffer_process?(pid()) :: boolean()
   defp active_buffer_process?(pid) when is_pid(pid) do
     case Process.info(pid, :dictionary) do
@@ -121,15 +172,6 @@ defmodule MingaEditor.HighlightSync do
       nil ->
         false
     end
-  end
-
-  @spec setup_active_buffer_presentation(EditorState.t()) :: EditorState.t()
-  defp setup_active_buffer_presentation(%EditorState{frontend: %{backend: :headless}} = state),
-    do: setup_for_buffer(state)
-
-  defp setup_active_buffer_presentation(%EditorState{} = state) do
-    send(self(), :setup_highlight)
-    state
   end
 
   @doc """
@@ -143,8 +185,15 @@ defmodule MingaEditor.HighlightSync do
     state
   end
 
-  @spec send_parse_for_pid(EditorState.t(), pid(), String.t(), [setup_opt()]) :: EditorState.t()
-  defp send_parse_for_pid(state, buf_pid, language, opts) do
+  # `announce: true` names the language in *Messages*, once per registration that happens.
+  @spec register_presentation(
+          EditorState.t(),
+          pid(),
+          String.t(),
+          MingaEditor.UI.Theme.syntax() | nil,
+          [{:announce, boolean()}]
+        ) :: EditorState.t()
+  defp register_presentation(state, buf_pid, language, custom_syntax, opts) do
     config = buffer_config(language)
 
     try do
@@ -154,7 +203,10 @@ defmodule MingaEditor.HighlightSync do
           label: parser_label(buf_pid)
         )
 
-      put_buffer_presentation(state, buf_pid, Keyword.get(opts, :syntax), correlation)
+      if Keyword.get(opts, :announce, false),
+        do: Minga.Log.info(:editor, "Syntax: #{language} (tree-sitter)")
+
+      put_buffer_presentation(state, buf_pid, custom_syntax, correlation)
     catch
       :exit, reason ->
         Minga.Log.warning(:port, "Parser registration unavailable: #{inspect(reason)}")
@@ -239,9 +291,39 @@ defmodule MingaEditor.HighlightSync do
     end
   end
 
-  @spec send_parse_only(EditorState.t(), String.t()) :: EditorState.t()
-  defp send_parse_only(state, language) do
-    send_parse_for_pid(state, state.workspace.buffers.active, language, [])
+  # A buffer that had a highlight loses everything its parses produced: injected regions, folds and conceals. The
+  # plain highlight has no span, so scheduling prettification clears its prettify conceals too.
+  @spec without_syntax(EditorState.t(), pid()) :: EditorState.t()
+  defp without_syntax(state, buffer) do
+    had_presentation? = Map.has_key?(state.parser.highlighting.highlights, buffer)
+
+    :ok = ParserManager.unregister_buffer(buffer, state.parser.parser_manager)
+
+    # Face overrides belong to the buffer, not to its parses, so they stay.
+    state =
+      %{state | parser: MingaEditor.State.Parser.forget_injection_ranges(state.parser, buffer)}
+      |> put_highlight(buffer, Highlight.from_theme(state.appearance.theme))
+
+    if had_presentation?,
+      do: state |> without_parse_results(buffer) |> PrettifySymbolsEffect.schedule(buffer),
+      else: state
+  end
+
+  @spec without_parse_results(EditorState.t(), pid()) :: EditorState.t()
+  defp without_parse_results(state, buffer) do
+    :ok =
+      Buffer.batch_decorations_by_byte(buffer, fn decorations, _position_at ->
+        Decorations.remove_conceal_group(decorations, :ts_conceal)
+      end)
+
+    windows = state.workspace.windows
+
+    cleared =
+      for {id, %Window{content: {:buffer, ^buffer}}} <- windows.map,
+          reduce: windows,
+          do: (acc -> Windows.set_fold_ranges(acc, id, []))
+
+    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, cleared)}
   end
 
   @doc """

@@ -52,9 +52,14 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   """
   @spec handle(EditorState.t(), term()) :: {EditorState.t(), [highlight_effect()]}
 
-  # ── :setup_highlight ──────────────────────────────────────────────────────
+  # ── :setup_highlight and :ensure_highlight ────────────────────────────────
 
+  # A file event: register the active buffer again, which resets and reparses it.
   def handle(state, :setup_highlight), do: {HighlightSync.setup_for_buffer(state), []}
+
+  # Activation, a frontend connecting or a restore: register the buffer only when it has no highlight yet.
+  def handle(state, {:ensure_highlight, buffer}) when is_pid(buffer),
+    do: {HighlightSync.ensure_buffer(state, buffer), []}
 
   # ── correlated buffer events ─────────────────────────────────────────────
 

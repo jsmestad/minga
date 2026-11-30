@@ -866,7 +866,6 @@ defmodule MingaEditor.Commands.Editing do
 
   @spec motion_line_target(state(), pid(), atom()) :: line_target()
   defp motion_line_target(state, buf, motion) do
-    state = Helpers.setup_for_motion(state, motion)
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
 

@@ -12,7 +12,11 @@ defmodule Minga.Parser.BufferLifecycle do
   alias Minga.Parser.PortLifecycle
   alias Minga.Parser.RequestHandler
 
-  @doc "Registers or refreshes an editor buffer and its process monitor; `label` names it in messages."
+  @doc """
+  Registers an editor buffer and its process monitor; `label` names it in messages.
+
+  Every registration starts the buffer's parser state over and schedules a full parse, including one with the configuration the buffer already has. The caller installs an empty presentation for each registration, and the reparse is what fills it, so a reset never goes without the parse that refills it. A quarantined buffer stays quarantined and is not parsed.
+  """
   @spec register(ParseSync.t(), port() | nil, pid(), BufferConfig.t(), String.t() | nil) ::
           {pos_integer(), ParseSync.t()}
   def register(work, port, buffer_pid, %BufferConfig{} = config, label \\ nil) do
@@ -85,7 +89,8 @@ defmodule Minga.Parser.BufferLifecycle do
     ParseSync.put_buffers(work, buffers)
   end
 
-  defp finish_registration(work, _port, _buffer_pid, :existing), do: work
+  defp finish_registration(work, port, buffer_pid, :existing),
+    do: ParseSync.force_parse(work, port, buffer_pid)
 
   defp finish_registration(work, port, buffer_pid, {:replaced, old_id}) do
     in_flight = PortLifecycle.close_buffer(port, work.in_flight, old_id)

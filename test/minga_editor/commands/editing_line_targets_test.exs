@@ -7,7 +7,6 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
   alias Minga.Language.Highlight.InjectionRange
   alias MingaEditor.Commands.Editing
   alias MingaEditor.State.Parser, as: ParserState
-  alias MingaEditor.UI.Highlight
 
   test "counted indentation stops at EOF and keeps the cursor on the same text" do
     buffer = start_buffer("first\nsecond\nthird")
@@ -78,7 +77,7 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(0) == "<!-- <div>"
   end
 
-  test "a missing motion target keeps parser preparation but does not edit or move the cursor" do
+  test "a missing motion target neither registers the buffer with the parser nor edits or moves the cursor" do
     buffer = start_buffer("  word\n  tail", filetype: :text)
     BufferProcess.move_to(buffer, {0, 2})
     state = command_state(buffer)
@@ -87,7 +86,8 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     for command <- [:indent_motion, :dedent_motion, :reindent_motion, :comment_motion] do
       result = Editing.execute(state, {command, :match_bracket})
 
-      assert %{^buffer => %Highlight{}} = result.parser.highlighting.highlights
+      # Motions never register a buffer (#4552); only file events do.
+      assert result.parser == state.parser
       assert BufferProcess.content(buffer) == "  word\n  tail"
       assert BufferProcess.cursor(buffer) == {0, 2}
     end
