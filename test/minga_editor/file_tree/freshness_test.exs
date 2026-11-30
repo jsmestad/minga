@@ -85,6 +85,28 @@ defmodule MingaEditor.FileTree.FreshnessTest do
       assert names(ft_tree(loaded)) == ["lib", "a.ex"]
     end
 
+    test "revealing a file created in an open, cached folder rereads that folder and selects it",
+         %{tmp_dir: root} do
+      lib = Path.join(root, "lib")
+      File.mkdir_p!(lib)
+      File.write!(Path.join(lib, "a.ex"), "")
+      scheduler = start_scheduler()
+      loaded = root |> FileTree.new() |> FileTree.toggle_expand() |> FileTree.load_listings()
+      created = Path.join(lib, "b.ex") |> Path.expand()
+      File.write!(created, "")
+
+      state = state_with_resident_tree(loaded, scheduler)
+      pending = FileTree.prepare_reveal(loaded, created)
+      revealing = Freshness.apply_topology(state, pending, selection_path: created)
+
+      assert names(ft_tree(revealing)) == ["lib", "a.ex"]
+
+      revealed = apply_current_scan(revealing, scheduler)
+
+      assert names(ft_tree(revealed)) == ["lib", "a.ex", "b.ex"]
+      assert FileTree.selected_entry(ft_tree(revealed)).path == created
+    end
+
     test "a folder collapsed while its listing loads stays collapsed when the listing lands", %{
       tmp_dir: root
     } do

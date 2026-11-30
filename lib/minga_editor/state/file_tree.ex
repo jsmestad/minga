@@ -235,11 +235,13 @@ defmodule MingaEditor.State.FileTree do
   """
   @spec begin_loading_scan(t(), FileTree.t(), keyword()) :: t()
   def begin_loading_scan(%__MODULE__{} = ft, %FileTree{} = tree, opts) do
+    # A scan still in flight is superseded, so its pending reveal or creation
+    # carries over unless this topology names its own.
     refresh =
       Refresh.prepare_scan(
-        Keyword.get(opts, :selection_path),
+        Keyword.get(opts, :selection_path, ft.refresh.selection_path),
         ft.refresh.previous_root,
-        Keyword.get(opts, :creation)
+        Keyword.get(opts, :creation, ft.refresh.creation)
       )
 
     content = if FileTree.resident?(tree), do: content_for_tree(tree), else: loading_content(tree)
@@ -429,14 +431,31 @@ defmodule MingaEditor.State.FileTree do
   @doc "Records one debounced request to refresh the open tree."
   @spec request_refresh_debounce(t(), Refresh.debounce_token()) ::
           {:scheduled | :already_scheduled, t()}
+  # A scan admitted for a loading tree, or for one laid out from listings, stays
+  # authoritative and the refresh runs after it. A listing result merges by read
+  # time, so it cannot overwrite newer listings. Any other newer intent supersedes.
   def request_refresh_debounce(
-        %__MODULE__{content: {:loading, _}, refresh: %Refresh{phase: {:admitted, _, _}}} = ft,
+        %__MODULE__{refresh: %Refresh{phase: {:admitted, _, _}}} = ft,
         token
       )
-      when is_reference(token),
-      do: {:already_scheduled, %{ft | refresh: Refresh.defer_debounce(ft.refresh, token)}}
+      when is_reference(token) do
+    if keeps_admitted_scan?(ft.content) do
+      {:already_scheduled, %{ft | refresh: Refresh.defer_debounce(ft.refresh, token)}}
+    else
+      supersede_refresh(ft, token)
+    end
+  end
 
-  def request_refresh_debounce(%__MODULE__{} = ft, token) when is_reference(token) do
+  def request_refresh_debounce(%__MODULE__{} = ft, token) when is_reference(token),
+    do: supersede_refresh(ft, token)
+
+  @spec keeps_admitted_scan?(content()) :: boolean()
+  defp keeps_admitted_scan?({:loading, _tree}), do: true
+  defp keeps_admitted_scan?({:ready, %FileTree{} = tree}), do: FileTree.resident?(tree)
+  defp keeps_admitted_scan?(_content), do: false
+
+  @spec supersede_refresh(t(), Refresh.debounce_token()) :: {:scheduled | :already_scheduled, t()}
+  defp supersede_refresh(%__MODULE__{} = ft, token) do
     {status, refresh} = Refresh.request_debounce(ft.refresh, token)
     {status, %{ft | refresh: refresh}}
   end

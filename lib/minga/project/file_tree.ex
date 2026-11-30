@@ -369,6 +369,12 @@ defmodule Minga.Project.FileTree do
     end
   end
 
+  @doc "Marks one directory's listing stale, so the next load reads it again if it is visible."
+  @spec mark_stale(t(), String.t()) :: t()
+  def mark_stale(%__MODULE__{} = tree, dir) when is_binary(dir) do
+    %{tree | stale: MapSet.put(tree.stale, Path.expand(dir))}
+  end
+
   @doc "Marks every cached listing stale, so the next load reads each visible directory again."
   @spec mark_all_stale(t()) :: t()
   def mark_all_stale(%__MODULE__{listings: listings} = tree) do

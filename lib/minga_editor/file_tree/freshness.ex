@@ -544,14 +544,19 @@ defmodule MingaEditor.FileTree.Freshness do
   end
 
   # A selection that is already visible applies now, so the scan result does not
-  # move the cursor after the user has moved it.
+  # move the cursor after the user has moved it. A selection that is not visible
+  # may name a file created since its folder was read, so that folder is read again.
   @spec select_visible_path(FileTree.t(), keyword()) :: {FileTree.t(), keyword()}
   defp select_visible_path(tree, opts) do
-    with path when is_binary(path) <- Keyword.get(opts, :selection_path),
-         {:ok, selected} <- FileTree.select_path(tree, path) do
-      {selected, Keyword.delete(opts, :selection_path)}
-    else
-      _not_visible -> {tree, opts}
+    case Keyword.get(opts, :selection_path) do
+      path when is_binary(path) ->
+        case FileTree.select_path(tree, path) do
+          {:ok, selected} -> {selected, Keyword.delete(opts, :selection_path)}
+          :error -> {FileTree.mark_stale(tree, Path.dirname(path)), opts}
+        end
+
+      nil ->
+        {tree, opts}
     end
   end
 
