@@ -9,7 +9,8 @@ Find places where a caller discards a fact it needs later, repeats a decision an
 
 ## Scope the review
 
-- Review the proposed Elixir diff (`.ex` and `.exs`) against its actual base. For an open PR, name the head SHA. Follow touched callers, value owners, and tests only far enough to establish the contract. Ignore generated files. Skip the pass when there is no reviewed Elixir diff.
+- Start from the proposed Elixir diff (`.ex` and `.exs`) against its actual base. For an open PR, name the head SHA. Ignore generated files and skip the pass if no Elixir code changed.
+- Treat the diff as the entry point, not the boundary. Read the whole touched module or file when a change introduces a second copy of a decision, adds a caller that must reconstruct a fact, or makes existing bookkeeping redundant. Follow the owner, affected callers, and tests into unchanged files if needed. Cite what the change exposed. Leave unrelated legacy cleanup out.
 - For an explicit audit beyond one PR, start from the last completed audit head and inspect what changed on fresh `origin/main`. Check open PRs for overlapping work before recommending changes. Work by subsystem and report the inspected range and the strongest rejected candidates. This skill produces findings, not changes or PRs.
 - Read the relevant `AGENTS.md` rules first, especially state ownership, tagged transitions, testing, and the local and hosted validation policy. This is a read-only review lens. Do not edit, run extra suites, or change a PR's GitHub state from this pass.
 - Use an independent Elixir specialist to challenge substantial candidates in a broad audit before recommending them. For a routine PR review, use a specialist when available, otherwise ask the same questions yourself: what disappears, what observable behavior could change, and what test distinguishes the two? Do not add a second acceptance verdict.
@@ -25,8 +26,16 @@ Read [lessons from the audit PRs](references/audit-patterns.md) for decision rul
 5. **Compute the answer, not its intermediate list.** Look for lookup-then-lookup, sorter-then-winner, full snapshots for sparse reads, and rebuilding unchanged entries. Prefer keyed operations or direct ordered folds when they preserve misses, duplicates, ties, source order, and byte coordinates. Stop early only when later entries have no required observations or effects.
 6. **Share the invariant, not every caller’s policy.** Share a calculation when callers need the same answer. Keep different failure, traversal, retention, or rendering policies separate. A one-pass rewrite is not an improvement if it adds unused work or needs to recreate the old ordering. Name the allocation or pass that disappears; do not claim a JIT or latency win without evidence.
 
+## Work in distinct passes
+
+Trace the values and exact errors across boundaries first. Then challenge the candidate changes against identity, ordering, and asynchronous lifetimes. Finally, look for unnecessary reads, traversal, or allocation. These are lenses within one acceptance review, not extra reviewer calls or CI jobs.
+
+For a broad audit, revisit affected modules and callers after a refactor lands and changes their data shape or responsibilities. Refresh `origin/main`, check open PRs again, and review the new scope. Do not repeat the same search against unchanged code. Stop when a fresh pass over the affected scope yields no material candidates; do not claim the rest of the repo is exhausted.
+
 ## Report only what survives
 
-For each finding, give the changed location, the duplicated decision or work, the smallest behavior-preserving replacement and its owner, and a focused test that distinguishes the tempting rewrite from the current contract. Choose cases where both implementations might appear to work: two simultaneous failures, duplicate or stale identities, a tie at a byte boundary, a late reply during a newer request, or a write that committed before its checkpoint failed. Omit candidates that only make code shorter.
+Report every material opportunity in scope, not just the first easy win. Group repeated symptoms under one finding at the owner. Recommend the smallest coherent refactor, even if it spans several functions or files.
+
+For each finding, cite the trigger and affected locations, what knowledge or work disappears, the behavior-preserving replacement and its owner, and a focused test that distinguishes the tempting rewrite from the current contract. Choose cases where both implementations might appear to work: two simultaneous failures, duplicate or stale identities, a tie at a byte boundary, a late reply during a newer request, or a write that committed before its checkpoint failed. Omit candidates that only make code shorter.
 
 Use the existing review severity and output format. Treat craftsmanship improvements as advisory unless they expose a concrete correctness, safety, acceptance, coverage, or hard-rule violation. Do not turn unrelated legacy cleanup, a preference for pipes, a valid `cond`, or a missing specialist into a blocker. If nothing substantive survives, report `Elixir craftsmanship: no findings` in the review. Attach surviving findings to the normal review notes so the author can resolve or decline them before merge; do not post a second review or add a CI gate.
