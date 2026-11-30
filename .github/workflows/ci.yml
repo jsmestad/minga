@@ -920,23 +920,10 @@ jobs:
       - name: Run Go tests
         run: cd go/tui && go test ./...
 
-  go-tui-boot-smoke:
-    name: Go TUI Boot Smoke
-    needs: test
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
       - uses: erlef/setup-beam@v1
         with:
           version-file: .tool-versions
           version-type: strict
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/tui/go.mod
-          cache-dependency-path: go/tui/go.sum
 
       - *linux-deps-platform
       - *restore-linux-test-deps
@@ -1143,7 +1130,6 @@ jobs:
       - conformance
       - test-zig
       - test-go-tui
-      - go-tui-boot-smoke
       - swift
       - swift-integration
       - dialyzer
