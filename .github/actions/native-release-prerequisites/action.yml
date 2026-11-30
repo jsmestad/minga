@@ -1,0 +1,49 @@
+name: Native release prerequisites
+description: Verify release producer and consumer boundaries on the current host
+runs:
+  using: composite
+  steps:
+    - name: Read pinned release Python
+      id: inputs
+      shell: bash
+      run: |
+        set -euo pipefail
+        python_version=$(jq -er '.build_python_version | select(type == "string")' scripts/release_erts_sources.json)
+        [[ "$python_version" =~ ^3\.[0-9]+\.[0-9]+$ ]]
+        printf 'python_version=%s\n' "$python_version" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ steps.inputs.outputs.python_version }}
+
+    - name: Install and verify native Ubuntu build prerequisites
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        test "$ID" = ubuntu
+        test "$VERSION_ID" = 24.04
+        test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.39'
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential binutils perl ca-certificates
+
+    - name: Verify pinned Python and release producer/consumer boundaries
+      env:
+        PYTHON_VERSION: ${{ steps.inputs.outputs.python_version }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -c 'import os, platform, tarfile; assert platform.python_version() == os.environ["PYTHON_VERSION"]; assert callable(tarfile.data_filter)'
+        python3 test/scripts/release_erts_producer_test.py
+        python3 test/scripts/release_contents_test.py
+        python3 test/scripts/release_candidate_test.py
+        python3 -B test/scripts/fetch_run_artifact_test.py
+        python3 -B test/scripts/render_tui_formula_test.py
+        python3 -B test/scripts/render_aur_pkgbuild_test.py
+        python3 -B test/scripts/upload_package_repos_test.py
+        bash -n scripts/qualify-homebrew-upgrade
+        bash -n scripts/fetch-run-artifact
+        bash -n scripts/smoke-linux-packages
+        bash -n scripts/linux-packaging-toolchain
+        bash -n scripts/build-package-repos scripts/test-package-repos test/scripts/package_repos_e2e.sh

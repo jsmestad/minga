@@ -111,11 +111,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           candidates = inputs.candidate_hashes.(prev.highlight_cursor)
           restyled = restyle_splices(prev.store, edit_splices, candidates)
 
-          source_splices =
-            with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
+          if bulk_restyle?(restyled, inputs.line_count) do
+            hydrate(prev, inputs, :bulk_restyle)
+          else
+            source_splices =
+              with_layout_changes(restyled, edit_splices, prev.layout, layout(inputs))
 
-          lines = line_splices(source_splices, restyled, prev, inputs)
-          splice(prev, inputs, source_splices, lines, :restyle)
+            lines = line_splices(source_splices, restyled, prev, inputs)
+            splice(prev, inputs, source_splices, lines, :restyle)
+          end
       end
 
     {state, result} =
