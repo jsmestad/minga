@@ -173,6 +173,10 @@ defmodule Minga.Parser.PoolTest do
           {_output, 0} = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
           assert_receive {:minga_highlight, {:parser_crashed, 1, [^second]}}, 5_000
           assert_receive {:minga_highlight, {:parser_unavailable, 1}}, 5_000
+
+          # A worker announces the missing binary before it logs why. A call each worker answers after that turn
+          # ends, so every line a worker logged before it is in the capture.
+          for index <- [0, 1], do: :sys.get_state(worker(pool, index))
         end)
 
       # Worker 0 kept its program and found nothing missing, so worker 1 is the one that says why.

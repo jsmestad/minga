@@ -58,6 +58,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Session.Swap.Recovery, as: SwapRecovery
   alias Minga.Config
   alias Minga.Core.Decorations
+  alias Minga.Core.Face
   alias Minga.Core.PositionEncoding
   alias Minga.Core.Unicode
   alias Minga.Editing.TextObject
@@ -794,6 +795,15 @@ defmodule Minga.Buffer.Process do
   @spec inspection_marker(GenServer.server()) :: {non_neg_integer(), Document.position()}
   def inspection_marker(server), do: GenServer.call(server, :inspection_marker)
 
+  @doc """
+  Returns the innermost embedded language at the start of line `line` of the current text, or `nil` when it lies in no injected region.
+
+  The buffer keeps the injection ranges of its last parse and maps the position back through the edits since, so the answer follows the text even before the next parse arrives.
+  """
+  @spec language_at_line(GenServer.server(), non_neg_integer()) :: String.t() | nil
+  def language_at_line(server, line) when is_integer(line) and line >= 0,
+    do: GenServer.call(server, {:language_at_line, line})
+
   @doc "Returns the byte offset for the start of a given line."
   @spec byte_offset_for_line(GenServer.server(), non_neg_integer()) :: non_neg_integer()
   def byte_offset_for_line(server, line) when line >= 0 do
@@ -948,11 +958,18 @@ defmodule Minga.Buffer.Process do
     :ok
   end
 
+  @typedoc "A tree-sitter conceal: the bytes `start_byte` up to `end_byte` of the parsed text show as `replacement`, or not at all when it is empty."
+  @type conceal :: %{
+          start_byte: non_neg_integer(),
+          end_byte: non_neg_integer(),
+          replacement: String.t()
+        }
+
   @typedoc """
   What the parser tells a buffer about its syntax, as plain data (`Syntax.parse()` names a parse):
 
     * `{:registered, generation}`: a new parser registration; the syntax starts over empty.
-    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, :parse_complete}`: output of one parse.
+    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, {:injections, ranges}}`, `{:result, parse, {:conceals, conceals}}`, `{:result, parse, :parse_complete}`: output of one parse. Line spans come first; a parse that sends no injection ranges or no conceals has none.
     * `{:unavailable, generation}`: the parser turned the registration's syntax off.
     * `:parser_restarted`: a new parser program counts versions from 1 again.
     * `:unregistered`: the parser forgot the buffer.
@@ -962,6 +979,8 @@ defmodule Minga.Buffer.Process do
           | {:result, Syntax.parse(),
              {:names, [String.t()]}
              | {:line_spans, Minga.Language.Highlight.LineSpans.lines()}
+             | {:injections, [Minga.Language.Highlight.InjectionRange.t()]}
+             | {:conceals, [conceal()]}
              | :parse_complete}
           | {:unavailable, reference()}
           | :parser_restarted
@@ -969,6 +988,8 @@ defmodule Minga.Buffer.Process do
 
   @doc """
   Delivers parser output for the buffer's syntax. The buffer decides what is current and publishes `:buffer_syntax_changed` when its syntax changes.
+
+  Injection ranges stay with the buffer and publish nothing. Tree-sitter conceals go to the buffer's own `:ts_conceal` decorations, and a change to them publishes `:buffer_conceals_changed` so a frame shows it.
 
   One sender delivers in order, so a registration reaches the buffer before the results of the parse it schedules.
   """
@@ -1612,25 +1633,6 @@ defmodule Minga.Buffer.Process do
   @spec batch_decorations(GenServer.server(), (Decorations.t() -> Decorations.t())) :: :ok
   def batch_decorations(server, fun) when is_function(fun, 1) do
     GenServer.call(server, {:batch_decorations, fun})
-  end
-
-  @typedoc "Maps a document byte offset to `{line, grapheme_column}` in the document a decoration batch applies to."
-  @type byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
-
-  @doc """
-  Executes a batch of decoration operations placed by document byte offsets.
-
-  The function receives the decorations and a resolver from a byte offset to `{line, grapheme_column}` in the
-  document the decorations belong to, so a caller with byte ranges does not read the document to place them. Each
-  resolution costs a line-index search and a walk of one line's prefix. An offset past the end of the document
-  resolves to column 0 of the final line.
-  """
-  @spec batch_decorations_by_byte(
-          GenServer.server(),
-          (Decorations.t(), byte_position_resolver() -> Decorations.t())
-        ) :: :ok
-  def batch_decorations_by_byte(server, fun) when is_function(fun, 2) do
-    GenServer.call(server, {:batch_decorations_by_byte, fun})
   end
 
   @doc """
@@ -2616,6 +2618,21 @@ defmodule Minga.Buffer.Process do
     {:reply, {BufState.version(state), Document.cursor(state.document)}, state}
   end
 
+  def handle_call({:language_at_line, line}, _from, state) do
+    offset = Position.point_for(state.document, {line, 0})
+    log = state.change_log
+
+    language =
+      Syntax.injected_language_at(state.syntax, offset, ChangeLog.sequence(log), fn from, _to ->
+        case ChangeLog.changes_since(log, from) do
+          {:ok, _sequence, deltas} -> {:ok, deltas}
+          {:reset_required, _sequence} -> :unavailable
+        end
+      end)
+
+    {:reply, language, state}
+  end
+
   def handle_call({:byte_offset_for_line, line}, _from, state) do
     offset = Position.point_for(state.document, {line, 0})
     {:reply, offset, state}
@@ -3231,13 +3248,6 @@ defmodule Minga.Buffer.Process do
 
   def handle_call({:batch_decorations, fun}, _from, state) do
     decs = Decorations.batch(state.decorations, fun)
-    {:reply, :ok, %{state | decorations: decs}}
-  end
-
-  def handle_call({:batch_decorations_by_byte, fun}, _from, state) do
-    document = state.document
-    resolve = &grapheme_position_at_byte(document, &1)
-    decs = Decorations.batch(state.decorations, &fun.(&1, resolve))
     {:reply, :ok, %{state | decorations: decs}}
   end
 
@@ -4632,13 +4642,29 @@ defmodule Minga.Buffer.Process do
 
   # The buffer alone decides which parse result is current. A syntax that changed is published at once: this is a
   # handle_info turn, so no caller waits on it, and every :buffer_changed of the edits up to now was queued before it.
+  # Injection ranges change nothing a subscriber holds, so they are not published.
   @spec receive_syntax(state(), syntax_delivery()) :: state()
+  defp receive_syntax(state, {:result, parse, {:injections, ranges}}) do
+    case Syntax.accept_injections(state.syntax, parse, ranges) do
+      {:accepted, syntax} -> %{state | syntax: syntax}
+      :stale -> state
+    end
+  end
+
+  defp receive_syntax(state, {:result, parse, {:conceals, conceals}}) do
+    case Syntax.accept_conceals(state.syntax, parse) do
+      {:accepted, syntax} -> place_conceals(%{state | syntax: syntax}, parse, conceals)
+      :stale -> state
+    end
+  end
+
   defp receive_syntax(state, delivery) do
     case next_syntax(state, delivery) do
       {:accepted, syntax} ->
+        previous = state.syntax
         state = %{state | syntax: syntax}
         publish_syntax(state)
-        state
+        withdraw_conceals(state, previous)
 
       :ahead ->
         Minga.Log.warning(
@@ -4651,6 +4677,86 @@ defmodule Minga.Buffer.Process do
       _stale ->
         state
     end
+  end
+
+  # Places the conceals of `parse`, read from the text at its sequence, on the text now. A conceal an edit since
+  # touched is dropped; with those edits gone from the log, none is placed. The next parse places them again.
+  @spec place_conceals(state(), Syntax.parse(), [conceal()]) :: state()
+  defp place_conceals(state, {_generation, _version, parsed}, conceals) do
+    shifted =
+      case ChangeLog.changes_since(state.change_log, parsed) do
+        {:ok, _sequence, deltas} -> shift_conceals(conceals, deltas)
+        {:reset_required, _sequence} -> []
+      end
+
+    document = state.document
+    position_at = &grapheme_position_at_byte(document, &1)
+
+    decorations =
+      Decorations.batch(state.decorations, fn decorations ->
+        decorations
+        |> Decorations.remove_conceal_group(:ts_conceal)
+        |> add_conceals(shifted, position_at)
+      end)
+
+    announce_conceals(%{state | decorations: decorations})
+  end
+
+  @spec shift_conceals([conceal()], [EditDelta.t()]) :: [conceal()]
+  defp shift_conceals(conceals, []), do: conceals
+
+  defp shift_conceals(conceals, deltas) do
+    for conceal <- conceals,
+        {first, stop} <- [
+          EditDelta.shift_byte_range(deltas, {conceal.start_byte, conceal.end_byte})
+        ],
+        do: %{conceal | start_byte: first, end_byte: stop}
+  end
+
+  # Maps a document byte offset to `{line, grapheme_column}`; an offset past the end is column 0 of the final line.
+  @typep byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
+
+  @spec add_conceals(Decorations.t(), [conceal()], byte_position_resolver()) :: Decorations.t()
+  defp add_conceals(decorations, conceals, position_at) do
+    Enum.reduce(conceals, decorations, fn conceal, acc ->
+      replacement = if conceal.replacement == "", do: nil, else: conceal.replacement
+
+      {_id, acc} =
+        Decorations.add_conceal(
+          acc,
+          position_at.(conceal.start_byte),
+          position_at.(conceal.end_byte),
+          replacement: replacement,
+          replacement_style: %Face{name: "_"},
+          group: :ts_conceal,
+          priority: 5
+        )
+
+      acc
+    end)
+  end
+
+  # A syntax that no longer shows the conceals of a parse takes them off the text: a parse that completed without
+  # any, syntax turned off, a new registration, an unregistration or a parser restart.
+  @spec withdraw_conceals(state(), Syntax.t()) :: state()
+  defp withdraw_conceals(state, previous) do
+    if Syntax.concealed?(previous) and not Syntax.concealed?(state.syntax) do
+      decorations = Decorations.remove_conceal_group(state.decorations, :ts_conceal)
+      announce_conceals(%{state | decorations: decorations})
+    else
+      state
+    end
+  end
+
+  @spec announce_conceals(state()) :: state()
+  defp announce_conceals(state) do
+    Events.broadcast(
+      :buffer_conceals_changed,
+      %Events.BufferConcealsChangedEvent{buffer: self()},
+      state.events_registry
+    )
+
+    state
   end
 
   @spec next_syntax(state(), syntax_delivery()) ::
@@ -4692,7 +4798,7 @@ defmodule Minga.Buffer.Process do
       :buffer_syntax_changed,
       %Events.BufferSyntaxEvent{
         buffer: self(),
-        syntax: state.syntax,
+        syntax: Syntax.for_publication(state.syntax),
         deltas: syntax_deltas(state)
       },
       state.events_registry

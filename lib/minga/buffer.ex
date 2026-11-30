@@ -289,6 +289,10 @@ defmodule Minga.Buffer do
   @spec byte_offset_for_line(t(), non_neg_integer()) :: non_neg_integer()
   defdelegate byte_offset_for_line(server, line), to: BufferProcess
 
+  @doc "Innermost embedded language at the start of a line of the current text; see `Minga.Buffer.Process.language_at_line/2`."
+  @spec language_at_line(t(), non_neg_integer()) :: String.t() | nil
+  defdelegate language_at_line(server, line), to: BufferProcess
+
   # ── Cursor ─────────────────────────────────────────────────────────
 
   @doc "Current cursor position as `{line, col}`."
@@ -984,19 +988,6 @@ defmodule Minga.Buffer do
   @spec batch_decorations(t(), (Minga.Core.Decorations.t() -> Minga.Core.Decorations.t())) ::
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
-
-  @doc """
-  Apply a batch of decoration changes atomically, placing them by document byte offsets.
-
-  The function also receives a resolver from a byte offset to `{line, grapheme_column}`, evaluated against the
-  buffer's own document, so the caller never reads the content.
-  """
-  @spec batch_decorations_by_byte(
-          t(),
-          (Minga.Core.Decorations.t(), BufferProcess.byte_position_resolver() ->
-             Minga.Core.Decorations.t())
-        ) :: :ok
-  defdelegate batch_decorations_by_byte(server, fun), to: BufferProcess
 
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok

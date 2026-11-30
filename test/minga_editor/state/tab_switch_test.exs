@@ -803,55 +803,5 @@ defmodule MingaEditor.State.TabSwitchTest do
 
       assert switched_back.parser.highlighting == live_highlight
     end
-
-    test "tab switch preserves live injection ranges and ignores stale target ranges" do
-      {state, buf1, buf2} = state_with_two_file_tabs()
-      tb = state.shell_runtime.state.tab_bar
-      current_id = tb.active_id
-      target_id = Enum.find(tb.tabs, &(&1.id != tb.active_id)).id
-
-      live_ranges = %{buf1 => [:current_range], buf2 => [:parsed_after_restore]}
-      stale_ranges = %{buf2 => [:stale_range]}
-
-      state = %{
-        state
-        | parser: MingaEditor.State.Parser.accept_injection_ranges(state.parser, live_ranges)
-      }
-
-      target_tab = TabBar.get(tb, target_id)
-
-      target_context =
-        target_tab.context
-        |> Map.put(:injection_ranges, stale_ranges)
-        |> Map.update!(:present_fields, &[:injection_ranges | &1])
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              TabBar.update_context(tb, target_id, target_context)
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {switched, _effects} = EditorState.switch_tab(state, target_id)
-
-      assert switched.parser.injection_ranges == live_ranges
-
-      refute :injection_ranges in TabBar.get(switched.shell_runtime.state.tab_bar, current_id).context.present_fields
-
-      {switched_back, _effects} = EditorState.switch_tab(switched, current_id)
-
-      assert switched_back.parser.injection_ranges == live_ranges
-    end
   end
 end

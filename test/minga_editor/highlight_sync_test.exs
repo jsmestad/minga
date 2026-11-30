@@ -106,26 +106,6 @@ defmodule MingaEditor.HighlightSyncTest do
       assert id1 == id2
     end
 
-    test "a buffer registered again unchanged keeps its injected regions; a changed language forgets them" do
-      {:ok, buf} = BufferProcess.start_link(content: "# Hello", filetype: :markdown)
-      state = HighlightSync.setup_for_buffer_pid(base_state(), buf)
-
-      reported = %{
-        state
-        | parser:
-            MingaEditor.State.Parser.accept_injection_ranges(state.parser, %{
-              buf => [:elixir_region]
-            })
-      }
-
-      same = HighlightSync.setup_for_buffer_pid(reported, buf)
-      assert same.parser.injection_ranges == %{buf => [:elixir_region]}
-
-      :ok = BufferProcess.set_filetype(buf, :lua)
-      changed = HighlightSync.setup_for_buffer_pid(same, buf)
-      assert changed.parser.injection_ranges == %{}
-    end
-
     test "assigns different ids for different buffers" do
       state = base_state()
       {:ok, buf1} = BufferProcess.start_link(content: "# A", filetype: :markdown)

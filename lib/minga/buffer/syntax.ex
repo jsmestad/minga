@@ -12,6 +12,10 @@ defmodule Minga.Buffer.Syntax do
 
   The copy follows each buffer change with `apply_buffer_change/3`, so its lines stay on their characters between results. `adopt/3` takes a publication of the buffer's syntax together with the buffer's edits since the publication's sequence: it carries the published records through those edits to the copy's sequence and compares them with the copy line by line, so only lines whose records changed are stamped. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. Every adopted result advances `result`, and a store that no longer has a line for each line of the text takes a new `identity`, so a renderer can tell which lines to repaint.
 
+  ## Injection ranges and conceals
+
+  A parse also reports which embedded language is where (injection ranges) and which characters tree-sitter conceals. Both stay with the buffer and are never published: `for_publication/1` strips the ranges from what the buffer publishes. `accept_injections/3` and `accept_conceals/2` take them only from the parse whose records the store holds, so they describe the text at the store's sequence; the parser always sends a parse's line spans first. The ranges keep the sequence of the parse they came from (`injected`), and `injected_language_at/4` maps a position of the current text back through the buffer's edits to that text. The buffer applies the conceals to its own decorations; this syntax remembers only the parse they came from (`concealed`). A completed parse that holds the records and sent neither has none, so its completion withdraws the old ones. A registration, an unregistration, a cleared syntax and a parser restart withdraw them too.
+
   ## Parser correlation
 
   The parse a result belongs to is held as plain data: the parser registration `generation`, the parse `version`, and the buffer change sequence the parse read (`parsed_sequence`). `completed` holds the same three values for the newest parse the parser said it finished. The syntax is settled when the newest parse is also the completed one (`parse_settled?/1`).
@@ -19,6 +23,7 @@ defmodule Minga.Buffer.Syntax do
 
   alias Minga.Buffer.ChangeLog
   alias Minga.Buffer.EditDelta
+  alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.LineSpans.Record
 
@@ -31,7 +36,10 @@ defmodule Minga.Buffer.Syntax do
             version: 0,
             parsed_sequence: 0,
             completed: nil,
-            source: nil
+            source: nil,
+            injections: [],
+            injected: nil,
+            concealed: nil
 
   @typedoc "The parse a result belongs to: its registration generation, its version, and the buffer change sequence it read."
   @type parse :: {generation :: reference(), version :: non_neg_integer(), ChangeLog.sequence()}
@@ -57,7 +65,10 @@ defmodule Minga.Buffer.Syntax do
           version: non_neg_integer(),
           parsed_sequence: ChangeLog.sequence(),
           completed: parse() | nil,
-          source: {reference() | nil, non_neg_integer()} | nil
+          source: {reference() | nil, non_neg_integer()} | nil,
+          injections: [InjectionRange.t()],
+          injected: parse() | nil,
+          concealed: parse() | nil
         }
 
   @doc "Returns syntax with no capture names, no line store and no parser correlation."
@@ -104,13 +115,106 @@ defmodule Minga.Buffer.Syntax do
       else: :stale
   end
 
-  @doc "Records that the parser finished `parse`, every result of it delivered, or returns `:stale`."
+  @doc """
+  Records that the parser finished `parse`, every result of it delivered, or returns `:stale`.
+
+  When the store holds the records of `parse`, every output of it has arrived: injection ranges and conceals that came from an earlier parse are withdrawn, because the parser sends none for a parse that has none.
+  """
   @spec accept_completion(t(), parse()) :: {:accepted, t()} | :stale
   def accept_completion(%__MODULE__{} = syntax, parse) do
     if current_parse?(syntax, parse),
-      do: {:accepted, %{correlate(syntax, parse) | completed: parse}},
+      do: {:accepted, settle_outputs(%{correlate(syntax, parse) | completed: parse}, parse)},
       else: :stale
   end
+
+  # The outputs of a completed parse that holds the records are exactly what it sent.
+  @spec settle_outputs(t(), parse()) :: t()
+  defp settle_outputs(
+         %__MODULE__{lines: %LineSpans{}, sequence: sequence} = syntax,
+         {_, _, sequence} = parse
+       ) do
+    syntax = if syntax.injected == parse, do: syntax, else: without_injections(syntax)
+    if syntax.concealed == parse, do: syntax, else: without_conceals(syntax)
+  end
+
+  defp settle_outputs(%__MODULE__{} = syntax, _parse), do: syntax
+
+  @doc """
+  Takes the injection ranges of `parse`, or returns `:stale` unless the store holds the records of `parse` and the parse has not completed.
+
+  The ranges describe the text at the store's sequence and keep that sequence when a later parse's records replace them; the next parse's own ranges, or its completion, replace them in turn.
+  """
+  @spec accept_injections(t(), parse(), [InjectionRange.t()]) :: {:accepted, t()} | :stale
+  def accept_injections(%__MODULE__{} = syntax, parse, ranges) when is_list(ranges) do
+    if holds_records?(syntax, parse),
+      do: {:accepted, %{syntax | injections: ranges, injected: parse}},
+      else: :stale
+  end
+
+  @doc """
+  Records that the buffer shows the conceals of `parse`, or returns `:stale` unless the store holds the records of `parse` and the parse has not completed.
+
+  The conceals themselves are decorations the buffer places; this syntax keeps only the parse they came from, so the parse's completion knows whether it sent any.
+  """
+  @spec accept_conceals(t(), parse()) :: {:accepted, t()} | :stale
+  def accept_conceals(%__MODULE__{} = syntax, parse) do
+    if holds_records?(syntax, parse),
+      do: {:accepted, %{syntax | concealed: parse}},
+      else: :stale
+  end
+
+  # The newest parse this syntax heard from, whose records the store holds at the sequence it read, and which has not
+  # completed: every output of a parse arrives before its completion, and a cleared syntax counts as completed.
+  @spec holds_records?(t(), parse()) :: boolean()
+  defp holds_records?(
+         %__MODULE__{lines: %LineSpans{}, sequence: sequence, completed: completed} = syntax,
+         {_, _, sequence} = parse
+       ),
+       do: parse(syntax) == parse and completed != parse
+
+  defp holds_records?(%__MODULE__{}, _parse), do: false
+
+  @spec without_injections(t()) :: t()
+  defp without_injections(syntax), do: %{syntax | injections: [], injected: nil}
+
+  @spec without_conceals(t()) :: t()
+  defp without_conceals(syntax), do: %{syntax | concealed: nil}
+
+  @doc "Returns whether the buffer shows the tree-sitter conceals of a parse."
+  @spec concealed?(t()) :: boolean()
+  def concealed?(%__MODULE__{concealed: nil}), do: false
+  def concealed?(%__MODULE__{}), do: true
+
+  @doc """
+  Returns the innermost embedded language at byte `offset` of the text at buffer change `sequence`, or `nil` when the offset lies in no injected region.
+
+  The offset is mapped back through the edits `edits` returns, from the sequence the ranges describe to `sequence`. An offset inside inserted text maps to where the insertion started. When the edits are unavailable the language is unknown, and so `nil`.
+  """
+  @spec injected_language_at(t(), non_neg_integer(), ChangeLog.sequence(), edits()) ::
+          String.t() | nil
+  def injected_language_at(%__MODULE__{injected: nil}, _offset, _sequence, _edits), do: nil
+
+  def injected_language_at(
+        %__MODULE__{injections: ranges, injected: {_, _, from}},
+        offset,
+        sequence,
+        edits
+      )
+      when sequence >= from do
+    case edits.(from, sequence) do
+      {:ok, deltas} ->
+        InjectionRange.language_at(ranges, EditDelta.byte_before_edits(deltas, offset))
+
+      :unavailable ->
+        nil
+    end
+  end
+
+  def injected_language_at(%__MODULE__{}, _offset, _sequence, _edits), do: nil
+
+  @doc "Returns the syntax to publish: everything but the injection ranges, which stay with the buffer."
+  @spec for_publication(t()) :: t()
+  def for_publication(%__MODULE__{} = syntax), do: %{syntax | injections: []}
 
   @spec current_parse?(t(), parse()) :: boolean()
   defp current_parse?(
@@ -160,12 +264,12 @@ defmodule Minga.Buffer.Syntax do
   @doc """
   Resets only the parser version while preserving the registration generation.
 
-  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses its version is not settled until it completes. Syntax with no correlation is returned as it is.
+  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses its version is not settled until it completes. The injection ranges and conceals of the old parser are withdrawn, because a new parse could reuse their parse's correlation. Syntax with no correlation is returned as it is.
   """
   @spec reset_parser_version(t()) :: t()
   def reset_parser_version(%__MODULE__{generation: generation} = syntax)
       when is_reference(generation),
-      do: %{syntax | version: 0, completed: nil}
+      do: %{without_outputs(syntax) | version: 0, completed: nil}
 
   def reset_parser_version(%__MODULE__{} = syntax), do: syntax
 
@@ -379,16 +483,19 @@ defmodule Minga.Buffer.Syntax do
   @doc """
   Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.
 
-  Every line's records go, the result counter advances, the store takes a new identity so every line is repainted, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The newest parse counts as completed, since nothing more is coming for it. Syntax correlated with another generation, or with none, is left alone (`:foreign`).
+  Every line's records go, and so do the injection ranges and conceals; the result counter advances, the store takes a new identity so every line is repainted, and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The newest parse counts as completed, since nothing more is coming for it. Syntax correlated with another generation, or with none, is left alone (`:foreign`).
   """
   @spec clear_syntax(t(), reference()) :: {:ok, t()} | :foreign
   def clear_syntax(%__MODULE__{generation: generation} = syntax, generation)
       when is_reference(generation) do
-    cleared = clear_line_store(syntax)
+    cleared = syntax |> clear_line_store() |> without_outputs()
     {:ok, %{cleared | completed: {generation, syntax.version, syntax.parsed_sequence}}}
   end
 
   def clear_syntax(%__MODULE__{}, _generation), do: :foreign
+
+  @spec without_outputs(t()) :: t()
+  defp without_outputs(syntax), do: syntax |> without_injections() |> without_conceals()
 
   @spec clear_line_store(t()) :: t()
   defp clear_line_store(%__MODULE__{lines: nil} = syntax),

@@ -37,6 +37,7 @@ defmodule Minga.Events do
   | `:buffer_review_changed` | `BufferEvent` | `buffer, path`; review presentation changed without a text edit |
   | `:buffer_filetype_changed` | `BufferFiletypeChangedEvent` | `buffer: pid()` |
   | `:buffer_syntax_changed` | `BufferSyntaxEvent` | `buffer: pid(), syntax: Syntax.t(), deltas: [EditDelta.t()] \| :unavailable` |
+  | `:buffer_conceals_changed` | `BufferConcealsChangedEvent` | `buffer: pid()`; the buffer placed or removed its tree-sitter conceals |
   | `:file_watcher_ready` | `Minga.FileWatcher.ReadyEvent` | `watcher: pid()` |
   | `:mode_changed`   | `ModeEvent`          | `old: atom(), new: atom()`        |
   | `:git_status_changed` | `GitStatusEvent` | `git_root, entries, branch, ahead, behind` plus cached `head_oid` and `last_commit_message` |
@@ -162,6 +163,18 @@ defmodule Minga.Events do
             syntax: Minga.Buffer.Syntax.t(),
             deltas: Minga.Buffer.Syntax.deltas()
           }
+  end
+
+  defmodule BufferConcealsChangedEvent do
+    @moduledoc """
+    Payload for `:buffer_conceals_changed` events.
+
+    The buffer placed the tree-sitter conceals of a parse in its `:ts_conceal` decorations, or removed them. The decorations are the buffer's; a subscriber that shows the buffer draws a frame.
+    """
+    @enforce_keys [:buffer]
+    defstruct [:buffer]
+
+    @type t :: %__MODULE__{buffer: pid()}
   end
 
   defmodule ModeEvent do
@@ -407,6 +420,7 @@ defmodule Minga.Events do
           | :buffer_review_changed
           | :buffer_filetype_changed
           | :buffer_syntax_changed
+          | :buffer_conceals_changed
           | :content_replaced
           | :mode_changed
           | :git_status_changed
@@ -462,6 +476,7 @@ defmodule Minga.Events do
           | FileWrittenEvent.t()
           | BufferChangedEvent.t()
           | BufferSyntaxEvent.t()
+          | BufferConcealsChangedEvent.t()
           | ModeEvent.t()
           | ToolMissingEvent.t()
           | ProjectRebuiltEvent.t()
@@ -602,6 +617,7 @@ defmodule Minga.Events do
   @spec broadcast(:buffer_changed, BufferChangedEvent.t()) :: :ok
   @spec broadcast(:buffer_filetype_changed, BufferFiletypeChangedEvent.t()) :: :ok
   @spec broadcast(:buffer_syntax_changed, BufferSyntaxEvent.t()) :: :ok
+  @spec broadcast(:buffer_conceals_changed, BufferConcealsChangedEvent.t()) :: :ok
   @spec broadcast(:mode_changed, ModeEvent.t()) :: :ok
   @spec broadcast(:tool_missing, ToolMissingEvent.t()) :: :ok
   @spec broadcast(:project_rebuilt, ProjectRebuiltEvent.t()) :: :ok

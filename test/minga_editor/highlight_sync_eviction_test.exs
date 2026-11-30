@@ -40,15 +40,6 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
                 )
           }
         end)
-        |> then(fn state ->
-          %{
-            state
-            | parser:
-                MingaEditor.State.Parser.accept_injection_ranges(state.parser, %{
-                  stale => [:range]
-                })
-          }
-        end)
 
       receive do
       after
@@ -60,7 +51,6 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
       assert Manager.buffer_id(stale, manager()) == nil
       assert Minga.Parser.Worker.resolve_buffer(id, Manager.worker_for(stale, manager())) == nil
       refute Map.has_key?(new_state.parser.highlighting.highlights, stale)
-      refute Map.has_key?(new_state.parser.injection_ranges, stale)
     end
 
     test "keeps active and explicitly protected registrations" do
@@ -126,15 +116,6 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
                 )
           }
         end)
-        |> then(fn state ->
-          %{
-            state
-            | parser:
-                MingaEditor.State.Parser.accept_injection_ranges(state.parser, %{
-                  buffer_pid => [:range]
-                })
-          }
-        end)
 
       new_state = HighlightSync.close_buffer(state, buffer_pid)
 
@@ -144,7 +125,6 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
                nil
 
       refute Map.has_key?(new_state.parser.highlighting.highlights, buffer_pid)
-      refute Map.has_key?(new_state.parser.injection_ranges, buffer_pid)
     end
 
     test "cleans presentation caches even without a parser registration" do
@@ -162,20 +142,10 @@ defmodule MingaEditor.HighlightSyncEvictionTest do
                 )
           }
         end)
-        |> then(fn state ->
-          %{
-            state
-            | parser:
-                MingaEditor.State.Parser.accept_injection_ranges(state.parser, %{
-                  buffer_pid => [:range]
-                })
-          }
-        end)
 
       new_state = HighlightSync.close_buffer(state, buffer_pid)
 
       refute Map.has_key?(new_state.parser.highlighting.highlights, buffer_pid)
-      refute Map.has_key?(new_state.parser.injection_ranges, buffer_pid)
     end
   end
 

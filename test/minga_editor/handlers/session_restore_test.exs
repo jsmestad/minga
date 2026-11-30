@@ -66,7 +66,6 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     assert Highlight.has_line_spans?(highlight)
     assert highlight == HighlightSync.get_highlight(with_spans, second_buffer)
     assert switched.parser.highlighting == with_spans.parser.highlighting
-    assert switched.parser.injection_ranges == with_spans.parser.injection_ranges
   end
 
   test "non-headless session restore schedules one post-batch LSP refresh", %{tmp_dir: dir} do

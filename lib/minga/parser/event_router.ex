@@ -5,7 +5,7 @@ defmodule Minga.Parser.EventRouter do
   The manager supplies synchronization work and installs the returned values.
   Parser buffer IDs never escape to editor presentation.
 
-  A buffer's syntax output (capture names, line spans and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current. Fold ranges, conceals and injection ranges, and the completion as a wake-up, go to subscribers as `{:buffer_event, buffer, correlation, payload}`.
+  A buffer's syntax output (capture names, line spans, injection ranges, conceals and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current. Fold ranges, and the completion as a wake-up, go to subscribers as `{:buffer_event, buffer, correlation, payload}`.
   """
 
   alias Minga.Buffer
@@ -391,6 +391,12 @@ defmodule Minga.Parser.EventRouter do
   defp route_buffer_event(_subscribers, {:highlight_line_spans, lines}, buffer_pid, correlation),
     do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:line_spans, lines}})
 
+  defp route_buffer_event(_subscribers, {:injection_ranges, ranges}, buffer_pid, correlation),
+    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:injections, ranges}})
+
+  defp route_buffer_event(_subscribers, {:conceal_spans, spans}, buffer_pid, correlation),
+    do: Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), {:conceals, spans}})
+
   defp route_buffer_event(subscribers, payload, buffer_pid, correlation),
     do: broadcast_buffer_event(subscribers, payload, buffer_pid, correlation)
 
@@ -460,8 +466,9 @@ defmodule Minga.Parser.EventRouter do
   defp maybe_complete_highlight(buffer_id, pending, _port, work, snippets),
     do: {:handled, work, SnippetState.put(snippets, buffer_id, pending)}
 
-  # Parse completion is its own message, the last of every parse, so the editor has every result of the parse (fold
-  # ranges, conceals, symbols) when it learns the parse is done (#4314). A snippet parse already finished with its
+  # Parse completion is its own message, the last of every parse, so the buffer has every result of the parse (line
+  # spans, injection ranges, conceals) and the editor its fold ranges when they learn the parse is done (#4314). A
+  # parse that sent no injection ranges or conceals has none. A snippet parse already finished with its
   # line spans; its completion is dropped, and only a buffer's completed parse is reported as `{:parsed, ...}`.
   @spec complete_parse(
           ParseSync.t(),

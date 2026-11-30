@@ -2,7 +2,7 @@ defmodule MingaEditor.State.Parser do
   @moduledoc """
   Parser connection and parser-derived presentation state.
 
-  Highlight caches, injection ranges, and per-buffer face registries are kept
+  Highlight caches and per-buffer face registries are kept
   together so buffer retirement and parser availability transitions cannot
   leave one parser-derived surface behind.
 
@@ -10,14 +10,13 @@ defmodule MingaEditor.State.Parser do
   `parser_status` is the worst of them, so the status bar says the parser failed when any program cannot start.
   `visible_sent` is the set of shown buffers last sent to the pool, so the Editor sends a new set only when it changes.
 
-  The buffer process owns each buffer's syntax and decides which parse result is current. What else a parse produces (fold ranges, conceals, injected regions) the Editor still takes from the parser, gated in `registrations` on the registration generation the parser replied with and the newest parse version taken since.
+  The buffer process owns each buffer's syntax and decides which parse result is current; it also keeps the injected regions and places the tree-sitter conceals. The fold ranges of a parse the Editor still takes from the parser, gated in `registrations` on the registration generation the parser replied with and the newest parse version taken since.
   """
 
   alias MingaEditor.State.Highlighting
   alias MingaEditor.UI.Face.Registry
 
   @type status :: MingaEditor.Shell.Traditional.Modeline.parser_status()
-  @type injection_ranges :: %{pid() => [Minga.Language.Highlight.InjectionRange.t()]}
   @type face_override_registries :: %{pid() => Registry.t()}
 
   @typedoc "Each registered buffer's parser registration generation and the newest parse version taken for it."
@@ -29,7 +28,6 @@ defmodule MingaEditor.State.Parser do
           worker_statuses: %{non_neg_integer() => status()},
           visible_sent: MapSet.t(pid()) | nil,
           highlighting: Highlighting.t(),
-          injection_ranges: injection_ranges(),
           face_override_registries: face_override_registries(),
           registrations: registrations()
         }
@@ -39,7 +37,6 @@ defmodule MingaEditor.State.Parser do
             worker_statuses: %{},
             visible_sent: nil,
             highlighting: %Highlighting{},
-            injection_ranges: %{},
             face_override_registries: %{},
             registrations: %{}
 
@@ -88,24 +85,6 @@ defmodule MingaEditor.State.Parser do
   @spec accept_highlighting(t(), Highlighting.t()) :: t()
   def accept_highlighting(%__MODULE__{} = parser, %Highlighting{} = highlighting),
     do: %{parser | highlighting: highlighting}
-
-  @doc "Commits live parser injection ranges."
-  @spec accept_injection_ranges(t(), injection_ranges()) :: t()
-  def accept_injection_ranges(%__MODULE__{} = parser, ranges) when is_map(ranges),
-    do: %{parser | injection_ranges: ranges}
-
-  @doc """
-  Forgets the injected regions reported for a buffer whose parser registration was replaced.
-
-  The parser treats the new registration as a new buffer and reports an empty list only after it reported some,
-  so regions kept from the old registration would never be cleared.
-  """
-  @spec forget_injection_ranges(t(), pid() | [pid()]) :: t()
-  def forget_injection_ranges(%__MODULE__{} = parser, buffer_pid) when is_pid(buffer_pid),
-    do: %{parser | injection_ranges: Map.delete(parser.injection_ranges, buffer_pid)}
-
-  def forget_injection_ranges(%__MODULE__{} = parser, buffer_pids) when is_list(buffer_pids),
-    do: %{parser | injection_ranges: Map.drop(parser.injection_ranges, buffer_pids)}
 
   @doc "Records the parser registration of `buffer_pid`: its generation and the version of its last completed parse."
   @spec record_registration(t(), pid(), reference(), non_neg_integer()) :: t()
@@ -179,7 +158,6 @@ defmodule MingaEditor.State.Parser do
     %{
       parser
       | highlighting: Highlighting.remove_buffer(parser.highlighting, buffer_pid),
-        injection_ranges: Map.delete(parser.injection_ranges, buffer_pid),
         face_override_registries: Map.delete(parser.face_override_registries, buffer_pid),
         registrations: Map.delete(parser.registrations, buffer_pid)
     }
