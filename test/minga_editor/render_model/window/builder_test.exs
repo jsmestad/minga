@@ -1570,9 +1570,9 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
         state.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_line_spans(
-          Minga.Parser.EventCorrelation.new(make_ref(), 1, sequence),
-          Minga.Test.LineSpansEncoder.encode(spans, content)
+        |> Minga.Test.HighlightFixture.put_lines(
+          Minga.Test.LineSpansEncoder.encode(spans, content),
+          sequence
         )
 
       state =

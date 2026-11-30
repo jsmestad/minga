@@ -4,7 +4,6 @@ defmodule Minga.HighlightTest do
   alias Minga.Buffer.Syntax
   alias Minga.Core.Face
   alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
   alias Minga.Test.HighlightFixture
   alias Minga.Language.Highlight.LineSpans
   alias MingaEditor.UI.Highlight
@@ -68,8 +67,9 @@ defmodule Minga.HighlightTest do
   describe "render fingerprint" do
     test "every highlight input invalidates rendering, including a replacement with the same spans" do
       original = stored(highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)]))
-      correlation = EventCorrelation.new(make_ref(), 5)
-      correlated = Highlight.correlate(original, correlation)
+      generation = make_ref()
+      published = publication(generation, 5, 0, [0])
+      correlated = Highlight.adopt(original, published, [])
 
       changes = [
         HighlightFixture.with_spans(original, [Span.new(4, 7, 0)], "xxxxxxxx"),
@@ -88,13 +88,13 @@ defmodule Minga.HighlightTest do
         refute Highlight.fingerprint(changed) == Highlight.fingerprint(original)
       end
 
-      refute Highlight.fingerprint(Highlight.reset_parser_version(correlated)) ==
+      restarted = Highlight.adopt(correlated, Syntax.reset_parser_version(published), [])
+      refute Highlight.fingerprint(restarted) == Highlight.fingerprint(correlated)
+
+      {:accepted, newer} = Syntax.accept_completion(published, {generation, 6, 0})
+
+      refute Highlight.fingerprint(Highlight.adopt(correlated, newer, [])) ==
                Highlight.fingerprint(correlated)
-
-      accepted =
-        Highlight.accept_correlation(correlated, EventCorrelation.new(correlation.generation, 6))
-
-      refute Highlight.fingerprint(accepted) == Highlight.fingerprint(correlated)
     end
 
     test "every accepted result advances identity, and attaching the same semantic layer again does not" do
@@ -151,40 +151,123 @@ defmodule Minga.HighlightTest do
     after_count - before_count
   end
 
-  describe "parse completion" do
-    test "a parse is settled only when the newest correlated parse has completed" do
+  # The buffer's syntax as it publishes it: the result of `version` of `generation`, parsed from change `parsed`, with
+  # one record of capture `id` on each line, or none for `nil`.
+  defp publication(generation, version, parsed, ids) do
+    lines = ids |> Enum.map(&line_record/1) |> List.to_tuple()
+    parse = {generation, version, parsed}
+
+    {:accepted, syntax} =
+      generation |> Syntax.for_registration() |> Syntax.accept_names(parse, ["keyword", "string"])
+
+    {:accepted, syntax} = Syntax.accept_result(syntax, parse, lines, parsed)
+    syntax
+  end
+
+  defp line_record(nil), do: ""
+  defp line_record(id), do: LineSpans.line_record(0, 3, id, 0, 3)
+
+  defp line_break, do: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+
+  defp first_ids(highlight, count) do
+    for line <- 0..(count - 1) do
+      case Syntax.records(Highlight.syntax(highlight), line) do
+        [record | _] -> record.capture_id
+        [] -> nil
+      end
+    end
+  end
+
+  describe "adopting the buffer's syntax" do
+    test "a publication is carried to the copy's sequence, held while ahead of it, and dropped when it cannot be aligned" do
       generation = make_ref()
-      first = EventCorrelation.new(generation, 1)
-      second = EventCorrelation.new(generation, 2)
+      # The copy took the result parsed from change 0 and followed one line break (change 1).
+      copy = Highlight.new() |> Highlight.adopt(publication(generation, 1, 0, [0, 1]), [])
+      followed = Highlight.apply_buffer_change(copy, line_break(), 1)
 
-      highlight = Highlight.correlate(Highlight.new(), EventCorrelation.new(generation, 0))
-      refute Highlight.parse_settled?(highlight)
+      rows = [
+        # Parsed from change 0, with the line break since: carried through it.
+        behind:
+          {followed, publication(generation, 2, 0, [1, 0]), [line_break()],
+           {:adopted, [nil, 1, 0]}},
+        equal:
+          {followed, publication(generation, 2, 1, [nil, 1, 1]), [], {:adopted, [nil, 1, 1]}},
+        # Parsed from change 1, which the copy has not followed yet.
+        ahead: {copy, publication(generation, 2, 1, [nil, 1, 1]), [], :pending},
+        # The copy passed the edits the publication carries.
+        passed: {followed, publication(generation, 2, 0, [1, 0]), [], :kept},
+        unavailable: {followed, publication(generation, 2, 0, [1, 0]), :unavailable, :kept}
+      ]
 
-      highlight = Highlight.accept_correlation(highlight, first)
-      refute Highlight.parse_settled?(highlight)
+      for {row, {highlight, published, deltas, expected}} <- rows do
+        adopted = Highlight.adopt(highlight, published, deltas)
 
-      highlight = Highlight.complete_parse(highlight, first)
-      assert Highlight.parse_settled?(highlight)
+        case expected do
+          {:adopted, ids} ->
+            assert {row, first_ids(adopted, length(ids)), adopted.pending} == {row, ids, nil}
 
-      highlight = Highlight.accept_correlation(highlight, second)
-      refute Highlight.parse_settled?(highlight)
-      assert Highlight.parse_settled?(Highlight.complete_parse(highlight, second))
+          :pending ->
+            assert {row, adopted.syntax, adopted.pending} ==
+                     {row, highlight.syntax, {published, deltas}}
+
+          :kept ->
+            assert {row, adopted.syntax, adopted.pending} == {row, highlight.syntax, nil}
+        end
+      end
     end
 
-    test "after a parser restart, a parse that reuses a completed version is not settled until it completes" do
+    test "a held publication is adopted when the copy follows the edits up to it, and dropped if it passes them" do
       generation = make_ref()
-      first = EventCorrelation.new(generation, 1)
+      copy = Highlight.new() |> Highlight.adopt(publication(generation, 1, 0, [0, 1]), [])
+      # Parsed from change 1; the buffer's second line break followed it.
+      held = Highlight.adopt(copy, publication(generation, 2, 1, [nil, 1, 1]), [line_break()])
+      assert held.pending != nil
 
-      highlight =
+      reached = Highlight.apply_buffer_change(held, line_break(), 1)
+      assert reached.pending == nil
+      assert first_ids(reached, 3) == [nil, 1, 1]
+
+      # A copy that jumps past the publication's edits, with a change it cannot describe, drops it.
+      passed =
+        held
+        |> Highlight.apply_buffer_change(nil, 3)
+
+      assert passed.pending == nil
+      refute Highlight.has_line_spans?(passed)
+    end
+
+    # A semantic layer keeps spans on screen, so only a new store identity tells the renderer to repaint every line.
+    test "a withdrawn syntax that aligns with the copy still repaints every line under semantic tokens" do
+      generation = make_ref()
+      published = publication(generation, 1, 0, [0, 1])
+      {:ok, cleared} = Syntax.clear_syntax(published, generation)
+
+      copy =
         Highlight.new()
-        |> Highlight.correlate(EventCorrelation.new(generation, 0))
-        |> Highlight.accept_correlation(first)
-        |> Highlight.complete_parse(first)
-        |> Highlight.reset_parser_version()
-        |> Highlight.accept_correlation(first)
+        |> Highlight.adopt(published, [])
+        |> Highlight.with_semantic(semantic_layer([{0, 3, 0}]))
 
-      refute Highlight.parse_settled?(highlight)
-      assert Highlight.parse_settled?(Highlight.complete_parse(highlight, first))
+      followed = Highlight.apply_buffer_change(copy, line_break(), 1)
+
+      # At the copy's own sequence, and one edit behind it with that edit published.
+      for {before, deltas} <- [{copy, []}, {followed, [line_break()]}] do
+        adopted = Highlight.adopt(before, cleared, deltas)
+        assert Highlight.lines_changed_since(adopted, Highlight.cursor(before)) == :all
+        refute Syntax.has_records?(Highlight.syntax(adopted))
+      end
+    end
+
+    test "a parse is settled only when the buffer published its completion" do
+      generation = make_ref()
+      published = publication(generation, 1, 0, [0])
+      copy = Highlight.adopt(Highlight.new(), published, [])
+      refute Highlight.parse_settled?(copy)
+
+      {:accepted, completed} = Syntax.accept_completion(published, {generation, 1, 0})
+      assert Highlight.parse_settled?(Highlight.adopt(copy, completed, []))
+
+      restarted = Syntax.reset_parser_version(completed)
+      refute Highlight.parse_settled?(Highlight.adopt(copy, restarted, []))
     end
   end
 

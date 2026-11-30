@@ -1,197 +1,348 @@
 defmodule Minga.Buffer.SyntaxTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer.EditDelta
   alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.LineSpans
 
-  @lines {LineSpans.line_record(0, 3, 0, 0, 3), ""}
+  # One record of capture `id` per line, or none for `nil`.
+  defp lines(ids), do: ids |> Enum.map(&line/1) |> List.to_tuple()
 
-  # Every correlation state the syntax can be in, built only through its transitions.
-  # The current parse is version 3 of `generation`, read from buffer change 5, except where a row says otherwise.
-  defp states(generation) do
-    pending =
-      Syntax.new() |> Syntax.correlate(generation, 3, 5) |> Syntax.put_line_spans(5, @lines)
+  defp line(nil), do: ""
+  defp line(id), do: LineSpans.line_record(0, 3, id, 0, 3)
 
-    settled = Syntax.complete_parse(pending, generation, 3, 5)
-    {:ok, cleared} = Syntax.clear_syntax(pending, generation)
+  defp ids(syntax, count), do: for(line <- 0..(count - 1), do: capture_id(syntax, line))
+
+  defp capture_id(syntax, line) do
+    case Syntax.records(syntax, line) do
+      [record | _] -> record.capture_id
+      [] -> nil
+    end
+  end
+
+  # A line break typed at the start of `line`, which pushes that line down.
+  defp line_break(line), do: EditDelta.insertion(0, {line, 0}, "\n", {line + 1, 0})
+
+  defp accepted!({:accepted, syntax}), do: syntax
+
+  defp outcome_of({:accepted, _syntax}), do: :accepted
+  defp outcome_of(other), do: other
+
+  # The buffer's syntax: the result of version 3 of `generation`, parsed from buffer change 5.
+  defp stored(generation, ids \\ [1, 2, 3]) do
+    generation
+    |> Syntax.for_registration()
+    |> Syntax.accept_names({generation, 3, 5}, ["keyword", "string", "number", "comment"])
+    |> accepted!()
+    |> Syntax.accept_result({generation, 3, 5}, lines(ids), 5)
+    |> accepted!()
+  end
+
+  # Every state of a buffer's syntax, built only through its transitions.
+  defp buffer_states(generation) do
+    stored = stored(generation)
+    settled = stored |> Syntax.accept_completion({generation, 3, 5}) |> accepted!()
+    {:ok, cleared} = Syntax.clear_syntax(stored, generation)
 
     %{
-      none: Syntax.new(),
-      pending: pending,
+      registered: Syntax.for_registration(generation),
+      stored: stored,
       settled: settled,
-      # A newer parse's results arrive after the last one completed.
-      receiving: Syntax.correlate(settled, generation, 4, 6),
-      # The completed parse has the current version but read other text.
-      reread:
-        settled |> Syntax.complete_parse(generation, 3, 4) |> Syntax.correlate(generation, 3, 5),
-      cleared: cleared
+      cleared: cleared,
+      restarted: Syntax.reset_parser_version(settled),
+      freed: Syntax.new()
     }
   end
 
   defp each_state(expected) do
     generation = make_ref()
-    states = states(generation)
+    states = buffer_states(generation)
     assert Map.keys(states) |> Enum.sort() == Map.keys(expected) |> Enum.sort()
     for {tag, syntax} <- states, do: {tag, syntax, generation, Map.fetch!(expected, tag)}
   end
 
-  test "parse_settled? holds only when generation, version and sequence all match the completed parse" do
-    for {tag, syntax, _generation, settled?} <-
-          each_state(%{
-            none: false,
-            pending: false,
-            settled: true,
-            receiving: false,
-            reread: false,
-            cleared: true
-          }) do
-      assert {tag, Syntax.parse_settled?(syntax)} == {tag, settled?}
+  describe "the buffer's acceptance" do
+    test "a result is ordered by the sequence it was parsed from, then its version, in every state" do
+      # Each row is a parse of the current generation, {version, parsed sequence}; each state lists the rows it takes.
+      rows = [
+        same_sequence: {3, 5},
+        newer_sequence: {4, 6},
+        older_sequence: {4, 4},
+        older_version: {2, 5}
+      ]
+
+      for {tag, syntax, generation, taken} <-
+            each_state(%{
+              registered: [:same_sequence, :newer_sequence, :older_sequence, :older_version],
+              stored: [:same_sequence, :newer_sequence],
+              settled: [:same_sequence, :newer_sequence],
+              cleared: [:same_sequence, :newer_sequence],
+              restarted: [:same_sequence, :newer_sequence, :older_version],
+              freed: []
+            }),
+          {row, {version, parsed}} <- rows do
+        expected = if row in taken, do: :accepted, else: :stale
+        result = Syntax.accept_result(syntax, {generation, version, parsed}, lines([4]), 9)
+        assert {tag, row, outcome_of(result)} == {tag, row, expected}
+
+        with {:accepted, taken_syntax} <- result do
+          assert {tag, row, Syntax.sequence(taken_syntax), ids(taken_syntax, 1)} ==
+                   {tag, row, parsed, [4]}
+
+          assert Syntax.parse(taken_syntax) == {generation, version, parsed}
+        end
+      end
     end
-  end
 
-  test "accepts_correlation? takes the current generation at the current version or later, and nothing else" do
-    for {tag, syntax, generation, {current, newer}} <-
-          each_state(%{
-            none: {false, false},
-            pending: {true, true},
-            settled: {true, true},
-            receiving: {true, true},
-            reread: {true, true},
-            cleared: {true, true}
-          }) do
-      version = syntax.version
+    test "a foreign generation is stale in every state, and a result for text the buffer never held is ahead" do
+      for {tag, syntax, generation, :stale} <-
+            each_state(%{
+              registered: :stale,
+              stored: :stale,
+              settled: :stale,
+              cleared: :stale,
+              restarted: :stale,
+              freed: :stale
+            }) do
+        assert {tag, Syntax.accept_result(syntax, {make_ref(), 9, 9}, lines([4]), 9)} ==
+                 {tag, :stale}
 
-      if version > 0,
-        do:
-          refute(
-            Syntax.accepts_correlation?(syntax, generation, version - 1),
-            "#{tag}: stale version"
-          )
+        assert {tag, Syntax.accept_names(syntax, {make_ref(), 9, 9}, ["x"])} == {tag, :stale}
+        assert {tag, Syntax.accept_completion(syntax, {make_ref(), 9, 9})} == {tag, :stale}
 
-      assert {tag, Syntax.accepts_correlation?(syntax, generation, version)} == {tag, current}
-      assert {tag, Syntax.accepts_correlation?(syntax, generation, version + 1)} == {tag, newer}
-
-      refute Syntax.accepts_correlation?(syntax, make_ref(), version + 1),
-             "#{tag}: foreign generation"
+        assert {tag, Syntax.accept_result(syntax, {generation, 9, 10}, lines([4]), 9)} ==
+                 {tag, :ahead}
+      end
     end
-  end
 
-  test "complete_parse makes the named parse the current one and settles it, from every state" do
-    for {tag, syntax, generation, :settles} <-
-          each_state(%{
-            none: :settles,
-            pending: :settles,
-            settled: :settles,
-            receiving: :settles,
-            reread: :settles,
-            cleared: :settles
-          }) do
-      completed = Syntax.complete_parse(syntax, generation, 9, 11)
+    test "completion makes the named parse the current one and settles it" do
+      for {tag, syntax, generation, expected} <-
+            each_state(%{
+              registered: :settles,
+              stored: :settles,
+              settled: :settles,
+              cleared: :settles,
+              restarted: :settles,
+              freed: :stale
+            }) do
+        case {expected, Syntax.accept_completion(syntax, {generation, 9, 11})} do
+          {:settles, {:accepted, completed}} ->
+            assert {tag, Syntax.parse(completed), Syntax.completed(completed)} ==
+                     {tag, {generation, 9, 11}, {generation, 9, 11}}
 
-      assert {tag, Syntax.parse(completed), Syntax.completed(completed),
-              Syntax.parse_settled?(completed)} ==
-               {tag, {generation, 9, 11}, {generation, 9, 11}, true}
+            assert Syntax.parse_settled?(completed)
+            assert Syntax.line_store(completed) == Syntax.line_store(syntax)
 
-      assert Syntax.line_store(completed) == Syntax.line_store(syntax)
+          {:stale, outcome} ->
+            assert {tag, outcome} == {tag, :stale}
+        end
+      end
     end
-  end
 
-  test "reset_parser_version keeps the generation, forgets the version and the completed parse" do
-    for {tag, syntax, generation, expected} <-
-          each_state(%{
-            none: :unchanged,
-            pending: :reset,
-            settled: :reset,
-            receiving: :reset,
-            reread: :reset,
-            cleared: :reset
-          }) do
-      reset = Syntax.reset_parser_version(syntax)
+    test "parse_settled? holds only when generation, version and sequence all match the completed parse" do
+      for {tag, syntax, _generation, settled?} <-
+            each_state(%{
+              registered: false,
+              stored: false,
+              settled: true,
+              cleared: true,
+              restarted: false,
+              freed: false
+            }) do
+        assert {tag, Syntax.parse_settled?(syntax)} == {tag, settled?}
+      end
+    end
 
-      case expected do
-        :unchanged ->
-          assert {tag, reset} == {tag, syntax}
+    test "reset_parser_version keeps the generation and the records, and forgets the version and the completed parse" do
+      for {tag, syntax, generation, expected} <-
+            each_state(%{
+              registered: :reset,
+              stored: :reset,
+              settled: :reset,
+              cleared: :reset,
+              restarted: :reset,
+              freed: :unchanged
+            }) do
+        reset = Syntax.reset_parser_version(syntax)
 
-        :reset ->
-          assert {tag, Syntax.parser_generation(reset), reset.version, Syntax.completed(reset)} ==
-                   {tag, generation, 0, nil}
+        case expected do
+          :unchanged ->
+            assert {tag, reset} == {tag, syntax}
 
-          refute Syntax.parse_settled?(reset), "#{tag}: a reset parse is not settled"
+          :reset ->
+            assert {tag, Syntax.parser_generation(reset), reset.version, Syntax.completed(reset)} ==
+                     {tag, generation, 0, nil}
 
-          assert Syntax.accepts_correlation?(reset, generation, 1),
-                 "#{tag}: the restarted parser's first parse"
+            refute Syntax.parse_settled?(reset), "#{tag}: a reset parse is not settled"
+            assert Syntax.line_store(reset) == Syntax.line_store(syntax)
+        end
+      end
+    end
 
-          assert Syntax.line_store(reset) == Syntax.line_store(syntax)
+    test "clear_syntax withdraws the records of its own generation and settles the parse, and leaves others alone" do
+      for {tag, syntax, generation, expected} <-
+            each_state(%{
+              registered: :cleared,
+              stored: :cleared,
+              settled: :cleared,
+              cleared: :cleared,
+              restarted: :cleared,
+              freed: :foreign
+            }) do
+        assert {tag, Syntax.clear_syntax(syntax, make_ref())} == {tag, :foreign}
+
+        case expected do
+          :foreign ->
+            assert {tag, Syntax.clear_syntax(syntax, generation)} == {tag, :foreign}
+
+          :cleared ->
+            assert {:ok, cleared} = Syntax.clear_syntax(syntax, generation)
+            refute Syntax.has_records?(cleared), "#{tag}: no record survives"
+            assert Syntax.parse_settled?(cleared), "#{tag}: nothing more is coming"
+            assert cleared.result == syntax.result + 1
+            assert cleared.sequence == syntax.sequence
+        end
       end
     end
   end
 
-  test "clear_syntax withdraws the records of its own generation and settles the parse, and leaves others alone" do
-    for {tag, syntax, generation, expected} <-
-          each_state(%{
-            none: :foreign,
-            pending: :cleared,
-            settled: :cleared,
-            receiving: :cleared,
-            reread: :cleared,
-            cleared: :cleared
-          }) do
-      assert {tag, Syntax.clear_syntax(syntax, make_ref())} == {tag, :foreign}
+  describe "the Editor's copy" do
+    # A copy that adopted `published` and then followed `edits` from its sequence.
+    defp copy_of(published, edits) do
+      {:adopted, copy} = Syntax.adopt(Syntax.new(), published, [])
 
-      case expected do
-        :foreign ->
-          assert {tag, Syntax.clear_syntax(syntax, generation)} == {tag, :foreign}
+      edits
+      |> Enum.with_index(Syntax.sequence(published) + 1)
+      |> Enum.reduce(copy, fn {delta, sequence}, copy ->
+        Syntax.apply_buffer_change(copy, delta, sequence)
+      end)
+    end
 
-        :cleared ->
-          assert {:ok, cleared} = Syntax.clear_syntax(syntax, generation)
-          refute Syntax.has_records?(cleared), "#{tag}: no record survives"
-          assert Syntax.parse_settled?(cleared), "#{tag}: nothing more is coming"
-          assert Syntax.parse(cleared) == Syntax.parse(syntax)
-          assert cleared.result == syntax.result + 1
-          assert cleared.sequence == syntax.sequence
-          refute Syntax.identity(cleared) == Syntax.identity(syntax)
+    test "adopt carries a publication to the copy's sequence, holds one ahead of it, and otherwise keeps the copy" do
+      generation = make_ref()
+      old = stored(generation, [1, 2, 3])
+      edits = [line_break(0), line_break(0)]
+
+      # The buffer's next result was parsed from change 6, one line break after 5; the second line break followed.
+      newer =
+        old
+        |> Syntax.accept_result({generation, 4, 6}, lines([nil, 3, 2, 3]), 7)
+        |> accepted!()
+
+      rows = [
+        # The copy followed both line breaks (at 7); the publication is at 6 with one edit since.
+        behind: {copy_of(old, edits), [Enum.at(edits, 1)], {:adopted, [nil, nil, 3, 2, 3]}},
+        # The copy is at the publication's own sequence.
+        equal: {copy_of(old, Enum.take(edits, 1)), [], {:adopted, [nil, 3, 2, 3]}},
+        # The copy has not heard the first line break yet.
+        ahead: {copy_of(old, []), [Enum.at(edits, 1)], :ahead},
+        # The copy passed the edits the publication carries.
+        passed: {copy_of(old, edits), [], :unaligned},
+        unavailable: {copy_of(old, edits), :unavailable, :unaligned}
+      ]
+
+      for {row, {copy, deltas, expected}} <- rows do
+        case {Syntax.adopt(copy, newer, deltas), expected} do
+          {{:adopted, adopted}, {:adopted, ids}} ->
+            assert {row, ids(adopted, length(ids))} == {row, ids}
+            assert {row, Syntax.sequence(adopted)} == {row, Syntax.sequence(copy)}
+            assert {row, Syntax.identity(adopted)} == {row, Syntax.identity(copy)}
+            assert {row, Syntax.parse(adopted)} == {row, {generation, 4, 6}}
+
+          {outcome, expected} ->
+            assert {row, outcome} == {row, expected}
+        end
       end
+    end
+
+    test "adopt stamps only the lines whose records changed" do
+      generation = make_ref()
+      copy = copy_of(stored(generation, [1, 2, 3]), [])
+
+      changed =
+        generation
+        |> stored([1, 2, 3])
+        |> Syntax.accept_result({generation, 4, 5}, lines([1, 4, 3]), 5)
+        |> accepted!()
+
+      {:adopted, adopted} = Syntax.adopt(copy, changed, [])
+      assert Syntax.changed_lines(adopted, Syntax.revision(copy)) == [1]
+      assert adopted.result == copy.result + 1
+    end
+
+    test "a publication ahead of the copy is adopted once the copy follows the edits up to it" do
+      generation = make_ref()
+      old = stored(generation, [1, 2])
+      edits = [line_break(0), line_break(0)]
+
+      newer =
+        old
+        |> Syntax.accept_result({generation, 4, 6}, lines([nil, 2, 1]), 7)
+        |> accepted!()
+
+      copy = copy_of(old, [])
+      assert Syntax.adopt(copy, newer, [Enum.at(edits, 1)]) == :ahead
+
+      copy = Syntax.apply_buffer_change(copy, Enum.at(edits, 0), 6)
+      assert {:adopted, at_six} = Syntax.adopt(copy, newer, [Enum.at(edits, 1)])
+      assert ids(at_six, 3) == [nil, 2, 1]
+    end
+
+    test "a copy with no store takes the publication carried to the buffer's sequence, and skips the changes it carried" do
+      published = stored(make_ref(), [1, 2])
+
+      assert {:adopted, adopted} = Syntax.adopt(Syntax.new(), published, [line_break(0)])
+      assert Syntax.sequence(adopted) == 6
+      assert ids(adopted, 3) == [nil, 1, 2]
+      assert Syntax.apply_buffer_change(adopted, line_break(0), 6) == adopted
+      assert Syntax.adopt(Syntax.new(), published, :unavailable) == :unaligned
+    end
+
+    test "a publication without records repaints every line, whatever the edits" do
+      generation = make_ref()
+      copy = copy_of(stored(generation, [1, 2]), [line_break(0)])
+      {:ok, cleared} = Syntax.clear_syntax(stored(generation, [1, 2]), generation)
+
+      for publication <- [cleared, Syntax.for_registration(generation), Syntax.new()],
+          deltas <- [[], :unavailable] do
+        assert {:adopted, adopted} = Syntax.adopt(copy, publication, deltas)
+        refute Syntax.has_records?(adopted)
+        refute Syntax.identity(adopted) == Syntax.identity(copy)
+      end
+    end
+
+    test "the same records published again with a completed parse change only the correlation" do
+      generation = make_ref()
+      published = stored(generation, [1, 2])
+      copy = copy_of(published, [line_break(0)])
+      completed = published |> Syntax.accept_completion({generation, 3, 5}) |> accepted!()
+
+      assert {:adopted, adopted} = Syntax.adopt(copy, completed, :unavailable)
+      assert Syntax.parse_settled?(adopted)
+      assert Syntax.line_store(adopted) == Syntax.line_store(copy)
+      assert adopted.result == copy.result
     end
   end
 
   describe "the line store" do
-    test "a result for the matched text is compared, a later one taken whole, an earlier one dropped" do
-      first = Syntax.put_line_spans(Syntax.new(), 2, @lines)
-      assert Syntax.has_records?(first)
-      assert Syntax.matches?(first, 2)
-      identity = Syntax.identity(first)
-
-      same = Syntax.put_line_spans(first, 2, @lines)
-      assert Syntax.identity(same) == identity
-      assert same.result == first.result + 1
-      assert Syntax.changed_lines(same, Syntax.revision(first)) == []
-
-      assert Syntax.put_line_spans(same, 1, {""}) == same
-
-      later = Syntax.put_line_spans(same, 4, {"", ""})
-      assert Syntax.matches?(later, 4)
-      assert Syntax.changed_lines(later, Syntax.revision(same)) == [0, 1]
-      refute Syntax.has_records?(later)
-    end
-
-    test "a change with no delta empties the store under a new identity, and an old change is skipped" do
-      syntax = Syntax.put_line_spans(Syntax.new(), 2, @lines)
-      emptied = Syntax.apply_buffer_change(syntax, nil, 3)
+    test "a change with no delta empties the copy's store under a new identity, and an old change is skipped" do
+      {:adopted, syntax} = Syntax.adopt(Syntax.new(), stored(make_ref()), [])
+      emptied = Syntax.apply_buffer_change(syntax, nil, 6)
       refute Syntax.has_records?(emptied)
       refute Syntax.identity(emptied) == Syntax.identity(syntax)
-      assert Syntax.matches?(emptied, 3)
-      assert Syntax.apply_buffer_change(emptied, nil, 3) == emptied
+      assert Syntax.matches?(emptied, 6)
+      assert Syntax.apply_buffer_change(emptied, nil, 6) == emptied
     end
 
     test "following projects a store that is behind, and drops its records when the edits are unavailable" do
-      syntax = Syntax.put_line_spans(Syntax.new(), 2, @lines)
-      assert Syntax.following(syntax, 2, fn _, _ -> flunk("no edits needed") end) == syntax
+      syntax = stored(make_ref())
+      assert Syntax.following(syntax, 5, fn _, _ -> flunk("no edits needed") end) == syntax
 
-      projected = Syntax.following(syntax, 3, fn 2, 3 -> {:ok, []} end)
+      projected = Syntax.following(syntax, 6, fn 5, 6 -> {:ok, []} end)
       assert Syntax.records(projected, 0) == Syntax.records(syntax, 0)
-      refute Syntax.matches?(projected, 3)
+      refute Syntax.matches?(projected, 6)
 
-      lost = Syntax.following(syntax, 3, fn 2, 3 -> :unavailable end)
+      lost = Syntax.following(syntax, 6, fn 5, 6 -> :unavailable end)
       assert Syntax.identity(lost) == nil
       refute Syntax.has_records?(lost)
     end
@@ -206,13 +357,14 @@ defmodule Minga.Buffer.SyntaxTest do
 
     test "the fingerprint term covers names, the parse and every result, but not completing a parse" do
       generation = make_ref()
-      syntax = Syntax.new() |> Syntax.correlate(generation, 1, 0)
+      syntax = stored(generation)
       term = Syntax.fingerprint_term(syntax)
+      completed = accepted!(Syntax.accept_completion(syntax, {generation, 3, 5}))
+      again = accepted!(Syntax.accept_result(syntax, {generation, 3, 5}, lines([1, 2, 3]), 5))
 
-      assert Syntax.fingerprint_term(Syntax.complete_parse(syntax, generation, 1, 0)) == term
+      assert Syntax.fingerprint_term(completed) == term
       refute Syntax.fingerprint_term(Syntax.put_names(syntax, ["keyword"])) == term
-      refute Syntax.fingerprint_term(Syntax.correlate(syntax, generation, 2, 0)) == term
-      refute Syntax.fingerprint_term(Syntax.put_line_spans(syntax, 0, {""})) == term
+      refute Syntax.fingerprint_term(again) == term
     end
   end
 end

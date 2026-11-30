@@ -8,11 +8,11 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
   # async: false: every test spawns the real minga-parser, compiles grammars with cc, and kills processes by pid.
   use ExUnit.Case, async: false
 
+  alias Minga.Buffer.Syntax
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
-  alias Minga.Parser.EventCorrelation
   alias Minga.Parser.Manager
 
   @moduletag :parser_binary
@@ -43,6 +43,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     events = :"syntax_off_binary_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
     :ok = Events.subscribe(:log_message, events)
+    :ok = Events.subscribe(:buffer_syntax_changed, events)
     %{events: events}
   end
 
@@ -71,19 +72,20 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
 
     # The restarted parser was sent the grammar load again, so the healthy buffer on that grammar highlights too.
-    for good <- [good_json, good_toml] do
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^good, _correlation, {:highlight_line_spans, lines}}}
-
-      assert records?(lines)
-    end
+    for good <- [good_json, good_toml], do: await_records(good)
 
     assert syntax_off?(server, bad)
+    refute Syntax.has_records?(Minga.Buffer.syntax(bad))
 
     # An edit that keeps the fatal text is not parsed, so the parser does not die on it again.
+    flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, 0, "# still bad\n")
     refute_receive {:minga_highlight, {:parser_crashed, _index, _buffers}}, 1_000
     refute_received {:minga_highlight, {:buffer_event, ^bad, _correlation, _event}}
+
+    refute_received {:minga_event, :buffer_syntax_changed,
+                     %Events.BufferSyntaxEvent{buffer: ^bad}}
+
     refute_received {:minga_event, :log_message, _}
     assert syntax_off?(server, bad)
 
@@ -91,13 +93,8 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     :ok = Minga.Buffer.apply_edit(bad, 2, 0, 3, 0, "")
     _ = Manager.register_buffer(bad, hostile, server: server, label: "bad.toml")
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^bad, %EventCorrelation{version: version},
-                     {:highlight_line_spans, lines}}}
-                   when version > 0,
-                   5_000
-
-    assert records?(lines)
+    assert {_generation, version, _sequence} = Syntax.parse(await_records(bad))
+    assert version > 0
     refute syntax_off?(server, bad)
     refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
   end
@@ -128,11 +125,7 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}
     assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^good, _correlation, {:highlight_line_spans, lines}}},
-                   5_000
-
-    assert records?(lines)
+    await_records(good)
     assert syntax_off?(server, bad)
     assert %{port: %{os_pid: new_os_pid}} = :sys.get_state(server)
     refute new_os_pid == os_pid
@@ -169,7 +162,26 @@ defmodule Minga.Parser.SyntaxOffBinaryTest do
     )
   end
 
-  defp records?(lines), do: lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
+  # The buffer's next publication with highlight records.
+  defp await_records(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
+                   5_000
+
+    if Syntax.has_records?(syntax), do: syntax, else: await_records(buffer)
+  end
+
+  # Every publication the buffer has made so far; the call returns after the buffer sent them.
+  defp flush_syntax(buffer) do
+    _ = Minga.Buffer.syntax(buffer)
+
+    receive do
+      {:minga_event, :buffer_syntax_changed, %Events.BufferSyntaxEvent{buffer: ^buffer}} ->
+        flush_syntax(buffer)
+    after
+      0 -> :ok
+    end
+  end
 
   defp syntax_off?(server, buffer) do
     {:ok, registration} = BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)

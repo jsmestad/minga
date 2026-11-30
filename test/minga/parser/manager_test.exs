@@ -6,6 +6,9 @@ defmodule Minga.Parser.ManagerTest do
   @moduletag timeout: 20_000
 
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Buffer.Syntax
+  alias Minga.Events.BufferSyntaxEvent
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.EventCorrelation
   alias Minga.Parser.Manager
@@ -84,23 +87,23 @@ defmodule Minga.Parser.ManagerTest do
     end
   end
 
-  # Highlights go first so they reach the screen early; parse_complete is the last message of every parse, so the
-  # editor has the parse's fold ranges and conceals when it learns the parse is done (#4314).
+  # The buffer takes a parse's highlights, and subscribers its fold ranges; parse_complete is the last message of every
+  # parse, so the editor has the parse's fold ranges and conceals when it learns the parse is done (#4314).
   describe "parse completion" do
-    test "a full parse sends its line spans first, then its fold ranges, and parse_complete last" do
+    test "a full parse gives the buffer its line spans and subscribers its fold ranges, and parse_complete comes last" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, "defmodule Foo do\n  def bar do\n    :ok\n  end\nend\n")
 
       kinds = parse_results(buffer)
-      assert hd(kinds) in [:highlight_names, :highlight_line_spans]
       assert :fold_ranges in kinds
+      refute :highlight_line_spans in kinds
+      refute :highlight_names in kinds
 
-      # One highlight message per parse (#4475).
-      assert Enum.count(kinds, &(&1 == :highlight_line_spans)) == 1
-
-      assert Enum.find_index(kinds, &(&1 == :highlight_line_spans)) <
-               Enum.find_index(kinds, &(&1 == :fold_ranges))
+      # One highlight result per parse (#4475), which the buffer publishes as it takes it.
+      syntax = await_syntax(buffer, &Syntax.parse_settled?/1)
+      assert syntax.result == 1
+      assert Syntax.has_records?(syntax)
     end
 
     test "an edit's parse ends with parse_complete after its fold ranges" do
@@ -115,17 +118,14 @@ defmodule Minga.Parser.ManagerTest do
       assert :fold_ranges in kinds
     end
 
-    test "a parse's line spans reach subscribers with the parse's correlation, one per line of its text" do
+    test "a parse's line spans reach the buffer with the parse's correlation, one per line of its text" do
       server = start_parser_manager()
-      :ok = Manager.subscribe(server)
       content = "defmodule Foo do\n  @doc \"\"\"\n  Docs\n  \"\"\"\n  def bar, do: :ok\nend\n"
       buffer = setup_buffer(server, content)
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, %EventCorrelation{version: 1},
-                       {:highlight_line_spans, lines}}},
-                     2_000
-
+      syntax = await_lines(buffer)
+      assert {_generation, 1, _sequence} = Syntax.parse(syntax)
+      lines = LineSpans.lines(Syntax.line_store(syntax))
       assert tuple_size(lines) == 7
       assert {:ok, spans} = Minga.Language.Highlight.LineSpans.expand(lines, content)
       assert Enum.any?(spans, &(&1.start_byte == 0 and &1.end_byte == byte_size("defmodule")))
@@ -224,11 +224,9 @@ defmodule Minga.Parser.ManagerTest do
 
       send_parse_line_spans(manager, port, first_id, 1)
 
-      # The line spans reach the editor while the parse is still in flight; only parse_complete admits the next buffer.
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^first,
-                       %EventCorrelation{generation: ^generation, version: 1},
-                       {:highlight_line_spans, {}}}},
+      # The line spans reach the buffer while the parse is still in flight; only parse_complete admits the next buffer.
+      assert_receive {:syntax_delivered, ^first,
+                      {:result, {^generation, 1, _sequence}, {:line_spans, {}}}},
                      2_000
 
       :sys.get_state(server)
@@ -250,34 +248,29 @@ defmodule Minga.Parser.ManagerTest do
       send_snapshot(manager, second, second_token, "defmodule Second do\nend\n")
       send_parse_completion(manager, port, second_id, 2)
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^second, %EventCorrelation{version: 2},
-                       {:highlight_line_spans, {}}}},
+      assert_receive {:deliver_syntax, {:result, {_generation, 2, _sequence}, {:line_spans, {}}}},
                      2_000
     end
 
     test "parser-side parse failure emits completion and leaves the registration pumpable" do
       server = start_parser_manager()
       :ok = Manager.subscribe(server)
-      buffer = start_supervised!({Minga.Buffer, content: "content", filetype: :elixir})
+      buffer = start_buffer("content")
 
       _id =
         Manager.register_buffer(buffer, %BufferConfig{language: "missing-language"},
           server: server
         )
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {""}}}},
-                     2_000
+      # A language the parser lacks gives one line with no records.
+      assert LineSpans.lines(Syntax.line_store(await_lines(buffer))) == {""}
 
       assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
                      2_000
 
       assert :ok = Manager.request_parse(buffer, server)
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {""}}}},
-                     2_000
+      assert LineSpans.lines(Syntax.line_store(await_lines(buffer))) == {""}
 
       assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
                      2_000
@@ -289,11 +282,7 @@ defmodule Minga.Parser.ManagerTest do
       :ok = Manager.subscribe(server)
       buffer = setup_buffer(server, content)
       buffer_id = Manager.buffer_id(buffer, server)
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation,
-                       {:highlight_line_spans, _initial_spans}}},
-                     2_000
+      _initial = await_lines(buffer)
 
       invalid_edit = %{
         start_byte: 10_000,
@@ -309,10 +298,7 @@ defmodule Minga.Parser.ManagerTest do
         Protocol.encode_edit_buffer(buffer_id, 2, [invalid_edit])
       ])
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation,
-                       {:highlight_line_spans, _recovered_spans}}},
-                     2_000
+      _recovered = await_lines(buffer)
 
       refute_receive {:minga_highlight, {:request_reparse, ^buffer}}, 100
     end
@@ -351,10 +337,8 @@ defmodule Minga.Parser.ManagerTest do
       assert Minga.Parser.Worker.resolve_buffer(buffer_id, server) == buffer
       send_snapshot(manager, buffer, retry_token, content)
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer,
-                       %EventCorrelation{generation: ^generation, version: 1},
-                       {:highlight_line_spans, _spans}}},
+      assert_receive {:deliver_syntax,
+                      {:result, {^generation, 1, _sequence}, {:line_spans, _spans}}},
                      2_000
     end
 
@@ -374,9 +358,7 @@ defmodule Minga.Parser.ManagerTest do
       # The parse's line spans arrive, and the parser dies before its parse_complete.
       send_parse_line_spans(manager, port, id, 1)
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, {}}}},
-                     2_000
+      assert_receive {:syntax_delivered, ^buffer, {:result, _parse, {:line_spans, {}}}}, 2_000
 
       {:os_pid, os_pid} = Port.info(port, :os_pid)
       {_, 0} = System.cmd("kill", ["-9", Integer.to_string(os_pid)])
@@ -386,7 +368,8 @@ defmodule Minga.Parser.ManagerTest do
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
 
       # The buffer is told it has no highlights, and it is not parsed again until it is registered again.
-      assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, _generation}}
+      assert_receive {:syntax_delivered, ^buffer, {:unavailable, generation}}
+      assert_receive {:minga_highlight, {:syntax_unavailable, ^buffer, ^generation}}
 
       :sys.get_state(server)
       refute_received {:snapshot_requested, ^buffer, _, _, _}
@@ -395,25 +378,30 @@ defmodule Minga.Parser.ManagerTest do
     test "restart preserves parser identity and rebuilds registered buffers" do
       server = start_parser_manager()
       content = "defmodule Recovered do\nend\n"
-      buffer = start_supervised!({Minga.Buffer, content: content, filetype: :elixir})
+      buffer = start_buffer(content)
+      :ok = Manager.subscribe(server)
 
       buffer_id =
         Manager.register_buffer(buffer, %BufferConfig{language: "elixir"}, server: server)
 
-      :ok = Manager.subscribe(server)
+      # The first program's parse settles, and nothing it published is left to mistake for the restart's.
+      before = await_syntax(buffer, &(Syntax.parse_settled?(&1) and Syntax.line_store(&1) != nil))
+      flush_syntax(buffer)
+      %{port: %{os_pid: first_os_pid}} = :sys.get_state(server)
 
       assert :ok = Manager.restart(server)
       assert Manager.buffer_id(buffer, server) == buffer_id
       assert Minga.Parser.Worker.resolve_buffer(buffer_id, server) == buffer
       assert_receive {:minga_highlight, {:parser_restarted, 0, _buffers}}, 2_000
+      refute :sys.get_state(server).port.os_pid == first_os_pid
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_names, _names}}},
-                     2_000
+      # The buffer first counts versions from 0 again, keeping its records, then takes the new program's result.
+      reset = await_syntax(buffer, fn _syntax -> true end)
+      assert {reset.version, Syntax.completed(reset), reset.result} == {0, nil, before.result}
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _spans}}},
-                     2_000
+      syntax = await_syntax(buffer, &(&1.result > before.result and Syntax.parse_settled?(&1)))
+      assert tuple_size(Syntax.capture_names(syntax)) > 0
+      assert Syntax.has_records?(syntax)
     end
   end
 
@@ -431,13 +419,8 @@ defmodule Minga.Parser.ManagerTest do
 
       assert byte_size(large_source) > 65_536
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^large, _correlation, {:highlight_line_spans, _spans}}},
-                     4_000
-
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^healthy, _correlation, {:highlight_line_spans, _spans}}},
-                     2_000
+      _large = await_lines(large, 4_000)
+      _healthy = await_lines(healthy)
 
       assert is_integer(Manager.request_indent(healthy, 1, server))
     end
@@ -460,9 +443,7 @@ defmodule Minga.Parser.ManagerTest do
       token = scheduler.timeout_token
       send(server, {:parse_admission_timeout, stalled, token})
 
-      assert_receive {:minga_highlight,
-                      {:buffer_event, ^healthy, _correlation, {:highlight_line_spans, _spans}}},
-                     2_000
+      _healthy = await_lines(healthy)
 
       assert Manager.buffer_id(stalled, server) == nil
       assert Manager.available?(server)
@@ -558,19 +539,13 @@ defmodule Minga.Parser.ManagerTest do
     end
   end
 
-  # Waits for the highlight broadcast for `buffer` and returns a list of
+  # Waits for the buffer to publish its highlights and returns a list of
   # `{capture_name, captured_text}` tuples for the parsed `content`.
   defp receive_captures(_server, buffer, content) do
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_names, names}}},
-                   2_000
-
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, lines}}},
-                   2_000
-
-    {:ok, spans} = Minga.Language.Highlight.LineSpans.expand(lines, content)
-    names = List.to_tuple(names)
+    syntax = await_lines(buffer)
+    lines = LineSpans.lines(Syntax.line_store(syntax))
+    {:ok, spans} = LineSpans.expand(lines, content)
+    names = Syntax.capture_names(syntax)
 
     Enum.map(spans, fn span ->
       name = elem(names, span.capture_id)
@@ -589,29 +564,68 @@ defmodule Minga.Parser.ManagerTest do
   end
 
   defp setup_buffer_ready(server, language, content) do
-    :ok = Manager.subscribe(server)
     buffer = setup_buffer(server, language, content)
-
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _spans}}},
-                   2_000
-
+    _syntax = await_lines(buffer)
     buffer
   end
 
   defp setup_buffer(server, language, content) do
     filetype = if language == "markdown", do: :markdown, else: :elixir
-
-    buffer =
-      start_supervised!(
-        {Minga.Buffer, content: content, filetype: filetype},
-        id: {:parser_test_buffer, System.unique_integer([:positive])}
-      )
+    buffer = start_buffer(content, filetype)
 
     _buffer_id =
       Manager.register_buffer(buffer, %BufferConfig{language: language}, server: server)
 
     buffer
+  end
+
+  # A buffer on this test's private events registry, which the parser hears edits on; the test hears its syntax.
+  defp start_buffer(content, filetype \\ :elixir) do
+    registry = events_registry()
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: registry)
+
+    start_supervised!(
+      {Minga.Buffer, content: content, filetype: filetype, events_registry: registry},
+      id: {:parser_test_buffer, System.unique_integer([:positive])}
+    )
+  end
+
+  defp events_registry do
+    case Process.get(:parser_test_events) do
+      nil ->
+        registry = :"parser_test_events_#{System.unique_integer([:positive])}"
+        start_supervised!({Registry, keys: :duplicate, name: registry}, id: registry)
+        Process.put(:parser_test_events, registry)
+        registry
+
+      registry ->
+        registry
+    end
+  end
+
+  # Drops every publication the buffer made so far; the call returns after the buffer sent them.
+  defp flush_syntax(buffer) do
+    _ = Minga.Buffer.syntax(buffer)
+
+    receive do
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer}} ->
+        flush_syntax(buffer)
+    after
+      0 -> :ok
+    end
+  end
+
+  # The buffer's next publication that has a line store, the result of a parse.
+  defp await_lines(buffer, timeout \\ 2_000),
+    do: await_syntax(buffer, &(Syntax.line_store(&1) != nil), timeout)
+
+  defp await_syntax(buffer, published?, timeout \\ 2_000) do
+    receive do
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}} ->
+        if published?.(syntax), do: syntax, else: await_syntax(buffer, published?, timeout)
+    after
+      timeout -> flunk("the buffer published no matching syntax within #{timeout} ms")
+    end
   end
 
   defp start_snapshot_provider do
@@ -624,6 +638,10 @@ defmodule Minga.Parser.ManagerTest do
     receive do
       {:request_sync_snapshot, cursor, manager, token} ->
         send(test, {:snapshot_requested, self(), cursor, manager, token})
+        relay_snapshot_requests(test)
+
+      {:deliver_syntax, delivery} ->
+        send(test, {:syntax_delivered, self(), delivery})
         relay_snapshot_requests(test)
     end
   end
@@ -682,7 +700,12 @@ defmodule Minga.Parser.ManagerTest do
   defp start_parser_manager(opts \\ []) do
     parser_path = Keyword.get(opts, :parser_path, parser_path())
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
-    start_supervised!({Minga.Parser.Worker, name: name, parser_path: parser_path})
+
+    start_supervised!(
+      {Minga.Parser.Worker,
+       name: name, parser_path: parser_path, events_registry: events_registry()}
+    )
+
     name
   end
 

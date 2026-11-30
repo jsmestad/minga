@@ -94,10 +94,7 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       hl =
         Highlight.new()
         |> Highlight.put_names(@names)
-        |> Highlight.put_line_spans(
-          Minga.Parser.EventCorrelation.new(make_ref(), 1, 0),
-          {<<>>, continued}
-        )
+        |> Minga.Test.HighlightFixture.put_lines({<<>>, continued})
 
       assert Highlight.scope_at(hl, {1, 1}, line_text(text)) == :comment
     end
@@ -112,10 +109,7 @@ defmodule MingaEditor.UI.HighlightScopeTest do
       hl =
         Highlight.new()
         |> Highlight.put_names(@names)
-        |> Highlight.put_line_spans(
-          Minga.Parser.EventCorrelation.new(make_ref(), 1, 0),
-          {comment <> string, continued}
-        )
+        |> Minga.Test.HighlightFixture.put_lines({comment <> string, continued})
 
       # The comment is paired by its key and read from line 0, whose text there is no delimiter: code.
       assert Highlight.scope_at(hl, {1, 1}, line_text(text)) == :code

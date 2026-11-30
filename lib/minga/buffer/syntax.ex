@@ -2,15 +2,19 @@ defmodule Minga.Buffer.Syntax do
   @moduledoc """
   A buffer's accepted syntax: the parser's capture names, its per-line highlight records in a `Minga.Language.Highlight.LineSpans` store, and the parse they came from.
 
-  It is plain data with pure transitions, so whichever process owns a buffer's syntax can hold it. It knows nothing about themes, faces or semantic tokens; the editor's highlight presentation adds those for painting.
+  It is plain data with pure transitions. Two processes hold one: the buffer process owns the accepted syntax, and the Editor keeps a presentation copy of each buffer's syntax. It knows nothing about themes, faces or semantic tokens; the editor's highlight presentation adds those for painting.
 
-  ## The line store
+  ## The buffer's syntax
 
-  `put_line_spans/3` keeps the records of one parse result. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and a result is compared line by line only when it was parsed from that sequence. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. Every accepted result advances `result`, and a store that no longer has a line for each line of the text takes a new `identity`, so a renderer can tell which lines to repaint.
+  The buffer decides which parse result is current. `for_registration/1` starts the syntax of a new parser registration. `accept_names/3`, `accept_result/4` and `accept_completion/2` take what the parser sends, ordered first by registration `generation`, then by the buffer change sequence the parse read and its `version`: a foreign generation, an older sequence or an older version is stale, and the same or a newer one replaces. The store keeps the records at the sequence they were parsed from (`sequence`). The buffer never moves them through its edits; whoever paints carries them forward.
+
+  ## The Editor's copy
+
+  The copy follows each buffer change with `apply_buffer_change/3`, so its lines stay on their characters between results. `adopt/3` takes a publication of the buffer's syntax together with the buffer's edits since the publication's sequence: it carries the published records through those edits to the copy's sequence and compares them with the copy line by line, so only lines whose records changed are stamped. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. Every adopted result advances `result`, and a store that no longer has a line for each line of the text takes a new `identity`, so a renderer can tell which lines to repaint.
 
   ## Parser correlation
 
-  The parse a result belongs to is held as plain data: the parser registration `generation`, the parse `version`, and the buffer change sequence the parse read (`parsed_sequence`). `completed` holds the same three values for the newest parse the parser said it finished. An event is accepted only for the current generation and a version no older than the current one (`accepts_correlation?/3`), and the syntax is settled when the newest parse is also the completed one (`parse_settled?/1`).
+  The parse a result belongs to is held as plain data: the parser registration `generation`, the parse `version`, and the buffer change sequence the parse read (`parsed_sequence`). `completed` holds the same three values for the newest parse the parser said it finished. The syntax is settled when the newest parse is also the completed one (`parse_settled?/1`).
   """
 
   alias Minga.Buffer.ChangeLog
@@ -26,10 +30,17 @@ defmodule Minga.Buffer.Syntax do
             generation: nil,
             version: 0,
             parsed_sequence: 0,
-            completed: nil
+            completed: nil,
+            source: nil
 
   @typedoc "The parse a result belongs to: its registration generation, its version, and the buffer change sequence it read."
   @type parse :: {generation :: reference(), version :: non_neg_integer(), ChangeLog.sequence()}
+
+  @typedoc "The buffer's edits after a publication's sequence, in edit order, or `:unavailable` when the buffer no longer has them."
+  @type deltas :: [EditDelta.t()] | :unavailable
+
+  @typedoc "What `adopt/3` did: took the publication, found it ahead of the copy, or could not align it."
+  @type adoption :: {:adopted, t()} | :ahead | :unaligned
 
   @typedoc "Edits between two buffer change sequences, `(from, to]` in edit order, or `:unavailable`."
   @type edits ::
@@ -45,26 +56,89 @@ defmodule Minga.Buffer.Syntax do
           generation: reference() | nil,
           version: non_neg_integer(),
           parsed_sequence: ChangeLog.sequence(),
-          completed: parse() | nil
+          completed: parse() | nil,
+          source: {reference() | nil, non_neg_integer()} | nil
         }
 
   @doc "Returns syntax with no capture names, no line store and no parser correlation."
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
-  # ── Parser correlation ───────────────────────────────────────────────
+  @doc "Returns the empty syntax of a new parser registration `generation`, which accepts only that generation's results."
+  @spec for_registration(reference()) :: t()
+  def for_registration(generation) when is_reference(generation),
+    do: %__MODULE__{generation: generation}
 
-  @doc "Records the parse that events for this syntax now belong to: its registration generation, version and the sequence it read."
-  @spec correlate(t(), reference(), non_neg_integer(), ChangeLog.sequence()) :: t()
-  def correlate(%__MODULE__{} = syntax, generation, version, sequence),
+  # ── Accepting parser output (the buffer) ────────────────────────────
+
+  @doc """
+  Takes the capture names of `parse`, or returns `:stale` for a foreign generation or an older parse version.
+  """
+  @spec accept_names(t(), parse(), [String.t()]) :: {:accepted, t()} | :stale
+  def accept_names(%__MODULE__{} = syntax, parse, names) when is_list(names) do
+    if current_parse?(syntax, parse),
+      do: {:accepted, syntax |> put_names(names) |> correlate(parse)},
+      else: :stale
+  end
+
+  @doc """
+  Stores the per-line records of one parse result, read from buffer change `parsed_sequence` of `parse`.
+
+  The result is ordered by generation, then by the sequence it was parsed from and its version. A foreign generation, an older sequence than the stored records or an older version is `:stale`; the same or a newer sequence replaces the records, which keep that sequence. A result parsed from text after `current`, the buffer's sequence now, cannot exist and is `:ahead`.
+  """
+  @spec accept_result(t(), parse(), LineSpans.lines(), ChangeLog.sequence()) ::
+          {:accepted, t()} | :stale | :ahead
+  def accept_result(%__MODULE__{}, {_generation, _version, parsed}, _lines, current)
+      when parsed > current,
+      do: :ahead
+
+  def accept_result(
+        %__MODULE__{sequence: stored} = syntax,
+        {_, _, parsed} = parse,
+        lines,
+        _current
+      )
+      when is_tuple(lines) do
+    if parsed >= stored and current_parse?(syntax, parse),
+      do: {:accepted, syntax |> store_result(parsed, lines) |> correlate(parse)},
+      else: :stale
+  end
+
+  @doc "Records that the parser finished `parse`, every result of it delivered, or returns `:stale`."
+  @spec accept_completion(t(), parse()) :: {:accepted, t()} | :stale
+  def accept_completion(%__MODULE__{} = syntax, parse) do
+    if current_parse?(syntax, parse),
+      do: {:accepted, %{correlate(syntax, parse) | completed: parse}},
+      else: :stale
+  end
+
+  @spec current_parse?(t(), parse()) :: boolean()
+  defp current_parse?(
+         %__MODULE__{generation: generation, version: current},
+         {generation, version, _}
+       )
+       when is_reference(generation),
+       do: version >= current
+
+  defp current_parse?(%__MODULE__{}, _parse), do: false
+
+  @spec correlate(t(), parse()) :: t()
+  defp correlate(syntax, {generation, version, sequence}),
     do: %{syntax | generation: generation, version: version, parsed_sequence: sequence}
 
-  @doc "Records that the parser finished the named parse: every result of that parse has been applied."
-  @spec complete_parse(t(), reference(), non_neg_integer(), ChangeLog.sequence()) :: t()
-  def complete_parse(%__MODULE__{} = syntax, generation, version, sequence) do
-    correlated = correlate(syntax, generation, version, sequence)
-    %{correlated | completed: {generation, version, sequence}}
-  end
+  # The records of a result parsed from `sequence`. The first store takes an identity; the buffer's store is never
+  # compared line by line, because the Editor compares each result with its own copy.
+  @spec store_result(t(), ChangeLog.sequence(), LineSpans.lines()) :: t()
+  defp store_result(%__MODULE__{lines: nil} = syntax, sequence, lines),
+    do:
+      put_lines(
+        %{syntax | identity: make_ref()},
+        LineSpans.reset(LineSpans.new(0), lines),
+        sequence
+      )
+
+  defp store_result(%__MODULE__{lines: store} = syntax, sequence, lines),
+    do: put_lines(syntax, LineSpans.reset(store, lines), sequence)
 
   @doc """
   Returns whether the newest parse this syntax has heard from is complete, so nothing more of it is on its way.
@@ -82,18 +156,6 @@ defmodule Minga.Buffer.Syntax do
       do: true
 
   def parse_settled?(%__MODULE__{}), do: false
-
-  @doc "Returns whether an event of parse `version` in registration `generation` belongs to the current generation and is not stale."
-  @spec accepts_correlation?(t(), reference(), non_neg_integer()) :: boolean()
-  def accepts_correlation?(
-        %__MODULE__{generation: generation, version: current},
-        generation,
-        version
-      )
-      when is_reference(generation),
-      do: version >= current
-
-  def accepts_correlation?(%__MODULE__{}, _generation, _version), do: false
 
   @doc """
   Resets only the parser version while preserving the registration generation.
@@ -121,6 +183,10 @@ defmodule Minga.Buffer.Syntax do
   @doc "Returns the newest parse the parser said it finished, or `nil`."
   @spec completed(t()) :: parse() | nil
   def completed(%__MODULE__{completed: completed}), do: completed
+
+  @doc "Returns the buffer change sequence the line store describes."
+  @spec sequence(t()) :: ChangeLog.sequence()
+  def sequence(%__MODULE__{sequence: sequence}), do: sequence
 
   # ── Capture names ────────────────────────────────────────────────────
 
@@ -158,7 +224,7 @@ defmodule Minga.Buffer.Syntax do
     }
 
   @doc """
-  Carries the line store through one buffer change, numbered `sequence`.
+  Carries the Editor's copy of the line store through one buffer change, numbered `sequence`.
 
   A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity.
   """
@@ -171,7 +237,13 @@ defmodule Minga.Buffer.Syntax do
     do: %{syntax | sequence: sequence}
 
   def apply_buffer_change(%__MODULE__{lines: %LineSpans{} = store} = syntax, nil, sequence),
-    do: %{syntax | lines: LineSpans.reset(store, {}), identity: make_ref(), sequence: sequence}
+    do: %{
+      syntax
+      | lines: LineSpans.reset(store, {}),
+        identity: make_ref(),
+        sequence: sequence,
+        source: nil
+    }
 
   def apply_buffer_change(%__MODULE__{lines: %LineSpans{} = store} = syntax, delta, sequence),
     do: %{syntax | lines: splice_through(store, delta), sequence: sequence}
@@ -208,35 +280,101 @@ defmodule Minga.Buffer.Syntax do
   defp without_records(syntax), do: %{syntax | lines: LineSpans.new(0), identity: nil}
 
   @doc """
-  Stores the per-line records of one parse result, read from buffer change `parsed_sequence`.
+  Adopts `publication`, the buffer's syntax, into this copy, carrying its records through `deltas`, the buffer's edits after the publication's sequence when it published.
 
-  A result for the text the store matches is compared line by line. A result for later text than the store has seen is taken whole, every line stamped, and the store adopts its sequence, so the buffer changes up to it that arrive afterwards are skipped. A result for earlier text is dropped. The first result always replaces an empty store, stamping every line.
+  The publication's records describe the text at its sequence P, and the deltas take them to the buffer's sequence S then. This copy describes the text at its own sequence M:
+
+    * P at or below M, and M at or below S: the records are carried through the first M - P deltas and compared with the copy line by line, so only lines whose records changed are stamped.
+    * P above M: `:ahead`. The copy has not followed the edits up to P yet; the caller holds the publication and adopts it again after following them.
+    * M above S, or `:unavailable` deltas: `:unaligned`. The copy is left as it is, never blanked.
+
+  A copy with no store yet takes the records carried to S, so the buffer changes up to S that it hears afterwards are skipped. A publication with no store (a new registration, a freed syntax) is adopted whatever the deltas, and so is one whose store has no records (a cleared syntax) when the copy has records, whether or not it aligns: every line is repainted under a new identity, because no line can keep records the buffer withdrew. A publication of the same records the copy already took (new capture names, a completed parse) updates only the names and the parse correlation.
   """
-  @spec put_line_spans(t(), ChangeLog.sequence(), LineSpans.lines()) :: t()
-  def put_line_spans(%__MODULE__{sequence: seen} = syntax, parsed_sequence, _lines)
-      when parsed_sequence < seen,
-      do: syntax
+  @spec adopt(t(), t(), deltas()) :: adoption()
+  def adopt(%__MODULE__{} = copy, %__MODULE__{lines: nil} = publication, _deltas),
+    do: {:adopted, %{publication | sequence: copy.sequence, result: copy.result + 1, source: nil}}
 
-  def put_line_spans(%__MODULE__{lines: nil} = syntax, parsed_sequence, lines)
-      when is_tuple(lines),
-      do:
-        put_lines(
-          %{syntax | identity: make_ref()},
-          LineSpans.reset(LineSpans.new(0), lines),
-          parsed_sequence
-        )
+  def adopt(
+        %__MODULE__{source: source} = copy,
+        %__MODULE__{lines: published} = publication,
+        deltas
+      ) do
+    cond do
+      source == source(publication) -> {:adopted, adopt_correlation(copy, publication)}
+      withdraws?(copy, published) -> {:adopted, adopt_withdrawn(copy, publication)}
+      true -> adopt_records(copy, publication, deltas)
+    end
+  end
 
-  def put_line_spans(
-        %__MODULE__{lines: %LineSpans{} = store, sequence: sequence} = syntax,
-        sequence,
-        lines
-      )
-      when is_tuple(lines),
-      do: put_lines(syntax, LineSpans.replace(store, lines), sequence)
+  # A store without records withdraws every record the copy has, wherever it would align: no line keeps any, so
+  # every line is repainted under a new identity, which also repaints lines another layer painted over.
+  @spec withdraws?(t(), LineSpans.t()) :: boolean()
+  defp withdraws?(copy, published),
+    do: has_records?(copy) and not LineSpans.any_records?(published)
 
-  def put_line_spans(%__MODULE__{lines: %LineSpans{} = store} = syntax, parsed_sequence, lines)
-      when is_tuple(lines),
-      do: put_lines(syntax, LineSpans.reset(store, lines), parsed_sequence)
+  @spec adopt_records(t(), t(), deltas()) :: adoption()
+  defp adopt_records(_copy, _publication, :unavailable), do: :unaligned
+
+  defp adopt_records(%__MODULE__{lines: nil} = copy, publication, deltas) do
+    published_through = publication.sequence + length(deltas)
+
+    if copy.sequence <= published_through do
+      store = Enum.reduce(deltas, publication.lines, &splice_through(&2, &1))
+      lines = LineSpans.reset(LineSpans.new(0), LineSpans.lines(store))
+
+      adopted =
+        %{adopt_correlation(copy, publication) | identity: make_ref()}
+        |> put_lines(lines, published_through)
+
+      {:adopted, adopted}
+    else
+      :unaligned
+    end
+  end
+
+  defp adopt_records(%__MODULE__{sequence: seen}, %__MODULE__{sequence: published}, _deltas)
+       when published > seen,
+       do: :ahead
+
+  # The copy passed the publication's edits when there are fewer of them than the changes it followed since.
+  defp adopt_records(%__MODULE__{sequence: seen} = copy, publication, deltas) do
+    followed = seen - publication.sequence
+    {carried, _rest} = Enum.split(deltas, followed)
+
+    if length(carried) == followed do
+      store = Enum.reduce(carried, publication.lines, &splice_through(&2, &1))
+      replaced = LineSpans.replace(copy.lines, LineSpans.lines(store))
+      {:adopted, put_lines(adopt_correlation(copy, publication), replaced, seen)}
+    else
+      :unaligned
+    end
+  end
+
+  # Every line repainted with no records; the copy keeps its sequence.
+  @spec adopt_withdrawn(t(), t()) :: t()
+  defp adopt_withdrawn(copy, publication) do
+    store = LineSpans.reset(copy.lines || LineSpans.new(0), {})
+
+    %{adopt_correlation(copy, publication) | identity: make_ref()}
+    |> put_lines(store, copy.sequence)
+  end
+
+  # The publication's names and parse correlation, and the records it was taken from.
+  @spec adopt_correlation(t(), t()) :: t()
+  defp adopt_correlation(copy, publication) do
+    %{
+      copy
+      | capture_names: publication.capture_names,
+        generation: publication.generation,
+        version: publication.version,
+        parsed_sequence: publication.parsed_sequence,
+        completed: publication.completed,
+        source: source(publication)
+    }
+  end
+
+  @spec source(t()) :: {reference() | nil, non_neg_integer()}
+  defp source(%__MODULE__{identity: identity, result: result}), do: {identity, result}
 
   @doc """
   Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.

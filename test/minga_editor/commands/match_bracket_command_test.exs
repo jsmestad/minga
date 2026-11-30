@@ -89,8 +89,8 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
     buffer = state.workspace.buffers.active
     state = HighlightSync.setup_for_buffer(state)
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_line_spans, _lines}}},
+    # The parser sends the buffer its highlights, then subscribers the parse's completion.
+    assert_receive {:minga_highlight, {:buffer_event, ^buffer, _correlation, :parse_complete}},
                    @sync_timeout
 
     {state, buffer}

@@ -723,6 +723,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       {ParserRelay, registry: ctx.events_registry, parser: manager}
     )
 
+    # The parser sends the buffer its syntax, and the buffer publishes it to the editor on its events registry.
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: ctx.events_registry)
+
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :wrap, scenario.wrap)
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :autopair, false)
 
@@ -1092,10 +1095,12 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     deadline = System.monotonic_time(:millisecond) + @settle_timeout_ms
     events = collect_until_parsed(env, sequence, deadline, [])
 
-    # Every subscriber's copy of parse_complete was sent before the manager answers this call, and the Editor
-    # answers the next one only after handling its copy and rendering what it caused (headless renders
-    # synchronously), so every telemetry event of the edit is already in this mailbox.
+    # Every subscriber's copy of parse_complete was sent before the manager answers this call. The parser delivered
+    # the parse's syntax to the buffer before it, so the buffer has published it to the Editor when it answers the
+    # next call. The Editor answers the last one only after handling that publication and rendering what it caused
+    # (headless renders synchronously), so every telemetry event of the edit is already in this mailbox.
     sync_manager(env.manager)
+    _ = BufferProcess.sync_revision(env.ctx.buffer)
     sync_editor(env.ctx.editor)
     Enum.reverse(collect_available(events))
   end
@@ -1134,12 +1139,16 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp record({:minga_highlight, {:buffer_event, _buffer, _correlation, {kind, _payload}}}, acc),
     do: [{:parser_event, kind, System.monotonic_time()} | acc]
 
+  defp record({:minga_event, :buffer_syntax_changed, _event}, acc),
+    do: [{:syntax_published, System.monotonic_time()} | acc]
+
   defp record(_other, acc), do: acc
 
   defp drain do
     receive do
       {:bench_telemetry, _, _, _, _} -> drain()
       {:minga_highlight, _} -> drain()
+      {:minga_event, :buffer_syntax_changed, _} -> drain()
     after
       0 -> :ok
     end
@@ -1189,7 +1198,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
     spans_at =
       Enum.find_value(events, fn
-        {:parser_event, :highlight_line_spans, at} -> at
+        {:syntax_published, at} -> at
         _other -> nil
       end)
 

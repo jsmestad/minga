@@ -56,6 +56,7 @@ defmodule Minga.Parser.Worker do
 
   use GenServer
 
+  alias Minga.Buffer
   alias Minga.Buffer.SyncSnapshot
   alias Minga.Events
   alias Minga.Language.Registry, as: LanguageRegistry
@@ -625,6 +626,9 @@ defmodule Minga.Parser.Worker do
       BufferLifecycle.register(state.work, state.port.handle, buffer, config, label)
 
     {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
+
+    # Sent before the parse is scheduled, by the one process that sends the results, so the reset arrives first.
+    :ok = Buffer.deliver_syntax(buffer, {:registered, registration.generation})
     work = ParseSync.pump(work, state.port.handle, buffer)
     {:reply, BufferRegistration.completed_correlation(registration), %{state | work: work}}
   end
@@ -635,12 +639,17 @@ defmodule Minga.Parser.Worker do
   def handle_call({:resolve_buffer, buffer_id}, _from, state),
     do: {:reply, BufferRegistry.resolve(state.work.buffers, buffer_id), state}
 
-  def handle_call({:unregister_buffer, buffer}, _from, state),
-    do: {:reply, :ok, unregister_buffer_state(state, buffer)}
+  # The buffer frees its syntax. A buffer dropped for a stalled snapshot is not told, so it keeps the colors it had.
+  def handle_call({:unregister_buffer, buffer}, _from, state) do
+    :ok = Buffer.deliver_syntax(buffer, :unregistered)
+    {:reply, :ok, unregister_buffer_state(state, buffer)}
+  end
 
   def handle_call({:evict_inactive, protected, ttl_ms}, _from, state) do
     {evicted, work} =
       BufferLifecycle.evict_inactive(state.work, state.port.handle, protected, ttl_ms)
+
+    Enum.each(evicted, &Buffer.deliver_syntax(&1, :unregistered))
 
     {:reply, evicted, %{state | work: work}}
   end
@@ -874,6 +883,8 @@ defmodule Minga.Parser.Worker do
         write_setup(state, {:replay, key}, commands)
       end)
 
+    # The new program counts parse versions from 1 again. Each buffer learns it before any result of the new program.
+    Enum.each(registered_buffers(state), &Buffer.deliver_syntax(&1, :parser_restarted))
     state = %{state | work: ParseSync.restart_pumps(state.work, state.port.handle)}
 
     broadcast(
@@ -888,11 +899,12 @@ defmodule Minga.Parser.Worker do
     state
   end
 
-  # Not a parse result: an empty result is compared with the editor's line store by change sequence, and the editor
-  # can have applied edits this worker has not seen yet, which would drop it. This signal clears unconditionally for
-  # the registration's generation, and the next real result follows the usual rules.
+  # Not a parse result: this signal clears the buffer's syntax unconditionally for the registration's generation, and
+  # the next real result follows the usual rules. Subscribers drop what else the parses produced (folds, conceals).
   @spec show_unhighlighted(t(), pid(), BufferRegistration.t()) :: :ok
   defp show_unhighlighted(state, buffer, registration) do
+    :ok = Buffer.deliver_syntax(buffer, {:unavailable, registration.generation})
+
     broadcast(
       state.subscribers,
       {:minga_highlight, {:syntax_unavailable, buffer, registration.generation}}
