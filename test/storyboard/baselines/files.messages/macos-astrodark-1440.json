@@ -1,0 +1,275 @@
+{
+ "elements": [
+  {
+   "frame": [
+    79,
+    65,
+    1338.5,
+    653
+   ],
+   "label": "storyboard.ex, pane 1",
+   "role": "AXTextArea",
+   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scenario starts in.\"\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
+  }
+ ],
+ "grid": {
+  "cols": 177,
+  "rows": 34
+ },
+ "parts": [
+  {
+   "baseline": 21,
+   "frame": [
+    292,
+    9.5,
+    78,
+    15
+   ],
+   "part": "tabBar.tabLabel",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    40,
+    43.5,
+    4,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "/"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    58,
+    43.5,
+    23,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "tmp"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    95,
+    43.5,
+    102,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "minga-storyboard"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    211,
+    43.5,
+    72,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "macos-1440"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    297,
+    43.5,
+    84,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "files.messages"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    395,
+    43.5,
+    14,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "lib"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    423,
+    43.5,
+    78,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "storyboard.ex"
+  },
+  {
+   "frame": [
+    32,
+    728,
+    1408,
+    180
+   ],
+   "part": "drawer"
+  },
+  {
+   "frame": [
+    32,
+    733,
+    1408,
+    23
+   ],
+   "part": "drawer.header"
+  },
+  {
+   "baseline": 751,
+   "frame": [
+    40,
+    738.5,
+    64,
+    16
+   ],
+   "part": "drawer.title",
+   "text": "Messages"
+  },
+  {
+   "frame": [
+    32,
+    779,
+    1408,
+    22
+   ],
+   "part": "listRow"
+  },
+  {
+   "baseline": 793.5,
+   "frame": [
+    196,
+    783,
+    170,
+    14
+   ],
+   "part": "listRow.title",
+   "text": "Workspace index is ready."
+  },
+  {
+   "frame": [
+    32,
+    801,
+    1408,
+    22
+   ],
+   "part": "listRow"
+  },
+  {
+   "baseline": 815.5,
+   "frame": [
+    196,
+    805,
+    198,
+    14
+   ],
+   "part": "listRow.title",
+   "text": "Snippet definitions reloaded."
+  },
+  {
+   "frame": [
+    32,
+    823,
+    1408,
+    22
+   ],
+   "part": "listRow"
+  },
+  {
+   "baseline": 837.5,
+   "frame": [
+    196,
+    827,
+    402,
+    14
+   ],
+   "part": "listRow.title",
+   "text": "Could not refresh Git status. Try opening Git status again."
+  },
+  {
+   "frame": [
+    0,
+    908,
+    1440,
+    24
+   ],
+   "part": "modeline"
+  },
+  {
+   "frame": [
+    6,
+    908,
+    61,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "mode: NORMAL"
+  },
+  {
+   "frame": [
+    75,
+    908,
+    73,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "filename: storyboard.ex"
+  },
+  {
+   "frame": [
+    1386,
+    908,
+    26,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "filetype: Elixir"
+  },
+  {
+   "frame": [
+    1420,
+    908,
+    14,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "position: 1:1"
+  },
+  {
+   "frame": [
+    6,
+    911,
+    61,
+    18
+   ],
+   "part": "modeline.modePill",
+   "text": "NORMAL"
+  },
+  {
+   "baseline": 923.5,
+   "frame": [
+    12,
+    913,
+    49,
+    14
+   ],
+   "part": "modeline.modeText",
+   "text": "NORMAL"
+  }
+ ],
+ "scenario": "files.messages",
+ "size": "1440",
+ "theme": "astrodark",
+ "window": {
+  "height": 932,
+  "width": 1440
+ }
+}
