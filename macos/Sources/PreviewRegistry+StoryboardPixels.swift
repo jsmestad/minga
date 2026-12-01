@@ -22,24 +22,27 @@ struct StoryboardPixels {
         width = srgb.pixelsWide
         height = srgb.pixelsHigh
         self.scale = scale
-        var pixels = [UInt32](repeating: 0, count: width * height)
         let samples = srgb.samplesPerPixel
+        let hasAlpha = srgb.hasAlpha
         guard let data = srgb.bitmapData, srgb.bitsPerSample == 8, !srgb.isPlanar,
-              samples == 3 || (samples == 4 && srgb.hasAlpha) else { return nil }
-        let firstAlpha = srgb.hasAlpha && srgb.bitmapFormat.contains(.alphaFirst)
+              samples == 3 || (samples == 4 && hasAlpha) else { return nil }
+        let firstAlpha = hasAlpha && srgb.bitmapFormat.contains(.alphaFirst)
         let alphaOffset = firstAlpha ? 0 : 3
         let colorOffset = firstAlpha ? 1 : 0
         let rowBytes = srgb.bytesPerRow
         // AppKit can store an opaque RGB bitmap in four bytes per pixel even though it reports three samples.
         let pixelStride = srgb.bitsPerPixel / 8
+        var pixels = [UInt32](repeating: 0, count: width * height)
         for y in 0..<height {
+            let sourceRow = y * rowBytes
+            let targetRow = y * width
             for x in 0..<width {
-                let base = y * rowBytes + x * pixelStride
-                if srgb.hasAlpha && data[base + alphaOffset] < 255 {
-                    pixels[y * width + x] = Self.transparent
+                let base = sourceRow + x * pixelStride
+                if hasAlpha && data[base + alphaOffset] < 255 {
+                    pixels[targetRow + x] = Self.transparent
                 } else {
                     let color = base + colorOffset
-                    pixels[y * width + x] = (UInt32(data[color]) << 16) | (UInt32(data[color + 1]) << 8) | UInt32(data[color + 2])
+                    pixels[targetRow + x] = (UInt32(data[color]) << 16) | (UInt32(data[color + 1]) << 8) | UInt32(data[color + 2])
                 }
             }
         }
@@ -203,26 +206,25 @@ struct StoryboardPixels {
         let bandWidth = identifyBands ? max(1, (x1 - x0) / 8) : nil
         region.forEachSpan { span, y in
             let row = y * width
-            if let bandWidth {
-                var previous: UInt32 = 0
-                var run = 0
-                for x in span {
-                    let color = rgb[row + x]
-                    if color == Self.transparent {
-                        run = 0
-                        continue
-                    }
-                    counts[color, default: 0] += 1
-                    run = color == previous ? run + 1 : 1
-                    previous = color
-                    if run == bandWidth { bands.insert(color) }
-                }
-            } else {
-                for x in span {
-                    let color = rgb[row + x]
-                    if color != Self.transparent { counts[color, default: 0] += 1 }
+            var color = Self.transparent
+            var length = 0
+            func tallyRun() {
+                guard color != Self.transparent else { return }
+                counts[color, default: 0] += length
+                if let bandWidth, length >= bandWidth { bands.insert(color) }
+            }
+            // A flat background can span thousands of pixels. Update the histogram once per contiguous run.
+            for x in span {
+                let next = rgb[row + x]
+                if next == color {
+                    length += 1
+                } else {
+                    tallyRun()
+                    color = next
+                    length = 1
                 }
             }
+            tallyRun()
         }
         return (counts, bands, region)
     }
