@@ -181,6 +181,18 @@ def shared_capture_support(before_registry, after_registry, before_fixtures, aft
                         if replacement.count(initializer) != 1:
                             raise ValueError("expected one AppState initializer in the production preview fixture")
                         replacement = replacement.replace(initializer, initializer + readiness, 1)
+                    # A path bar the base still draws keeps its fixture segments.
+                    tab_bar = "        PreviewFixtures.populateTabBar(appState.gui.tabBarState)\n"
+                    for line in original.splitlines(keepends=True):
+                        if "breadcrumbState.update(" in line and line not in replacement:
+                            if replacement.count(tab_bar) != 1:
+                                raise ValueError("expected one tab bar fixture before the base path bar fixture")
+                            replacement = replacement.replace(tab_bar, tab_bar + line, 1)
+                elif signature == "static func previewEditorNSView(":
+                    # The base's revision-local editor frame predates the pane file identity.
+                    file_title = ", showsFileTitle: showsFileTitle)"
+                    if "guiState: GUIState, showsFileTitle: Bool)" not in current and file_title in replacement:
+                        replacement = replacement.replace(file_title, ")")
                 elif signature == "static func statusBarUpdate(":
                     # The base still builds against its own wire types when the proposal retires this field.
                     hint = 'diagnosticHint: "",'
