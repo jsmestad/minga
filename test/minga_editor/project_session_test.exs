@@ -50,6 +50,9 @@ defmodule MingaEditor.ProjectSessionTest do
     :ok = Session.save(snapshot, session_dir: sessions, project_root: root)
   end
 
+  # The next steps the restore notice names; the echo line draws each as a key and a word.
+  defp notice_actions(editor), do: editor_state(editor).shell_runtime.state.notice.actions
+
   defp open_project(ctx) do
     start_editor("",
       empty: true,
@@ -79,7 +82,12 @@ defmodule MingaEditor.ProjectSessionTest do
     assert windows.map[left].cursor == {40, 2}
     assert windows.map[left].viewport.top == 30
     assert windows.map[right].viewport.top == 60
-    assert notice_message(editor) == "Restored 2 files from last time · SPC q n start fresh"
+    assert notice_message(editor) == "Restored 2 files from last time"
+
+    assert [
+             %{id: "session_start_fresh", key: "SPC q n", label: "start fresh"},
+             %{id: "project_home", key: "SPC p h", label: "project home"}
+           ] = notice_actions(editor)
   end
 
   test "focus returns to the window that had it, even when it shows an earlier file", ctx do
@@ -104,7 +112,8 @@ defmodule MingaEditor.ProjectSessionTest do
     assert {:leaf, only} = state.workspace.windows.tree
     assert state.workspace.windows.active == only
     assert Minga.Buffer.file_path(state.workspace.buffers.active) == ctx.lib_b
-    assert notice_message(editor) == "Restored 1 file from last time · SPC q n start fresh"
+    assert notice_message(editor) == "Restored 1 file from last time"
+    assert ["SPC q n", "SPC p h"] == Enum.map(notice_actions(editor), & &1.key)
   end
 
   test "minga <file> neither restores nor saves the project's session", ctx do
