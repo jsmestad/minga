@@ -20,9 +20,14 @@ defmodule Minga.Buffer.Persistence do
   @doc "Loads initial buffer content from storage or returns the supplied scratch content when no path is set."
   @spec load_content(storage(), String.t() | nil, String.t()) ::
           {:ok, String.t(), String.t() | nil, metadata()} | {:error, term()}
-  def load_content(_storage, nil, initial_content), do: {:ok, initial_content, nil, {nil, nil}}
+  @spec load_content(storage(), String.t() | nil, String.t(), boolean()) ::
+          {:ok, String.t(), String.t() | nil, metadata()} | {:error, term()}
+  def load_content(storage, path, initial_content, allow_missing? \\ true)
 
-  def load_content(storage, file_path, _initial_content) do
+  def load_content(_storage, nil, initial_content, _allow_missing?),
+    do: {:ok, initial_content, nil, {nil, nil}}
+
+  def load_content(storage, file_path, _initial_content, allow_missing?) do
     case read_content(storage, file_path) do
       {:ok, text} ->
         if Unicode.valid_utf8?(text) do
@@ -31,7 +36,7 @@ defmodule Minga.Buffer.Persistence do
           {:error, :binary_file}
         end
 
-      {:error, :enoent} ->
+      {:error, :enoent} when allow_missing? ->
         {:ok, "", file_path, {nil, nil}}
 
       {:error, reason} ->

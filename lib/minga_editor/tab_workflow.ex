@@ -30,6 +30,7 @@ defmodule MingaEditor.TabWorkflow do
   alias MingaEditor.State.Tab.Context
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Workspace
+  alias MingaEditor.State.Workspace.RemoteSession
   alias MingaEditor.UI.Picker.AgentChecklistSource
   alias MingaEditor.UI.Picker.AgentDraftAttachmentSource
   alias MingaEditor.UI.Picker.AgentHistorySource
@@ -55,6 +56,126 @@ defmodule MingaEditor.TabWorkflow do
     tab = Tab.set_context(tab, context)
     {TabBar.accept_tab(tabs, tab), tab}
   end
+
+  @doc "Captures the active conversation, including a draft that has no session yet."
+  @spec conversation_target(EditorState.t()) :: Tab.Agent.navigation_target() | nil
+  def conversation_target(%EditorState{} = state) do
+    case conversation_candidate(state, Runtime.active_tab(state.shell_runtime)) do
+      {target, session} -> if conversation_ready?(target, session), do: target
+      nil -> nil
+    end
+  end
+
+  @doc "Confirms the picker origin and returns the latest receipt for that conversation."
+  @spec match_current_conversation(EditorState.t(), Tab.Agent.navigation_target()) ::
+          {:ok, Tab.Agent.navigation_target()} | {:error, :conversation_unavailable}
+  def match_current_conversation(state, target) do
+    current = conversation_target(state)
+
+    if current && conversation_matches?(target, current),
+      do: {:ok, current},
+      else: {:error, :conversation_unavailable}
+  end
+
+  @doc "Resolves exactly the recorded conversation, without falling back to another Agent tab."
+  @spec resolve_conversation(EditorState.t(), Tab.Agent.navigation_target()) ::
+          {:ok, Tab.id()}
+          | {:error, :conversation_temporarily_unavailable | :conversation_unavailable}
+  def resolve_conversation(%EditorState{} = state, {id, _, _} = expected) do
+    case Runtime.traditional_tab_bar(state.shell_runtime) do
+      %TabBar{} = tabs ->
+        case conversation_candidate(state, TabBar.get(tabs, id)) do
+          {current, session} ->
+            cond do
+              not conversation_matches?(expected, current) -> {:error, :conversation_unavailable}
+              conversation_ready?(current, session) -> {:ok, id}
+              true -> {:error, :conversation_temporarily_unavailable}
+            end
+
+          nil ->
+            {:error, :conversation_unavailable}
+        end
+
+      nil ->
+        {:error, :conversation_unavailable}
+    end
+  end
+
+  @doc "Retires the unavailable receipt from the file tab that tried to return."
+  @spec retire_conversation_return(EditorState.t(), Tab.file()) :: EditorState.t()
+  def retire_conversation_return(state, %Tab{} = tab) do
+    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
+    tabs = TabBar.accept_tab(tabs, Tab.retire_conversation_return(tab))
+    WorkspaceWorkflow.install_tab_bar(state, tabs)
+  end
+
+  @spec conversation_matches?(Tab.Agent.navigation_target(), Tab.Agent.navigation_target() | nil) ::
+          boolean()
+  defp conversation_matches?({id, group, identity}, {id, group, identity}), do: true
+
+  # The same prompt may acquire its first Session while the picker or file is in front.
+  defp conversation_matches?(
+         {id, group, {:local, prompt, epoch, nil}},
+         {id, group, {:local, prompt, epoch, session}}
+       )
+       when is_pid(session),
+       do: true
+
+  defp conversation_matches?(_expected, _current), do: false
+
+  @spec conversation_candidate(EditorState.t(), Tab.t() | nil) ::
+          {Tab.Agent.navigation_target(), pid() | nil} | nil
+  defp conversation_candidate(
+         %EditorState{
+           shell_runtime: %Runtime{state: %TraditionalState{tab_bar: %TabBar{} = tabs}}
+         } =
+           state,
+         %Tab{kind: :agent, id: id, group_id: group_id}
+       ) do
+    case TabBar.get_workspace(tabs, group_id) do
+      %Workspace{payload: %WorkspaceAgent{} = agent} ->
+        ui = if tabs.active_id == id, do: state.workspace.agent_ui, else: agent.agent_ui
+
+        case conversation_identity(agent, ui) do
+          nil -> nil
+          identity -> {{id, group_id, identity}, agent.session}
+        end
+
+      _no_conversation_workspace ->
+        nil
+    end
+  end
+
+  defp conversation_candidate(_state, _tab), do: nil
+
+  @spec conversation_identity(WorkspaceAgent.t(), UIState.t() | nil) ::
+          Tab.Agent.conversation_identity() | nil
+  defp conversation_identity(
+         %WorkspaceAgent{remote_session: %RemoteSession{server_name: server, session_id: id}},
+         _ui
+       ),
+       do: {:remote, server, id}
+
+  defp conversation_identity(
+         %WorkspaceAgent{session: session},
+         %UIState{panel: %{prompt_buffer: prompt}} = ui
+       )
+       when is_pid(prompt) and (is_nil(session) or node(session) == node()) do
+    if Process.alive?(prompt) do
+      case UIState.navigation_session(ui, session) do
+        {epoch, owner} -> {:local, ui.prompt_navigation_owner || prompt, epoch, owner}
+        :unavailable -> nil
+      end
+    end
+  end
+
+  defp conversation_identity(_agent, _ui), do: nil
+
+  @spec conversation_ready?(Tab.Agent.navigation_target(), pid() | nil) :: boolean()
+  defp conversation_ready?({_, _, {:local, _, _, _}}, session) when is_pid(session),
+    do: Process.alive?(session)
+
+  defp conversation_ready?(_target, _session), do: true
 
   @doc "Switches tabs and performs the external work requested by the pure transition result."
   @spec switch(EditorState.t(), Tab.id()) :: EditorState.t()

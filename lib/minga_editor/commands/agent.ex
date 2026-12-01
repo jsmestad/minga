@@ -87,9 +87,29 @@ defmodule MingaEditor.Commands.Agent do
   def toggle_agent_split(state) do
     state = ShellWorkflow.ensure_available(state)
 
-    case MingaEditor.Shell.Runtime.active_tab_kind(state.shell_runtime) do
-      :agent ->
+    case Runtime.active_tab(state.shell_runtime) do
+      %Tab{kind: :agent} ->
         return_to_editor(state)
+
+      %Tab{group_id: 0, payload: %Tab.File{conversation_return: target}} = file
+      when not is_nil(target) ->
+        case TabWorkflow.resolve_conversation(state, target) do
+          {:ok, tab_id} ->
+            state |> reveal_agent_view(tab_id) |> scope_focus_input()
+
+          {:error, :conversation_temporarily_unavailable} ->
+            NoticeWorkflow.publish(
+              state,
+              "Conversation temporarily unavailable. Try SPC a v again."
+            )
+
+          {:error, :conversation_unavailable} ->
+            state
+            |> TabWorkflow.retire_conversation_return(file)
+            |> NoticeWorkflow.publish(
+              "Conversation is no longer available. Press SPC a v again to open a conversation."
+            )
+        end
 
       _ ->
         CatalogStartup.continue(state, {:toggle, catalog_destination(state)})

@@ -38,6 +38,14 @@ defmodule MingaEditor.Agent.UIState do
   @type chat_lifecycle ::
           :starting | {:conversation, pid()} | {:failed, StartFailure.t()} | :unavailable
 
+  @typep conversation_observation :: %{
+           session: pid(),
+           record: String.t(),
+           generation: reference(),
+           epoch: reference() | nil,
+           owner: pid()
+         }
+
   @typedoc "Agent UI state wrapping Panel and View sub-structs."
   @type t :: %__MODULE__{
           panel: Panel.t(),
@@ -45,6 +53,8 @@ defmodule MingaEditor.Agent.UIState do
           draft_save: MingaEditor.Agent.DraftSave.t() | nil,
           queue: QueueSurface.t(),
           connection: ConnectionSnapshot.t() | nil,
+          conversation_observation: conversation_observation() | nil,
+          prompt_navigation_owner: pid() | nil,
           connection_prompt: ConnectionPrompt.t() | nil,
           chat_lifecycle: chat_lifecycle()
         }
@@ -54,6 +64,8 @@ defmodule MingaEditor.Agent.UIState do
             draft_save: nil,
             queue: %QueueSurface{},
             connection: nil,
+            conversation_observation: nil,
+            prompt_navigation_owner: nil,
             connection_prompt: nil,
             chat_lifecycle: :starting
 
@@ -187,15 +199,85 @@ defmodule MingaEditor.Agent.UIState do
     prompt = current_connection_prompt(state.connection_prompt, connection)
     queue = queue_for_connection(state.queue, connection)
 
+    observation = observe_conversation(state.conversation_observation, connection)
+
     state = %{
       state
       | connection: connection,
+        conversation_observation: observation,
         panel: panel,
         connection_prompt: prompt,
         queue: queue
     }
 
     restore_chat(state, connection_lifecycle(connection, state.chat_lifecycle))
+  end
+
+  @doc "Returns the local navigation generation and owner for the current Session or draft."
+  @spec navigation_session(t(), pid() | nil) :: {reference() | nil, pid() | nil} | :unavailable
+  def navigation_session(
+        %__MODULE__{conversation_observation: %{session: session, epoch: epoch, owner: owner}},
+        session
+      ),
+      do: {epoch, owner}
+
+  def navigation_session(%__MODULE__{conversation_observation: nil}, session), do: {nil, session}
+
+  def navigation_session(%__MODULE__{}, _session), do: :unavailable
+
+  @doc "Carries navigation identity across an authorized managed restart of the same record."
+  @spec confirm_managed_conversation_restart(t(), pid() | nil, ConnectionSnapshot.t() | nil) ::
+          t()
+  def confirm_managed_conversation_restart(
+        %__MODULE__{conversation_observation: previous} = state,
+        old,
+        %ConnectionSnapshot{target: %{session: new, session_id: record}, conversation: generation}
+      )
+      when is_pid(old) and is_reference(generation) do
+    case previous do
+      %{session: ^old, record: ^record} ->
+        %{state | conversation_observation: %{previous | session: new, generation: generation}}
+
+      nil ->
+        observation = %{
+          session: new,
+          record: record,
+          generation: generation,
+          epoch: nil,
+          owner: old
+        }
+
+        %{state | conversation_observation: observation}
+
+      _different_conversation ->
+        state
+    end
+  end
+
+  def confirm_managed_conversation_restart(%__MODULE__{} = state, _old, _connection), do: state
+
+  @spec observe_conversation(conversation_observation() | nil, ConnectionSnapshot.t()) ::
+          conversation_observation() | nil
+  defp observe_conversation(previous, %ConnectionSnapshot{conversation: nil}), do: previous
+
+  defp observe_conversation(
+         %{session: session, record: record, generation: generation} = previous,
+         %ConnectionSnapshot{
+           target: %{session: session, session_id: record},
+           conversation: generation
+         }
+       ),
+       do: previous
+
+  defp observe_conversation(
+         previous,
+         %ConnectionSnapshot{
+           target: %{session: session, session_id: record},
+           conversation: generation
+         }
+       ) do
+    epoch = if previous, do: generation
+    %{session: session, record: record, generation: generation, epoch: epoch, owner: session}
   end
 
   @spec queue_for_connection(QueueSurface.t(), ConnectionSnapshot.t()) :: QueueSurface.t()
@@ -289,8 +371,16 @@ defmodule MingaEditor.Agent.UIState do
   def attach_prompt_buffer(%__MODULE__{panel: panel} = state, pid) when is_pid(pid) do
     %{
       state
-      | panel: %{panel | prompt_buffer: pid, prompt_viewport: %MingaEditor.Agent.PromptViewport{}}
+      | panel: %{panel | prompt_buffer: pid, prompt_viewport: %MingaEditor.Agent.PromptViewport{}},
+        prompt_navigation_owner: pid
     }
+  end
+
+  @doc "Preserves the same draft's navigation owner after confirmed snapshot hydration."
+  @spec preserve_hydrated_prompt_owner(t(), t()) :: t()
+  def preserve_hydrated_prompt_owner(%__MODULE__{} = hydrated, %__MODULE__{} = previous) do
+    owner = previous.prompt_navigation_owner || previous.panel.prompt_buffer
+    %{hydrated | prompt_navigation_owner: owner}
   end
 
   @doc "Forgets a dead prompt buffer while preserving prompt metadata."
@@ -298,7 +388,8 @@ defmodule MingaEditor.Agent.UIState do
   def detach_prompt_buffer(%__MODULE__{panel: panel} = state) do
     %{
       state
-      | panel: %{panel | prompt_buffer: nil, prompt_viewport: %MingaEditor.Agent.PromptViewport{}}
+      | panel: %{panel | prompt_buffer: nil, prompt_viewport: %MingaEditor.Agent.PromptViewport{}},
+        prompt_navigation_owner: nil
     }
   end
 
