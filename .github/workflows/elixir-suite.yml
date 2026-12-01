@@ -3,10 +3,10 @@ name: Elixir test lane
 on:
   workflow_call:
     inputs:
-      partition:
-        description: 'Mix partition (1 to 4), or 0 for the isolated checks'
+      lane:
+        description: 'Mix partition (1 to 4), isolated, or highlight'
         required: true
-        type: number
+        type: string
 
 permissions:
   contents: read
@@ -26,9 +26,8 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-      # Only the highlight benchmark builds Zig code here.
       - uses: mlugg/setup-zig@v2
-        if: inputs.partition == 0
+        if: inputs.lane == 'highlight'
         with:
           version: 0.17.1
           cache-key: elixir-highlight
@@ -54,9 +53,9 @@ jobs:
       - name: Install the test build
         run: tar -xf "$RUNNER_TEMP/elixir-test-build.tar"
       - name: Run Elixir test partition
-        if: inputs.partition != 0
+        if: inputs.lane != 'isolated' && inputs.lane != 'highlight'
         env:
-          MIX_TEST_PARTITION: ${{ inputs.partition }}
+          MIX_TEST_PARTITION: ${{ inputs.lane }}
         run: |
           status=0
           mix test --no-compile --partitions 4 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
@@ -67,31 +66,45 @@ jobs:
           fi
           exit "$status"
       - name: Retain Elixir test stderr
-        if: ${{ !cancelled() && inputs.partition != 0 }}
+        if: ${{ !cancelled() && inputs.lane != 'isolated' && inputs.lane != 'highlight' }}
         uses: actions/upload-artifact@v4
         with:
-          name: elixir-test-stderr-${{ inputs.partition }}-${{ github.run_attempt }}
+          name: elixir-test-stderr-${{ inputs.lane }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/elixir-test-stderr.log
           if-no-files-found: ignore
       - name: Run extension compile-cache tests in an isolated BEAM
-        if: inputs.partition == 0
+        if: inputs.lane == 'isolated'
         run: mix test --no-compile --warnings-as-errors test/minga/extension/compile_cache_test.exs
       - name: Verify language server cleanup on quit and SIGKILL
-        if: inputs.partition == 0
+        if: inputs.lane == 'isolated'
         run: python3 test/scripts/lsp_process_cleanup_test.py
 
-      # Counts gate; wall-clock measurements are informational on a shared runner.
-      - name: Highlight pipeline counts (gated) and times (reported)
-        if: inputs.partition == 0
+      - name: Build ReleaseSafe parser and highlight benchmark
+        if: inputs.lane == 'highlight'
+        working-directory: zig
         env:
+          # setup-zig restores the workspace cache, not zig/.zig-cache.
           ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
         run: |
-          set -o pipefail
-          mix run --no-compile bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
-          mix run --no-compile bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
+          zig build install highlight-bench-install -Doptimize=ReleaseSafe \
+            --prefix "$GITHUB_WORKSPACE/_build/highlight_bench/ReleaseSafe" --summary all
+
+      # Counts gate; wall-clock measurements are informational on a shared runner.
+      - name: Run highlight pipeline benchmark
+        if: inputs.lane == 'highlight'
+        shell: bash
+        run: |
+          mix run --no-compile bench/highlight_pipeline.exs --profile ci \
+            --parser _build/highlight_bench/ReleaseSafe/bin/minga-parser \
+            --bench-binary _build/highlight_bench/ReleaseSafe/bin/highlight-bench \
+            --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
+
+      - name: Check highlight pipeline counts
+        if: inputs.lane == 'highlight'
+        run: mix run --no-compile bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
 
       - name: Upload highlight pipeline results
-        if: ${{ !cancelled() && inputs.partition == 0 }}
+        if: ${{ !cancelled() && inputs.lane == 'highlight' }}
         uses: actions/upload-artifact@v4
         with:
           name: highlight-pipeline-${{ github.run_attempt }}

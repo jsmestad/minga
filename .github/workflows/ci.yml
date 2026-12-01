@@ -412,40 +412,55 @@ jobs:
     needs: elixir-native-support
     uses: ./.github/workflows/elixir-suite.yml
     with:
-      partition: 1
+      lane: '1'
 
   elixir-partition-2:
     name: Elixir partition 2
     needs: elixir-native-support
     uses: ./.github/workflows/elixir-suite.yml
     with:
-      partition: 2
+      lane: '2'
 
   elixir-partition-3:
     name: Elixir partition 3
     needs: elixir-native-support
     uses: ./.github/workflows/elixir-suite.yml
     with:
-      partition: 3
+      lane: '3'
 
   elixir-partition-4:
     name: Elixir partition 4
     needs: elixir-native-support
     uses: ./.github/workflows/elixir-suite.yml
     with:
-      partition: 4
+      lane: '4'
 
   elixir-isolated:
     name: Isolated Elixir checks
     needs: elixir-native-support
     uses: ./.github/workflows/elixir-suite.yml
     with:
-      partition: 0
+      lane: isolated
+
+  elixir-highlight:
+    name: Highlight pipeline benchmark
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      lane: highlight
 
   test:
     # Keep the protected check and conformance revision contract for downstream jobs.
     name: Test (Elixir)
-    needs: [elixir-conformance, elixir-native-support, elixir-partition-1, elixir-partition-2, elixir-partition-3, elixir-partition-4, elixir-isolated]
+    needs:
+      - elixir-conformance
+      - elixir-native-support
+      - elixir-partition-1
+      - elixir-partition-2
+      - elixir-partition-3
+      - elixir-partition-4
+      - elixir-isolated
+      - elixir-highlight
     # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
     if: ${{ always() }}
     runs-on: ubuntu-latest
