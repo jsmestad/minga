@@ -17,7 +17,9 @@ defmodule MingaEditor.Renderer.CompositionTest do
   alias MingaEditor.Renderer.Composition
   alias MingaEditor.UI.FontRegistry
 
-  describe "segments_to_text_and_spans/2" do
+  @surface_bg 0x303446
+
+  describe "segments_to_text_and_spans/3" do
     test "allocates fallback families in encounter order and reuses repeated families" do
       first = Face.new(font_family: "First Fallback")
       second = Face.new(font_family: "Second Fallback")
@@ -25,6 +27,7 @@ defmodule MingaEditor.Renderer.CompositionTest do
       {text, spans, registry} =
         Composition.segments_to_text_and_spans(
           [{"one", first}, {" two", first}, {" three", second}],
+          @surface_bg,
           FontRegistry.new()
         )
 
@@ -44,17 +47,40 @@ defmodule MingaEditor.Renderer.CompositionTest do
       ]
 
       initial = FontRegistry.new()
-      first = Composition.segments_to_text_and_spans(segments, initial)
-      second = Composition.segments_to_text_and_spans(segments, initial)
+      first = Composition.segments_to_text_and_spans(segments, @surface_bg, initial)
+      second = Composition.segments_to_text_and_spans(segments, @surface_bg, initial)
 
       assert first == second
       assert initial == FontRegistry.new()
+    end
+
+    test "a span whose background only repeats the surface has no background of its own" do
+      cases = [
+        {"syntax face inheriting the editor background", Face.new(fg: 0xCA9EE6, bg: @surface_bg),
+         0},
+        {"face with no background", Face.new(fg: 0xCA9EE6), 0},
+        {"search match background", Face.new(fg: 0x232634, bg: 0xE5C890), 0xE5C890},
+        {"review line tint", Face.new(bg: 0x3B4252), 0x3B4252}
+      ]
+
+      for {label, face, expected_bg} <- cases do
+        {"defmodule", [%Span{bg: bg, fg: fg}], _} =
+          Composition.segments_to_text_and_spans(
+            [{"defmodule", face}],
+            @surface_bg,
+            FontRegistry.new()
+          )
+
+        assert bg == expected_bg, label
+        assert fg == (face.fg || 0), label
+      end
     end
 
     test "successive and concurrent computations cannot influence one another" do
       build = fn family ->
         Composition.segments_to_text_and_spans(
           [{family, Face.new(font_family: family)}],
+          @surface_bg,
           FontRegistry.new()
         )
       end
