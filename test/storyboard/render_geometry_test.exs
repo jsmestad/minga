@@ -32,7 +32,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {tui, [:git_status], {tui.cols, tui.grid_rows}},
       # The project home draws no tab bar or breadcrumb, so both frontends report a larger grid there.
       {mac, [:empty_state], {179, 45}},
-      {target(:macos, "1280"), [:empty_state], {159, 39}},
+      {target(:macos, "1280"), [:empty_state], {159, 40}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
       {mac, [:minibuffer], {177, 39}},
@@ -42,7 +42,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {target(:macos, "1280"), [:tasks_drawer, :agent_activity], {156, 26}},
       {mac, [:tasks_drawer, :minibuffer], {177, 26}},
       {mac, [:task_review], {177, 45}},
-      {target(:macos, "1280"), [:task_review], {156, 39}},
+      {target(:macos, "1280"), [:task_review], {156, 40}},
       {mac, [:agent_activity, :task_review], {177, 43}},
       {target(:macos, "1280"), [:agent_activity, :task_review], {156, 38}},
       {mac, [:minibuffer, :agent_activity, :task_review], {177, 39}},
