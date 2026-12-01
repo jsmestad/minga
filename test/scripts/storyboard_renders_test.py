@@ -5,7 +5,9 @@ Run: python3 -m unittest discover -s test/scripts -p 'storyboard_renders_test.py
 """
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -78,7 +80,9 @@ class RenderGateTest(unittest.TestCase):
         args = argparse.Namespace(out=self.out, baseline=self.baseline, frontends=frontends, base="main", check=True,
                                   github_output=None, assume_unchanged=assume_unchanged, description=path,
                                   quarantine_native_tooltip=quarantine_native_tooltip)
-        status = renders.cmd_diff(args)
+        # The report goes to diff.md; keep it out of the test output, where its fixture lines read like a CI result.
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = renders.cmd_diff(args)
         return status, json.loads((self.out / "diff.json").read_text())
 
     # -- the comparison
@@ -159,6 +163,24 @@ class RenderGateTest(unittest.TestCase):
         self.assertEqual([item["scenario"] for item in report["unlisted"]], ["s"])
         self.assertEqual(report["listed_unchanged"], [{"scenario": "other", "frontend": "both"}])
         self.assertIn("- `s`: why it changed", (self.out / "diff.md").read_text())
+
+    def test_the_suggested_section_lists_every_changed_scenario_with_its_frontend(self):
+        manifest = json.loads((self.out / "manifest.json").read_text())
+        manifest["scenarios"].append({"id": "t", "title": "T", "status": "built", "frontends": ["macos", "tui"]})
+        (self.out / "manifest.json").write_text(json.dumps(manifest))
+        self.both("new grid", "INSERT")
+        for where in (self.out / "renders", self.baseline):
+            (where / "t").mkdir()
+        (self.out / "renders" / "t" / "tui-a-80x24.txt").write_text("new grid")
+        (self.baseline / "t" / "tui-a-80x24.txt").write_text("grid")
+        for where in (self.out / "renders", self.baseline):
+            (where / "t" / "macos-a-1440.json").write_text(macos_export("NORMAL"))
+        status, report = self.diff(description="## Render changes\n\nNone.\n")
+        self.assertEqual(status, 1)
+        self.assertEqual(renders.suggested_listing(report),
+                         ["## Render changes", "", "- `s`: why it changed", "- `t` (tui only): why it changed"])
+        summary = (self.out / "diff.md").read_text()
+        self.assertIn("- `s`: why it changed\n- `t` (tui only): why it changed\n```", summary)
 
     def test_a_missing_section_leaves_every_change_unlisted(self):
         self.both("new grid", "INSERT")
