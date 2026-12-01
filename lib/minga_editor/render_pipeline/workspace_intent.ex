@@ -96,15 +96,12 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
     leaves = if windows.tree, do: WindowTree.leaves(windows.tree), else: []
 
     Enum.reduce([windows.active | leaves], %{}, fn id, projected ->
-      case Windows.fetch(windows, id) do
-        {:ok, %{content: {:buffer, pid}}} when not is_map_key(projected, pid) ->
-          case FileIdentities.resolve(identities, pid, root) do
-            nil -> projected
-            identity -> Map.put(projected, pid, identity)
-          end
-
-        _non_buffer_or_already_projected ->
-          projected
+      with {:ok, %{content: {:buffer, pid}}} when not is_map_key(projected, pid) <-
+             Windows.fetch(windows, id),
+           %{} = identity <- FileIdentities.resolve(identities, pid, root) do
+        Map.put(projected, pid, identity)
+      else
+        _ -> projected
       end
     end)
   end

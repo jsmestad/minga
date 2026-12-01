@@ -793,10 +793,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
       state
     else
-      lifecycle =
-        BufferLifecycle.record_monitor(state.buffer_lifecycle, pid, Process.monitor(pid))
-
-      %{state | buffer_lifecycle: lifecycle}
+      EditorState.record_buffer_monitor(state, pid, Process.monitor(pid))
     end
   end
 

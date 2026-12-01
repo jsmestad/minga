@@ -534,6 +534,13 @@ defmodule MingaEditor.State do
   def retain_unplaced_file(%__MODULE__{} = state, pid) when is_pid(pid),
     do: %{state | buffer_lifecycle: BufferLifecycle.retain_file(state.buffer_lifecycle, pid)}
 
+  @doc "Correlates a buffer's DOWN notification with the monitor established by the editor."
+  @spec record_buffer_monitor(t(), pid(), reference()) :: t()
+  def record_buffer_monitor(%__MODULE__{} = state, pid, ref) do
+    lifecycle = BufferLifecycle.record_monitor(state.buffer_lifecycle, pid, ref)
+    %{state | buffer_lifecycle: lifecycle}
+  end
+
   @doc "Installs the prepared display identity of a registered buffer."
   @spec record_buffer_identity(t(), pid(), BufferLifecycle.FileIdentities.source() | nil) :: t()
   def record_buffer_identity(%__MODULE__{} = state, pid, source) do
