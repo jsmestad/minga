@@ -29,7 +29,8 @@ class RenderGateTest(unittest.TestCase):
         self.baselines = root / "baselines"
         (self.out / "renders" / "s").mkdir(parents=True)
         (self.baselines / "s").mkdir(parents=True)
-        manifest = {"scenarios": [{"id": "s", "status": "built", "frontends": ["macos", "tui"]},
+        manifest = {"themes": ["a"], "targets": [{"frontend": "macos", "size": "1440"}, {"frontend": "tui", "size": "80x24"}],
+                    "scenarios": [{"id": "s", "status": "built", "frontends": ["macos", "tui"]},
                                   {"id": "p", "status": "pending", "issue": 1, "reason": "later"}]}
         (self.out / "manifest.json").write_text(json.dumps(manifest))
         self.base = {}
@@ -45,6 +46,12 @@ class RenderGateTest(unittest.TestCase):
 
     def write(self, where, name, text):
         (where / "s" / name).write_text(text)
+
+    def add_compact_target(self):
+        path = self.out / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["scenarios"][0]["extra_targets"] = [{"frontend": "macos", "theme": "a", "size": "480"}]
+        path.write_text(json.dumps(manifest))
 
     def diff(self, frontends="tui,macos", assume_unchanged=""):
         args = argparse.Namespace(out=self.out, frontends=frontends, base="main", check=True, github_output=None,
@@ -122,11 +129,39 @@ class RenderGateTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(report["orphan_baseline"][0]["file"], "tui-a-150x38.txt")
 
+    def test_coverage_requires_compact_frame_and_rejects_a_retired_size(self):
+        self.add_compact_target()
+        for where in (self.out / "renders", self.baselines):
+            self.write(where, "macos-a-1440.json", macos_export("wide"))
+            self.write(where, "macos-a-1280.json", macos_export("retired"))
+        self.base = {"macos-a-1440.json": macos_export("wide")}
+        status, report = self.diff(frontends="macos")
+        self.assertEqual(status, 1)
+        self.assertEqual([entry["file"] for entry in report["missing_render"]], ["macos-a-480.json"])
+        self.assertEqual([entry["file"] for entry in report["unexpected_render"]], ["macos-a-1280.json"])
+        self.assertEqual([entry["file"] for entry in report["orphan_baseline"]], ["macos-a-1280.json"])
+
+    def test_first_compact_frame_is_reviewed_but_only_changes_to_existing_frames_require_parity(self):
+        self.add_compact_target()
+        for where in (self.out / "renders", self.baselines):
+            self.write(where, "macos-a-1440.json", macos_export("wide"))
+            self.write(where, "macos-a-480.json", macos_export("compact"))
+            self.write(where, "tui-a-80x24.txt", "grid")
+        self.base = {"macos-a-1440.json": macos_export("wide"), "tui-a-80x24.txt": "grid"}
+        status, report = self.diff()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["changed"][0]["frontends"], {"macos": [{"file": "macos-a-480.json", "kind": "new"}]})
+        self.base["macos-a-480.json"] = macos_export("previous compact")
+        status, report = self.diff()
+        self.assertEqual(status, 1)
+        self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "macos"}])
+
     def test_macos_must_draw_when_a_transcript_differs_from_its_promotion(self):
         transcripts = self.out / "transcripts" / "s"
         transcripts.mkdir(parents=True)
         (transcripts / "macos-a-1440.json").write_text(json.dumps({"digest": "new"}))
         self.write(self.baselines, "promotion.json", json.dumps({"macos": {"transcripts": {"macos-a-1440.json": "old"}}}))
+        self.write(self.baselines, "macos-a-1440.json", macos_export("wide"))
         manifest = json.loads((self.out / "manifest.json").read_text())
         required = self.saved[3]
         saved_run = renders.subprocess.run
@@ -136,6 +171,8 @@ class RenderGateTest(unittest.TestCase):
             self.write(self.baselines, "promotion.json", json.dumps({"macos": {"transcripts": {"macos-a-1440.json": "new"}}}))
             self.assertFalse(required(self.out, manifest, "main"))
             self.assertTrue(required(self.out, manifest, None))
+            self.write(self.baselines, "macos-a-480.json", macos_export("retired compact"))
+            self.assertTrue(required(self.out, manifest, "main"))
         finally:
             renders.subprocess.run = saved_run
 
@@ -159,6 +196,18 @@ class RenderGateTest(unittest.TestCase):
         self.assertNotIn("platform_specific", promotion)
         self.assertEqual((self.baselines / "s" / "tui-a-80x24.txt").read_text(), "grid")
 
+    def test_incomplete_native_promotion_leaves_existing_baselines_untouched(self):
+        self.add_compact_target()
+        self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")
+        self.write(self.out / "renders", "macos-a-1440.json", macos_export("wide"))
+        self.write(self.baselines, "tui-a-80x24.txt", "old grid")
+        self.write(self.baselines, "promotion.json", '{"scenario": "s"}')
+        args = argparse.Namespace(out=self.out, macos=str(self.out), scenario=["s"], no_render=True, platform_specific=None)
+        with self.assertRaisesRegex(renders.Failure, r"macos promotion targets: missing .*macos-a-480\.json"):
+            renders.cmd_promote(args)
+        self.assertEqual((self.baselines / "s" / "tui-a-80x24.txt").read_text(), "old grid")
+        self.assertEqual((self.baselines / "s" / "promotion.json").read_text(), '{"scenario": "s"}')
+
     def test_promote_refuses_a_render_with_an_open_audit_finding(self):
         self.write(self.out / "renders", "tui-a-80x24.txt", "# size: 80x24\n## text\n\n## styles (row start-end fg bg attrs)\n")
         self.write(self.out / "renders", "tui-a-80x24.parts.json", json.dumps(
@@ -169,18 +218,15 @@ class RenderGateTest(unittest.TestCase):
         self.assertFalse((self.baselines / "s" / "tui-a-80x24.txt").exists())
 
     def test_transcript_check_requires_every_declared_target_even_without_a_baseline(self):
-        manifest = self.out / "manifest.json"
-        data = json.loads(manifest.read_text())
-        data["themes"] = ["a"]
-        data["targets"] = [{"frontend": "macos", "size": "1440"}, {"frontend": "tui", "size": "80x24"}]
-        manifest.write_text(json.dumps(data))
+        self.add_compact_target()
         directory = self.out / "transcripts" / "s"
         directory.mkdir(parents=True)
         (directory / "macos-a-1440.json").touch()
         (directory / "tui-a-120x40.json").touch()
-        with self.assertRaisesRegex(renders.Failure, r"missing .*tui-a-80x24\.json.*unexpected .*tui-a-120x40\.json"):
+        with self.assertRaisesRegex(renders.Failure, r"missing .*macos-a-480\.json.*tui-a-80x24\.json.*unexpected .*tui-a-120x40\.json"):
             renders.check_scenario_transcripts(self.out)
         (directory / "tui-a-120x40.json").rename(directory / "tui-a-80x24.json")
+        (directory / "macos-a-480.json").touch()
         renders.check_scenario_transcripts(self.out)
 
 
