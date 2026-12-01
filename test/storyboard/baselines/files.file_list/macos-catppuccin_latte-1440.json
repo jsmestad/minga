@@ -22,16 +22,16 @@
    "frame": [
     275,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 21,
    "frame": [
-    412,
+    435,
     9.5,
     51,
     15

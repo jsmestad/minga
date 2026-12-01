@@ -4,35 +4,35 @@
    "column": 0,
    "head": true,
    "role": 0,
-   "row": 1,
-   "shared": false
-  },
-  {
-   "column": 0,
-   "head": false,
-   "role": 0,
-   "row": 2,
-   "shared": false
-  },
-  {
-   "column": 0,
-   "head": false,
-   "role": 0,
    "row": 3,
+   "shared": false
+  },
+  {
+   "column": 0,
+   "head": false,
+   "role": 0,
+   "row": 4,
+   "shared": false
+  },
+  {
+   "column": 0,
+   "head": false,
+   "role": 0,
+   "row": 5,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    87,
     67,
-    1338.5,
+    1330.5,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule UsageLimit do\n  def label, do: \"Your plan limit applies\"\n  def window, do: 45\n  def retry?, do: true\nend\n"
+   "value": "        {:ok,\n         %{\n           file: normalize_path(file),\n           line: max(line_num, 1),\n           col: min(col, byte_size(text)),\n           text: String.trim_trailing(text, \"\\n\") |> String.trim_trailing(\"\\r\")\n         }}\n\n      _ ->\n        :skip\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single grep output line (`file:line:text`) into a match map.\n\n  Returns `{:ok, match}` for valid lines, `:skip` for unparseable lines.\n\n  ## Examples\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"lib/foo.ex:42:defmodule Foo\")\n      {:ok, %{file: \"lib/foo.ex\", line: 42, col: 0, text: \"defmodule Foo\"}}\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"journal/caf\u00e9.ledger:7:2024-03-01 * Caf\u00e9 Cr\u00e8me, Kyoto \u6771\u4eac\u99c5 \u2615 \ud83c\udf89 ; reimbursed by Zo\u00eb \u00c5ngstr\u00f6m after the offsite\")\n      {:ok, %{file: \"journal/caf\u00e9.ledger\", line: 7, col: 0, text: \"2024-03-01 * Caf\u00e9 Cr\u00e8me, Kyoto \u6771\u4eac\u99c5 \u2615 \ud83c\udf89 ; reimbursed by Zo\u00eb \u00c5ngstr\u00f6m after the offsite\"}}\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"not a match\")\n      :skip\n  \"\"\"\n  @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip\n  def parse_grep_line(line) do\n    case String.split(line, \":\", parts: 3) do\n      [file, line_str, text] ->\n        case Integer.parse(line_str) do\n          {line_num, _} ->\n            {:ok,\n             %{\n               file: normalize_path(file),\n               line: line_num,\n               col: 0,\n               text: String.trim_trailing(text, \"\\n\")\n             }}\n"
   }
  ],
  "grid": {
@@ -45,11 +45,11 @@
    "frame": [
     298,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "frame": [
@@ -772,15 +772,15 @@
    "frame": [
     154,
     908,
-    86,
+    107,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex \u25cf"
+   "text": "filename: project_search.ex \u25cf"
   },
   {
    "frame": [
-    248,
+    269,
     908,
     45,
     24
@@ -790,7 +790,7 @@
   },
   {
    "frame": [
-    1375,
+    1362,
     908,
     26,
     24
@@ -800,13 +800,13 @@
   },
   {
    "frame": [
-    1409,
+    1396,
     908,
-    25,
+    38,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 4:23"
+   "text": "position: 262:80"
   },
   {
    "frame": [

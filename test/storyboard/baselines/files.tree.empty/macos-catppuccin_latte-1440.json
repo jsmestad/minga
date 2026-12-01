@@ -2,14 +2,14 @@
  "elements": [
   {
    "frame": [
-    327,
+    335,
     65,
-    1088,
+    1080,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scenario starts in.\"\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
+   "value": "        {:ok,\n         %{\n           file: normalize_path(file),\n           line: line_num,\n           col: col,\n           text: String.trim_trailing(text, \"\\n\")\n         }}\n\n      _ ->\n        :skip\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single grep output line (`file:line:text`) into a match map.\n\n  Returns `{:ok, match}` for valid lines, `:skip` for unparseable lines.\n\n  ## Examples\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"lib/foo.ex:42:defmodule Foo\")\n      {:ok, %{file: \"lib/foo.ex\", line: 42, col: 0, text: \"defmodule Foo\"}}\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"journal/caf\u00e9.ledger:7:2024-03-01 * Caf\u00e9 Cr\u00e8me, Kyoto \u6771\u4eac\u99c5 \u2615 \ud83c\udf89 ; reimbursed by Z\n      {:ok, %{file: \"journal/caf\u00e9.ledger\", line: 7, col: 0, text: \"2024-03-01 * Caf\u00e9 Cr\u00e8me, Kyoto \u6771\u4eac\u99c5 \u2615 \ud83c\udf89 ; reimbursed by Zo\u00eb \u00c5ngstr\u00f6m\n\n      iex> Ledger.Search.ProjectSearch.parse_grep_line(\"not a match\")\n      :skip\n  \"\"\"\n  @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip\n  def parse_grep_line(line) do\n    case String.split(line, \":\", parts: 3) do\n      [file, line_str, text] ->\n        case Integer.parse(line_str) do\n          {line_num, _} ->\n            {:ok,\n             %{\n               file: normalize_path(file),\n               line: line_num,\n               col: 0,\n               text: String.trim_trailing(text, \"\\n\")\n             }}\n"
   }
  ],
  "grid": {
@@ -22,11 +22,11 @@
    "frame": [
     368,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 55,
@@ -99,22 +99,44 @@
    "frame": [
     676,
     43.5,
-    78,
+    36,
     15
    ],
    "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
+   "text": "ledger"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    726,
+    43.5,
+    38,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    778,
+    43.5,
+    101,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "project_search.ex"
   },
   {
    "baseline": 74.5,
    "frame": [
     56,
     62,
-    101,
+    121,
     16
    ],
    "part": "emptyState.title",
-   "text": "notes/ is empty."
+   "text": "adapters/ is empty."
   },
   {
    "baseline": 93.5,
@@ -194,15 +216,15 @@
    "frame": [
     75,
     908,
-    73,
+    94,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex"
+   "text": "filename: project_search.ex"
   },
   {
    "frame": [
-    1386,
+    1362,
     908,
     26,
     24
@@ -212,13 +234,13 @@
   },
   {
    "frame": [
-    1420,
+    1396,
     908,
-    14,
+    38,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 1:1"
+   "text": "position: 294:22"
   },
   {
    "frame": [

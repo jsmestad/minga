@@ -1,20 +1,16 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "861b83c8bd84a222b1e6e347de7fb796f903a0c4",
     "files": {
       "macos-astrodark-1440.json": "c579448dc576b9b80a0a1a70fb0639ebef48a2900bf1f62a7075bca546922f28",
       "macos-catppuccin_frappe-1440.json": "24be7ec8ebe9ca1ddad91975328bafe28a03c6ccf9b08fe9aa02ad27c923f84d",
       "macos-catppuccin_latte-1440.json": "59beca628235773903e71c9ccc1a452eafb775204b3d939cafe48db38733edf0"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "7763ecaf2cb2ba8fc4fe0a8eacf7ea246b107b6cd70d88f0678f933e20941157",
-      "macos-catppuccin_frappe-1440.json": "1b90d69b930df38bd72bd25ec06ae2efef200ba9176bd1fdc1ce76cfb2d57938",
-      "macos-catppuccin_latte-1440.json": "f1f4b5a552711dd40c4fe62d2182525583f5679af7042428b9edf04d3d0046b2"
+      "macos-astrodark-1440.json": "f64a8fd24b4fb17df87cd98dd355d3550dab0e2cb8886caa08398f70bf85a816",
+      "macos-catppuccin_frappe-1440.json": "f9f69c008486a4f16491e94eb55df5b7ac61acefdc7377be5e5fc37d103f9cfe",
+      "macos-catppuccin_latte-1440.json": "6e9ab527d4f0db148be102819bdda6ee9d412bc00c41c9abb69ce13b0fe486ca"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "minga.subagent.peek",
   "tui": {

@@ -1,16 +1,20 @@
 {
   "macos": {
-    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "commit": "861b83c8bd84a222b1e6e347de7fb796f903a0c4",
     "files": {
       "macos-astrodark-1440.json": "527eaca33a527bc6f77a38a342ea51cf9979848ebae12a829caeda3cf23e6c14",
       "macos-catppuccin_frappe-1440.json": "c67205ffd5790d3e393de0c1b0a27ba289a8287e688a336270a97f7c2e1e848f",
       "macos-catppuccin_latte-1440.json": "ba13ebb484b432ea248dd473fea7c1ba516051f69a8a5c3a6b4fec10112f5127"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "0818810efd5c05e8cf327dec50ec599d84dcbfd8659208416915508345fe7b61",
-      "macos-catppuccin_frappe-1440.json": "f8a71943c5f846ac06d65aaf43d4292ee739ac2a04621d87f93371a256fff61b",
-      "macos-catppuccin_latte-1440.json": "c4e829599dcfe729144a70e90820526a53881e463e9284be50c7a0b2a6957261"
+      "macos-astrodark-1440.json": "b4ea72546aef31c48cd326147bcd7b39d6399c291059c5548be5b639a2c7ff4b",
+      "macos-catppuccin_frappe-1440.json": "ea29c43e03d30d19d6ca9c7c8b154dfe99f07f87750e8cc912947fdaf137f695",
+      "macos-catppuccin_latte-1440.json": "392b1bf086ab38ebf40e732e3ff052d7508a097feb45362b553c969dce479185"
     }
+  },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "the recent files on the project home come from the fixture project; the macOS part export does not record that list, but its image shows the same files"
   },
   "scenario": "start.open_dir.home",
   "tui": {

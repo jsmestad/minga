@@ -4,21 +4,21 @@
    "column": 0,
    "head": true,
    "role": 0,
-   "row": 1,
+   "row": 37,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    87,
     65,
-    1338.5,
+    1330.5,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule UsageLimit do\n  def label, do: \"Your plan limit applies\"\n  def window, do: 60\n  def retry?, do: false\nend\n"
+   "value": "  @spec select_executable() :: {:rg | :grep, String.t()} | :none\n  defp select_executable do\n    cond do\n      executable = System.find_executable(\"rg\") -> {:rg, executable}\n      executable = System.find_executable(\"grep\") -> {:grep, executable}\n      true -> :none\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single ripgrep JSON line into a match map.\n\n  Returns `{:ok, match}` for match lines, `:skip` for summary/context lines.\n\n  ## Examples\n\n      iex> json = ~s({\"type\":\"match\",\"data\":{\"path\":{\"text\":\"lib/foo.ex\"},\"lines\":{\"text\":\"defmodule Foo\\\\n\"},\"line_number\":1,\"submatches\":[{\"match\":{\"text\":\"Foo\"},\"start\n      iex> Ledger.Search.ProjectSearch.parse_rg_json_line(json)\n      {:ok, %{file: \"lib/foo.ex\", line: 1, col: 10, text: \"defmodule Foo\"}}\n  \"\"\"\n  @spec parse_rg_json_line(String.t()) :: {:ok, match()} | :skip\n  def parse_rg_json_line(line) do\n    case JSON.decode(line) do\n      {:ok, %{\"type\" => \"match\", \"data\" => data}} ->\n        file = get_in(data, [\"path\", \"text\"]) || \"\"\n        line_num = data[\"line_number\"] || 1\n        text = get_in(data, [\"lines\", \"text\"]) || \"\"\n\n        col =\n          case data[\"submatches\"] do\n            [%{\"start\" => start} | _] -> start\n            _ -> 0\n          end\n\n        {:ok,\n         %{\n           file: normalize_path(file),\n           line: max(line_num, 1),\n           col: col,\n           text: String.trim_trailing(text, \"\\n\")\n         }}\n\n      _ ->"
   }
  ],
  "grid": {
@@ -31,11 +31,11 @@
    "frame": [
     348,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 55,
@@ -108,26 +108,48 @@
    "frame": [
     477,
     43.5,
-    78,
+    36,
     15
    ],
    "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
+   "text": "ledger"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    527,
+    43.5,
+    38,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    579,
+    43.5,
+    101,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "project_search.ex"
   },
   {
    "frame": [
     240,
-    107.5,
+    798.5,
     420,
     110
    ],
    "part": "actMenu.panel"
   },
   {
-   "baseline": 133,
+   "baseline": 824,
    "frame": [
     252,
-    119.5,
+    810.5,
     258,
     17
    ],
@@ -135,10 +157,10 @@
    "text": "\u25cb Minga\u2019s change \u00b7 1 line \u00b7 unreviewed"
   },
   {
-   "baseline": 151,
+   "baseline": 842,
    "frame": [
     252,
-    140.5,
+    831.5,
     96,
     14
    ],
@@ -146,10 +168,10 @@
    "text": "\u203a conversation"
   },
   {
-   "baseline": 182,
+   "baseline": 873.5,
    "frame": [
     252,
-    172.5,
+    863.5,
     61,
     13
    ],
@@ -159,17 +181,17 @@
   {
    "frame": [
     240,
-    189.5,
+    880.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 205.5,
+   "baseline": 896.5,
    "frame": [
     282,
-    194,
+    885,
     109,
     15
    ],
@@ -177,10 +199,10 @@
    "text": "Open conversation"
   },
   {
-   "baseline": 205.5,
+   "baseline": 896.5,
    "frame": [
     252,
-    195,
+    886,
     7,
     14
    ],
@@ -210,15 +232,15 @@
    "frame": [
     75,
     908,
-    86,
+    107,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex \u25cf"
+   "text": "filename: project_search.ex \u25cf"
   },
   {
    "frame": [
-    169,
+    190,
     908,
     56,
     24
@@ -228,7 +250,7 @@
   },
   {
    "frame": [
-    1377,
+    1363,
     908,
     26,
     24
@@ -238,13 +260,13 @@
   },
   {
    "frame": [
-    1411,
+    1397,
     908,
-    23,
+    37,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 2:19"
+   "text": "position: 260:18"
   },
   {
    "frame": [

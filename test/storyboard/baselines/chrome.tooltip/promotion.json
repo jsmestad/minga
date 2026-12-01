@@ -12,6 +12,10 @@
       "macos-catppuccin_latte-1440.json": "3fa2f94e14bc2fa978843641d1633789727bf2b59554458c3a1b118092f878cc"
     }
   },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "the modeline names the fixture's start file; CI does not draw the macOS tooltip replay until #4614"
+  },
   "scenario": "chrome.tooltip",
   "tui": {
     "commit": "3ec381bfc428d7a343f32072bb4e8f57828c565d-dirty",

@@ -2,14 +2,14 @@
  "elements": [
   {
    "frame": [
-    79,
+    87,
     65,
-    375.5,
+    368,
     729.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scen\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
+   "value": "           text: String.trim_trailing(text, \"\\n\n         }}\n\n      _ ->\n        :skip\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single grep output line (`file:line:\n\n  Returns `{:ok, match}` for valid lines, `:ski\n\n  ## Examples\n\n      iex> Ledger.Search.ProjectSearch.parse_gr\n      {:ok, %{file: \"lib/foo.ex\", line: 42, col\n\n      iex> Ledger.Search.ProjectSearch.parse_gr\n      {:ok, %{file: \"journal/caf\u00e9.ledger\", line\n\n      iex> Ledger.Search.ProjectSearch.parse_gr\n      :skip\n  \"\"\"\n  @spec parse_grep_line(String.t()) :: {:ok, ma\n  def parse_grep_line(line) do\n    case String.split(line, \":\", parts: 3) do\n      [file, line_str, text] ->\n        case Integer.parse(line_str) do\n          {line_num, _} ->\n            {:ok,\n             %{\n               file: normalize_path(file),\n               line: line_num,\n               col: 0,\n               text: String.trim_trailing(text,\n             }}\n"
   }
  ],
  "grid": {
@@ -22,11 +22,11 @@
    "frame": [
     324,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 55,
@@ -55,7 +55,7 @@
    "frame": [
     95,
     43.5,
-    61,
+    44,
     15
    ],
    "part": "breadcrumb.segment",
@@ -64,9 +64,9 @@
   {
    "baseline": 55,
    "frame": [
-    170,
+    153,
     43.5,
-    66,
+    34,
     15
    ],
    "part": "breadcrumb.segment",
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    250,
+    201,
     43.5,
-    71,
+    41,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,7 +86,7 @@
   {
    "baseline": 55,
    "frame": [
-    335,
+    256,
     43.5,
     14,
     15
@@ -97,13 +97,35 @@
   {
    "baseline": 55,
    "frame": [
-    363,
+    284,
     43.5,
-    64,
+    36,
     15
    ],
    "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
+   "text": "ledger"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    334,
+    43.5,
+    38,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    386,
+    43.5,
+    39,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "project_search.ex"
   },
   {
    "frame": [
@@ -128,11 +150,11 @@
    "frame": [
     75,
     808,
-    73,
+    94,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex"
+   "text": "filename: project_search.ex"
   },
   {
    "frame": [
@@ -158,7 +180,7 @@
   {
    "baseline": 823.5,
    "frame": [
-    168,
+    178.5,
     813,
     218,
     14
@@ -169,7 +191,7 @@
   {
    "baseline": 823.5,
    "frame": [
-    406,
+    416.5,
     813,
     48,
     14

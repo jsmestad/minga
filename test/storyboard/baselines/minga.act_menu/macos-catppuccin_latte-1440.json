@@ -4,21 +4,21 @@
    "column": 0,
    "head": true,
    "role": 0,
-   "row": 1,
+   "row": 37,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    87,
     65,
-    1338.5,
+    1330.5,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule UsageLimit do\n  def label, do: \"Your plan limit applies\"\n  def window, do: 60\n  def retry?, do: false\nend\n"
+   "value": "  @spec select_executable() :: {:rg | :grep, String.t()} | :none\n  defp select_executable do\n    cond do\n      executable = System.find_executable(\"rg\") -> {:rg, executable}\n      executable = System.find_executable(\"grep\") -> {:grep, executable}\n      true -> :none\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single ripgrep JSON line into a match map.\n\n  Returns `{:ok, match}` for match lines, `:skip` for summary/context lines.\n\n  ## Examples\n\n      iex> json = ~s({\"type\":\"match\",\"data\":{\"path\":{\"text\":\"lib/foo.ex\"},\"lines\":{\"text\":\"defmodule Foo\\\\n\"},\"line_number\":1,\"submatches\":[{\"match\":{\"text\":\"Foo\"},\"start\n      iex> Ledger.Search.ProjectSearch.parse_rg_json_line(json)\n      {:ok, %{file: \"lib/foo.ex\", line: 1, col: 10, text: \"defmodule Foo\"}}\n  \"\"\"\n  @spec parse_rg_json_line(String.t()) :: {:ok, match()} | :skip\n  def parse_rg_json_line(line) do\n    case JSON.decode(line) do\n      {:ok, %{\"type\" => \"match\", \"data\" => data}} ->\n        file = get_in(data, [\"path\", \"text\"]) || \"\"\n        line_num = data[\"line_number\"] || 1\n        text = get_in(data, [\"lines\", \"text\"]) || \"\"\n\n        col =\n          case data[\"submatches\"] do\n            [%{\"start\" => start} | _] -> start\n            _ -> 0\n          end\n\n        {:ok,\n         %{\n           file: normalize_path(file),\n           line: max(line_num, 1),\n           col: col,\n           text: String.trim_trailing(text, \"\\n\")\n         }}\n\n      _ ->"
   }
  ],
  "grid": {
@@ -31,11 +31,11 @@
    "frame": [
     302,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 55,
@@ -108,26 +108,48 @@
    "frame": [
     434,
     43.5,
-    78,
+    36,
     15
    ],
    "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
+   "text": "ledger"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    484,
+    43.5,
+    38,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    536,
+    43.5,
+    101,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "project_search.ex"
   },
   {
    "frame": [
     240,
-    107.5,
+    438.5,
     420,
     333
    ],
    "part": "actMenu.panel"
   },
   {
-   "baseline": 133,
+   "baseline": 464,
    "frame": [
     252,
-    119.5,
+    450.5,
     258,
     17
    ],
@@ -135,10 +157,10 @@
    "text": "\u25cb Minga\u2019s change \u00b7 1 line \u00b7 unreviewed"
   },
   {
-   "baseline": 133,
+   "baseline": 464,
    "frame": [
     593,
-    122.5,
+    453.5,
     55,
     14
    ],
@@ -148,7 +170,7 @@
   {
    "frame": [
     252,
-    157.5,
+    488.5,
     194,
     82
    ],
@@ -157,17 +179,17 @@
   {
    "frame": [
     454,
-    157.5,
+    488.5,
     194,
     82
    ],
    "part": "actMenu.decision"
   },
   {
-   "baseline": 176,
+   "baseline": 507,
    "frame": [
     286,
-    163.5,
+    494.5,
     82,
     16
    ],
@@ -175,10 +197,10 @@
    "text": "Keep change"
   },
   {
-   "baseline": 176,
+   "baseline": 507,
    "frame": [
     488,
-    163.5,
+    494.5,
     90,
     16
    ],
@@ -186,10 +208,10 @@
    "text": "Reject change"
   },
   {
-   "baseline": 176,
+   "baseline": 507,
    "frame": [
     264,
-    165.5,
+    496.5,
     7,
     14
    ],
@@ -197,10 +219,10 @@
    "text": "y"
   },
   {
-   "baseline": 176,
+   "baseline": 507,
    "frame": [
     466,
-    165.5,
+    496.5,
     7,
     14
    ],
@@ -208,10 +230,10 @@
    "text": "n"
   },
   {
-   "baseline": 194,
+   "baseline": 525,
    "frame": [
     286,
-    183.5,
+    514.5,
     112,
     28
    ],
@@ -219,10 +241,10 @@
    "text": "Leaves Minga\u2019s edits in place"
   },
   {
-   "baseline": 194,
+   "baseline": 525,
    "frame": [
     488,
-    183.5,
+    514.5,
     138,
     14
    ],
@@ -230,10 +252,10 @@
    "text": "Undoes only Minga\u2019s edits"
   },
   {
-   "baseline": 230,
+   "baseline": 561,
    "frame": [
     386,
-    219.5,
+    550.5,
     48,
     14
    ],
@@ -241,10 +263,10 @@
    "text": "SPC a y"
   },
   {
-   "baseline": 230,
+   "baseline": 561,
    "frame": [
     588,
-    219.5,
+    550.5,
     48,
     14
    ],
@@ -252,10 +274,10 @@
    "text": "SPC a d"
   },
   {
-   "baseline": 263,
+   "baseline": 594,
    "frame": [
     252,
-    253.5,
+    584.5,
     61,
     13
    ],
@@ -265,17 +287,17 @@
   {
    "frame": [
     240,
-    270.5,
+    601.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 286.5,
+   "baseline": 617.5,
    "frame": [
     282,
-    275,
+    606,
     55,
     15
    ],
@@ -283,10 +305,10 @@
    "text": "Show diff"
   },
   {
-   "baseline": 286.5,
+   "baseline": 617.5,
    "frame": [
     252,
-    276,
+    607,
     7,
     14
    ],
@@ -294,10 +316,10 @@
    "text": "="
   },
   {
-   "baseline": 286.5,
+   "baseline": 617.5,
    "frame": [
     641,
-    276,
+    607,
     7,
     14
    ],
@@ -307,17 +329,17 @@
   {
    "frame": [
     240,
-    294.5,
+    625.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 310.5,
+   "baseline": 641.5,
    "frame": [
     282,
-    299,
+    630,
     109,
     15
    ],
@@ -325,10 +347,10 @@
    "text": "Open conversation"
   },
   {
-   "baseline": 310.5,
+   "baseline": 641.5,
    "frame": [
     252,
-    300,
+    631,
     7,
     14
    ],
@@ -336,10 +358,10 @@
    "text": "o"
   },
   {
-   "baseline": 334,
+   "baseline": 665,
    "frame": [
     252,
-    324.5,
+    655.5,
     40,
     13
    ],
@@ -349,17 +371,17 @@
   {
    "frame": [
     240,
-    341.5,
+    672.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 357.5,
+   "baseline": 688.5,
    "frame": [
     282,
-    346,
+    677,
     100,
     15
    ],
@@ -367,10 +389,10 @@
    "text": "Copy file:line link"
   },
   {
-   "baseline": 357.5,
+   "baseline": 688.5,
    "frame": [
     252,
-    347,
+    678,
     7,
     14
    ],
@@ -380,17 +402,17 @@
   {
    "frame": [
     240,
-    365.5,
+    696.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 381.5,
+   "baseline": 712.5,
    "frame": [
     282,
-    370,
+    701,
     214,
     15
    ],
@@ -398,10 +420,10 @@
    "text": "Attach file diagnostics to Agent draft"
   },
   {
-   "baseline": 381.5,
+   "baseline": 712.5,
    "frame": [
     252,
-    371,
+    702,
     7,
     14
    ],
@@ -409,10 +431,10 @@
    "text": "d"
   },
   {
-   "baseline": 381.5,
+   "baseline": 712.5,
    "frame": [
     586,
-    371,
+    702,
     62,
     14
    ],
@@ -420,10 +442,10 @@
    "text": "SPC a x d"
   },
   {
-   "baseline": 405,
+   "baseline": 736,
    "frame": [
     252,
-    395.5,
+    726.5,
     50,
     13
    ],
@@ -433,17 +455,17 @@
   {
    "frame": [
     240,
-    412.5,
+    743.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 428.5,
+   "baseline": 759.5,
    "frame": [
     282,
-    417,
+    748,
     122,
     15
    ],
@@ -451,10 +473,10 @@
    "text": "Ask Minga about this"
   },
   {
-   "baseline": 428.5,
+   "baseline": 759.5,
    "frame": [
     252,
-    418,
+    749,
     7,
     14
    ],
@@ -462,10 +484,10 @@
    "text": "a"
   },
   {
-   "baseline": 428.5,
+   "baseline": 759.5,
    "frame": [
     600,
-    418,
+    749,
     48,
     14
    ],
@@ -495,15 +517,15 @@
    "frame": [
     75,
     908,
-    86,
+    107,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex \u25cf"
+   "text": "filename: project_search.ex \u25cf"
   },
   {
    "frame": [
-    169,
+    190,
     908,
     56,
     24
@@ -513,7 +535,7 @@
   },
   {
    "frame": [
-    1377,
+    1363,
     908,
     26,
     24
@@ -523,13 +545,13 @@
   },
   {
    "frame": [
-    1411,
+    1397,
     908,
-    23,
+    37,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 2:19"
+   "text": "position: 260:18"
   },
   {
    "frame": [

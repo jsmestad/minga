@@ -1,15 +1,15 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "861b83c8bd84a222b1e6e347de7fb796f903a0c4",
     "files": {
-      "macos-astrodark-1440.json": "a841dbdbfc7a03778995b8bd65290338b39cb641dba4f735804f397a5f57e8c5",
-      "macos-catppuccin_frappe-1440.json": "970de43cded6daeb226eadddcd3952bae0520fdabc10be70d16210768bdf63fa",
-      "macos-catppuccin_latte-1440.json": "8fe9b098176a160281d947aaff031a2b9a11dfc57373b3e97854aa8f5edb3c38"
+      "macos-astrodark-1440.json": "889fb5a273b982ee3e09eac646f910baddf3b478d73b4249c9e99934a6fdf2dd",
+      "macos-catppuccin_frappe-1440.json": "19bdfdb61380680737cb14f1a21da2f3c2948b6458197015f79c419b7b2f10e7",
+      "macos-catppuccin_latte-1440.json": "6f14afdcf2e554c6869e056e0c08c30046522d64d79e17804dd51ec0f3709ed8"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "fc73dc0fc7ffcc7fa5da2de2579990da844efbd10a971387e56e2d9060c3981e",
-      "macos-catppuccin_frappe-1440.json": "55d56f6607906f251fde3955d7c1690f46159ca45c881c1afe051f40166dab4d",
-      "macos-catppuccin_latte-1440.json": "dec9ccbb4347077df9b174381ad224dd618d9dac8bebfb9a872d8ef692b22cd6"
+      "macos-astrodark-1440.json": "ca600871c88a03c8efc342e7a8ca46106dac7836b318f77567f689c0e80b6c97",
+      "macos-catppuccin_frappe-1440.json": "cff300943eb443f0c01d449063f88ae8a15318abed99b4cd508bbcda00ee40d7",
+      "macos-catppuccin_latte-1440.json": "779febfa14e7e1b31bfc21d1c34ad1d774de8b31189be4781340cb83d06d03e7"
     }
   },
   "scenario": "minga.tasks.working",

@@ -4,40 +4,40 @@
    "column": 0,
    "head": true,
    "role": 0,
-   "row": 1,
+   "row": 37,
    "shared": false
   },
   {
    "column": 0,
    "head": false,
    "role": 0,
-   "row": 2,
+   "row": 38,
    "shared": false
   },
   {
    "column": 0,
    "head": false,
    "role": 0,
-   "row": 3,
+   "row": 39,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    87,
     65,
-    1338.5,
+    1330.5,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule UsageLimit do\n  def label, do: \"Your plan limit applies\"\n  def window, do: 45\n  def retry?, do: true\nend\n"
+   "value": "  @spec select_executable() :: {:rg | :grep, String.t()} | :none\n  defp select_executable do\n    cond do\n      executable = System.find_executable(\"rg\") -> {:rg, executable}\n      executable = System.find_executable(\"grep\") -> {:grep, executable}\n      true -> :none\n    end\n  end\n\n  @doc \"\"\"\n  Parses a single ripgrep JSON line into a match map.\n\n  Returns `{:ok, match}` for match lines, `:skip` for summary/context lines.\n\n  ## Examples\n\n      iex> json = ~s({\"type\":\"match\",\"data\":{\"path\":{\"text\":\"lib/foo.ex\"},\"lines\":{\"text\":\"defmodule Foo\\\\n\"},\"line_number\":1,\"submatches\":[{\"match\":{\"text\":\"Foo\"},\"start\n      iex> Ledger.Search.ProjectSearch.parse_rg_json_line(json)\n      {:ok, %{file: \"lib/foo.ex\", line: 1, col: 10, text: \"defmodule Foo\"}}\n  \"\"\"\n  @spec parse_rg_json_line(String.t()) :: {:ok, match()} | :skip\n  def parse_rg_json_line(line) do\n    case JSON.decode(line) do\n      {:ok, %{\"type\" => \"match\", \"data\" => data}} ->\n        file = get_in(data, [\"path\", \"text\"]) || \"\"\n        line_num = data[\"line_number\"] || 1\n        text = get_in(data, [\"lines\", \"text\"]) || \"\"\n\n        col =\n          case data[\"submatches\"] do\n            [%{\"start\" => start} | _] -> start\n            _ -> 0\n          end\n\n        {:ok,\n         %{\n           file: normalize_path(file),\n           line: max(line_num, 1),\n           col: min(col, byte_size(text)),\n           text: String.trim_trailing(text, \"\\n\") |> String.trim_trailing(\"\\r\")\n         }}\n\n      _ ->"
   },
   {
    "frame": [
     252,
-    109,
+    361,
     476,
     34
    ],
@@ -55,11 +55,11 @@
    "frame": [
     342,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "baseline": 55,
@@ -132,16 +132,38 @@
    "frame": [
     470,
     43.5,
-    78,
+    36,
     15
    ],
    "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
+   "text": "ledger"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    520,
+    43.5,
+    38,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    572,
+    43.5,
+    101,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "project_search.ex"
   },
   {
    "frame": [
     240,
-    101,
+    353,
     500,
     50
    ],
@@ -151,17 +173,17 @@
   {
    "frame": [
     240,
-    101,
+    353,
     500,
     78
    ],
    "part": "hover.panel"
   },
   {
-   "baseline": 167.5,
+   "baseline": 419.5,
    "frame": [
     537,
-    156,
+    408,
     104,
     15
    ],
@@ -169,10 +191,10 @@
    "text": "\u21a9 conversation"
   },
   {
-   "baseline": 167.5,
+   "baseline": 419.5,
    "frame": [
     653,
-    156,
+    408,
     75,
     15
    ],
@@ -202,15 +224,15 @@
    "frame": [
     75,
     908,
-    86,
+    107,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex \u25cf"
+   "text": "filename: project_search.ex \u25cf"
   },
   {
    "frame": [
-    169,
+    190,
     908,
     56,
     24
@@ -220,7 +242,7 @@
   },
   {
    "frame": [
-    1377,
+    1363,
     908,
     26,
     24
@@ -230,13 +252,13 @@
   },
   {
    "frame": [
-    1411,
+    1397,
     908,
-    23,
+    37,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 2:19"
+   "text": "position: 260:18"
   },
   {
    "frame": [

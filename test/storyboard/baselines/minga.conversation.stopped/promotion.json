@@ -1,20 +1,16 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "861b83c8bd84a222b1e6e347de7fb796f903a0c4",
     "files": {
       "macos-astrodark-1440.json": "936bedfd0ee43970f2ca477d383d5bcf32f7639976fd7443070d0dd85b7d1e22",
       "macos-catppuccin_frappe-1440.json": "69ed649337620876199c5451e1d77aedd781419c98496f84eb9e48a46a5cca66",
       "macos-catppuccin_latte-1440.json": "b01365ce4b3d67fd339441eff13b75e3bad98b732114353407acc9a9b5610ebb"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "735446066d48f641daea3a12f892ca1dd3fb8d3728f258b36be52359d7b9eada",
-      "macos-catppuccin_frappe-1440.json": "8e98b3ddb2fb0cae2ab3ea993dbf35ea06a7e627491b7e6307517573a1381176",
-      "macos-catppuccin_latte-1440.json": "15cd468937ca2034db8c234ba4754b9186280e54905b2be5d66cff1ef1a339a9"
+      "macos-astrodark-1440.json": "796eeefeea843fb69e1ba356ec7a85496c4546412b1e0645c27f8ebc6308a60c",
+      "macos-catppuccin_frappe-1440.json": "1ecf05340329987c33c1cdf1d3c5b70de59b769dc533cde277278135ac222071",
+      "macos-catppuccin_latte-1440.json": "f53e002cb3fa0141056d1f72f5e99c3eed6d81206670b392e53f393275ba00c3"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted macOS replay records native queue text widths and positions at the same window size. The TUI grids are unchanged."
   },
   "scenario": "minga.conversation.stopped",
   "tui": {

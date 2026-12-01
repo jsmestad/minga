@@ -4,35 +4,21 @@
    "column": 0,
    "head": false,
    "role": 3,
-   "row": 1,
-   "shared": false
-  },
-  {
-   "column": 0,
-   "head": true,
-   "role": 0,
-   "row": 2,
-   "shared": false
-  },
-  {
-   "column": 0,
-   "head": false,
-   "role": 0,
-   "row": 3,
+   "row": 21,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    87,
     67,
-    1338.5,
+    1330.5,
     825.5
    ],
-   "label": "storyboard.ex, pane 1",
+   "label": "project_search.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule Limits do\n  def within_limit?(count) do\n    count >= 0 and\n      count < 90\n  end\nend\n"
+   "value": "  of `rg --json` results into the picker as they arrive is a separate follow-up.\n\n  ## Flags after `--`\n\n  Text after ` -- ` is ripgrep options, not part of the pattern. For example, `invoice_total -- -uu` includes ignored and hidden files. Search options can match or filter\n\n  Ledger does not load `RIPGREP_CONFIG_PATH` because it owns the result format and needs to report which files were searched. Put case, pattern, and file filters in the q\n\n  ## Tool preference\n\n  1. `rg` (ripgrep) \u2014 preferred, fast, respects `.gitignore`, JSON output\n  2. `grep -rn` \u2014 universally available fallback, slower, no column info\n  \"\"\"\n\n  alias Ledger.Workspace.Root\n\n  @max_results 10_000\n\n  # Upper bound on subprocess wall-clock time. A pathological scan that never\n  # reaches the cap (e.g. a huge tree with few matches) still returns rather than\n  # blocking the background task forever.\n  @search_timeout_ms 20_000\n\n  @typedoc \"A single search match across the project.\"\n  @type match :: %{\n          file: String.t(),\n          line: pos_integer(),\n          col: non_neg_integer(),\n          text: String.t()\n        }\n\n  @typedoc \"Which file classes the scan included, before any explicit glob or type filters.\"\n  @type coverage :: :visible | :with_ignored | :with_hidden | :all\n\n  @typedoc \"Search result, including the actual tool's coverage.\"\n  @type result :: {:ok, [match()], truncated :: boolean(), coverage()} | {:error, String.t()}\n  @typep tool_result :: {:ok, [match()], truncated :: boolean()} | {:error, String.t()}\n\n  @typedoc \"Search strategy.\"\n  @type strategy :: :rg | :grep | :none\n\n  @doc \"\"\"\n  Searches for `query` under an explicitly authorized directory root."
   }
  ],
  "grid": {
@@ -45,11 +31,11 @@
    "frame": [
     276,
     9.5,
-    78,
+    101,
     15
    ],
    "part": "tabBar.tabLabel",
-   "text": "storyboard.ex"
+   "text": "project_search.ex"
   },
   {
    "frame": [
@@ -84,15 +70,15 @@
    "frame": [
     154,
     908,
-    86,
+    107,
     24
    ],
    "part": "modeline.segment",
-   "text": "filename: storyboard.ex \u25cf"
+   "text": "filename: project_search.ex \u25cf"
   },
   {
    "frame": [
-    248,
+    269,
     908,
     72,
     24
@@ -102,7 +88,7 @@
   },
   {
    "frame": [
-    1386,
+    1368,
     908,
     26,
     24
@@ -112,13 +98,13 @@
   },
   {
    "frame": [
-    1420,
+    1402,
     908,
-    14,
+    32,
     24
    ],
    "part": "modeline.segment",
-   "text": "position: 1:1"
+   "text": "position: 38:28"
   },
   {
    "frame": [
