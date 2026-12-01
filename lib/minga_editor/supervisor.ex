@@ -5,7 +5,8 @@ defmodule MingaEditor.Supervisor do
   Uses `rest_for_one` to enforce the dependency chain:
 
       MingaEditor.Supervisor (rest_for_one)
-      ├── Minga.Parser.Manager            Tree-sitter parser Port
+      ├── Minga.Parser.Pool (one_for_all) tree-sitter parser programs
+      │   └── Minga.Parser.Worker × n     one minga-parser Port each
       ├── MingaEditor.Frontend.Manager    Zig/Metal frontend Port
       ├── MingaEditor.Renderer.Server     Async render pipeline
       ├── MingaEditor.GenerationSupervisor (one_for_all)
@@ -14,7 +15,9 @@ defmodule MingaEditor.Supervisor do
       │   └── MingaEditor                 Editor orchestration GenServer
       └── MingaEditor.NativeIPC.Supervisor bundled macOS control socket (GUI only)
 
-  If Parser.Manager crashes, everything below restarts. If Frontend.Manager
+  A parser program that dies or stalls is restarted inside its worker. If a
+  worker crashes, the pool stops (it allows no restarts) and everything below
+  restarts with it, so the Editor registers its buffers again. If Frontend.Manager
   crashes, Renderer.Server and the Editor generation restart. If
   Renderer.Server crashes, the generation restarts because the Editor holds a
   resolved renderer pid. An Editor crash tears down its scheduler and every old
@@ -49,7 +52,7 @@ defmodule MingaEditor.Supervisor do
 
     children =
       [
-        Minga.Parser.Manager,
+        Minga.Parser.Pool,
         {MingaEditor.Frontend.Manager,
          [backend: backend, renderer_path: renderer_path, tty_path: tty_path]}
       ]

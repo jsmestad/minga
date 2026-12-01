@@ -6,7 +6,7 @@
 # cursor: none
 ## text
  ▌  storyboard.ex
- 7    Clarify the plan limit message   │ 3▾   defmodule UsageLimit do
+ 7    Clarify the plan limit message   │ 3    defmodule UsageLimit do
  6    Starting · 1 file                │ 2   ▚  def label, do: "Your plan limit
  5    y Keep  n Reject  = Diff  Y Keep │ 1   ▐  def window, do: 45
       all                              │ 4   ▐  def retry?, do: true
@@ -36,9 +36,7 @@
 1 0-4 #5c5f77 #eff1f5 -
 1 5-38 #4c4f69 #eff1f5 -
 1 39-39 #7c7f93 #eff1f5 -
-1 40-41 #5c5f77 #eff1f5 -
-1 42-42 #8c8fa1 #eff1f5 -
-1 43-44 #5c5f77 #eff1f5 -
+1 40-44 #5c5f77 #eff1f5 -
 1 45-45 #4c4f69 #eff1f5 -
 1 46-54 #8839ef #eff1f5 bold
 1 55-55 #4c4f69 #eff1f5 -

@@ -5,12 +5,14 @@ defmodule MingaEditor.RenderPipeline.Intent do
   Pipeline and workspace fields use explicit allowlisted boundary structs; windows use `WindowIntent`. No `Input`, editor `Window`, renderer cache, resident store, font registry, or acknowledgement state crosses the boundary. The retained Agent transcript travels beside the packed intent as a `MingaEditor.Renderer.TranscriptUpdate`; after admission the renderer installs its local resident root into `workspace.agent_transcript`.
   """
 
+  alias MingaEditor.HighlightSync
   alias MingaEditor.RenderModel.UI.SubagentPeekBuilder
   alias MingaEditor.RenderPipeline.FrameIntent
   alias MingaEditor.RenderPipeline.WindowIntent
   alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Search
+  alias MingaEditor.UI.Highlight
   alias MingaEditor.Window
   alias MingaEditor.Window.RenderCache
 
@@ -41,7 +43,9 @@ defmodule MingaEditor.RenderPipeline.Intent do
         |> WorkspaceIntent.from_workspace(search)
         |> WorkspaceIntent.with_subagent_peek(SubagentPeekBuilder.capture(state)),
       windows:
-        Map.new(windows.map, fn {id, window} -> {id, WindowIntent.from_window(window)} end),
+        Map.new(windows.map, fn {id, window} ->
+          {id, WindowIntent.from_window(window, HighlightSync.fold_ranges(state, window))}
+        end),
       window_layout: %{tree: windows.tree, active: windows.active, next_id: windows.next_id},
       buffer_versions: buffer_versions(windows.map),
       revision: revision
@@ -58,12 +62,47 @@ defmodule MingaEditor.RenderPipeline.Intent do
   defp active_cursor(_buffer), do: {0, 0}
 
   @doc "Replaces bulk highlight data when packing or restoring a renderer submission."
-  @spec with_highlight_payload(t(), %{pid() => MingaEditor.UI.Highlight.t()}, map()) :: t()
+  @spec with_highlight_payload(t(), %{pid() => Highlight.t()}, map()) :: t()
   def with_highlight_payload(%__MODULE__{} = intent, highlights, semantic_tokens),
     do: %{
       intent
       | frame: FrameIntent.with_highlight_payload(intent.frame, highlights, semantic_tokens)
     }
+
+  @typedoc "The highlight each displayed buffer paints from, or `nil` when it has nothing to paint with."
+  @type displayed_highlights :: %{pid() => Highlight.t() | nil}
+
+  @doc """
+  Returns the highlight each buffer a window shows paints from: its parser highlight with its semantic token layer attached (`MingaEditor.UI.Highlight.with_semantic/2`).
+
+  Attaching is one field, so nothing is cached between frames. A buffer with semantic tokens and no parser highlight paints them on the frame's theme. A buffer with neither capture names nor tokens gets `nil`.
+  """
+  @spec displayed_highlights(t()) :: displayed_highlights()
+  def displayed_highlights(%__MODULE__{frame: frame, windows: windows}) do
+    for {_id, %{content: {:buffer, buffer}}} <- windows, into: %{} do
+      {buffer, displayed_highlight(frame, buffer)}
+    end
+  end
+
+  @spec displayed_highlight(FrameIntent.t(), pid()) :: Highlight.t() | nil
+  defp displayed_highlight(frame, buffer) do
+    case {Map.fetch(frame.highlighting.highlights, buffer),
+          Map.get(frame.semantic_tokens, buffer)} do
+      {{:ok, highlight}, nil} ->
+        if Highlight.capture_names(highlight) == {},
+          do: nil,
+          else: Highlight.with_semantic(highlight, nil)
+
+      {{:ok, highlight}, semantic} ->
+        Highlight.with_semantic(highlight, semantic)
+
+      {:error, nil} ->
+        nil
+
+      {:error, semantic} ->
+        frame.theme |> Highlight.from_theme() |> Highlight.with_semantic(semantic)
+    end
+  end
 
   @doc "Replaces the transcript phase when packing, admitting or retrying a renderer submission."
   @spec with_agent_transcript(t(), WorkspaceIntent.agent_transcript()) :: t()

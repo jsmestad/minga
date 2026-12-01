@@ -173,6 +173,10 @@ defmodule Minga.Buffer do
   @spec content_with_version(t()) :: {String.t(), non_neg_integer()}
   defdelegate content_with_version(server), to: BufferProcess
 
+  @doc "The whole text with its content version and change sequence, captured atomically in one call."
+  @spec text_snapshot(t()) :: Minga.Buffer.TextSnapshot.t()
+  defdelegate text_snapshot(server), to: BufferProcess
+
   @doc "Finds the version of the exact observed bytes, using the original version when available."
   @spec version_for_content(t(), binary(), non_neg_integer() | nil) ::
           {:ok, non_neg_integer()} | {:error, :stale}
@@ -284,6 +288,10 @@ defmodule Minga.Buffer do
   @doc "Byte offset of the start of a line (for tree-sitter integration)."
   @spec byte_offset_for_line(t(), non_neg_integer()) :: non_neg_integer()
   defdelegate byte_offset_for_line(server, line), to: BufferProcess
+
+  @doc "Innermost embedded language at the start of a line of the current text; see `Minga.Buffer.Process.language_at_line/2`."
+  @spec language_at_line(t(), non_neg_integer()) :: String.t() | nil
+  defdelegate language_at_line(server, line), to: BufferProcess
 
   # ── Cursor ─────────────────────────────────────────────────────────
 
@@ -936,9 +944,24 @@ defmodule Minga.Buffer do
   @spec sync_revision(t()) :: {non_neg_integer(), ChangeLog.sequence()}
   defdelegate sync_revision(server), to: BufferProcess
 
+  @doc """
+  Runs `fun` in the buffer process on the text at change sequence `sequence` without waiting for it: it receives the line count and a line reader, and only its result crosses back, as `{:buffer_lines, tag, {:ok, result} | :stale}` to `reply_to`. `:stale` means the buffer is at another sequence.
+  """
+  @spec request_lines(t(), ChangeLog.sequence(), BufferProcess.lines_reader(), pid(), term()) ::
+          :ok
+  defdelegate request_lines(server, sequence, fun, reply_to, tag), to: BufferProcess
+
   @doc "Requests an atomic asynchronous parser synchronization snapshot."
   @spec request_sync_snapshot(t(), :full | ChangeLog.sequence(), pid(), reference()) :: :ok
   defdelegate request_sync_snapshot(server, cursor, reply_to, token), to: BufferProcess
+
+  @doc "Delivers parser output for the buffer's syntax; see `Minga.Buffer.Process.deliver_syntax/2`."
+  @spec deliver_syntax(t(), BufferProcess.syntax_delivery()) :: :ok
+  defdelegate deliver_syntax(server, delivery), to: BufferProcess
+
+  @doc "Returns the buffer's accepted syntax."
+  @spec syntax(t()) :: Minga.Buffer.Syntax.t()
+  defdelegate syntax(server), to: BufferProcess
 
   # ── Edit deltas (for LSP incremental sync) ─────────────────────────
 
@@ -965,19 +988,6 @@ defmodule Minga.Buffer do
   @spec batch_decorations(t(), (Minga.Core.Decorations.t() -> Minga.Core.Decorations.t())) ::
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
-
-  @doc """
-  Apply a batch of decoration changes atomically, placing them by document byte offsets.
-
-  The function also receives a resolver from a byte offset to `{line, grapheme_column}`, evaluated against the
-  buffer's own document, so the caller never reads the content.
-  """
-  @spec batch_decorations_by_byte(
-          t(),
-          (Minga.Core.Decorations.t(), BufferProcess.byte_position_resolver() ->
-             Minga.Core.Decorations.t())
-        ) :: :ok
-  defdelegate batch_decorations_by_byte(server, fun), to: BufferProcess
 
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok

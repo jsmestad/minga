@@ -50,6 +50,52 @@ defmodule Minga.Buffer.EditDelta do
           inserted_text: String.t()
         }
 
+  @typedoc "A run of bytes, `{first, stop}`: from `first` up to but not including `stop`."
+  @type byte_range :: {non_neg_integer(), non_neg_integer()}
+
+  @doc """
+  Maps byte `offset` of the text after the ordered `deltas` back to the text before the first of them.
+
+  An offset inside text an edit inserted has no byte before that edit, so it maps to where the edit started.
+  """
+  @spec byte_before_edits([t()], non_neg_integer()) :: non_neg_integer()
+  def byte_before_edits(deltas, offset) when is_list(deltas) and is_integer(offset),
+    do: deltas |> Enum.reverse() |> Enum.reduce(offset, &byte_before/2)
+
+  @spec byte_before(t(), non_neg_integer()) :: non_neg_integer()
+  defp byte_before(%__MODULE__{old_end_byte: old_end, new_end_byte: new_end}, offset)
+       when offset >= new_end,
+       do: offset - new_end + old_end
+
+  defp byte_before(%__MODULE__{start_byte: start}, offset) when offset > start, do: start
+  defp byte_before(%__MODULE__{}, offset), do: offset
+
+  @doc """
+  Carries `range`, bytes of the text before the ordered `deltas`, to the text after them, or returns `:touched`.
+
+  A range an edit removed a byte of, or inserted text inside, no longer holds the same bytes and is `:touched`. Text inserted at either end of the range stays outside it.
+  """
+  @spec shift_byte_range([t()], byte_range()) :: byte_range() | :touched
+  def shift_byte_range(deltas, {first, stop} = range)
+      when is_list(deltas) and is_integer(first) and is_integer(stop) do
+    Enum.reduce_while(deltas, range, fn delta, range ->
+      case shift_range(delta, range) do
+        :touched -> {:halt, :touched}
+        shifted -> {:cont, shifted}
+      end
+    end)
+  end
+
+  @spec shift_range(t(), byte_range()) :: byte_range() | :touched
+  defp shift_range(%__MODULE__{old_end_byte: old_end, new_end_byte: new_end}, {first, stop})
+       when old_end <= first,
+       do: {first + new_end - old_end, stop + new_end - old_end}
+
+  defp shift_range(%__MODULE__{start_byte: start}, {_first, stop} = range) when start >= stop,
+    do: range
+
+  defp shift_range(%__MODULE__{}, _range), do: :touched
+
   @doc "Returns the current-coordinate line range affected by ordered deltas."
   @spec affected_line_range([t()], line_range() | nil) :: line_range() | nil
   def affected_line_range(deltas, prior_range \\ nil) when is_list(deltas) do

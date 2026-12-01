@@ -204,7 +204,7 @@ defmodule MingaEditor.Commands.Launchpad do
 
   @spec activate_project(state(), Minga.Project.Root.t()) :: state()
   defp activate_project(state, dir) do
-    case Minga.Project.activate(Minga.Project, dir) do
+    case Minga.Project.activate(state.interaction.project_server, dir) do
       {:ok, %{root: installed}} ->
         state = MingaEditor.FileTree.Freshness.update_project_root(state, installed.path)
         before = BufferRegistry.buffer_inventory(state)

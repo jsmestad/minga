@@ -6,8 +6,8 @@
 # cursor: 1,6
 ## text
  ▌  storyboard.ex *
- 1▾   defmodule Limits do
- 1▾  │  def within_limit?(count) do
+ 1  ▾ defmodule Limits do
+ 1   │  def within_limit?(count) do
  2   ▚  │ count >= 0 and
  3   ▐  │ │ count < 90
  4      end
@@ -35,9 +35,8 @@ progress
 0 2-17 #4c4f69 #eff1f5 -
 0 18-19 #a86d10 #eff1f5 -
 0 20-79 #4c4f69 #eff1f5 -
-1 0-1 #1650c0 #ccd0da bold
-1 2-2 #8c8fa1 #ccd0da bold
-1 3-4 #1650c0 #ccd0da bold
+1 0-3 #1650c0 #ccd0da bold
+1 4-4 #5c5f77 #ccd0da bold
 1 5-5 #4c4f69 #eff1f5 -
 1 6-14 #8839ef #eff1f5 bold
 1 15-15 #4c4f69 #ccd0da -
@@ -45,9 +44,7 @@ progress
 1 22-22 #4c4f69 #ccd0da -
 1 23-24 #8839ef #eff1f5 bold
 1 25-79 #4c4f69 #eff1f5 -
-2 0-1 #5c5f77 #eff1f5 -
-2 2-2 #8c8fa1 #eff1f5 -
-2 3-4 #5c5f77 #eff1f5 -
+2 0-4 #5c5f77 #eff1f5 -
 2 5-5 #1e66f5 #eff1f5 -
 2 6-7 #4c4f69 #eff1f5 -
 2 8-10 #8839ef #eff1f5 bold

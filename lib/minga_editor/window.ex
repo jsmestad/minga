@@ -30,8 +30,8 @@ defmodule MingaEditor.Window do
           cursor: Buffer.position(),
           pinned: boolean(),
           fold_map: FoldMap.t(),
-          fold_ranges: [FoldRange.t()],
-          fold_sequence: Minga.Buffer.ChangeLog.sequence(),
+          extension_fold_ranges: [FoldRange.t()],
+          suspended_folds: [FoldRange.t()],
           popup_meta: PopupActive.t() | nil,
           render_cache: RenderCache.t(),
           scroll_velocity: ScrollVelocity.t(),
@@ -50,8 +50,8 @@ defmodule MingaEditor.Window do
     cursor: {0, 0},
     pinned: false,
     fold_map: %FoldMap{folds: []},
-    fold_ranges: [],
-    fold_sequence: 0,
+    extension_fold_ranges: [],
+    suspended_folds: [],
     popup_meta: nil,
     render_cache: %RenderCache{
       viewport_top: 0,
@@ -160,8 +160,8 @@ defmodule MingaEditor.Window do
       | content: Content.buffer(buffer),
         accessibility_generation: new_accessibility_generation(),
         fold_map: FoldMap.new(),
-        fold_ranges: [],
-        fold_sequence: 0
+        extension_fold_ranges: [],
+        suspended_folds: []
     }
   end
 
@@ -346,7 +346,12 @@ defmodule MingaEditor.Window do
     }
   end
 
-  @doc "Records the full committed pane position as an echo of frontend scroll input."
+  @doc """
+  Records the full committed pane position as one that is not a jump.
+
+  It is an echo of frontend scroll input, or the same top line under a new row number after a fold change.
+  The scroll sequence does not advance for a position recorded here.
+  """
   @spec mark_scroll_echo(t()) :: t()
   def mark_scroll_echo(%__MODULE__{viewport: viewport} = window) do
     %{window | scroll_echo_anchor: Viewport.scroll_anchor(viewport)}
@@ -400,48 +405,80 @@ defmodule MingaEditor.Window do
   def popup?(%__MODULE__{popup_meta: %PopupActive{}}), do: true
 
   # ── Fold operations ────────────────────────────────────────────────────────
+  #
+  # A window keeps the user's closed folds (`fold_map`) and the fold ranges an extension gave it. The parser's fold
+  # ranges belong to the buffer, and the Editor's copy of its syntax holds them, so the operations that fold by a range
+  # take them as `parser_ranges` and fold by `fold_ranges/2`.
+  #
+  # `fold_map` holds only closed folds that one of the window's ranges still names, so every fold it holds is drawn and
+  # hit. A closed fold whose range is gone while no parse has said which ranges exist (a new registration, a parser
+  # restart, syntax turned off) waits in `suspended_folds`: it is drawn open and follows edits, and the next completed
+  # parse closes it again if it reports the same range (`reconcile_folds/3`).
 
   @doc "Returns true if this window has any active folds."
   @spec has_folds?(t()) :: boolean()
   def has_folds?(%__MODULE__{fold_map: fm}), do: not FoldMap.empty?(fm)
 
-  @doc "Toggles the fold at the given buffer line using the window's available fold ranges."
-  @spec toggle_fold(t(), non_neg_integer()) :: t()
-  def toggle_fold(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
-    do: refold(window, FoldMap.toggle(fm, line, ranges))
+  @doc """
+  Returns the ranges this window can fold by: the extension ranges it holds and `parser_ranges`, the fold ranges of the parser's syntax of the buffer it shows.
 
-  @doc "Folds the range containing the given buffer line."
-  @spec fold_at(t(), non_neg_integer()) :: t()
-  def fold_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line) do
-    case FoldMap.innermost_range(ranges, line) do
+  This is the one place the two are combined; an Editor reader takes them through `MingaEditor.HighlightSync.fold_ranges/2`.
+  """
+  @spec fold_ranges(t(), [FoldRange.t()]) :: [FoldRange.t()]
+  def fold_ranges(%__MODULE__{extension_fold_ranges: []}, parser_ranges), do: parser_ranges
+  def fold_ranges(%__MODULE__{extension_fold_ranges: extension}, []), do: extension
+
+  def fold_ranges(%__MODULE__{extension_fold_ranges: extension}, parser_ranges),
+    do: Enum.uniq(extension ++ parser_ranges)
+
+  @doc "Toggles the fold at the given buffer line, folding by one of the window's fold ranges."
+  @spec toggle_fold(t(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def toggle_fold(%__MODULE__{fold_map: fm} = window, line, parser_ranges),
+    do: refold(window, FoldMap.toggle(fm, line, fold_ranges(window, parser_ranges)))
+
+  @doc "Folds the innermost of the window's fold ranges containing the given buffer line."
+  @spec fold_at(t(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def fold_at(%__MODULE__{fold_map: fm} = window, line, parser_ranges) do
+    case FoldMap.innermost_range(fold_ranges(window, parser_ranges), line) do
       nil -> window
       range -> refold(window, FoldMap.fold(fm, range))
     end
   end
 
-  @doc "Unfolds the range containing the given buffer line."
+  @doc "Unfolds the range containing the given buffer line, and forgets a suspended fold there."
   @spec unfold_at(t(), non_neg_integer()) :: t()
   def unfold_at(%__MODULE__{fold_map: fm} = window, line),
-    do: refold(window, FoldMap.unfold_at(fm, line))
+    do:
+      window
+      |> forget_suspended(&FoldRange.contains?(&1, line))
+      |> refold(FoldMap.unfold_at(fm, line))
 
-  @doc "Folds the outermost range containing the given buffer line and every nested range."
-  @spec fold_recursive_at(t(), non_neg_integer()) :: t()
-  def fold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
-    do: refold(window, FoldMap.fold_recursive(fm, line, ranges))
+  @doc "Folds the outermost of the window's fold ranges containing the given buffer line and every range nested inside it."
+  @spec fold_recursive_at(t(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def fold_recursive_at(%__MODULE__{fold_map: fm} = window, line, parser_ranges),
+    do: refold(window, FoldMap.fold_recursive(fm, line, fold_ranges(window, parser_ranges)))
 
-  @doc "Unfolds every active fold inside the outermost range containing the given buffer line."
-  @spec unfold_recursive_at(t(), non_neg_integer()) :: t()
-  def unfold_recursive_at(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, line),
-    do: refold(window, FoldMap.unfold_recursive(fm, line, ranges))
+  @doc "Unfolds every active fold inside the outermost of the window's fold ranges containing the given buffer line."
+  @spec unfold_recursive_at(t(), non_neg_integer(), [FoldRange.t()]) :: t()
+  def unfold_recursive_at(%__MODULE__{fold_map: fm} = window, line, parser_ranges),
+    do: refold(window, FoldMap.unfold_recursive(fm, line, fold_ranges(window, parser_ranges)))
 
-  @doc "Folds all available ranges."
-  @spec fold_all(t()) :: t()
-  def fold_all(%__MODULE__{fold_ranges: ranges} = window),
-    do: refold(window, FoldMap.fold_all(FoldMap.new(), ranges))
+  @doc "Folds all of the window's fold ranges."
+  @spec fold_all(t(), [FoldRange.t()]) :: t()
+  def fold_all(%__MODULE__{} = window, parser_ranges),
+    do: refold(window, FoldMap.fold_all(FoldMap.new(), fold_ranges(window, parser_ranges)))
 
-  @doc "Unfolds all folds."
+  @doc "Unfolds all folds, the suspended ones included."
   @spec unfold_all(t()) :: t()
-  def unfold_all(%__MODULE__{fold_map: fm} = window), do: refold(window, FoldMap.unfold_all(fm))
+  def unfold_all(%__MODULE__{fold_map: fm} = window),
+    do: window |> forget_suspended(fn _fold -> true end) |> refold(FoldMap.unfold_all(fm))
+
+  # The user opened these folds, so the next parse does not close them again.
+  @spec forget_suspended(t(), (FoldRange.t() -> boolean())) :: t()
+  defp forget_suspended(%__MODULE__{suspended_folds: []} = window, _opened?), do: window
+
+  defp forget_suspended(%__MODULE__{suspended_folds: suspended} = window, opened?),
+    do: %{window | suspended_folds: Enum.reject(suspended, opened?)}
 
   # Installs a changed fold map and keeps the same line on top.
   #
@@ -458,52 +495,95 @@ defmodule MingaEditor.Window do
     top_line = FoldMap.visible_to_buffer(old, viewport.top)
     top = FoldMap.buffer_to_visible(new, top_line)
 
-    viewport =
-      if FoldMap.shown_line(new, top_line) == top_line,
-        do: Viewport.renumber_top(viewport, top),
-        else: Viewport.put_top(viewport, top)
+    window = %{window | fold_map: new, cursor: {FoldMap.shown_line(new, line), col}}
 
-    %{
-      window
-      | fold_map: new,
-        viewport: viewport,
-        cursor: {FoldMap.shown_line(new, line), col}
-    }
-  end
-
-  @doc "Updates the available fold ranges (from a provider). Preserves existing folds that still exist in the new ranges."
-  @spec set_fold_ranges(t(), [FoldRange.t()]) :: t()
-  def set_fold_ranges(%__MODULE__{fold_map: fm, fold_ranges: old_ranges} = window, new_ranges) do
-    # Keep existing folds that still match a range in the new set
-    surviving_folds =
-      Enum.filter(FoldMap.folds(fm), fn old_fold ->
-        Enum.any?(new_ranges, fn new_range ->
-          new_range.start_line == old_fold.start_line and
-            new_range.end_line == old_fold.end_line
-        end)
-      end)
-
-    new_fm = FoldMap.from_ranges(surviving_folds)
-
-    window = refold(%{window | fold_ranges: new_ranges}, new_fm)
-
-    if old_ranges == new_ranges do
-      window
+    if FoldMap.shown_line(new, top_line) == top_line do
+      # The same line is on top under a new number. That is not a jump, so the pane position is recorded as an
+      # echo: the scroll sequence does not advance and a frontend keeps its scroll gesture and local offset.
+      mark_scroll_echo(%{window | viewport: Viewport.renumber_top(viewport, top)})
     else
-      window
+      %{window | viewport: Viewport.put_top(viewport, top)}
     end
   end
 
   @doc """
-  Carries the closed folds and the available fold ranges through one buffer edit.
+  Replaces the fold ranges an extension gave this window (`Minga.API.set_fold_ranges/2`). `parser_ranges` are the parser's ranges for the buffer it shows.
 
-  Without this, a line added above a closed fold leaves the fold on the old lines until the next parse, and that parse then drops it because no range starts there any more. The cursor and viewport are not touched: the buffer and the scroll stage own those.
+  A closed fold that matches no range of either is opened, and a suspended fold that one of the new ranges names is closed again. Suspended folds that still match nothing keep waiting for the next completed parse.
+  """
+  @spec set_extension_fold_ranges(t(), [FoldRange.t()], [FoldRange.t()]) :: t()
+  def set_extension_fold_ranges(%__MODULE__{} = window, ranges, parser_ranges)
+      when is_list(ranges) do
+    window = %{window | extension_fold_ranges: ranges}
+    {active, _opened, unmatched_suspended} = sort_folds(window, parser_ranges)
+    install_folds(window, active, unmatched_suspended)
+  end
+
+  @doc """
+  Fits the closed folds to the window's fold ranges after the parser's ranges for its buffer changed to `parser_ranges`.
+
+  A closed fold, or a suspended one, matches a range with its first and its last line; a match is closed. When `settled?`, the ranges are a completed parse's own (`Minga.Buffer.Syntax.folds_settled?/1`), so a fold that matches none is opened for good: a reparse that no longer reports its text, or a new language. Otherwise no parse has said which ranges exist yet (a new registration, a parser restart, syntax turned off), so a fold that matches none is suspended: drawn open, still following edits, and closed again by the next completed parse that reports the same range.
+  """
+  @spec reconcile_folds(t(), [FoldRange.t()], boolean()) :: t()
+  def reconcile_folds(
+        %__MODULE__{fold_map: %FoldMap{folds: []}, suspended_folds: []} = window,
+        _parser_ranges,
+        _settled?
+      ),
+      do: window
+
+  def reconcile_folds(%__MODULE__{} = window, parser_ranges, true) do
+    {active, _opened, _forgotten} = sort_folds(window, parser_ranges)
+    install_folds(window, active, [])
+  end
+
+  def reconcile_folds(%__MODULE__{} = window, parser_ranges, false) do
+    {active, unmatched_active, unmatched_suspended} = sort_folds(window, parser_ranges)
+    install_folds(window, active, unmatched_active ++ unmatched_suspended)
+  end
+
+  # The closed and the suspended folds that one of the window's ranges names, and those of each kind that none names.
+  @spec sort_folds(t(), [FoldRange.t()]) :: {[FoldRange.t()], [FoldRange.t()], [FoldRange.t()]}
+  defp sort_folds(%__MODULE__{fold_map: fm, suspended_folds: suspended} = window, parser_ranges) do
+    spans = MapSet.new(fold_ranges(window, parser_ranges), &fold_span/1)
+    named? = &MapSet.member?(spans, fold_span(&1))
+    {active, unmatched_active} = Enum.split_with(FoldMap.folds(fm), named?)
+    {restored, unmatched_suspended} = Enum.split_with(suspended, named?)
+    {active ++ restored, unmatched_active, unmatched_suspended}
+  end
+
+  # Closes exactly `active` and suspends exactly `suspended`; any other fold is open.
+  @spec install_folds(t(), [FoldRange.t()], [FoldRange.t()]) :: t()
+  defp install_folds(%__MODULE__{fold_map: fm} = window, active, suspended) do
+    window =
+      if suspended == window.suspended_folds,
+        do: window,
+        else: %{window | suspended_folds: suspended}
+
+    if active == FoldMap.folds(fm),
+      do: window,
+      else: refold(window, FoldMap.from_ranges(active))
+  end
+
+  @spec fold_span(FoldRange.t()) :: {non_neg_integer(), non_neg_integer()}
+  defp fold_span(%FoldRange{start_line: first, end_line: last}), do: {first, last}
+
+  @doc """
+  Carries the closed folds, the suspended ones and the extension fold ranges through one buffer edit.
+
+  Without this, a line added above a closed fold leaves the fold on the old lines until the next parse, and that parse then drops it because no range starts there any more. The cursor and viewport are not touched: the buffer and the scroll stage own those. A change with no delta (a replaced document, a batch, an undo too large to describe) moves nothing; its closed folds are matched against the ranges of the next parse.
 
   `mode` is `:reveal` for the window the writer is typing in and `:move` for every other window; see `t:MingaEditor.FoldMap.edit_mode/0`.
   """
-  @spec apply_edit(t(), Minga.Buffer.EditDelta.t(), FoldMap.edit_mode()) :: t()
+  @spec apply_edit(t(), Minga.Buffer.EditDelta.t() | nil, FoldMap.edit_mode()) :: t()
+  def apply_edit(%__MODULE__{} = window, nil, _mode), do: window
+
   def apply_edit(
-        %__MODULE__{fold_ranges: [], fold_map: %FoldMap{folds: []}} = window,
+        %__MODULE__{
+          extension_fold_ranges: [],
+          suspended_folds: [],
+          fold_map: %FoldMap{folds: []}
+        } = window,
         _delta,
         _mode
       ),
@@ -521,47 +601,26 @@ defmodule MingaEditor.Window do
       ),
       do: window
 
-  def apply_edit(%__MODULE__{fold_map: fm, fold_ranges: ranges} = window, delta, mode) do
-    case {FoldMap.apply_edit(fm, delta, mode), FoldRange.apply_edits(ranges, delta)} do
-      {^fm, ^ranges} -> window
-      {new_fm, new_ranges} -> %{window | fold_map: new_fm, fold_ranges: new_ranges}
+  def apply_edit(
+        %__MODULE__{fold_map: fm, extension_fold_ranges: ranges, suspended_folds: suspended} =
+          window,
+        delta,
+        mode
+      ) do
+    case {FoldMap.apply_edit(fm, delta, mode), FoldRange.apply_edits(ranges, delta),
+          FoldRange.apply_edits(suspended, delta)} do
+      {^fm, ^ranges, ^suspended} ->
+        window
+
+      {new_fm, new_ranges, new_suspended} ->
+        %{
+          window
+          | fold_map: new_fm,
+            extension_fold_ranges: new_ranges,
+            suspended_folds: new_suspended
+        }
     end
   end
-
-  @doc """
-  Takes fold ranges the parser computed after reading the buffer through `sequence`.
-
-  Ranges older than a change the folds already followed describe text that has since moved, so they are ignored: matching them would drop every closed fold the newer change moved. The parse of the newer text follows.
-  """
-  @spec set_fold_ranges(t(), [FoldRange.t()], Minga.Buffer.ChangeLog.sequence()) :: t()
-  def set_fold_ranges(%__MODULE__{fold_sequence: seen} = window, _ranges, sequence)
-      when sequence < seen,
-      do: window
-
-  def set_fold_ranges(%__MODULE__{} = window, ranges, sequence) do
-    %{set_fold_ranges(window, ranges) | fold_sequence: sequence}
-  end
-
-  @doc """
-  Records one buffer change, numbered `sequence`, and carries the folds through its `delta`.
-
-  A change the folds already reflect, because newer parser ranges arrived first, is skipped so it is not applied twice. A bulk change has no delta: its folds wait for the next parse, and older parser ranges are ignored from here on.
-  """
-  @spec apply_buffer_change(
-          t(),
-          Minga.Buffer.EditDelta.t() | nil,
-          Minga.Buffer.ChangeLog.sequence(),
-          FoldMap.edit_mode()
-        ) :: t()
-  def apply_buffer_change(%__MODULE__{fold_sequence: seen} = window, _delta, sequence, _mode)
-      when sequence <= seen,
-      do: window
-
-  def apply_buffer_change(%__MODULE__{} = window, nil, sequence, _mode),
-    do: %{window | fold_sequence: sequence}
-
-  def apply_buffer_change(%__MODULE__{} = window, delta, sequence, mode),
-    do: %{apply_edit(window, delta, mode) | fold_sequence: sequence}
 
   @doc "Unfolds any folds that contain the given lines (used by search auto-unfold)."
   @spec unfold_containing(t(), [non_neg_integer()]) :: t()

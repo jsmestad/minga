@@ -3,9 +3,18 @@ defmodule Minga.Project.FileTree do
   Pure data structure for a navigable filesystem tree.
 
   Holds the root path, a set of expanded directories, a cursor position,
-  and a show_hidden toggle. The flat list of visible entries is cached in
-  the struct after the first computation and invalidated whenever tree
-  state changes (expand, collapse, toggle_hidden, refresh, reveal).
+  and a show_hidden toggle.
+
+  Each directory's children are cached in `listings` as they were last read
+  from disk. Expanding, collapsing, and toggling hidden files lay the visible
+  rows out again from those listings without touching the filesystem, the way
+  other editors keep their explorers responsive on large trees. A directory
+  whose listing is missing, or was marked stale because it was expanded again,
+  is reported by `load_requests/1`; the caller reads exactly those directories,
+  usually off its own process, and merges them back with `merge_scan/2`.
+
+  A filtered tree keeps the old behaviour: its flat match list is rebuilt by a
+  walk or from the project file cache.
 
   No GenServer; the editor owns this struct in its state.
   """
@@ -39,6 +48,21 @@ defmodule Minga.Project.FileTree do
           guides: [boolean()]
         }
 
+  @typedoc """
+  One child of a listed directory, stat'ed once when its directory was read.
+
+  Fields: name, absolute path, whether it is a directory (following symlinks),
+  whether it is itself a symlink (shown, never descended), and its identity.
+  """
+  @type child :: {String.t(), String.t(), boolean(), boolean(), FileIdentity.t() | nil}
+
+  @typedoc """
+  One directory's children as last read, sorted directories first and unfiltered.
+
+  `read_at` is a monotonic timestamp, so a merge keeps the newest read of each directory.
+  """
+  @type listing :: %{read_at: integer(), children: [child()]}
+
   @type t :: %__MODULE__{
           root: String.t(),
           expanded: MapSet.t(String.t()),
@@ -48,7 +72,9 @@ defmodule Minga.Project.FileTree do
           git_status: GitStatus.status_map(),
           entries: [entry()] | nil,
           filter: String.t() | nil,
-          cached_files: [String.t()] | nil
+          cached_files: [String.t()] | nil,
+          listings: %{String.t() => listing()},
+          stale: MapSet.t(String.t())
         }
 
   @enforce_keys [:root]
@@ -60,7 +86,9 @@ defmodule Minga.Project.FileTree do
             git_status: %{},
             entries: nil,
             filter: nil,
-            cached_files: nil
+            cached_files: nil,
+            listings: %{},
+            stale: MapSet.new()
 
   # ── Construction ──────────────────────────────────────────────────────────
 
@@ -126,9 +154,9 @@ defmodule Minga.Project.FileTree do
     case Enum.at(cached.entries, cached.cursor) do
       %{dir?: true, path: path} ->
         if MapSet.member?(cached.expanded, path) do
-          invalidate_entries(%{cached | expanded: MapSet.delete(cached.expanded, path)})
+          relayout(%{cached | expanded: MapSet.delete(cached.expanded, path)})
         else
-          invalidate_entries(%{cached | expanded: MapSet.put(cached.expanded, path)})
+          open_directory(cached, path)
         end
 
       _ ->
@@ -139,7 +167,7 @@ defmodule Minga.Project.FileTree do
   @doc "Collapses all directories, keeping only the root expanded. Resets cursor to 0."
   @spec collapse_all(t()) :: t()
   def collapse_all(%__MODULE__{} = tree) do
-    invalidate_entries(%{tree | expanded: MapSet.new([tree.root]), cursor: 0})
+    relayout(%{tree | expanded: MapSet.new([tree.root]), cursor: 0})
   end
 
   @doc "Collapses the directory at cursor, or if on a file/collapsed dir, collapses the parent."
@@ -151,7 +179,7 @@ defmodule Minga.Project.FileTree do
       %{dir?: true, path: path} when path != cached.root ->
         if MapSet.member?(cached.expanded, path) do
           # Collapse this directory
-          invalidate_entries(%{cached | expanded: MapSet.delete(cached.expanded, path)})
+          relayout(%{cached | expanded: MapSet.delete(cached.expanded, path)})
         else
           # Already collapsed; jump to parent
           select_path_or_keep(cached, Path.dirname(path))
@@ -180,10 +208,10 @@ defmodule Minga.Project.FileTree do
     end
   end
 
-  @doc "Marks a directory path as expanded and invalidates cached entries."
+  @doc "Marks a directory path as expanded and lays the rows out again."
   @spec expand_path(t(), String.t()) :: t()
   def expand_path(%__MODULE__{} = tree, path) when is_binary(path) do
-    invalidate_entries(%{tree | expanded: MapSet.put(tree.expanded, Path.expand(path))})
+    open_directory(tree, Path.expand(path))
   end
 
   @spec expand_or_enter(t(), String.t()) :: t()
@@ -195,7 +223,23 @@ defmodule Minga.Project.FileTree do
 
       if child_idx < Enum.count(tree.entries), do: %{tree | cursor: child_idx}, else: tree
     else
-      invalidate_entries(%{tree | expanded: MapSet.put(tree.expanded, path)})
+      open_directory(tree, path)
+    end
+  end
+
+  # A directory that opens again shows its cached children at once. Its listing
+  # is marked stale because collapsed directories are not watched, so the caller
+  # re-reads it in the background.
+  @spec open_directory(t(), String.t()) :: t()
+  defp open_directory(tree, path) do
+    if MapSet.member?(tree.expanded, path) do
+      tree
+    else
+      relayout(%{
+        tree
+        | expanded: MapSet.put(tree.expanded, path),
+          stale: MapSet.put(tree.stale, path)
+      })
     end
   end
 
@@ -204,7 +248,7 @@ defmodule Minga.Project.FileTree do
   @doc "Toggles visibility of hidden files (dotfiles)."
   @spec toggle_hidden(t()) :: t()
   def toggle_hidden(%__MODULE__{} = tree) do
-    invalidate_entries(%{tree | show_hidden: not tree.show_hidden})
+    relayout(%{tree | show_hidden: not tree.show_hidden})
   end
 
   # ── Queries ───────────────────────────────────────────────────────────────
@@ -243,16 +287,159 @@ defmodule Minga.Project.FileTree do
   @doc """
   Returns the tree with entries guaranteed to be populated.
 
-  If entries are already cached, returns the tree unchanged.
-  Otherwise computes entries from the filesystem and caches them.
-  Use this when you need to read entries multiple times from the
-  same tree without redundant filesystem walks.
+  If entries are already cached, returns the tree unchanged. Otherwise an
+  unfiltered tree reads its missing listings synchronously and lays them out,
+  and a filtered tree computes its match list. Use this when you need to read
+  entries multiple times from the same tree without redundant filesystem walks.
   """
   @spec ensure_entries(t()) :: t()
   def ensure_entries(%__MODULE__{entries: entries} = tree) when is_list(entries), do: tree
 
   def ensure_entries(%__MODULE__{} = tree) do
-    %{tree | entries: fresh_entries(tree)}
+    if active_filter?(tree),
+      do: %{tree | entries: fresh_entries(tree)},
+      else: walk_span(tree, &load_listings/1)
+  end
+
+  # ── Directory listings ───────────────────────────────────────────────────
+
+  @doc "Whether a substring filter currently narrows the tree to a flat match list."
+  @spec filtered?(t()) :: boolean()
+  def filtered?(%__MODULE__{} = tree), do: active_filter?(tree)
+
+  @doc """
+  Whether the visible rows are laid out from resident listings.
+
+  True for an unfiltered tree whose root has been read. Directories below the
+  root may still be waiting for their listings; see `load_requests/1`.
+  """
+  @spec resident?(t()) :: boolean()
+  def resident?(%__MODULE__{entries: entries, root: root, listings: listings} = tree)
+      when is_list(entries),
+      do: not active_filter?(tree) and Map.has_key?(listings, root)
+
+  def resident?(%__MODULE__{}), do: false
+
+  @doc """
+  Returns the visible, expanded directories whose listings must be read.
+
+  A directory is requested when its listing is missing or marked stale. Only
+  directories the user can see are requested: an expanded directory under a
+  collapsed or hidden parent waits until it becomes visible. A filtered tree
+  requests nothing; its rows come from a walk or the project file cache.
+  """
+  @spec load_requests(t()) :: [String.t()]
+  def load_requests(%__MODULE__{} = tree) do
+    if active_filter?(tree) do
+      []
+    else
+      tree.root |> listing_requests(tree, listing_context(tree), []) |> Enum.reverse()
+    end
+  end
+
+  @doc """
+  Reads every requested listing synchronously and lays out the rows.
+
+  Reading a directory can reveal expanded directories below it, so this repeats
+  until nothing visible is missing or stale.
+  """
+  @spec load_listings(t()) :: t()
+  def load_listings(%__MODULE__{} = tree) do
+    case load_requests(tree) do
+      [] -> relayout(tree)
+      dirs -> dirs |> Enum.reduce(tree, &put_listing(&2, &1, read_listing(&1))) |> load_listings()
+    end
+  end
+
+  @doc """
+  Like `load_listings/1`, but fails when the root itself cannot be read.
+
+  The root is read before the walk span starts, so the span covers only the
+  directories below it.
+  """
+  @spec load_checked(t()) :: {:ok, t()} | {:error, File.posix()}
+  def load_checked(%__MODULE__{root: root} = tree) do
+    needs_root? =
+      not active_filter?(tree) and
+        (not Map.has_key?(tree.listings, root) or MapSet.member?(tree.stale, root))
+
+    if needs_root? do
+      with {:ok, names} <- File.ls(root) do
+        tree = put_listing(tree, root, listing_from_names(root, names))
+        {:ok, walk_span(tree, &load_listings/1)}
+      end
+    else
+      {:ok, walk_span(tree, &load_listings/1)}
+    end
+  end
+
+  @doc "Marks one directory's listing stale, so the next load reads it again if it is visible."
+  @spec mark_stale(t(), String.t()) :: t()
+  def mark_stale(%__MODULE__{} = tree, dir) when is_binary(dir) do
+    %{tree | stale: MapSet.put(tree.stale, Path.expand(dir))}
+  end
+
+  @doc "Marks every cached listing stale, so the next load reads each visible directory again."
+  @spec mark_all_stale(t()) :: t()
+  def mark_all_stale(%__MODULE__{listings: listings} = tree) do
+    %{tree | stale: listings |> Map.keys() |> MapSet.new() |> MapSet.put(tree.root)}
+  end
+
+  @doc """
+  Carries the stale marks of an older pending scan into a newer one.
+
+  Used when two scan requests coalesce, so a directory the older request
+  wanted to read is still read by the request that replaces it.
+  """
+  @spec carry_stale(t(), t()) :: t()
+  def carry_stale(%__MODULE__{} = newer, %__MODULE__{} = older) do
+    %{newer | stale: MapSet.union(newer.stale, older.stale)}
+  end
+
+  @doc """
+  Merges the listings a scan read into the live tree.
+
+  The live tree keeps its expanded set, display options, and selected path,
+  because the user may have changed them while the scan ran. For each directory
+  the newer read wins. Git status comes from the scan.
+  """
+  @spec merge_scan(t(), t()) :: t()
+  def merge_scan(%__MODULE__{root: root} = live, %__MODULE__{root: root} = scanned) do
+    {listings, stale} =
+      Enum.reduce(scanned.listings, {live.listings, live.stale}, fn
+        {dir, listing}, {listings, stale} = acc ->
+          case Map.fetch(listings, dir) do
+            {:ok, %{read_at: read_at}} when read_at >= listing.read_at -> acc
+            _older_or_missing -> {Map.put(listings, dir, listing), MapSet.delete(stale, dir)}
+          end
+      end)
+
+    selected = selected_path(live)
+
+    %{
+      live
+      | listings: listings,
+        stale: stale,
+        git_status: scanned.git_status
+    }
+    |> relayout()
+    |> select_path_or_keep(selected)
+  end
+
+  @doc """
+  Reconciles an authorized scan against the live tree.
+
+  Mergeable listings preserve the live topology and apply a pending selection if it is now visible. A filtered or row-only result replaces the tree and keeps the live selection if it still exists, otherwise retaining the scan's cursor.
+  """
+  @spec reconcile_scan(t(), t(), String.t() | nil) :: t()
+  def reconcile_scan(%__MODULE__{} = live, %__MODULE__{} = scanned, selection_path) do
+    if active_filter?(live) or not resident?(scanned) do
+      select_path_or_keep(scanned, selected_path(live))
+    else
+      live
+      |> merge_scan(scanned)
+      |> select_path_or_keep(selection_path)
+    end
   end
 
   @doc "Whether the complete resident rows exceed the sidebar's supported size."
@@ -296,6 +483,19 @@ defmodule Minga.Project.FileTree do
       fn ->
         entries = filtered_walk_entries(tree, root_names)
         {entries, %{entry_count: length(entries)}}
+      end
+    )
+  end
+
+  # Spans a listing load with the same event as the filtered walk.
+  @spec walk_span(t(), (t() -> t())) :: t()
+  defp walk_span(%__MODULE__{} = tree, load) do
+    Minga.Telemetry.span_with_stop_metadata(
+      [:minga, :file_tree, :walk],
+      %{root: tree.root},
+      fn ->
+        loaded = load.(tree)
+        {loaded, %{entry_count: length(loaded.entries || [])}}
       end
     )
   end
@@ -392,10 +592,12 @@ defmodule Minga.Project.FileTree do
   @spec invalidate_entries(t()) :: t()
   def invalidate_entries(%__MODULE__{} = tree), do: %{tree | entries: nil}
 
-  @doc "Rebuilds the visible entries from current inputs and clamps the cursor."
+  @doc "Rereads every visible directory, rebuilds the visible entries, and clamps the cursor."
   @spec refresh(t()) :: t()
   def refresh(%__MODULE__{} = tree) do
-    put_entries(tree, fresh_entries(tree))
+    if active_filter?(tree),
+      do: put_entries(tree, fresh_entries(tree)),
+      else: tree |> mark_all_stale() |> walk_span(&load_listings/1)
   end
 
   @doc """
@@ -405,8 +607,12 @@ defmodule Minga.Project.FileTree do
   """
   @spec refresh_checked(t()) :: {:ok, t()} | {:error, File.posix()}
   def refresh_checked(%__MODULE__{} = tree) do
-    with {:ok, root_names} <- File.ls(tree.root) do
-      {:ok, put_entries(tree, fresh_entries(tree, root_names))}
+    if active_filter?(tree) do
+      with {:ok, root_names} <- File.ls(tree.root) do
+        {:ok, put_entries(tree, fresh_entries(tree, root_names))}
+      end
+    else
+      tree |> mark_all_stale() |> load_checked()
     end
   end
 
@@ -461,6 +667,7 @@ defmodule Minga.Project.FileTree do
       :error ->
         tree
         |> prepare_reveal(file_path)
+        |> load_listings()
         |> ensure_entries()
         |> select_path_or_keep(file_path)
     end
@@ -469,12 +676,157 @@ defmodule Minga.Project.FileTree do
   @doc "Expands the ancestors of a file without scanning or selecting it."
   @spec prepare_reveal(t(), String.t()) :: t()
   def prepare_reveal(%__MODULE__{} = tree, file_path) do
-    ancestors = path_ancestors(Path.expand(file_path), tree.root)
-    expanded = Enum.reduce(ancestors, tree.expanded, &MapSet.put(&2, &1))
-    invalidate_entries(%{tree | expanded: expanded})
+    file_path
+    |> Path.expand()
+    |> path_ancestors(tree.root)
+    |> Enum.reduce(tree, fn dir, acc ->
+      if MapSet.member?(acc.expanded, dir),
+        do: acc,
+        else: %{acc | expanded: MapSet.put(acc.expanded, dir), stale: MapSet.put(acc.stale, dir)}
+    end)
+    |> relayout()
   end
 
   # ── Private ───────────────────────────────────────────────────────────────
+
+  @typep listing_context :: %{show_hidden: boolean(), excludes: MapSet.t(String.t())}
+
+  @spec listing_context(t()) :: listing_context()
+  defp listing_context(%__MODULE__{show_hidden: show_hidden}) do
+    %{show_hidden: show_hidden, excludes: MapSet.new(Minga.Config.get(:file_find_excludes))}
+  end
+
+  # Lays the rows out again from resident listings. A filtered tree, or one whose
+  # root has not been read, has no layout yet and is invalidated instead.
+  @spec relayout(t()) :: t()
+  defp relayout(%__MODULE__{} = tree) do
+    if not active_filter?(tree) and Map.has_key?(tree.listings, tree.root),
+      do: put_entries(tree, layout_entries(tree)),
+      else: invalidate_entries(tree)
+  end
+
+  @spec layout_entries(t()) :: [entry()]
+  defp layout_entries(%__MODULE__{} = tree) do
+    tree.root
+    |> layout_dir(0, [], tree, listing_context(tree), [])
+    |> Enum.reverse()
+  end
+
+  @spec layout_dir(String.t(), non_neg_integer(), [boolean()], t(), listing_context(), [entry()]) ::
+          [entry()]
+  defp layout_dir(dir, depth, guides, tree, context, entries) do
+    case Map.fetch(tree.listings, dir) do
+      {:ok, %{children: children}} ->
+        children
+        |> visible_children(context)
+        |> layout_siblings(depth, guides, tree, context, entries)
+
+      :error ->
+        entries
+    end
+  end
+
+  @spec layout_siblings([child()], non_neg_integer(), [boolean()], t(), listing_context(), [
+          entry()
+        ]) :: [entry()]
+  defp layout_siblings([], _depth, _guides, _tree, _context, entries), do: entries
+
+  defp layout_siblings([child | rest], depth, guides, tree, context, entries) do
+    {_name, full, _dir?, _symlink?, _identity} = child
+    last? = rest == []
+
+    entries = [row(child, depth, guides, last?) | entries]
+
+    entries =
+      if descend?(child, tree),
+        do: layout_dir(full, depth + 1, guides ++ [not last?], tree, context, entries),
+        else: entries
+
+    layout_siblings(rest, depth, guides, tree, context, entries)
+  end
+
+  @spec listing_requests(String.t(), t(), listing_context(), [String.t()]) :: [String.t()]
+  defp listing_requests(dir, tree, context, requests) do
+    case Map.fetch(tree.listings, dir) do
+      {:ok, %{children: children}} ->
+        requests = if MapSet.member?(tree.stale, dir), do: [dir | requests], else: requests
+
+        children
+        |> visible_children(context)
+        |> Enum.reduce(requests, &child_requests(&1, tree, context, &2))
+
+      :error ->
+        [dir | requests]
+    end
+  end
+
+  @spec child_requests(child(), t(), listing_context(), [String.t()]) :: [String.t()]
+  defp child_requests({_name, full, _dir?, _symlink?, _identity} = child, tree, context, requests) do
+    if descend?(child, tree),
+      do: listing_requests(full, tree, context, requests),
+      else: requests
+  end
+
+  # Expanded real directories are descended. Symlinks are shown but never followed.
+  @spec descend?(child(), t()) :: boolean()
+  defp descend?({_name, full, dir?, symlink?, _identity}, tree),
+    do: dir? and not symlink? and MapSet.member?(tree.expanded, full)
+
+  @spec visible_children([child()], listing_context()) :: [child()]
+  defp visible_children(children, context) do
+    Enum.filter(children, fn {name, _full, _dir?, _symlink?, _identity} ->
+      visible_name?(name, context)
+    end)
+  end
+
+  @spec visible_name?(String.t(), listing_context() | walk_context()) :: boolean()
+  defp visible_name?(name, %{excludes: excludes, show_hidden: show_hidden}) do
+    not MapSet.member?(excludes, name) and (show_hidden or not String.starts_with?(name, "."))
+  end
+
+  @spec put_listing(t(), String.t(), [child()]) :: t()
+  defp put_listing(%__MODULE__{} = tree, dir, children) do
+    listing = %{read_at: System.monotonic_time(), children: children}
+
+    %{
+      tree
+      | listings: Map.put(tree.listings, dir, listing),
+        stale: MapSet.delete(tree.stale, dir)
+    }
+  end
+
+  # An unreadable directory lists no children, as the walk always did.
+  @spec read_listing(String.t()) :: [child()]
+  defp read_listing(dir) do
+    case File.ls(dir) do
+      {:ok, names} -> listing_from_names(dir, names)
+      {:error, _reason} -> []
+    end
+  end
+
+  @spec listing_from_names(String.t(), [String.t()]) :: [child()]
+  defp listing_from_names(dir, names) do
+    names
+    |> Enum.map(&stat_child(dir, &1))
+    |> sort_children()
+  end
+
+  @spec sort_children([child()]) :: [child()]
+  defp sort_children(children) do
+    Enum.sort_by(children, fn {name, _full, dir?, _symlink?, _identity} ->
+      {if(dir?, do: 0, else: 1), String.downcase(name)}
+    end)
+  end
+
+  @spec selected_path(t()) :: String.t() | nil
+  defp selected_path(%__MODULE__{entries: entries, cursor: cursor}) when is_list(entries) do
+    case Enum.at(entries, cursor) do
+      %{path: path} -> path
+      nil -> nil
+    end
+  end
+
+  defp selected_path(%__MODULE__{}), do: nil
 
   @typep walk_context :: %{
            root: String.t(),
@@ -509,8 +861,7 @@ defmodule Minga.Project.FileTree do
   # A child after a single stat pass: its name, absolute path, whether it is a
   # directory (following symlinks, so a symlink-to-dir counts), and whether it
   # is itself a symlink (so the walk shows it but never descends into it).
-  @typep stat_child ::
-           {String.t(), String.t(), boolean(), boolean(), FileIdentity.t() | nil}
+  @typep stat_child :: child()
 
   @spec walk(String.t(), non_neg_integer(), walk_context(), [boolean()], [entry()]) :: [entry()]
   defp walk(dir_path, depth, context, guides, entries) do
@@ -530,18 +881,13 @@ defmodule Minga.Project.FileTree do
         ) :: [entry()]
   defp walk_listed(names, dir_path, depth, context, guides, entries) do
     children =
-      for name <- names,
-          not MapSet.member?(context.excludes, name),
-          context.show_hidden or not String.starts_with?(name, ".") do
+      for name <- names, visible_name?(name, context) do
         stat_child(dir_path, name)
       end
 
-    sorted =
-      Enum.sort_by(children, fn {name, _full, dir?, _symlink?, _identity} ->
-        {if(dir?, do: 0, else: 1), String.downcase(name)}
-      end)
-
-    walk_siblings(sorted, depth, context, guides, entries)
+    children
+    |> sort_children()
+    |> walk_siblings(depth, context, guides, entries)
   end
 
   @spec walk_siblings([stat_child()], non_neg_integer(), walk_context(), [boolean()], [entry()]) ::
@@ -592,7 +938,7 @@ defmodule Minga.Project.FileTree do
           [entry()]
         ) :: [entry()]
   defp walk_entry(
-         {name, full, dir?, symlink?, identity},
+         {name, full, dir?, symlink?, _identity} = child,
          depth,
          context,
          parent_guides,
@@ -601,17 +947,7 @@ defmodule Minga.Project.FileTree do
        ) do
     entries =
       if filter_match?(name, full, context) do
-        entry = %{
-          path: full,
-          name: name,
-          dir?: dir?,
-          identity: identity,
-          depth: depth,
-          last_child?: is_last,
-          guides: parent_guides
-        }
-
-        [entry | entries]
+        [row(child, depth, parent_guides, is_last) | entries]
       else
         entries
       end
@@ -628,6 +964,19 @@ defmodule Minga.Project.FileTree do
     end
   end
 
+  @spec row(child(), non_neg_integer(), [boolean()], boolean()) :: entry()
+  defp row({name, path, dir?, _symlink?, identity}, depth, guides, last?) do
+    %{
+      path: path,
+      name: name,
+      dir?: dir?,
+      identity: identity,
+      depth: depth,
+      last_child?: last?,
+      guides: guides
+    }
+  end
+
   @spec filter_match?(String.t(), String.t(), walk_context()) :: boolean()
   defp filter_match?(_name, _full, %{needle: nil}), do: true
 
@@ -640,8 +989,11 @@ defmodule Minga.Project.FileTree do
   defp active_filter?(%__MODULE__{filter: filter}) when is_binary(filter), do: filter != ""
   defp active_filter?(%__MODULE__{}), do: false
 
-  @spec select_path_or_keep(t(), String.t()) :: t()
-  defp select_path_or_keep(tree, path) do
+  @doc "Selects a path in the existing rows, keeping the cursor when the path is absent or not visible."
+  @spec select_path_or_keep(t(), String.t() | nil) :: t()
+  def select_path_or_keep(%__MODULE__{} = tree, nil), do: tree
+
+  def select_path_or_keep(%__MODULE__{} = tree, path) do
     case select_path(tree, path) do
       {:ok, selected} -> selected
       :error -> tree

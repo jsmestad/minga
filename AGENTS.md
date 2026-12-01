@@ -302,7 +302,7 @@ LLM agents hit these repeatedly. Read before writing any Elixir:
 
 ### Custom Credo Checks
 
-Minga has project-specific Credo checks in `credo/checks/`. These enforce architectural rules that are easy to violate accidentally and hard to catch in review. Agents always run `make lint`, which checks changed source files; CI runs the full project-wide checks.
+Minga has project-specific Credo checks in `credo/checks/`. Use `make lint` to run changed-file checks locally when they help diagnose the change. CI runs the full project-wide checks.
 
 | Check | ID | What it guards |
 |-------|----|----------------|
@@ -323,42 +323,27 @@ Minga has project-specific Credo checks in `credo/checks/`. These enforce archit
 | `ExplicitTargetCheck` | EX9015 | Targeted clauses cannot rediscover their subject from active state; GUI activations carry identity, not a list position. |
 | `NoTrueWithCheck` | EX9016 | Rejects new literal `true <-` clauses in `with` without flagging generators in `for`. |
 
-### Feedback Loop and Pre-commit Checks (enforced by commit-gate extension)
+### Local validation and hosted merge gate
 
-The `commit-gate` extension blocks every `git commit` until all checks pass. Run the checks proactively; getting blocked and re-running the review cycle is slower. Pick the cheapest tier that answers the question you have. Timings are warm-cache numbers on Apple silicon.
+**Before opening or updating a PR:** review your own diff and run the smallest local checks that prove the change and its affected callers. For Elixir, use scoped tests for behavior changes and the appropriate static check for mechanical changes, such as `mix compile --warnings-as-errors` for type or signature changes. Include the applicable native, protocol, and visual evidence. Fix known failures before publishing. For touched `.ex` files, check that public functions have `@spec`, modules have `@moduledoc`, and required struct fields have `@enforce_keys`. Run `mix zig.lint` when `.zig` files change.
 
-**Tier 1, while editing (seconds, run as often as you like):**
+In a fresh worktree, run `mix native.build.support` before the first test that needs the parser or native helpers. Rebuild when the native inputs or toolchain change. A test skipped because a binary is missing is not coverage.
 
-```bash
-mix compile --warnings-as-errors          # ~3s no-op. Type errors and warnings for the whole project.
-mix test.debug test/minga/foo_test.exs    # The test file that covers what you touched. Verbose, stops at 3 failures.
-mix format                                # Whole project, ~3s. Run before Tier 2; its output is not negotiable.
-```
+**Ordering:** run focused checks, then request acceptance review before starting any optional full local suite. Publish the reviewed candidate so hosted CI can run. `make done` is optional for reproducing integration failures or investigating broader risk, not a prerequisite to review, commit, or push.
 
-**Tier 2, once before review (about 2 minutes warm, or about 4 minutes with macOS changes on Apple silicon):**
+**Before merging:** verify acceptance and all required hosted checks on the exact PR head. Keep the existing required checks and applicable frontend and Storyboard proof. A green local run or checks from an earlier head do not substitute for hosted results. Do not repeat acceptance review on an unchanged diff.
 
-```bash
-make done                                 # Fast lint + full non-heavy suite + Swift build and MingaTests when macOS inputs changed.
-mix zig.lint                              # Only if you touched .zig files.
-```
+In a coordinated queue, keep one implementation active. Once a PR is frozen and hosted CI is running, work on an independent ticket in a separate worktree. Wait for prerequisites to merge before starting dependent changes, and do not modify the frozen candidate unless a check or reviewer finds a blocker.
 
-`make lint` is a gate, not a compiler. Do not run it after every edit; Tier 1 gives the same compile and test signal faster. It prints one `[pass]`, `[FAIL]`, or `[skip]` line per check with its duration, then the full log of every failed check (and of a passing compile that emitted warnings). Independent checks all run even when one fails, so fix everything it lists in one pass; only Dialyzer and Reach are skipped when compile fails, because they need BEAM files. On a branch that changes no Elixir-relevant file (docs, Swift, Go, Zig only), the compile chain, Reach, and ExDNA are skipped and the gate finishes in a few seconds. It refuses to run when the active Elixir differs from the `.tool-versions` pin, because that mismatch silently costs a full recompile.
+`make lint` runs the local static checks without the test suite. Use it when multiple static checks are relevant; use the individual check when only one is needed. It reports each stage independently, with logs for failures and for compile warnings. Dialyzer and Reach are skipped if compilation fails. Branches with no Elixir-relevant changes skip the compile chain, Reach, and ExDNA. The gate requires the Elixir version pinned in `.tool-versions`.
 
 `make done` runs the fast lint stages, then `mix test.llm`, and then `mix swift.build` and the `MingaTests` bundle when any file under `macos/` or `docs/protocol_schema.toml` changed. Lint, changed-file Credo, and the Swift gate share one change detector: branch changes against the merge-base with `main`, staged changes, unstaged changes, and untracked files. Set `CREDO_CHANGED_BASE_REF` to compare against another base. Both Swift stages report a skip reason when no macOS input changed or `xcodebuild` is unavailable. Swift test failures name the failing tests and retain the xcresult bundle and logs in a printed temporary directory; set `MINGA_DONE_DIR` to choose that directory (use a fresh directory for each run).
 
-**Never run locally (CI owns these):** `make lint.full`, `mix dialyzer` (classic, cold PLT), `mix reach.check --smells` (advisory only: it exits 0 with hundreds of findings and takes about 4 minutes; `--arch` alone is a 12s gate and is already in `make lint`), `mix credo --strict` on the whole project, and `mix test` with default output (use `mix test.llm`).
+**Leave the broad checks to CI by default.** Use `make lint.full`, classic Dialyzer, full strict Credo, or Reach smells locally only to reproduce a corresponding CI failure or investigate a specific risk. Use `mix test.llm` for a local non-heavy suite with a compact failure report.
 
 **Expected one-time costs, do not interrupt them:** changing `mix.exs` or `mix.lock` forces a full recompile (about 60s); a `mix.lock` or toolchain change also cold-starts incremental Dialyzer (about 3 minutes). Run `mix codegen` after changing the protocol schema, language aliases, design tokens (`docs/design_tokens.toml`), or generator code, and commit the changed generated sources. Ordinary Elixir compilation does not generate these sources. Two Elixir installs on `PATH` (for example Homebrew ahead of asdf) make every shell switch a full recompile; the toolchain must be the one in `.tool-versions`.
 
 **Swift harness tests:** `test/minga_editor/integration/gui_protocol_test.exs` runs only when `priv/minga-test-harness` exists and is newer than every Swift source it compiles. A missing binary excludes the module silently; a stale one excludes it with a one-line notice, so failures there are never noise from a stale binary. The flip side: a change to `docs/protocol_schema.toml` regenerates `macos/.generated/protocol/*.swift`, which makes the harness stale and drops the encoder/decoder round-trip coverage locally. When you touch the protocol schema or a `Minga.Frontend.Adapter.GUI` encoder, run `mix swift.harness` and then the module, or you will first learn about drift in CI.
-
-**Before requesting review, do this self-check:**
-
-1. **Run `make done`** once and fix any failures. This is the local pre-review gate; agents should not run `make lint.full`, which CI owns.
-2. **Check every touched `.ex` file:** does every public function have `@spec`? Does the module have `@moduledoc`? Do structs have `@enforce_keys`?
-3. **If you touched `.zig` files**, run `mix zig.lint`.
-
-If any check fails, fix it before committing. No exceptions.
 
 **Handling test failures (no escape hatches):**
 
@@ -370,17 +355,21 @@ You do NOT have the option to:
 - Claim the failure is "flaky" and move on. If it's flaky, fix the flakiness.
 - Claim "not caused by my changes." If it fails on your branch, it's your problem. Prove it by running the test on `main` if you believe it's pre-existing.
 - Re-run and hope it passes. If it failed once, understand why before re-running.
-- Skip the test suite because "I only changed one file."
+- Treat a passing focused check as a substitute for a required hosted check.
 
 **First diff before advisors.** When a ticket has Developer Notes or clear acceptance criteria, implement the first working diff before calling advisory subagents unless there is a hard trigger: unresolved architecture choice, unclear test layer for risky behavior, security/privacy boundary, cross-platform contract decision, or the user explicitly asks for upfront advice. Before any pre-implementation advisory call, write: `Pre-implementation advisor needed because: ...`. If you cannot give a concrete hard-trigger reason, skip the subagent and implement first.
 
 **Bug hunting is separate from acceptance review.** Use bug-hunting passes after code exists for large, cross-module, stateful, async, rendering, protocol, or agent-tooling diffs, or after a prior pass found a real correctness bug. Bug hunting should look for logic errors, state/data-flow mistakes, race conditions, silent failures, and drift from AGENTS.md or Developer Notes. Prefer focused PR Toolkit agents such as `prtk-code-reviewer` for logic errors and AGENTS.md deviations, plus narrower PR Toolkit agents when the risk is specific. If a bug-hunting pass finds a real correctness, data-loss, concurrency, rendering, security, or acceptance bug, another broad bug-hunting pass is justified after the fix. If it finds only process, style, or small mechanical issues, use a targeted re-check or self-check instead.
 
-**Before commit: one reviewer, one verdict.** The reviewer subagent is the final acceptance and merge-safety gate, not an iterative development loop or primary bug hunter. Run it once after you have self-checked the diff and run the relevant validation:
+**Elixir craftsmanship review.** Before the acceptance verdict on a PR that changes `.ex` or `.exs` code, read and apply the [Minga Elixir review skill](.agents/skills/minga-elixir-review/SKILL.md) to the diff. If a focused Elixir reviewer already applied it to the same diff, use those findings instead of running it again. Resolve or decline findings in the normal review notes before merge. Craftsmanship advice alone does not block a merge; the existing hard rules and hosted checks still do. Skip this pass on PRs without Elixir changes.
+
+**Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite:
 
 ```
-subagent({ agent: "reviewer", task: "Review for commit. Ticket: #{N}. Run: git diff main", agentScope: "both" })
+subagent({ agent: "reviewer", task: "Review the focused checks and diff for this pull request. Ticket: #{N}. Compare BASE_SHA to HEAD_SHA, or to the current working tree if uncommitted, including new files.", agentScope: "both" })
 ```
+
+Use the PR's actual comparison base, not the name of an unrelated or stale local branch. For a published PR, give the reviewer its exact head SHA.
 
 The reviewer verifies acceptance criteria, hard project rules, validation evidence, and merge safety. It should not be used after every fresh-eyes fix, every amend, every rebase, or every small cleanup. If it returns BLOCKED, fix the listed blockers and run one targeted re-review limited to those blockers. Do not request another broad review unless the fix materially changes architecture, API contract, security surface, data model, or acceptance scope.
 
@@ -516,15 +505,15 @@ assert :sys.get_state(editor).workspace.buffers.active == expected_buffer
 
 **Running tests (prefer these aliases over raw `mix test`):**
 
-During edits, run the cheapest test that proves the change: a focused test file first, then `mix test.quick` when the change affects a broader area. Use `mix test --failed` only to iterate on an observed failure. Run `mix test.llm` before review; it remains the full local non-heavy gate.
+Run the cheapest test that proves the change: a focused test file first, then `mix test.quick` when the change affects a broader area. Use `mix test --failed` only to iterate on an observed failure. Run the full local non-heavy suite only when focused tests cannot answer the question.
 
 ```bash
 mix test.debug test/minga/foo_test.exs    # Focused edit-loop test, verbose and fast.
 mix test.quick                            # Broad edit-loop check for stale tests only (--stale), stops at 5 failures.
 mix test --failed                         # Re-run only previously failed tests while debugging.
-mix test.llm                              # Full local non-heavy gate before review. Module-level summary, stops at 5 failures.
+mix test.llm                              # Optional local non-heavy suite. Module-level summary, stops at 5 failures.
 mix test.llm test/minga/buffer/           # Scoped LLM-formatted test run.
-mix test                                  # Full suite, default ExUnit output. Use for CI or final verification.
+mix test                                  # Full suite, default ExUnit output. Use for CI or to reproduce that exact CI command.
 ```
 
 `mix test.llm` uses a custom formatter (`Minga.Test.LLMFormatter` in `test/support/llm_formatter.ex`) that outputs one line per module with the file path, and groups all failure locations at the end with copy-pasteable `mix test file:line` commands. No dots, no ANSI colors.
@@ -714,7 +703,7 @@ This is the load-bearing boundary of the whole architecture. When in doubt about
 - Frontends send semantic intents (`gui_action` with row identity and offsets), never mutate state locally, and never duplicate semantics (no local cursor motion, selection logic, fuzzy matching, or regex search per frontend). The pattern is resident data plus local presentation, never local semantics
 - Uniformity across Swift, Go, and the future GTK4 frontend comes from making the BEAM say more and the frontends decide less, enforced by conformance transcripts (store transcripts and input transcripts), not by hand-kept parity docs
 
-New scrollable surfaces adopt the resident-store lifecycle (resident data plus a discardable local presentation offset) instead of inventing per-surface reconciliation. Do not reintroduce velocity-aware overscan prefetch. The windowed emit path survives only for wrapped/folded buffers and the brief pre-promotion arming frame, and uses a fixed overscan, not velocity tiers.
+New scrollable surfaces adopt the resident-store lifecycle (resident data plus a discardable local presentation offset) instead of inventing per-surface reconciliation. Do not reintroduce velocity-aware overscan prefetch. The windowed emit path survives only for wrapped buffers with folds or row decorations (#4518), buffers that show a block decoration, buffers over the residence budget, and the brief pre-promotion arming frame. It uses a fixed overscan, not velocity tiers. An unwrapped buffer with closed folds, virtual lines or decoration folds is resident: lay its rows out through `MingaEditor.RenderModel.Window.RowLayout`. An unwrapped resident store keeps a row for every line, a closed fold hides rows through the frame's hidden ranges, a fold change replaces only the header row, and ranks are never stored in editor state.
 
 **Row fit is a presentation fact (ADR-0001).** The frontend computes how many rows fit (one floor: `content_pixels / (cell_height × line_spacing)`) and reports it; the BEAM lays out in the rows it is given and never derives row counts from pixel math or line spacing. Line spacing is a draw-time hint with zero BEAM-side layout influence. If a bug smells like "line height broke the layout," the real defect is a unit conversion on the wrong side of the process boundary or chrome double-booking. Read `docs/adr/0001-frontend-owns-row-fit.md` before touching viewport/row/geometry accounting, and do not reintroduce `effective_rows`-style derivation on the BEAM.
 

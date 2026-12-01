@@ -155,6 +155,8 @@ func opcodeName(opcode byte) string {
 		return "edit timeline"
 	case generated.OPGuiTasksDrawer:
 		return "tasks drawer"
+	case generated.OPGuiDiagnosticsDrawer:
+		return "diagnostics drawer"
 	case generated.OPGuiGutterSep:
 		return "gutter separator"
 	case generated.OPGuiCursorline:

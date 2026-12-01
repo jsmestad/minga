@@ -353,13 +353,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilder do
     lines = Buffer.lines(buf_pid, 0, @preview_max_lines)
     default_fg = Map.get(ctx.intent.frame.theme, :fg, 0xCCCCCC)
 
-    {line_tuples, _} =
-      Enum.map_reduce(lines, 0, fn line, offset ->
-        {{line, offset}, offset + byte_size(line) + 1}
-      end)
-
-    styled_lines =
-      MingaEditor.UI.Highlight.styles_for_visible_lines(highlight, 0, line_tuples, nil)
+    styled_lines = MingaEditor.UI.Highlight.styles_for_visible_lines(highlight, 0, lines, nil)
 
     Enum.map(styled_lines, fn segments ->
       Enum.map(segments, fn {text, face} ->

@@ -6,6 +6,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   alias Minga.RenderModel.Window.RowSplice
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentStore
+  alias MingaEditor.RenderModel.Window.RowLayout
   alias MingaEditor.RenderModel.Window.SourceOffsetMap
   alias MingaEditor.RenderModel.Window.VisualRow
   alias MingaEditor.UI.FontRegistry
@@ -21,6 +22,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         plan: {:hydrate, :composition_context},
         line_count: 300,
         compose_fp: 1,
+        compose_base_fp: 1,
+        highlight_pending?: false,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
         highlight_cursor: nil,
@@ -106,50 +109,42 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
   end
 
   describe "closed folds" do
-    # One row per line, and one header row per closed fold; the lines a fold hides have no rows.
+    # One row per line, hidden or not; a closed fold's first line shows its header, which stands for that line only.
     defp folded_groups(ids, folds) do
       headers = Map.new(folds)
-
-      hidden =
-        for {first, last} <- folds, line <- (first + 1)..last//1, into: MapSet.new(), do: line
 
       ids
       |> Enum.with_index()
       |> Map.new(fn {id, line} ->
         rows =
-          cond do
-            MapSet.member?(hidden, line) ->
-              []
-
-            Map.has_key?(headers, line) ->
-              fold_header(line, id, headers[line] - line + 1)
-
-            true ->
-              Enum.map(
-                group(line, id, ["line #{id}"]),
-                &VisualRow.with_retention(&1, id + 1, false)
-              )
+          if Map.has_key?(headers, line) do
+            fold_header(line, id, headers[line] - line)
+          else
+            Enum.map(
+              group(line, id, ["line #{id}"]),
+              &VisualRow.with_retention(&1, id + 1, false)
+            )
           end
 
         {line, rows}
       end)
     end
 
-    defp fold_header(line, id, source_lines) do
-      [entry] = group(line, id, ["line #{id} ··· folded"])
+    defp fold_header(line, id, hidden) do
+      [entry] = group(line, id, ["line #{id} ··· #{hidden} folded"])
 
       row = %{
         entry.row
         | row_id: Row.stable_id(:fold_start, id),
           row_type: :fold_start,
-          source_lines: source_lines,
-          content_hash: Row.compute_fold_hash(entry.row.text, [], source_lines)
+          source_lines: 1,
+          content_hash: Row.compute_fold_hash(entry.row.text, [], 1)
       }
 
       # A header is retained on its own input, and also carries the hash of the line it sits on.
       [
         %{entry | row: row}
-        |> VisualRow.with_retention({:header, id, source_lines} |> :erlang.phash2(), false)
+        |> VisualRow.with_retention({:header, id, hidden} |> :erlang.phash2(), false)
         |> VisualRow.with_wrap_line_hash(id + 1)
       ]
     end
@@ -163,6 +158,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           source: {:complete, List.duplicate("", count)},
           line_count: count,
           compose_fp: 1,
+          compose_base_fp: 1,
+          highlight_pending?: false,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
           highlight_cursor: :current_cursor,
@@ -172,7 +169,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           hydration_reason: nil,
           retained_rows: %{},
           edit_deltas: [],
-          folds: folds,
+          layout: fold_layout(folds, count),
           keyframe?: false,
           font_registry: FontRegistry.new(),
           build_all: fn registry ->
@@ -184,6 +181,14 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
         },
         overrides
       )
+    end
+
+    defp fold_layout(folds, count) do
+      folds
+      |> Enum.reduce(MingaEditor.FoldMap.new(), fn {first, last}, map ->
+        MingaEditor.FoldMap.fold(map, Minga.Editing.Fold.Range.new!(first, last))
+      end)
+      |> RowLayout.new(Decorations.new(), count)
     end
 
     defp folded_run(previous, ids, folds, overrides \\ %{}) do
@@ -198,36 +203,38 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           &{&1.start_index, &1.delete_count, RowSplice.insert_count(&1)}
         )
 
-    test "closing a fold replaces the rows of the lines it covers with one header" do
+    test "closing a fold replaces its first line's row with the header, and keeps the rows of the lines it hides" do
       ids = Enum.to_list(0..49)
       {plain, _, _} = folded_run(nil, ids, [])
 
       {closed, result, _} = folded_run(plain, ids, [{10, 30}])
 
-      assert splice_shape(result) == [{10, 21, 1}]
-      assert result.source_splices == [{10, 21, 21}]
-      assert ResidentStore.size(closed.store) == 30
+      assert splice_shape(result) == [{10, 1, 1}]
+      assert result.source_splices == [{10, 1, 1}]
+      assert ResidentStore.size(closed.store) == 50
       assert ResidentStore.line_count(closed.store) == 50
-      assert closed.folds == [{10, 30}]
+      assert RowLayout.folds(closed.layout) == [{10, 30}]
+      assert RowLayout.hidden_ranges(closed.layout) == [{11, 20}]
 
       {fresh, _, _} = folded_run(nil, ids, [{10, 30}])
       assert ResidentStore.payloads(closed.store) == ResidentStore.payloads(fresh.store)
       assert ResidentStore.digest(closed.store) == ResidentStore.digest(fresh.store)
 
-      # The rows after the fold are the same rows, now on the lines the counts give them.
-      assert ResidentStore.entry_at(plain.store, 31) == ResidentStore.entry_at(closed.store, 11)
-      assert ResidentStore.visual_rank(closed.store, 31) == 11
-      assert ResidentStore.visual_rank(closed.store, 20) == 10
+      # The rows the fold hides and the rows after it are the same rows, on the same lines.
+      assert ResidentStore.entry_at(plain.store, 20) == ResidentStore.entry_at(closed.store, 20)
+      assert ResidentStore.entry_at(plain.store, 31) == ResidentStore.entry_at(closed.store, 31)
+      assert ResidentStore.visual_rank(closed.store, 31) == 31
+      assert ResidentStore.visual_rank(closed.store, 20) == 20
     end
 
-    test "opening a fold puts back the rows of the lines it hid, without a full build" do
+    test "opening a fold replaces its header with its first line's row, without a full build" do
       ids = Enum.to_list(0..49)
       {closed, _, _} = folded_run(nil, ids, [{10, 30}, {40, 45}])
 
       {opened, result, _} = folded_run(closed, ids, [{40, 45}])
 
-      assert splice_shape(result) == [{10, 1, 21}]
-      assert opened.folds == [{40, 45}]
+      assert splice_shape(result) == [{10, 1, 1}]
+      assert RowLayout.folds(opened.layout) == [{40, 45}]
 
       {fresh, _, _} = folded_run(nil, ids, [{40, 45}])
       assert ResidentStore.payloads(opened.store) == ResidentStore.payloads(fresh.store)
@@ -238,8 +245,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       {closed, _, _} = folded_run(nil, ids, [{10, 30}])
       assert closed.highlight_cursor == :current_cursor
 
-      # The lines the fold hid are painted from a highlight that does not describe them yet, and no edit stamped
-      # them. The next restyle must compare every line.
+      # The fold's first line is rebuilt from a highlight that does not describe it yet, and no edit stamped it. The
+      # next restyle must compare every line.
       {opened, _, _} = folded_run(closed, ids, [], %{highlight_synced?: false})
       assert opened.highlight_cursor == nil
       assert opened.highlight_fp == nil
@@ -266,7 +273,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
 
       {grown, result, _} = folded_run(closed, grown_ids, [{10, 31}], %{edit_deltas: [edit]})
 
-      assert splice_shape(result) == [{10, 1, 1}]
+      # The edit's own lines, and the header, which now names one more hidden line.
+      assert splice_shape(result) == [{10, 1, 1}, {15, 1, 2}]
       assert ResidentStore.line_count(grown.store) == 51
 
       {fresh, _, _} = folded_run(nil, grown_ids, [{10, 31}])
@@ -274,13 +282,13 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
       assert ResidentStore.digest(grown.store) == ResidentStore.digest(fresh.store)
     end
 
-    test "new highlight spans restyle a line after a fold, not the lines the fold hides" do
+    test "new highlight spans restyle a line after a fold and a line the fold hides alike" do
       ids = Enum.to_list(0..49)
       {closed, _, _} = folded_run(nil, ids, [{10, 30}])
 
-      # Line 40 is now painted from a different hash; so is hidden line 20, which has no row to repaint.
+      # Line 40 is now painted from a different hash; so is hidden line 20, whose row is kept and repainted.
       assert ResidentBuild.restyle_splices(closed.store, [], [{40, :different}]) == [{40, 1, 1}]
-      assert ResidentBuild.restyle_splices(closed.store, [], [{20, :different}]) == []
+      assert ResidentBuild.restyle_splices(closed.store, [], [{20, :different}]) == [{20, 1, 1}]
 
       # The fold's header is compared as the line it sits on: unchanged when that line's hash is unchanged.
       assert ResidentBuild.restyle_splices(closed.store, [], [{10, 11}]) == []
@@ -463,7 +471,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     test "hydrate when rows cannot be compared one by one", %{base: base} do
       for overrides <- [
             %{highlight_fp: 2, palette_fp: fn -> 7 end},
-            %{highlight_fp: 2, compose_fp: 2},
+            %{highlight_fp: 2, compose_fp: 2, compose_base_fp: 2},
             %{highlight_fp: 2, reset?: true}
           ] do
         assert {:hydrate, _reason} = ResidentBuild.plan(base, plan_inputs([], 6, overrides))
@@ -471,6 +479,70 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
 
       assert {:hydrate, _reason} =
                ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 3)], 6, %{highlight_fp: 2}))
+    end
+
+    test "a highlight that appears before it describes the text keeps the rows until its colors arrive",
+         %{
+           base: base
+         } do
+      # Only the highlight's arrival changes the composition, so the base fingerprint stays.
+      waiting = %{compose_fp: 2, highlight_fp: 2, highlight_pending?: true}
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, waiting)) == :reuse
+
+      assert ResidentBuild.plan(base, plan_inputs([line_delta(1, 1, 3)], 8, waiting)) ==
+               {:splices, [{1, 1, 3}]}
+
+      assert ResidentBuild.plan(base, plan_inputs([], 6, %{compose_fp: 2, highlight_fp: 3})) ==
+               {:hydrate, :highlight_presence}
+
+      assert {:hydrate, :composition_context} =
+               ResidentBuild.plan(
+                 base,
+                 plan_inputs([], 6, Map.put(waiting, :compose_base_fp, 2))
+               )
+    end
+
+    test "a restyle of every line of a large document splices the rows instead of rebuilding the store" do
+      count = 300
+      original = for line <- 0..(count - 1), do: painted(line, 1_000 + line)
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, count, original, %{highlight_fp: 1})
+      repainted = for line <- 0..(count - 1), do: painted(line, 5_000 + line, "colored #{line}")
+
+      {updated, result, _} =
+        run_groups(base, {:restyle, []}, count, repainted, %{
+          highlight_fp: 2,
+          build_all: fn _ ->
+            flunk("a parse result restyles rows and never rebuilds the document")
+          end,
+          candidate_hashes: fn _cursor -> Enum.map(0..(count - 1), &{&1, 5_000 + &1}) end
+        })
+
+      assert %{base_row_count: ^count, result_row_count: ^count, splices: [splice]} =
+               result.row_delta
+
+      assert {splice.start_index, splice.delete_count} == {0, count}
+      assert result.inserted_payloads == List.flatten(repainted)
+      assert updated.highlight_fp == 2
+    end
+
+    test "a restyle of a few lines of a large document still splices them" do
+      count = 300
+      original = for line <- 0..(count - 1), do: painted(line, 1_000 + line)
+      {base, _, _} = run_groups(nil, {:hydrate, :initial}, count, original, %{highlight_fp: 1})
+      repainted = painted(7, 9_999, "line 7 restyled")
+
+      {_updated, result, _} =
+        run_groups(base, {:restyle, []}, count, [repainted], %{
+          highlight_fp: 2,
+          build_all: fn _ -> flunk("a small restyle must not rebuild the document") end,
+          candidate_hashes: fn _cursor ->
+            Enum.map(0..(count - 1), &{&1, if(&1 == 7, do: 9_999, else: 1_000 + &1)})
+          end
+        })
+
+      assert %{splices: [splice]} = result.row_delta
+      assert {splice.start_index, splice.delete_count} == {7, 1}
     end
 
     test "replace only the rows painted from different segments", %{base: base} do
@@ -687,6 +759,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
     Map.merge(
       %{
         compose_fp: 1,
+        compose_base_fp: 1,
+        highlight_pending?: false,
         highlight_fp: nil,
         palette_fp: fn -> nil end,
         highlight_synced?: true,
@@ -711,6 +785,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildTest do
           plan: plan,
           line_count: count,
           compose_fp: 1,
+          compose_base_fp: 1,
+          highlight_pending?: false,
           highlight_fp: nil,
           palette_fp: fn -> nil end,
           highlight_cursor: :current_cursor,

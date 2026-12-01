@@ -173,6 +173,38 @@ defmodule Minga.LSP.SyncServerRestartTest do
 
     @tag :capture_log
     @tag incremental_sync: true
+    test "an undo after the replacement reopened the document reaches the replacement", ctx do
+      %{sync: sync, client: client, buffer: buffer, uri: uri} = ctx
+
+      :ok = BufferProcess.insert_text(buffer, "x")
+      :ok = BufferProcess.break_undo_coalescing(buffer)
+      flush_changes(sync, buffer, client)
+
+      ref = Process.monitor(client)
+      _request = Client.request(client, "mock/oversized_frame", %{})
+
+      assert_receive {:DOWN, ^ref, :process, ^client,
+                      {:framing_error, {:body_too_large, 60_000_000}}},
+                     @response_timeout
+
+      replacement = await_replacement(sync, buffer, client)
+      await_ready(replacement)
+
+      # The undo returns the buffer to the version it had before the replacement opened the document.
+      assert :ok = BufferProcess.undo(buffer)
+      flush_changes(sync, buffer, replacement)
+
+      assert BufferProcess.content(buffer) == "hello"
+      assert server_text(replacement, uri) == "hello"
+
+      assert transcript_versions(replacement, uri) == [
+               {"textDocument/didOpen", 1},
+               {"textDocument/didChange", 2}
+             ]
+    end
+
+    @tag :capture_log
+    @tag incremental_sync: true
     test "edits queued before the failure are not sent twice to the replacement", ctx do
       %{sync: sync, client: client, buffer: buffer, uri: uri} = ctx
 

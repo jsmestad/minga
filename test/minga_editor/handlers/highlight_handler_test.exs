@@ -1,11 +1,10 @@
 defmodule MingaEditor.Handlers.HighlightHandlerTest do
-  alias Minga.Test.LineSpansEncoder
-  alias Minga.Buffer
-  alias Minga.Language.Highlight.Span
   use ExUnit.Case, async: true
 
-  alias Minga.Parser.EventCorrelation
-  alias Minga.Parser.Manager
+  alias Minga.Buffer.Syntax
+  alias Minga.Editing.Fold.Range, as: FoldRange
+  alias Minga.Events.BufferSyntaxEvent
+  alias MingaEditor.FoldMap
   alias MingaEditor.Handlers.HighlightHandler
   alias MingaEditor.HighlightSync
   alias MingaEditor.RenderPipeline.TestHelpers
@@ -19,7 +18,7 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     manager = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
     start_supervised!(
-      {Manager, name: manager, parser_path: "/missing/minga-parser"},
+      {Minga.Parser.Pool, name: manager, parser_path: "/missing/minga-parser"},
       id: {:parser_manager, manager}
     )
 
@@ -27,65 +26,111 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     %{state | parser: ParserState.new(manager)}
   end
 
+  # A fresh highlight for the buffer, as a registration installs one, with no registration recorded.
   @spec with_highlight(EditorState.t(), pid()) :: EditorState.t()
-  defp with_highlight(state, pid) do
-    hl = state.parser.highlighting
-    theme = state.appearance.theme
+  defp with_highlight(state, pid),
+    do: HighlightSync.put_highlight(state, pid, Highlight.from_theme(state.appearance.theme))
 
-    buf_hl = Highlight.from_theme(theme)
+  # A fresh highlight, as a new parser registration `generation` of the buffer installs one.
+  defp registered(state, pid, generation \\ make_ref()),
+    do: {with_highlight(state, pid), generation}
 
-    updated_hl = %{hl | highlights: Map.put(hl.highlights, pid, buf_hl)}
-    %{state | parser: ParserState.accept_highlighting(state.parser, updated_hl)}
+  # The buffer's syntax as it publishes it: the result of `version` of `generation`, parsed from change `parsed`.
+  defp publication(generation, version, parsed, lines) do
+    parse = {generation, version, parsed}
+
+    {:accepted, syntax} =
+      generation |> Syntax.for_registration() |> Syntax.accept_names(parse, ["keyword", "string"])
+
+    {:accepted, syntax} = Syntax.accept_result(syntax, parse, lines, parsed)
+    syntax
   end
 
-  # Correlates the buffer's highlight with a registration, and returns the correlation of its first parse.
-  defp correlated(state, pid) do
-    registered = EventCorrelation.new(make_ref(), 0)
-    current = HighlightSync.get_highlight(state, pid)
-    state = HighlightSync.put_highlight(state, pid, Highlight.correlate(current, registered))
-    {state, %{registered | version: 1}}
+  defp published(buffer, syntax, deltas \\ []),
+    do:
+      {:minga_event, :buffer_syntax_changed,
+       %BufferSyntaxEvent{buffer: buffer, syntax: syntax, deltas: deltas}}
+
+  defp completed(syntax) do
+    {:accepted, completed} = Syntax.accept_completion(syntax, Syntax.parse(syntax))
+    completed
   end
+
+  defp conceals_changed(buffer),
+    do:
+      {:minga_event, :buffer_conceals_changed,
+       %Minga.Events.BufferConcealsChangedEvent{buffer: buffer}}
+
+  # The buffer's syntax after the parse whose records `syntax` holds sent `spans` as its fold ranges and completed.
+  defp folded(syntax, spans) do
+    ranges = Enum.map(spans, fn {first, last} -> FoldRange.new!(first, last) end)
+    {:accepted, syntax} = Syntax.accept_folds(syntax, Syntax.parse(syntax), ranges)
+    completed(syntax)
+  end
+
+  defp spans(ranges), do: Enum.map(ranges, &{&1.start_line, &1.end_line})
+
+  defp window_fold_ranges(state, id),
+    do: spans(HighlightSync.fold_ranges(state, Map.fetch!(state.workspace.windows.map, id)))
+
+  defp suspended_folds(state, id),
+    do: spans(Map.fetch!(state.workspace.windows.map, id).suspended_folds)
+
+  # The active buffer's completed parse with fold ranges `spans`, every one of them closed in the active window.
+  defp closed_fold_state(spans) do
+    state = base_state()
+    buffer = active_buffer(state)
+    id = state.workspace.windows.active
+    {state, generation} = registered(state, buffer)
+    lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+    result = folded(publication(generation, 1, 0, lines), spans)
+    state = apply_message(state, published(buffer, result))
+
+    # The buffer's first copy guessed the change it heard; hearing change 0, as the windows have, confirms it.
+    heard = state |> HighlightSync.get_highlight(buffer) |> Highlight.apply_buffer_change(nil, 0)
+    state = HighlightSync.put_highlight(state, buffer, heard)
+    assert Highlight.folds_settled?(heard)
+
+    windows =
+      MingaEditor.State.Windows.fold_all(
+        state.workspace.windows,
+        id,
+        HighlightSync.parser_fold_ranges(state, buffer)
+      )
+
+    state = %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+    assert closed_folds(state, id) == spans
+    {state, buffer, id, generation, result}
+  end
+
+  defp closed_folds(state, id),
+    do: spans(FoldMap.folds(Map.fetch!(state.workspace.windows.map, id).fold_map))
 
   describe "setup and parser lifecycle" do
-    test "a parser restart forgets the injected regions the old parser reported" do
-      state = base_state()
-      buffer = active_buffer(state)
-
-      state = %{
-        state
-        | parser:
-            ParserState.accept_injection_ranges(state.parser, %{
-              buffer => [:reported_by_old_parser]
-            })
-      }
-
-      {restarted, _effects} =
-        state
-        |> with_highlight(buffer)
-        |> mark_parser_restarting()
-        |> HighlightHandler.handle({:minga_highlight, :parser_restarted})
-
-      assert restarted.parser.injection_ranges == %{}
-    end
-
     test "setup, parser status, eviction, and catch-all messages return the expected effects" do
       state = base_state()
+
+      # Setting up a buffer's highlighting does not ask for semantic tokens.
+      # The language server's synced document does (#4483).
       {_, setup_effects} = HighlightHandler.handle(state, :setup_highlight)
-      assert setup_effects == [{:request_semantic_tokens, active_buffer(state)}]
+      assert setup_effects == []
 
       {crashed, effects} =
-        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_crashed})
+        HighlightHandler.handle(base_state(), {:minga_highlight, {:parser_crashed, 0, []}})
 
       assert crashed.parser.parser_status == :restarting
       assert effects == []
 
       restart_base = base_state()
-
-      restarted_state =
-        restart_base |> with_highlight(active_buffer(restart_base)) |> mark_parser_restarting()
+      buffer = active_buffer(restart_base)
+      {restart_base, _generation} = registered(restart_base, buffer)
+      restarted_state = mark_parser_restarting(restart_base)
 
       {restarted, effects} =
-        HighlightHandler.handle(restarted_state, {:minga_highlight, :parser_restarted})
+        HighlightHandler.handle(
+          restarted_state,
+          {:minga_highlight, {:parser_restarted, 0, [buffer]}}
+        )
 
       assert restarted.parser.parser_status == :available
 
@@ -93,22 +138,14 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
                match?(%MingaEditor.Window.RenderCache{}, window.render_cache)
              end)
 
-      # Every highlight forgets the old parser's versions, so the new parser's first parse is accepted.
-      assert Enum.all?(restarted.parser.highlighting.highlights, fn {_pid, hl} ->
-               hl.completed_parse == nil
-             end)
-
       assert {:log_message, "Parser restarted, syntax highlighting recovered"} in effects
 
       {unavailable, effects} =
-        HighlightHandler.handle(base_state(), {:minga_highlight, :parser_gave_up})
+        HighlightHandler.handle(base_state(), {:minga_highlight, {:parser_unavailable, 0}})
 
+      # The worker's warning is the one *Messages* line, so the status changes without another.
       assert unavailable.parser.parser_status == :unavailable
-
-      assert Enum.any?(effects, fn
-               {:log_message, msg} -> String.contains?(msg, "syntax highlighting disabled")
-               _ -> false
-             end)
+      assert effects == []
 
       {_, headless_effects} = HighlightHandler.handle(base_state(), :evict_parser_trees)
       refute {:evict_parser_trees_timer} in headless_effects
@@ -158,398 +195,87 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end
   end
 
-  describe "highlight metadata" do
-    test "highlight names support active and non-active buffers" do
+  describe "the buffer's published syntax" do
+    test "capture names arrive with the publication, for active and non-active buffers" do
       state = base_state()
       buf = active_buffer(state)
-      state = with_highlight(state, buf)
-
-      {new_state, []} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:highlight_names, buf, ["keyword"]}}
-        )
-
-      assert HighlightSync.get_highlight(new_state, buf).capture_names == {"keyword"}
-
-      {state, other_buf} = state_with_other_buffer(base_state())
+      {state, generation} = registered(state, buf)
+      {state, other_buf} = state_with_other_buffer(state)
       state = with_highlight(state, other_buf)
-
-      {new_state, []} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:highlight_names, other_buf, ["string"]}}
-        )
-
-      assert HighlightSync.get_highlight(new_state, other_buf).capture_names == {"string"}
-    end
-
-    test "an old queued event is rejected after registration presentation replacement" do
-      state = base_state()
-      buffer = active_buffer(state)
-      old_correlation = EventCorrelation.new(make_ref(), 4)
-      current_correlation = EventCorrelation.new(make_ref(), 0)
 
       state =
         state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
+        |> apply_message(published(buf, publication(generation, 1, 0, {""})))
+        |> apply_message(published(other_buf, publication(make_ref(), 1, 0, {""})))
 
-          HighlightSync.put_highlight(
-            state,
-            buffer,
-            Highlight.correlate(current, current_correlation)
-          )
-        end)
-
-      old_event =
-        {:minga_highlight,
-         {:buffer_event, buffer, old_correlation, {:highlight_line_spans, {""}}}}
-
-      assert {^state, []} = HighlightHandler.handle(state, old_event)
-
-      current_event =
-        {:minga_highlight,
-         {:buffer_event, buffer, %{current_correlation | version: 1},
-          {:highlight_line_spans, {""}}}}
-
-      {accepted, effects} = HighlightHandler.handle(state, current_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
-      assert HighlightSync.get_highlight(accepted, buffer).parser_correlation.version == 1
+      for buffer <- [buf, other_buf] do
+        assert Highlight.capture_names(HighlightSync.get_highlight(state, buffer)) ==
+                 {"keyword", "string"}
+      end
     end
 
-    test "queued parser events cannot recreate removed presentation state" do
-      state = base_state()
-      buffer = active_buffer(state)
-      spans = [Span.new(0, 1, 0)]
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:highlight_names, buffer, ["keyword"]}}
-               )
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight,
-                  {:buffer_event, buffer, EventCorrelation.new(make_ref(), 1),
-                   {:highlight_line_spans, {""}}}}
-               )
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:injection_ranges, buffer, []}}
-               )
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:conceal_spans, buffer, spans}}
-               )
-    end
-
-    test "injection ranges update only the public highlight state" do
+    test "a changed store draws a frame for a shown buffer, and asks the active one for prettification" do
       state = base_state()
       buf = active_buffer(state)
-      state = with_highlight(state, buf)
-      ranges = [%{start: 0, end: 10, language: "elixir"}]
+      {state, generation} = registered(state, buf)
+      result = publication(generation, 1, 0, {record(0)})
 
-      {new_state, []} =
-        HighlightHandler.handle(state, {:minga_highlight, {:injection_ranges, buf, ranges}})
-
-      assert new_state.parser.injection_ranges[buf] == ranges
-    end
-
-    test "highlight and conceal spans produce visible-buffer effects and skip invisible buffers" do
-      state = base_state()
-      buf = active_buffer(state)
-      state = with_highlight(state, buf)
-      {state, parse} = correlated(state, buf)
-
-      lines =
-        LineSpansEncoder.encode([Span.new(0, 9, 0), Span.new(10, 15, 1)], "defmodule Foo do")
-
-      {new_state, effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:buffer_event, buf, parse, {:highlight_line_spans, lines}}}
-        )
-
+      {new_state, effects} = HighlightHandler.handle(state, published(buf, result))
       assert Highlight.has_line_spans?(HighlightSync.get_highlight(new_state, buf))
-      assert effects == [{:request_semantic_tokens, buf}, {:prettify_symbols, buf}, :render]
+      assert effects == [{:prettify_symbols, buf}, :render]
 
-      spans = [%{start_byte: 0, end_byte: 5, replacement: ""}]
+      # A completed parse publishes the same records again, which changes no line and draws nothing.
+      {settled, effects} = HighlightHandler.handle(new_state, published(buf, completed(result)))
+      assert effects == []
+      assert Highlight.parse_settled?(HighlightSync.get_highlight(settled, buf))
 
-      {_, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:conceal_spans, buf, spans}})
+      {visible_state, visible_buf} = state_with_visible_other_buffer(base_state())
+      visible_state = with_highlight(visible_state, visible_buf)
 
-      assert effects == [{:conceal_spans, buf, spans}, :render]
+      assert {_, [:render]} =
+               HighlightHandler.handle(
+                 visible_state,
+                 published(visible_buf, publication(make_ref(), 1, 0, {record(0)}))
+               )
 
-      # A buffer no window shows still takes its conceals, without a frame.
       {hidden_state, hidden_buf} = state_with_other_buffer(base_state())
       hidden_state = with_highlight(hidden_state, hidden_buf)
 
-      dispatch_state =
-        HighlightHandler.dispatch(
-          hidden_state,
-          {:minga_highlight, {:conceal_spans, hidden_buf, spans}}
-        )
-
-      [conceal] = Buffer.decorations(hidden_buf).conceal_ranges
-
-      assert dispatch_state == hidden_state
-      assert conceal.start_pos == {0, 0}
-      assert conceal.end_pos == {0, 5}
-      assert conceal.replacement == nil
-      assert conceal.group == :ts_conceal
-
-      {visible_state, visible_buf} = state_with_visible_other_buffer(base_state())
-
-      {visible_state, visible_parse} =
-        visible_state |> with_highlight(visible_buf) |> correlated(visible_buf)
-
-      assert {_, [{:request_semantic_tokens, ^visible_buf}, :render]} =
-               HighlightHandler.handle(
-                 visible_state,
-                 {:minga_highlight,
-                  {:buffer_event, visible_buf, visible_parse, {:highlight_line_spans, {""}}}}
-               )
-
-      {state, other_buf} = state_with_other_buffer(base_state())
-      {state, other_parse} = state |> with_highlight(other_buf) |> correlated(other_buf)
-
       assert {_, []} =
                HighlightHandler.handle(
-                 state,
-                 {:minga_highlight,
-                  {:buffer_event, other_buf, other_parse, {:highlight_line_spans, {""}}}}
+                 hidden_state,
+                 published(hidden_buf, publication(make_ref(), 1, 0, {record(0)}))
                )
     end
-  end
 
-  describe "conceal spans" do
-    test "a parse result places conceals without the Editor reading the buffer, at the positions it used to" do
-      content = "héllo wörld\n\n  ünïcode → line\nlast"
-      buf = start_supervised!({Minga.Buffer.Process, content: content}, id: :conceal_buffer)
-      state = with_highlight(base_state(), buf)
-      size = byte_size(content)
-      second_line = byte_size("héllo wörld\n\n")
-
-      spans = [
-        %{start_byte: 1, end_byte: 3, replacement: "e"},
-        %{start_byte: 7, end_byte: 13, replacement: ""},
-        %{start_byte: second_line + 2, end_byte: second_line + 9, replacement: "u"},
-        %{start_byte: size - 2, end_byte: size, replacement: "·"},
-        %{start_byte: size + 3, end_byte: size + 5, replacement: "x"}
-      ]
-
-      calls =
-        trace_buffer_calls(buf, fn ->
-          HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, buf, spans}})
-        end)
-
-      refute :content in calls
-      assert [{:batch_decorations_by_byte, _fun}] = calls
-
-      lines = String.split(content, "\n")
-
-      expected =
-        Enum.map(spans, fn span ->
-          {Minga.Core.Unicode.position_at_byte_offset(lines, span.start_byte),
-           Minga.Core.Unicode.position_at_byte_offset(lines, span.end_byte),
-           if(span.replacement == "", do: nil, else: span.replacement)}
-        end)
-
-      placed =
-        Enum.map(Buffer.decorations(buf).conceal_ranges, fn conceal ->
-          assert conceal.group == :ts_conceal
-          {conceal.start_pos, conceal.end_pos, conceal.replacement}
-        end)
-
-      assert Enum.sort(placed) == Enum.sort(expected)
-    end
-  end
-
-  describe "fold ranges (#4314)" do
-    test "fold ranges for a shown buffer schedule a frame, so the gutter draws them without a key press" do
-      state = base_state()
-      buf = active_buffer(state)
-
-      correlation = EventCorrelation.new(make_ref(), 1)
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:buffer_event, buf, correlation, {:fold_ranges, [{0, 5}]}}}
-               )
-
-      {_state, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:fold_ranges, buf, [{0, 5}]}})
-
-      assert :render in effects
-    end
-
-    test "fold ranges a parse computed before a newer change to the buffer are ignored and draw no frame" do
+    test "the same result published again is compared line by line and finds nothing changed" do
       state = base_state()
       buffer = active_buffer(state)
-      registered = EventCorrelation.new(make_ref(), 0)
+      {state, generation} = registered(state, buffer)
+      lines = {record(2), ""}
 
-      state =
-        state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
-          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
-        end)
-
-      change = %Minga.Events.BufferChangedEvent{buffer: buffer, source: :user, sequence: 2}
-
-      {windows, false} =
-        MingaEditor.State.Windows.apply_buffer_change(state.workspace.windows, change)
-
-      state = %{
-        state
-        | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)
-      }
-
-      ranges = fn sequence ->
-        parse = %{registered | version: sequence, sequence: sequence}
-        {:minga_highlight, {:buffer_event, buffer, parse, {:fold_ranges, [{0, 5}]}}}
-      end
-
-      {stale_state, effects} = HighlightHandler.handle(state, ranges.(1))
-      refute :render in effects
-      assert active_window(stale_state).fold_ranges == []
-
-      {current_state, effects} = HighlightHandler.handle(stale_state, ranges.(2))
-      assert :render in effects
-      assert [%{start_line: 0, end_line: 5}] = active_window(current_state).fold_ranges
-    end
-
-    test "every window that shows the buffer takes its fold ranges, the active one or not" do
-      {state, other_buf} = state_with_visible_other_buffer(base_state())
-
-      {new_state, effects} =
-        HighlightHandler.handle(state, {:minga_highlight, {:fold_ranges, other_buf, [{0, 5}]}})
-
-      assert :render in effects
-
-      assert [%{start_line: 0, end_line: 5}] =
-               Map.fetch!(new_state.workspace.windows.map, 2).fold_ranges
-
-      assert active_window(new_state).fold_ranges == []
-    end
-
-    test "a parse settles only when parse_complete follows its spans and fold ranges" do
-      state = base_state()
-      buffer = active_buffer(state)
-      registered = EventCorrelation.new(make_ref(), 0)
-      parse = %{registered | version: 7}
-
-      state =
-        state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
-          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
-        end)
-
-      span_event =
-        {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, {""}}}}
-
-      {state, effects} = HighlightHandler.handle(state, span_event)
-      assert effects == [{:request_semantic_tokens, buffer}, {:prettify_symbols, buffer}, :render]
-
-      assert %{parser_correlation: ^parse} = HighlightSync.get_highlight(state, buffer)
-
-      refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
-
-      fold_event = {:minga_highlight, {:buffer_event, buffer, parse, {:fold_ranges, [{0, 5}]}}}
-      {state, effects} = HighlightHandler.handle(state, fold_event)
-      assert :render in effects
-      refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
-
-      {state, []} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:buffer_event, buffer, parse, :parse_complete}}
-        )
-
-      assert Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
-      assert [%{start_line: 0, end_line: 5}] = active_window(state).fold_ranges
-
-      # The next parse's spans unsettle it again until that parse completes.
-      {state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight,
-           {:buffer_event, buffer, %{parse | version: 8}, {:highlight_line_spans, {""}}}}
-        )
-
-      refute Highlight.parse_settled?(HighlightSync.get_highlight(state, buffer))
-    end
-
-    test "a parse result is one line spans event, which draws the frame and asks for what new spans need" do
-      state = base_state()
-      buffer = active_buffer(state)
-      registered = EventCorrelation.new(make_ref(), 0)
-      parse = %{registered | version: 3}
-      record = <<0::32, 2::32, 2::32, 0::16, 0::16, 0::16, 0::8>>
-
-      state =
-        state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
-          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
-        end)
-
-      line_event =
-        {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, {record, ""}}}}
-
-      {state, line_effects} = HighlightHandler.handle(state, line_event)
+      state = apply_message(state, published(buffer, publication(generation, 3, 0, lines)))
       highlight = HighlightSync.get_highlight(state, buffer)
+      assert Highlight.matches?(highlight, 0)
 
-      assert line_effects == [
-               {:request_semantic_tokens, buffer},
-               {:prettify_symbols, buffer},
-               :render
-             ]
+      {again, [_prettify, :render]} =
+        HighlightHandler.handle(state, published(buffer, publication(generation, 4, 0, lines)))
 
-      assert highlight.parser_correlation == parse
-      assert Highlight.has_line_spans?(highlight)
-      assert Highlight.syntax_matches?(highlight, parse.sequence)
-
-      # The same line spans again are accepted, compared, and find nothing changed.
-      {again, [_semantic, _prettify, :render]} = HighlightHandler.handle(state, line_event)
       again = HighlightSync.get_highlight(again, buffer)
       assert Highlight.lines_changed_since(again, Highlight.cursor(highlight)) == []
     end
 
-    test "an empty line spans result alone clears a buffer's highlights and draws a frame" do
+    test "a result with no records withdraws the buffer's colors and repaints every line" do
       state = base_state()
       buffer = active_buffer(state)
-      {state, parse} = state |> with_highlight(buffer) |> correlated(buffer)
-      lines = LineSpansEncoder.encode([Span.new(0, 3, 0)], "def x")
+      {state, generation} = registered(state, buffer)
 
-      {state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, lines}}}
-        )
-
+      state = apply_message(state, published(buffer, publication(generation, 1, 0, {record(0)})))
       highlighted = HighlightSync.get_highlight(state, buffer)
       assert Highlight.has_line_spans?(highlighted)
 
       {state, effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight,
-           {:buffer_event, buffer, %{parse | version: 2}, {:highlight_line_spans, {}}}}
-        )
+        HighlightHandler.handle(state, published(buffer, publication(generation, 2, 0, {})))
 
       cleared = HighlightSync.get_highlight(state, buffer)
       refute Highlight.has_line_spans?(cleared)
@@ -557,265 +283,415 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
       assert Highlight.lines_changed_since(cleared, Highlight.cursor(highlighted)) == :all
     end
 
-    test "line spans for a buffer no window shows draw no frame" do
-      {state, hidden} = state_with_other_buffer(base_state())
-      registered = EventCorrelation.new(make_ref(), 0)
-
-      state =
-        state
-        |> with_highlight(hidden)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, hidden)
-          HighlightSync.put_highlight(state, hidden, Highlight.correlate(current, registered))
-        end)
-
-      line_event =
-        {:minga_highlight,
-         {:buffer_event, hidden, %{registered | version: 1}, {:highlight_line_spans, {""}}}}
-
-      {state, effects} = HighlightHandler.handle(state, line_event)
-
-      assert effects == []
-      assert Highlight.syntax_matches?(HighlightSync.get_highlight(state, hidden), 0)
-    end
-
-    test "a parse_complete from another registration generation is dropped" do
+    # The buffer queued the :buffer_changed of an edit before it published a result parsed from that edit's text.
+    test "a publication racing a deferred buffer change ends with the right colors on every line" do
       state = base_state()
       buffer = active_buffer(state)
-      registered = EventCorrelation.new(make_ref(), 0)
+      {state, generation} = registered(state, buffer)
+      line_break = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
 
       state =
-        state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
-          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
+        apply_message(
+          state,
+          published(buffer, publication(generation, 1, 0, {record(0), record(1)}))
+        )
+
+      # The next result was parsed from change 1, the line break; a second line break followed before it published.
+      racing = publication(generation, 2, 1, {"", record(1), record(0)})
+      state = apply_message(state, published(buffer, racing, [line_break]))
+
+      state =
+        Enum.reduce([1, 2], state, fn sequence, state ->
+          highlight =
+            state
+            |> HighlightSync.get_highlight(buffer)
+            |> Highlight.apply_buffer_change(line_break, sequence)
+
+          HighlightSync.put_highlight(state, buffer, highlight)
         end)
 
-      foreign = EventCorrelation.new(make_ref(), 1)
+      highlight = HighlightSync.get_highlight(state, buffer)
+      assert highlight.pending == nil
+      assert capture_ids(highlight, 4) == [nil, nil, 1, 0]
+    end
+
+    test "a publication for a buffer the Editor has no highlight for changes nothing" do
+      state = base_state()
+      buffer = active_buffer(state)
 
       assert {^state, []} =
                HighlightHandler.handle(
                  state,
-                 {:minga_highlight, {:buffer_event, buffer, foreign, :parse_complete}}
+                 published(buffer, publication(make_ref(), 1, 0, {""}))
                )
     end
 
-    test "fold ranges from a parse an edit has superseded do not apply" do
-      state = base_state()
-      buffer = active_buffer(state)
-      registered = EventCorrelation.new(make_ref(), 0)
-
-      state =
-        state
-        |> with_highlight(buffer)
-        |> then(fn state ->
-          current = HighlightSync.get_highlight(state, buffer)
-          HighlightSync.put_highlight(state, buffer, Highlight.correlate(current, registered))
-        end)
-
-      # The edit's parse (version 2) has completed; a late result of the parse before the edit (version 1) arrives.
-      {state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight,
-           {:buffer_event, buffer, %{registered | version: 2}, {:fold_ranges, [{0, 3}]}}}
-        )
-
-      {state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight,
-           {:buffer_event, buffer, %{registered | version: 2}, {:highlight_line_spans, {""}}}}
-        )
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight,
-                  {:buffer_event, buffer, %{registered | version: 1}, {:fold_ranges, [{0, 9}]}}}
-               )
-
-      assert [%{start_line: 0, end_line: 3}] = active_window(state).fold_ranges
-    end
-  end
-
-  describe "window metadata" do
-    test "fold ranges update the active window and ignore invisible buffers" do
+    test "the buffer's changed conceals draw a frame when a window shows the buffer, and none otherwise" do
       state = base_state()
       buf = active_buffer(state)
 
-      {new_state, _effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:fold_ranges, buf, [{0, 5}, {10, 15}]}}
-        )
+      assert {^state, [:render]} = HighlightHandler.handle(state, conceals_changed(buf))
 
-      assert Enum.count(active_window(new_state).fold_ranges) == 2
+      {hidden_state, hidden_buf} = state_with_other_buffer(base_state())
 
-      {other_state, other_buf} = state_with_other_buffer(base_state())
-
-      assert {^other_state, []} =
-               HighlightHandler.handle(
-                 other_state,
-                 {:minga_highlight, {:fold_ranges, other_buf, [{0, 5}]}}
-               )
+      assert {^hidden_state, []} =
+               HighlightHandler.handle(hidden_state, conceals_changed(hidden_buf))
     end
   end
 
-  # The parser manager's quarantine (#4476): a buffer the parser died on paints without syntax, and its next result,
-  # from a restarted parser whose versions start again at 1, paints again.
-  describe "a buffer held out of parsing" do
-    # {case, buffer changes the editor applied after the stored result at sequence 3}
+  describe "fold ranges (#4314)" do
+    test "a completed parse that brings fold ranges draws a frame, so the gutter draws them without a key press" do
+      state = base_state()
+      buf = active_buffer(state)
+      {state, generation} = registered(state, buf)
+      result = publication(generation, 1, 0, {record(0), "", ""})
+
+      state = apply_message(state, published(buf, result))
+      {state, effects} = HighlightHandler.handle(state, published(buf, folded(result, [{0, 2}])))
+
+      assert effects == [:render]
+      assert window_fold_ranges(state, state.workspace.windows.active) == [{0, 2}]
+
+      # The same ranges published again draw nothing.
+      assert {_state, []} =
+               HighlightHandler.handle(state, published(buf, folded(result, [{0, 2}])))
+    end
+
+    test "every window that shows the buffer folds by the copy's ranges, a window shown later at once" do
+      {state, other_buf} = state_with_visible_other_buffer(base_state())
+      {state, generation} = registered(state, other_buf)
+      result = folded(publication(generation, 1, 0, {record(0), "", ""}), [{0, 2}])
+
+      {state, effects} = HighlightHandler.handle(state, published(other_buf, result))
+      assert :render in effects
+      assert window_fold_ranges(state, 2) == [{0, 2}]
+      assert window_fold_ranges(state, state.workspace.windows.active) == []
+
+      # A split that starts showing the buffer folds by the same ranges without waiting for a parse.
+      split = Window.new(3, other_buf, 24, 80)
+      assert spans(HighlightSync.fold_ranges(state, split)) == [{0, 2}]
+    end
+
+    test "new fold ranges keep each showing window's closed folds that still match, and open the rest" do
+      state = base_state()
+      buf = active_buffer(state)
+      id = state.workspace.windows.active
+      {state, generation} = registered(state, buf)
+      first = folded(publication(generation, 1, 0, {record(0), "", "", "", ""}), [{0, 1}, {2, 4}])
+      state = apply_message(state, published(buf, first))
+
+      windows =
+        state.workspace.windows
+        |> MingaEditor.State.Windows.fold_at(id, 0, HighlightSync.parser_fold_ranges(state, buf))
+        |> MingaEditor.State.Windows.fold_at(id, 3, HighlightSync.parser_fold_ranges(state, buf))
+
+      state = %{
+        state
+        | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)
+      }
+
+      assert closed_folds(state, id) == [{0, 1}, {2, 4}]
+
+      # The next parse reports lines 2 to 4 still, and no longer lines 0 to 1.
+      second = folded(publication(generation, 2, 0, {record(0), "", "", "", ""}), [{2, 4}])
+      state = apply_message(state, published(buf, second))
+      assert closed_folds(state, id) == [{2, 4}]
+    end
+  end
+
+  # The parser manager's syntax off (#4553): the buffer withdraws its syntax, with every output of its parses, and
+  # publishes that.
+  describe "a buffer with syntax off" do
+    # {case, buffer changes the Editor followed after the stored result at sequence 3}
     @store_cases [
-      {"the store at the result's sequence", []},
-      {"the store ahead of what the manager knew, after edits it had not seen", [4, 5, 6]}
+      {"the copy at the result's sequence", []},
+      {"the copy ahead of the result, after edits", [4, 5, 6]}
     ]
 
     for {name, changes} <- @store_cases do
       @tag changes: changes
-      test "is painted with no syntax records after the restart: #{name}", %{changes: changes} do
-        {state, buffer, generation} = highlighted_state()
+      test "is painted with no syntax records once the withdrawn syntax is published: #{name}",
+           %{changes: changes} do
+        {state, buffer, generation, result} = highlighted_state()
         state = apply_changes(state, buffer, changes)
+        {:ok, cleared} = Syntax.clear_syntax(result, generation)
 
         {state, effects} =
           state
-          |> apply_message({:minga_highlight, :parser_crashed})
-          |> apply_message({:minga_highlight, :parser_restarted})
-          |> HighlightHandler.handle(
-            {:minga_highlight, {:syntax_unavailable, buffer, generation}}
-          )
+          |> apply_message({:minga_highlight, {:parser_crashed, 0, [buffer]}})
+          |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
+          |> HighlightHandler.handle(published(buffer, cleared, :unavailable))
 
         highlight = HighlightSync.get_highlight(state, buffer)
         refute Highlight.has_line_spans?(highlight)
-        assert [{"abc", _face}] = Highlight.styles_for_line(highlight, 0, "abc", 0, nil)
+        assert [{"abc", _face}] = Highlight.styles_for_line(highlight, 0, "abc", nil)
         assert Highlight.parse_settled?(highlight)
+        assert {:prettify_symbols, buffer} in effects
         assert :render in effects
       end
     end
 
-    test "loses the fold ranges, tree-sitter conceals and injected regions of its old parses" do
-      {state, buffer, generation} = highlighted_state()
-      regions = [%{start: 0, end: 1, language: "elixir"}]
+    test "loses the fold ranges of its old parses, and draws its closed folds open until a parse names them again" do
+      {state, buffer, id, generation, result} = closed_fold_state([{0, 1}])
 
-      state =
-        state
-        |> apply_message({:minga_highlight, {:fold_ranges, buffer, [{0, 1}]}})
-        |> apply_message({:minga_highlight, {:injection_ranges, buffer, regions}})
+      {:ok, cleared} = Syntax.clear_syntax(result, generation)
+      {state, effects} = HighlightHandler.handle(state, published(buffer, cleared, :unavailable))
 
-      assert [_fold] = active_window(state).fold_ranges
-      assert state.parser.injection_ranges[buffer] == regions
-
-      {state, effects} =
-        HighlightHandler.handle(
-          state,
-          {:minga_highlight, {:syntax_unavailable, buffer, generation}}
-        )
-
-      assert active_window(state).fold_ranges == []
-      refute Map.has_key?(state.parser.injection_ranges, buffer)
-
-      # An empty conceal list replaces the buffer's tree-sitter conceal group with nothing.
-      assert {:conceal_spans, buffer, []} in effects
-      assert {:prettify_symbols, buffer} in effects
+      assert window_fold_ranges(state, id) == []
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == [{0, 1}]
       assert :render in effects
+
+      # Syntax on again is a new registration, and its first parse reports the same range: the fold closes again.
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      reparsed = folded(publication(generation, 1, 0, {record(0), ""}), [{0, 1}])
+      state = apply_message(state, published(buffer, reparsed))
+      assert closed_folds(state, id) == [{0, 1}]
+      assert suspended_folds(state, id) == []
     end
 
-    test "the conceal effect it returns removes the buffer's tree-sitter conceals" do
+    test "a withdrawn syntax published for a buffer no window shows clears its prettify conceals" do
       {state, hidden} = state_with_other_buffer(base_state())
-      state = with_highlight(state, hidden)
-      conceal = %{start_byte: 0, end_byte: 1, replacement: ""}
+      {state, generation} = registered(state, hidden)
+      result = publication(generation, 1, 0, {record(0)})
+      state = apply_message(state, published(hidden, result))
+      {:ok, cleared} = Syntax.clear_syntax(result, generation)
 
-      state =
-        HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, hidden, [conceal]}})
-
-      assert [%{group: :ts_conceal}] = Buffer.decorations(hidden).conceal_ranges
-
-      HighlightHandler.dispatch(state, {:minga_highlight, {:conceal_spans, hidden, []}})
-      assert Buffer.decorations(hidden).conceal_ranges == []
+      {_state, effects} = HighlightHandler.handle(state, published(hidden, cleared, :unavailable))
+      assert effects == [{:prettify_symbols, hidden}]
     end
 
-    test "an empty parse result behind the store is dropped, which is why quarantine is its own signal" do
-      {state, buffer, generation} = highlighted_state()
+    test "its next result from the restarted parser is adopted and painted" do
+      {state, buffer, generation, result} = highlighted_state()
       state = apply_changes(state, buffer, [4, 5])
-      empty = EventCorrelation.new(generation, 0, 4)
+      {:ok, cleared} = Syntax.clear_syntax(result, generation)
 
       state =
         state
-        |> apply_message({:minga_highlight, :parser_restarted})
-        |> apply_message(
-          {:minga_highlight, {:buffer_event, buffer, empty, {:highlight_line_spans, {}}}}
-        )
-
-      assert Highlight.has_line_spans?(HighlightSync.get_highlight(state, buffer))
-    end
-
-    test "a signal for another registration generation changes nothing" do
-      {state, buffer, _generation} = highlighted_state()
-      before = HighlightSync.get_highlight(state, buffer)
-
-      assert {^state, []} =
-               HighlightHandler.handle(
-                 state,
-                 {:minga_highlight, {:syntax_unavailable, buffer, make_ref()}}
-               )
-
-      assert HighlightSync.get_highlight(state, buffer) == before
-    end
-
-    test "its next result from the restarted parser, at version 1, is installed and painted" do
-      {state, buffer, generation} = highlighted_state()
-      state = apply_changes(state, buffer, [4, 5])
-
-      state =
-        state
-        |> apply_message({:minga_highlight, :parser_restarted})
-        |> apply_message({:minga_highlight, {:syntax_unavailable, buffer, generation}})
+        |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
+        |> apply_message(published(buffer, cleared, :unavailable))
 
       refute Highlight.has_line_spans?(HighlightSync.get_highlight(state, buffer))
 
       # The edit that released it is sequence 6, and the restarted parser's first parse reads it.
       state = apply_changes(state, buffer, [6])
-      assert_result_installed(state, buffer, EventCorrelation.new(generation, 1, 6))
+
+      {state, effects} =
+        HighlightHandler.handle(
+          state,
+          published(buffer, publication(generation, 1, 6, {record(1)}))
+        )
+
+      highlight = HighlightSync.get_highlight(state, buffer)
+      assert Highlight.has_line_spans?(highlight)
+      assert Highlight.matches?(highlight, 6)
+      assert :render in effects
+    end
+  end
+
+  # AC 1 of #4569: a reparse of the same text keeps the user's closed folds whose ranges still match, whatever withdrew
+  # the old ranges in between; AC 3: no range of the old parse is shown meanwhile.
+  describe "closed folds across a new registration or a parser restart" do
+    for transition <- [:registration, :restart] do
+      @tag transition: transition
+      test "a reparse of the same text closes the fold again: #{transition}", %{
+        transition: transition
+      } do
+        {state, buffer, id, generation, result} = closed_fold_state([{0, 1}, {2, 3}])
+
+        {withdrawn, generation} =
+          case transition do
+            :registration -> {Syntax.for_registration(make_ref()), nil}
+            :restart -> {Syntax.reset_parser_version(result), generation}
+          end
+
+        state = apply_message(state, published(buffer, withdrawn))
+        assert window_fold_ranges(state, id) == []
+        assert closed_folds(state, id) == []
+
+        generation = generation || Syntax.parser_generation(withdrawn)
+
+        # The reparse reports the first range only.
+        reparsed = folded(publication(generation, 1, 0, {record(0), "", "", ""}), [{0, 1}])
+        state = apply_message(state, published(buffer, reparsed))
+        assert closed_folds(state, id) == [{0, 1}]
+        assert suspended_folds(state, id) == []
+      end
+    end
+
+    # The user types `O` above the fold while the new registration's first parse is in flight. The buffer handles the
+    # edit before the queued parse output, so both publications carry the edit's delta and reach the Editor before the
+    # edit's :buffer_changed does.
+    test "an edit racing the first parse moves the fold once, and the parse closes it again" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      assert closed_folds(state, id) == []
+
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy's ranges describe the text the window's folds have followed, so the fold closes again at once.
+      assert closed_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      assert closed_folds(state, id) == [{11, 21}]
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
+    # The buffer was evicted while hidden, so the copy that shows it again has no predecessor and must guess the change
+    # it heard. The same edit races its first parse.
+    test "an edit racing the first parse of a copy with no predecessor never drops the closed fold" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{10, 20}])
+
+      # Eviction drops the copy; showing the buffer again installs a new one.
+      state = %{state | parser: ParserState.retire_buffer(state.parser, buffer)}
+
+      state =
+        HighlightSync.put_highlight(state, buffer, Highlight.from_theme(state.appearance.theme))
+
+      assert closed_folds(state, id) == [{10, 20}]
+
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+      opened_above = Minga.Buffer.EditDelta.insertion(0, {5, 0}, "\n", {6, 0})
+      lines = List.to_tuple([record(0) | List.duplicate("", 3)])
+      parse = publication(generation, 1, 0, lines)
+      state = apply_message(state, published(buffer, parse, [opened_above]))
+      state = apply_message(state, published(buffer, folded(parse, [{10, 20}]), [opened_above]))
+
+      # The copy guessed it heard the edit; the window has not. The fold waits open instead of being dropped.
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == [{10, 20}]
+
+      change = %Minga.Events.BufferChangedEvent{
+        buffer: buffer,
+        source: :user,
+        sequence: 1,
+        delta: opened_above
+      }
+
+      {state, _effects} =
+        MingaEditor.Handlers.FileEventHandler.handle(
+          state,
+          {:minga_event, :buffer_changed, change}
+        )
+
+      # Hearing the edit confirms the guess, and the settled ranges close the moved fold again.
+      assert closed_folds(state, id) == [{11, 21}]
+      assert suspended_folds(state, id) == []
+      assert window_fold_ranges(state, id) == [{11, 21}]
+    end
+
+    test "a file type change whose ranges do not name the fold opens it for good" do
+      {state, buffer, id, _generation, _result} = closed_fold_state([{0, 1}])
+      generation = make_ref()
+      state = apply_message(state, published(buffer, Syntax.for_registration(generation)))
+
+      other_language = folded(publication(generation, 1, 0, {record(0), "", ""}), [{0, 2}])
+      state = apply_message(state, published(buffer, other_language))
+      assert closed_folds(state, id) == []
+      assert suspended_folds(state, id) == []
+      assert window_fold_ranges(state, id) == [{0, 2}]
     end
   end
 
   describe "a parser restart" do
-    test "accepts the new parser's first result, at version 1, for a buffer that kept its highlighting" do
-      {state, buffer, generation} = highlighted_state()
-      state = apply_changes(state, buffer, [4])
-      state = apply_message(state, {:minga_highlight, :parser_restarted})
+    test "drops the old program's fold ranges, and takes the new program's first ones, at version 1" do
+      state = base_state()
+      buffer = active_buffer(state)
+      id = state.workspace.windows.active
+      {state, generation} = registered(state, buffer)
+      result = folded(publication(generation, 4, 0, {record(0), ""}), [{0, 1}])
+      state = apply_message(state, published(buffer, result))
+      assert window_fold_ranges(state, id) == [{0, 1}]
 
-      assert_result_installed(state, buffer, EventCorrelation.new(generation, 1, 4))
+      restarted = Syntax.reset_parser_version(result)
+
+      state =
+        state
+        |> apply_message({:minga_highlight, {:parser_restarted, 0, [buffer]}})
+        |> apply_message(published(buffer, restarted))
+
+      assert window_fold_ranges(state, id) == []
+
+      {:accepted, first} = Syntax.accept_result(restarted, {generation, 1, 0}, {record(0), ""}, 0)
+      state = apply_message(state, published(buffer, folded(first, [{0, 1}])))
+      assert window_fold_ranges(state, id) == [{0, 1}]
     end
   end
 
-  # An active buffer whose parser registration `generation` delivered one result (version 4, sequence 3) with a
-  # record on line 0.
+  # Each parser program of the pool reports its own crashes and restarts (#4560).
+  describe "a pool of parser programs" do
+    test "a restart leaves the buffers of the other programs as they are" do
+      {state, buffer, _generation, _result} = highlighted_state()
+      {state, other} = state_with_other_buffer(state)
+      {state, _other_generation} = registered(state, other)
+
+      kept = HighlightSync.get_highlight(state, other)
+
+      state =
+        state
+        |> apply_message({:minga_highlight, {:parser_crashed, 1, [buffer]}})
+        |> apply_message({:minga_highlight, {:parser_restarted, 1, [buffer]}})
+
+      assert HighlightSync.get_highlight(state, other) == kept
+    end
+
+    # {events in order, the status the status bar shows}
+    @status_cases [
+      {[], :available},
+      {[{:parser_crashed, 1, []}], :restarting},
+      {[{:parser_crashed, 1, []}, {:parser_restarted, 1, []}], :available},
+      {[{:parser_crashed, 0, []}, {:parser_unavailable, 1}], :unavailable},
+      {[{:parser_unavailable, 1}, {:parser_crashed, 0, []}, {:parser_restarted, 0, []}],
+       :unavailable},
+      {[{:parser_crashed, 0, []}, {:parser_crashed, 2, []}, {:parser_restarted, 0, []}],
+       :restarting}
+    ]
+
+    for {{events, expected}, index} <- Enum.with_index(@status_cases) do
+      @tag events: events, expected: expected
+      test "the status bar shows the worst program's status, case #{index}: #{expected}", ctx do
+        state =
+          Enum.reduce(ctx.events, base_state(), &apply_message(&2, {:minga_highlight, &1}))
+
+        assert state.parser.parser_status == ctx.expected
+      end
+    end
+  end
+
+  # An active buffer whose parser registration `generation` published one completed result (version 4, sequence 3)
+  # with a record on line 0.
   defp highlighted_state do
     state = base_state()
     buffer = active_buffer(state)
-    generation = make_ref()
-    parse = EventCorrelation.new(generation, 4, 3)
-
-    state =
-      state
-      |> with_highlight(buffer)
-      |> then(fn state ->
-        current = HighlightSync.get_highlight(state, buffer)
-        correlated = Highlight.correlate(current, EventCorrelation.new(generation, 0))
-        HighlightSync.put_highlight(state, buffer, correlated)
-      end)
-      |> apply_message(
-        {:minga_highlight, {:buffer_event, buffer, parse, {:highlight_line_spans, {record(0)}}}}
-      )
-      |> apply_message({:minga_highlight, {:buffer_event, buffer, parse, :parse_complete}})
+    {state, generation} = registered(state, buffer)
+    result = completed(publication(generation, 4, 3, {record(0)}))
+    state = apply_changes(state, buffer, [1, 2, 3])
+    state = apply_message(state, published(buffer, result))
 
     assert Highlight.has_line_spans?(HighlightSync.get_highlight(state, buffer))
-    {state, buffer, generation}
+    {state, buffer, generation, result}
   end
 
-  # The buffer changes the Editor applies to the line store, each typing one character on line 0.
+  # The buffer changes the Editor's copy follows, each typing one character on line 0.
   defp apply_changes(state, buffer, sequences) do
     Enum.reduce(sequences, state, fn sequence, state ->
       delta = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "x", {0, 1})
@@ -829,55 +705,21 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     end)
   end
 
-  defp assert_result_installed(state, buffer, correlation) do
-    {state, effects} =
-      HighlightHandler.handle(
-        state,
-        {:minga_highlight,
-         {:buffer_event, buffer, correlation, {:highlight_line_spans, {record(1)}}}}
-      )
-
-    highlight = HighlightSync.get_highlight(state, buffer)
-    assert Highlight.has_line_spans?(highlight)
-    assert Highlight.syntax_matches?(highlight, correlation.sequence)
-    assert :render in effects
-  end
-
   defp record(capture_id), do: <<0::32, 1::32, 1::32, capture_id::16, 0::16, 0::16, 0::8>>
+
+  defp capture_ids(highlight, count) do
+    for line <- 0..(count - 1) do
+      case Syntax.records(Highlight.syntax(highlight), line) do
+        [record | _] -> record.capture_id
+        [] -> nil
+      end
+    end
+  end
 
   defp active_buffer(state), do: state.workspace.buffers.active
 
   # Applies the state transition only; the effects (rendering, logs) are not under test.
   defp apply_message(state, message), do: state |> HighlightHandler.handle(message) |> elem(0)
-
-  # Returns the calls the buffer process received while `fun` ran.
-  defp trace_buffer_calls(buffer, fun) do
-    :erlang.trace(buffer, true, [:receive, {:tracer, self()}])
-
-    try do
-      fun.()
-      delivery_ref = :erlang.trace_delivered(buffer)
-      assert_receive {:trace_delivered, ^buffer, ^delivery_ref}
-      drain_buffer_calls(buffer, [])
-    after
-      :erlang.trace(buffer, false, [:receive])
-    end
-  end
-
-  defp drain_buffer_calls(buffer, acc) do
-    receive do
-      {:trace, ^buffer, :receive, {:"$gen_call", _from, message}} ->
-        drain_buffer_calls(buffer, [message | acc])
-
-      {:trace, ^buffer, :receive, _message} ->
-        drain_buffer_calls(buffer, acc)
-    after
-      0 -> Enum.reverse(acc)
-    end
-  end
-
-  defp active_window(state),
-    do: Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
 
   defp state_with_other_buffer(state) do
     {:ok, other_buf} = Minga.Buffer.Process.start_link(content: "other")
@@ -897,19 +739,6 @@ defmodule MingaEditor.Handlers.HighlightHandlerTest do
     {%{state | workspace: %{state.workspace | windows: windows}}, other_buf}
   end
 
-  defp mark_parser_restarting(state) do
-    buf = active_buffer(state)
-    hl = state.parser.highlighting
-    buf_hl = Map.fetch!(hl.highlights, buf)
-
-    completed = Highlight.complete_parse(buf_hl, EventCorrelation.new(make_ref(), 3))
-    updated_hl = %{hl | highlights: Map.put(hl.highlights, buf, completed)}
-
-    parser =
-      state.parser
-      |> ParserState.accept_highlighting(updated_hl)
-      |> ParserState.report_status(:restarting)
-
-    %{state | parser: parser}
-  end
+  defp mark_parser_restarting(state),
+    do: %{state | parser: ParserState.report_status(state.parser, :restarting)}
 end

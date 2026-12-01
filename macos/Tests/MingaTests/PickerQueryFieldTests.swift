@@ -53,6 +53,28 @@ struct PickerQueryFieldTests {
         #expect(editor.selectedRange() == NSRange(location: 1, length: 2))
     }
 
+    @Test("the picker field sends Control-Q before Cocoa can consume it")
+    func forwardsBoundControlQ() throws {
+        let recorder = LocalActionRecorder<PickerQueryField.Action>()
+        let quickfix = KeyPressIdentity(codepoint: 113, modifiers: 0x02)
+        let style = InlineEditFieldStyle(textColor: .primary, selectionBackgroundColor: .accentColor, selectionForegroundColor: .primary, insertionPointColor: .accentColor)
+        let coordinator = PickerQueryField.Coordinator(sendAction: recorder.handler, style: style, binds: { $0 == quickfix })
+        let field = PickerNSTextField()
+        field.delegate = coordinator
+        let editor = try #require(field.cell?.fieldEditor(for: field))
+        editor.string = "trial"
+        editor.setSelectedRange(NSRange(location: 1, length: 2))
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 1,
+                                                 windowNumber: 0, context: nil, characters: "\u{11}", charactersIgnoringModifiers: "q",
+                                                 isARepeat: false, keyCode: 12))
+
+        editor.keyDown(with: event)
+
+        #expect(recorder.actions == [.keyPress(codepoint: 113, modifiers: 0x02)])
+        #expect(editor.string == "trial")
+        #expect(editor.selectedRange() == NSRange(location: 1, length: 2))
+    }
+
     @Test("the native field adopts a BEAM-completed query with the caret at its end")
     @MainActor func adoptsCompletedQuery() {
         let recorder = LocalActionRecorder<PickerQueryField.Action>()

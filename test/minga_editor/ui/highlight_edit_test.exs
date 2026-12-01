@@ -11,6 +11,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
   use ExUnitProperties
 
   alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.Span
   alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
@@ -116,7 +117,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
     {hl, new_text, mapped} = edited(text, spans, p, q, inserted)
     names = List.to_tuple(@names)
 
-    assert shapes(LineSpans.lines(hl.syntax), new_text) ==
+    assert shapes(LineSpans.lines(Syntax.line_store(Highlight.syntax(hl))), new_text) ==
              shapes(LineSpansEncoder.encode(mapped, new_text), new_text)
 
     for byte <- 0..byte_size(new_text)//1 do
@@ -131,7 +132,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
     |> Enum.zip(line_starts(new_text))
     |> Enum.with_index()
     |> Enum.each(fn {{line, start}, index} ->
-      assert Oracle.merge(Highlight.styles_for_line(hl, index, line, start, nil)) ==
+      assert Oracle.merge(Highlight.styles_for_line(hl, index, line, nil)) ==
                Oracle.styles_for_line(mapped, names, hl.face_registry, line, start),
              inspect({:paint, index})
     end)
@@ -151,7 +152,7 @@ defmodule MingaEditor.UI.HighlightEditTest do
 
       for col <- 0..3, do: assert(Highlight.scope_at(hl, {2, col}, line_text(new_text)) == :code)
       assert Highlight.scope_at(hl, {2, 8}, line_text(new_text)) == :string
-      assert [{"", _face}] = Highlight.styles_for_line(hl, 1, "", at, nil)
+      assert [{"", _face}] = Highlight.styles_for_line(hl, 1, "", nil)
     end
 
     test "C: Enter between a statement and a block comment leaves the moved comment's lead as code" do
@@ -173,12 +174,12 @@ defmodule MingaEditor.UI.HighlightEditTest do
       hl = assert_exact(text, [doc], at, at, "\n")
       new_text = ~s(defmodule A do\n\n  @moduledoc """\n  Docs\n  """\nend\n)
 
-      assert LineSpans.records(hl.syntax, 1) == []
+      assert Syntax.records(Highlight.syntax(hl), 1) == []
       assert Highlight.scope_at(hl, {2, 0}, line_text(new_text)) == :code
       assert Highlight.scope_at(hl, {2, 13}, line_text(new_text)) == :comment
 
       [{"  @moduledoc ", plain}, {~s("""), doc_face}] =
-        Highlight.styles_for_line(hl, 2, ~s(  @moduledoc """), at + 1, nil)
+        Highlight.styles_for_line(hl, 2, ~s(  @moduledoc """), nil)
 
       assert plain.fg == nil
       assert doc_face.fg == 0x444444

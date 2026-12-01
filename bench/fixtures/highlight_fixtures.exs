@@ -9,11 +9,17 @@ defmodule Minga.Bench.HighlightFixtures do
 
   Every edit runs the full highlight query. Three languages cover the three injection cases:
 
-    * `elixir` has an injection query, but these fixtures contain no `~H` or `~LVN` sigil, so it finds no region.
+    * `elixir` has an injection query whose regions here are the doc strings, one Markdown layer each with an
+      inline Markdown layer per paragraph (#4524). These fixtures contain no `~H` or `~LVN` sigil.
     * `markdown` has an injection query with active injections on every paragraph (`markdown_inline`) and on the
       fenced Elixir code blocks. Every edit highlights them all again, and reparses only the injected regions it
       touched (#4487).
     * `go` has no injection query.
+
+  One more fixture, `markdown_nested_200`, is Markdown whose units also nest languages (#4524).
+  The paragraph holds inline HTML (depth 2), and a fenced `markdown` block holds a paragraph with inline HTML (depth 3) and a fenced Elixir block (depth 2).
+  One HTML block in the header holds a `<style>` (CSS at depth 2).
+  Its anchor edits land in the top-level fenced Elixir, like the plain Markdown fixtures, so each parses one layer and keeps every nested tree.
 
   Every fixture repeats one unit of code, so an edit at the start, middle and end of the file meets the same
   syntax. Each unit has an anchor line, `total = ... + 42` in some form, and every edit but `paragraph` is an
@@ -31,6 +37,12 @@ defmodule Minga.Bench.HighlightFixtures do
       parser recovers from the stray quote within two lines, so the Elixir edit changes two lines.
     * `paragraph` (Markdown only): insert `x` before `has` in the middle unit's paragraph. The anchor edits all
       land in fenced Elixir; this one lands in a paragraph, whose inline Markdown is one injected region.
+      In `markdown_nested_200` the paragraph's inline HTML comes after the edit, so its tree is moved and kept.
+    * `doc` (Elixir only): insert `x` before `Returns` in the middle unit's `@doc`. The anchor edits all land in
+      code outside every doc string, and parse no injected layer; this one lands in a doc string, and parses its
+      Markdown and its paragraph's inline Markdown.
+    * `nested` (`markdown_nested_200` only): insert `x` before `:ok` in the Elixir fenced inside the middle unit's `markdown` fence.
+      That parses the fenced Markdown and the Elixir inside it, and keeps the fenced Markdown's inline text and its HTML.
 
   Each unit also has one line longer than 140 columns, so a 140-column window with wrapping on wraps it.
 
@@ -45,6 +57,7 @@ defmodule Minga.Bench.HighlightFixtures do
 
   @sizes [200, 800, 7_000]
   @languages [:elixir, :markdown, :go]
+  @nested_size 200
 
   @typedoc "An insertion at a zero-based line and byte column."
   @type edit :: %{
@@ -64,12 +77,15 @@ defmodule Minga.Bench.HighlightFixtures do
           edits: [edit()]
         }
 
-  @doc "Every fixture, in a fixed order: each language at each size."
+  @doc "Every fixture, in a fixed order: each language at each size, then the nested Markdown fixture."
   @spec all() :: [fixture()]
-  def all, do: for(language <- @languages, size <- @sizes, do: build(language, size))
+  def all,
+    do:
+      for(language <- @languages, size <- @sizes, do: build(language, size)) ++
+        [build(:markdown_nested, @nested_size)]
 
   @doc "Builds one fixture of about `target_lines` lines."
-  @spec build(:elixir | :markdown | :go, pos_integer()) :: fixture()
+  @spec build(:elixir | :markdown | :markdown_nested | :go, pos_integer()) :: fixture()
   def build(language, target_lines) do
     header = header(language, target_lines)
     unit_lines = length(unit(language, 0))
@@ -88,7 +104,7 @@ defmodule Minga.Bench.HighlightFixtures do
 
     %{
       name: "#{language}_#{target_lines}",
-      language: Atom.to_string(language),
+      language: grammar(language),
       extension: extension(language),
       target_lines: target_lines,
       content: content,
@@ -156,11 +172,30 @@ defmodule Minga.Bench.HighlightFixtures do
         col: first_operand(middle_line),
         text: string_opener(language)
       }
-    ] ++ paragraph_edit(language, lines, middle)
+    ] ++
+      paragraph_edit(language, lines, middle) ++
+      doc_edit(language, lines, middle) ++ nested_edit(language, lines, middle)
   end
 
+  # The Elixir inside the `markdown` fence of the unit whose anchor is `anchor`: the first `y = :ok` below it.
+  defp nested_edit(:markdown_nested, lines, anchor) do
+    line = Enum.find(anchor..(length(lines) - 1), &(Enum.at(lines, &1) == "y = :ok"))
+    [%{name: "nested", line: line, col: 4, text: "x"}]
+  end
+
+  defp nested_edit(_language, _lines, _anchor), do: []
+
+  # The doc string of the unit whose anchor is `anchor`: the nearest line above it that holds "Returns the total".
+  defp doc_edit(:elixir, lines, anchor) do
+    line = Enum.find(anchor..0//-1, &String.contains?(Enum.at(lines, &1), "Returns the total"))
+    {col, _len} = :binary.match(Enum.at(lines, line), "Returns")
+    [%{name: "doc", line: line, col: col, text: "x"}]
+  end
+
+  defp doc_edit(_language, _lines, _anchor), do: []
+
   # The paragraph of the unit whose anchor is `anchor`: the nearest line above it that starts with "Paragraph ".
-  defp paragraph_edit(:markdown, lines, anchor) do
+  defp paragraph_edit(language, lines, anchor) when language in [:markdown, :markdown_nested] do
     line = Enum.find(anchor..0//-1, &String.starts_with?(Enum.at(lines, &1), "Paragraph "))
     {col, _len} = :binary.match(Enum.at(lines, line), " has ")
     [%{name: "paragraph", line: line, col: col + 1, text: "x"}]
@@ -197,8 +232,13 @@ defmodule Minga.Bench.HighlightFixtures do
 
   # ── Languages ────────────────────────────────────────────────────────────────
 
+  # The grammar a fixture is highlighted with.
+  defp grammar(:markdown_nested), do: "markdown"
+  defp grammar(language), do: Atom.to_string(language)
+
   defp extension(:elixir), do: "ex"
   defp extension(:markdown), do: "md"
+  defp extension(:markdown_nested), do: "md"
   defp extension(:go), do: "go"
 
   # Index of the anchor line inside one unit.
@@ -225,6 +265,13 @@ defmodule Minga.Bench.HighlightFixtures do
     ]
   end
 
+  # One HTML block, in the header: Markdown's HTML blocks are one combined layer.
+  # That layer's bounds run from the first block to the last, so blocks in every unit would put every edit inside them.
+  defp header(:markdown_nested, size),
+    do:
+      header(:markdown, size) ++
+        ["<div>", "<style>", "p { color: red; }", "</style>", "</div>", ""]
+
   defp header(:go, _size) do
     [
       "// Package fixture is a generated benchmark fixture. Every function has the same shape.",
@@ -240,6 +287,7 @@ defmodule Minga.Bench.HighlightFixtures do
 
   defp footer(:elixir), do: ["end"]
   defp footer(:markdown), do: ["The end of the generated fixture."]
+  defp footer(:markdown_nested), do: footer(:markdown)
   defp footer(:go), do: ["// End of the generated fixture."]
 
   defp unit(:elixir, i) do
@@ -283,6 +331,30 @@ defmodule Minga.Bench.HighlightFixtures do
       "```",
       "",
       "> A quoted remark for section #{i}.",
+      ""
+    ]
+  end
+
+  defp unit(:markdown_nested, i) do
+    [
+      "## Section #{i}",
+      "",
+      "Paragraph #{i} has <b>inline</b> HTML, *emphasis* and `inline code` #{@filler}.",
+      "",
+      "```elixir",
+      "def section_#{i}(count) do",
+      "  total = count + 42",
+      "  {:ok, \"section #{i}: \" <> Integer.to_string(total)}",
+      "end",
+      "```",
+      "",
+      "````markdown",
+      "Inner *text* with <i>tag</i>.",
+      "",
+      "```elixir",
+      "y = :ok",
+      "```",
+      "````",
       ""
     ]
   end

@@ -17,7 +17,24 @@ defmodule Minga.Core.UnicodeWidthTest do
 
   alias Minga.Core.Unicode
 
+  doctest Minga.Core.Unicode, only: [printable_ascii?: 1]
+
   describe "ASCII" do
+    property "a string's width is the sum of its graphemes' widths, for plain text and for mixed text" do
+      piece =
+        StreamData.one_of([
+          StreamData.string(?\s..?~, max_length: 12),
+          StreamData.member_of(["\t", "é", "你", "e\u0301", "👍"])
+        ])
+
+      check all(pieces <- StreamData.list_of(piece, max_length: 6)) do
+        text = Enum.join(pieces)
+        expected = text |> String.graphemes() |> Enum.map(&Unicode.grapheme_width/1) |> Enum.sum()
+
+        assert Unicode.display_width(text) == expected
+      end
+    end
+
     test "printable ASCII characters are width 1" do
       for cp <- ?!..?~ do
         char = <<cp::utf8>>
@@ -31,6 +48,27 @@ defmodule Minga.Core.UnicodeWidthTest do
 
     test "tab is width 0 (rendered by tab expansion, not as a character)" do
       assert Unicode.display_width("\t") == 0
+    end
+  end
+
+  describe "ASCII with tabs" do
+    # A raw tab is a zero-width grapheme; the shortcut must agree with measuring grapheme by grapheme.
+    property "measures as the sum of its grapheme widths" do
+      piece =
+        StreamData.one_of([StreamData.string(?\s..?~, max_length: 6), StreamData.constant("\t")])
+
+      check all(pieces <- StreamData.list_of(piece, max_length: 8)) do
+        text = Enum.join(pieces)
+
+        by_grapheme =
+          text |> String.graphemes() |> Enum.map(&Unicode.grapheme_width/1) |> Enum.sum()
+
+        assert Unicode.display_width(text) == by_grapheme
+      end
+    end
+
+    test "a tab-indented line counts its printable bytes" do
+      assert Unicode.display_width("\t\tfoo := bar") == 10
     end
   end
 

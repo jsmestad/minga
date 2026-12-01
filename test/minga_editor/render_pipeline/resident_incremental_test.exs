@@ -10,11 +10,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias Minga.Editing.Search.Index
   alias Minga.Events.BufferChangedEvent
   alias Minga.Language.Highlight.Span, as: HighlightSpan
-  alias Minga.Parser.EventCorrelation
   alias Minga.Search.IndexOwner
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
   alias MingaEditor.Mouse
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.Mouse.TextEvent
   alias Minga.RenderModel.Window.Row
   alias Minga.RenderModel.Window.Gutter.Authorship
   alias Minga.RenderModel.Window.Gutter.ResidentRows
@@ -50,17 +51,18 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias MingaEditor.Renderer.WrapLayout
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.Theme
+  alias Minga.Frontend.Adapter.GUI
+  alias Minga.Frontend.Adapter.GUI.Caches
+  alias Minga.Test.HeadlessPort
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  # Installs `spans` the way a parse result does, as per-line records.
+  # Installs `spans` the way the buffer's published parse result does, as per-line records.
   # The records are for the buffer's current text and change sequence.
-  defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
+  defp with_spans(%Highlight{} = highlight, buffer, _version, spans) do
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    correlation = EventCorrelation.new(make_ref(), version, sequence)
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
-
-    Highlight.put_line_spans(highlight, correlation, lines)
+    Minga.Test.HighlightFixture.put_lines(highlight, lines, sequence)
   end
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
@@ -93,21 +95,22 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     follow_edit(state, EditDelta.insertion(byte, {line, 0}, text, {line, byte_size(text)}))
   end
 
-  # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
-  # It sends the result's line spans under the parse's correlation.
+  # Delivers a parse result of the buffer's current text through the highlight handler, as the buffer publishes it.
   defp deliver_parse(%{editor: editor} = state, spans) do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    %EventCorrelation{} = registered = highlight.parser_correlation
-    correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
+    names = highlight |> Highlight.capture_names() |> Tuple.to_list()
+
+    event = %Minga.Events.BufferSyntaxEvent{
+      buffer: buffer,
+      syntax: Minga.Test.HighlightFixture.publication(names, lines, sequence),
+      deltas: []
+    }
 
     {editor, _effects} =
-      HighlightHandler.handle(
-        editor,
-        {:minga_highlight, {:buffer_event, buffer, correlation, {:highlight_line_spans, lines}}}
-      )
+      HighlightHandler.handle(editor, {:minga_event, :buffer_syntax_changed, event})
 
     %{state | editor: editor}
   end
@@ -678,10 +681,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   describe "resident presentation oracle" do
     test "encoded partial updates display the same grid as complete frames" do
-      alias Minga.Frontend.Adapter.GUI
-      alias Minga.Frontend.Adapter.GUI.Caches
-      alias Minga.Test.HeadlessPort
-
       incremental_port =
         start_supervised!(
           Supervisor.child_spec({HeadlessPort, width: 60, height: 14}, id: :incremental)
@@ -1094,10 +1093,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       ranges = Enum.map(folds, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
 
       update_active_window(state, editor, fn window ->
-        Enum.reduce(folds, MingaEditor.Window.set_fold_ranges(window, ranges), fn {first, _last},
-                                                                                  window ->
-          MingaEditor.Window.fold_at(window, first)
-        end)
+        Enum.reduce(
+          folds,
+          MingaEditor.Window.set_extension_fold_ranges(window, ranges, []),
+          fn {first, _last}, window ->
+            MingaEditor.Window.fold_at(window, first, [])
+          end
+        )
       end)
     end
 
@@ -1145,7 +1147,56 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           &{&1.start_index, &1.delete_count, length(&1.insert_rows)}
         )
 
-    test "closing a fold in a resident window is one splice, and the window stays resident" do
+    # A frontend sliding a fold shut draws its lines until the slide ends, so a press can name a row the window hides.
+    # The press resolves, because the store still holds the row, but it acts on nothing.
+    test "a press naming a row a fold has just hidden leaves the cursor and the fold alone" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      id = state.editor.workspace.windows.active
+      :ok = BufferProcess.move_to(buffer, {10, 0})
+      {model, state} = build_frame(close_fold(state, 3, 8))
+      assert model.hidden_ranges == [{4, 5}]
+
+      renderer = RendererState.acknowledge_text_presentations(state.renderer, state.output)
+
+      assert {:ok, renderer} =
+               RendererState.text_presentation_state(
+                 renderer,
+                 id,
+                 model.text_presentation_id,
+                 :active
+               )
+
+      reader = RendererState.text_interaction_reader(renderer)
+      hidden_row = Enum.at(fresh_resident_frame(state.editor).rows, 5)
+
+      for button <- [:left, :right, :middle] do
+        event =
+          TextEvent.new(%{
+            window_id: id,
+            presentation_id: model.text_presentation_id,
+            row_index: 5,
+            row_id: hidden_row.row_id,
+            utf16_offset: 2,
+            button: button,
+            mods: 0,
+            event_type: :press,
+            click_count: 1,
+            scroll_x: 0,
+            scroll_y: 0
+          })
+
+        assert {:ok, %TextTarget{line: 5} = target} = Reader.resolve(reader, event)
+        pressed = Mouse.handle_text_event(state.editor, event, target)
+
+        assert BufferProcess.cursor(buffer) == {10, 0}, "after a #{button} press"
+        assert BufferProcess.line_count(buffer) == 300, "after a #{button} press"
+        assert MingaEditor.FoldMap.fold_start?(pressed.workspace.windows.map[id].fold_map, 3)
+        assert pressed.workspace.editing.mode == :normal
+      end
+    end
+
+    test "closing a fold in a resident window replaces one row, and the window stays resident" do
       state = warm(resident_state(300))
       plain_rows = fresh_resident_frame(state.editor).rows
 
@@ -1153,22 +1204,24 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         count_full_hydrations(fn -> build_frame(close_fold(state, 100, 180)) end)
 
       assert hydrations == []
-      assert model.row_store_mode == {:resident, 220}
-      assert splice_shapes(model) == [{100, 81, 1}]
+      assert model.row_store_mode == {:resident, 300}
+      assert splice_shapes(model) == [{100, 1, 1}]
+      assert model.hidden_ranges == [{101, 80}]
 
-      [%Row{row_type: :fold_start, source_lines: 81} = header] =
+      [%Row{row_type: :fold_start, source_lines: 1} = header] =
         hd(model.row_delta.splices).insert_rows
 
-      assert header.text =~ "80 lines"
+      # A window fold's header ends with its capsule: it draws no count.
+      assert String.ends_with?(header.text, "  ⋯ ")
 
-      # The store holds the rows before the fold, its header, and the rows after it, unchanged.
+      # The store holds every row it held before, with the fold's first row replaced by its header.
       folded_rows = fresh_resident_frame(state.editor).rows
-      assert Enum.count(folded_rows) == 220
+      assert Enum.count(folded_rows) == 300
       assert Enum.take(folded_rows, 100) == Enum.take(plain_rows, 100)
       assert Enum.at(folded_rows, 100).row_id == header.row_id
 
       assert Enum.map(Enum.drop(folded_rows, 101), &{&1.row_id, &1.content_hash}) ==
-               Enum.map(Enum.drop(plain_rows, 181), &{&1.row_id, &1.content_hash})
+               Enum.map(Enum.drop(plain_rows, 101), &{&1.row_id, &1.content_hash})
     end
 
     # What a frontend shows from a windowed frame: the rows it was sent, its cursor, and its gutter marks.
@@ -1181,31 +1234,67 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     # What a frontend shows from a resident frame. It holds every row, finds each row's line by adding up the
-    # counts before it, finds its top row from the committed anchor line, and draws a gutter mark on each row
-    # that stands for a line: the override for that line, or a plain mark.
+    # counts before it, skips the rows the frame's hidden ranges name, finds its top row from the committed anchor,
+    # and draws a gutter mark on each row that stands for a line: the override for that line, or a plain mark.
+    # Store indices (the anchor's row, the cursor's row) become visible ranks by the hidden rows before them.
     defp resident_view(model) do
+      {shown, top, visible_rank} = resident_shown(model)
+      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
+      cursor = model.resident_semantics.cursor
+      rows = model.geometry.viewport.rows
+      cursor_rank = visible_rank.(cursor.row)
+
+      %{
+        rows: Enum.map(shown, fn {line, row} -> {line, row.row_type, row.row_id, row.text} end),
+        cursor:
+          if(cursor.eligible and cursor_rank >= top and cursor_rank < top + rows,
+            do: {cursor_rank - top, cursor.col}
+          ),
+        gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
+      }
+    end
+
+    # The rows a frontend draws from a resident frame, each with its line; the visible rank of the top row; and the
+    # conversion from a store index to a visible rank.
+    defp resident_shown(model) do
       {rows, _next_line} =
         Enum.map_reduce(model.rows, 0, fn row, next_line ->
           {{next_line, row}, next_line + Row.source_lines(row)}
         end)
 
+      hidden =
+        for {start, count} <- model.hidden_ranges,
+            index <- start..(start + count - 1),
+            into: MapSet.new(),
+            do: index
+
+      visible_rank = fn index ->
+        Enum.count(0..(index - 1)//1, &(not MapSet.member?(hidden, &1)))
+      end
+
       viewport = model.geometry.viewport
+      top = rows |> resident_top(viewport) |> visible_rank.()
 
-      top =
-        Enum.find_index(rows, fn {line, row} -> line + Row.source_lines(row) > viewport.top end)
+      visible =
+        for {entry, index} <- Enum.with_index(rows), not MapSet.member?(hidden, index), do: entry
 
-      shown = Enum.slice(rows, top, viewport.rows)
-      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
-      cursor = model.resident_semantics.cursor
+      {Enum.slice(visible, top, viewport.rows), top, visible_rank}
+    end
 
-      %{
-        rows: Enum.map(shown, fn {line, row} -> {line, row.row_type, row.row_id, row.text} end),
-        cursor:
-          if(cursor.eligible and cursor.row >= top and cursor.row < top + viewport.rows,
-            do: {cursor.row - top, cursor.col}
-          ),
-        gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
-      }
+    defp hidden_rows(model), do: Enum.sum_by(model.hidden_ranges, &elem(&1, 1))
+
+    # The anchor names a source line and a row of its group: the group starts at the row that carries the line's
+    # count, except line 0's, which starts at rank 0 (docs/GUI_PROTOCOL.md, "Resident source lines").
+    defp resident_top(rows, viewport) do
+      group_start =
+        if viewport.top == 0,
+          do: 0,
+          else:
+            Enum.find_index(rows, fn {line, row} ->
+              line + Row.source_lines(row) > viewport.top and Row.source_lines(row) > 0
+            end)
+
+      group_start + viewport.visual_row_offset
     end
 
     # The first frame of a fresh state is windowed and the second is resident, for the same editor state.
@@ -1248,10 +1337,16 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         assert resident.cursor == windowed.cursor
         assert resident.gutter == windowed.gutter
 
+        # The caret's row on screen counts the rows that show, as the windowed frame's does.
+        assert model.cursor_visible == windowed_model.cursor_visible
+        if model.cursor_visible, do: assert(model.cursor_row == windowed_model.cursor_row)
+
+        # The store holds a row for every line; the rows the folds hide are named, not left out.
         hidden = Enum.sum_by(unquote(folds), fn {first, last} -> last - first end)
-        assert model.row_store_mode == {:resident, 300 - hidden}
+        assert model.row_store_mode == {:resident, 300}
+        assert hidden_rows(model) == hidden
         assert model.geometry.viewport.total_lines == 300
-        assert model.geometry.viewport.total_visual_rows == 300 - hidden
+        assert model.geometry.viewport.total_visual_rows == 300
         assert model.gutter.entries.line_count == 300
       end
     end
@@ -1286,10 +1381,10 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp rows_composed(model),
       do: model.row_delta.splices |> Enum.map(&length(&1.insert_rows)) |> Enum.sum()
 
-    test "with 50 closed folds in 5,000 lines, an edit costs one row and a fold change costs its own rows" do
+    test "with 50 closed folds in 5,000 lines, an edit costs one row and a fold change costs one row" do
       # A 20-line fold every 100 lines: lines 10 to 29, 110 to 129, and so on.
       folds = for index <- 0..49, do: {index * 100 + 10, index * 100 + 29}
-      rows = 5_000 - 50 * 19
+      rows = 5_000
 
       state = resident_state(5_000)
 
@@ -1311,23 +1406,136 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert rows_composed(model) == 1
       assert cost.fetched <= 2
 
-      # Opening one fold builds the 20 rows of its lines and reads no more than those lines and the viewport's.
+      # Opening one fold builds the row of its first line; the lines it hid kept their rows.
       open = %{state | editor: open_fold(%{editor: state.editor}, 2_510).editor}
       {{model, state}, cost} = measure_frame(fn -> build_frame(open) end)
 
-      assert model.row_store_mode == {:resident, rows + 19}
+      assert model.row_store_mode == {:resident, rows}
+      assert hidden_rows(model) == 49 * 19
       assert cost.hydrations == 0
-      assert rows_composed(model) == 20
-      assert cost.fetched <= 20 + 12
+      assert rows_composed(model) == 1
+      assert cost.fetched <= 1 + 12
 
       # Closing it again builds one header.
       closed = %{state | editor: close_folds(%{editor: state.editor}, folds).editor}
       {{model, _state}, cost} = measure_frame(fn -> build_frame(closed) end)
 
       assert model.row_store_mode == {:resident, rows}
+      assert hidden_rows(model) == 50 * 19
       assert cost.hydrations == 0
       assert rows_composed(model) == 1
-      assert cost.fetched <= 20 + 12
+      assert cost.fetched <= 1 + 12
+    end
+
+    # The budget is the 12 lines of the view, where the header line sits, plus one line: the fold's closing line, which
+    # a closing header reads for its closer.
+    test "closing and opening a fold over 10,000 lines composes and sends one row, and reads the view and the closing line" do
+      state = warm(resident_state(10_000))
+
+      {{model, state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert model.hidden_ranges == [{2, 9_997}]
+      assert cost.fetched <= 1 + 12
+
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(open_fold(state, 1)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert model.hidden_ranges == []
+      assert cost.fetched <= 1 + 12
+    end
+
+    # A warm 300-line buffer whose lines 100 to 180 are a function: its header, a body and its closing `end`.
+    defp function_editor do
+      lines =
+        for line <- 0..299 do
+          case line do
+            100 -> "def merge(a, b) do"
+            180 -> "end"
+            _ -> "line #{line}: content here for testing"
+          end
+        end
+
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      warm(editor)
+    end
+
+    defp function_state, do: warm(close_fold(function_editor(), 100, 180))
+
+    defp header_text(model, line) do
+      model.row_delta.splices
+      |> Enum.flat_map(& &1.insert_rows)
+      |> Enum.find_value(&if(&1.row_type == :fold_start and &1.buf_line == line, do: &1.text))
+    end
+
+    defp edit_line(%{editor: editor} = state, position, replacement) do
+      buffer = editor.workspace.buffers.active
+
+      assert {:ok, _} =
+               BufferProcess.replace_byte_range_if_version(
+                 buffer,
+                 BufferProcess.version(buffer),
+                 position,
+                 0,
+                 replacement,
+                 EditSource.minga("task", "closer")
+               )
+
+      state
+    end
+
+    test "a closed fold's header shows its closing word and no count" do
+      {model, _state} = build_frame(close_fold(function_editor(), 100, 180))
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end"
+    end
+
+    test "an edit of a closed fold's closing line sends the header again with the new closer, or without one" do
+      state = function_state()
+
+      {{model, state}, cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 3}, ")")) end)
+
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end)"
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+
+      # Indented deeper than its header, the line no longer closes the fold, so the header ends at its capsule.
+      {{model, state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 0}, "  ")) end)
+
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯ "
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit inside a closed fold, not on its closing line, leaves the header alone" do
+      state = function_state()
+
+      {{model, _state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {150, 0}, "x")) end)
+
+      assert splice_shapes(model) == [{150, 1, 1}]
+    end
+
+    test "closing a fold over 10,000 lines with a closing word composes one row and reads its closing line once" do
+      lines = for line <- 0..9_999, do: if(line == 9_998, do: "end", else: "line #{line}")
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      state = warm(editor)
+
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert header_text(model, 1) == "line 1  ⋯  end"
+      assert cost.fetched <= 1 + 12
     end
 
     test "the wheel stops at the last page of rows, not of lines" do
@@ -1339,13 +1547,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {model, _state} = build_frame(%{state | editor: editor})
 
       viewport = model.geometry.viewport
-      assert viewport.total_visual_rows == 220
+      assert viewport.total_visual_rows == 300
+      assert viewport.total_visual_rows - hidden_rows(model) == 220
       shown = resident_view(fresh_resident_frame(editor)).rows
       assert length(shown) == viewport.rows
       assert {299, :normal, _id, _text} = Enum.at(shown, viewport.rows - 1)
     end
 
-    test "opening the fold puts its lines back with one splice" do
+    test "opening the fold shows its lines again with a one-row splice" do
       state = warm(close_fold(warm(resident_state(300)), 100, 180))
       plain_rows = fresh_resident_frame(open_fold(state, 100).editor).rows
 
@@ -1354,8 +1563,480 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert hydrations == []
       assert model.row_store_mode == {:resident, 300}
-      assert splice_shapes(model) == [{100, 1, 81}]
+      assert model.hidden_ranges == []
+      assert splice_shapes(model) == [{100, 1, 1}]
       assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+  end
+
+  describe "virtual lines and decoration folds (#4388)" do
+    # Specs: `{:above | :below, line, text}` adds a virtual line in the `:lens` group, as code lens does, and
+    # `{:fold, first, last}` closes a decoration fold.
+    defp decorate(%EditorState{} = editor, specs) do
+      :ok =
+        BufferProcess.batch_decorations(editor.workspace.buffers.active, fn decs ->
+          Enum.reduce(specs, decs, &add_decoration/2)
+        end)
+
+      editor
+    end
+
+    defp decorate(%{editor: editor} = state, specs),
+      do: %{state | editor: decorate(editor, specs)}
+
+    defp add_decoration({:fold, first, last}, decs) do
+      {_id, decs} = Decorations.add_fold_region(decs, first, last, closed: true, group: :folds)
+      decs
+    end
+
+    defp add_decoration({placement, line, text}, decs) do
+      {_id, decs} =
+        Decorations.add_virtual_text(decs, {line, 0},
+          segments: [{text, Minga.Core.Face.new()}],
+          placement: placement,
+          group: :lens
+        )
+
+      decs
+    end
+
+    defp clear_group(%{editor: editor} = state, group) do
+      :ok =
+        BufferProcess.batch_decorations(
+          editor.workspace.buffers.active,
+          &Decorations.remove_group(&1, group)
+        )
+
+      state
+    end
+
+    defp fresh_state(editor),
+      do: %{
+        editor: editor,
+        renderer: RendererState.new(editor_pid: nil, pipeline: &RenderPipeline.run/1)
+      }
+
+    defp tall_state(line_count) do
+      editor = gui_state(content: long_content(line_count), rows: 70, cols: 60, filetype: :text)
+      BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+      fresh_state(editor)
+    end
+
+    # What a frontend shows, compared by content: each row's type, text and line count, the caret, and the gutter
+    # mark of each row that stands for a line. A virtual row's line is not compared: a windowed frame sends the line
+    # it is anchored on, and a resident store places it in the group of the row before it.
+    # A fold header's count is not compared: a windowed header stands for every line it hides, and a resident one for
+    # its own line only, because the hidden lines keep their rows. Its text names how many lines it hides.
+    defp shown(rows), do: Enum.map(rows, &{&1.row_type, &1.text, shown_count(&1)})
+
+    defp shown_count(%Row{row_type: :fold_start}), do: :header
+    defp shown_count(row), do: Row.source_lines(row)
+
+    # A windowed header stands for its own line and every line it hides, so the next row that stands for a line is
+    # that many lines further on. A resident header stands for its own line only.
+    defp assert_header_counts(windowed, resident) do
+      counted = Enum.filter(windowed.rows, &(Row.source_lines(&1) > 0))
+
+      for {row, next} <- Enum.zip(counted, Enum.drop(counted, 1)) do
+        assert next.buf_line - row.buf_line == Row.source_lines(row)
+      end
+
+      {visible, _top, _visible_rank} = resident_shown(resident)
+
+      for {_line, %Row{row_type: :fold_start} = row} <- visible do
+        assert Row.source_lines(row) == 1
+      end
+    end
+
+    # The windowed frame places its caret by counting visible lines from its top, which misses the virtual rows and
+    # closed decoration folds above the caret. So the caret's row here is the row that shows the cursor's line, found
+    # among the rows the windowed frame sends; its column is the column on that line.
+    defp windowed_content(model, {cursor_line, cursor_col}) do
+      marks =
+        for {row, entry} <- Enum.zip(model.rows, model.gutter.entries),
+            Row.source_lines(row) > 0 do
+          {entry.buf_line, entry.display_type}
+        end
+
+      cursor_row =
+        Enum.find_index(model.rows, fn row ->
+          Row.source_lines(row) > 0 and cursor_line >= row.buf_line and
+            cursor_line < row.buf_line + Row.source_lines(row)
+        end)
+
+      %{rows: shown(model.rows), cursor: {cursor_row, cursor_col}, gutter: marks}
+    end
+
+    defp resident_content(model) do
+      {visible, top, visible_rank} = resident_shown(model)
+      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
+      cursor = model.resident_semantics.cursor
+      rows = model.geometry.viewport.rows
+      cursor_rank = visible_rank.(cursor.row)
+
+      %{
+        rows: shown(Enum.map(visible, &elem(&1, 1))),
+        cursor:
+          if(cursor.eligible and cursor_rank >= top and cursor_rank < top + rows,
+            do: {cursor_rank - top, cursor.col}
+          ),
+        gutter:
+          for {line, row} <- visible, Row.source_lines(row) > 0 do
+            {line, Map.get(overrides, line, :normal)}
+          end
+      }
+    end
+
+    # The windowed oracle lays out only from a group's first row and follows the cursor in lines, so both frames are
+    # compared on a pane tall enough to show every row from the first: neither frame scrolls.
+    for {name, specs, folds, cursors} <- [
+          {"virtual lines above and below the first line",
+           [{:above, 0, "lens one"}, {:above, 0, "lens two"}, {:below, 0, "under the first"}], [],
+           [0, 4]},
+          {"virtual lines above and below the last line",
+           [{:above, 29, "above the last"}, {:below, 29, "below the last"}], [], [0, 29]},
+          {"a virtual line above the line after a closed fold", [{:above, 21, "after the fold"}],
+           [{10, 20}], [0, 10, 21]},
+          {"a virtual line below a closed fold's header", [{:below, 10, "under the header"}],
+           [{10, 20}], [10, 25]},
+          {"a closed decoration fold with rows around it",
+           [
+             {:fold, 5, 12},
+             {:below, 5, "under it"},
+             {:above, 13, "after it"},
+             {:above, 5, "over it"}
+           ], [], [0, 5, 13]},
+          {"lenses on every kind of line at once",
+           [
+             {:above, 0, "top"},
+             {:above, 3, "three"},
+             {:below, 3, "three below"},
+             {:fold, 15, 18},
+             {:above, 19, "nineteen"},
+             {:below, 29, "end"}
+           ], [{6, 9}], [0, 3, 6, 15, 19, 29]}
+        ],
+        cursor <- cursors do
+      test "#{name}, cursor on line #{cursor}: the resident frame shows what the windowed frame shows" do
+        state =
+          30
+          |> tall_state()
+          |> decorate(unquote(Macro.escape(specs)))
+          |> close_folds(unquote(folds))
+
+        :ok = BufferProcess.move_to(state.editor.workspace.buffers.active, {unquote(cursor), 3})
+
+        {windowed, state} = build_frame(state)
+        {resident, _state} = build_frame(state)
+        assert windowed.row_store_mode == :windowed
+        assert {:resident, rows} = resident.row_store_mode
+
+        assert resident_content(resident) == windowed_content(windowed, {unquote(cursor), 3})
+        assert_header_counts(windowed, resident)
+
+        # The frontend holds every row, and shows those outside the hidden ranges: the windowed frame shows them all
+        # from the top.
+        assert rows - hidden_rows(resident) == length(windowed.rows)
+        assert resident.geometry.viewport.total_visual_rows == rows
+        assert resident.geometry.viewport.total_lines == 30
+      end
+    end
+
+    test "a refresh that adds the same virtual lines again sends no row and rebuilds nothing" do
+      specs = [{:above, 0, "lens"}, {:above, 40, "run test"}, {:below, 40, "2 references"}]
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      before = fresh_resident_frame(state.editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(specs) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert {:resident, _rows} = model.row_store_mode
+      assert model.row_delta == nil or model.row_delta.splices == []
+
+      assert Enum.map(fresh_resident_frame(state.editor).rows, &{&1.row_id, &1.content_hash}) ==
+               Enum.map(before, &{&1.row_id, &1.content_hash})
+    end
+
+    # Rows a frame sends whose identity and content the frontend did not already hold. A splice replaces a line's
+    # whole store group, so rows that only travel with a changed row are sent again unchanged.
+    defp new_rows(model, before) do
+      held = MapSet.new(before, &{&1.row_id, &1.content_hash})
+
+      model.row_delta.splices
+      |> Enum.flat_map(& &1.insert_rows)
+      |> Enum.reject(&MapSet.member?(held, {&1.row_id, &1.content_hash}))
+    end
+
+    test "virtual-line changes splice their own rows and never rebuild the store" do
+      specs = [{:above, 40, "run test"}, {:below, 40, "2 references"}, {:above, 90, "far"}]
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      before = fresh_resident_frame(state.editor).rows
+
+      # One lens changes its text: one new row.
+      changed = [{:above, 40, "run test"}, {:below, 40, "3 references"}, {:above, 90, "far"}]
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(changed) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert [%Row{text: "3 references"}] = new_rows(model, before)
+      # The splice is line 40's store group: its row and the row below it.
+      assert [%{delete_count: 2}] = model.row_delta.splices
+
+      # One lens is added: its row only.
+      before = fresh_resident_frame(state.editor).rows
+      added = changed ++ [{:below, 200, "new lens"}]
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn ->
+          state |> clear_group(:lens) |> decorate(added) |> build_frame()
+        end)
+
+      assert hydrations == []
+      assert [%Row{text: "new lens", row_type: :virtual_line}] = new_rows(model, before)
+      assert {:resident, 304} = model.row_store_mode
+
+      # Typing on a line that is not next to a lens: the typed row only.
+      before = fresh_resident_frame(state.editor).rows
+      buffer = state.editor.workspace.buffers.active
+      BufferProcess.move_to(buffer, {60, 0})
+      BufferProcess.insert_text(buffer, "Z")
+      {{model, state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == []
+      assert rows_composed(model) == 1
+      assert [%Row{row_type: :normal}] = new_rows(model, before)
+
+      # Typing on the line just above a lens: the typed row is new; the lens row above the next line travels with
+      # it, unchanged.
+      before = fresh_resident_frame(state.editor).rows
+      BufferProcess.move_to(buffer, {89, 0})
+      BufferProcess.insert_text(buffer, "Y")
+      {{model, _state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == []
+      assert rows_composed(model) == 2
+      assert [%Row{row_type: :normal}] = new_rows(model, before)
+    end
+
+    test "edits and lens refreshes around lenses and a closed fold splice into what a fresh frame holds" do
+      specs = [
+        {:above, 0, "top lens"},
+        {:above, 40, "run test"},
+        {:below, 40, "2 references"},
+        {:above, 41, "next lens"},
+        {:above, 71, "after the fold"},
+        {:below, 100, "under 100"}
+      ]
+
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> close_fold(60, 70)
+      state = warm(state)
+      buffer = state.editor.workspace.buffers.active
+
+      # A fresh frame numbers its lines afresh, so after an edit its row ids differ from those of a store that followed
+      # the edit; the property in `ResidentBuildLayoutTest` compares ids. Here every row's type, content and line
+      # count, in order, must equal a fresh frame's, and no two held rows share an id.
+      shape = fn rows -> Enum.map(rows, &{&1.row_type, &1.content_hash, Row.source_lines(&1)}) end
+
+      steps = [
+        # Enter at column 0 of a line with lenses above and below it.
+        fn state ->
+          :ok = BufferProcess.move_to(buffer, {40, 0})
+          :ok = BufferProcess.insert_text(buffer, "\n")
+          state
+        end,
+        # Delete the line after the closed fold, which has a lens above it; the line before it is hidden.
+        fn state ->
+          {line, _rows} =
+            state.editor
+            |> fresh_resident_frame()
+            |> Map.fetch!(:rows)
+            |> Enum.map_reduce(0, fn row, line -> {{line, row}, line + Row.source_lines(row)} end)
+            |> elem(0)
+            |> Enum.find(fn {_line, row} -> row.text == "after the fold" end)
+            |> then(fn {line, _row} -> {line + 1, nil} end)
+
+          :ok = BufferProcess.delete_lines(buffer, line, line)
+          state
+        end,
+        # Enter at column 0 of line 0, under the lens above it.
+        fn state ->
+          :ok = BufferProcess.move_to(buffer, {0, 0})
+          :ok = BufferProcess.insert_text(buffer, "\n")
+          state
+        end,
+        # A lens refresh that changes one text and adds one lens.
+        fn state ->
+          state
+          |> clear_group(:lens)
+          |> decorate([{:above, 0, "top lens"}, {:below, 5, "new"}, {:above, 41, "3 references"}])
+        end
+      ]
+
+      Enum.reduce(steps, {state, fresh_resident_frame(state.editor).rows}, fn step,
+                                                                              {state, held} ->
+        state = step.(state)
+        {{model, state}, hydrations} = count_full_hydrations(fn -> build_frame(state) end)
+
+        assert hydrations == []
+        assert {:resident, _rows} = model.row_store_mode
+        held = apply_row_update(held, model)
+        assert shape.(held) == shape.(fresh_resident_frame(state.editor).rows)
+        assert held |> Enum.uniq_by(& &1.row_id) |> length() == length(held)
+        {state, held}
+      end)
+    end
+
+    test "closing and opening a decoration fold costs one row, as a window fold does" do
+      state = 300 |> resident_state() |> fresh_state() |> warm()
+      plain_rows = fresh_resident_frame(state.editor).rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> state |> decorate([{:fold, 100, 180}]) |> build_frame() end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 300}
+      assert model.hidden_ranges == [{101, 80}]
+      assert splice_shapes(model) == [{100, 1, 1}]
+
+      [%Row{row_type: :fold_start, source_lines: 1, text: " ⋯  80 lines"}] =
+        hd(model.row_delta.splices).insert_rows
+
+      {{model, state}, hydrations} =
+        count_full_hydrations(fn -> state |> clear_group(:folds) |> build_frame() end)
+
+      assert hydrations == []
+      assert model.row_store_mode == {:resident, 300}
+      assert model.hidden_ranges == []
+      assert splice_shapes(model) == [{100, 1, 1}]
+      assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+
+    # A decoration fold, because only its row keeps a count.
+    test "a new theme repaints a closed fold's capsule and count in its colours" do
+      state = 300 |> resident_state() |> fresh_state() |> warm() |> decorate([{:fold, 100, 180}])
+      {_model, state} = build_frame(state)
+      held = fresh_resident_frame(state.editor).rows
+      theme = Theme.OneLight.theme()
+      old_colors = Theme.fold_summary_colors(state.editor.appearance.theme)
+      colors = Theme.fold_summary_colors(theme)
+      refute colors == old_colors
+
+      editor =
+        state.editor
+        |> EditorState.apply_theme(theme)
+        |> EditorState.reset_frontend_render_state()
+
+      {model, state} = build_frame(%{state | editor: editor})
+      held = apply_row_update(held, model)
+
+      assert [%Row{spans: spans}] = Enum.filter(held, &(&1.row_type == :fold_start))
+      assert [capsule, count] = Enum.take(spans, -2)
+
+      assert {capsule.fg, capsule.bg, count.fg} ==
+               {colors.capsule_fg, colors.capsule_bg, colors.count_fg}
+
+      assert held == fresh_resident_frame(state.editor).rows
+    end
+
+    test "a block decoration makes the window windowed, and removing it makes it resident again" do
+      state =
+        300 |> resident_state() |> fresh_state() |> decorate([{:above, 5, "lens"}]) |> warm()
+
+      buffer = state.editor.workspace.buffers.active
+      {model, state} = build_frame(state)
+      assert {:resident, 301} = model.row_store_mode
+
+      block =
+        BufferProcess.add_block_decoration(buffer, 8,
+          placement: :below,
+          render: fn _width -> [{"block row", Minga.Core.Face.new()}] end
+        )
+
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+      assert model.full_refresh
+      assert Enum.any?(model.rows, &(&1.text == "block row"))
+
+      :ok = BufferProcess.remove_block_decoration(buffer, block)
+
+      # The first frame without the block arms residence; the next is resident again, with a full refresh.
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+      {model, _state} = build_frame(state)
+      assert {:resident, 301} = model.row_store_mode
+      assert model.full_refresh
+      assert model.row_delta == nil
+    end
+
+    test "virtual lines that take a window past the row limit keep it windowed, and the wheel still moves it" do
+      # 65,400 lines are within the line limit; a lens above every tenth of the first 2,000 lines makes 65,600 rows.
+      editor = gui_state(content: long_content(65_400), rows: 12, cols: 60, filetype: :text)
+      BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+      specs = for line <- 0..1_990//10, do: {:above, line, "lens #{line}"}
+      state = editor |> fresh_state() |> decorate(specs) |> warm()
+
+      {model, state} = build_frame(state)
+      assert model.row_store_mode == :windowed
+
+      # A windowed frame lays its rows out from the first row of a line's group and stores its top as that line, so
+      # the wheel moves it by lines. A wheel that moved it by rows would land inside line 0's group, which the frame
+      # stores back as the group's first row, and the top would never move.
+      id = state.editor.workspace.windows.active
+
+      tops =
+        Enum.map_reduce(1..3, state, fn _tick, state ->
+          editor = Mouse.handle_scroll_batch(state.editor, id, 1, :down)
+          {_model, state} = build_frame(%{state | editor: editor})
+
+          viewport =
+            MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport
+
+          {{viewport.top, viewport.mixed_row_anchor}, state}
+        end)
+        |> elem(0)
+
+      assert tops == [{1, nil}, {2, nil}, {3, nil}]
+    end
+
+    test "a top with virtual rows above it stays where it is frame after frame" do
+      # Two lenses above each of lines 10 to 40, and the cursor far below them.
+      specs =
+        for line <- [10, 20, 30, 40], text <- ["a", "b"], do: {:above, line, "#{text} #{line}"}
+
+      state = 300 |> resident_state() |> fresh_state() |> decorate(specs) |> warm()
+      BufferProcess.move_to(state.editor.workspace.buffers.active, {60, 0})
+
+      # Keyframes send every row, so each frame's screen can be read from the rows it sends.
+      keyframe = &build_frame(Map.put(&1, :keyframe?, true))
+      {model, state} = keyframe.(state)
+      assert {:resident, 308} = model.row_store_mode
+      first = resident_content(model)
+      anchor = {model.geometry.viewport.top, model.geometry.viewport.visual_row_offset}
+      stored = MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport
+
+      # The cursor's row keeps the scroll margin below it, counted in rows.
+      rows = model.geometry.viewport.rows
+      assert first.cursor == {rows - 1 - min(5, div(rows - 1, 2)), 0}
+      assert Enum.any?(first.rows, &match?({:normal, "line 61:" <> _, 1}, &1))
+
+      # Eight virtual rows above the top make a rank and a visible line differ by eight. A frame that wrote one
+      # back where the other is read would move the top by eight rows each time.
+      Enum.reduce(1..4, state, fn _frame, state ->
+        {model, state} = keyframe.(state)
+        assert {model.geometry.viewport.top, model.geometry.viewport.visual_row_offset} == anchor
+        assert resident_content(model) == first
+
+        assert MingaEditor.State.Windows.active_struct(state.editor.workspace.windows).viewport ==
+                 stored
+
+        state
+      end)
     end
   end
 
@@ -2086,7 +2767,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
             editor.appearance.theme
             |> Highlight.from_theme()
             |> Highlight.put_names(["comment", "string"])
-            |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         end
         |> with_spans(buffer, version, spans)
 
@@ -2101,11 +2781,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp line_span(line, first, last, capture),
       do: HighlightSpan.new(line * @line_bytes + first, line * @line_bytes + last, capture)
 
-    # A warm 300-line resident buffer that already shows spans on lines 10 and 40.
-    defp highlighted_state do
+    # A warm 300-line resident buffer that already shows spans on lines 10 and 40. `lines` replaces lines by number
+    # with text of the same byte length, so every line's byte offset stays `line * @line_bytes`.
+    defp highlighted_state(lines \\ %{}) do
       editor =
         gui_state(
-          content: Enum.map_join(1..300, "\n", fn _ -> @line end),
+          content: Enum.map_join(0..299, "\n", &Map.get(lines, &1, @line)),
           rows: 12,
           cols: 60,
           filetype: :text
@@ -2169,6 +2850,34 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       fresh = fresh_resident_frame(state.editor)
       assert model.content_digest == fresh.content_digest
+    end
+
+    test "new spans on a closed fold's closing line repaint the closer on its header" do
+      # Line 180 is `end`, padded to the line's byte length; the padding is trimmed from the closer.
+      closing = String.pad_trailing("end", byte_size(@line))
+      state = warm(close_fold(highlighted_state(%{180 => closing}), 100, 180))
+
+      state =
+        install_spans(state, 2, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(180, 0, 8, 0)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [%{start_index: 100, delete_count: 1}, %{start_index: 180, delete_count: 1}] =
+               model.row_delta.splices
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+
+      # The closer starts after the line, one cell, the three-cell capsule and one cell, and takes the span's colour.
+      [%{insert_rows: [header]} | _] = model.row_delta.splices
+      assert header.text == "ordinary line  ⋯  end"
+      assert Enum.any?(header.spans, &(&1.start_col == 18 and &1.end_col == 21 and &1.fg != 0))
     end
 
     test "the same spans arriving again send no rows" do
@@ -2394,7 +3103,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         editor.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["comment", "string", "keyword"])
-        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         |> with_spans(buffer, 1, letter_spans(content))
 
       highlighting =
@@ -2441,8 +3149,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       window =
         editor.workspace.windows.map
         |> Map.fetch!(id)
-        |> MingaEditor.Window.set_fold_ranges([Minga.Editing.Fold.Range.new!(first, last)])
-        |> MingaEditor.Window.fold_at(first)
+        |> MingaEditor.Window.set_extension_fold_ranges(
+          [Minga.Editing.Fold.Range.new!(first, last)],
+          []
+        )
+        |> MingaEditor.Window.fold_at(first, [])
 
       windows = MingaEditor.State.Windows.replace_window(editor.workspace.windows, id, window)
       %{editor | workspace: SessionState.set_windows(editor.workspace, windows)}
@@ -2675,6 +3386,1062 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     defp windowed_rows(model),
       do: Map.new(model.rows, &{{&1.row_type, &1.buf_line, &1.visual_index}, {&1.text, &1.spans}})
+  end
+
+  describe "semantic tokens on a resident buffer (#4475)" do
+    # Delivers a semantic token response for the buffer's current text through the LSP event handler.
+    # The tokens have length 4 at `{line, column}`, of type `variable` or `function`.
+    # A server sends tokens in document order, which the relative encoding needs.
+    defp deliver_tokens(state, tokens),
+      do: deliver_token_response(state, {:ok, %{"data" => token_data(tokens)}})
+
+    # Announces that the language server holds the buffer's current text, as the language client does.
+    # Then answers the request that follows with `result`.
+    # The buffer's process converts a usable answer, and the Editor, which this test process stands in for, installs it.
+    defp deliver_token_response(state, result) do
+      {state, ref} = announce_sync(state)
+      answer_request(state, ref, result)
+    end
+
+    # The language server's copy of the buffer advanced to its current text.
+    # The Editor requests tokens for it from the buffer's client, the test process.
+    # Returns the request's reference.
+    defp announce_sync(%{editor: editor} = state) do
+      buffer = editor.workspace.buffers.active
+      [client] = Minga.LSP.SyncServer.clients_for_buffer(buffer)
+      snapshot = BufferProcess.text_snapshot(buffer)
+
+      context = %Minga.LSP.DocumentContext{
+        client: client,
+        buffer: buffer,
+        uri: "file:///tmp/resident-semantic.ex",
+        buffer_revision: snapshot.version,
+        buffer_sequence: snapshot.sequence,
+        lsp_version: System.unique_integer([:positive]),
+        encoding: :utf16
+      }
+
+      synced = %Minga.LSP.DocumentSyncedEvent{
+        context: context,
+        semantic_token_legend: {["variable", "function"], []}
+      }
+
+      editor = MingaEditor.SemanticTokenSync.document_synced(editor, synced)
+      assert_receive {:"$gen_cast", {:semantic_tokens_request, ^context, _caller, ref}}
+      {%{state | editor: editor}, ref}
+    end
+
+    defp answer_request(%{editor: editor} = state, ref, result) do
+      {editor, _effects} =
+        MingaEditor.Handlers.LspEventHandler.handle(editor, {:lsp_response, ref, result})
+
+      %{state | editor: install_converted_tokens(editor, ref, result)}
+    end
+
+    # Encodes tokens of length 4 at `{line, column}`, of type `variable` or `function`, in document order.
+    defp token_data(tokens) do
+      {data, _previous} =
+        Enum.flat_map_reduce(Enum.sort(tokens), {0, 0}, fn {line, column, type},
+                                                           {previous_line, previous_column} ->
+          start = if line == previous_line, do: column - previous_column, else: column
+          {[line - previous_line, start, 4, type, 0], {line, column}}
+        end)
+
+      data
+    end
+
+    defp install_converted_tokens(editor, ref, {:ok, %{"data" => data}}) when is_list(data) do
+      assert_receive {:buffer_lines, {:semantic_tokens, ^ref}, _lines} = converted
+      {editor, _effects} = MingaEditor.Handlers.LspEventHandler.handle(editor, converted)
+      editor
+    end
+
+    defp install_converted_tokens(editor, _ref, _nil_or_error), do: editor
+
+    # Counts the candidate lines the restyles of `fun`'s frames hashed, and the full hydrations.
+    defp count_candidates(fun) do
+      test_pid = self()
+      handler = {__MODULE__, :semantic_candidates, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:minga, :render, :stage, :stop],
+        fn _event, _measurements, metadata, _config ->
+          if self() == test_pid and metadata[:stage] == :restyle_candidates,
+            do: send(test_pid, {:candidates, metadata.count})
+        end,
+        nil
+      )
+
+      try do
+        {result, hydrations} = count_hydrations(fun)
+        {result, drain_candidates([]), hydrations}
+      after
+        :telemetry.detach(handler)
+      end
+    end
+
+    defp drain_candidates(counts) do
+      receive do
+        {:candidates, count} -> drain_candidates([count | counts])
+      after
+        0 -> Enum.reverse(counts)
+      end
+    end
+
+    # The highlighted 300-line buffer with a language server's tokens on lines 5, 10, 100 and 150.
+    defp semantic_state do
+      state = highlighted_state()
+      buffer = state.editor.workspace.buffers.active
+
+      # No request is sent: the test answers as the buffer's language client, so the test process stands in for it.
+      Minga.LSP.SyncServer.put_clients(buffer, [self()])
+      on_exit(fn -> Minga.LSP.SyncServer.remove_buffer(buffer) end)
+
+      state
+      |> deliver_tokens([{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}])
+      |> warm()
+    end
+
+    defp painted(state),
+      do:
+        for(
+          %VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)),
+          do: {row.text, row.spans}
+        )
+
+    test "a token response that changes the tokens of two lines hashes and repaints only those rows" do
+      state = semantic_state()
+
+      # Line 100 loses its token and line 200 gains one; the others are the same.
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {150, 0, 1}, {200, 4, 0}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [2]
+
+      assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) == [
+               {100, 1},
+               {200, 1}
+             ]
+
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "the same tokens arriving again hash no line and send no row" do
+      state = semantic_state()
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}])
+      {{model, _state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [0]
+      assert model.row_delta.splices == []
+    end
+
+    test "an edit keeps the semantic colors of the lines it did not touch, and the next response paints as a fresh frame" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      before = painted(state)
+
+      # The keystroke frame is drawn before the buffer change reaches the highlight and the tokens.
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+
+      {{edit_frame, state}, _candidates, hydrations} =
+        count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [%{start_index: 5, delete_count: 1, insert_rows: [_, _]}] =
+               edit_frame.row_delta.splices
+
+      # Every line below the new one still paints with its tokens, moved with it.
+      after_edit = painted(state)
+      assert Enum.at(after_edit, 101) == Enum.at(before, 100)
+      assert Enum.at(after_edit, 151) == Enum.at(before, 150)
+      assert Enum.at(after_edit, 11) == Enum.at(before, 10)
+
+      # The buffer change reaches the highlight and the tokens; nothing is repainted for it.
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert model.row_delta.splices == []
+
+      # The server answers for the new text. Line 5 was split at its start, which the tokens followed exactly, so
+      # only the two lines the split stamped are hashed and no row changes.
+      state = deliver_tokens(state, [{6, 0, 0}, {11, 2, 1}, {101, 4, 0}, {151, 0, 1}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert candidates == [2]
+      assert model.row_delta.splices == []
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+
+      # A character typed before the token on line 101 leaves the token's columns as they were until the answer,
+      # as the parser's records do; the answer moves it and repaints that row alone.
+      BufferProcess.move_to(buffer, {101, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+      {{edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert [%{start_index: 101, delete_count: 1}] = edit_frame.row_delta.splices
+
+      state =
+        follow_edit(state, EditDelta.insertion(100 * @line_bytes + 1, {101, 0}, "x", {101, 1}))
+
+      state = deliver_tokens(state, [{6, 0, 0}, {11, 2, 1}, {101, 5, 0}, {151, 0, 1}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      assert candidates == [1]
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [101]
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    # The first row of #4483's temporal matrix, through the real pipeline.
+    # The frames between an edit and the token answer for the text after it keep the old tokens on their characters.
+    # The answer repaints only its rows.
+    test "an edit, its parse result, the server's sync and the token answer repaint only the edited row once" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      before = painted(state)
+
+      # A character typed before the token on line 100.
+      BufferProcess.move_to(buffer, {100, 0})
+      :ok = BufferProcess.insert_text(buffer, "x")
+      {{edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert [%{start_index: 100, delete_count: 1}] = edit_frame.row_delta.splices
+
+      state = follow_edit(state, EditDelta.insertion(100 * @line_bytes, {100, 0}, "x", {100, 1}))
+      state = deliver_parse(state, [line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
+
+      # The server receives the change and the Editor asks it for the new text's tokens: no frame changes.
+      revisions = state.editor.lsp.semantic_token_revisions
+      {state, ref} = announce_sync(state)
+      assert state.editor.lsp.semantic_token_revisions == revisions
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
+
+      # Every row but the edited one still paints as it did before the edit, its tokens on the same characters.
+      throughout = painted(state)
+
+      for line <- Enum.to_list(0..299) -- [100],
+          do: assert(Enum.at(throughout, line) == Enum.at(before, line), "row #{line} changed")
+
+      # The answer moves the token on line 100 by the typed character, and repaints that row alone, once.
+      tokens = [{5, 0, 0}, {10, 2, 1}, {100, 5, 0}, {150, 0, 1}]
+      state = answer_request(state, ref, {:ok, %{"data" => token_data(tokens)}})
+      {{model, state}, candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert candidates == [1]
+      assert Enum.map(model.row_delta.splices, & &1.start_index) == [100]
+
+      {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+      assert model.row_delta.splices == []
+
+      assert painted(state) ==
+               Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+    end
+
+    @semantic_tokens [{5, 0, 0}, {10, 2, 1}, {100, 4, 0}, {150, 0, 1}]
+
+    # The buffer's own unknown change for a content replacement, delivered to the editor as the event bus does.
+    # Every change the buffer published up to its current sequence, described or unknown, in order.
+    defp deliver_replacement_change(state, buffer) do
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+      deliver_changes_until(state, buffer, sequence)
+    end
+
+    defp deliver_changes_until(%{editor: editor} = state, buffer, sequence) do
+      assert_receive {:minga_event, :buffer_changed, %BufferChangedEvent{buffer: ^buffer} = event}
+      {editor, _effects} = FileEventHandler.handle(editor, {:minga_event, :buffer_changed, event})
+      state = %{state | editor: editor}
+
+      if event.sequence < sequence,
+        do: deliver_changes_until(state, buffer, sequence),
+        else: state
+    end
+
+    # The semantic state with its buffer bound to a file of the same text, so a reload can replace it.
+    defp file_semantic_state do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      path =
+        Path.join(System.tmp_dir!(), "semantic-reload-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, BufferProcess.content(buffer))
+      on_exit(fn -> File.rm(path) end)
+      Minga.Events.subscribe(:buffer_changed)
+      :ok = BufferProcess.open(buffer, path)
+
+      state
+      |> deliver_replacement_change(buffer)
+      |> deliver_parse([line_span(10, 0, 8, 0), line_span(40, 0, 8, 0)])
+      |> deliver_tokens(@semantic_tokens)
+      |> warm()
+      |> Map.put(:path, path)
+    end
+
+    defp replace_content(state, buffer, :reload, text) do
+      File.write!(state.path, text)
+      :ok = BufferProcess.reload(buffer)
+    end
+
+    defp replace_content(_state, buffer, :replace_generated_content, text),
+      do: :ok = BufferProcess.replace_generated_content(buffer, text)
+
+    defp replace_content(_state, buffer, :replace_content_with_decorations, text),
+      do: :ok = BufferProcess.replace_content_with_decorations(buffer, text, & &1)
+
+    defp replace_content(_state, buffer, :accept_saved_content, text),
+      do: :ok = BufferProcess.accept_saved_content(buffer, text)
+
+    defp answer(state, :result), do: deliver_tokens(state, [{60, 0, 1} | @semantic_tokens])
+    defp answer(state, :nil_result), do: deliver_token_response(state, {:ok, nil})
+    defp answer(state, :error), do: deliver_token_response(state, {:error, :content_modified})
+    defp answer(state, :never), do: state
+
+    for producer <- [
+          :replace_generated_content,
+          :replace_content_with_decorations,
+          :accept_saved_content,
+          :reload
+        ],
+        response <- [:result, :nil_result, :error, :never] do
+      test "after #{producer}, rows paint as a fresh frame once the parse result arrives, with the token answer #{response}" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+
+        # Line 60 changes: the old tokens and highlights describe the old text.
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, unquote(producer), text)
+
+        state = deliver_replacement_change(state, buffer)
+        {_replacement_frame, state} = build_frame(state)
+
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> answer(unquote(response))
+
+        {_model, state} = build_frame(state)
+        {_model, state} = build_frame(state)
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    for producer <- [:accept_saved_content, :reload] do
+      test "#{producer} changing one line repaints that row alone and keeps every other row's syntax and tokens" do
+        state = if unquote(producer) == :reload, do: file_semantic_state(), else: semantic_state()
+        buffer = state.editor.workspace.buffers.active
+        Minga.Events.subscribe(:buffer_changed)
+        before = painted(state)
+        plain = before |> Enum.at(20) |> elem(1)
+
+        text =
+          BufferProcess.content(buffer)
+          |> String.split("\n")
+          |> List.replace_at(60, "changed text!")
+          |> Enum.join("\n")
+
+        replace_content(state, buffer, unquote(producer), text)
+
+        # The frame drawn before the change reaches the highlight and the tokens: only line 60 is rebuilt, and
+        # every other row keeps the syntax and semantic faces it had.
+        {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert Enum.map(model.row_delta.splices, &{&1.start_index, &1.delete_count}) == [{60, 1}]
+        after_write = painted(state)
+
+        for line <- Enum.to_list(0..299) -- [60],
+            do: assert(Enum.at(after_write, line) == Enum.at(before, line), "row #{line} changed")
+
+        for line <- [5, 10, 40, 100, 150],
+            do:
+              refute(Enum.at(after_write, line) |> elem(1) == plain, "row #{line} lost its faces")
+
+        # The change reaches the highlight and the tokens: they follow it, nothing is repainted.
+        state = deliver_replacement_change(state, buffer)
+        {{model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+        assert model.row_delta.splices == []
+
+        # The parse result and the token answer for the new text restyle line 60 alone.
+        state =
+          state
+          |> deliver_parse([
+            line_span(10, 0, 8, 0),
+            line_span(40, 0, 8, 0),
+            line_span(60, 0, 7, 1)
+          ])
+          |> deliver_tokens([{60, 0, 1} | @semantic_tokens])
+
+        {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+        assert hydrations == 0
+        assert candidates == [1]
+        assert Enum.map(model.row_delta.splices, & &1.start_index) == [60]
+
+        assert painted(state) ==
+                 Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      end
+    end
+
+    test "an unknown change the tokens never hear of still repaints the parser's result: the stale layer is left out" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      text =
+        BufferProcess.content(buffer)
+        |> String.split("\n")
+        |> List.replace_at(60, "changed text!")
+        |> Enum.join("\n")
+
+      # Opening another file is an unknown change: no edit leads from the tokens' text to this one.
+      path =
+        Path.join(System.tmp_dir!(), "semantic-open-#{System.unique_integer([:positive])}.txt")
+
+      File.write!(path, text)
+      on_exit(fn -> File.rm(path) end)
+      :ok = BufferProcess.open(buffer, path)
+
+      # The unknown change reaches the parser's store before the parse result the buffer publishes after it. The
+      # tokens never hear of it: the layer stays behind.
+      {_replacement_frame, state} = build_frame(state)
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+
+      highlighting =
+        Highlighting.put_highlight(
+          state.editor.parser.highlighting,
+          buffer,
+          state.editor.parser.highlighting.highlights
+          |> Map.fetch!(buffer)
+          |> Highlight.apply_buffer_change(nil, sequence)
+        )
+
+      state = %{
+        state
+        | editor: %{
+            state.editor
+            | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+          }
+      }
+
+      state =
+        deliver_parse(state, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(60, 0, 7, 1)
+        ])
+
+      {_model, state} = build_frame(state)
+      {model, state} = build_frame(state)
+
+      assert model.row_delta.splices == []
+      rows = Enum.map(fresh_resident_frame(state.editor).rows, &{&1.text, &1.spans})
+      assert painted(state) == rows
+      plain = Enum.at(rows, 20) |> elem(1)
+      refute Enum.at(rows, 60) |> elem(1) == plain
+    end
+
+    test "a buffer whose syntax the parser withdrew still paints and hydrates its tokens" do
+      state = semantic_state()
+      buffer = state.editor.workspace.buffers.active
+      highlight = Map.fetch!(state.editor.parser.highlighting.highlights, buffer)
+      cleared = Minga.Test.HighlightFixture.withdraw(highlight)
+      highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, cleared)
+
+      editor = %{
+        state.editor
+        | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+      }
+
+      state = %{state | editor: editor}
+
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+      assert hydrations == 0
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+
+      plain = Enum.at(fresh.rows, 20).spans
+      refute Enum.at(fresh.rows, 100).spans == plain
+      assert Enum.at(fresh.rows, 40).spans == plain
+    end
+  end
+
+  describe "scrolling during and after a parse result (#4456)" do
+    # Each line is a letter and its five-digit number, such as "c00005", painted with that letter's capture.
+    # A row painted from another line's records shows another color.
+    # A row shown at the wrong place shows another number.
+    # Every line is 6 bytes plus its newline, so line `n` starts at byte `n * 7`.
+    @scroll_line_bytes 7
+
+    defp scroll_line(n),
+      do: Enum.at(@letters, rem(n, 3)) <> String.pad_leading(Integer.to_string(n), 5, "0")
+
+    # The spans a parse of `text` returns: a line of a letter and digits takes that letter's capture.
+    defp scroll_spans(text) do
+      {spans, _offset} =
+        text
+        |> String.split("\n")
+        |> Enum.flat_map_reduce(0, fn line, offset ->
+          spans =
+            case scroll_capture(line) do
+              nil -> []
+              capture -> [HighlightSpan.new(offset, offset + byte_size(line), capture)]
+            end
+
+          {spans, offset + byte_size(line) + 1}
+        end)
+
+      spans
+    end
+
+    defp scroll_capture(text) do
+      case Regex.run(~r/\A([abc])\d+\z/, text) do
+        [_text, letter] -> Enum.find_index(@letters, &(&1 == letter))
+        nil -> nil
+      end
+    end
+
+    # A warm highlighted buffer and a headless frontend that holds every frame from a keyframe on.
+    defp scroll_state(opts \\ []) do
+      count = Keyword.get(opts, :lines, 400)
+      wrap? = Keyword.get(opts, :wrap, false)
+      content = Enum.map_join(0..(count - 1), "\n", &scroll_line/1)
+      editor = gui_state(content: content, rows: 12, cols: 60, filetype: :text)
+      buffer = editor.workspace.buffers.active
+      assert {:ok, ^wrap?} = BufferProcess.set_option(buffer, :wrap, wrap?)
+      editor = fold(editor, Keyword.get(opts, :fold))
+      {_model, state} = build_frame(editor)
+
+      highlight =
+        editor.appearance.theme
+        |> Highlight.from_theme()
+        |> Highlight.put_names(["comment", "string", "keyword"])
+        |> with_spans(buffer, 1, scroll_spans(content))
+
+      highlighting =
+        Highlighting.put_highlight(state.editor.parser.highlighting, buffer, highlight)
+
+      editor = %{
+        state.editor
+        | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+      }
+
+      %{state | editor: editor} |> warm() |> attach_frontend()
+    end
+
+    # Starts the frontend under test and the one the oracle frames go to, and sends the first frame as a keyframe.
+    defp attach_frontend(state) do
+      [port, fresh_port] =
+        for role <- [:incremental, :fresh] do
+          start_supervised!(
+            Supervisor.child_spec({HeadlessPort, width: 60, height: 14}, id: {role, make_ref()})
+          )
+        end
+
+      frontend = %{port: port, fresh_port: fresh_port, caches: Caches.new(), seq: 0, mode: nil}
+
+      {_model, state} =
+        state |> Map.put(:frontend, frontend) |> Map.put(:keyframe?, true) |> present()
+
+      state
+    end
+
+    # Builds one frame and sends it to the frontend, which applies it by the rules the Swift and Go frontends follow.
+    # A row delta applies to the frame it holds, its row references must be retained, and its row revision must match.
+    defp present(%{frontend: frontend} = state) do
+      keyframe? = Map.get(state, :keyframe?, false)
+      {model, built} = build_frame(state)
+      caches = if keyframe?, do: Caches.new(), else: frontend.caches
+      {commands, caches} = GUI.encode_windows([model], caches)
+      seq = frontend.seq + 1
+      base = if keyframe?, do: 0, else: frontend.seq
+
+      assert :accepted = HeadlessPort.send_transaction(frontend.port, seq, base, 0, commands)
+      assert HeadlessPort.production_state(frontend.port).outcome == :accepted
+
+      frontend = %{
+        frontend
+        | caches: Caches.acknowledge_pending_window_deltas(caches),
+          seq: seq,
+          mode: model.row_store_mode
+      }
+
+      {model, Map.put(built, :frontend, frontend)}
+    end
+
+    # The window the frontend holds.
+    defp held(state),
+      do: HeadlessPort.window(state.frontend.port, state.editor.workspace.windows.active)
+
+    # The window a frontend holds after a fresh frame of the same state, the oracle.
+    defp oracle(state) do
+      model = fresh_frame(state.editor)
+      {commands, _caches} = GUI.encode_windows([model], Caches.new())
+      port = state.frontend.fresh_port
+      assert :accepted = HeadlessPort.send_transaction(port, 1, 0, 0, commands)
+      assert HeadlessPort.production_state(port).outcome == :accepted
+      HeadlessPort.window(port, model.window_id)
+    end
+
+    # Each held row with the source line it stands for.
+    # A resident row's line is the sum of the counts before its group (docs/GUI_PROTOCOL.md, "Resident source lines").
+    # Its embedded `buf_line` may be historical.
+    defp held_lines(%{rows: rows}, :windowed), do: Enum.map(rows, &{&1.buf_line, &1})
+
+    defp held_lines(%{rows: rows}, {:resident, _count}) do
+      {lines, _next} =
+        Enum.map_reduce(rows, 0, fn row, next ->
+          case row.source_lines do
+            0 -> {{max(next - 1, 0), row}, next}
+            count -> {{next, row}, next + count}
+          end
+        end)
+
+      lines
+    end
+
+    # The held rows the viewport shows, from the committed anchor down.
+    defp visible_rows(state) do
+      window = held(state)
+      %{top: top, visual_row_offset: offset, rows: rows} = window.geometry.viewport
+
+      window
+      |> held_lines(state.frontend.mode)
+      |> Enum.drop_while(fn {line, _row} -> line < top end)
+      |> Enum.slice(offset, rows)
+    end
+
+    defp identity(rows), do: Enum.map(rows, &{&1.row_id, &1.content_hash, &1.text})
+
+    defp rows_sent(%{row_delta: delta}),
+      do: Enum.sum_by(delta.splices, &length(&1.insert_rows))
+
+    defp splice_ranges(%{row_delta: delta}),
+      do: Enum.map(delta.splices, &{&1.start_index, &1.delete_count, length(&1.insert_rows)})
+
+    # Fails unless every normal row the frontend holds shows its own line's text, naming the first rows that do not.
+    defp assert_no_blank_rows(state) do
+      lines =
+        state.editor.workspace.buffers.active |> BufferProcess.content() |> String.split("\n")
+
+      lines = List.to_tuple(lines)
+
+      wrong =
+        for {{line, %{row_type: :normal} = row}, rank} <-
+              Enum.with_index(held_lines(held(state), state.frontend.mode)),
+            row.text != elem(lines, line),
+            do:
+              "row #{rank} (line #{line}) shows #{inspect(row.text)} with spans #{inspect(row.spans)}, " <>
+                "but the buffer has #{inspect(elem(lines, line))}"
+
+      assert wrong == [], "blank or misplaced rows:\n" <> Enum.join(Enum.take(wrong, 5), "\n")
+    end
+
+    # Fails unless the frontend holds the rows a fresh frame of the same state does, naming the first rows that differ.
+    # A resident row's id and `buf_line` may differ from a fresh frame's after lines move, so they are not compared.
+    defp assert_no_stale_rows(state) do
+      held = held(state)
+      fresh = oracle(state)
+      shown = Enum.map(held.rows, &stale_key(&1, state.frontend.mode))
+      expected = Enum.map(fresh.rows, &stale_key(&1, state.frontend.mode))
+
+      assert Map.take(held.geometry.viewport, [:top, :visual_row_offset]) ==
+               Map.take(fresh.geometry.viewport, [:top, :visual_row_offset])
+
+      assert Enum.count(shown) == Enum.count(expected),
+             "the frontend holds #{Enum.count(shown)} rows, a fresh frame #{Enum.count(expected)}"
+
+      stale =
+        for {{actual, wanted}, rank} <- Enum.with_index(Enum.zip(shown, expected)),
+            actual != wanted,
+            do:
+              "row #{rank}: a fresh frame has #{inspect(wanted)}, the frontend holds #{inspect(actual)}"
+
+      assert stale == [], "stale rows:\n" <> Enum.join(Enum.take(stale, 5), "\n")
+    end
+
+    defp stale_key(row, :windowed), do: {row.row_type, row.buf_line, row.text, shown_spans(row)}
+    defp stale_key(row, {:resident, _count}), do: {row.row_type, row.text, shown_spans(row)}
+
+    # A row's spans as both of the frontend's row decoders give them: a row a delta sends carries no font fields.
+    defp shown_spans(row),
+      do: Enum.map(row.spans, &Map.take(&1, [:start_col, :end_col, :fg, :bg, :attrs]))
+
+    # The foreground each letter's capture paints, from the theme, independent of the painter under test.
+    defp letter_fgs(state) do
+      registry = Highlight.from_theme(state.editor.appearance.theme).face_registry
+
+      Map.new(Enum.with_index(["comment", "string", "keyword"]), fn {name, capture} ->
+        {capture, registry |> FaceRegistry.style_for(name) |> Map.fetch!(:fg)}
+      end)
+    end
+
+    defp painted_with?(row, fg),
+      do:
+        Enum.any?(
+          row.spans,
+          &(&1.fg == fg and &1.start_col == 0 and &1.end_col >= byte_size(row.text))
+        )
+
+    # Fails unless every lettered row the frontend holds has its own letter's color, naming those that do not.
+    # A row whose text is not a letter and digits has no color to check.
+    defp assert_own_colors(state) do
+      fgs = letter_fgs(state)
+
+      wrong =
+        for {line, %{row_type: :normal} = row} <- held_lines(held(state), state.frontend.mode),
+            capture = scroll_capture(row.text),
+            capture != nil,
+            not painted_with?(row, Map.fetch!(fgs, capture)),
+            do:
+              "line #{line} #{inspect(row.text)} wants fg #{Map.fetch!(fgs, capture)}: #{inspect(row.spans)}"
+
+      assert wrong == [],
+             "rows painted with another line's colors:\n" <> Enum.join(Enum.take(wrong, 5), "\n")
+    end
+
+    # Moves the viewport so `line` is on screen: the wheel commits an anchor at `line`, the cursor scrolls to it.
+    defp scroll_to(state, :wheel, line) do
+      id = state.editor.workspace.windows.active
+      delta = line - Map.fetch!(state.editor.workspace.windows.map, id).viewport.top
+      direction = if delta < 0, do: :up, else: :down
+      %{state | editor: Mouse.handle_scroll_batch(state.editor, id, delta, direction)}
+    end
+
+    defp scroll_to(state, :cursor, line) do
+      assert :ok = BufferProcess.move_to(state.editor.workspace.buffers.active, {line, 0})
+      state
+    end
+
+    # Fails unless the frontend's committed anchor shows `line`.
+    # A windowed top counts the lines a fold leaves.
+    defp assert_shows(%{frontend: %{mode: :windowed}} = state, line) do
+      window = held(state)
+      %{top: top, rows: rows} = window.geometry.viewport
+      assert line in top..(top + rows - 1)//1 or Enum.any?(window.rows, &(&1.buf_line == line))
+      assert top in (line - rows - 2)..line//1, "line #{line} is not on screen at top #{top}"
+    end
+
+    defp assert_shows(state, line) do
+      %{top: top, rows: rows} = held(state).geometry.viewport
+      assert line in top..(top + rows - 1)//1, "line #{line} is not on screen at top #{top}"
+      assert [{^top, _row} | _rows] = visible_rows(state)
+    end
+
+    # Replaces the half-open range from `{l1, c1}` to `{l2, c2}` with `text`.
+    # Returns the edit's buffer change, which the highlight has not followed yet.
+    defp scroll_edit(state, {l1, c1, l2, c2, text}) do
+      buffer = state.editor.workspace.buffers.active
+      delta = edit_delta(buffer, {l1, c1}, {l2, c2}, text)
+      length = delta.old_end_byte - delta.start_byte
+      version = BufferProcess.version(buffer)
+
+      assert {:ok, _version} =
+               BufferProcess.replace_byte_range_if_version(
+                 buffer,
+                 version,
+                 {l1, c1},
+                 length,
+                 text
+               )
+
+      {delta, BufferProcess.sync_revision(buffer)}
+    end
+
+    defp parse_scroll_text(state) do
+      text = BufferProcess.content(state.editor.workspace.buffers.active)
+      deliver_parse(state, scroll_spans(text))
+    end
+
+    # Line 5 is "c00005"; the edit makes it "a00005", which its result paints in another color.
+    @recolor {5, 0, 5, 1, "a"}
+
+    for method <- [:wheel, :cursor],
+        {timing_name, timing} <- [
+          {"before the result arrives", :before_the_result},
+          {"in the result's frame", :in_the_results_frame}
+        ] do
+      test "#{method} scroll #{timing_name}: other rows keep their identity, and scrolling back paints fresh" do
+        method = unquote(method)
+        state = scroll_state()
+        fgs = letter_fgs(state)
+        {delta, revision} = scroll_edit(state, @recolor)
+        {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+
+        # The edit repainted line 5 from its old records; only its result paints it as an "a" line.
+        [{5, row}] =
+          held(state) |> held_lines(state.frontend.mode) |> Enum.filter(&(elem(&1, 0) == 5))
+
+        assert row.text == "a00005"
+        refute painted_with?(row, Map.fetch!(fgs, 0))
+
+        {before, model, state} =
+          case unquote(timing) do
+            :before_the_result ->
+              {scrolled, state} = state |> scroll_to(method, 200) |> present()
+              assert scrolled.row_delta.splices == []
+              assert_shows(state, 200)
+              before = held(state)
+              {model, state} = state |> parse_scroll_text() |> present()
+              {before, model, state}
+
+            :in_the_results_frame ->
+              before = held(state)
+              {model, state} = state |> scroll_to(method, 200) |> parse_scroll_text() |> present()
+              {before, model, state}
+          end
+
+        # The result changed line 5 alone: one row is sent, and every other row is the one the frontend held.
+        assert_shows(state, 200)
+        assert splice_ranges(model) == [{5, 1, 1}]
+        after_result = held(state)
+
+        assert identity(List.delete_at(after_result.rows, 5)) ==
+                 identity(List.delete_at(before.rows, 5))
+
+        assert_own_colors(state)
+
+        {back, state} = state |> scroll_to(method, 0) |> present()
+        assert back.row_delta.splices == []
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    # A new line at line 5's start moves every later line down; deleting line 5 moves them up.
+    @moving_edits [
+      {"a new line", {5, 0, 5, 0, "\n"}},
+      {"a deleted line", {5, 0, 6, 0, ""}}
+    ]
+
+    for method <- [:wheel, :cursor], {edit_name, edit} <- @moving_edits do
+      test "#{method} scroll around #{edit_name} before its buffer change: rows paint their own lines' colors" do
+        method = unquote(method)
+        state = scroll_state()
+        {delta, revision} = scroll_edit(state, unquote(Macro.escape(edit)))
+
+        # Drawn before the buffer change reaches the highlight: the frame paints from the records the edit moved.
+        {_unsynced, state} = state |> scroll_to(method, 100) |> present()
+        assert_shows(state, 100)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        # Drawn after the buffer change, before the result.
+        state = follow_edit(state, delta, revision)
+        {_followed, state} = state |> scroll_to(method, 200) |> present()
+        assert_shows(state, 200)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        # The edit moved records but changed no line's colors, so its result sends no row.
+        {result, state} = state |> parse_scroll_text() |> present()
+        assert splice_ranges(result) == []
+
+        {_back, state} = state |> scroll_to(method, 0) |> present()
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    test "a string opened at line 5 restyles the lines below it, sending those rows alone while the view scrolls" do
+      state = scroll_state()
+      string_fg = Map.fetch!(letter_fgs(state), 1)
+      {delta, revision} = scroll_edit(state, {5, 0, 5, 1, "\""})
+      {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      before = held(state)
+
+      # The result paints lines 5 to 60 as one string, and every other line as before.
+      text = BufferProcess.content(state.editor.workspace.buffers.active)
+
+      spans =
+        text
+        |> scroll_spans()
+        |> Enum.reject(
+          &(&1.start_byte >= 5 * @scroll_line_bytes and &1.start_byte < 61 * @scroll_line_bytes)
+        )
+        |> Kernel.++([HighlightSpan.new(5 * @scroll_line_bytes, 60 * @scroll_line_bytes + 6, 1)])
+        |> Enum.sort_by(& &1.start_byte)
+
+      # The result and a scroll into the restyled region land before one frame.
+      {model, state} = state |> deliver_parse(spans) |> scroll_to(:wheel, 30) |> present()
+      assert_shows(state, 30)
+      fresh = oracle(state)
+
+      changed =
+        for {{held_row, fresh_row}, rank} <- Enum.with_index(Enum.zip(before.rows, fresh.rows)),
+            stale_key(held_row, state.frontend.mode) != stale_key(fresh_row, state.frontend.mode),
+            do: rank
+
+      # Every line of 5 to 60 that was not already a string line changed, and no other.
+      assert changed == Enum.reject(5..60, &(rem(&1, 3) == 1))
+
+      sent =
+        Enum.flat_map(model.row_delta.splices, fn splice ->
+          Enum.to_list(splice.start_index..(splice.start_index + splice.delete_count - 1)//1)
+        end)
+
+      assert sent == changed
+      assert rows_sent(model) == Enum.count(changed)
+
+      kept = fn rows -> rows |> Enum.with_index() |> Enum.reject(&(elem(&1, 1) in changed)) end
+
+      assert identity(Enum.map(kept.(held(state).rows), &elem(&1, 0))) ==
+               identity(Enum.map(kept.(before.rows), &elem(&1, 0)))
+
+      # The rows that came into view are the restyled ones.
+      assert Enum.all?(visible_rows(state), fn {_line, row} -> painted_with?(row, string_fg) end)
+      assert_no_stale_rows(state)
+
+      {back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert back.row_delta.splices == []
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
+    end
+
+    test "three lines inserted above a far viewport keep its rows' identity, and scrolling up paints as fresh" do
+      state = scroll_state()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      assert_shows(state, 200)
+      before = held(state)
+
+      # The edit stands for one made elsewhere, which leaves this pane's cursor where the wheel left it.
+      # A typed edit moves the cursor to the edit, and the view follows the cursor there instead.
+      buffer = state.editor.workspace.buffers.active
+      cursor = BufferProcess.cursor(buffer)
+      {delta, revision} = scroll_edit(state, {5, 0, 5, 0, "x\ny\nz\n"})
+      assert :ok = BufferProcess.move_to(buffer, cursor)
+      {edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+
+      # The edit replaces line 5's row with four rows.
+      # Every later row is the row the frontend held, three ranks on.
+      assert splice_ranges(edit_frame) == [{5, 1, 4}]
+      held_rows = held(state).rows
+      assert identity(Enum.drop(held_rows, 8)) == identity(Enum.drop(before.rows, 5))
+
+      # The rows on screen moved by position: each is a row the frontend held before the edit, none sent again.
+      # Which text the anchor shows after lines are inserted above it is the anchor's policy, not this row's.
+      shown = Enum.map(visible_rows(state), &elem(&1, 1))
+      held_before = MapSet.new(identity(before.rows))
+      assert Enum.all?(identity(shown), &MapSet.member?(held_before, &1))
+      assert_no_blank_rows(state)
+
+      # The result for the new text changes no line's colors, so it sends no row and the view keeps its rows.
+      {result, state} = state |> parse_scroll_text() |> present()
+      assert splice_ranges(result) == []
+      assert identity(Enum.map(visible_rows(state), &elem(&1, 1))) == identity(shown)
+
+      {_back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert_shows(state, 0)
+      assert_own_colors(state)
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
+    end
+
+    @windowed_scroll_windows [
+      {"a buffer too large for residence", [lines: 65_600]},
+      {"a folded wrapped window", [wrap: true, fold: {8, 10}]}
+    ]
+
+    for {window_name, opts} <- @windowed_scroll_windows do
+      test "#{window_name}: a result for a region off screen paints it as a fresh frame when it scrolls in" do
+        state = scroll_state(unquote(opts))
+        assert state.frontend.mode == :windowed
+        {delta, revision} = scroll_edit(state, @recolor)
+        {_edit_frame, state} = state |> follow_edit(delta, revision) |> present()
+        {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+        assert_shows(state, 200)
+        {_result, state} = state |> parse_scroll_text() |> present()
+        assert_no_stale_rows(state)
+
+        {back, state} = state |> scroll_to(:wheel, 0) |> present()
+        assert back.row_store_mode == :windowed
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+
+      test "#{window_name}: scrolls around a new line before its buffer change paint each line's own colors" do
+        state = scroll_state(unquote(opts))
+        assert state.frontend.mode == :windowed
+        {delta, revision} = scroll_edit(state, {5, 0, 5, 0, "\n"})
+        {_unsynced, state} = state |> scroll_to(:wheel, 100) |> present()
+        assert_shows(state, 100)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        state = follow_edit(state, delta, revision)
+        {_followed, state} = state |> scroll_to(:wheel, 200) |> present()
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+
+        {_result, state} = state |> parse_scroll_text() |> present()
+        {_back, state} = state |> scroll_to(:wheel, 0) |> present()
+        assert_shows(state, 0)
+        assert_own_colors(state)
+        assert_no_blank_rows(state)
+        assert_no_stale_rows(state)
+      end
+    end
+
+    test "a token answer that arrives while the view is far away repaints its rows alone, and they scroll in fresh" do
+      state = semantic_state() |> attach_frontend()
+      {_scrolled, state} = state |> scroll_to(:wheel, 200) |> present()
+      assert_shows(state, 200)
+      before = held(state)
+
+      # Line 5's token moves and becomes a function, and line 20 gains one; lines 10, 100 and 150 keep theirs.
+      state = deliver_tokens(state, [{5, 4, 1}, {10, 2, 1}, {20, 0, 0}, {100, 4, 0}, {150, 0, 1}])
+      {model, state} = present(state)
+      assert splice_ranges(model) == [{5, 1, 1}, {20, 1, 1}]
+      assert_shows(state, 200)
+      unchanged = fn rows -> rows |> List.delete_at(20) |> List.delete_at(5) |> identity() end
+      assert unchanged.(held(state).rows) == unchanged.(before.rows)
+
+      {back, state} = state |> scroll_to(:wheel, 0) |> present()
+      assert back.row_delta.splices == []
+      assert_shows(state, 0)
+
+      # Line 5's token moved from columns 0 to 4 to columns 4 to 8; the row shows its styled range there.
+      styled = fn row ->
+        for %{fg: fg} = span <- row.spans, fg != 0, do: {span.start_col, span.end_col}
+      end
+
+      assert styled.(Enum.at(before.rows, 5)) == [{0, 4}]
+      assert styled.(Enum.at(held(state).rows, 5)) == [{4, 8}]
+
+      # The token is painted in the color the theme resolves for its capture name.
+      function_fg =
+        Highlight.from_theme(state.editor.appearance.theme).face_registry
+        |> FaceRegistry.style_for("@lsp.type.function")
+        |> Map.fetch!(:fg)
+
+      row = Enum.at(held(state).rows, 5)
+      assert Enum.any?(row.spans, &match?(%{start_col: 4, end_col: 8, fg: ^function_fg}, &1))
+
+      assert_no_blank_rows(state)
+      assert_no_stale_rows(state)
+    end
   end
 
   describe "new highlight spans on a wrapped resident buffer (#4473)" do
@@ -3249,5 +5016,89 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {^event, values, _metadata}, total -> total + Map.get(values, key, 0)
       _, total -> total
     end)
+  end
+
+  describe "semantic tokens on a pane with virtual lines and a decoration fold (#4388, #4475)" do
+    # The semantic fixture with a lens above line 0 and line 100, a row below line 150, and lines 21 to 30 folded.
+    # So store indices and line numbers differ: line 100 is row 102. The folded lines keep their rows.
+    defp decorated_semantic_state do
+      semantic_state()
+      |> decorate([
+        {:above, 0, "lens zero"},
+        {:above, 100, "lens hundred"},
+        {:below, 150, "under"},
+        {:fold, 20, 30}
+      ])
+      |> warm()
+    end
+
+    defp shown_with_spans(rows),
+      do: Enum.map(rows, &{&1.row_type, &1.text, &1.spans, Row.source_lines(&1)})
+
+    defp resident_rows_of(state),
+      do: for(%VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)), do: row)
+
+    test "a token change repaints the row of each line it changes, a line a fold hides included" do
+      state = decorated_semantic_state()
+
+      # Line 100 loses its token, line 200 gains one, and line 25, inside the fold, gains one.
+      state = deliver_tokens(state, [{5, 0, 0}, {10, 2, 1}, {25, 0, 1}, {150, 0, 1}, {200, 4, 0}])
+      {{model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [3]
+
+      # Line 25's row (hidden), line 100's row after its lens, and line 200's row after three virtual rows.
+      assert Enum.map(model.row_delta.splices, &splice_shape/1) == [
+               {26, 1, 1},
+               {102, 1, 1},
+               {203, 1, 1}
+             ]
+
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "a token change, a lens change and a fold opening in one frame draw as a fresh frame does" do
+      state = decorated_semantic_state()
+
+      state =
+        state
+        |> clear_group(:lens)
+        |> clear_group(:folds)
+        |> decorate([
+          {:above, 0, "lens zero changed"},
+          {:above, 101, "lens moved"},
+          {:below, 150, "under"}
+        ])
+        |> deliver_tokens([{5, 0, 0}, {22, 0, 1}, {100, 4, 0}, {150, 0, 1}])
+
+      {{model, state}, _candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit above the lenses and the token answer for the new text draw as a fresh frame does" do
+      state = decorated_semantic_state()
+      buffer = state.editor.workspace.buffers.active
+
+      BufferProcess.move_to(buffer, {5, 0})
+      :ok = BufferProcess.insert_text(buffer, "\n")
+      {{_edit_frame, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+
+      state = follow_edit(state, EditDelta.insertion(5 * @line_bytes, {5, 0}, "\n", {6, 0}))
+      {{_model, state}, _candidates, 0} = count_candidates(fn -> build_frame(state) end)
+
+      # The answer moves every token down a line and adds one on line 0, whose row sits under a lens.
+      state = deliver_tokens(state, [{0, 0, 1}, {6, 0, 0}, {11, 2, 1}, {101, 4, 0}, {151, 0, 1}])
+      {{_model, state}, candidates, hydrations} = count_candidates(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+      assert candidates == [3]
+
+      # An inserted line has a new identity, so rows are compared by what they show.
+      assert shown_with_spans(resident_rows_of(state)) ==
+               shown_with_spans(fresh_resident_frame(state.editor).rows)
+    end
   end
 end

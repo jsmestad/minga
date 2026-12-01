@@ -1,5 +1,5 @@
 defmodule MingaEditor.Extension.GitStatusTest do
-  # Exercises the production sidebar registry and active project.
+  # Switches the application's active project to exercise repository selection.
   use ExUnit.Case, async: false
 
   alias Minga.Buffer
@@ -37,8 +37,8 @@ defmodule MingaEditor.Extension.GitStatusTest do
     def version, do: "0.1.0"
 
     @impl true
-    def init(_config) do
-      with :ok <- GitStatus.register(), do: {:ok, %{}}
+    def init(sidebar_registry: table) do
+      with :ok <- GitStatus.register(table), do: {:ok, %{}}
     end
   end
 
@@ -48,6 +48,12 @@ defmodule MingaEditor.Extension.GitStatusTest do
     previous_workspace = Project.workspace_root()
     manifest = Manifest.from_module(StatusProvider, :module)
     {:ok, artifact} = Artifact.build(name, StatusProvider, manifest, [StatusProvider], [])
+    table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
+    start_supervised!({Sidebar, name: table})
+
+    opts = [
+      callbacks: %{editor_sidebars: fn source -> Sidebar.unregister_source(table, source) end}
+    ]
 
     on_exit(fn ->
       case CodeLease.quiesce_source(source) do
@@ -55,12 +61,19 @@ defmodule MingaEditor.Extension.GitStatusTest do
         _ -> :ok
       end
 
-      :ok = Contributions.cleanup(name, [])
+      :ok = Contributions.cleanup(name, opts)
       if previous_workspace, do: Project.switch(previous_workspace), else: Project.close()
       _ = Project.root()
     end)
 
-    %{name: name, source: source, artifact: artifact}
+    %{
+      name: name,
+      source: source,
+      artifact: artifact,
+      table: table,
+      config: [sidebar_registry: table],
+      opts: opts
+    }
   end
 
   test "only the active registration can show the native surface across unload and reload", ctx do
@@ -70,17 +83,17 @@ defmodule MingaEditor.Extension.GitStatusTest do
 
     state =
       TestHelpers.base_state(
-        sidebar_registry: Sidebar.default_table(),
+        sidebar_registry: ctx.table,
         effect_scheduler: scheduler
       )
 
     assert {:error, :not_extension_callback} = GitStatus.register()
     assert GitStatus.toggle(state) == state
 
-    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
 
     assert %{source: source, visible?: false, semantic_kind: "git_status"} =
-             Sidebar.get("git_status")
+             Sidebar.get(ctx.table, "git_status")
 
     assert source == ctx.source
     assert GitStatus.toggle(state) == state
@@ -88,7 +101,9 @@ defmodule MingaEditor.Extension.GitStatusTest do
     assert NoticeWorkflow.message(unavailable) == "Git Status is not available"
 
     assert {:error, {:duplicate_sidebar_id, "git_status", ^source}} =
-             InvocationContext.with_source({:extension, :other_provider}, &GitStatus.register/0)
+             InvocationContext.with_source({:extension, :other_provider}, fn ->
+               GitStatus.register(ctx.table)
+             end)
 
     assert :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
     :ok = Project.close()
@@ -97,7 +112,7 @@ defmodule MingaEditor.Extension.GitStatusTest do
     assert %Panel{id: id, repo_state: :not_a_repo} = SidebarWorkflow.git_status_panel(shown)
     assert id > 0
     assert SidebarWorkflow.active_id(shown) == "git_status"
-    assert %{source: ^source, visible?: true} = Sidebar.get("git_status")
+    assert %{source: ^source, visible?: true} = Sidebar.get(ctx.table, "git_status")
 
     assert {:ok, token} = CodeLease.quiesce_source(source)
     assert GitStatus.toggle(shown) == shown
@@ -108,11 +123,11 @@ defmodule MingaEditor.Extension.GitStatusTest do
     assert closed.workspace.keymap_scope == :editor
 
     assert :ok = CodeLease.complete_unload(token)
-    assert :ok = Contributions.cleanup(ctx.name, [])
-    assert Sidebar.get("git_status") == nil
+    assert :ok = Contributions.cleanup(ctx.name, ctx.opts)
+    assert Sidebar.get(ctx.table, "git_status") == nil
     assert GitStatus.toggle(closed) == closed
 
-    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
     assert :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
     reopened = GitStatus.toggle(closed)
 
@@ -122,16 +137,16 @@ defmodule MingaEditor.Extension.GitStatusTest do
     assert reopened_id > 0 and reopened_id != id
     reclosed = GitStatus.toggle(reopened)
     assert SidebarWorkflow.git_status_panel(reclosed) == nil
-    assert %{source: ^source, visible?: false} = Sidebar.get("git_status")
+    assert %{source: ^source, visible?: false} = Sidebar.get(ctx.table, "git_status")
   end
 
   test "commit preparation reports a resolved repository without a running service", ctx do
     :ok = Stub.set_root(ctx.tmp_dir, ctx.tmp_dir)
     on_exit(fn -> Stub.clear(ctx.tmp_dir) end)
 
-    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
     assert :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
-    state = TestHelpers.base_state(sidebar_registry: Sidebar.default_table())
+    state = TestHelpers.base_state(sidebar_registry: ctx.table)
     tree = FileTree.set_project_root(state.workspace.file_tree, ctx.tmp_dir)
     state = %{state | workspace: SessionState.set_file_tree(state.workspace, tree)}
 
@@ -158,10 +173,10 @@ defmodule MingaEditor.Extension.GitStatusTest do
     :ok = Repo.await_refresh(repo)
     :ok = Project.switch(nested_project)
 
-    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
     assert :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
 
-    state = TestHelpers.base_state(sidebar_registry: Sidebar.default_table())
+    state = TestHelpers.base_state(sidebar_registry: ctx.table)
     tree = FileTree.set_project_root(state.workspace.file_tree, nested_project)
     state = %{state | workspace: SessionState.set_file_tree(state.workspace, tree)}
     opened = GitStatus.toggle(state)
@@ -192,10 +207,10 @@ defmodule MingaEditor.Extension.GitStatusTest do
 
     repo = start_supervised!({Repo, git_root: ctx.tmp_dir})
     :ok = Repo.await_refresh(repo)
-    :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
     :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
 
-    state = TestHelpers.base_state(sidebar_registry: Sidebar.default_table())
+    state = TestHelpers.base_state(sidebar_registry: ctx.table)
     :ok = Buffer.open(state.workspace.buffers.active, file_path)
     git_root = ctx.tmp_dir
 
@@ -222,10 +237,10 @@ defmodule MingaEditor.Extension.GitStatusTest do
 
     repo = start_supervised!({Repo, git_root: ctx.tmp_dir})
     :ok = Repo.await_refresh(repo)
-    :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, [], [])
+    assert :ok = Contributions.prepare_runtime(ctx.name, ctx.artifact, ctx.config, [])
     :ok = CodeLease.activate_source(ctx.source, [StatusProvider])
 
-    state = TestHelpers.base_state(sidebar_registry: Sidebar.default_table())
+    state = TestHelpers.base_state(sidebar_registry: ctx.table)
     :ok = Buffer.open(state.workspace.buffers.active, file_path)
     opened = GitStatus.toggle(state)
     assert %Panel{repo_state: :normal, entries: []} = SidebarWorkflow.git_status_panel(opened)

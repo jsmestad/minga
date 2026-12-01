@@ -122,7 +122,7 @@ defmodule Minga.Language.Highlight.LineSpans do
   @doc """
   Follows a buffer edit given as ascending, disjoint line splices that address the lines before it (`Minga.Buffer.EditDelta.line_splices/1`).
 
-  Each splice's `delete_count` lines become `insert_count` lines. The first new line keeps the records of the first line it replaced, as a stale stand-in until the next result; the others have no records. Every new line is stamped with the new revision. A splice that reaches past the stored lines replaces only the lines there are.
+  Each splice's `delete_count` lines become `insert_count` lines. The first new line keeps the records of the first line it replaced, as a stale stand-in until the next result; each other new line carries one continuation record for every span that continues below the line above it. Every new line is stamped with the new revision. A splice that reaches past the stored lines replaces only the lines there are.
   """
   @spec splice(t(), [EditDelta.line_splice()]) :: t()
   def splice(%__MODULE__{} = store, []), do: store
@@ -615,6 +615,33 @@ defmodule Minga.Language.Highlight.LineSpans do
   @doc "Bytes of one record on the wire."
   @spec record_size() :: pos_integer()
   def record_size, do: @record_size
+
+  @doc """
+  Encodes the record of a span that starts and ends on one line, from `start_col` to `end_col`, so its width is `end_col - start_col` and no flag is set.
+
+  A producer other than the parser, such as the semantic token conversion, builds its lines from these. Raises `ArgumentError` when `end_col` is before `start_col` or a value does not fit its field.
+  """
+  @spec line_record(
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: binary()
+  def line_record(start_col, end_col, capture_id, pattern_index, layer)
+      when is_integer(start_col) and start_col >= 0 and is_integer(end_col) and
+             end_col >= start_col and end_col < @line_end and capture_id in 0..0xFFFF and
+             pattern_index in 0..0xFFFF and layer in 0..0xFFFF,
+      do:
+        <<start_col::32, end_col::32, end_col - start_col::32, capture_id::16, pattern_index::16,
+          layer::16, 0::8>>
+
+  def line_record(start_col, end_col, capture_id, pattern_index, layer),
+    do:
+      raise(
+        ArgumentError,
+        "not a one-line record: #{inspect({start_col, end_col, capture_id, pattern_index, layer})}"
+      )
 
   @doc """
   Decodes one line's records, in order.

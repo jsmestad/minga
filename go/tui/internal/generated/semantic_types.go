@@ -284,6 +284,11 @@ type DiagnosticRange struct {
 	Severity uint8
 }
 
+type HiddenRowRange struct {
+	StartRow uint32
+	RowCount uint32
+}
+
 type AccessibilityRange struct {
 	Row        uint16
 	StartUtf16 uint32
@@ -474,6 +479,14 @@ type TasksDrawerHint struct {
 	Label string
 }
 
+type DiagnosticsDrawerRow struct {
+	ID       uint64
+	Severity uint8
+	Message  string
+	Location string
+	Producer string
+}
+
 type TasksDrawerLine struct {
 	Text string
 }
@@ -572,6 +585,7 @@ const (
 	SpanSize                 = 13
 	SearchMatchSize          = 7
 	DiagnosticRangeSize      = 9
+	HiddenRowRangeSize       = 8
 	AccessibilityRangeSize   = 10
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11
@@ -1029,6 +1043,17 @@ type GuiTasksDrawerFields struct {
 	Prompt     string
 	HasEmpty   uint8
 	Empty      EmptyList
+}
+
+type GuiDiagnosticsDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint64
+	Title       string
+	Hints       []TasksDrawerHint
+	Empty       EmptyList
+	ReplaceRows uint8
+	Rows        []DiagnosticsDrawerRow
 }
 
 type GuiAgentQueueFields struct {

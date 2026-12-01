@@ -15,10 +15,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
   first row carries 1 and each continuation carries 0. A row that stands for several lines, such as the header of
   a closed fold, carries their count, and the lines after its first have no rows of their own.
 
+  Rows before the first row with a count, such as virtual lines above line 0, form a leading run. The run belongs to
+  line 0's group, so that group begins at rank 0 (docs/GUI_PROTOCOL.md, "Resident source lines").
+
   The store keeps two promises about groups:
 
   - every row reports the first source line of its group;
   - every source line in a group resolves to the group's first row.
+
+  The row that carries a line's count (`count_row_rank/2`) is the group's first row for every line except line 0
+  when a leading run is present.
   """
 
   alias Minga.RenderModel.Window.ContentDigest
@@ -115,18 +121,32 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
 
   @doc """
   Returns the visual rank of the first row of the group that holds a source line, or the row count for the
-  exclusive EOF boundary.
+  exclusive EOF boundary. Line 0's group begins at rank 0, before any leading run.
   """
   @spec visual_rank(t(), non_neg_integer()) :: non_neg_integer() | nil
   def visual_rank(%__MODULE__{root: root, size: size}, line) when line >= 0 do
     case tree_lines(root) do
       ^line -> size
+      _count when line == 0 -> 0
       count when line < count -> select_start(root, line, &local_rank_header/1)
       _ -> nil
     end
   end
 
-  @doc "Returns the first rank and row count of the group a source line starts. A line with no rows of its own has no extent."
+  @doc """
+  Returns the rank of the row that carries a source line's count: the line's own row, or the row that stands for it
+  and the lines after it, such as a closed fold's header. Zero-line rows are never returned, including rows before
+  the first line's row. Returns nil at and past the last source line.
+  """
+  @spec count_row_rank(t(), non_neg_integer()) :: non_neg_integer() | nil
+  def count_row_rank(%__MODULE__{root: root}, line) when is_integer(line) and line >= 0 do
+    if line < tree_lines(root), do: select_start(root, line, &local_rank_header/1)
+  end
+
+  @doc """
+  Returns the first rank and row count of the group a source line starts. A line with no rows of its own has no
+  extent. Line 0's group begins at rank 0 and includes any leading run.
+  """
   @spec line_extent(t(), non_neg_integer()) :: {non_neg_integer(), pos_integer()} | nil
   def line_extent(%__MODULE__{root: root, size: size}, line) when line >= 0 do
     lines = tree_lines(root)
@@ -134,11 +154,16 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
     with {:ok, _node, _offset, first, ^line, next_line} <- select_local_group(root, line, lines),
          last when is_integer(last) <-
            rank_of_line(root, next_line, {size, lines}, &local_rank_header/1) do
+      first = group_first(line, first)
       {first, last - first}
     else
       _ -> nil
     end
   end
+
+  # Line 0's group takes the rows of a leading run, so it begins at rank 0 whatever rank carries its count.
+  defp group_first(0, _first), do: 0
+  defp group_first(_line, first), do: first
 
   @doc """
   Returns the ranks `first..last-1` of the group that holds a source line, from a local or published tree of
@@ -151,9 +176,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
           (rank_node() -> {:ok, rank_header()} | :error)
         ) :: {non_neg_integer(), non_neg_integer()} | nil
   def group_ranks(root, line, {size, lines}, header) do
-    with {:ok, _node, _offset, first, _line, next_line} <- select_group(root, line, header),
+    with {:ok, _node, _offset, first, group_line, next_line} <- select_group(root, line, header),
          last when is_integer(last) <- rank_of_line(root, next_line, {size, lines}, header) do
-      {first, last}
+      {group_first(group_line, first), last}
     else
       _ -> nil
     end
@@ -168,7 +193,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
 
   def anchor_at(_, _), do: nil
 
-  @doc "Reads the payload of the first row of the group a source line starts. A line with no rows of its own has none."
+  @doc """
+  Reads the payload of the row that carries a source line's count, the row of the line itself. A line with no rows
+  of its own has none.
+  """
   @spec source_row(t(), non_neg_integer()) :: {:ok, VisualRow.t()} | :error
   def source_row(%__MODULE__{root: root}, line) when line >= 0 do
     case select_local_group(root, line, tree_lines(root)) do
@@ -403,18 +431,26 @@ defmodule MingaEditor.RenderModel.Window.ResidentStore do
       else: select_chunk_start(index, line, mid, last)
   end
 
-  @doc "Projects a visual rank into its group's first source line and its offset within the group, using headers only."
+  @doc """
+  Projects a visual rank into its group's first source line and its offset within the group, using headers only.
+
+  Offsets count from the group's first rank. Line 0's group begins at rank 0, so a row of a leading run and every
+  row after it up to line 1 answer `{0, rank}`.
+  """
   @spec locate_anchor(rank_node() | nil, non_neg_integer(), (rank_node() ->
                                                                {:ok, rank_header()} | :error)) ::
           {non_neg_integer(), non_neg_integer()} | nil
   def locate_anchor(root, rank, header) do
     with {:ok, _, _, line} <- locate_rank(root, rank, header),
-         start when is_integer(start) <- select_start(root, line, header) do
+         start when is_integer(start) <- group_start(root, line, header) do
       {line, rank - start}
     else
       _ -> nil
     end
   end
+
+  defp group_start(_root, 0, _header), do: 0
+  defp group_start(root, line, header), do: select_start(root, line, header)
 
   @doc "Applies resident positional projection to one stored payload."
   @spec project_payload(term(), non_neg_integer()) :: term()

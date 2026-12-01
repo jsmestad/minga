@@ -16,11 +16,11 @@ defmodule Minga.Bench.HighlightPipeline do
       query-cursor matches and captures per result kind, spans, bytes per message, and stage times. After each
       edit it also makes one text-object target request and one document symbols request on the edited tree
       (#4477) and reports their work under `requests`; an edit itself computes neither.
-    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen.
+    * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen. On `elixir_7000`, a fake language server attached to the buffer answers semantic token requests with about four tokens per line: `semantic_response` is a response that changes the tokens of two lines, `semantic_edit` the middle edit with tokens attached, `agent_write` an agent's write the buffer adopts that changes the middle edit's line; the first two also report the words of the buffer's semantic layer, which is what a changed layer sends to the renderer.
 
-  Settled means: the parser's `parse_complete` for the buffer's latest change sequence has reached the Editor
-  and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call to
-  the Editor after `parse_complete` reaches it is the barrier; no quiet period is used.
+  Settled means: the buffer's publication of its completed parse of its latest change sequence has reached the
+  Editor and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call
+  to the Editor after that publication reaches it is the barrier; no quiet period is used.
 
   The fixtures come from `bench/fixtures/highlight_fixtures.exs`; see its moduledoc for the edits.
 
@@ -38,7 +38,7 @@ defmodule Minga.Bench.HighlightPipeline do
     * `--profile full|ci`: repetitions. `full` (default) repeats every parser edit 20 times and every editor
       edit 5 times; `ci` runs 5 and 2, and one burst per fixture. The count gate needs at least two
       repetitions of every record, because each record's `stable` flag compares its own repetitions.
-    * `--only NAME,...`: fixtures to run, such as `elixir_7000`. Default: all nine.
+    * `--only NAME,...`: fixtures to run, such as `elixir_7000`. Default: all ten.
     * `--skip-parser`, `--skip-editor`, `--skip-burst`: leave out a layer.
     * `--output PATH`: where the JSON result goes. Default `_build/highlight_bench/highlight_pipeline.json`.
     * `--update-baseline`: also write the gated counts and fixture digests to
@@ -63,7 +63,16 @@ defmodule Minga.Bench.HighlightPipeline do
 
   @gated_fixture "elixir_7000"
   # The one-character edits: three literal edits, and the open string, which changes highlights on two lines.
-  @candidate_gated_edits ["start", "middle", "end", "open_string"]
+  # Then a semantic token response that changes the tokens of two lines, and the middle edit with tokens attached.
+  @candidate_gated_edits [
+    "start",
+    "middle",
+    "end",
+    "open_string",
+    "semantic_response",
+    "semantic_edit",
+    "agent_write"
+  ]
 
   @typedoc "Parsed command-line options."
   @type options :: %{
@@ -281,11 +290,11 @@ defmodule Minga.Bench.HighlightPipeline do
 
   defp check_requests_counted!(record), do: record
 
-  # Positive control for the per-edit injected_parses budgets (#4487): a parse of a Markdown fixture from nothing
-  # parses every injected layer. If it counted none, a removed or renamed counter would read 0 on every edit and
-  # pass its budget, so the run stops instead.
-  defp check_injected_parses_counted!(%{"fixture" => "markdown_" <> _, "edit" => "cold"} = record) do
-    if record["counts"]["injected_parses"] == 0 do
+  # Positive control for the per-edit injected_parses budgets (#4487, #4524): a parse of a Markdown or Elixir
+  # fixture from nothing parses every injected layer. If it counted none, a removed or renamed counter would read 0
+  # on every edit and pass its budget, so the run stops instead.
+  defp check_injected_parses_counted!(%{"fixture" => fixture, "edit" => "cold"} = record) do
+    if injected_fixture?(fixture) and record["counts"]["injected_parses"] == 0 do
       raise "#{record["fixture"]}/cold: a parse from nothing counted no injected parses " <>
               "(#{inspect(record["counts"])}); the per-edit budgets would prove nothing"
     end
@@ -305,6 +314,8 @@ defmodule Minga.Bench.HighlightPipeline do
     * `editor.elixir_7000.<wrap>.middle.rows_emitted`: resident rows emitted for a one-character edit that
       changes highlights on one line, the edit's own frame plus the restyle after its parse.
     * `editor.elixir_7000.<wrap>.<edit>.candidate_lines` for the one-character edits `start`, `middle`, `end` and `open_string`: lines the restyles after the edit hashed, so a change that hashes lines whose highlights did not change fails (#4475).
+    * `editor.elixir_7000.nowrap.agent_write.candidate_lines`: lines hashed after an agent's write that changes one line, with tokens attached; the buffer describes the write, so nothing hydrates and only that line is hashed (#4475).
+    * `editor.elixir_7000.nowrap.semantic_response.candidate_lines` and `.semantic_edit.candidate_lines`: with a fake language server's semantic tokens on every line (about four per line), the lines hashed when a token response changes the tokens of two lines, and when the middle edit is typed with tokens attached (#4475, slice 4).
     * `parser.elixir_7000.<edit>.highlights.captures`: captures the highlight query visits per edit, so a change
       that makes the full query more expensive fails.
     * `parser.elixir_7000.<edit>.textobject_positions.captures` and `.symbols.captures`: captures the
@@ -317,8 +328,11 @@ defmodule Minga.Bench.HighlightPipeline do
     * `parser.markdown_<size>.<edit>.injected_parses` for every Markdown edit: injected layers (one per
       paragraph, list item, heading and fenced block) parsed again (#4487). Each edit touches one layer, so it
       parses that one layer from nothing and keeps every other tree as it was: 1.
-    * `parser.markdown_<size>.cold.injected_parses`: the layers of a parse from nothing. It is the positive
-      control for the per-edit counts above.
+    * `parser.elixir_<size>.<edit>.injected_parses` for every Elixir edit (#4524): each doc string is a
+      Markdown layer with an inline Markdown layer per paragraph. An edit in code touches no doc string and
+      parses no layer: 0. The `doc` edit parses its doc string's Markdown and the paragraph's inline Markdown: 2.
+    * `parser.markdown_<size>.cold.injected_parses` and `parser.elixir_<size>.cold.injected_parses`: the layers
+      of a parse from nothing. They are the positive controls for the per-edit counts above.
   """
   @spec gated_counts([map()], [map()]) :: %{String.t() => non_neg_integer()}
   def gated_counts(parser_records, editor_records) do
@@ -365,7 +379,8 @@ defmodule Minga.Bench.HighlightPipeline do
       end
 
     injected =
-      for %{"fixture" => "markdown_" <> _ = fixture, "edit" => edit} = record <- parser_records,
+      for %{"fixture" => fixture, "edit" => edit} = record <- parser_records,
+          injected_fixture?(fixture),
           count <- injected_counts(edit),
           into: %{} do
         {"parser.#{fixture}.#{edit}.#{count}", record["counts"][count]}
@@ -388,6 +403,10 @@ defmodule Minga.Bench.HighlightPipeline do
   end
 
   defp injected_counts(_edit), do: ["injected_parses"]
+
+  defp injected_fixture?("markdown_" <> _), do: true
+  defp injected_fixture?("elixir_" <> _), do: true
+  defp injected_fixture?(_fixture), do: false
 
   defp write_baseline(result, options) do
     baseline = %{
@@ -439,8 +458,7 @@ defmodule Minga.Bench.HighlightPipeline do
         "  #{pad(r["fixture"], 14)} #{pad(r["edit"], 11)} " <>
           "hl=#{w["highlights"]["matches"]}/#{w["highlights"]["captures"]} " <>
           "inj=#{w["injections"]["matches"]} injected_hl=#{w["injected_highlights"]["matches"]} " <>
-          "injected parses=#{c["injected_parses"]} (cold #{c["injected_cold_parses"]}, " <>
-          "kept #{c["injected_layers_kept"]}) " <>
+          "injected parses=#{c["injected_parses"]} (kept #{c["injected_layers_kept"]}) " <>
           "positions=#{w["textobject_positions"]["captures"]} symbols=#{w["symbols"]["captures"]} " <>
           "requested positions=#{c["requests"]["textobject_target"]["captures"]} " <>
           "requested symbols=#{c["requests"]["document_symbols"]["captures"]} " <>
@@ -546,7 +564,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   alias Minga.Bench.HighlightFixtures
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Parser.Manager
+  alias Minga.Buffer.Syntax
+  alias Minga.Events.BufferSyntaxEvent
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.ParserRelay
 
@@ -555,6 +574,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   @burst_edits 20
   @burst_interval_ms 50
   @settle_timeout_ms 120_000
+  @semantic_legend {["variable", "function", "parameter"], []}
+  # A semantic token response changes the tokens of the first two lines from here that have all four tokens.
+  @semantic_changed_from 3000
 
   @telemetry_events [
     [:minga, :render, :pipeline, :stop],
@@ -563,8 +585,13 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     [:minga, :render, :resident_work]
   ]
 
-  @typedoc "One scenario: a fixture with wrapping off or on, or a burst on a fixture."
-  @type scenario :: %{kind: :edits | :burst, fixture: map(), wrap: boolean(), reps: pos_integer()}
+  @typedoc "One scenario: a fixture with wrapping off or on, a burst, or semantic tokens on a fixture."
+  @type scenario :: %{
+          kind: :edits | :burst | :semantic,
+          fixture: map(),
+          wrap: boolean(),
+          reps: pos_integer()
+        }
 
   @doc "Runs the editor scenarios under ExUnit and returns `{edit_records, burst_records}`."
   @spec run([map()], Path.t(), map()) :: {[map()], [map()]}
@@ -582,7 +609,12 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
         %{kind: :burst, fixture: fixture, wrap: false, reps: options.profile.burst_reps}
       end
 
-    scenarios = edit_scenarios ++ burst_scenarios
+    semantic_scenarios =
+      for fixture <- fixtures, options.editor?, fixture.name == "elixir_7000" do
+        %{kind: :semantic, fixture: fixture, wrap: false, reps: options.profile.editor_reps}
+      end
+
+    scenarios = edit_scenarios ++ semantic_scenarios ++ burst_scenarios
 
     :persistent_term.put({__MODULE__, :scenarios}, scenarios)
     :persistent_term.put({__MODULE__, :context}, %{collector: collector, parser: parser_path})
@@ -647,7 +679,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     try do
       env = start(scenario, parser)
       records = measure(scenario, env)
-      Agent.update(collector, &[{scenario.kind, records} | &1])
+      kind = if scenario.kind == :semantic, do: :edits, else: scenario.kind
+      Agent.update(collector, &[{kind, records} | &1])
     after
       :telemetry.detach(handler_id)
     end
@@ -672,8 +705,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp start(scenario, parser) do
     fixture = scenario.fixture
     name = :"highlight_pipeline_parser_#{System.unique_integer([:positive])}"
-    manager = ExUnit.Callbacks.start_supervised!({Manager, name: name, parser_path: parser})
-    :ok = Manager.subscribe(manager)
+
+    manager =
+      ExUnit.Callbacks.start_supervised!({Minga.Parser.Pool, name: name, parser_path: parser})
 
     # The buffer reads its text from `content`, and its file must exist at `file_path` for filetype and
     # parser registration to see a real file.
@@ -690,6 +724,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     ExUnit.Callbacks.start_supervised!(
       {ParserRelay, registry: ctx.events_registry, parser: manager}
     )
+
+    # The parser sends the buffer its syntax, and the buffer publishes it to the editor on its events registry.
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: ctx.events_registry)
 
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :wrap, scenario.wrap)
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :autopair, false)
@@ -740,6 +777,95 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       "full_hydrations" => Enum.map(samples, & &1.hydrations),
       "time_ms" => %{"last_key_settled" => stats(Enum.map(samples, & &1.last_key_settled))}
     }
+  end
+
+  # A fake language server answers semantic token requests with about four tokens per line.
+  # `semantic_response` measures a response that changes the tokens of two lines.
+  # `semantic_edit` measures the middle edit with tokens attached.
+  # Tokens are requested only when a server announces the text it holds (#4483); this fake announces no edit.
+  # Its answer is unset during the edits anyway, so a request no announcement made would stay unanswered.
+  defp measure(%{kind: :semantic} = scenario, env) do
+    parent = self()
+    server = spawn_link(fn -> semantic_server(parent, nil) end)
+    Minga.LSP.SyncServer.put_clients(env.ctx.buffer, [server])
+    base = semantic_data(env.fixture.content, [], 0)
+    answer_tokens(env, server, base)
+
+    changed =
+      env.fixture.content
+      |> String.split("\n")
+      |> Enum.with_index()
+      |> Enum.filter(fn {text, line} ->
+        line >= @semantic_changed_from and byte_size(text) > 6
+      end)
+      |> Enum.take(2)
+      |> Enum.map(&elem(&1, 1))
+
+    responses =
+      for rep <- 1..scenario.reps do
+        shift = if rem(rep, 2) == 1, do: 1, else: 0
+        drain()
+        started = System.monotonic_time()
+        events = answer_tokens(env, server, semantic_data(env.fixture.content, changed, shift))
+        sample(events, started) |> with_semantic_words(env)
+      end
+
+    middle = Enum.find(env.fixture.edits, &(&1.name == "middle"))
+
+    edits =
+      for _rep <- 1..scenario.reps do
+        answer_tokens(env, server, base)
+        send(server, {:data, nil})
+        semantic_records!(env, "before the edit")
+        sample = measure_edit(env, middle, false)
+
+        # Positive control: the edit's count is only about tokens if they were attached throughout.
+        semantic_records!(env, "after the edit and its undo")
+        with_semantic_words(sample, env)
+      end
+
+    writes =
+      for _rep <- 1..scenario.reps do
+        answer_tokens(env, server, base)
+        send(server, {:data, nil})
+        semantic_records!(env, "before the agent write")
+        sample = measure_agent_write(env, middle)
+        semantic_records!(env, "after the agent write and its revert")
+        sample
+      end
+
+    Minga.LSP.SyncServer.remove_buffer(env.ctx.buffer)
+
+    [
+      summarize_edit(env.fixture, false, %{name: "semantic_response"}, responses),
+      summarize_edit(env.fixture, false, %{name: "semantic_edit"}, edits),
+      summarize_edit(env.fixture, false, %{name: "agent_write"}, writes)
+    ]
+  end
+
+  # An agent's write the buffer adopts (`accept_saved_content`, as the agent file-event workflow does) that changes
+  # the middle edit's line, then its parse result. The buffer describes the change, so the highlight and the tokens
+  # follow it like a keystroke.
+  defp measure_agent_write(env, %{line: line}) do
+    original = env.fixture.content
+
+    written =
+      original |> String.split("\n") |> List.update_at(line, &("x" <> &1)) |> Enum.join("\n")
+
+    drain()
+    sequence = current_sequence(env)
+    started = System.monotonic_time()
+    :ok = BufferProcess.accept_saved_content(env.ctx.buffer, written)
+    events = settle(env, sequence + 1)
+
+    unless Enum.any?(events, &match?({:tel, [:minga, :render, :resident_work], _, _, _}, &1)) do
+      raise "#{env.fixture.name}: an agent write saw no [:minga, :render, :resident_work] event"
+    end
+
+    :ok = BufferProcess.accept_saved_content(env.ctx.buffer, original)
+    settle(env, current_sequence(env))
+    drain()
+    sample(events, started)
   end
 
   # Positions the cursor and enters the state the edit's key needs, unmeasured. Returns the measured key.
@@ -819,6 +945,112 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     }
   end
 
+  # Sets the fake server's answer and announces that the server holds the buffer's current text.
+  # A language client sends that announcement after a notification.
+  # Waits until the Editor requested tokens, handled the answer, had the buffer convert it, installed it and rendered.
+  # Returns the events in arrival order.
+  defp answer_tokens(env, server, data) do
+    send(server, {:data, data})
+    snapshot = BufferProcess.text_snapshot(env.ctx.buffer)
+
+    context = %Minga.LSP.DocumentContext{
+      client: server,
+      buffer: env.ctx.buffer,
+      uri: "file://" <> env.fixture.path,
+      buffer_revision: snapshot.version,
+      buffer_sequence: snapshot.sequence,
+      lsp_version: System.unique_integer([:positive]),
+      encoding: :utf16
+    }
+
+    synced = %Minga.LSP.DocumentSyncedEvent{
+      context: context,
+      semantic_token_legend: @semantic_legend
+    }
+
+    send(env.ctx.editor, {:minga_event, :lsp_document_synced, synced})
+
+    receive do
+      {:semantic_answered, ^server} -> :ok
+    after
+      @settle_timeout_ms -> raise "the fake language server was never asked for semantic tokens"
+    end
+
+    # The Editor handles the answer and asks the buffer to convert it; the buffer sends the converted records back.
+    sync_editor(env.ctx.editor)
+    :sys.get_state(env.ctx.buffer)
+    sync_editor(env.ctx.editor)
+    events = Enum.reverse(collect_available([]))
+
+    # Positive control: an answer renders. Without a render the candidate count would read 0 and pass.
+    unless Enum.any?(events, &match?({:tel, [:minga, :render, :pipeline, :stop], _, _, _}, &1)) do
+      raise "#{env.fixture.name}: a semantic token response rendered nothing"
+    end
+
+    events
+  end
+
+  defp semantic_server(parent, data) do
+    receive do
+      {:data, data} ->
+        semantic_server(parent, data)
+
+      {:"$gen_cast", {:semantic_tokens_request, _context, caller, ref}} when data != nil ->
+        send(caller, {:lsp_response, ref, {:ok, %{"data" => data}}})
+        send(parent, {:semantic_answered, self()})
+        semantic_server(parent, data)
+
+      # The Editor asks a buffer's servers what they offer after an edit; this one offers semantic tokens only.
+      {:"$gen_call", from, :capabilities} ->
+        GenServer.reply(from, %{})
+        semantic_server(parent, data)
+
+      _other ->
+        semantic_server(parent, data)
+    end
+  end
+
+  # Tokens of length 1 at columns 0, 2, 4 and 6 of every line long enough, in LSP's relative encoding. The type
+  # cycles through the legend; on `changed` lines it moves on by `shift`.
+  defp semantic_data(content, changed, shift) do
+    content
+    |> String.split("\n")
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {text, line} ->
+      moved = if line in changed, do: shift, else: 0
+      for col <- [0, 2, 4, 6], col < byte_size(text), do: {line, col, rem(line + col + moved, 3)}
+    end)
+    |> Enum.flat_map_reduce({0, 0}, fn {line, col, type}, {prev_line, prev_col} ->
+      start = if line == prev_line, do: col - prev_col, else: col
+      {[line - prev_line, start, 1, type, 0], {line, col}}
+    end)
+    |> elem(0)
+  end
+
+  defp semantic_records!(env, moment) do
+    layer =
+      env.ctx.editor
+      |> :sys.get_state()
+      |> then(& &1.lsp.semantic_tokens)
+      |> Map.get(env.ctx.buffer)
+
+    unless layer && MingaEditor.UI.Highlight.SemanticLayer.any_records?(layer) do
+      raise "#{env.fixture.name}: the buffer had no semantic tokens #{moment}; the semantic counts would prove nothing"
+    end
+  end
+
+  # The words of the buffer's semantic layer in the Editor, which is what a changed layer sends to the renderer.
+  defp with_semantic_words(sample, env) do
+    words =
+      env.ctx.editor
+      |> :sys.get_state()
+      |> then(& &1.lsp.semantic_tokens)
+      |> Map.get(env.ctx.buffer)
+      |> :erts_debug.flat_size()
+
+    %{sample | counts: Map.put(sample.counts, "semantic_words", words)}
+  end
+
   defp undo_until_restored(env, edit, 0), do: verify_content(env, env.fixture.content, edit)
 
   defp undo_until_restored(env, edit, attempts) do
@@ -873,16 +1105,16 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   # ── Settling ─────────────────────────────────────────────────────────────────
 
-  # Collects events until a parse_complete for `sequence` or later has reached the Editor and the Editor has
+  # Collects events until the buffer published its completed parse of `sequence` or later and the Editor has
   # rendered everything it caused. Returns the events in arrival order.
   defp settle(env, sequence) do
     deadline = System.monotonic_time(:millisecond) + @settle_timeout_ms
     events = collect_until_parsed(env, sequence, deadline, [])
 
-    # Every subscriber's copy of parse_complete was sent before the manager answers this call, and the Editor
-    # answers the next one only after handling its copy and rendering what it caused (headless renders
+    # The buffer answers a call only after it finished publishing, so the Editor's copy of the publication is queued
+    # by then. The Editor answers the next call only after handling it and rendering what it caused (headless renders
     # synchronously), so every telemetry event of the edit is already in this mailbox.
-    sync_manager(env.manager)
+    _ = BufferProcess.sync_revision(env.ctx.buffer)
     sync_editor(env.ctx.editor)
     Enum.reverse(collect_available(events))
   end
@@ -892,18 +1124,36 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     buffer = env.ctx.buffer
 
     receive do
-      {:minga_highlight, {:buffer_event, ^buffer, correlation, :parse_complete}} ->
-        acc = [{:parse_complete, System.monotonic_time(), correlation.sequence} | acc]
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer} = event} =
+          message ->
+        acc = record(message, acc)
 
-        if correlation.sequence >= sequence and correlation.sequence >= current_sequence(env),
-          do: acc,
-          else: collect_until_parsed(env, sequence, deadline, acc)
+        case completed_sequence(event.syntax) do
+          nil ->
+            collect_until_parsed(env, sequence, deadline, acc)
+
+          parsed ->
+            acc = [{:parse_complete, System.monotonic_time(), parsed} | acc]
+
+            if parsed >= sequence and parsed >= current_sequence(env),
+              do: acc,
+              else: collect_until_parsed(env, sequence, deadline, acc)
+        end
 
       message ->
         collect_until_parsed(env, sequence, deadline, record(message, acc))
     after
       remaining ->
-        raise "no parse_complete for sequence #{sequence} within #{@settle_timeout_ms} ms"
+        raise "no completed parse for sequence #{sequence} within #{@settle_timeout_ms} ms"
+    end
+  end
+
+  # The buffer publishes once when a parse completes, settled on that parse.
+  @spec completed_sequence(Syntax.t()) :: non_neg_integer() | nil
+  defp completed_sequence(syntax) do
+    case {Syntax.parse_settled?(syntax), Syntax.completed(syntax)} do
+      {true, {_generation, _version, parsed}} -> parsed
+      _not_settled -> nil
     end
   end
 
@@ -918,8 +1168,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp record({:bench_telemetry, event, at, measurements, metadata}, acc),
     do: [{:tel, event, at, measurements, metadata} | acc]
 
-  defp record({:minga_highlight, {:buffer_event, _buffer, _correlation, {kind, _payload}}}, acc),
-    do: [{:parser_event, kind, System.monotonic_time()} | acc]
+  defp record({:minga_event, :buffer_syntax_changed, _event}, acc),
+    do: [{:syntax_published, System.monotonic_time()} | acc]
 
   defp record(_other, acc), do: acc
 
@@ -927,6 +1177,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     receive do
       {:bench_telemetry, _, _, _, _} -> drain()
       {:minga_highlight, _} -> drain()
+      {:minga_event, :buffer_syntax_changed, _} -> drain()
     after
       0 -> :ok
     end
@@ -939,8 +1190,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   defp keys(env, sequence), do: EditorCase.send_keys_async(env.ctx, sequence)
 
-  # Cheap calls as barriers: `:sys.get_state/1` would copy a large Editor state into this process every time.
-  defp sync_manager(manager), do: Manager.available?(manager) && :ok
+  # A cheap call as a barrier: `:sys.get_state/1` would copy a large Editor state into this process every time.
   defp sync_editor(editor), do: GenServer.call(editor, :api_mode, 60_000) && :ok
 
   defp verify_content(env, expected, edit) do
@@ -976,7 +1226,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
     spans_at =
       Enum.find_value(events, fn
-        {:parser_event, :highlight_line_spans, at} -> at
+        {:syntax_published, at} -> at
         _other -> nil
       end)
 
@@ -1016,18 +1266,12 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp sum_rows(work),
     do: work |> Enum.map(fn {_op, m} -> Map.get(m, :rows_emitted, 0) end) |> Enum.sum()
 
-  # The last render after the parse completed, or the arrival of parse_complete when nothing rendered after it.
+  # The last render after the parse completed, or the arrival of its completion when nothing rendered after it.
+  # A semantic token response has no parse, so its last render settles it.
   defp settled_time(events) do
-    complete =
-      events |> Enum.filter(&match?({:parse_complete, _, _}, &1)) |> List.last() |> elem(1)
-
-    events
-    |> Enum.flat_map(fn
-      {:tel, [:minga, :render, :pipeline, :stop], at, _m, _meta} -> [at]
-      _other -> []
-    end)
-    |> Enum.max(fn -> complete end)
-    |> max(complete)
+    renders = for {:tel, [:minga, :render, :pipeline, :stop], at, _m, _meta} <- events, do: at
+    completes = for {:parse_complete, at, _sequence} <- events, do: at
+    Enum.max(renders ++ completes)
   end
 
   defp summarize_edit(fixture, wrap, edit, samples) do

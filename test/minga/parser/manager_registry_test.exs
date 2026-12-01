@@ -7,7 +7,10 @@ defmodule Minga.Parser.ManagerRegistryTest do
 
   setup do
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
-    server = start_supervised!({Manager, name: name, parser_path: "/missing/minga-parser"})
+
+    server =
+      start_supervised!({Minga.Parser.Worker, name: name, parser_path: "/missing/minga-parser"})
+
     %{server: server}
   end
 
@@ -17,11 +20,11 @@ defmodule Minga.Parser.ManagerRegistryTest do
 
     first_id = register(server, first)
     assert register(server, first) == first_id
-    assert Manager.resolve_buffer(first_id, server) == first
+    assert Minga.Parser.Worker.resolve_buffer(first_id, server) == first
 
     second_id = register(server, second)
     assert second_id == first_id + 1
-    assert Manager.resolve_buffer(second_id, server) == second
+    assert Minga.Parser.Worker.resolve_buffer(second_id, server) == second
   end
 
   test "changed inert configuration replaces the parser identity", %{server: server} do
@@ -36,8 +39,8 @@ defmodule Minga.Parser.ManagerRegistryTest do
       )
 
     assert second_id > first_id
-    assert Manager.resolve_buffer(first_id, server) == nil
-    assert Manager.resolve_buffer(second_id, server) == buffer
+    assert Minga.Parser.Worker.resolve_buffer(first_id, server) == nil
+    assert Minga.Parser.Worker.resolve_buffer(second_id, server) == buffer
     assert monitored?(server, buffer)
   end
 
@@ -48,7 +51,7 @@ defmodule Minga.Parser.ManagerRegistryTest do
     assert :ok = Manager.unregister_buffer(buffer, server)
     assert :ok = Manager.unregister_buffer(buffer, server)
     assert Manager.buffer_id(buffer, server) == nil
-    assert Manager.resolve_buffer(id, server) == nil
+    assert Minga.Parser.Worker.resolve_buffer(id, server) == nil
     assert :ok = Manager.request_parse(buffer, server)
     assert :sys.get_state(server)
   end
@@ -101,8 +104,8 @@ defmodule Minga.Parser.ManagerRegistryTest do
     end
 
     assert Manager.evict_inactive([protected], 0, server) == {:ok, [stale]}
-    assert Manager.resolve_buffer(stale_id, server) == nil
-    assert Manager.resolve_buffer(protected_id, server) == protected
+    assert Minga.Parser.Worker.resolve_buffer(stale_id, server) == nil
+    assert Minga.Parser.Worker.resolve_buffer(protected_id, server) == protected
     refute monitored?(server, stale)
     assert monitored?(server, protected)
   end

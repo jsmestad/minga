@@ -117,6 +117,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
   @section_wc_scroll_presentation 0x0A
   @section_wc_row_splices 0x0B
   @section_wc_accessibility 0x0C
+  @section_wc_hidden_rows 0x0D
 
   @section_gutter_window 0x01
   @section_gutter_config 0x02
@@ -528,13 +529,15 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
     overlay = overlay_sections(sw, command)
 
     accessibility = accessibility_sections(sw, command)
+    hidden_rows = hidden_rows_sections(sw, command)
 
     sections =
       [header_section, rows_section | overlay.sections] ++
         overlay.geometry ++
         overlay.cursorline ++
         overlay.scroll_presentation ++
-        accessibility
+        accessibility ++
+        hidden_rows
 
     sections_payload =
       command
@@ -560,7 +563,7 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       metadata_bytes:
         6 + byte_size(header_section) + IO.iodata_length(overlay.geometry) +
           IO.iodata_length(overlay.cursorline) + IO.iodata_length(overlay.scroll_presentation) +
-          IO.iodata_length(accessibility)
+          IO.iodata_length(accessibility) + IO.iodata_length(hidden_rows)
     }
 
     {binary, metrics}
@@ -679,7 +682,44 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
       )
 
     [header_section, rows_section | overlay.sections] ++
-      overlay.geometry ++ overlay.cursorline ++ overlay.scroll_presentation ++ accessibility
+      overlay.geometry ++
+      overlay.cursorline ++
+      overlay.scroll_presentation ++
+      accessibility ++
+      hidden_rows_sections(sw, command)
+  end
+
+  # Section 0x0D: the store rows closed folds hide, only for an unwrapped resident store (header flag 0x04).
+  # An empty list writes no section, which a frontend reads as no hidden rows.
+  @spec hidden_rows_sections(RenderWindow.t(), atom()) :: [binary()]
+  defp hidden_rows_sections(
+         %RenderWindow{
+           row_store_mode: {:resident, _count},
+           wrapped: false,
+           hidden_ranges: [_ | _]
+         } =
+           sw,
+         command
+       ) do
+    payload =
+      command
+      |> Writer.new()
+      |> Writer.uint32(:hidden_range_count, length(sw.hidden_ranges))
+      |> Writer.append(Enum.map(sw.hidden_ranges, &encode_hidden_range(&1, command)))
+      |> Writer.finish()
+
+    [encode_section(command, @section_wc_hidden_rows, payload)]
+  end
+
+  defp hidden_rows_sections(%RenderWindow{}, _command), do: []
+
+  @spec encode_hidden_range(RenderWindow.hidden_range(), atom()) :: binary()
+  defp encode_hidden_range({start_row, row_count}, command) do
+    command
+    |> Writer.new()
+    |> Writer.uint32(:hidden_range_start_row, start_row)
+    |> Writer.uint32(:hidden_range_row_count, row_count)
+    |> Writer.finish()
   end
 
   @spec encode_delta_row_entries([Row.t()], map(), atom()) :: {iodata(), boolean()}
@@ -1010,16 +1050,16 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoder do
 
   @spec encode_span(Span.t(), atom()) :: binary()
   defp encode_span(%Span{} = span, command) do
-    command
-    |> Writer.new()
-    |> Writer.uint16(:span_start_col, span.start_col)
-    |> Writer.uint16(:span_end_col, span.end_col)
-    |> Writer.rgb24(:span_fg, span.fg)
-    |> Writer.rgb24(:span_bg, span.bg)
-    |> Writer.uint8(:span_attrs, span.attrs)
-    |> Writer.uint8(:span_font_weight, span.font_weight)
-    |> Writer.uint8(:span_font_id, span.font_id)
-    |> Writer.finish()
+    Writer.style_span(
+      command,
+      span.start_col,
+      span.end_col,
+      span.fg,
+      span.bg,
+      span.attrs,
+      span.font_weight,
+      span.font_id
+    )
   end
 
   # ── Selection ────────────────────────────────────────────────────────────

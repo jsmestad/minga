@@ -97,7 +97,8 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
       TasksDrawerBuilder.build(
         state.agent_connection.tasks,
         drawers(state),
-        System.os_time(:millisecond)
+        System.os_time(:millisecond),
+        true
       )
 
     [%{depth: 0}, %{depth: 1, id: row, actions: [{"i", "Inspect"}]}] = model.rows
@@ -156,7 +157,8 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerOpenTest do
       TasksDrawerBuilder.build(
         state.agent_connection.tasks,
         drawers(state),
-        System.os_time(:millisecond)
+        System.os_time(:millisecond),
+        false
       )
 
     Enum.find(model.rows, &(&1.title == title)).id

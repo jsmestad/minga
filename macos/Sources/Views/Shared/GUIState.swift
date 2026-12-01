@@ -46,7 +46,8 @@ public final class GUIState {
         agentChatState: agentChatState, bottomPanelState: bottomPanelState,
         minibufferState: minibufferState, agentContextBarState: agentContextBarState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
-        searchState: searchState, tasksDrawerState: tasksDrawerState
+        searchState: searchState, tasksDrawerState: tasksDrawerState,
+        diagnosticsDrawerState: diagnosticsDrawerState
     )
 
     /// Stable editor-scoped input created and owned by this GUI state.
@@ -117,6 +118,7 @@ public final class GUIState {
         agentContextBarState.hide()
         editTimelineState.update(visible: false, viewingIndex: 0xFFFF, wireEntries: [], wireFiles: [], generation: 0)
         tasksDrawerState.hide()
+        diagnosticsDrawerState.hide()
         extensionOverlayState.update([])
         extensionPanelState.update([])
         searchState.reset()
@@ -211,6 +213,9 @@ public final class GUIState {
     /// The tasks drawer (`*minga-tasks*`, gui_tasks_drawer 0xAC).
     public let tasksDrawerState = TasksDrawerState()
 
+    /// The Diagnostics drawer's committed offer and resident rows.
+    public let diagnosticsDrawerState = DiagnosticsDrawerState()
+
     /// Extension overlay state (0x9C).
     public let extensionOverlayState = ExtensionOverlayState()
 
@@ -270,6 +275,7 @@ public final class ShellHostInput {
     public let extensionPanelState: ExtensionPanelState
     public let searchState: SearchState
     public let tasksDrawerState: TasksDrawerState
+    public let diagnosticsDrawerState: DiagnosticsDrawerState
 
     public var currentTheme: ThemeColors { theme.current }
 
@@ -283,7 +289,8 @@ public final class ShellHostInput {
         agentChatState: AgentChatState, bottomPanelState: BottomPanelState,
         minibufferState: MinibufferState, agentContextBarState: AgentContextBarState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
-        searchState: SearchState, tasksDrawerState: TasksDrawerState
+        searchState: SearchState, tasksDrawerState: TasksDrawerState,
+        diagnosticsDrawerState: DiagnosticsDrawerState
     ) {
         self.theme = theme
         self.tabBarState = tabBarState
@@ -304,6 +311,7 @@ public final class ShellHostInput {
         self.extensionPanelState = extensionPanelState
         self.searchState = searchState
         self.tasksDrawerState = tasksDrawerState
+        self.diagnosticsDrawerState = diagnosticsDrawerState
     }
 }
 

@@ -105,6 +105,12 @@ final class EditorNSView: MTKView {
     /// Current resize cursor pushed for split divider hover or drag.
     private var dividerCursorState: DividerCursorState = .none
 
+    /// The closed fold capsule under the pointer, in view points, as the last presented frame drew it. Local presentation
+    /// only: it tints the capsule and shows the pointing hand, and a slide, a pointer exit or a reset drops it.
+    private var hoveredFoldCapsule: CGRect?
+    /// Whether the pointing hand for a hovered capsule is pushed.
+    private var foldCapsuleCursorActive = false
+
     /// Whether the BEAM currently reports a navigable go-to-definition symbol
     /// under the pointer (Cmd+hover, #2630). Drives the pointing-hand cursor.
     private var linkCursorActive = false
@@ -341,6 +347,9 @@ final class EditorNSView: MTKView {
         cleanupBlinkResources()
         cancelThumbDragWithFlush()
         resetSmoothScrollState()
+        foldTransition = nil
+        // A pushed pointing hand must not outlive the window it was pushed for.
+        setFoldCapsuleHover(nil)
         scrollerStyleTask?.cancel()
         scrollerStyleTask = nil
         scrollFadeTask?.cancel()
@@ -464,6 +473,7 @@ final class EditorNSView: MTKView {
                 self.coreTextRenderer.setCursorAnimationReduceMotionDisabled(reduceMotion)
                 self.scrollAnimationsReduceMotionDisabled = reduceMotion
                 if reduceMotion {
+                    self.endFoldTransition()
                     // Snap any in-flight presentation scroll animation straight to the grid. A
                     // thumb drag held across the toggle is discarded with its final target flushed
                     // so the dragged position is never silently dropped (Critical 2, policy b).
@@ -582,6 +592,12 @@ final class EditorNSView: MTKView {
     /// System Reduce Motion state, which disables all presentation scroll animations (AC4).
     private var scrollAnimationsReduceMotionDisabled = false
 
+    /// The fold opening or closing in one window, or nil. Frontend-local and discardable: ending it shows the committed frame.
+    private(set) var foldTransition: FoldTransition?
+
+    /// The content each window drew last, which a newly committed content is compared with to find a fold that opened or closed.
+    private var foldWatchedContents: [UInt16: GUIWindowContent] = [:]
+
     /// Whether presentation scroll animations may run. Mirrors the cursor-animation
     /// accessibility check: Reduce Motion turns every animation into an instant snap.
     private var scrollAnimateEnabled: Bool { !scrollAnimationsReduceMotionDisabled }
@@ -689,6 +705,7 @@ final class EditorNSView: MTKView {
         isMouseInGutter = false
         gutterHoverWindowId = nil
         gutterHoverRowIndex = nil
+        setFoldCapsuleHover(nil)
         leftMouseDownPoint = nil
         leftMouseDragStarted = false
         thumbDragSession = nil
@@ -696,6 +713,8 @@ final class EditorNSView: MTKView {
         isDraggingScrollIndicator = false
         scrollIndicatorDragOffset = nil
         hardResetSmoothScroll()
+        foldTransition = nil
+        foldWatchedContents = [:]
         spaceGraceTimer?.cancel()
         spaceGraceTimer = nil
         spaceLeader = SpaceLeaderChord()
@@ -743,6 +762,7 @@ final class EditorNSView: MTKView {
         let promptPlacement = agentPromptPlacement
 
         let localScrollPresentation = prepareLocalScrollPresentationForDraw(committedSnapshot: committedSnapshot)
+        let foldMotion = advanceFoldTransition(snapshot: committedSnapshot, localScroll: localScrollPresentation)
         if !isDraggingScrollIndicator {
             let metrics = committedSnapshot.activeSurface.flatMap {
                 EditorScrollTrack.metrics(
@@ -786,6 +806,8 @@ final class EditorNSView: MTKView {
                 Float(localScrollPresentation?.offset.y ?? 0)
             ),
             presentationWindowId: localScrollPresentation?.windowId,
+            foldMotion: foldMotion,
+            foldCapsuleHoverPoint: hoveredFoldCapsule.map { CGPoint(x: $0.midX, y: $0.midY) },
             promptPlacement: promptPlacement,
             agentPromptVisible: agentChatVisible,
             presentationInputSeq: presentationInputSeq,
@@ -822,6 +844,10 @@ final class EditorNSView: MTKView {
         // Only a submitted frame advances the cursor animation. A deferred attempt retries through the capacity redraw, and a failed attempt must not re-run every vsync.
         if coreTextRenderer.cursorAnimating, submissionOutcome == .submitted {
             cursorAnimationRedrawRequestCount += 1
+            needsDisplay = true
+        }
+        // A fold in motion draws its next step on the next vsync, until it reaches its final state.
+        if foldTransition != nil, submissionOutcome == .submitted {
             needsDisplay = true
         }
         os_signpost(.event, log: renderLog, name: "DrawComplete")
@@ -933,6 +959,8 @@ final class EditorNSView: MTKView {
         )
         cancelIMECompositionIfTargetChanged()
         publishAccessibilityPresentationChanges()
+        // A capsule the presented frame no longer draws there (opened at once, edited away) is no longer hovered.
+        if let hovered = hoveredFoldCapsule, !geometry.foldCapsules.contains(hovered) { setFoldCapsuleHover(nil) }
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self else { return }
@@ -958,6 +986,61 @@ final class EditorNSView: MTKView {
         advancePresentationScrollAnimation(snapshot: committedSnapshot)
         advanceThumbDragPresentation(committedSnapshot: committedSnapshot)
         return localScrollPresentation
+    }
+
+    /// Starts, continues or ends the fold transition against the snapshot this draw renders, and returns the frame to draw.
+    ///
+    /// A window's newly committed content is compared with the content it drew last. Newer content for the animating window ends the transition at its final state, and may start the next one.
+    private func advanceFoldTransition(snapshot: CommittedEditorSnapshot, localScroll: LocalScrollPresentation?) -> FoldMotionFrame? {
+        let now = CACurrentMediaTime()
+        var active = runningFoldTransition(in: snapshot, at: now)
+        var watched: [UInt16: GUIWindowContent] = [:]
+        for surface in snapshot.surfaces {
+            let windowId = surface.windowId
+            let content = surface.content
+            if active == nil {
+                active = startedFoldTransition(windowId: windowId, content: content, at: now, localScroll: localScroll)
+            }
+            watched[windowId] = content
+        }
+        foldWatchedContents = watched
+        // A slide drops hover: the capsule under the pointer is moving or gone.
+        if active != nil, foldTransition == nil { setFoldCapsuleHover(nil) }
+        foldTransition = active
+        guard let active else { return nil }
+        return active.frame(at: now)
+    }
+
+    /// The transition in progress, or nil once its time is up or newer content arrived for its window.
+    ///
+    private func runningFoldTransition(in snapshot: CommittedEditorSnapshot, at now: CFTimeInterval) -> FoldTransition? {
+        guard let transition = foldTransition else { return nil }
+        if transition.isFinished(at: now) { return nil }
+        let content = snapshot.content(for: transition.windowId)
+        if !transition.continues(with: content) { return nil }
+        return transition
+    }
+
+    /// A new transition for a window whose content changed since its last draw, when the change is one fold opening or closing.
+    ///
+    /// Compiled without optimization on purpose: the Swift 6.2.4 optimizer (CopyToBorrowOptimization) crashes on this function in optimized builds, here and when its body was inline in the caller. It runs once per window per draw, so the cost is nothing. Remove the attribute when CI's compiler no longer needs it.
+    @_optimize(none)
+    private func startedFoldTransition(
+        windowId: UInt16, content: GUIWindowContent, at now: CFTimeInterval, localScroll: LocalScrollPresentation?
+    ) -> FoldTransition? {
+        guard let previous = foldWatchedContents[windowId] else { return nil }
+        if previous.renderIdentity == content.renderIdentity { return nil }
+        let scrolling = localScroll?.windowId == windowId
+        let dragging = isSelectionDragActive || thumbDragSession?.windowId == windowId
+        return FoldTransition.begin(
+            from: previous, to: content, at: now, localMotion: scrolling || dragging, reduceMotion: !scrollAnimateEnabled)
+    }
+
+    /// Ends a fold transition at its final state: the next draw shows the committed frame.
+    func endFoldTransition() {
+        guard foldTransition != nil else { return }
+        foldTransition = nil
+        renderFrame()
     }
 
     private func currentGridDimensions() -> GridDimensions {
@@ -1332,6 +1415,7 @@ final class EditorNSView: MTKView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        endFoldTransition()
 
         guard inputEnabled, newSize.width > 0, newSize.height > 0 else { return }
 
@@ -1792,6 +1876,8 @@ final class EditorNSView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // A key acts on the layout the BEAM committed, so a fold in motion shows its final state first, as in the terminal.
+        endFoldTransition()
         resetCursorBlink()
         let mods = KeyPressIdentity.modifierBits(from: event.modifierFlags)
 
@@ -2026,6 +2112,8 @@ final class EditorNSView: MTKView {
         // guard gates every geometry-hit-testing handler below; press/release pairs
         // that straddle a resize are completed by viewWillStartLiveResize instead.
         guard !inLiveResize else { return }
+        // A press acts on the row the frame on screen drew under the pointer, so a fold in motion ends only after the hit tests below.
+        defer { endFoldTransition() }
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .control {
             controlClickIsSecondary = true
             secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags.subtracting(.control)))
@@ -2037,6 +2125,12 @@ final class EditorNSView: MTKView {
         focusPolicy.pointerReturnedToEditor()
 
         let point = convert(event.locationInWindow, from: nil)
+        let diagnostics = dispatcher.guiState.diagnosticsDrawerState.drawer
+        if diagnostics.focused && diagnostics.offer != 0 {
+            consumeLeftGestureTail = true
+            encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
+            return
+        }
         if handleReviewRibbonPress(at: point, secondary: false) {
             consumeLeftGestureTail = true
             return
@@ -2059,8 +2153,19 @@ final class EditorNSView: MTKView {
         }
         let (row, col) = dividerDragState == .none ? cellPosition(from: event) : dividerPressCellPosition(at: point, state: dividerDragState)
         let cc = UInt8(clamping: event.clickCount)
-        if !(dividerDragState == .none && sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_PRESS, clickCount: cc)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: cc))
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        if dividerDragState != .none {
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: cc))
+        } else if !sendPresentedText(event: event, button: MOUSE_BUTTON_LEFT, eventType: MOUSE_PRESS, clickCount: cc) {
+            switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, clickCount: cc) {
+            case .sent:
+                break
+            case .dropped:
+                leftMouseDownPoint = nil
+                consumeLeftGestureTail = true
+            case .outsideMovingGutter:
+                encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_LEFT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: cc))
+            }
         }
     }
 
@@ -2100,6 +2205,8 @@ final class EditorNSView: MTKView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        // Hit-tested against the frame on screen first, as in mouseDown.
+        defer { endFoldTransition() }
         secondaryMouseDown(with: event, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags))
     }
 
@@ -2124,7 +2231,13 @@ final class EditorNSView: MTKView {
             return
         }
         let clickCount = UInt8(clamping: event.clickCount)
-        if !sendPresentedText(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount) {
+        guard !sendPresentedText(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount) else { return }
+        switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, clickCount: clickCount) {
+        case .sent:
+            break
+        case .dropped:
+            consumeRightGestureTail = true
+        case .outsideMovingGutter:
             let (row, col) = cellPosition(from: event)
             encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_RIGHT, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount))
         }
@@ -2152,12 +2265,22 @@ final class EditorNSView: MTKView {
         // Dropped during a live resize (see mouseDown). otherMouseUp stays ungated so a
         // press that straddles the resize still delivers its release.
         guard !inLiveResize else { return }
+        // Hit-tested against the frame on screen first, as in mouseDown.
+        defer { endFoldTransition() }
         consumeMiddleGestureTail = false
         middleMousePressActive = true
         focusPolicy.pointerReturnedToEditor()
         let (row, col) = cellPosition(from: event)
-        if !(sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1)) {
-            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_PRESS, clickCount: 1))
+        let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
+        guard !sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1) else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_MIDDLE, modifiers: modifiers, clickCount: 1) {
+        case .sent:
+            break
+        case .dropped:
+            consumeMiddleGestureTail = true
+        case .outsideMovingGutter:
+            encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_MIDDLE, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: 1))
         }
     }
 
@@ -2204,7 +2327,12 @@ final class EditorNSView: MTKView {
         }
         let point = convert(event.locationInWindow, from: nil)
         if editorPresentation?.textLayout?.promptTransform == nil {
-            setDividerCursorState(dividerHitState(at: point))
+            let divider = dividerHitState(at: point)
+            let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
+            // Cursors are a stack: pop the hand before the divider pushes its cursor, and push it only after the divider popped.
+            if capsule == nil { setFoldCapsuleHover(nil) }
+            setDividerCursorState(divider)
+            if capsule != nil { setFoldCapsuleHover(capsule) }
             updateGutterHover(at: point)
         }
         let (row, col) = cellPosition(from: event)
@@ -2221,6 +2349,7 @@ final class EditorNSView: MTKView {
             setDividerCursorState(.none)
         }
         clearGutterHover()
+        setFoldCapsuleHover(nil)
         if trackpadGesture == nil, scrollHorizontalWindowId == nil { resetSmoothScrollState() }
         super.mouseExited(with: event)
     }
@@ -2326,6 +2455,7 @@ final class EditorNSView: MTKView {
         // event mid-resize would hit-test in-flux geometry and re-establish the scroll
         // offset the resize discard just cleared.
         guard !inLiveResize else { return }
+        endFoldTransition()
         let startsGesture = event.hasPreciseScrollingDeltas && startsTrackpadGesture(event)
         let continuesPaneGesture = event.hasPreciseScrollingDeltas && !startsGesture && trackpadGesture?.windowId != nil
         if !continuesPaneGesture, sendAgentPromptScroll(event) {
@@ -2778,7 +2908,7 @@ final class EditorNSView: MTKView {
 
     /// Rows the committed anchor moved from `previous` to `next`, measured in `content`'s store, or nil when the store cannot measure it.
     ///
-    /// An unwrapped resident store resolves both anchors in the new store, so rows a commit adds or removes above the anchor do not count as scrolling and the pending offset keeps its place. When a fold in the new store hides the old anchor's line, or both anchors land on one row, the movement is lost inside the fold and the result is nil. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
+    /// An unwrapped resident store resolves both anchors in the new store and measures them in visible ranks, so rows a commit adds, removes, hides or shows above the anchor, such as a fold that opens or closes there, do not count as scrolling and the pending offset keeps its place. When a fold in the new store hides either anchor's row, or both anchors land on one row, the movement is lost inside the fold and the result is nil. An old anchor the new store cannot place falls back to the line difference. A windowed pane counts lines. A change between rank and source anchors moves nothing, because that change resets the presentation.
     nonisolated static func wheelAnchorDelta(
         from previous: ConfirmedWheelAnchor, to next: ConfirmedWheelAnchor, in content: GUIWindowContent
     ) -> Int? {
@@ -2787,9 +2917,12 @@ final class EditorNSView: MTKView {
             return Int(new) - Int(old)
         case (.source(let oldLine, let oldOffset), .source(let newLine, let newOffset)):
             guard content.rowStore.mode == .resident else { return Int(newLine) - Int(oldLine) }
-            if let group = content.rowStore.group(containingSourceLine: Int(oldLine)), group.firstLine != Int(oldLine) {
-                return nil
-            }
+            // Check for a hidden anchor before taking ranks: a hidden row has no rank, and the line fallback would read it as a jump.
+            let indices = [
+                content.residentStoreIndex(anchorLine: oldLine, visualRowOffset: Int(oldOffset)),
+                content.residentStoreIndex(anchorLine: newLine, visualRowOffset: Int(newOffset)),
+            ]
+            if indices.contains(where: { $0.map(content.hiddenRows.isHidden(storeIndex:)) == true }) { return nil }
             guard let new = content.residentRank(anchorLine: newLine, visualRowOffset: Int(newOffset)),
                   let old = content.residentRank(anchorLine: oldLine, visualRowOffset: Int(oldOffset)) else {
                 return Int(newLine) - Int(oldLine)
@@ -3163,7 +3296,7 @@ final class EditorNSView: MTKView {
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
             if visibleRows > 0 {
-                let rawAfter = max(windowContent.rowStore.count - visibleRows - before, 0)
+                let rawAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
                 if rawAfter > 0 {
                     payloadAfter = rawAfter
                 } else if let wholeDocument {
@@ -3203,7 +3336,7 @@ final class EditorNSView: MTKView {
 
     /// The committed top and the last top a scroll past the end may reach, for an unwrapped pane that holds the whole document.
     ///
-    /// An unwrapped resident store counts ranks, so a closed fold is one row. A windowed pane whose overscan covers the document counts lines. Other panes return nil.
+    /// An unwrapped resident store counts visible ranks, so a closed fold is one row. A windowed pane whose overscan covers the document counts lines. Other panes return nil.
     nonisolated static func wholeDocumentScrollRange(
         for windowContent: GUIWindowContent?,
         scrollPresentation: GUIScrollPresentation
@@ -3719,7 +3852,7 @@ final class EditorNSView: MTKView {
         guard Int(gutter.signColWidth) >= 3 else { return nil }
 
         let gutterX = CGFloat(gutter.contentCol) * cellWidth + CoreTextMetalRenderer.gutterLeftMarginPt
-        let foldColumnOffset = CGFloat(CoreTextMetalRenderer.foldColumnOffset(lineNumberWidth: gutter.lineNumberWidth))
+        let foldColumnOffset = CGFloat(CoreTextMetalRenderer.foldColumnOffset(gutter))
         let foldStartX = gutterX + foldColumnOffset * cellWidth
         guard point.x >= foldStartX && point.x < foldStartX + cellWidth else { return nil }
 
@@ -3744,6 +3877,17 @@ final class EditorNSView: MTKView {
         needsDisplay = true
     }
 
+    /// Hovers `capsule`, or no capsule: the next frame tints it and the pointer shows a pointing hand over it.
+    private func setFoldCapsuleHover(_ capsule: CGRect?) {
+        guard capsule != hoveredFoldCapsule else { return }
+        hoveredFoldCapsule = capsule
+        if (capsule != nil) != foldCapsuleCursorActive {
+            foldCapsuleCursorActive = capsule != nil
+            if foldCapsuleCursorActive { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        needsDisplay = true
+    }
+
     private func clearGutterHover() {
         guard isMouseInGutter || gutterHoverWindowId != nil || gutterHoverRowIndex != nil else { return }
         isMouseInGutter = false
@@ -3754,6 +3898,9 @@ final class EditorNSView: MTKView {
 
     private func resolvedGutterHit(at point: NSPoint) -> (gutter: Wire.WindowGutter, rowIndex: Int, entry: Wire.GutterEntry)? {
         guard let (surface, gutter) = gutterHit(at: point) else { return nil }
+        if let pane = editorPresentation?.textLayout?.panes.first(where: { $0.windowID == gutter.windowId && $0.foldInMotion }) {
+            return foldMotionGutterHit(at: point, pane: pane, surface: surface, gutter: gutter)
+        }
 
         // Clip the physical point first, then invert the displayed vertical transform.
         // Rows just outside the committed viewport may now be visible at either edge.
@@ -3762,10 +3909,48 @@ final class EditorNSView: MTKView {
             y += presentation.offset.y
         }
         let presentationRow = Int(floor(y / effectiveCellHeight)) - Int(gutter.contentRow)
-        // The row resolves to a rank, so a fold header reports its fold's first line.
+        // The row counts visible rows and resolves to its store index, so a row a closed fold hides is never hit.
         guard let hit = surface.content.row(atPresentationRow: presentationRow),
-              let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.rank) else { return nil }
-        return (gutter, hit.rank, entry)
+              let entry = gutter.entries.entry(visualRow: hit.row, rowIndex: hit.storeIndex) else { return nil }
+        return (gutter, hit.storeIndex, entry)
+    }
+
+    /// The gutter row under `point` while a fold moves its pane: the row the frame on screen drew there, read from that frame's rows, which already carry any local scroll.
+    private func foldMotionGutterHit(
+        at point: NSPoint, pane: PresentedTextLayout.Pane, surface: PresentedWindowSurface, gutter: Wire.WindowGutter
+    ) -> (gutter: Wire.WindowGutter, rowIndex: Int, entry: Wire.GutterEntry)? {
+        guard let row = pane.row(atY: point.y), let entry = surface.gutterEntry(atRowIndex: Int(row.rowIndex)) else { return nil }
+        return (gutter, Int(row.rowIndex), entry)
+    }
+
+    /// What a press on a line number or sign did while a fold moves in that gutter's pane.
+    enum FoldMotionGutterPress: Equatable {
+        case outsideMovingGutter, sent, dropped
+    }
+
+    /// Sends a press on a line number or sign, while a fold moves in that pane, as a text press at the start of the row drawn under the pointer; the BEAM would place a raw gutter press on the committed layout's row instead (the terminal does the same).
+    private func sendFoldMotionGutterPress(at point: NSPoint, button: UInt8, modifiers: UInt8, clickCount: UInt8) -> FoldMotionGutterPress {
+        guard let layout = editorPresentation?.textLayout, layout.promptTransform == nil,
+              let (surface, gutter) = gutterHit(at: point),
+              layout.panes.contains(where: { $0.windowID == gutter.windowId && $0.foldInMotion }) else { return .outsideMovingGutter }
+        guard let target = layout.rowStartTarget(windowID: gutter.windowId, atY: point.y),
+              Self.rowStartPressPlacesCursor(surface.content.rowStore.row(at: Int(target.rowIndex))) else { return .dropped }
+        textGestureWindows[button] = target.windowID
+        encoder.send(.editorText(target: target, button: button, modifiers: modifiers, eventType: MOUSE_PRESS, clickCount: clickCount, scrollX: 0, scrollY: 0))
+        return .sent
+    }
+
+    /// Whether a text press at the start of `row` only places the cursor, as a gutter press does: a virtual, block or wrapped row has no line start there, and a fold header that begins with its capsule would open the fold.
+    static func rowStartPressPlacesCursor(_ row: GUIVisualRow?) -> Bool {
+        guard let row else { return false }
+        switch row.kind {
+        case .normal:
+            return true
+        case .foldStart:
+            return (CoreTextMetalRenderer.foldCapsuleSpan(of: row)?.startCol ?? 1) > 0
+        case .virtualLine, .block, .wrapContinuation:
+            return false
+        }
     }
 
     private func gutterHit(at point: NSPoint) -> (surface: PresentedWindowSurface, gutter: Wire.WindowGutter)? {
@@ -4207,7 +4392,12 @@ extension EditorNSView: @MainActor NSTextInputClient {
         let scrollLeft = CGFloat(content.scrollLeft) * cellWidth
         let localOffset = visibleLocalScrollPresentation?.windowId == surface.windowId ? visibleLocalScrollPresentation?.offset ?? .zero : .zero
         let cursorCol = surface.residentSemantics.map { UInt32($0.cursor.col) } ?? UInt32(content.cursorCol)
-        let cursorRow = surface.residentSemantics.map { UInt32(clamping: Int($0.cursor.row) - surface.visibleRowRange.lowerBound) } ?? UInt32(content.cursorRow)
+        // A resident cursor names a store index; its screen row counts visible rows from the viewport's first rank.
+        let cursorRow = surface.residentSemantics.map { semantics in
+            let rank = content.hiddenRows.visibleRank(ofStoreIndex: Int(semantics.cursor.row))
+                ?? content.hiddenRows.visibleRank(ofStoreIndex: content.hiddenRows.lastVisibleStoreIndex(atOrBefore: Int(semantics.cursor.row))) ?? 0
+            return UInt32(clamping: rank - surface.visibleRanks.lowerBound)
+        } ?? UInt32(content.cursorRow)
         let x = CGFloat(surface.paneGeometry.textRect.col) * cellWidth + CGFloat(cursorCol) * cellWidth - scrollLeft - localOffset.x
         let y = CGFloat(surface.paneGeometry.textRect.row) * effectiveCellHeight + CGFloat(cursorRow) * effectiveCellHeight - localOffset.y
         return NSRect(x: x, y: y, width: cellWidth, height: effectiveCellHeight)
@@ -4348,6 +4538,7 @@ extension EditorNSView {
     }
 
     private func buildAccessibilityProjections() -> [EditorAccessibilityProjection] {
+        // Built from the committed snapshot, not the drawn rows: accessibility describes the document, so a fold in motion is already at its final layout here.
         guard let presentation = editorPresentation, cellWidth > 0, effectiveCellHeight > 0 else { return [] }
         let snapshot = presentation.snapshot
         return snapshot.surfaces

@@ -127,12 +127,16 @@ window_id = active_window.().id
 step = if folds > 0, do: div(line_count, folds), else: line_count
 ranges = for index <- 0..(folds - 1)//1, do: {index * step + 10, index * step + 10 + hidden}
 
-# Dropping every fold range opens every fold, so a second run in the same editor starts from no folds.
-send(editor, {:minga_highlight, {:fold_ranges, buffer, []}})
-:sys.get_state(editor)
+# The ranges are given as an extension gives them. Dropping every range first opens every fold, so a second run in
+# the same editor starts from no folds.
+Minga.API.set_fold_ranges([], editor)
 Process.sleep(300)
-send(editor, {:minga_highlight, {:fold_ranges, buffer, ranges}})
-:sys.get_state(editor)
+
+Minga.API.set_fold_ranges(
+  Enum.map(ranges, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end),
+  editor
+)
+
 Process.sleep(300)
 
 for {first, _last} <- ranges do
@@ -169,7 +173,8 @@ samples =
 Process.sleep(500)
 
 # A wheel scroll from the top of the file to its end, five rows every 4 ms. The frontend holds every row, so the
-# BEAM should send none and read none while this runs.
+# BEAM should send none and read none while this runs. A wheel scroll moves through visible rows: the store holds a
+# row for every line (wire version 66), and the rows closed folds hide are skipped.
 since = now.()
 act.({:scroll_to_line, window_id, 0, 0})
 await_frame.(since)
@@ -247,7 +252,9 @@ end
     |> Enum.map(&inspect(elem(&1, 1))),
   pipeline_exceptions: Enum.count(rows, &match?({:exception, _, _}, &1)),
   scroll: %{
-    rows_in_store: visible_rows,
+    # The file has no virtual lines, so the store holds one row per line, hidden or not.
+    rows_in_store: line_count,
+    visible_rows: visible_rows,
     top_after_scroll: scrolled_top,
     frames:
       Enum.count(

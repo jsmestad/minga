@@ -19,9 +19,7 @@ defmodule MingaEditor.UserQueryOverrideTest do
       manager_name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
       manager =
-        start_supervised!(
-          {Minga.Parser.Manager, name: manager_name, parser_path: "/missing/parser"}
-        )
+        start_supervised!({Minga.Parser.Pool, name: manager_name, parser_path: "/missing/parser"})
 
       state =
         TestHelpers.base_state(

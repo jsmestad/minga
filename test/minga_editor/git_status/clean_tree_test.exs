@@ -15,8 +15,8 @@ defmodule MingaEditor.GitStatus.CleanTreeTest do
     assert empty.why == "Up to date with its upstream."
 
     assert steps(empty) == [
-             {"git_status_pull", "l", "Pull from remote"},
-             {"git_status_fetch", "f", "Fetch from remote"}
+             {"git_status_pull", "l", "Pull updates"},
+             {"git_status_fetch", "f", "Fetch updates"}
            ]
   end
 

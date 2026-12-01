@@ -13,6 +13,7 @@ Each board is one self-contained HTML file. Open it in any browser; it needs no 
 | `Batch1_*` to `Batch8_*` | The storyboard batches: every screen the inventory found missing, named after its scenario id (`Batch4_git_blame` is `git.blame`). `Batch7_*` holds the act menu and hover. `Batch8_*` completes the two scenarios whose boards covered one frontend only. |
 | `Mouse_*` | The seven mouse patterns as stills. `Mouse_Video_*` are CSS animations of the same patterns playing. |
 | `ActMenu_DirectionA`, `ActMenu_Compare` | The chosen act menu design and the comparison that chose it. |
+| `Fold_Capsule` | A closed fold on macOS and in the terminal: the capsule, the closer, a decoration fold's count, the gutter mark, the open and close motion, and a Tuning table that names the file and symbol owning every value. |
 | `Theme_frappe_*`, `Theme_latte_*` | Four core boards in Catppuccin Frappé (the default) and Latte, to show every colour is a theme role. |
 | `StoryboardInventory`, `StoryboardFlow` | The scenario inventory as a grid, and the design-time flow map. Both are generated from `scenarios.toml`. |
 
@@ -26,7 +27,7 @@ Do not edit a generated board by hand. Change its generator in [`design/tools/`]
 sh design/tools/rebuild_boards.sh
 ```
 
-The script regenerates every board, themes it, and writes the standalone copy here. The six hand-made boards (`V41Review`, `V41Open`, `V41Talk`, `V41Terminal`, `V3Diagnostics`, `V3NeedsYou`) have no generator; edit those files directly.
+The script regenerates every board, themes it, and writes the standalone copy here. The seven hand-made boards (`V41Review`, `V41Open`, `V41Talk`, `V41Terminal`, `V3Diagnostics`, `V3NeedsYou`, `Fold_Capsule`) have no generator; edit those files directly.
 
 When a board changes a rule, change the rule in [`docs/design/`](../../docs/design/README.md) in the same pull request. `python3 design/tools/storyboard/check.py` fails when a scenario names a board that is not in this folder, and when a designed scenario has no board for a frontend it lists.
 

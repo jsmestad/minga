@@ -4,7 +4,9 @@ defmodule Minga.Parser.ParseSyncTest do
 
   @moduletag timeout: 10_000
 
+  alias Minga.Buffer.EditDelta
   alias Minga.Buffer.SyncSnapshot
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
@@ -103,9 +105,97 @@ defmodule Minga.Parser.ParseSyncTest do
     Port.close(port)
   end
 
+  test "a restarted parser admits a shown buffer before buffers no window shows" do
+    port = open_port()
+    hidden = Enum.map(1..3, fn _ -> start_forwarder() end)
+    # The newest pid sorts last among the registrations, so it is not admitted first by accident.
+    shown = start_forwarder()
+
+    work =
+      Enum.reduce([shown | hidden], %ParseSync{}, fn buffer, work ->
+        work |> register_buffer(buffer) |> elem(1)
+      end)
+
+    work = work |> ParseSync.set_visible([shown]) |> ParseSync.restart_pumps(port)
+
+    # Only the admitted buffer is asked for its text.
+    assert ParseScheduler.active?(work.scheduler, shown)
+    assert_receive {:forwarded, {:request_sync_snapshot, :full, _reply_to, _token}}
+    refute_receive {:forwarded, {:request_sync_snapshot, _, _, _}}, 50
+    ParseSync.reset_admission(work)
+    Port.close(port)
+  end
+
+  test "a request on an unedited buffer waits for its first parse while another buffer holds admission" do
+    port = open_port()
+    first = self()
+    second = start_forwarder()
+    {_first_id, work} = register_buffer(first)
+    {second_id, work} = register_buffer(work, second)
+
+    work = ParseSync.pump(work, port, first)
+    assert_receive {:request_sync_snapshot, :full, ^first, first_token}
+    work = ParseSync.pump(work, port, second)
+    refute_received {:forwarded, {:request_sync_snapshot, _, _, _}}
+
+    from = {first, make_ref()}
+
+    assert {:noreply, requests} =
+             RequestHandler.enqueue(
+               port,
+               work.buffers,
+               work.requests,
+               second,
+               from,
+               10_000,
+               &Protocol.encode_request_indent(&1, &2, 0)
+             )
+
+    assert_receive {:forwarded, {:request_sync_snapshot, 0, ^first, request_token}}
+
+    unedited = %SyncSnapshot{
+      buffer: second,
+      token: request_token,
+      version: 1,
+      sequence: 0,
+      changes: :unchanged
+    }
+
+    work =
+      work
+      |> ParseSync.put_requests(requests)
+      |> ParseSync.handle_snapshot(port, unedited)
+
+    # The parser has no tree for the second buffer yet, so the request is not written.
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    work = ParseSync.handle_snapshot(work, port, full_snapshot(first, first_token))
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, first, 1)
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    assert_receive {:forwarded, {:request_sync_snapshot, :full, ^first, second_token}}
+    second_full = %{full_snapshot(second, second_token) | sequence: 0}
+    work = ParseSync.handle_snapshot(work, port, second_full)
+    assert {nil, _requests} = RequestState.pop_in_flight(work.requests, 1)
+
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, second, 2)
+
+    assert {%{from: ^from, token: ^request_token}, _requests} =
+             RequestState.pop_in_flight(work.requests, 1)
+
+    request_frame =
+      Protocol.encode_set_budget(work.budgets.request_ms) <>
+        Protocol.encode_request_indent(second_id, 1, 0)
+
+    assert_receive {^port, {:data, ^request_frame}}
+
+    ParseSync.port_lost(work)
+    Port.close(port)
+  end
+
   test "a failed request write replies once and leaves its wire ID available" do
     buffer = self()
-    {id, work} = register_buffer(buffer)
+    {id, work} = register_parsed_buffer(buffer)
     failed_token = make_ref()
     failed_tag = make_ref()
     requests = fenced_request(work.requests, buffer, failed_token, failed_tag)
@@ -114,7 +204,7 @@ defmodule Minga.Parser.ParseSyncTest do
     Port.close(closed_port)
 
     {requests, in_flight} =
-      RequestHandler.flush_buffer(closed_port, requests, work.in_flight, work.buffers, buffer)
+      RequestHandler.flush_buffer(closed_port, requests, work.in_flight, work.buffers, buffer, 0)
 
     assert_receive {^failed_tag, nil}
     refute InFlight.busy?(in_flight)
@@ -126,7 +216,7 @@ defmodule Minga.Parser.ParseSyncTest do
     requests = fenced_request(requests, buffer, make_ref(), tag)
 
     {requests, in_flight} =
-      RequestHandler.flush_buffer(port, requests, in_flight, work.buffers, buffer)
+      RequestHandler.flush_buffer(port, requests, in_flight, work.buffers, buffer, 0)
 
     expected = Protocol.encode_request_indent(id, 1, 0)
     assert_receive {^port, {:data, ^expected}}
@@ -135,6 +225,57 @@ defmodule Minga.Parser.ParseSyncTest do
 
     assert {:noreply, _} = RequestHandler.reply(requests, 1, :answer)
     assert_receive {^tag, :answer}
+    Port.close(port)
+  end
+
+  test "a parse, an edit and a request are each written with the set_budget right before the command it covers" do
+    port = open_port()
+    buffer = self()
+    {id, work} = register_buffer(buffer)
+    budgets = Budgets.new([], [])
+
+    work = ParseSync.pump(work, port, buffer)
+    assert_receive {:request_sync_snapshot, :full, ^buffer, token}
+    work = ParseSync.handle_snapshot(work, port, full_snapshot(buffer, token))
+
+    # The language setup comes first, outside the budget.
+    budgeted_parse =
+      Protocol.encode_set_budget(budgets.parse_ms) <>
+        Protocol.encode_parse_buffer(id, 1, "content")
+
+    assert_receive {^port, {:data, parse_frame}}
+    assert String.ends_with?(parse_frame, budgeted_parse)
+    refute parse_frame == budgeted_parse
+    assert_receive {^port, {:data, _barrier}}
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, buffer, 1)
+
+    work = ParseSync.mark_dirty(work, port, buffer, 2)
+    assert_receive {:request_sync_snapshot, 1, ^buffer, token}
+    delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
+
+    snapshot = %{
+      full_snapshot(buffer, token)
+      | version: 2,
+        sequence: 2,
+        changes: {:edits, [delta]}
+    }
+
+    work = ParseSync.handle_snapshot(work, port, snapshot)
+
+    edit = Protocol.encode_edit_buffer(id, 2, [Map.from_struct(delta)])
+    assert_receive {^port, {:data, edit_frame}}
+    assert edit_frame == Protocol.encode_set_budget(budgets.parse_ms) <> edit
+    assert_receive {^port, {:data, _barrier}}
+    {:ok, work, _completed} = ParseSync.complete_parse(work, port, buffer, 2)
+
+    requests = fenced_request(work.requests, buffer, make_ref(), make_ref())
+
+    {_requests, in_flight} =
+      RequestHandler.flush_buffer(port, requests, work.in_flight, work.buffers, buffer, 750)
+
+    request_frame = Protocol.encode_set_budget(750) <> Protocol.encode_request_indent(id, 1, 0)
+    assert_receive {^port, {:data, ^request_frame}}
+    PortLifecycle.reset_units(in_flight)
     Port.close(port)
   end
 
@@ -151,11 +292,38 @@ defmodule Minga.Parser.ParseSyncTest do
     requests
   end
 
-  defp register_buffer(buffer) do
-    work = %ParseSync{}
+  defp register_buffer(work \\ %ParseSync{}, buffer) do
     config = %BufferConfig{language: "elixir"}
     {id, :new, buffers} = BufferRegistry.register(work.buffers, buffer, config, 0)
     {id, ParseSync.put_buffers(work, buffers)}
+  end
+
+  # A registration whose first full parse has completed, so the parser has its tree and its requests can be written.
+  defp register_parsed_buffer(buffer) do
+    {id, work} = register_buffer(buffer)
+    {:ok, registration} = BufferRegistry.fetch(work.buffers, buffer)
+
+    {:ok, parsed} =
+      registration
+      |> BufferRegistration.await_snapshot(make_ref())
+      |> BufferRegistration.begin_parse(1, 0, true)
+      |> BufferRegistration.complete_parse(1)
+
+    {id, ParseSync.put_buffers(work, BufferRegistry.put(work.buffers, buffer, parsed))}
+  end
+
+  # Stands in for a second buffer process. It forwards what the parser sync sends it to the test, which replies.
+  defp start_forwarder do
+    test = self()
+    spawn_link(fn -> forward(test) end)
+  end
+
+  defp forward(test) do
+    receive do
+      message ->
+        send(test, {:forwarded, message})
+        forward(test)
+    end
   end
 
   defp full_snapshot(buffer, token) do

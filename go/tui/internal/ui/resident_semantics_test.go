@@ -295,3 +295,69 @@ func TestResidentStructuralSpliceAndSparseDiagnosticReplacement(t *testing.T) {
 		t.Fatalf("sparse diagnostic replacement did not publish at shifted rank: %+v", got)
 	}
 }
+
+// Resident rows are cached by their own semantics. The fixture shows store rows 0 to 2, so every input here is on
+// screen. A change on one row must recompose that row and any change
+// must leave the body equal to a fresh compose.
+func TestResidentRowCacheFollowsEverySemanticInput(t *testing.T) {
+	model, window := residentSemanticFixture(t)
+	keyframe := func(revision uint32, edit func(*protocol.ResidentSemantics)) {
+		t.Helper()
+		value := protocol.ResidentSemantics{
+			ResidentSemanticsHeader: protocol.ResidentSemanticsHeader{
+				Version: 1, Mode: 0, WindowID: 7, ContentEpoch: 9, Revision: revision, TargetRowRevision: 1,
+				RowCount: 8, FirstRowID: 1, LastRowID: 8,
+			},
+			Cursor:     protocol.ResidentCursor{Eligible: true, Row: 1, Col: 3},
+			Cursorline: protocol.ResidentCursorline{Present: true, Row: 1, BG: 0x223344},
+			Selection:  protocol.ResidentSelection{Present: true, Type: 1, StartRow: 1, StartCol: 3, EndRow: 2, EndCol: 2},
+			ResidentGuideUpdate: protocol.ResidentGuideUpdate{
+				TabWidth: 2, ActiveGuideCol: 0, GuideCols: []uint16{0},
+				GuideReplacements: []protocol.ResidentGuideReplacement{{Start: 0, End: 8, Runs: []protocol.ResidentGuideRun{{Start: 0, End: 1, Level: 0}, {Start: 1, End: 3, Level: 2}, {Start: 3, End: 8, Level: 0}}}},
+			},
+			ResidentDiagnosticUpdate: protocol.ResidentDiagnosticUpdate{
+				DiagnosticMode: 1, Diagnostics: []protocol.ResidentDiagnostic{{StartRow: 1, StartCol: 4, EndRow: 2, EndCol: 1, Severity: 0}},
+			},
+			ResidentAnnotationUpdate: protocol.ResidentAnnotationUpdate{
+				AnnotationMode: 1, Annotations: []protocol.ResidentAnnotation{{Row: 1, Kind: 0, FG: 0xABCDEF, Text: "hint"}},
+			},
+		}
+		edit(&value)
+		semantic, err := applyResidentSemantics(nil, value, window, model.residentRows[7])
+		if err != nil {
+			t.Fatalf("keyframe %d: %v", revision, err)
+		}
+		model.residentSemantics[7] = semantic
+	}
+	assertFresh := func(name string) {
+		t.Helper()
+		fresh := model
+		fresh.lineCache = newLineCache()
+		if model.content() != fresh.content() {
+			t.Fatalf("%s: the cached body differs from a fresh compose", name)
+		}
+	}
+
+	assertFresh("initial")
+	for revision, step := range []struct {
+		name string
+		edit func(*protocol.ResidentSemantics)
+	}{
+		{"cursorline moves", func(v *protocol.ResidentSemantics) { v.Cursorline.Row = 2 }},
+		{"cursorline color", func(v *protocol.ResidentSemantics) { v.Cursorline.BG = 0x445566 }},
+		{"selection end column", func(v *protocol.ResidentSemantics) { v.Selection.EndCol = 4 }},
+		{"selection type", func(v *protocol.ResidentSemantics) { v.Selection.Type = 2 }},
+		{"selection gone", func(v *protocol.ResidentSemantics) { v.Selection.Present = false }},
+		{"diagnostic severity", func(v *protocol.ResidentSemantics) { v.Diagnostics[0].Severity = 1 }},
+		{"diagnostic columns", func(v *protocol.ResidentSemantics) { v.Diagnostics[0].StartCol = 1 }},
+		{"annotation text", func(v *protocol.ResidentSemantics) { v.Annotations[0].Text = "changed" }},
+		{"annotation row", func(v *protocol.ResidentSemantics) { v.Annotations[0].Row = 0 }},
+		{"guide level", func(v *protocol.ResidentSemantics) { v.GuideReplacements[0].Runs[1].Level = 0 }},
+		{"active guide", func(v *protocol.ResidentSemantics) { v.ActiveGuideCol = 2 }},
+		{"tab width", func(v *protocol.ResidentSemantics) { v.TabWidth = 4 }},
+	} {
+		model.content()
+		keyframe(uint32(revision+2), step.edit)
+		assertFresh(step.name)
+	}
+}

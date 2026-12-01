@@ -48,11 +48,14 @@ defmodule MingaEditor.Renderer do
   Pushes a typed, cache-free render submission to `Renderer.Server` for asynchronous rendering. The focused receipt later updates only editor-owned layout, focus, and interaction observations.
 
   Headless and other synchronous paths use a persistent unnamed `Renderer.Server`, so they preserve the same renderer-owned state boundary without copying caches into the Editor.
+
+  Every event that changes what is on screen ends in a frame, so this is also where the parser pool learns which buffers are shown (`MingaEditor.HighlightSync.sync_visible/1`), whether or not the frame is deferred.
   """
   @spec render_or_async(state()) :: state()
   def render_or_async(%EditorState{frontend: %{rendering: :disabled}} = state), do: state
 
   def render_or_async(state) do
+    state = MingaEditor.HighlightSync.sync_visible(state)
     if Arrival.defer_frame?(state), do: state, else: submit_frame(state)
   end
 

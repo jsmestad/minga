@@ -12,9 +12,11 @@ defmodule MingaEditor.Extension.GitStatus do
   @typedoc "The displayed repository and last commit message, or why no target is available."
   @type commit_target :: {:ok, String.t(), String.t() | nil} | :not_git | :repo_unavailable
 
-  @doc "Registers the unique native surface. Call this from the extension's `init/1`."
+  @doc "Registers the unique native surface from the extension's `init/1`. Pass the editor's sidebar table when it does not use the application registry."
   @spec register() :: :ok | {:error, term()}
-  def register, do: raise("minga_sdk is compile-time only")
+  @spec register(atom()) :: :ok | {:error, term()}
+  def register(_table \\ MingaEditor.Extension.Sidebar),
+    do: raise("minga_sdk is compile-time only")
 
   @doc "Opens, focuses, or closes Git Status. Does nothing when the surface is unavailable."
   @spec toggle(EditorAPI.state()) :: EditorAPI.state()

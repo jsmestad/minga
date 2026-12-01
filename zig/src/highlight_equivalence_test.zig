@@ -12,8 +12,10 @@
 //! is generated from a fixed seed that the failure message prints, so one case replays alone.
 //!
 //! Injected languages are compared too (#4487). The incremental path keeps each buffer's injected trees between
-//! highlights, gives them the buffer's edits and reparses them with their old tree, as the parser process does; the
-//! cold parse builds every injected layer from nothing. Highlights, conceals and injection ranges must agree.
+//! highlights and gives them the buffer's edits, as the parser process does. It keeps a tree unchanged when no edit
+//! touched its region and the tree has no syntax error, and parses every other region from nothing, never from its old
+//! tree (#4509); the cold parse builds every injected layer from nothing. Highlights, conceals and injection ranges
+//! must agree.
 //!
 //! Every result, cold and incremental, is also encoded as highlight_line_spans (#4475) and must expand back to exactly
 //! its spans, with every line's records equal to a brute-force clipping of the spans (`line_spans_test.zig`).
@@ -224,12 +226,13 @@ fn highlightIncremental(hl: *Highlighter, layers: *InjectionLayers, stats: *Stat
 
 /// Grammars whose injection queries name only languages that cannot have an injected tree here: a language that is
 /// not registered (`comment`, `regex`, `jq`, `nu`, `pod`, `latex`) is no region, and `heex` is registered without a
-/// highlight query, so its regions are reported but never parsed.
-const grammars_without_injected_layers = [_][]const u8{ "elixir", "zig", "xml", "swift", "protobuf", "fish" };
+/// highlight query, so its regions are reported but never parsed. Elixir has layers: its doc strings are Markdown.
+const grammars_without_injected_layers = [_][]const u8{ "zig", "xml", "swift", "protobuf", "fish" };
 
-/// Grammars whose injected layers always have a syntax error, so no tree of theirs is ever kept: Rust's macro token
-/// trees are injected as Rust source files, and a token tree such as `("{}", x)` is an expression statement with a
-/// missing `;`.
+/// Grammars whose injected layers usually have a syntax error, so the fixed seeds may keep none of their trees: Rust's
+/// macro token trees are injected as Rust source files, and a token tree such as `("{}", x)` is an expression statement
+/// with a missing `;`. Other edits keep some (a stress run kept 132 Rust layers), so these grammars must only have
+/// parsed layers; whether any was kept depends on the seed.
 const grammars_with_erroneous_layers = [_][]const u8{"rust"};
 
 /// A grammar whose fixture has injected layers must have kept some of them and parsed others again, or the property
@@ -239,12 +242,11 @@ fn expectRetainedLayersExercised(name: []const u8, before: highlighter_mod.Layer
     if (layers == 0) return;
     const kept = after.kept - before.kept;
     const parsed = after.parsed - before.parsed;
-    const always_erroneous = for (grammars_with_erroneous_layers) |listed| {
+    const mostly_erroneous = for (grammars_with_erroneous_layers) |listed| {
         if (std.mem.eql(u8, listed, name)) break true;
     } else false;
-    if (always_erroneous) {
-        // A kept tree here would mean the list is stale.
-        if (kept == 0 and parsed > 0) return;
+    if (mostly_erroneous) {
+        if (parsed > 0) return;
     } else if (kept > 0 and parsed > 0) return;
     std.debug.print("grammar {s}: generated edits kept {d} and parsed {d} injected trees\n", .{ name, kept, parsed });
     return error.VacuousProperty;
@@ -991,7 +993,11 @@ const grammars = [_]Grammar{
         .source =
         \\defmodule Shop.Cart do
         \\  @moduledoc """
-        \\  Keeps the items of one cart.
+        \\  Keeps the items of one *cart*, with `add/2`.
+        \\
+        \\  ```elixir
+        \\  cart = Shop.Cart.add(cart, "item")
+        \\  ```
         \\  """
         \\
         \\  # Adds an item and returns the new cart.
@@ -1108,7 +1114,9 @@ const grammars = [_]Grammar{
         \\# Minga
         \\
         \\A *modal* editor on the **BEAM**
-        \\with `native` frontends.
+        \\with `native` <kbd class="key">frontends</kbd>.
+        \\
+        \\Inline <b>bold</b> and <i>em</i> HTML.
         \\
         \\## Install
         \\
@@ -1117,6 +1125,7 @@ const grammars = [_]Grammar{
         \\
         \\```elixir
         \\defmodule A do
+        \\  @doc "Adds `one`."
         \\  def f(x), do: x + 1
         \\end
         \\```
@@ -1136,10 +1145,28 @@ const grammars = [_]Grammar{
         \\
         \\</details>
         \\
+        \\<div>
+        \\<style>
+        \\p { color: red; }
+        \\</style>
+        \\</div>
+        \\
+        \\````markdown
+        \\Inner *text* <b>x</b>.
+        \\
+        \\```elixir
+        \\x = :ok
+        \\```
+        \\````
+        \\
+        \\```javascript
+        \\const view = html`<p>${x}</p><style>a { margin: 0; }</style>`;
+        \\```
+        \\
         ,
         .quotes = &.{ "`", "``", "```", "\"" },
         .comments = &.{ "<!--", "-->" },
-        .openers = &.{ "# ", "> ", "- ", "[", "(", "*", "**", "_", "<details>", "</details>", "<summary>" },
+        .openers = &.{ "# ", "> ", "- ", "[", "(", "*", "**", "_", "<details>", "</details>", "<summary>", "<b>", "<style>", "{" },
     },
     .{
         .name = "markdown_inline",
@@ -2377,15 +2404,26 @@ test "highlight equivalence: every grammar with injections injects regions, and 
         return error.FixtureWithoutInjections;
     }
 
-    // Elixir's `~H` is a region whose language has no highlight query, so it is reported and never parsed.
+    // Elixir's `~H` is a region whose language has no highlight query, so it is reported and never parsed: the
+    // fixture's layers are its doc string's Markdown and the languages nested in that.
     var hl = try Highlighter.init(alloc);
     defer hl.deinit();
     try std.testing.expect(hl.setLanguage("elixir"));
-    try hl.parse(grammarNamed("elixir").?.source);
-    var result = try hl.highlightWithInjections(null);
+    var layers: InjectionLayers = .{};
+    defer layers.deinit();
+    try hl.parseFull(grammarNamed("elixir").?.source, &layers);
+    var result = try hl.highlightWithInjections(&layers);
     defer result.deinit();
-    try std.testing.expectEqual(@as(usize, 1), result.injection_ranges.len);
-    try std.testing.expectEqualStrings("heex", result.injection_ranges[0].language);
+    var heex: usize = 0;
+    for (result.injection_ranges) |range| {
+        if (std.mem.eql(u8, range.language, "heex")) heex += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), heex);
+    for (layers.layers.items) |layer| try std.testing.expect(!std.mem.eql(u8, layer.language, "heex"));
+    // Markdown, its inline Markdown and the fenced Elixir: three languages below the file's own.
+    var nested_elixir = false;
+    for (layers.layers.items) |layer| nested_elixir = nested_elixir or std.mem.eql(u8, layer.language, "elixir");
+    try std.testing.expect(nested_elixir);
 }
 
 /// Applies `edit` to the buffer `hl` holds and its injected trees `layers`, highlights it, and fails unless the
@@ -2742,6 +2780,58 @@ test "highlight equivalence: an injected tree with syntax errors is parsed again
     for (0..21) |_| try text.appendSlice(alloc, "set number\n");
     try text.appendSlice(alloc, "lua << EOF\n'print(\"total\")\nEOF\n");
     _ = try expectEditedLikeCold("vim", text.items, 0, 0, "set number\n");
+}
+
+test "highlight equivalence: a nested tree is kept when an edit reparses its parent but misses its own bytes (#4524)" {
+    // A layer's ranges are document offsets, and its parse reads only the bytes inside them, so a fresh parse of the parent that finds the same ranges again needs no new parse of the child.
+    // The layers: the fenced Markdown (depth 1), its paragraph's inline Markdown and its fenced Elixir (2), and the paragraph's HTML (3).
+    const source = "````markdown\nInner *text* <b>x</b>.\n\n```elixir\nx = :ok\n```\n````\n";
+    // Typing in the Elixir block: the fenced Markdown and the Elixir layer take the edit; the paragraph's inline layer and its HTML are kept.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 2, .parsed = 2 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, ":ok").?, 0, "y"),
+    );
+    // Typing in the paragraph's text before the tag: the inline layer is parsed again, and its HTML layer, which starts after the edit, is moved and kept, as is the Elixir layer.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 2, .parsed = 2 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, "text").?, 0, "y"),
+    );
+    // Typing inside the tag reparses the HTML layer too.
+    try std.testing.expectEqual(
+        highlighter_mod.LayerWork{ .kept = 1, .parsed = 3 },
+        try expectEditedLikeCold("markdown", source, std.mem.indexOf(u8, source, "<b>").? + 1, 0, "y"),
+    );
+}
+
+test "highlight equivalence: a deleted parent region frees the trees of every layer inside it (#4524)" {
+    const alloc = std.testing.allocator;
+    const source = "Intro *x*.\n\n````markdown\nInner *text* <b>x</b>.\n\n```elixir\nx = :ok\n```\n````\n";
+    var hl = try Highlighter.init(alloc);
+    defer hl.deinit();
+    var cold = try Highlighter.init(alloc);
+    defer cold.deinit();
+    try std.testing.expect(hl.setLanguage("markdown"));
+    try std.testing.expect(cold.setLanguage("markdown"));
+    {
+        var layers: InjectionLayers = .{};
+        defer layers.deinit();
+        try hl.parseFull(source, &layers);
+        var first = try hl.highlightWithInjections(&layers);
+        first.deinit();
+        // The intro, the fenced Markdown, its paragraph, that paragraph's HTML and the Elixir block.
+        try std.testing.expectEqual(@as(usize, 5), layers.count());
+        try std.testing.expectEqual(layers.count(), highlighter_mod.live_injected_trees);
+
+        // Deleting the fence and everything in it leaves the intro's layer alone.
+        const fence = std.mem.indexOf(u8, source, "````markdown").?;
+        var regions: usize = 0;
+        const edited = try expectMarkdownEditLikeCold(alloc, &hl, &layers, &cold, source, .{ .kind = .delete_delimiter, .start = fence, .old_end = source.len, .text = "" }, &regions);
+        defer alloc.free(edited);
+        try std.testing.expectEqual(@as(usize, 1), layers.count());
+        try std.testing.expectEqual(highlighter_mod.LayerWork{ .kept = 1 }, layers.last);
+        try std.testing.expectEqual(@as(usize, 1), highlighter_mod.live_injected_trees);
+    }
+    try std.testing.expectEqual(@as(usize, 0), highlighter_mod.live_injected_trees);
 }
 
 test "highlight equivalence: an HTML block split by Markdown content is one HTML document (#4509)" {

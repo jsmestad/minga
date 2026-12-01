@@ -7,7 +7,7 @@
 ## text
  ▌  storyboard.ex *
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ minga.act_menu ❯ lib ❯ storyboard.ex
- 1▾   defmodule UsageLimit do
+ 1    defmodule UsageLimit do
  2   ▚  def label, do: "Your plan limit applies"
  1      def window, do: ╭─○ Minga’s change · 1 line · unreviewed──────────────› filter╮
  2      def retry?, do: │ y Keep change        SPC a y │ n Reject change      SPC a d │
@@ -84,8 +84,7 @@
 1 80-119 #63666f #1a1d23 -
 2 0-0 #4f525a #1a1d23 -
 2 1-1 #82848a #1a1d23 -
-2 2-2 #828489 #1a1d23 -
-2 3-4 #4f525a #1a1d23 -
+2 2-4 #4f525a #1a1d23 -
 2 5-5 #63666f #1a1d23 -
 2 6-14 #957ba1 #1a1d23 bold
 2 15-15 #63666f #1a1d23 -

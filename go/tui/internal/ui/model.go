@@ -47,15 +47,18 @@ type Model struct {
 	// A terminal that reports nothing is treated as focused.
 	terminalInBackground bool
 	viewport             viewport.Model
-	zones                *zoneManager
-	presentedClick       *presentedMouseClick
-	gitStatusHits        *gitStatusHits
-	gitHitRevision       uint64
-	reviewHitRevision    uint64
-	actMenuHitRevision   uint64
-	gutterHitRevision    uint64
-	gutterHits           []gutterActHit
-	windows              map[uint16]protocol.WindowContent
+	// fittedBody holds the body lines the last compose produced already fitted to the terminal width, or nil when the
+	// body came from a surface that does not fit its lines (agent chat, launchpad). View shows them directly.
+	fittedBody         []string
+	zones              *zoneManager
+	presentedClick     *presentedMouseClick
+	gitStatusHits      *gitStatusHits
+	gitHitRevision     uint64
+	reviewHitRevision  uint64
+	actMenuHitRevision uint64
+	gutterHitRevision  uint64
+	gutterHits         []gutterActHit
+	windows            map[uint16]protocol.WindowContent
 	// residentRows is the indexed, value-semantic authority for window rows.
 	// WindowContent.Rows is retained only as a small-fixture compatibility view.
 	residentRows      map[uint16]residentRows
@@ -158,8 +161,12 @@ type Model struct {
 	// surfacePlacements is the BEAM's per-frame rect+z list from gui_surface_layout.
 	// The BEAM hit-tests these rects in primary-grid coordinates. The frontend
 	// translates them to screen coordinates for compositing and pointer input.
-	surfacePlacements     []generated.SurfacePlacement
-	localPresentation     localPresentation
+	surfacePlacements []generated.SurfacePlacement
+	localPresentation localPresentation
+	// motion starts animations and schedules their frames; it holds the reduced-motion choice.
+	motion motionClock
+	// foldMotion is the running fold reveal, if any: a discardable presentation over the committed store.
+	foldMotion            foldMotion
 	pickerPendingInputSeq uint32
 	pickerAwaitingPaste   bool // Paste has no sequence; fence the next accepted key instead.
 	// lastPickerFit is the picker row fit last sent to the BEAM, so each picker reports once and again only when its rows change.
@@ -217,6 +224,11 @@ func New(width, height uint16, out chan<- []byte) Model {
 }
 
 func NewWithTransport(width, height uint16, out chan<- []byte, done <-chan struct{}) Model {
+	return newModel(width, height, out, done, os.Getenv)
+}
+
+// newModel builds a model that reads its environment-backed choices, such as reduced motion, through getenv.
+func newModel(width, height uint16, out chan<- []byte, done <-chan struct{}, getenv func(string) string) Model {
 	vp := viewport.New(viewport.WithWidth(int(width)), viewport.WithHeight(1))
 	m := Model{
 		width:                          int(width),
@@ -241,6 +253,7 @@ func NewWithTransport(width, height uint16, out chan<- []byte, done <-chan struc
 		lineCache:                      newLineCache(),
 		renderWork:                     &renderWorkCollector{},
 		localPresentation:              newLocalPresentation(),
+		motion:                         newMotionClock(getenv),
 		textPresentations:              map[uint16]uint64{},
 		pendingTextPresentationDiscard: map[textPresentationRef]struct{}{},
 		transcript:                     newResidentTranscript(),
@@ -403,6 +416,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	msg = normalizeTerminalInput(msg)
 	m.pendingClipboard = ""
 	m.observeTerminal(msg)
+	m.endFoldMotionForInput(msg)
 	var cmd tea.Cmd
 	transitionNow := time.Time{}
 	switch msg := msg.(type) {
@@ -615,6 +629,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.agent.animationRunning = false
 		}
+	case motionTickMsg:
+		m.advanceFoldMotion(msg)
 	case feedbackTickMsg:
 		// The command that produced this message owns the frame timestamp. Using
 		// it here keeps every threshold deterministic and lets a final late tick
@@ -630,6 +646,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case port.LogMsg:
 		m.send(protocol.EncodeLogMessage(msg.Level, msg.Text))
 	}
+	m.endFoldMotionAfterPress(msg)
 
 	if chat, ok := m.agentChat(); ok && m.agentAnimating(chat) && !m.agent.animationRunning {
 		m.agent.animationRunning = true
@@ -651,6 +668,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if delay, needsTick := m.feedback.nextTick(transitionNow, pickerLoading); needsTick && !m.feedback.ticking {
 		m.feedback.ticking = true
 		cmd = tea.Batch(cmd, feedbackTick(delay))
+	}
+
+	if tick := m.motion.schedule(&m.foldMotion.run); tick != nil {
+		cmd = tea.Batch(cmd, tick)
 	}
 
 	m.refreshAgentQueueViewport()
@@ -790,7 +811,8 @@ func (m *Model) composeBody() string {
 	start := time.Now()
 	m.lineCache.resetCounters()
 	var gutterHits []gutterActHit
-	content, hits := m.renderBody(&gutterHits)
+	content, hits, fitted := m.renderBody(&gutterHits)
+	m.fittedBody = fitted
 	if !slices.Equal(m.gutterHits, gutterHits) {
 		m.gutterHitRevision++
 	}
@@ -808,6 +830,7 @@ func (m *Model) composeBody() string {
 
 func (m Model) View() tea.View {
 	var content string
+	coversFrame := false
 	if m.protocolError != "" {
 		// A protocol_error (0x18) latched: this frontend's protocol_version was
 		// rejected, so it will never reach ready. Render a blocking full-screen
@@ -816,8 +839,14 @@ func (m Model) View() tea.View {
 		content = m.protocolErrorView()
 	} else {
 		parts := m.headerLines()[:m.layout.header.Height]
+		chrome := len(parts)
+		body, bodyFitted := m.viewportFittedBody()
 		if m.layout.body.Height > 0 {
-			parts = append(parts, m.viewport.View())
+			if bodyFitted {
+				parts = append(parts, body...)
+			} else {
+				parts = append(parts, m.viewport.View())
+			}
 		}
 		if gap := m.layout.footer.Y - m.layout.body.Y - m.layout.body.Height; gap > 0 {
 			blank := strings.Repeat(" ", max(m.width, 1))
@@ -825,15 +854,22 @@ func (m Model) View() tea.View {
 				parts = append(parts, blank)
 			}
 		}
-		parts = append(parts, m.footerLines()[:m.layout.footer.Height]...)
-		content = m.zones.Scan(lipgloss.JoinVertical(lipgloss.Left, parts...))
+		footer := m.footerLines()[:m.layout.footer.Height]
+		parts = append(parts, footer...)
+		// Lines that all fill the terminal width join as JoinVertical would join them, and fill every cell of the frame.
+		if bodyFitted && len(parts) == m.height && fillsWidth(parts[:chrome], m.width) && fillsWidth(footer, m.width) {
+			content = m.zones.Scan(strings.Join(parts, "\n"))
+			coversFrame = true
+		} else {
+			content = m.zones.Scan(lipgloss.JoinVertical(lipgloss.Left, parts...))
+		}
 	}
 	var menu *lipgloss.Layer
 	var paintedMenu actMenuPresentation
 	if m.protocolError == "" {
 		menu, paintedMenu = m.floatingActMenu()
 	}
-	frame, layers, gutterHits := m.composeFrameWithLayers(content, menu)
+	frame, layers, gutterHits := m.composeFrameCovering(content, menu, coversFrame)
 	out := m.cursorStyleSequence() + frame + m.latencyHUDSequence()
 	if m.zones != nil && len(m.zones.approvalMarkers) != 0 {
 		if m.transcriptRenderer != nil {
@@ -926,8 +962,10 @@ func (m Model) residentCursorPosition() (int, int, byte, bool) {
 		gutter, hasGutter := m.windowGutter(id)
 		width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		start := m.presentationSourceStart(window, height)
-		row := int(semantics.cursor.Row)
-		if row < start || row >= start+height {
+		// The cursor names a store index; a hidden row has no rank and draws no cursor.
+		store, _ := m.paintedStore(id)
+		row, shown := store.hidden.rankOf(int(semantics.cursor.Row))
+		if !shown || row < start || row >= start+height {
 			continue
 		}
 		scrollLeft := m.presentationScrollEffectiveLeft(window)
@@ -1203,7 +1241,9 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	generation, seq := m.staging.generation, m.staging.seq
 	nextTextPresentations, unusedTextPresentations := stagedTextPresentations(m.staging.commands)
 	for id := range windowSnapshot.updated {
+		before := m.foldBasis(id)
 		m.publishWindow(windowSnapshot.windows[id], windowSnapshot.stores[id])
+		m.beginFoldMotion(before, windowSnapshot.windows[id], !windowSnapshot.replaced[id])
 	}
 	if len(windowSnapshot.updated) > 0 {
 		m.refreshCursorFromWindows()
@@ -1346,6 +1386,8 @@ type windowReferenceSnapshot struct {
 	stores    map[uint16]residentRows
 	semantics map[uint16]*residentSemanticStore
 	updated   map[uint16]bool
+	// replaced marks a window whose rows this frame replaced (0x80 or A1) rather than only spliced (A2).
+	replaced map[uint16]bool
 }
 
 type wrappedSemanticBasis struct {
@@ -1373,6 +1415,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 	initializedSemantics := make(map[uint16]bool, retained)
 	pendingSemantics := make(map[uint16]bool)
 	updated := make(map[uint16]bool)
+	replaced := make(map[uint16]bool)
 	wrappedUpdates := make(map[uint16]wrappedSemanticBasis)
 	if m.staging.base != 0 {
 		for id, window := range m.windows {
@@ -1396,7 +1439,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 			id := command.Window.ID
 			window := command.Window
 			window.Rows = compatibilityRows(store)
-			working[id], stores[id], updated[id] = window, store, true
+			working[id], stores[id], updated[id], replaced[id] = window, store, true, true
 			if store.mode == residentWrappedMode {
 				wrappedUpdates[id] = wrappedSemanticBasis{hydration: true}
 			} else {
@@ -1434,6 +1477,9 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 					}
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRowSplice}
 				}
+				if next, err = next.withHiddenRows(command.Window); err != nil {
+					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
+				}
 				stores[command.Window.ID] = next
 				if len(command.Window.RowSplices) > 0 {
 					previous.Rows = compatibilityRows(next)
@@ -1453,6 +1499,10 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 				next, refMiss, err := store.resolveRows(command.Window.Rows)
 				if err != nil {
 					return nil, &windowReferenceFailure{windowID: command.Window.ID, targeted: refMiss}
+				}
+				replaced[command.Window.ID] = true
+				if next, err = next.withHiddenRows(command.Window); err != nil {
+					return nil, &windowReferenceFailure{windowID: command.Window.ID, reason: protocol.RejectInvalidRetainedRows}
 				}
 				stores[command.Window.ID] = next
 				previous.Rows = compatibilityRows(next)
@@ -1526,7 +1576,7 @@ func (m *Model) validateWindowReferences() (*windowReferenceSnapshot, *windowRef
 	if hasPendingWindow {
 		return nil, &windowReferenceFailure{windowID: pendingWindowID, reason: protocol.RejectInvalidRetainedRows}
 	}
-	return &windowReferenceSnapshot{windows: working, stores: stores, semantics: semantics, updated: updated}, nil
+	return &windowReferenceSnapshot{windows: working, stores: stores, semantics: semantics, updated: updated, replaced: replaced}, nil
 }
 
 func residentSplicesMatch(text []protocol.WindowRowSplice, semantics []protocol.ResidentRowSplice) bool {
@@ -1662,6 +1712,16 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.pickerPendingInputSeq = 0
 			m.pickerAwaitingPaste = false
 		}
+		if command.Chrome.Opcode == generated.OPGuiDiagnosticsDrawer {
+			next := &command.Chrome.DiagnosticsDrawer
+			if next.ReplaceRows == 0 {
+				previous, _ := m.diagnosticsDrawer()
+				if previous.Offer != next.Offer {
+					return
+				}
+				next.Rows = previous.Rows
+			}
+		}
 		m.chrome[command.Chrome.Opcode] = command.Chrome
 		switch command.Chrome.Opcode {
 		case generated.OPGuiTheme:
@@ -1759,7 +1819,11 @@ func buildWindowRowStore(window protocol.WindowContent) (residentRows, error) {
 	} else if window.ResidentRows {
 		mode = residentMode
 	}
-	return newResidentRows(window.Rows, mode)
+	store, err := newResidentRows(window.Rows, mode)
+	if err != nil {
+		return residentRows{}, err
+	}
+	return store.withHiddenRows(window)
 }
 
 func (m *Model) publishWindow(window protocol.WindowContent, store residentRows) {
@@ -1768,6 +1832,11 @@ func (m *Model) publishWindow(window protocol.WindowContent, store residentRows)
 		m.localPresentation.removeWindow(window.ID)
 		m.lineCache.dropWindow(window.ID)
 	}
+	// Any new store, hidden list or scroll for a window ends its fold reveal; the frame shows as committed.
+	if m.foldMotion.animates(window.ID) && (!hadWindow || previous.root != store.root ||
+		previous.hidden.digest != store.hidden.digest || !sameScrollBasis(m.windows[window.ID], window)) {
+		m.endFoldMotion()
+	}
 	m.residentRows[window.ID] = store
 	if _, ok := m.windows[window.ID]; !ok {
 		m.windowOrder = append(m.windowOrder, window.ID)
@@ -1775,6 +1844,8 @@ func (m *Model) publishWindow(window protocol.WindowContent, store residentRows)
 	}
 	m.reconcilePresentationScroll(window)
 	window.Scroll.ResetRequired = false
+	// The store owns the applied hidden list; the window keeps no second copy that a later delta would leave stale.
+	window.HiddenRows, window.HiddenRowsSet = nil, false
 	m.windows[window.ID] = window
 }
 
@@ -1931,4 +2002,24 @@ func latestToolMessageID(messages *residentTranscript) (uint32, bool) {
 func latestThinkingMessageID(messages *residentTranscript) (uint32, bool) {
 	message, found := messages.latest(transcriptSummaryThinking)
 	return message.ID, found
+}
+
+// viewportFittedBody returns the composed body lines when the viewport would show them exactly as they are: lines
+// already fitted to its width, as many as its height, with nothing scrolled.
+func (m Model) viewportFittedBody() ([]string, bool) {
+	if m.fittedBody == nil || len(m.fittedBody) != m.viewport.Height() || m.viewport.Width() != m.width ||
+		m.viewport.YOffset() != 0 || m.layout.body.Height != len(m.fittedBody) {
+		return nil, false
+	}
+	return m.fittedBody, true
+}
+
+// fillsWidth reports whether every line is exactly width cells wide.
+func fillsWidth(lines []string, width int) bool {
+	for _, line := range lines {
+		if strings.Contains(line, "\n") || ansi.StringWidth(line) != width {
+			return false
+		}
+	}
+	return true
 }

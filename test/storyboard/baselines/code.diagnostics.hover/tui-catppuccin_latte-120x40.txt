@@ -62,8 +62,9 @@
 1 69-71 #4c4f69 #eff1f5 -
 1 72-74 #8c8fa1 #eff1f5 -
 1 75-119 #4c4f69 #eff1f5 -
-2 0-2 #1650c0 #ccd0da bold
-2 3-4 #694104 #ccd0da -
+2 0-1 #1650c0 #ccd0da bold
+2 2-3 #694104 #ccd0da -
+2 4-4 #1650c0 #ccd0da bold
 2 5-5 #4c4f69 #eff1f5 -
 2 6-6 #eff1f5 #694104 reverse,underline
 2 7-10 #694104 #eff1f5 underline

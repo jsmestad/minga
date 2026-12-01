@@ -2,40 +2,25 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   @moduledoc """
   Owns highlight/parser transitions and their focused external actions.
 
-  `dispatch/2` applies parser state first, then actions in list order. Parser
-  correlation is checked before mutation, so stale buffer versions are
-  dropped. Rendering, semantic-token requests, conceal updates, prettification,
-  parser logs, and eviction timers all execute from the Editor process;
-  `Process.send_after/3` therefore targets the process that receives the timer.
+  `dispatch/2` applies the transition first, then actions in list order. The buffer process owns each buffer's syntax and every output of its parses: the Editor's copy adopts what the buffer publishes on `:buffer_syntax_changed`, fold ranges included, and accepts or rejects no parse result. The Editor holds no parse correlation and handles no parse event. The buffer also keeps the injected regions and places the tree-sitter conceals; `:buffer_conceals_changed` only draws a frame. Rendering, prettification, parser logs, and eviction timers all execute from the Editor process; `Process.send_after/3` therefore targets the process that receives the timer.
 
-  Parser work remains supervised by `Minga.Parser.Manager`. Prettification is
-  admitted to its Buffer-keyed latest-wins typed effect with immutable
-  highlight/filetype input. Parser failures become status/log transitions,
-  while stale or unknown messages are ignored.
+  Parser work remains supervised by `Minga.Parser.Pool`. Its programs report their status (`parser_crashed`, `parser_restarted`, `parser_unavailable`) for the status bar; that is pool status, not parse output. Prettification is admitted to its Buffer-keyed latest-wins typed effect with immutable highlight/filetype input. Unknown messages are ignored.
   """
 
-  alias Minga.Buffer
-  alias Minga.Core.Decorations
-  alias Minga.Core.Face
-  alias Minga.Parser.EventCorrelation
+  alias Minga.Buffer.Syntax
+  alias Minga.Events.BufferConcealsChangedEvent
+  alias Minga.Events.BufferSyntaxEvent
   alias MingaEditor.HighlightSync
-  alias MingaEditor.SemanticTokenSync
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.Highlighting
   alias MingaEditor.State.Parser, as: ParserState
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.PrettifySymbolsEffect
-  alias MingaEditor.Window
-  alias Minga.Editing.Fold.Range, as: FoldRange
 
   @typedoc "Effects that the highlight handler may return."
   @type highlight_effect ::
           :render
-          | {:render, pos_integer()}
           | {:log_message, String.t()}
-          | {:log, atom(), :debug | :info | :warning | :error, String.t()}
-          | {:request_semantic_tokens, pid()}
-          | {:conceal_spans, pid(), [map()]}
+          | {:log, atom(), :info | :warning, String.t()}
           | {:prettify_symbols, pid()}
           | {:evict_parser_trees_timer}
 
@@ -54,85 +39,42 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   """
   @spec handle(EditorState.t(), term()) :: {EditorState.t(), [highlight_effect()]}
 
-  # ── :setup_highlight ──────────────────────────────────────────────────────
+  # ── :setup_highlight and :ensure_highlight ────────────────────────────────
 
-  def handle(state, :setup_highlight) do
-    new_state = HighlightSync.setup_for_buffer(state)
+  # A file event: register the active buffer again, which resets and reparses it.
+  def handle(state, :setup_highlight), do: {HighlightSync.setup_for_buffer(state), []}
 
-    case new_state.workspace.buffers.active do
-      buffer when is_pid(buffer) -> {new_state, [{:request_semantic_tokens, buffer}]}
-      nil -> {new_state, []}
-    end
-  end
+  # Activation, a frontend connecting or a restore: register the buffer only when it has no highlight yet.
+  def handle(state, {:ensure_highlight, buffer}) when is_pid(buffer),
+    do: {HighlightSync.ensure_buffer(state, buffer), []}
 
-  # ── correlated buffer events ─────────────────────────────────────────────
+  # ── the buffer's syntax ──────────────────────────────────────────────────
 
+  # The buffer published its syntax. The copy carries it through the buffer's edits since to the text it has, and a
+  # changed store draws one frame and asks for prettification. Changed fold ranges draw a frame too, and the windows
+  # showing the buffer keep the closed folds that still match them (`HighlightSync.put_highlight/3`).
   def handle(
         state,
-        {:minga_highlight,
-         {:buffer_event, buffer_pid, %EventCorrelation{} = correlation, payload}}
-      )
-      when is_pid(buffer_pid) do
+        {:minga_event, :buffer_syntax_changed,
+         %BufferSyntaxEvent{buffer: buffer_pid, syntax: syntax, deltas: deltas}}
+      ) do
     case HighlightSync.fetch_highlight(state, buffer_pid) do
       {:ok, highlight} ->
-        if Highlight.accepts_correlation?(highlight, correlation),
-          do: apply_correlated(state, buffer_pid, highlight, correlation, payload),
-          else: {state, []}
+        adopted = Highlight.adopt(highlight, syntax, deltas)
+        state = HighlightSync.put_highlight(state, buffer_pid, adopted)
+        {state, adoption_effects(state, buffer_pid, highlight, adopted)}
 
       :error ->
         {state, []}
     end
   end
 
-  # ── syntax_unavailable ───────────────────────────────────────────────────
-
-  # The parser manager holds this buffer out of parsing (#4476): it paints without syntax until a parse result arrives.
-  # Everything else the old parses produced goes with the syntax records: fold ranges, tree-sitter and prettify
-  # conceals and injected regions, so a plain-text buffer neither folds nor hides characters by a parse it no longer
-  # has. The prettify effect clears its group because the highlight now has no span.
-  def handle(state, {:minga_highlight, {:syntax_unavailable, buffer_pid, generation}})
-      when is_pid(buffer_pid) do
-    with {:ok, highlight} <- HighlightSync.fetch_highlight(state, buffer_pid),
-         {:ok, cleared} <- Highlight.clear_syntax(highlight, generation) do
-      state =
-        state
-        |> HighlightSync.put_highlight(buffer_pid, cleared)
-        |> without_parse_results(buffer_pid)
-
-      effects = [{:conceal_spans, buffer_pid, []}, {:prettify_symbols, buffer_pid}]
-      {state, effects ++ frame_effects(state, buffer_pid)}
-    else
-      _unknown_or_foreign -> {state, []}
-    end
-  end
-
-  # ── highlight_names ──────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:highlight_names, buffer_pid, names}})
-      when is_pid(buffer_pid) do
-    handle_highlight_names(state, buffer_pid, names)
-  end
-
-  # ── injection_ranges ─────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:injection_ranges, buffer_pid, ranges}})
-      when is_pid(buffer_pid) do
-    handle_injection_ranges(state, buffer_pid, ranges)
-  end
-
-  # ── conceal_spans ────────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:conceal_spans, buffer_pid, spans}})
-      when is_pid(buffer_pid) do
-    handle_conceal_spans(state, buffer_pid, spans)
-  end
-
-  # ── fold_ranges ──────────────────────────────────────────────────────────
-
-  def handle(state, {:minga_highlight, {:fold_ranges, buffer_pid, ranges}})
-      when is_pid(buffer_pid) do
-    handle_fold_ranges(state, buffer_pid, ranges, :unversioned)
-  end
+  # The buffer placed or removed its tree-sitter conceals; a buffer on screen draws a frame to show them.
+  def handle(
+        state,
+        {:minga_event, :buffer_conceals_changed, %BufferConcealsChangedEvent{buffer: buffer_pid}}
+      ),
+      do: {state, frame_effects(state, buffer_pid)}
 
   # ── grammar_loaded ───────────────────────────────────────────────────────
 
@@ -161,29 +103,23 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   # ── parser_crashed ───────────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_crashed}) do
-    {%{state | parser: ParserState.report_status(state.parser, :restarting)}, []}
+  # One program of the pool died or stalled. Buffers on the other programs keep their colors.
+  def handle(state, {:minga_highlight, {:parser_crashed, index, _buffers}}) do
+    {%{state | parser: ParserState.report_worker_status(state.parser, index, :restarting)}, []}
   end
 
   # ── parser_restarted ─────────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_restarted}) do
-    handle_parser_restarted(state)
+  def handle(state, {:minga_highlight, {:parser_restarted, index, _buffers}}) do
+    handle_parser_restarted(state, index)
   end
 
-  # ── parser_gave_up ───────────────────────────────────────────────────────
+  # ── parser_unavailable ───────────────────────────────────────────────────
 
-  def handle(state, {:minga_highlight, :parser_gave_up}) do
-    new_state = %{
-      state
-      | parser: ParserState.report_status(state.parser, :unavailable)
-    }
-
-    {new_state,
-     [
-       {:log_message,
-        "Parser crashed repeatedly, syntax highlighting disabled. Use :parser-restart to retry."}
-     ]}
+  # The parser binary is missing. The worker does not retry, so the status bar says the parser failed until
+  # :parser-restart finds the binary. *Messages* already has the worker's warning about it.
+  def handle(state, {:minga_highlight, {:parser_unavailable, index}}) do
+    {%{state | parser: ParserState.report_worker_status(state.parser, index, :unavailable)}, []}
   end
 
   # ── evict_parser_trees ───────────────────────────────────────────────────
@@ -211,9 +147,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   @spec apply_effect(EditorState.t(), highlight_effect()) :: EditorState.t()
   defp apply_effect(state, :render), do: MingaEditor.schedule_render(state, 16)
 
-  defp apply_effect(state, {:render, delay_ms}),
-    do: MingaEditor.schedule_render(state, delay_ms)
-
   defp apply_effect(state, {:log_message, message}) do
     Minga.Log.info(:editor, message)
     state
@@ -221,14 +154,6 @@ defmodule MingaEditor.Handlers.HighlightHandler do
 
   defp apply_effect(state, {:log, subsystem, level, message}) do
     log(subsystem, level, message)
-    state
-  end
-
-  defp apply_effect(state, {:request_semantic_tokens, buffer}),
-    do: SemanticTokenSync.request_tokens_for_buffer(state, buffer)
-
-  defp apply_effect(state, {:conceal_spans, pid, spans}) do
-    apply_conceal_spans(pid, spans)
     state
   end
 
@@ -243,106 +168,45 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     state
   end
 
-  @spec log(atom(), :debug | :info | :warning | :error, String.t()) :: :ok
-  defp log(subsystem, :debug, message), do: Minga.Log.debug(subsystem, message)
+  @spec log(atom(), :info | :warning, String.t()) :: :ok
   defp log(subsystem, :info, message), do: Minga.Log.info(subsystem, message)
   defp log(subsystem, :warning, message), do: Minga.Log.warning(subsystem, message)
-  defp log(subsystem, :error, message), do: Minga.Log.error(subsystem, message)
 
-  @spec attach_buffer(term(), pid()) :: term()
-  defp attach_buffer({:highlight_names, names}, pid), do: {:highlight_names, pid, names}
-  defp attach_buffer({:injection_ranges, ranges}, pid), do: {:injection_ranges, pid, ranges}
-  defp attach_buffer({:conceal_spans, spans}, pid), do: {:conceal_spans, pid, spans}
-  defp attach_buffer({:fold_ranges, ranges}, pid), do: {:fold_ranges, pid, ranges}
+  # An adopted store that changed draws a frame. Prettification follows the active buffer's spans, and clears the
+  # prettify conceals of any buffer whose syntax was withdrawn.
+  @spec adoption_effects(EditorState.t(), pid(), Highlight.t(), Highlight.t()) ::
+          [highlight_effect()]
+  defp adoption_effects(state, pid, before, adopted) do
+    cond do
+      store_changed?(before, adopted) ->
+        prettify_effects(state, pid, adopted) ++ frame_effects(state, pid)
 
-  defp attach_buffer(payload, _pid), do: payload
+      folds_changed?(before, adopted) ->
+        frame_effects(state, pid)
 
-  @spec handle_highlight_names(EditorState.t(), pid(), [String.t()]) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_highlight_names(
-         %{parser: %{highlighting: %{highlights: highlights}}} = state,
-         pid,
-         _names
-       )
-       when not is_map_key(highlights, pid),
-       do: {state, []}
-
-  defp handle_highlight_names(state, pid, names) do
-    existing = HighlightSync.get_highlight(state, pid)
-    updated = Highlight.put_names(existing, names)
-    new_state = HighlightSync.put_highlight(state, pid, updated)
-    {new_state, []}
+      true ->
+        []
+    end
   end
 
-  @spec handle_injection_ranges(EditorState.t(), pid(), term()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp handle_injection_ranges(
-         %{parser: %{highlighting: %{highlights: highlights}}} = state,
-         pid,
-         _ranges
-       )
-       when not is_map_key(highlights, pid),
-       do: {state, []}
+  # Fold ranges arrive with the parse's completion, after the publication of its records drew a frame, so the gutter
+  # needs a frame of its own to draw them (#4314). Prettification follows spans only.
+  @spec folds_changed?(Highlight.t(), Highlight.t()) :: boolean()
+  defp folds_changed?(before, adopted),
+    do: Highlight.fold_ranges(before) != Highlight.fold_ranges(adopted)
 
-  defp handle_injection_ranges(state, pid, ranges) do
-    new_state =
-      %{
-        state
-        | parser:
-            ParserState.accept_injection_ranges(
-              state.parser,
-              (&Map.put(&1, pid, ranges)).(state.parser.injection_ranges)
-            )
-      }
-
-    {new_state, []}
+  @spec store_changed?(Highlight.t(), Highlight.t()) :: boolean()
+  defp store_changed?(before, adopted) do
+    {Syntax.identity(before.syntax), before.syntax.result} !=
+      {Syntax.identity(adopted.syntax), adopted.syntax.result}
   end
 
-  @spec apply_correlated(EditorState.t(), pid(), Highlight.t(), EventCorrelation.t(), term()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp apply_correlated(state, pid, highlight, correlation, :parse_complete) do
-    completed = Highlight.complete_parse(highlight, correlation)
-    {HighlightSync.put_highlight(state, pid, completed), []}
-  end
+  @spec prettify_effects(EditorState.t(), pid(), Highlight.t()) :: [highlight_effect()]
+  defp prettify_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid, _adopted),
+    do: [{:prettify_symbols, pid}]
 
-  # A parse result is one line spans event, which draws one frame and asks for what new spans need.
-  defp apply_correlated(state, pid, highlight, correlation, {:highlight_line_spans, lines}) do
-    updated =
-      highlight
-      |> Highlight.put_line_spans(correlation, lines)
-      |> Highlight.accept_correlation(correlation)
-
-    state = HighlightSync.put_highlight(state, pid, updated)
-    {state, highlight_span_effects(state, pid) ++ frame_effects(state, pid)}
-  end
-
-  defp apply_correlated(state, pid, _highlight, correlation, payload) do
-    {state, effects} = apply_payload(state, pid, correlation, payload)
-
-    updated =
-      state
-      |> HighlightSync.get_highlight(pid)
-      |> Highlight.accept_correlation(correlation)
-
-    {HighlightSync.put_highlight(state, pid, updated), effects}
-  end
-
-  # Fold ranges are line numbers in the text the parse read, so they carry the sequence that parse read through.
-  @spec apply_payload(EditorState.t(), pid(), EventCorrelation.t(), term()) ::
-          {EditorState.t(), [highlight_effect()]}
-  defp apply_payload(state, pid, %EventCorrelation{sequence: sequence}, {:fold_ranges, ranges}),
-    do: handle_fold_ranges(state, pid, ranges, sequence)
-
-  defp apply_payload(state, pid, _correlation, payload),
-    do: handle(state, {:minga_highlight, attach_buffer(payload, pid)})
-
-  # New spans ask for semantic tokens, and prettification of the active buffer.
-  @spec highlight_span_effects(EditorState.t(), pid()) :: [highlight_effect()]
-  defp highlight_span_effects(%EditorState{workspace: %{buffers: %{active: pid}}}, pid),
-    do: [{:request_semantic_tokens, pid}, {:prettify_symbols, pid}]
-
-  defp highlight_span_effects(%EditorState{} = state, pid) do
-    if buffer_visible_in_window?(state, pid), do: [{:request_semantic_tokens, pid}], else: []
+  defp prettify_effects(%EditorState{}, pid, adopted) do
+    if Highlight.has_line_spans?(adopted), do: [], else: [{:prettify_symbols, pid}]
   end
 
   # The frame a highlight change draws: for the active buffer, or one a window shows.
@@ -353,146 +217,15 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     if buffer_visible_in_window?(state, pid), do: [:render], else: []
   end
 
-  @spec handle_conceal_spans(EditorState.t(), pid(), [map()]) ::
+  # Only the buffers of the restarted program start over; buffers on other programs keep their results.
+  @spec handle_parser_restarted(EditorState.t(), non_neg_integer()) ::
           {EditorState.t(), [highlight_effect()]}
-  defp handle_conceal_spans(
-         %{parser: %{highlighting: %{highlights: highlights}}} = state,
-         pid,
-         _spans
-       )
-       when not is_map_key(highlights, pid),
-       do: {state, []}
-
-  # Conceals arrive after the spans that scheduled the last frame, so a shown buffer schedules another (#4314).
-  defp handle_conceal_spans(state, pid, spans) do
-    if buffer_visible_in_window?(state, pid),
-      do: {state, [{:conceal_spans, pid, spans}, :render]},
-      else: {state, [{:conceal_spans, pid, spans}]}
-  end
-
-  @spec handle_fold_ranges(
-          EditorState.t(),
-          pid(),
-          [{non_neg_integer(), non_neg_integer()}],
-          Minga.Buffer.ChangeLog.sequence() | :unversioned
-        ) :: {EditorState.t(), [highlight_effect()]}
-  # Fold ranges arrive after the parse's highlights, so the frame those highlights scheduled has no fold marks.
-  # Every window that shows the buffer takes the ranges, and a frame is scheduled so the gutter draws them without
-  # waiting for the next key (#4314). A buffer no window shows keeps nothing. Ranges a window ignores, because it
-  # has already followed a newer change to the buffer, change nothing and need no frame.
-  defp handle_fold_ranges(state, pid, ranges, sequence) do
-    fold_ranges = Enum.map(ranges, fn {first, last} -> FoldRange.new!(first, last) end)
-
-    case install_fold_ranges(state, pid, fold_ranges, sequence) do
-      :unchanged ->
-        {state, []}
-
-      {:changed, state} ->
-        effects = [
-          :render,
-          {:log, :editor, :debug,
-           "Fold ranges received: buffer=#{inspect(pid)}, count=#{Enum.count(ranges)}"}
-        ]
-
-        {state, effects}
-    end
-  end
-
-  # Gives every window that shows the buffer the fold ranges. A buffer no window shows keeps nothing.
-  @spec install_fold_ranges(
-          EditorState.t(),
-          pid(),
-          [FoldRange.t()],
-          Minga.Buffer.ChangeLog.sequence() | :unversioned
-        ) :: {:changed, EditorState.t()} | :unchanged
-  defp install_fold_ranges(state, pid, fold_ranges, sequence) do
-    windows = state.workspace.windows
-    ids = for {id, %Window{content: {:buffer, ^pid}}} <- windows.map, do: id
-
-    case Enum.reduce(ids, windows, &put_fold_ranges(&2, &1, fold_ranges, sequence)) do
-      ^windows ->
-        :unchanged
-
-      updated ->
-        {:changed,
-         %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, updated)}}
-    end
-  end
-
-  @spec without_parse_results(EditorState.t(), pid()) :: EditorState.t()
-  defp without_parse_results(state, pid) do
-    state =
-      case install_fold_ranges(state, pid, [], :unversioned) do
-        {:changed, state} -> state
-        :unchanged -> state
-      end
-
-    injection_ranges = Map.delete(state.parser.injection_ranges, pid)
-    %{state | parser: ParserState.accept_injection_ranges(state.parser, injection_ranges)}
-  end
-
-  @spec put_fold_ranges(
-          MingaEditor.State.Windows.t(),
-          Window.id(),
-          [FoldRange.t()],
-          Minga.Buffer.ChangeLog.sequence() | :unversioned
-        ) :: MingaEditor.State.Windows.t()
-  defp put_fold_ranges(windows, id, ranges, :unversioned),
-    do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges)
-
-  defp put_fold_ranges(windows, id, ranges, sequence),
-    do: MingaEditor.State.Windows.set_fold_ranges(windows, id, ranges, sequence)
-
-  # The Buffer places the byte ranges against its own document in the same call, so the Editor never reads the
-  # content: each span costs two line-index searches there instead of a split of the whole buffer here.
-  @spec apply_conceal_spans(pid(), [map()]) :: :ok
-  defp apply_conceal_spans(buf, spans) when is_pid(buf) do
-    Buffer.batch_decorations_by_byte(buf, fn decs, position_at ->
-      decs
-      |> Decorations.remove_conceal_group(:ts_conceal)
-      |> add_conceal_spans(spans, position_at)
-    end)
-  end
-
-  @spec add_conceal_spans(Decorations.t(), [map()], Buffer.Process.byte_position_resolver()) ::
-          Decorations.t()
-  defp add_conceal_spans(decs, spans, position_at) do
-    Enum.reduce(spans, decs, fn span, acc ->
-      {start_line, start_col} = position_at.(span.start_byte)
-      {end_line, end_col} = position_at.(span.end_byte)
-      replacement = if span.replacement == "", do: nil, else: span.replacement
-
-      {_id, new_decs} =
-        Decorations.add_conceal(acc, {start_line, start_col}, {end_line, end_col},
-          replacement: replacement,
-          replacement_style: %Face{name: "_"},
-          group: :ts_conceal,
-          priority: 5
-        )
-
-      new_decs
-    end)
-  end
-
-  @spec handle_parser_restarted(EditorState.t()) :: {EditorState.t(), [highlight_effect()]}
-  defp handle_parser_restarted(state) do
-    reset_highlights =
-      Map.new(state.parser.highlighting.highlights, fn {pid, buffer_highlight} ->
-        {pid, Highlight.reset_parser_version(buffer_highlight)}
-      end)
-
-    highlighting = Highlighting.set_highlights(state.parser.highlighting, reset_highlights)
-
-    # The new parser reports a buffer's injected regions again when it has any, and an empty list only after it
-    # reported some. Regions kept from the old parser would never be cleared for a buffer that now has none.
-    parser =
-      state.parser
-      |> ParserState.accept_highlighting(highlighting)
-      |> ParserState.accept_injection_ranges(%{})
-
+  defp handle_parser_restarted(state, index) do
+    # The new parser counts versions from 1 again. Each buffer resets its own syntax version, drops what the old
+    # program's parses produced, and publishes the result.
     state = %{
       state
-      | parser: ParserState.report_status(parser, :available)
+      | parser: ParserState.report_worker_status(state.parser, index, :available)
     }
 
     new_state = EditorState.reset_frontend_render_state(state)
@@ -521,22 +254,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   end
 
   @spec parser_eviction_protected_pids(EditorState.t()) :: [pid()]
-  defp parser_eviction_protected_pids(state) do
-    state
-    |> visible_window_buffers()
-    |> Enum.filter(&is_pid/1)
-    |> Enum.uniq()
-  end
-
-  @spec visible_window_buffers(EditorState.t()) :: [pid()]
-  defp visible_window_buffers(state) do
-    state.workspace.windows.map
-    |> Map.values()
-    |> Enum.flat_map(fn
-      %{content: {:buffer, buffer}} -> [buffer]
-      _semantic_window -> []
-    end)
-  end
+  defp parser_eviction_protected_pids(state), do: HighlightSync.shown_buffers(state)
 
   # Returns true if the given buffer PID is visible in any window.
   @spec buffer_visible_in_window?(EditorState.t(), pid()) :: boolean()

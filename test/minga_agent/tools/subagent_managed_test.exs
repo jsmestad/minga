@@ -5,6 +5,7 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
   alias Minga.Config.Options
   alias Minga.Events
   alias Minga.Test.SubagentWorktreeBackend
+  alias MingaAgent.ArtifactSupervisor
   alias MingaAgent.Credentials
   alias MingaAgent.Config, as: AgentConfig
   alias MingaAgent.Event
@@ -84,6 +85,18 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
       max_retries: 0
     ]
 
+    # Even an unsaved parent reserves storage for its tool effects.
+    artifact_opts = [
+      name: nil,
+      root: Path.join(dir, "artifacts"),
+      quota: :"subagent_artifact_quota_#{suffix}",
+      registry: :"subagent_artifact_registry_#{suffix}",
+      store_supervisor: :"subagent_artifact_stores_#{suffix}"
+    ]
+
+    start_supervised!({ArtifactSupervisor, artifact_opts})
+    {:ok, artifact_runtime} = ArtifactSupervisor.runtime(artifact_opts)
+
     supervisor =
       start_supervised!(
         {DynamicSupervisor, name: :"subagent_sessions_#{suffix}", strategy: :one_for_one}
@@ -99,6 +112,7 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
       root: root,
       options: options,
       supervisor: supervisor,
+      artifact_runtime: artifact_runtime,
       provider_opts: provider_opts
     }
   end
@@ -656,6 +670,7 @@ defmodule MingaAgent.Tools.SubagentManagedTest do
                provider: Native,
                model_name: @model,
                persist?: false,
+               artifact_runtime: ctx.artifact_runtime,
                options_server: ctx.options,
                hooks_enabled?: false,
                provider_opts:

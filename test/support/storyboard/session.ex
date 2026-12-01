@@ -25,6 +25,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias MingaEditor.MinibufferData
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.RenderCorrelation
+  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.RenderModel.UI.Builder, as: UIBuilder
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
@@ -84,7 +85,7 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:place` says where `minga` was started: `:project` (default, the project home), `:folder` (a directory without project markers) or `:outside` (no project; the home lists the project as a recent project). `:restored` (default false) gives the project a saved session that shows the file in a vertical split, so the start is `minga .` picking up where you left off.
 
-  Every session runs the real tree-sitter parser, and `settle/1` returns only once an open file's highlights are applied, so parser-dependent keys (structural motions, text objects, folds) behave as in the app and every frame is highlighted. The parser is the suite's shared one (`shared_parser/0`) unless `:parser_manager` names another running `Minga.Parser.Manager`.
+  Every session runs the real tree-sitter parser, and `settle/1` returns only once an open file's highlights are applied, so parser-dependent keys (structural motions, text objects, folds) behave as in the app and every frame is highlighted. The parser is the suite's shared one (`shared_parser/0`) unless `:parser_manager` names another running `Minga.Parser.Pool` or `Minga.Parser.Worker`.
 
   `:minga` puts Minga in an Agent status before the first key, for example `:thinking` for "Minga is working". Use `{:thinking, :in_file}` to make the fixture file the task's last edited file. The status goes into the editor's live presentation cache, so every surface reads the same value.
 
@@ -139,7 +140,11 @@ defmodule Minga.Test.Storyboard.Session do
     {theme_opts, theme_children} = theme_opts(Keyword.get(opts, :theme))
 
     {project_opts, project_children} =
-      project_opts(Keyword.get(opts, :directory_workspace, false) or is_list(inventory), root)
+      project_opts(
+        Keyword.get(opts, :directory_workspace, false) or is_list(inventory),
+        place,
+        root
+      )
 
     ctx =
       EditorCase.start_editor(
@@ -269,6 +274,26 @@ defmodule Minga.Test.Storyboard.Session do
     suffix = System.unique_integer([:positive])
     sessions_id = make_ref()
     manager_id = make_ref()
+    artifacts_id = make_ref()
+
+    artifact_root =
+      Path.join(System.tmp_dir!(), "minga-storyboard-peek-artifacts-#{System.pid()}-#{suffix}")
+
+    ExUnit.Callbacks.on_exit(artifacts_id, fn -> File.rm_rf!(artifact_root) end)
+
+    artifact_opts = [
+      name: nil,
+      root: artifact_root,
+      quota: :"storyboard_peek_quota_#{suffix}",
+      registry: :"storyboard_peek_artifact_registry_#{suffix}",
+      store_supervisor: :"storyboard_peek_artifact_stores_#{suffix}"
+    ]
+
+    ExUnit.Callbacks.start_supervised!(
+      Supervisor.child_spec({MingaAgent.ArtifactSupervisor, artifact_opts}, id: artifacts_id)
+    )
+
+    {:ok, artifact_runtime} = MingaAgent.ArtifactSupervisor.runtime(artifact_opts)
 
     sessions =
       ExUnit.Callbacks.start_supervised!(
@@ -285,6 +310,7 @@ defmodule Minga.Test.Storyboard.Session do
           {MingaAgent.SessionManager,
            name: :"storyboard_peek_manager_#{suffix}",
            session_supervisor: sessions,
+           artifact_runtime: artifact_runtime,
            foreground_provider_opts: provider.opts()},
           id: manager_id
         )
@@ -298,7 +324,7 @@ defmodule Minga.Test.Storyboard.Session do
         agent_arrival_budget_ms: 4_000,
         agent_task_clock: provider.task_clock()
       ],
-      [manager_id, sessions_id]
+      [manager_id, sessions_id, artifacts_id]
     }
   end
 
@@ -419,10 +445,13 @@ defmodule Minga.Test.Storyboard.Session do
     :ok
   end
 
-  @spec project_opts(boolean(), Path.t()) :: {keyword(), [term()]}
-  defp project_opts(false, _root), do: {[], []}
+  @spec project_opts(boolean(), atom(), Path.t()) :: {keyword(), [term()]}
+  defp project_opts(true, _place, root), do: isolated_project(root, Minga.Project.SlowFileFind)
+  defp project_opts(false, :outside, _root), do: isolated_project(nil, Minga.Project.FileFind)
+  defp project_opts(false, _place, _root), do: {[], []}
 
-  defp project_opts(true, root) do
+  @spec isolated_project(Path.t() | nil, module()) :: {keyword(), [term()]}
+  defp isolated_project(root, file_find_module) do
     id = make_ref()
     name = :"storyboard_project_#{System.unique_integer([:positive])}"
 
@@ -433,7 +462,7 @@ defmodule Minga.Test.Storyboard.Session do
          subscribe: false,
          command_frecency: %{},
          startup_directory: root,
-         file_find_module: Minga.Project.SlowFileFind},
+         file_find_module: file_find_module},
         id: id
       )
 
@@ -1109,9 +1138,17 @@ defmodule Minga.Test.Storyboard.Session do
 
   # Every span has exactly one record that is not continued from the line above.
   @spec syntax_span_count(MingaEditor.UI.Highlight.t()) :: non_neg_integer()
-  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: nil}), do: 0
+  defp syntax_span_count(%MingaEditor.UI.Highlight{} = highlight) do
+    highlight
+    |> MingaEditor.UI.Highlight.syntax()
+    |> Minga.Buffer.Syntax.line_store()
+    |> span_count()
+  end
 
-  defp syntax_span_count(%MingaEditor.UI.Highlight{syntax: store}) do
+  @spec span_count(Minga.Language.Highlight.LineSpans.t() | nil) :: non_neg_integer()
+  defp span_count(nil), do: 0
+
+  defp span_count(store) do
     store
     |> Minga.Language.Highlight.LineSpans.lines()
     |> Tuple.to_list()
@@ -1354,7 +1391,7 @@ defmodule Minga.Test.Storyboard.Session do
   """
   @spec shared_parser_child_spec() :: Supervisor.child_spec()
   def shared_parser_child_spec,
-    do: Supervisor.child_spec({Minga.Parser.Manager, name: @shared_parser}, id: @shared_parser)
+    do: Supervisor.child_spec({Minga.Parser.Pool, name: @shared_parser}, id: @shared_parser)
 
   @spec shared_parser!() :: GenServer.server()
   defp shared_parser! do
@@ -1375,15 +1412,18 @@ defmodule Minga.Test.Storyboard.Session do
       else: :ok
   end
 
-  # The parser answers asynchronously: the editor applies the spans, then schedules a render; fold ranges and conceals
-  # follow, and parse_complete ends the parse. A session is ready when the newest parse is complete and, when it
-  # renders, the frame that shows all of it has reached the headless frontend (#4314). Parser events wake the wait
-  # early; the short timeout only re-checks a render that is still in flight.
+  # The parser answers asynchronously: the buffer takes the spans and publishes its syntax, the editor adopts it and
+  # schedules a render; conceals and fold ranges follow, and the parse's completion, which the buffer publishes with its
+  # fold ranges, ends the parse. A session is ready when the newest parse is complete and, when it renders, the frame
+  # that shows all of it has reached the headless frontend (#4314). Parser events and the buffer's publications wake the
+  # wait early; the short timeout only re-checks a render that is still in flight.
   @spec await_highlights!(EditorCase.editor_ctx(), GenServer.server()) :: :ok
   defp await_highlights!(ctx, parser) do
     :ok = Minga.Parser.Manager.subscribe(parser)
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: ctx.events_registry)
     deadline = System.monotonic_time(:millisecond) + @highlight_deadline_ms
     wait_for_highlights!(ctx, deadline)
+    :ok = Minga.Events.unsubscribe(:buffer_syntax_changed, registry: ctx.events_registry)
     flush_parser_events()
   end
 
@@ -1401,6 +1441,7 @@ defmodule Minga.Test.Storyboard.Session do
       true ->
         receive do
           {:minga_highlight, _event} -> :ok
+          {:minga_event, :buffer_syntax_changed, _event} -> :ok
         after
           @wake_ms -> :ok
         end
@@ -1465,6 +1506,7 @@ defmodule Minga.Test.Storyboard.Session do
   defp flush_parser_events do
     receive do
       {:minga_highlight, _event} -> flush_parser_events()
+      {:minga_event, :buffer_syntax_changed, _event} -> flush_parser_events()
     after
       0 -> :ok
     end
@@ -1530,8 +1572,7 @@ defmodule Minga.Test.Storyboard.Session do
   # Without a root, every session gets a fresh private project. A fixed root (the renderer's) is shared by every run
   # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
   # atomically with the same content every time, and a run never removes a project another run is using.
-  # Its saved workspaces are cleared, though: the editor restores them at start, so a capture would otherwise
-  # show the task names and tabs an earlier capture left there instead of the scenario's own.
+  # Clear the current capture profile's saved workspaces so the scenario does not restore tabs from a prior capture.
   @spec make_project(Path.t() | nil, Path.t(), String.t()) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
@@ -1549,7 +1590,7 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   defp make_project(root, file_name, content) do
-    File.rm_rf!(Path.join([root, ".minga", "workspaces"]))
+    File.rm_rf!(Path.dirname(Persistence.path_for(root, 0)))
     write_project(root, file_name, content)
   end
 

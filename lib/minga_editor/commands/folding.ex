@@ -13,7 +13,9 @@ defmodule MingaEditor.Commands.Folding do
   alias Minga.Core.Decorations
   alias MingaEditor.FoldMap
   alias Minga.Editing.Fold.Range, as: FoldRange
+  alias MingaEditor.HighlightSync
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.State.Windows
   alias MingaEditor.Window
 
   @type state :: EditorState.t()
@@ -126,10 +128,22 @@ defmodule MingaEditor.Commands.Folding do
   @spec apply_active_window_fold(state(), :fold_all | :unfold_all) :: state()
   defp apply_active_window_fold(%{workspace: %{windows: %{active: id}}} = state, action)
        when is_integer(id) do
+    windows = state.workspace.windows
+
     windows =
-      case action do
-        :fold_all -> MingaEditor.State.Windows.fold_all(state.workspace.windows, id)
-        :unfold_all -> MingaEditor.State.Windows.unfold_all(state.workspace.windows, id)
+      case {action, Map.fetch(windows.map, id)} do
+        {:fold_all, {:ok, window}} ->
+          Windows.fold_all(
+            windows,
+            id,
+            HighlightSync.parser_fold_ranges(state, window)
+          )
+
+        {:fold_all, :error} ->
+          windows
+
+        {:unfold_all, _window} ->
+          Windows.unfold_all(windows, id)
       end
 
     reveal_cursor(
@@ -185,10 +199,16 @@ defmodule MingaEditor.Commands.Folding do
          action
        ) do
     has_active_fold = FoldMap.fold_at(window.fold_map, buffer_line) != :none
-    has_available_range = Enum.any?(window.fold_ranges, &FoldRange.contains?(&1, buffer_line))
+
+    has_available_range =
+      Enum.any?(HighlightSync.fold_ranges(state, window), &FoldRange.contains?(&1, buffer_line))
 
     if has_active_fold or has_available_range do
-      state |> apply_window_fold(window, buffer_line, action) |> reveal_cursor(window.id)
+      parser_ranges = HighlightSync.parser_fold_ranges(state, buffer)
+
+      state
+      |> apply_window_fold(window, buffer_line, action, parser_ranges)
+      |> reveal_cursor(window.id)
     else
       apply_decoration_fold(state, buffer, buffer_line, action)
     end
@@ -198,39 +218,29 @@ defmodule MingaEditor.Commands.Folding do
           state(),
           Window.t(),
           non_neg_integer(),
-          :toggle | :close | :open | :close_recursive | :open_recursive
+          :toggle | :close | :open | :close_recursive | :open_recursive,
+          [FoldRange.t()]
         ) :: state()
-  defp apply_window_fold(state, window, cursor_line, :toggle) do
+  defp apply_window_fold(state, window, line, action, parser_ranges) do
+    windows = state.workspace.windows
+
     windows =
-      MingaEditor.State.Windows.toggle_fold(state.workspace.windows, window.id, cursor_line)
+      case action do
+        :toggle ->
+          Windows.toggle_fold(windows, window.id, line, parser_ranges)
 
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
-  end
+        :close ->
+          Windows.fold_at(windows, window.id, line, parser_ranges)
 
-  defp apply_window_fold(state, window, cursor_line, :close) do
-    windows = MingaEditor.State.Windows.fold_at(state.workspace.windows, window.id, cursor_line)
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
-  end
+        :open ->
+          Windows.unfold_at(windows, window.id, line)
 
-  defp apply_window_fold(state, window, cursor_line, :open) do
-    windows = MingaEditor.State.Windows.unfold_at(state.workspace.windows, window.id, cursor_line)
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
-  end
+        :close_recursive ->
+          Windows.fold_recursive_at(windows, window.id, line, parser_ranges)
 
-  defp apply_window_fold(state, window, cursor_line, :close_recursive) do
-    windows =
-      MingaEditor.State.Windows.fold_recursive_at(state.workspace.windows, window.id, cursor_line)
-
-    %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
-  end
-
-  defp apply_window_fold(state, window, cursor_line, :open_recursive) do
-    windows =
-      MingaEditor.State.Windows.unfold_recursive_at(
-        state.workspace.windows,
-        window.id,
-        cursor_line
-      )
+        :open_recursive ->
+          Windows.unfold_recursive_at(windows, window.id, line, parser_ranges)
+      end
 
     %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
   end

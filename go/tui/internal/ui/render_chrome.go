@@ -1069,7 +1069,7 @@ func (m Model) renderPickerList(title string, picker protocol.Picker, height int
 	return lines
 }
 
-// nextStep rows are an empty picker's actions, not files, so they draw no file icon.
+// nextStep rows are an empty picker's actions. They omit file icons and reserve a trailing column for the shortcut.
 func (m Model) renderPickerItemRow(title string, item protocol.PickerItem, selected bool, activeSlot bool, nextStep bool, width int) string {
 	if item.HasStatus() {
 		return m.renderPickerStatusRow(item, selected, activeSlot, width)
@@ -1079,13 +1079,9 @@ func (m Model) renderPickerItemRow(title string, item protocol.PickerItem, selec
 	if selected {
 		marker = "▌"
 	}
-	detail := item.Description
-	if detail == "" {
-		detail = item.Annotation
-	}
-	icon := pickerItemIcon(title, item)
-	if nextStep {
-		icon = uiIcon{}
+	var icon uiIcon
+	if !nextStep {
+		icon = pickerItemIcon(title, item)
 	}
 	rowBackground := theme.PopupSurface()
 	rowForeground := theme.PopupText()
@@ -1115,9 +1111,29 @@ func (m Model) renderPickerItemRow(title string, item protocol.PickerItem, selec
 		}
 		text += labelStyle.Render(" ")
 	}
-	text += labelStyle.Render(item.Label)
-	if strings.TrimSpace(detail) != "" {
-		text += lipgloss.NewStyle().Foreground(theme.PopupMutedText()).Background(rowBackground).ColorWhitespace(true).Render(gap(listRowTitleToMeta) + strings.TrimSpace(detail))
+	label, detail := item.Label, strings.TrimSpace(item.Description)
+	detailGap := listRowTitleToMeta.cols()
+	if nextStep {
+		if key := strings.TrimSpace(item.Annotation); key != "" {
+			// Match the final compositor's grapheme widths, including joined emoji.
+			// The row adds one leading cell below.
+			remaining := width - 1 - ansi.StringWidth(text) - listRowTrailingInset.cols() - ansi.StringWidth(key)
+			detail = ""
+			if remaining >= 0 {
+				label = ""
+				if labelWidth := remaining - detailGap; labelWidth > 0 {
+					label = ansi.Truncate(item.Label, labelWidth, "…")
+				}
+				detail = key
+				detailGap = remaining - ansi.StringWidth(label)
+			}
+		}
+	} else if item.Description == "" {
+		detail = strings.TrimSpace(item.Annotation)
+	}
+	text += labelStyle.Render(label)
+	if detail != "" {
+		text += lipgloss.NewStyle().Foreground(theme.PopupMutedText()).Background(rowBackground).ColorWhitespace(true).Render(strings.Repeat(" ", detailGap) + detail)
 	}
 	rowStyle := lipgloss.NewStyle().Background(rowBackground).Width(width).ColorWhitespace(true)
 	return renderPadded(rowStyle, " "+text, width)

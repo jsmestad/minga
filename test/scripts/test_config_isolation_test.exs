@@ -62,11 +62,14 @@ defmodule Minga.TestConfigIsolationTest do
 
   @spec allocate_config_home!(String.t(), String.t(), String.t()) :: String.t()
   defp allocate_config_home!(root, home, inherited) do
+    {:ok, root} = Minga.Project.Root.canonical_path(root)
+
     {output, 0} =
       System.cmd(
         "elixir",
         ["--erl", "+S 1:1", "-e", @child_script, "--", @config_file, home, inherited],
-        env: [{"TMPDIR", root}],
+        cd: root,
+        env: [{"TMPDIR", "."}],
         stderr_to_stdout: true
       )
 

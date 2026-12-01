@@ -57,7 +57,9 @@ const usage =
     \\usage: highlight-bench [--fixture PATH --language NAME --edits PATH] [options]
     \\  --iterations N   measured repetitions of every edit (default 20)
     \\  --warmup N       unmeasured repetitions first (default 3)
-    \\  --edit NAME      run only this edit (repeatable); `cold` is a full parse of the unedited fixture
+    \\  --edit NAME      run only this edit (repeatable); `cold` is a full parse of the unedited fixture;
+    \\                   `setup` (only when named) times a new parser taking the language, query by query
+    \\  --budget-ms N    give every parse and request the parser's time budget of N ms, as `set_budget` does
 ;
 
 const Options = struct {
@@ -68,6 +70,7 @@ const Options = struct {
     warmup: usize = 3,
     only: [16][]const u8 = undefined,
     only_count: usize = 0,
+    budget_ms: u32 = 0,
 
     fn wants(self: *const Options, name: []const u8) bool {
         if (self.only_count == 0) return true;
@@ -96,6 +99,8 @@ fn parseOptions(args: []const [:0]const u8) !Options {
             options.iterations = try std.fmt.parseInt(usize, value, 10);
         } else if (std.mem.eql(u8, flag, "--warmup")) {
             options.warmup = try std.fmt.parseInt(usize, value, 10);
+        } else if (std.mem.eql(u8, flag, "--budget-ms")) {
+            options.budget_ms = try std.fmt.parseInt(u32, value, 10);
         } else if (std.mem.eql(u8, flag, "--edit")) {
             if (options.only_count == options.only.len) return error.TooManyEdits;
             options.only[options.only_count] = value;
@@ -287,6 +292,8 @@ fn runParse(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, edit
     var counts = Counts{};
     var ns: [stage_count]u64 = @splat(0);
     hl.resetWork();
+    // One deadline for the parse and every query, as one parse unit has in parser_main.zig.
+    hl.budget.start(budget_ms);
 
     const started = nanos();
     if (edits) |deltas| try hl.parseIncremental(deltas, source, injections) else try hl.parseFull(source, injections);
@@ -365,6 +372,7 @@ fn runRequests(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, s
     const middle_row: u32 = @intCast(std.mem.count(u8, source, "\n") / 2);
 
     hl.resetWork();
+    hl.budget.start(budget_ms);
     const started = nanos();
     const target = hl.findTextobjectTarget(Highlighter.TEXTOBJ_FUNCTION, .next, middle_row, 0, 1);
     var target_buf: [14]u8 = undefined;
@@ -375,6 +383,7 @@ fn runRequests(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, s
     sample.counts.requests.target_bytes = target_len + frame_prefix;
 
     hl.resetWork();
+    hl.budget.start(budget_ms);
     const symbols = hl.collectSymbols(alloc);
     defer if (symbols.len > 0) alloc.free(symbols);
     const symbol_bytes = try protocol.encodeDocumentSymbolsResult(alloc, 1, symbols);
@@ -386,7 +395,11 @@ fn runRequests(hl: *Highlighter, alloc: std.mem.Allocator, source: []const u8, s
 
     sample.ns[@backingInt(Stage.request_textobject_target)] = targeted - started;
     sample.ns[@backingInt(Stage.request_document_symbols)] = finished - targeted;
+    hl.budget.clear();
 }
+
+/// The `--budget-ms` of this run; 0 runs without a budget, as the gated counts do.
+var budget_ms: u32 = 0;
 
 // ── Fixture benchmark ──────────────────────────────────────────────────────
 
@@ -403,6 +416,12 @@ fn runFixture(alloc: std.mem.Allocator, io: std.Io, options: Options, out: *std.
 
     const line_count = std.mem.count(u8, fixture, "\n");
     const name = std.fs.path.stem(options.fixture);
+    budget_ms = options.budget_ms;
+
+    // `setup` reports a different record shape, so it runs only when an `--edit setup` asks for it.
+    if (options.only_count > 0 and options.wants("setup")) {
+        try measureSetup(alloc, options, name, out);
+    }
 
     if (options.wants("cold")) {
         try measureCold(alloc, options, fixture, name, line_count, out);
@@ -421,6 +440,74 @@ fn newHighlighter(alloc: std.mem.Allocator, language: []const u8) !Highlighter {
     return hl;
 }
 
+const query_kinds = [_][]const u8{ "highlights", "injections", "folds", "indents", "textobjects", "tags" };
+
+/// What a parser program pays the first time a buffer of a language reaches it: `Highlighter.init` registers the
+/// grammars, and `setLanguage` compiles every query of the language. Each query's own compile is timed too, so the
+/// record shows which queries the first colors wait for. Times are microseconds; the minimum and median of the
+/// measured iterations, each on a fresh highlighter, because the compiled queries are cached per highlighter.
+fn measureSetup(alloc: std.mem.Allocator, options: Options, name: []const u8, out: *std.Io.Writer) !void {
+    const init_us = try alloc.alloc(f64, options.iterations);
+    defer alloc.free(init_us);
+    const set_language_us = try alloc.alloc(f64, options.iterations);
+    defer alloc.free(set_language_us);
+    var kind_us: [query_kinds.len][]f64 = undefined;
+    for (&kind_us) |*samples| samples.* = try alloc.alloc(f64, options.iterations);
+    defer for (kind_us) |samples| alloc.free(samples);
+    var present: [query_kinds.len]bool = @splat(false);
+
+    for (0..options.warmup + options.iterations) |round| {
+        const init_started = nanos();
+        var hl = try Highlighter.init(alloc);
+        const init_ended = nanos();
+        defer hl.deinit();
+        const set_started = nanos();
+        if (!hl.setLanguage(options.language)) return error.LanguageUnavailable;
+        const set_ended = nanos();
+        if (round < options.warmup) continue;
+        const i = round - options.warmup;
+        init_us[i] = micros(init_ended - init_started);
+        set_language_us[i] = micros(set_ended - set_started);
+
+        inline for (highlighter_mod.builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, options.language)) {
+                const lang = entry.func() orelse return error.LanguageUnavailable;
+                const sources = [_]?[]const u8{ entry.query, entry.injection_query, entry.fold_query, entry.indent_query, entry.textobject_query, entry.tags_query };
+                for (sources, 0..) |maybe_source, k| {
+                    kind_us[k][i] = 0;
+                    if (maybe_source) |source| {
+                        present[k] = true;
+                        var err_off: u32 = 0;
+                        var err_type: highlighter_mod.c.TSQueryError = highlighter_mod.c.TSQueryErrorNone;
+                        const started = nanos();
+                        const query = highlighter_mod.c.ts_query_new(lang, source.ptr, @intCast(source.len), &err_off, &err_type);
+                        kind_us[k][i] = micros(nanos() - started);
+                        if (query) |q| highlighter_mod.c.ts_query_delete(q);
+                    }
+                }
+            }
+        }
+    }
+
+    try out.print("{{\"fixture\":\"{s}\",\"language\":\"{s}\",\"edit\":\"setup\",\"iterations\":{d},\"time_us\":{{", .{ name, options.language, options.iterations });
+    try printStat(out, "init", init_us);
+    try out.writeAll(",");
+    try printStat(out, "set_language", set_language_us);
+    for (query_kinds, 0..) |kind, k| {
+        if (!present[k]) continue;
+        try out.writeAll(",");
+        var label_buf: [32]u8 = undefined;
+        const label = try std.fmt.bufPrint(&label_buf, "query_{s}", .{kind});
+        try printStat(out, label, kind_us[k]);
+    }
+    try out.writeAll("}}\n");
+}
+
+fn printStat(out: *std.Io.Writer, label: []const u8, samples: []f64) !void {
+    std.mem.sort(f64, samples, {}, std.sort.asc(f64));
+    try out.print("\"{s}\":{{\"min\":{d:.1},\"median\":{d:.1}}}", .{ label, samples[0], samples[samples.len / 2] });
+}
+
 /// A full parse and every query of the unedited fixture, as `parse_buffer` runs them.
 fn measureCold(alloc: std.mem.Allocator, options: Options, fixture: []const u8, name: []const u8, line_count: usize, out: *std.Io.Writer) !void {
     const samples = try alloc.alloc(Sample, options.iterations);
@@ -432,7 +519,16 @@ fn measureCold(alloc: std.mem.Allocator, options: Options, fixture: []const u8, 
     defer injections.deinit();
 
     for (0..options.warmup) |_| _ = try runParse(&hl, alloc, fixture, null, &injections);
-    for (samples) |*sample| sample.* = try runParse(&hl, alloc, fixture, null, &injections);
+    for (samples) |*sample| {
+        const started = nanos();
+        sample.* = runParse(&hl, alloc, fixture, null, &injections) catch |err| switch (err) {
+            // A budget that runs out reports how long the unit ran, which is how late the cancellation was.
+            error.BudgetExceeded => return out.print("{{\"fixture\":\"{s}\",\"edit\":\"cold\",\"budget_ms\":{d},\"budget_exceeded_after_us\":{d}}}\n", .{
+                name, budget_ms, (nanos() - started) / std.time.ns_per_us,
+            }),
+            else => return err,
+        };
+    }
     try report(out, options, name, line_count, fixture.len, "cold", samples);
 }
 

@@ -220,11 +220,11 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 			for _, current := range []bool{true, false} {
 				t.Run(fmt.Sprintf("%s/%s/current=%t", fold.glyph, name, current), func(t *testing.T) {
 					gutter := protocol.Gutter{SignColWidth: 3, LineNumberWidth: 4, LineNumberStyle: uint8(mode), CursorLine: 8}
-					foldCol := 3
 					if name == "hidden" {
 						gutter.LineNumberWidth = 0
-						foldCol = 0
 					}
+					// Number, sign, mark: the mark is the last sign-and-fold cell, before the text's padding cell.
+					foldCol := gutterFoldCell(gutter)
 					if !current {
 						gutter.CursorLine = 10
 					}
@@ -236,7 +236,12 @@ func TestFoldGutterPreservesLineNumberAndCursorLineCells(t *testing.T) {
 					}
 					want, got := paint(plain), paint(folded)
 					sign := got.CellAt(foldCol, 0)
-					if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
+					// An open fold's mark shows only on the cursor's row.
+					if fold.display == 4 && !current {
+						if sign == nil || sign.Content != " " {
+							t.Fatalf("an open fold off the cursor row drew a mark: %+v", sign)
+						}
+					} else if sign == nil || sign.Content != fold.glyph || effectiveStyle(sign.Style, "", "").fg != "#112233" {
 						t.Fatalf("fold sign lost its glyph or ink: %+v", sign)
 					}
 					for col := 0; col < width; col++ {
@@ -269,9 +274,13 @@ func TestDiagnosticGutterSignsUseSeverityGlyphAndColor(t *testing.T) {
 		entry := protocol.GutterEntry{BufferLine: 1, DisplayType: 1, SignType: tc.sign}
 		line := model.renderGutterEntry(gutter, wireGutterCursor(gutter), entry, true, 0, false, 0)
 		canvas := lipgloss.NewCanvas(gutterRenderWidth(gutter), 1).Compose(lipgloss.NewLayer(line))
-		sign := canvas.CellAt(4, 0)
-		if fold := canvas.CellAt(3, 0); fold == nil || fold.Content != "▸" {
-			t.Fatalf("diagnostic sign displaced fold control at column 3: %+v", fold)
+		// The sign follows the number, with a blank cell between them, and the fold mark follows the sign.
+		if blank := canvas.CellAt(gutterNumberCells(gutter), 0); blank == nil || blank.Content != " " {
+			t.Errorf("the sign touches the digits: %+v", blank)
+		}
+		sign := canvas.CellAt(gutterFoldCell(gutter)-1, 0)
+		if fold := canvas.CellAt(gutterFoldCell(gutter), 0); fold == nil || fold.Content != "▸" {
+			t.Fatalf("diagnostic sign displaced fold control at column %d: %+v", gutterFoldCell(gutter), fold)
 		}
 		if sign == nil || sign.Content != tc.glyph || !strings.EqualFold(effectiveStyle(sign.Style, "", "").fg, tc.color) {
 			t.Errorf("diagnostic sign = %+v; want %s in %s", sign, tc.glyph, tc.color)
@@ -307,10 +316,10 @@ func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
 		button tea.MouseButton
 		want   []byte
 	}{
-		{"old chevron", shown, 3, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
-		{"old chevron menu", shown, 3, tea.MouseRight, protocol.EncodeGUIActMenuFoldTarget(windowID, 41, 0)},
+		{"old chevron", shown, 5, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
+		{"old chevron menu", shown, 5, tea.MouseRight, protocol.EncodeGUIActMenuFoldTarget(windowID, 41, 0)},
 		{"old diagnostic cell", shown, 4, tea.MouseLeft, nil},
-		{"new chevron", model.View(), 4, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
+		{"new chevron", model.View(), 6, tea.MouseLeft, protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0)},
 	} {
 		click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + tc.col, Y: model.layout.body.Y, Button: tc.button})
 		tc.view.OnMouse(click)
@@ -322,6 +331,44 @@ func TestFoldClickKeepsTheFlushedColumnBesideADiagnostic(t *testing.T) {
 			if packet, ok := model.semanticMousePacket(click); ok {
 				t.Errorf("unclaimed painted cell was retargeted to %x", packet)
 			}
+		}
+	}
+}
+
+func TestOpenFoldMarkFollowsTheCursorRowAndKeepsItsClickTarget(t *testing.T) {
+	const windowID, epoch = 7, 10
+	window := residentWindowCommand(windowID, epoch, 3, protocol.CommandWindowContent)
+	window.Window.AccessibilityGeneration = 41
+	window.Window.Geometry.ContentRect = protocol.Rect{Width: 32, Height: 3}
+	window.Window.Geometry.ViewportRows = 3
+	open := map[uint32]protocol.GutterEntry{0: {BufferLine: 0, DisplayType: 4, FoldEndLine: 2}}
+	gutterAt := func(cursor uint32, retain bool) protocol.Command {
+		gutter := residentGutterCommand(windowID, epoch, 3, retain, open)
+		gutter.Chrome.WindowGutter.LineNumberWidth = 4
+		gutter.Chrome.WindowGutter.SignColWidth = 3
+		gutter.Chrome.WindowGutter.CursorLine = cursor
+		return gutter
+	}
+	model := applyTo(t, New(40, 8, nil), beginFrame(1, 0), testThemeCommand(), window, gutterAt(0, false), commitFrame(1))
+
+	for seq, tc := range []struct {
+		cursor uint32
+		mark   bool
+	}{{0, true}, {1, false}, {0, true}} {
+		if seq > 0 {
+			frame := uint32(seq + 1)
+			model = applyTo(t, model, beginFrame(frame, frame-1), gutterAt(tc.cursor, false), commitFrame(frame))
+		}
+		rows := model.renderWindowRows(model.windows[windowID])
+		if got := strings.Contains(rows[0], "▾"); got != tc.mark {
+			t.Errorf("cursor on line %d: open mark shown %t, want %t", tc.cursor, got, tc.mark)
+		}
+		shown := model.View()
+		click := tea.MouseClickMsg(tea.Mouse{X: model.layout.body.X + 5, Y: model.layout.body.Y, Button: tea.MouseLeft})
+		shown.OnMouse(click)
+		hit := model.presentedClick.take()
+		if want := protocol.EncodeGUIFoldToggleAtLine(windowID, 41, 0); !hit.claimed || !bytes.Equal(hit.packet, want) {
+			t.Errorf("cursor on line %d: fold cell sent %x; want %x", tc.cursor, hit.packet, want)
 		}
 	}
 }

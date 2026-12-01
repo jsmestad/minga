@@ -47,6 +47,25 @@ type lineCache struct {
 	// goroutine.
 	hits   uint64
 	misses uint64
+
+	// filled memoizes the body lines fillBody fits to the terminal width and paints with the editor style. A filled
+	// line is a function of the composed line, the width and the editor style only, so it is reused whenever all three
+	// match. It keeps this frame's and the previous frame's lines, which bounds it at about two viewports.
+	filled filledLines
+
+	// background is the last window background View painted, keyed by its size and color, which are all it depends on.
+	background struct {
+		key   string
+		value string
+	}
+}
+
+// filledLines holds fitted, painted body lines for one width and editor style.
+type filledLines struct {
+	width int
+	style string
+	prev  map[string]string
+	cur   map[string]string
 }
 
 // windowLineCache holds one window's cached rows under a single context
@@ -73,6 +92,10 @@ type lineCacheKey struct {
 	// A resident row can move to another line while its id, hash and rank stay the same.
 	line  uint32
 	hover [2]uint16
+	// semantic digests the resident semantics this row reads: whether the cursorline is on it, the part of the
+	// selection on it, its diagnostics and annotations, and its indent guide level. A semantic change elsewhere in the
+	// window leaves the row's cached line valid.
+	semantic uint64
 }
 
 func newLineCache() *lineCache {
@@ -95,6 +118,47 @@ func (c *lineCache) dropWindow(windowID uint16) {
 		return
 	}
 	delete(c.windows, windowID)
+}
+
+// beginFill starts a frame of fillBody lines for one width and editor style. A different width or style drops every
+// memoized line; otherwise the previous frame's lines stay available and this frame's start empty.
+func (c *lineCache) beginFill(width int, style string) {
+	if c == nil {
+		return
+	}
+	if c.filled.width != width || c.filled.style != style {
+		c.filled = filledLines{width: width, style: style, prev: map[string]string{}, cur: map[string]string{}}
+		return
+	}
+	c.filled.prev, c.filled.cur = c.filled.cur, map[string]string{}
+}
+
+// filledLine returns the memoized painted form of raw for the frame beginFill started, or paints it with paint.
+func (c *lineCache) filledLine(raw string, paint func(string) string) string {
+	if c == nil || c.filled.cur == nil {
+		return paint(raw)
+	}
+	if out, ok := c.filled.cur[raw]; ok {
+		return out
+	}
+	out, ok := c.filled.prev[raw]
+	if !ok {
+		out = paint(raw)
+	}
+	c.filled.cur[raw] = out
+	return out
+}
+
+// windowBackground returns the memoized background for key, or paints and keeps it.
+func (c *lineCache) windowBackground(key string, paint func() string) string {
+	if c == nil {
+		return paint()
+	}
+	if c.background.key != key || c.background.value == "" {
+		c.background.key = key
+		c.background.value = paint()
+	}
+	return c.background.value
 }
 
 // resetCounters zeroes the per-compose hit/miss counters at the start of a
@@ -226,12 +290,24 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 	writeUint(uint64(window.ScrollLeft))
 	writeUint(uint64(m.presentationScrollEffectiveLeft(window)))
 	if residentSemantics != nil {
-		writeUint(uint64(residentSemantics.revision))
-		writeUint(uint64(residentSemantics.rowRevision))
+		// What a resident row reads from the semantics is in its key (residentRowDigest); only window-wide settings
+		// stay here, so an edit or a cursor move recomposes only the rows it changed.
+		writeUint(uint64(residentSemantics.contentEpoch))
+		writeUint(uint64(residentSemantics.tabWidth))
+		writeUint(uint64(residentSemantics.activeGuideCol))
+		writeUint(uint64(len(residentSemantics.guideCols)))
+		for _, col := range residentSemantics.guideCols {
+			writeUint(uint64(col))
+		}
 	} else {
 		writeBool(window.Cursorline.Visible)
 		if window.Scroll.Wrapped {
 			writeUint(uint64(m.presentationPayloadStart(window)))
+		}
+		// Without resident semantics a row's overlays follow its offset from the visible top, which a hidden-list change moves.
+		// Resident semantics name store indices, which the list never moves, so those rows stay cached.
+		if store, ok := m.paintedStore(window.ID); ok {
+			writeUint(store.hidden.digest)
 		}
 		writeUint(uint64(window.Cursorline.Row))
 		writeUint(uint64(window.Cursorline.BG))
@@ -285,6 +361,10 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 		writeUint(uint64(gutter.LineNumberWidth))
 		writeUint(uint64(gutter.LineNumberStyle))
 		writeUint(uint64(gutter.CursorLine))
+		// A hidden-list change can move the row that presents the cursor line without changing that row.
+		if store, ok := m.paintedStore(window.ID); ok {
+			writeUint(uint64(store.shownLine(int(gutter.CursorLine))))
+		}
 		writeUint(uint64(gutter.ContentHeight))
 		writeUint(uint64(gutter.EntryCount()))
 		if gutter.Resident == nil {
@@ -339,6 +419,69 @@ func (m Model) paletteFingerprint() uint64 {
 		buf[3] = byte(v >> 16)
 		buf[4] = byte(v >> 24)
 		h.Write(buf[:5])
+	}
+	return h.Sum64()
+}
+
+// residentRowDigest folds everything a resident row's render reads from the window's semantics, at store index row:
+// the cursorline (applyWindowOverlaysAt, cursorlineForRow), the selection, diagnostics and annotations on that row,
+// and the row's indent guide level. Window-wide guide settings are in the context fingerprint.
+func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	write := func(v uint64) {
+		for i := range buf {
+			buf[i] = byte(v >> (8 * i))
+		}
+		h.Write(buf[:])
+	}
+	const outside = ^uint64(0)
+	edge := func(onEdge bool, col uint16) uint64 {
+		if onEdge {
+			return uint64(col)
+		}
+		return outside
+	}
+
+	if semantics.cursorline.Present && semantics.cursorline.Row == row {
+		write(1)
+		write(uint64(semantics.cursorline.BG))
+	} else {
+		write(0)
+	}
+
+	selection := semantics.selection
+	if selection.Present && row >= selection.StartRow && row <= selection.EndRow {
+		write(uint64(selection.Type))
+		write(edge(row == selection.StartRow, selection.StartCol))
+		write(edge(row == selection.EndRow, selection.EndCol))
+	} else {
+		write(outside)
+	}
+
+	for _, diagnostic := range semantics.rowDiagnostics(row) {
+		write(uint64(diagnostic.Severity))
+		write(edge(row == diagnostic.StartRow, diagnostic.StartCol))
+		write(edge(row == diagnostic.EndRow, diagnostic.EndCol))
+		if row < diagnostic.StartRow || row > diagnostic.EndRow {
+			write(outside)
+		}
+	}
+	write(outside)
+
+	for _, annotation := range semantics.rowAnnotations(row) {
+		write(uint64(annotation.Kind))
+		write(uint64(annotation.FG))
+		write(uint64(annotation.BG))
+		write(uint64(len(annotation.Text)))
+		h.Write([]byte(annotation.Text))
+	}
+	write(outside)
+
+	if level, ok := semantics.guideLevel(row); ok {
+		write(uint64(level))
+	} else {
+		write(outside)
 	}
 	return h.Sum64()
 }

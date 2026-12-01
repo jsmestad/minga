@@ -99,7 +99,8 @@ defmodule MingaEditor.UI.Theme.AstroDark do
         split_border_fg: @syn_comment
       },
       # Line numbers reach 4.5:1 and the popup border 3:1 against the editor background.
-      gutter: %{fg: 0x858892},
+      # The fold mark shares the line numbers' colour to reach its 3:1 glyph target.
+      gutter: %{fg: 0x858892, fold_fg: 0x858892},
       popup: %{bg: @bg_float, border_fg: @syn_comment},
       tab_bar: %{bg: @bg_statusline, inactive_bg: @bg_inactive},
       syntax: syntax_overrides(),

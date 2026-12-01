@@ -139,6 +139,23 @@ defmodule Minga.Core.Decorations do
      decs.conceal_ranges}
   end
 
+  @doc """
+  Returns the part of `text_composition_key/1` that paints rows in place: highlights, inline and end-of-line virtual
+  text, block decorations and conceal ranges.
+
+  Virtual lines above or below a line and fold regions add, remove or replace whole rows instead. A resident row
+  store follows those with row splices, so they are not part of this key.
+  """
+  @spec paint_composition_key(t()) :: tuple()
+  def paint_composition_key(%__MODULE__{} = decs) do
+    in_row =
+      for %VirtualText{placement: placement} = virtual_text <- decs.virtual_texts,
+          placement in [:inline, :eol],
+          do: virtual_text
+
+    {decs.highlights, in_row, decs.block_decorations, decs.conceal_ranges}
+  end
+
   # ── Highlight range API ──────────────────────────────────────────────────
 
   @doc """

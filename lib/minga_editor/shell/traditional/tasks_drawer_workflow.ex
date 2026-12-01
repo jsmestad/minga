@@ -244,7 +244,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     drawer = drawers(state)
 
     if Drawers.showing?(drawer, :tasks) and drawer.view == :list and is_nil(drawer.pending) do
-      model = TasksDrawerBuilder.build(state.agent_connection.tasks, drawer, now())
+      model = TasksDrawerBuilder.build(state.agent_connection.tasks, drawer, now(), false)
 
       case Enum.find(model.rows, &(&1.id == id)) do
         nil -> NoticeWorkflow.publish(state, "The task changed. Open the act menu again.")

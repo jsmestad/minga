@@ -140,7 +140,7 @@ The root `MingaEditor.State` contains 16 cohesive values:
 | `shell_runtime` | `MingaEditor.Shell.Runtime` | Active shell identity, implementation state, and exact-identity stash. |
 | `frontend` | `MingaEditor.State.Frontend` | Transport, backend, capabilities, terminal viewport, pressure, input correlation, and what the frontend said about itself: whether it is in the foreground, and its terminal report. |
 | `render` | `MingaEditor.State.Render` | Renderer connection, render correlation, messages, layout, focus, and cursor observations. |
-| `parser` | `MingaEditor.State.Parser` | Parser manager and status, highlighting, injections, and face registries. |
+| `parser` | `MingaEditor.State.Parser` | Parser pool name, per-program status, the shown buffers last sent, the presentation copy of each buffer's syntax, and face registries. It holds no parse correlation. |
 | `agent_connection` | `MingaEditor.State.AgentConnection` | Agent provider configuration and ingest connection. |
 | `interaction` | `MingaEditor.State.Interaction` | Editing model, keymap and option servers, and keystroke history. |
 | `extension_surfaces` | `MingaEditor.State.ExtensionSurfaces` | Event, sidebar, and semantic-agent registries. |
@@ -317,7 +317,8 @@ graph TD
     RT --> WD["Editor.Watchdog"]
     RT --> FW["FileWatcher"]
     RT --> EDSUP["Editor.Supervisor<br/><i>rest_for_one</i>"]
-    EDSUP --> PARSER["Parser.Manager"]
+    EDSUP --> PARSER["Parser.Pool<br/><i>one_for_all, no restarts</i>"]
+    PARSER --> PWORKERS["Parser.Worker × n<br/><i>one Port each</i>"]
     EDSUP --> PM["Frontend.Manager"]
     EDSUP --> RENDER["Renderer.Server"]
     EDSUP --> GEN["Editor.GenerationSupervisor<br/><i>one_for_all</i>"]
@@ -331,7 +332,7 @@ graph TD
     RENDER -. "focused RenderReceipt" .-> ED
     RENDER -. "render commands" .-> PM
     PM -. "stdin/stdout<br/>Port protocol" .-> FE["Frontend<br/><i>Swift/Metal, GTK4, or Go/Bubble Tea</i>"]
-    PARSER -. "stdin/stdout<br/>Port protocol" .-> ZIG_P["minga-parser<br/><i>Zig + tree-sitter</i>"]
+    PWORKERS -. "stdin/stdout<br/>Port protocol" .-> ZIG_P["minga-parser × n<br/><i>Zig + tree-sitter</i>"]
 
     style RT fill:#b7950b,stroke:#9a7d0a,color:#fff
     style EDSUP fill:#6c3483,stroke:#4a235a,color:#fff
@@ -346,6 +347,8 @@ graph TD
     style FE fill:#1e8449,stroke:#196f3d,color:#fff
     style ZIG_P fill:#1e8449,stroke:#196f3d,color:#fff
 ```
+
+The parser runs as a pool of programs (`Minga.Parser.Pool`), so several files parse at once and a grammar that kills its program costs only the files on that program. The pool starts `clamp(div(System.schedulers_online(), 2), 1, 4)` workers, 4 on an 8-core Mac, or `config :minga, parser_pool_size`; tests run 1. Each `Minga.Parser.Worker` owns one `minga-parser` Port and handles its program's death or stall itself, by restarting the Port. The pool is `one_for_all` with no restarts: an Elixir crash in a worker loses every worker's registrations, so the pool stops and `rest_for_one` restarts the frontend, renderer and Editor after it, and the Editor registers and subscribes again. One idle program uses about 3 MB, each language it parses adds about 6 MB, and a tree is held only by the program that parsed it.
 
 ### Why this structure matters
 
@@ -409,8 +412,8 @@ graph LR
     end
 
     subgraph ParserToBEAM["Parser → BEAM"]
-        HN["0x31 Highlight Names<br/>count, [len, name]"]
-        HLS["0x41 Highlight Line Spans<br/>version, line_count, per line [count, records]"]
+        HN["0x31 Highlight Names<br/>buffer_id, count, [len, name]"]
+        HLS["0x41 Highlight Line Spans<br/>buffer_id, version, line_count, per line [count, records]"]
         PC["0x3F Parse Complete<br/>buffer_id, version"]
     end
 
@@ -466,6 +469,8 @@ adapter encoders (Minga.Frontend.Adapter.GUI)  →  semantic protocol commands o
 
 Chrome and shared UI (tab bars, file trees, status bars, which-key popups, completion menus, agent chat, popups) are not cells either. They are `Minga.RenderModel.UI.*` values built into the same render model and encoded as Semantic UI opcodes (the `0x70`+ family — tab bar `0x71`, status bar `0x76`, and so on — distinct from the `gui_window_content` buffer-rendering opcodes at `0x80` and up; see [docs/GUI_PROTOCOL.md](GUI_PROTOCOL.md)). Each frontend renders them as platform-native widgets or terminal widgets. The status bar resolves the same configured modeline segments for every semantic frontend, then ships styled segment data in the `gui_status_bar` payload so custom and hidden segments stay in sync across frontends.
 
+The [Diagnostics drawer](GUI_PROTOCOL.md#0xb3-gui_diagnostics_drawer) sends one resident row list for a specific pane, buffer version and diagnostic publication. Moving selection updates metadata without resending the rows. A frontend click names the offer and row it displayed; the BEAM checks that source before it moves the cursor.
+
 Because the model carries character offsets, not pixel positions, the same model drives both monospaced and variable-width font rendering in GUI frontends: a monospaced frontend multiplies by cell width; a proportional frontend measures preceding characters to find the pixel X. The `measure_text` opcode handles the cases where the BEAM needs the frontend to measure precise display widths.
 
 The agent composer reuses the editor text surface so that typing, wrapping, selection and input methods cannot disagree with a separate chrome renderer. `PromptBuffer` owns the editable draft. `PromptRenderWindow` projects it through `WrapMap` into the existing window-content transport as window 65534. The wrapped prompt uses the windowed lifecycle, not a resident store.
@@ -488,7 +493,7 @@ Agent Help is an independent `Minga.RenderModel.UI.AgentHelp` value encoded thro
 
 #### Resident-store history
 
-Epic #2652 established resident navigable models plus discardable frontend-local presentation offsets. #2680 removed velocity-aware overscan. Normal-size soft-wrapped buffers also retain their BEAM-composed visual rows in Swift and Go. The fixed-overscan windowed path serves folded buffers, panes over the residence budget, and panes waiting for promotion. New scrollable surfaces reuse this lifecycle instead of defining their own reconciliation. See [Resident scrolling](https://github.com/jsmestad/minga/blob/main/docs/workstreams/resident-scroll.md).
+Epic #2652 established resident navigable models plus discardable frontend-local presentation offsets. #2680 removed velocity-aware overscan. Normal-size soft-wrapped buffers also retain their BEAM-composed visual rows in Swift and Go. Unwrapped buffers with closed folds, virtual lines or decoration folds are resident too: each row carries the number of source lines it stands for, and the frontend keeps a row for every line, the lines a closed fold hides included. Each frame names the hidden row ranges, so a fold change replaces only the fold's header row whatever the fold's size (wire version 66), and a decoration change is a row splice. The fixed-overscan windowed path serves wrapped panes that have a closed fold, a virtual line or a decoration fold ([#4518](https://github.com/jsmestad/minga/issues/4518)), panes that show a block decoration, panes over the residence budget, and panes waiting for promotion. New scrollable surfaces reuse this lifecycle instead of defining their own reconciliation. See [Resident scrolling](https://github.com/jsmestad/minga/blob/main/docs/workstreams/resident-scroll.md).
 
 [ADR-0005](adr/0005-frontend-owns-immediate-ui-feedback.md) sets the responsiveness target: present feedback from committed data on the next available frontend frame without waiting for a new BEAM decision. Soft-wrapped scrolling is its first application.
 
@@ -589,7 +594,7 @@ The Agent Stop control echoes the committed conversation and admitted request ID
 
 Rendering avoids redundant work on both sides of the protocol, with telemetry so the savings are observable rather than assumed.
 
-**BEAM: renderer-owned retained rows and delta composition (#2287, #2742).** `MingaEditor.RenderPipeline.Classifier` tags each frame `:patch` or `:full`. Both paths run the same seven stages and emit the same transaction with the same encodings; the tag is observability, not a fork. Renderer-owned resident and row-retention state lets unchanged rows skip composition. Ordinary edits derive dirty/source ranges from ordered buffer `EditDelta` values and preserve durable row identity while the #2741 `RowDelta` encoder emits structural splices. Anything requiring global composition context (resize, theme/font change, full re-highlight, reset, or unreconcilable identity) performs an explicit hydration/full replacement, after which the same resident state returns to deltas. Classification remains observability only, so a pessimistic label cannot change correctness.
+**BEAM: renderer-owned retained rows and delta composition (#2287, #2742).** `MingaEditor.RenderPipeline.Classifier` tags each frame `:patch` or `:full`. Both paths run the same seven stages and emit the same transaction with the same encodings; the tag is observability, not a fork. Renderer-owned resident and row-retention state lets unchanged rows skip composition. Ordinary edits derive dirty/source ranges from ordered buffer `EditDelta` values and preserve durable row identity while the #2741 `RowDelta` encoder emits structural splices. Anything that changes how every row is composed or painted performs an explicit hydration/full replacement, after which the same resident state returns to deltas: a new composition context (wrap width or geometry, tab width, invisible-character display, theme, search highlights, or text decorations such as conceals and virtual text), a new palette (face registry, or the parser's capture names), a reset, an identity reset, or edits the store cannot follow (`MingaEditor.RenderModel.Window.ResidentBuild`). New highlight spans alone do not hydrate: the lines a parse result changed are restyled in place ([Highlighting and edits](#highlighting-and-edits)), and `bench/highlight_pipeline.exs` gates zero hydrations for its edits. A result that also changes the capture names, because it brings a new injected language, or that comes with conceal spans, which the buffer installs as new decorations, changes the palette or the composition context and still hydrates. Classification remains observability only, so a pessimistic label cannot change correctness.
 
 **Go: composed-line cache (#2288).** The Go TUI memoizes each window body row's rendered string (`go/tui/internal/ui/line_cache.go`) so a window-content delta whose rows are mostly refs reuses the previously composed lines instead of re-running the lipgloss tree per row per frame. Correctness over cleverness: a cached line is returned only when every input that produced it (content hash, per-window context, and row index) is identical, so patched output is byte-identical to a from-scratch compose. Per-frame hit/miss counters feed the latency HUD and tests.
 
@@ -723,72 +728,197 @@ When the lockfile, Mix project, toolchain pins, and configuration match, the run
 
 ## Syntax Highlighting Pipeline
 
-Tree-sitter parsing runs in the Zig process to avoid sending parse trees across the protocol boundary. The BEAM controls *what* to parse and *how* to color it; Zig does the actual parsing.
+Tree-sitter parsing runs in the Zig process to avoid sending parse trees across the protocol boundary. The BEAM controls *what* to parse and *how* to color it; Zig does the actual parsing. Each `Parser.Worker` is the only process that talks to its parser program: the Editor registers a buffer's language and queries with it, and it reads the buffer's text or edits from the buffer process itself.
+
+**One program per buffer.** `Minga.Parser.Manager` is a stateless facade over the workers of the pool. A call about one buffer goes to worker `:erlang.phash2(buffer_pid, n)`, so a buffer reaches the same program for its whole life, across registrations, and no assignment table exists; a snippet highlight goes to the worker its canonical grammar name hashes to. Calls about the parser as a whole (subscribing, grammar loads, the dynamic-grammar setup, `:parser-restart`, eviction, the shown set) go to every worker. Every worker hears `:buffer_changed` and ignores buffers that are not registered with it. Two shown buffers share a program about one time in n; assignment lives only in `Manager.worker_for/2`, so it can change if a measurement shows imbalance.
+
+**Files on screen first.** Each program parses one buffer at a time. Its scheduler (`Minga.Parser.ParseScheduler`) keeps two queues, one for buffers some window shows and one for the rest, and admits shown buffers first. The Editor sends the shown set (the active buffer and every buffer a window shows) with `Manager.set_visible/2` when a frame is submitted and the set has changed. The set moves buffers that are already queued, so after a session restore the file on screen is parsed before files that were queued before the windows were known, and a restarted program parses shown files first.
 
 ```mermaid
 sequenceDiagram
     participant Ed as Editor
-    participant Parser as Parser.Manager
+    participant Buf as Buffer
+    participant Parser as Parser.Worker
     participant Zig as minga-parser
-    participant TS as Tree-sitter
     participant Render as Renderer.Server
-    participant FM as Frontend.Manager
     participant FE as Frontend
 
     Note over Ed: File opened, filetype detected
-    Ed->>Parser: set_language("elixir")
-    Parser->>Zig: 0x20 Set Language
-
-    Ed->>Parser: parse_buffer(version, content)
-    Parser->>Zig: 0x21 Parse Buffer
-    Zig->>TS: parse with grammar
-    TS-->>Zig: syntax tree
-    Zig->>Zig: run highlight query
+    Ed->>Parser: register_buffer (language, user queries)
+    Parser->>Buf: request_sync_snapshot(:full)
+    Buf-->>Parser: the whole text
+    Parser->>Zig: 0x20 set_language, query setup, 0x21 parse_buffer
+    Note over Zig: parse from nothing, run the full highlight query
 
     Zig->>Parser: 0x31 highlight_names
     Zig->>Parser: 0x41 highlight_line_spans (the result's spans, by line)
-    Parser->>Ed: line records + capture names
-    Zig->>Parser: 0x36 fold_ranges
+    opt the result has conceal spans
+        Zig->>Parser: 0x3A conceal_spans
+    end
+    opt the result has injected regions, or has just lost them
+        Zig->>Parser: 0x34 injection_ranges
+    end
+    opt the language has a fold query
+        Zig->>Parser: 0x36 fold_ranges
+    end
     Zig->>Parser: 0x3F parse_complete
-    Parser->>Ed: fold ranges, then parse complete
+    Parser->>Buf: names, line spans, conceals, injected regions, fold ranges and completion, tagged with the parse
+    Buf->>Ed: buffer_syntax_changed (records, fold ranges, edits since)
+
+    Note over Ed,Buf: The user types
+    Buf->>Ed: buffer_changed (edit delta, sequence)
+    Ed->>Ed: splice the line store through the edit
+    Buf->>Parser: buffer_changed (sequence)
+    Parser->>Buf: request_sync_snapshot(since the last parse)
+    Buf-->>Parser: the edit deltas
+    Parser->>Zig: 0x26 edit_buffer
+    Note over Zig: incremental reparse of the outer tree, then the full highlight query
+    Zig->>Parser: the same messages as for parse_buffer, ending with 0x3F parse_complete
+    Parser->>Buf: each result
+    Buf->>Ed: buffer_syntax_changed
 
     Note over Ed,Render: Next render frame
-    Ed->>Render: render snapshot with the highlight's line store
-    Render->>Render: paint changed lines from their own records, build window model
-    Render->>FM: gui_window_content (spans carry per-segment colors)
-    FM->>FE: render commands
+    Ed->>Render: render intent with the buffer's highlight
+    Render->>Render: rebuild only the candidate lines whose row hash changed
+    Render->>FE: gui_window_content rows (spans carry per-segment colors)
     FE->>FE: decode model, render colored text
 ```
 
-A parse does not compute text object targets or document symbols. The structural motions (`]f`, `[t`, `]a` and the rest) and the symbol picker ask for them with `request_textobject_target` (0x42) and `request_document_symbols` (0x43) when the user presses the key. `Parser.Manager` holds each request until the parser has every edit made before it, so a motion pressed right after typing sees the edit ([#4477](https://github.com/jsmestad/minga/issues/4477)). The Editor waits for the answer, as it does for `vif` and `%`, so keys typed after the motion apply at the moved cursor.
+The same parse can stop early: a time budget, a parser that dies, or an edit the parser cannot apply. [When the parser fails](#when-the-parser-fails) covers those paths, and [PROTOCOL.md](PROTOCOL.md#0x26-edit_buffer) has the messages of each.
 
 Bundled grammars are compiled into the Zig binary (`zig/build.zig`). Queries are embedded via `@embedFile`, compiled when a language is first used, and cached for the parser process lifetime. Production support binaries use Zig's `ReleaseSafe` mode, which keeps runtime safety checks without the Debug allocator overhead.
 
 Users can override queries by placing `.scm` files in `~/.config/minga/queries/{lang}/highlights.scm`.
 
+### Highlighting and edits
+
+An editor colors code on every keystroke, so the obvious design recomputes only what the keystroke changed. Minga tried that, and it produced wrong colors. The design that ships recomputes everything the parser can afford, sends the result one line at a time, and narrows the work on the BEAM by comparing results instead of predicting them. This section follows a keystroke through that design.
+
+#### A buffer registers on file events, and every registration reparses
+
+The Editor registers a buffer with `Parser.Manager` only on a file event: the buffer was opened, its file type or path changed, its help content was replaced, or its queries were reloaded (`:reload_highlights`). Each registration installs a fresh, empty highlight for the buffer (`MingaEditor.HighlightSync.setup_for_buffer/1`), so each registration must be followed by the parse that fills it. The worker makes that one step: every registration, including one with the configuration the buffer already has, starts the buffer's parser state over, tells the buffer process its syntax starts over for the new registration, and schedules a full parse in the same call. A reset and the parse that refills it cannot come apart ([#4552](https://github.com/jsmestad/minga/issues/4552)). A registration also turns syntax back on for a buffer the parser could not handle (see [When the parser fails](#when-the-parser-fails)), so the parse it schedules is what settles the fresh highlight.
+
+Nothing else registers. Making a buffer active, a frontend connecting, and a restore rebuilding the windows each ensure a buffer: they register it only when it has no highlight yet (`MingaEditor.HighlightSync.request_buffer_ensure/2`). A frontend connecting and a restore ensure every buffer a window shows, not only the active one (`MingaEditor.HighlightSync.ensure_shown_buffers/1`). A GUI Editor defers each ensure with an `{:ensure_highlight, buffer}` message that names its buffer, so ensures queued in one batch register each buffer once. So a reconnecting frontend keeps the colors it had, and a restarted Editor, which has no highlights, registers every buffer it shows again and they are parsed again. Motions never register: `%`, `y%`, `d%` and the structural motions ask the parser for an answer, and a buffer the parser does not know is answered `nil` at once. A file type with no grammar unregisters the buffer and drops what its parses produced, so a plain-text buffer costs the parser nothing, and switching back is a new registration.
+
+#### The parser keeps trees, not results
+
+The parser keeps no highlight results between parses. For each buffer it keeps the text, the syntax tree, the trees of the buffer's injected languages, and the injection ranges of its last highlight. Every edit runs an incremental reparse of the outer tree and then the full highlight query over the whole tree. `edit_buffer` makes the reparse cheaper; it never makes the query smaller.
+
+The reason is correctness. An earlier version queried only the edited lines again and reused the cached spans of every other line. Each defect of that shortcut returned spans that differed from a full parse of the same text ([#4454](https://github.com/jsmestad/minga/issues/4454), [#4471](https://github.com/jsmestad/minga/issues/4471)), because a quote or a comment opener on one line can change the meaning of lines far below it. Correctness must not depend on reuse being exact. `zig/src/highlight_equivalence_test.zig` guards this rule: it applies generated edits to a fixture for every grammar and compares each incremental result with a parse from nothing of the same bytes.
+
+#### One record per line
+
+A result travels as `highlight_line_spans`: for every line of the text, one record for every span that touches the line, clipped to it (`Minga.Language.Highlight.LineSpans`). A string that runs over three lines has a record on each of them. Columns count from the start of the line, so a line's bytes describe that line's syntax input completely. A line whose highlighting did not change has the same bytes in two results, wherever an edit moved it. [PROTOCOL.md](PROTOCOL.md#0x41-highlight_line_spans) has the layout.
+
+#### The buffer owns its syntax
+
+A parse result is for the text of one buffer change sequence, and only the buffer process knows the text at every sequence. So the parser worker sends every output of a buffer's parse (capture names, line spans, injected regions, conceals, fold ranges, parse completion, and syntax turned off) straight to the buffer process (`Minga.Buffer.deliver_syntax/2`), and the buffer alone decides which result is current (`Minga.Buffer.Syntax`). The buffer is the single authority for a buffer's line records, injection ranges, conceals and fold ranges; the Editor holds no parse correlation and handles no parse event, only the buffer's publications. It orders results by registration generation, then by the sequence the parse read and the parse version: a result of a foreign generation, or one parsed from an older sequence than the accepted one, never changes the buffer's colors, and a result from the same or a newer sequence is never dropped ([#4562](https://github.com/jsmestad/minga/issues/4562)). The buffer keeps the accepted records at the sequence they were parsed from. It does not move them through its own edits: nothing in the buffer paints them, and a keystroke costs the buffer no syntax work.
+
+Whenever a result, capture names, a completed parse, a cleared syntax or a reset changes its syntax, the buffer publishes `%BufferSyntaxEvent{buffer, syntax, deltas}` on `:buffer_syntax_changed`. `deltas` are the buffer's edits from the records' sequence to its sequence now, from its change log, or `:unavailable` when the log no longer has them. A result older than the text is therefore carried forward through the edits made while it was parsed, instead of being dropped as stale.
+
+#### Injected regions, conceals and fold ranges come from the buffer
+
+The injected regions of a parse (which embedded language is where), its tree-sitter conceals and its fold ranges describe the text that parse read, so the buffer takes them with the same rule as the records: only from the parse whose records it holds, before that parse completes ([#4568](https://github.com/jsmestad/minga/issues/4568), [#4569](https://github.com/jsmestad/minga/issues/4569)). The parser always sends a parse's line spans first and its completion last. It sends injection ranges only when the parse has some or has just lost them, conceals only when it has some, and fold ranges only when the language has a fold query, so a parse that completes without sending one of them has none, and its completion withdraws the ones an earlier parse sent. A new registration, an unregistration, syntax turned off and a parser restart withdraw all three.
+
+The injected regions are not published and do not follow edits. They keep the sequence of the text they describe, and a question about the text now is answered by mapping its position back through the change log to that sequence (`Minga.Buffer.Syntax.injected_language_at/4`). Comment toggling is the only consumer: `gc` asks the buffer for the language at the first toggled line (`Minga.Buffer.language_at_line/2`), so it comments a moved embedded block with the block's own comment syntax even before the next parse of the edited text arrives. A large Markdown file can have tens of thousands of regions; the mapping costs one walk of the edits since the parse, per toggle, never per keystroke.
+
+The buffer places the conceals in its own `:ts_conceal` decoration group. Conceals parsed from older text are carried through the edits made since, and one an edit touched is dropped; with those edits gone from the log, none is placed until the next parse. Placed conceals then follow edits like every decoration. A completed parse without conceals, syntax turned off, a new registration, an unregistration and a parser restart remove the group. Each change publishes `:buffer_conceals_changed` with only the buffer, so the Editor draws a frame when a window shows it; prettify-symbol conceals and other decoration groups are untouched.
+
+Fold ranges are published with the records. Taking them publishes nothing at once: the parse's completion, which follows them, publishes them, so they cost no publication of their own. Each range keeps the parse it came from, so a publication of a later parse's records, whose own ranges have not arrived yet, still says which text the ranges describe. The Editor's copy of the syntax follows the ranges through each buffer change, one follower per buffer, and carries a publication's ranges through its edits to the copy's sequence as it carries the records (`Minga.Buffer.Syntax.adopt/3`). It takes them only when they belong to the publication's records, keeps its own when they come from an earlier parse or the publication cannot be aligned, and empties them when the publication has none. Every window that shows the buffer folds by the copy's ranges, so a new split or a tab switch has them at once, and a file type change shows no range of the old language: the new registration starts the copy empty. A window keeps only the user's closed folds and the ranges an extension gave it (`Minga.API.set_fold_ranges/2`), and `MingaEditor.HighlightSync.fold_ranges/2` is the one place that combines them with the parser's. When the copy's ranges change, each window showing the buffer fits its closed folds to them, matching by first and last line, and a frame draws the new fold marks (#4314). Ranges a completed parse settled close the folds they name and open the rest for good. Withdrawn ranges (a new registration such as `:reload_highlights` or a save under a new path, a parser restart, syntax off) say nothing about which ranges exist, so they only suspend the window's closed folds (`MingaEditor.Window.reconcile_folds/3`): a suspended fold is drawn open and hit by nothing, because the window's fold map holds only folds a current range names, and it follows edits until the next completed parse closes it again if it reports the same range. A tab switch fits the windows it restores the same way. The copy keeps its ranges at the last buffer change it heard, the change the windows' folds have followed, even when its line store took a publication carried further. A copy with no change to go by (the buffer's first copy, or one after eviction or an Editor restart) guesses the buffer's change at publication, and its ranges count as settled only once it hears that change, so an edit racing its first parse can suspend a closed fold but never drop it. One case keeps closed folds without a current range: evicting a hidden buffer's copy leaves its windows' closed folds in place, following edits, and the first parse after the buffer is shown again reconciles them.
+
+#### Finding the lines that changed
+
+The Editor keeps a presentation copy of each buffer's records in a line store (`MingaEditor.UI.Highlight`). It adopts each publication by carrying the published records through the publication's deltas to its own sequence and comparing them with its store line by line, as binaries (`MingaEditor.UI.Highlight.adopt/3`), and each line carries the revision that last changed it. A publication ahead of the copy, because a `:buffer_changed` the buffer queued before it has not reached the Editor yet, is held until the copy follows the edits up to it, and dropped if the copy passes them. A publication the copy cannot align leaves the copy as it is: it never blanks colors for lack of deltas. A publication with no records (a new registration, syntax off, a freed buffer) repaints every line without syntax. The renderer's resident build (`MingaEditor.RenderModel.Window.ResidentBuild`) keeps a cursor into that history and asks for the lines changed since the cursor. Those lines are the candidates.
+
+For each candidate, the renderer computes the hash its rows would be painted from now and compares it with the hash its stored rows were painted from. Only rows whose hash differs are rebuilt and sent. Candidates may over-report: a store keeps only the newest stamp of each line, so a line that changed and changed back is still a candidate. They never miss a line whose records changed. The row hash is the final arbiter, so a candidate whose row would look the same costs a hash and nothing more.
+
+#### Following edits before the result arrives
+
+A parse result arrives after the keystroke that caused it, often after the frame that shows the keystroke. Until it arrives, the Editor paints the edited text with the records it already has, and it must never paint a line with another line's records.
+
+So the Editor's copy follows each edit as the buffer publishes it (`LineSpans.edit/2`):
+
+- A pure line split (an insertion that contains a line break) and a pure join (a deletion across one line break that inserts no line break) are followed exactly. Records move with their text, and a span the split cuts continues on both sides.
+- Every line that an edit inserts inside a span carries a continuation record for that span, so a line typed inside a string or a block comment paints as part of it.
+- An edit inside one line keeps the line's old records as a stand-in. Their columns do not shift.
+
+This is a stand-in, not a prediction. Between an edit and its result, the edited lines are painted from the previous result carried through the edit, and a word whose text changed can keep its old color for that moment. The next result corrects it.
+
+The copy decides nothing about which result is current. It only places what the buffer published on the text it has: a copy that has no store yet takes the publication carried to the buffer's sequence then, and skips the buffer changes up to that sequence that arrive later. Following each edit costs the Editor the same as before; each accepted result costs one publication, a copy of the buffer's syntax, and one carry over the edits made while it was parsed.
+
+The renderer can also build a frame before the Editor has handled the buffer event that moves the store. That frame paints from the store carried through the edits it has not yet followed (`MingaEditor.UI.Highlight.following/3`), which the renderer reads from its own record of the buffer's recent edits (`MingaEditor.Renderer.EditHistory`). If those edits are unavailable, the frame paints the text without syntax records, never with another line's.
+
+#### Injected languages
+
+An Elixir doc string is Markdown, a Markdown file's fenced block is the language its info string names, and that block can hold its own doc strings. The parser highlights every level. Each language's `injections.scm` finds the regions it embeds; each region (or every region of one pattern that sets `injection.combined`, within one host) is an injected layer, a tree parsed over just those ranges. The parser then runs that layer's own injection query on its tree, and so on, one depth at a time, until a depth finds nothing or reaches `max_injection_depth` (8) in `zig/src/highlighter.zig`. A language injects itself only once in a row, so a Rust macro inside a macro's token tree is not another layer. One highlight builds at most `max_nested_layers` (10,000) layers at depth 2 or deeper; past that, deeper layers and those near the end of the file are left uncolored. The time budget covers every depth.
+
+A span's `layer` is its depth: 0 for the file's own language, 1 for what it embeds, 2 for what that embeds. The painter's rule that a higher layer wins makes the innermost language win wherever two overlap, and text no embedded language colors keeps its host's color, so a doc string's prose stays the documentation color while its inline code is Markdown's. Semantic tokens sit at layer 65,535, above every depth. `injection_ranges` lists the regions innermost first, so the language at a position, which comment toggling asks the buffer for, is the first region that holds it.
+
+A region's ranges are the content nodes of one query match (Elixir's escapes and interpolations split a string into several nodes, and they stay one Markdown document) clipped to the ranges of the layer it was found in, so a nested region never reads bytes its host left out. The query property `injection.dedent` (Minga's own) leaves out each line's heredoc indentation, as Elixir does, so a doc string in a nested module is not one indented code block; Neovim reads such a doc string as code. A layer's spans are clipped to its ranges too. `injection.include-children` is not read: a content node's whole range is injected, its children included.
+
+Each buffer keeps its injected trees between edits, at every depth ([#4487](https://github.com/jsmestad/minga/issues/4487), [#4524](https://github.com/jsmestad/minga/issues/4524)). An edit moves them and marks the ones it touched; the next highlight keeps a tree whose language and ranges it finds again untouched and without a syntax error, and parses every other layer from nothing, never from its old tree. Ranges are positions in the document, so a nested layer that an edit did not touch is kept even when its host was parsed again. Typing in Elixir code parses no injected layer; typing in a doc paragraph parses that doc string's Markdown and the paragraph's inline Markdown. `bench/highlight_pipeline.exs` gates both counts.
+
+Injected trees follow the outer tree: each edit is applied to them in the same order. On the next highlight, a region that no edit touched keeps its tree, but only when that tree has no syntax error, because error recovery depends on where the region starts in the file. A region that an edit touched is parsed from nothing, never from its old tree. Tree-sitter's incremental reparse is not always equal to a parse from nothing, and the inline Markdown grammar shows the difference even on input without errors ([#4509](https://github.com/jsmestad/minga/issues/4509)). A full parse, an edit the parser cannot apply, a stopped parse, a language change and closing the buffer discard every injected tree.
+
+#### Text objects and symbols are asked for
+
+A parse does not compute text object targets or document symbols. The structural motions (`]f`, `[t`, `]a` and the rest) and the symbol picker ask for them with `request_textobject_target` (0x42) and `request_document_symbols` (0x43) when the user presses the key. The buffer's `Parser.Worker` holds each request until the parser has every edit made before it, so a motion pressed right after typing sees the edit ([#4477](https://github.com/jsmestad/minga/issues/4477)). The Editor waits for the answer, as it does for `vif` and `%`, so keys typed after the motion apply at the moved cursor.
+
+#### Semantic tokens are a second store
+
+A language server can color what a grammar cannot, such as which identifiers are types and which are parameters. Its semantic tokens are a second per-line store beside the parser's (`MingaEditor.UI.Highlight.SemanticLayer`), with its own capture names. `MingaEditor.State.LSP` owns one per buffer, and the renderer attaches it to the buffer's highlight for painting. Semantic records paint at layer 65,535 (`Minga.LSP.SemanticTokens.layer/0`), above every parser layer at any depth of embedded language, so they win where the two overlap.
+
+Tokens are requested when the language server has the text they are for, not when a parse finishes ([#4483](https://github.com/jsmestad/minga/issues/4483)). `Minga.LSP.Client` publishes `:lsp_document_synced` after every notification that changes the server's copy of a buffer's document: the first open, an open queued until the server was ready, the open a replacement client sends after a restart, and every change. The event names that text by buffer change sequence and carries the server's token legend. For a buffer a window shows, `MingaEditor.SemanticTokenSync` asks the buffer's primary client for tokens for exactly that text; a hidden buffer keeps its latest synced state and asks when a window shows it again. A shown buffer with no synced state recorded, as after an Editor restart while its language clients stayed up, asks its primary client to announce the document again (`Minga.LSP.Client.announce_document/2`), which sends the server nothing. The client sends the request only while the server still holds that text and otherwise answers `:stale_document`, so a request never depends on how it is ordered with changes sent by other processes. `MingaEditor.State.LSP` tracks one request per buffer by reference and change sequence, never by buffer version, which repeats after an undo. A newer synced state cancels a request still waiting, and a buffer change past the request's text settles it, so only the answer for the newest text the server holds is taken.
+
+That answer is converted where the text lives. The Editor packs the tokens, and the buffer's process turns each token's character columns into byte columns of its line at the request's change sequence (`Minga.Buffer.request_lines/5`) and sends the packed records back as a message, so the Editor neither copies the text nor waits. A buffer that has moved past that sequence answers `:stale` and nothing is painted. The buffer sends the records before any later change, so the layer has followed every change up to that sequence and none after it, and the records are compared with the layer line by line, like a parse result: an answer repaints only the rows whose tokens changed. The layer's names only grow, so a new response leaves the parser's names and palette alone. Between responses the tokens follow edits through the same `LineSpans.edit/2`; a token on an edited line keeps its columns, off by the edit's width, until the answer. A frame whose text the layer cannot be placed on, because the edits since the layer's text are unavailable or the layer is ahead of the text, leaves the layer out of that frame and paints the parser's records alone. Tokens are dropped when no server supplies them: the primary client's synced state carries no legend, or the client that supplied them exits.
+
+#### Replacing a buffer's content
+
+The stores can only follow a change that arrives as an edit, so a buffer publishes even whole-text replacements as edits. A reload, an agent write the buffer adopts (`Minga.Buffer.accept_saved_content/2`), and a replacement of generated content each know the text before and after. The buffer describes the changed regions as edits (`Minga.Buffer.DocumentChange`) and publishes one edit per region, as it does for undo and redo. Text identical to the old text is no edit. When the version changed anyway, the buffer publishes one zero-width edit at the start of the document, which every consumer follows as an edit that changed nothing.
+
+A change too large to describe, and opening another file in the same buffer, publish an unknown change instead. There is nothing to follow, so the parser's store and the semantic layer empty, the lines paint without syntax, and the next parse result and token response fill them again. The parser receives the whole text for that result.
+
 ### When the parser fails
 
 Grammars are C code running inside the parser process, so a generated or hostile file can crash it or keep it busy forever. One such file should cost that file its colors, not the session's ([#4476](https://github.com/jsmestad/minga/issues/4476)).
 
-**Knowing what the parser was doing.** `Parser.Manager` writes every unit of work (a buffer's parse, a request, a snippet highlight, a setup command, a closed buffer) as its own frame followed by a barrier frame: a `query_language_at` for a buffer ID that is never registered, which the parser always answers after everything written before it. `Minga.Parser.InFlight` keeps the units in the order they were written, and a barrier answer removes the oldest. The parser reads frames in order and handles one command at a time, so the oldest unanswered unit is exactly what it was doing when it died. The barrier is needed because some commands answer nothing, `request_indent` answers nothing for a missing buffer, and a command the parser cannot decode ends its frame.
+**Knowing what the parser was doing.** Each `Parser.Worker` writes every unit of work (a buffer's parse, a request, a snippet highlight, a setup command, a closed buffer) as its own frame followed by a barrier frame: a `query_language_at` for a buffer ID that is never registered, which the parser always answers after everything written before it. `Minga.Parser.InFlight` keeps the units in the order they were written, and a barrier answer removes the oldest. The parser reads frames in order and handles one command at a time, so the oldest unanswered unit is exactly what it was doing when it died. The barrier is needed because some commands answer nothing, `request_indent` answers nothing for a missing buffer, and a command the parser cannot decode ends its frame.
 
-**Stopped answering.** The unit at the head of that record has a stall timer (10 seconds). When it fires, the manager kills the parser's OS process by pid (`Minga.Parser.OsProcess`) and closes the Port. Closing the Port alone only closes stdin, which a parser stuck in an external scanner or a grammar initializer never reads again.
+**Too slow.** Every buffer parse, request and snippet highlight is written with a time budget (`Minga.Parser.Budgets`): a `set_budget` command right before the command it covers, which lasts until the end of that frame. The parser checks the budget's deadline, on a monotonic clock that stops while the machine sleeps (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` on Linux), from tree-sitter's progress callbacks, which `ts_parser_parse_with_options` calls every 100 parse actions and `ts_query_cursor_exec_with_options` every 100 steps of a query's tree walk, and every 16th injected layer. Every parse and every query that grows with the document is covered: the outer tree and each injected layer, highlights, injections, injected highlights, folds, indent, text objects and symbols. Work that runs past the deadline stops, and the parser answers `budget_exceeded` in place of `parse_complete` or the request's answer. A parse writes its highlights as soon as the highlight queries finish and runs the fold query after them, so highlights never wait for folds: a parse stopped before its highlights were complete sends nothing else, and one stopped in the fold query has sent its highlights but sends no folds. Either way the worker's syntax-off signal follows on the same path and clears what the buffer took. A stopped parse drops that buffer's trees, injected trees and injection ranges, because `edit_buffer` has already patched the source the parse would have described; the worker sends a full parse next time. The parser resets its tree-sitter parser, so the next buffer's parse does not resume the stopped one, and reads the next command: no other buffer's tree is touched. Measured on the fault corpus's deep nesting, a stop lands 0 to 45 ms after the deadline. The defaults are 2 seconds for a parse and 1 second for a request or a snippet; the slowest human-written file measured, a 7,000-line Markdown fixture, takes 129 ms cold.
 
-**Contained failures.** A death or stall on a buffer's parse quarantines the buffer (`Minga.Parser.BufferRegistration`). The parser restarts, every other buffer is parsed again, and after `:parser_restarted` the editor is sent `{:syntax_unavailable, buffer, generation}`, so it shows the buffer unhighlighted rather than with frozen colors (`MingaEditor.UI.Highlight.clear_syntax/2`). This is a distinct signal, not an empty parse result: a parse result is accepted or dropped by comparing its change sequence with the editor's line store, and the editor may already have applied edits the manager has not seen, which would drop an empty result and keep the old colors. The signal clears for the registration's generation whatever the sequences say, and the store keeps its sequence, so the buffer's next real result is accepted by the usual rules. Its folds and conceals stay as they were. `*Messages*` names the file. The buffer is parsed again on its next edit; an edit made while the fatal parse ran does not count. A death on a request for a buffer (indent, text objects, structural motions, symbols) means its parses were fine, so the buffer keeps its highlighting and is parsed again, but its requests are answered `nil` without reaching the parser. A death on a snippet highlight (a hover or chat code block) remembers that snippet and answers it `:unavailable` from then on. Contained failures do not count toward the restart limit.
+**What the parse budget costs large files.** A parse with all its queries runs at about 1.6 MB a second for Markdown and 4 to 5 MB a second for code on an Apple M-series laptop, so with the 2 second default a file above roughly 3 MB of Markdown or 8 MB of code, less on a loaded machine, is shown without syntax highlighting. Before budgets such a file was highlighted after blocking every buffer's parsing for seconds on every edit, and one that took more than 10 seconds was killed by the stall timer. Files above `:max_file_size` (10 MB by default) never reach the parser. To highlight larger files, raise the budget with the worker's `:parse_budget_ms` start option or the `:parser_budgets` application setting (`config :minga, parser_budgets: [parse_budget_ms: 5_000]`); the request and snippet budgets take `:request_budget_ms` and `:snippet_budget_ms`. These are not user options in `CONFIGURATION.md` yet.
 
-**The bound on contained restarts.** Holds last until `:parser-restart`, until the file is reopened, or until its language changes, and eviction never drops a held registration. Between those, one file's parses can cost at most three restarts in a row (each parse death is a strike, only a completed parse clears strikes, and the third holds the file out of parsing), and its requests at most one (the first request death refuses every later request). A parse that the parser ends without `parse_complete` is parsed again from a full snapshot, and two in a row quarantine the buffer until its next edit, without a restart.
+**Stopped answering.** The unit at the head of that record has a stall timer: 10 seconds, or the unit's time budget plus 5 seconds when that is later, so the timer never fires on work that is still inside its budget and raising a budget raises the stall deadline of the work it covers. The 5 seconds cover how late a stop can land, freeing the stopped buffer's trees and the barrier, on a loaded machine. Once the parser reports `budget_exceeded` for the head unit it has proved it is alive, so that unit's timer goes back to the plain 10 seconds; if the parser then dies or stops answering before the unit's barrier, it is restarted plainly, because the stop was already handled. When it fires, the worker kills the parser's OS process by pid (`Minga.Parser.OsProcess`) and closes the Port. Closing the Port alone only closes stdin, which a parser stuck in an external scanner or a grammar initializer never reads again. A budget cannot stop that work: no progress callback runs inside an external scanner, inside the lexing of one token, inside a grammar initializer or `ts_parser_set_language`, or while a query compiles, so the stall timer stays. The stall timer is also the only cover for `request_match_item` (`%`) and `request_structural_nav`: they walk the tree without a query, so the parser never checks their budget.
 
-**Setup survives restarts.** The manager remembers every `load_grammar` and the dynamic-grammar configuration and sends them to each restarted parser before any buffer is parsed, so buffers on a user-installed grammar keep highlighting when another file causes a restart. Setup that kills the parser is forgotten and counts toward the limit.
+**Syntax off.** A file the parser cannot handle loses only its own colors, the way Helix and Emacs give up on a file they cannot handle. One failure is enough evidence: a parse that runs past its budget, a parser death or stall during the file's parse, or a second parse in a row that the parser ends without `parse_complete` turns that file's registration to syntax off (`Minga.Parser.BufferRegistration`). A file with syntax off is not parsed, its requests are answered `nil` without reaching the parser, and the buffer is sent `{:unavailable, generation}`: it withdraws its syntax (`Minga.Buffer.Syntax.clear_syntax/2`) and publishes that, so the editor shows the buffer without colors rather than with frozen ones. `*Messages*` names the file once.
 
-**Everything else.** A death with nothing in flight, or on setup such as a grammar load, counts toward the global limit: five within 30 seconds disable highlighting until `:parser-restart`, and the message says so. A write that finds the Port closed attributes nothing: the Port's exit status or exit signal is still in the mailbox behind every answer the Port delivered, and the failure is attributed when that message arrives.
+An edit does not turn syntax back on: every edit of a huge file would hold the parser for the full budget again. A new registration does, so reopening the file, `:reload_highlights`, changing its file type, or saving it under a new path parses it again, and so does `:parser-restart`. Eviction may drop a registration with syntax off; the next file event registers it again with syntax on.
 
-**Busy is not dead.** The Port opens with `busy_limits_port: :disabled`, so a burst of large frames queues instead of making the next write fail. What can queue is bounded by the manager's own admission: one parse at a time, plus the requests and snippets of callers blocked on their answers. A dead parser is reported by its exit status, or by the Port's exit signal when a write meets a parser that has just died; the manager traps exits so that signal cannot take its quarantine state down with it.
+Syntax off is a distinct signal, not an empty parse result: a parse result is accepted or dropped by the sequence it was parsed from, and the signal clears for the registration's generation whatever the sequences say. The buffer's store keeps its sequence, so its next real result is accepted by the usual rules, and the publication of a store with no records repaints every line of the editor's copy whatever edits it carries. Everything else the old parses produced goes with the syntax records: the buffer drops its tree-sitter conceals, its injected regions and its fold ranges with them, and its prettify conceals go when the editor adopts the withdrawn syntax (`MingaEditor.Handlers.HighlightHandler`), so a plain-text buffer neither folds nor hides characters because of a parse it no longer has.
 
-**Linked processes.** Trapping exits must not hide the death of a process the manager is linked to, such as the events registry partition that holds its `:buffer_changed` subscription. The manager stops with that reason. `MingaEditor.Supervisor` is `rest_for_one`, so the frontend, renderer and Editor restart after it and the Editor registers its buffers again. Holds live in the manager's registry and are forgotten, so a held file can cost its bound of restarts once more; that is rare and bounded, and it is better than a manager that silently stops parsing.
+**One program at a time.** Everything in this section happens inside one worker of the pool. A program that dies or stalls costs only the files registered with it: its worker sends `{:parser_crashed, index, buffers}` and, once a new program runs, `{:parser_restarted, index, buffers}`, and the editor resets the parser versions and injected regions of only those buffers. Files on the other programs keep their colors and injected regions and are not parsed again. The editor keeps a status per program and the status bar shows the worst one.
 
-**Known limits.** When a Port fails with an exit signal (a write that met a parser that had just died), its last answers are not guaranteed to arrive before the signal. A lost barrier answer blames the unit before the one the parser died on; that costs one wrong strike or refusal, which the next edit or `:parser-restart` releases. A struck snippet is keyed by its exact grammar and source, so the same hostile block with one character changed is tried again (and struck again).
+**A death during a parse.** The file's syntax is turned off and its program restarts. Every other file on that program is parsed again, and after `{:parser_restarted, index, buffers}` each of its files with syntax off is told its syntax is off. The file is not sent to the new parser, so a file that kills the parser on every parse causes exactly one restart.
 
-**Shutdown.** The manager's `terminate/2` runs on an orderly stop (`System.stop/1`, supervisor shutdown) and when one of its callbacks raises, and it kills a parser that still has work in flight before it closes the Port; an idle parser exits on its own when stdin closes. A BEAM that is killed outright (SIGKILL, `:erlang.halt/1`) or a manager that is killed with `:kill` runs no `terminate/2`. A parser stuck in grammar code at that moment never reads its closed stdin and keeps running until something outside the editor kills it; nothing on the BEAM side can cover that case.
+**Past the budget.** Work that ran past its budget is attributed the same way, to the head of the record, but the parser lives on, so nothing restarts. A stopped parse turns syntax off for its file and the editor is told at once; the next queued buffer is admitted, and the file's waiting requests are answered `nil`. `*Messages*` says the parse took longer than the budget and how to raise it. A stopped request is answered `nil`, and a stopped snippet `:unavailable`.
+
+**Requests and snippets.** A structural request (`%`, text objects, indent, symbols) or a snippet highlight (a hover popup, an agent chat code card, a diff review) that runs past its budget or kills the parser answers "nothing": `nil` for a request, `:unavailable` for a snippet. Nothing is remembered, so the next request for the same buffer or the next snippet with the same text is tried again. A death on one is a plain restart.
+
+**Restarts.** Every other death, with nothing in flight or on setup such as a grammar load, is a plain restart. The worker restarts the parser after 100 ms, doubling up to 5 s between consecutive failures (`Minga.Parser.PortState`). Only a successful parse resets the backoff, so a parser that keeps dying backs off even though each restart succeeds. There is no limit on restarts, and no state disables highlighting for every file. After a restart every file on that program with syntax on is parsed again.
+
+**A missing parser binary.** When the parser binary cannot be found, the worker schedules no retry. Subscribers are sent `{:parser_unavailable, index}`, including one that subscribes later, such as the editor at startup. The status bar shows "Parser failed" when any program cannot start, and `*Messages*` says why once: at startup and on `:parser-restart`, when every worker checks together, only worker 0 logs the warning, and a worker whose own scheduled restart finds the binary gone logs it for itself. Only `:parser-restart` tries the binary again; one that still finds no binary does the same and schedules nothing.
+
+**Setup survives restarts.** Every worker remembers every `load_grammar` and the dynamic-grammar configuration and sends them to each restarted parser before any buffer is parsed, so buffers on a user-installed grammar keep highlighting when another file causes a restart. Only worker 0 announces a load; the other workers send it as a mirror, whose answer, loaded or failed, is not announced, so `*Messages*` names a grammar once however many programs run. A grammar loaded again after a restart is not announced again; a failure to load it again is. Setup that kills a parser is forgotten by that worker, so its next parser does not die on it.
+
+**A closed Port.** A write that finds the Port closed attributes nothing: the Port's exit status or exit signal is still in the mailbox behind every answer the Port delivered, and the failure is attributed when that message arrives.
+
+**Busy is not dead.** The Port opens with `busy_limits_port: :disabled`, so a burst of large frames queues instead of making the next write fail. What can queue is bounded by the worker's own admission: one parse at a time, plus the requests and snippets of callers blocked on their answers. A dead parser is reported by its exit status, or by the Port's exit signal when a write meets a parser that has just died; the worker traps exits so that signal cannot take its registrations down with it.
+
+**Linked processes.** Trapping exits must not hide the death of a process a worker is linked to, such as the events registry partition that holds its `:buffer_changed` subscription. The worker stops with that reason, which stops the whole pool. `MingaEditor.Supervisor` is `rest_for_one`, so the frontend, renderer and Editor restart after it and the Editor registers its buffers again. Syntax off lives in each worker's registry and is forgotten, so a file that kills the parser can cost one more restart; that is rare, and it is better than a worker that silently stops parsing.
+
+**Known limits.** When a Port fails with an exit signal (a write that met a parser that had just died), its last answers are not guaranteed to arrive before the signal. A lost barrier answer blames the unit before the one the parser died on; that can turn syntax off for the wrong file, which reopening it or `:parser-restart` turns back on. A snippet that kills the parser is not remembered, so each hover on the same hostile block costs one restart. The backoff does not space these out while a buffer is open, because the reparse after each restart succeeds and resets it to 100 ms; an agent reply that streams such a block highlights it again on every delta, restarting the parser every 100 to 200 ms until the reply finishes.
+
+**Shutdown.** The worker's `terminate/2` runs on an orderly stop (`System.stop/1`, supervisor shutdown) and when one of its callbacks raises, and it kills a parser that still has work in flight before it closes the Port; an idle parser exits on its own when stdin closes. A BEAM that is killed outright (SIGKILL, `:erlang.halt/1`) or a worker that is killed with `:kill` runs no `terminate/2`. A parser stuck in grammar code at that moment never reads its closed stdin and keeps running until something outside the editor kills it; nothing on the BEAM side can cover that case.
 
 ---
 

@@ -2,9 +2,13 @@ import MingaProtocol
 
 /// Deterministic resident-row work recorded at the renderer boundary.
 struct RendererRowSlice: Sendable, Equatable {
-    let range: Range<Int>
+    /// Visible ranks of `rows`.
+    let visibleRanks: Range<Int>
     let rows: [GUIVisualRow]
-    let visibleStartIndex: Int
+    /// Store index of each row in `rows`; rows a closed fold hides are skipped.
+    let rowIndices: [Int]
+    /// Visible rank of the committed origin.
+    let originRank: Int
     let overscanBeforeRows: Int
     let counters: ResidentRowStoreCounters
 }
@@ -31,9 +35,10 @@ enum RendererSignposts {
     /// without traversing the resident store again.
     static func rowSlice(for prepared: ResidentRenderPreparationResult) -> RendererRowSlice {
         RendererRowSlice(
-            range: prepared.range,
+            visibleRanks: prepared.visibleRanks,
             rows: prepared.rows,
-            visibleStartIndex: prepared.visibleStartIndex,
+            rowIndices: prepared.commands.map { Int($0.rowIndex) },
+            originRank: prepared.originRank,
             overscanBeforeRows: prepared.overscanBeforeRows,
             counters: prepared.counters
         )
@@ -51,11 +56,10 @@ enum RendererSignposts {
         return content.rowStoreOperationCounters
     }
 
-    /// Gutter entries share the exact resident range and row origin selected
-    /// for content. The returned range is bounded without scanning entries.
+    /// Dense gutter entries share the exact range and row origin selected for windowed content, which hides no rows. The returned range is bounded without scanning entries.
     static func gutterRange(for gutter: Wire.WindowGutter, slice: RendererRowSlice) -> Range<Int> {
-        let lower = min(max(slice.range.lowerBound, 0), gutter.entries.count)
-        let upper = min(max(slice.range.upperBound, lower), gutter.entries.count)
+        let lower = min(max(slice.visibleRanks.lowerBound, 0), gutter.entries.count)
+        let upper = min(max(slice.visibleRanks.upperBound, lower), gutter.entries.count)
         return lower..<upper
     }
 

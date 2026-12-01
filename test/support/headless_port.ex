@@ -72,6 +72,7 @@ defmodule Minga.Test.HeadlessPort do
           | {:height, pos_integer()}
           | {:capabilities, MingaEditor.Frontend.Capabilities.t()}
           | {:record_packets, boolean()}
+          | {:record_only, boolean()}
 
   defmodule State do
     @moduledoc false
@@ -98,7 +99,8 @@ defmodule Minga.Test.HeadlessPort do
       last_frame_seq: 0,
       recovery_generation: 0,
       production_outcome: :unknown,
-      packets: nil
+      packets: nil,
+      record_only: false
     ]
 
     @type t :: %__MODULE__{
@@ -124,7 +126,8 @@ defmodule Minga.Test.HeadlessPort do
             recovery_generation: non_neg_integer(),
             production_outcome:
               :unknown | :accepted | :recovery_required | :stale_discarded | :rejected,
-            packets: [binary()] | nil
+            packets: [binary()] | nil,
+            record_only: boolean()
           }
   end
 
@@ -365,7 +368,8 @@ defmodule Minga.Test.HeadlessPort do
       height: height,
       grid: blank_grid(width, height),
       capabilities: Keyword.get(opts, :capabilities, MingaEditor.Frontend.Capabilities.default()),
-      packets: if(Keyword.get(opts, :record_packets, false), do: [], else: nil)
+      packets: if(Keyword.get(opts, :record_packets, false), do: [], else: nil),
+      record_only: Keyword.get(opts, :record_only, false)
     }
 
     {:ok, state}
@@ -535,9 +539,46 @@ defmodule Minga.Test.HeadlessPort do
     do: {:noreply, apply_commands(state, commands)}
 
   @spec apply_commands(State.t(), [binary()]) :: State.t()
+  defp apply_commands(%State{record_only: true} = state, commands) do
+    state = record_packet(state, commands)
+
+    for <<@op_commit_frame, _frame_seq::32, input_seq::32>> <- commands, reduce: state do
+      state -> notify_frame_recorded(input_seq, state)
+    end
+  end
+
   defp apply_commands(state, commands) do
     state = record_packet(state, commands)
     Enum.reduce(commands, state, &apply_command/2)
+  end
+
+  # A record-only port keeps packets and frame waiters but decodes nothing else, so the editor waits on it no longer
+  # than on a real frontend's port. Each command is one binary; a commit closes a frame and carries the input
+  # sequence that waiters match.
+  @spec notify_frame_recorded(non_neg_integer(), State.t()) :: State.t()
+  defp notify_frame_recorded(input_seq, state) do
+    snapshot = %{
+      grid: [],
+      cursor: {0, 0},
+      cursor_shape: :block,
+      width: state.width,
+      height: state.height,
+      agent_chat: nil,
+      gutters: %{},
+      input_seq: input_seq
+    }
+
+    waiting =
+      Enum.reject(state.waiters, fn {pid, ref, expected} ->
+        if is_nil(expected) or expected == input_seq do
+          send(pid, {:frame_ready, ref, snapshot})
+          true
+        else
+          false
+        end
+      end)
+
+    %{state | waiters: waiting, frame_count: state.frame_count + 1}
   end
 
   # A packet is the batch one send carries; a real frontend receives it as one length-prefixed frame.
@@ -759,14 +800,20 @@ defmodule Minga.Test.HeadlessPort do
 
   defp apply_staged_command(command, state), do: apply_command(command, state)
 
-  # The final-store rules of a resident row store (docs/GUI_PROTOCOL.md, "Resident source lines"). A real
-  # frontend rejects a frame that breaks them; this one raises, so a producer that breaks them fails its test.
-  #
-  # An empty store is not checked yet. Closing a pane sends an unchanged resident pane with no rows in the keyframe
-  # that follows (#4492); a real frontend rejects that frame and recovers, which this frontend cannot do.
-  defp validate_resident_store!(%{rows: []}), do: :ok
+  @doc """
+  Raises unless a decoded window keeps the final-store rules of a resident row store (docs/GUI_PROTOCOL.md,
+  "Resident source lines"), including the hidden-row rules of protocol version 66.
 
-  defp validate_resident_store!(%{rows: rows, geometry: %{viewport: viewport}} = window) do
+  A real frontend rejects a frame that breaks them; this one raises, so a producer that breaks them fails its test.
+  Every frame this frontend commits is checked with it.
+
+  An empty store is not checked yet. Closing a pane sends an unchanged resident pane with no rows in the keyframe
+  that follows (#4492); a real frontend rejects that frame and recovers, which this frontend cannot do.
+  """
+  @spec validate_resident_store!(map()) :: :ok
+  def validate_resident_store!(%{rows: []}), do: :ok
+
+  def validate_resident_store!(%{rows: rows, geometry: %{viewport: viewport}} = window) do
     wrapped? = Map.get(window, :wrapped_rows, false)
 
     if wrapped? or Map.get(window, :sequential_rows, false) do
@@ -780,12 +827,130 @@ defmodule Minga.Test.HeadlessPort do
       Enum.reduce(rows, :leading, fn row, previous ->
         validate_resident_row!(row.row_type, previous, wrapped?, window.window_id)
       end)
+
+      validate_resident_anchor!(rows, viewport, window.window_id)
+    end
+
+    validate_hidden_ranges!(window)
+  end
+
+  def validate_resident_store!(window), do: validate_hidden_ranges!(window)
+
+  # Section 0x0D belongs only to an unwrapped resident store (header flag 0x04), whose fold headers count one line
+  # each. Its ranges are strictly ascending store indices, with a visible row before the first and between any two,
+  # and the anchor's row shows (docs/GUI_PROTOCOL.md, "Resident source lines").
+  defp validate_hidden_ranges!(%{sequential_rows: true, rows: rows} = window) do
+    id = window.window_id
+
+    Enum.each(rows, fn
+      %{row_type: :fold_start, source_lines: count} when count != 1 ->
+        raise "resident window #{id}: an unwrapped resident fold header counts #{count} lines, not 1"
+
+      _row ->
+        :ok
+    end)
+
+    hidden = Map.get(window, :hidden_ranges, [])
+    validate_hidden_runs!(hidden, 0, length(rows), id)
+
+    case window do
+      %{geometry: %{viewport: %{top: top} = viewport}} when rows != [] ->
+        {first, _past} = resident_group_ranks(rows, top)
+        anchor = first + viewport.visual_row_offset
+
+        if hidden_index?(hidden, anchor),
+          do: raise("resident window #{id}: the anchor's row #{anchor} is hidden")
+
+      _no_anchor ->
+        :ok
     end
 
     :ok
   end
 
-  defp validate_resident_store!(_window), do: :ok
+  defp validate_hidden_ranges!(%{hidden_ranges: [_ | _]} = window),
+    do: raise("window #{window.window_id}: hidden rows outside an unwrapped resident store")
+
+  defp validate_hidden_ranges!(_window), do: :ok
+
+  # `first_allowed` is the lowest store index the next range may start at: 1 at the top, and one past the end of the
+  # range before plus one, so a visible row always separates two ranges.
+  defp validate_hidden_runs!([], _first_allowed, _store_rows, _id), do: :ok
+
+  defp validate_hidden_runs!([{start, count} | rest], first_allowed, store_rows, id) do
+    cond do
+      count < 1 ->
+        raise "resident window #{id}: a hidden range at #{start} hides no rows"
+
+      start == 0 ->
+        raise "resident window #{id}: a hidden range starts at store row 0"
+
+      start < first_allowed ->
+        raise "resident window #{id}: hidden range #{start} is not after a visible row past the range before it"
+
+      start + count > store_rows ->
+        raise "resident window #{id}: hidden range #{start}+#{count} is past the store of #{store_rows} rows"
+
+      true ->
+        validate_hidden_runs!(rest, start + count + 1, store_rows, id)
+    end
+  end
+
+  defp hidden_index?(ranges, index),
+    do: Enum.any?(ranges, fn {start, count} -> index >= start and index < start + count end)
+
+  # The visible rank of a row that shows: its store index less the hidden rows before it.
+  defp visible_rank(ranges, index) do
+    index - Enum.sum_by(ranges, fn {start, count} -> if start < index, do: count, else: 0 end)
+  end
+
+  @doc """
+  Raises unless a resident store's anchor names a row of its line's group, as both frontends require.
+
+  `rows` are the store's rows with their `source_lines`, and `viewport` carries the anchor (`top` and
+  `visual_row_offset`) and `total_lines`. The group starts at the row that carries the line's count (a closed
+  fold's header for a line it hides), except line 0's, which starts at rank 0; it ends where the next group starts.
+  Every resident frame this frontend applies is checked with it.
+  """
+  @spec validate_resident_anchor!([map()], map(), term()) :: :ok
+  def validate_resident_anchor!(rows, %{top: top, visual_row_offset: offset} = viewport, id) do
+    if top >= viewport.total_lines do
+      raise "resident window #{id}: the anchor line #{top} is past the last of #{viewport.total_lines} lines"
+    end
+
+    {first, past} = resident_group_ranks(rows, top)
+
+    if offset >= past - first do
+      raise "resident window #{id}: anchor offset #{offset} is outside line #{top}'s group of #{past - first} rows"
+    end
+
+    :ok
+  end
+
+  defp resident_group_ranks(rows, line) do
+    # Each row that carries a count, with its rank and the lines it stands for.
+    {starts, _next_line} =
+      rows
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(0, fn
+        {%{source_lines: 0}, _rank}, next_line ->
+          {[], next_line}
+
+        {%{source_lines: count}, rank}, next_line ->
+          {[{rank, next_line, count}], next_line + count}
+      end)
+
+    index = Enum.find_index(starts, fn {_rank, first, count} -> line < first + count end)
+    {first, _line, _count} = Enum.at(starts, index)
+
+    past =
+      case Enum.at(starts, index + 1) do
+        {rank, _line, _count} -> rank
+        nil -> length(rows)
+      end
+
+    {if(line == 0, do: 0, else: first), past}
+  end
 
   # `previous` is `:leading` before the first row that stands for a line, then the type of the row before.
   defp validate_resident_row!(:wrap_continuation, _previous, false, id),
@@ -926,7 +1091,7 @@ defmodule Minga.Test.HeadlessPort do
             row0 + display_row,
             col0,
             row,
-            display_row + Map.get(window, :selection_row_origin, 0),
+            Map.get(row, :store_index, display_row),
             Map.get(window, :selection)
           )
         else
@@ -979,23 +1144,26 @@ defmodule Minga.Test.HeadlessPort do
 
   defp draw_cursor_diagnostic(state, _rows, _window, _gutter, _row0, _col0, _region), do: state
 
+  # Resident semantics name store indices. The screen shows rows by visible rank, so the cursor converts through the
+  # hidden ranges and does not show on a hidden row; the selection is matched against each drawn row's store index.
   defp project_resident_overlays(
          %{resident_semantics: semantics, geometry: %{viewport: vp}} = window,
          visible_count
        ) do
-    first = resident_visual_origin(window, vp)
+    hidden = Map.get(window, :hidden_ranges, [])
+    first = visible_rank(hidden, resident_visual_origin(window, vp))
     {absolute_row, col} = semantics.cursor
-    local_row = absolute_row - first
+    local_row = visible_rank(hidden, absolute_row) - first
 
     window
     |> Map.put(
       :cursor_visible,
-      semantics.visible and local_row >= 0 and local_row < visible_count
+      semantics.visible and not hidden_index?(hidden, absolute_row) and local_row >= 0 and
+        local_row < visible_count
     )
     |> Map.put(:cursor_row, max(local_row, 0))
     |> Map.put(:cursor_col, col)
     |> Map.put(:selection, semantics.selection)
-    |> Map.put(:selection_row_origin, first)
   end
 
   defp project_resident_overlays(window, _visible_count), do: window
@@ -1029,15 +1197,32 @@ defmodule Minga.Test.HeadlessPort do
 
   defp visible_resident_rows(rows, gutter, window), do: windowed_rows(rows, gutter, window)
 
+  # The rows a resident viewport shows: every row gets its current line and its store index, hidden rows drop out,
+  # and the viewport takes `vp.rows` rows from the anchor's visible rank.
   defp project_resident_rows(rows, window, vp) do
+    hidden = Map.get(window, :hidden_ranges, [])
+
     {rows, _last_line} =
-      Enum.map_reduce(rows, {0, 0}, fn row, {line, next_line} ->
+      rows
+      |> Enum.with_index()
+      |> Enum.map_reduce({0, 0}, fn {row, index}, {line, next_line} ->
         # A row that stands for lines starts a group at the next line; the rows after it share that line.
         line = if row.source_lines > 0, do: next_line, else: line
-        {%{row | buf_line: line}, {line, next_line + row.source_lines}}
+
+        {Map.merge(row, %{buf_line: line, store_index: index}),
+         {line, next_line + row.source_lines}}
       end)
 
-    Enum.slice(rows, resident_visual_origin(window, vp), vp.rows)
+    rows
+    |> drop_hidden(hidden)
+    |> Enum.slice(visible_rank(hidden, resident_visual_origin(window, vp)), vp.rows)
+  end
+
+  defp drop_hidden(rows, []), do: rows
+
+  defp drop_hidden(rows, [{start, count} | rest]) do
+    {before, after_start} = Enum.split_while(rows, &(&1.store_index < start))
+    before ++ drop_hidden(Enum.drop(after_start, count), rest)
   end
 
   defp windowed_rows(rows, _gutter, _window), do: rows
@@ -1324,6 +1509,8 @@ defmodule Minga.Test.HeadlessPort do
       content_epoch: 0,
       geometry: nil,
       document_highlights: [],
+      # An A1 or A2 without section 0x0D says no row is hidden, so the merged window must not keep an older list.
+      hidden_ranges: [],
       base_rows: base_rows
     }
 
@@ -1393,6 +1580,9 @@ defmodule Minga.Test.HeadlessPort do
     true = length(rows) == result_count
     %{result | rows: rows}
   end
+
+  defp decode_delta_section(0x0D, <<count::32, rest::binary>>, result, _row_cache),
+    do: %{result | hidden_ranges: GUIWindowDecoder.decode_hidden_ranges(rest, count)}
 
   defp decode_delta_section(0x06, payload, result, _row_cache),
     do: %{result | document_highlights: GUIWindowDecoder.decode_document_highlights(payload)}

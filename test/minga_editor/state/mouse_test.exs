@@ -82,6 +82,59 @@ defmodule MingaEditor.State.MouseTest do
     end
   end
 
+  describe "fold capsule click series" do
+    test "a single press on the capsule is the first of its series" do
+      assert {:first, _mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, 1, 100)
+    end
+
+    test "a native double or triple click on the capsule is a repeat, even with no capsule press before it" do
+      for count <- [2, 3] do
+        assert {:repeat, _mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, count, 100)
+      end
+    end
+
+    test "a BEAM-timed repeat on the capsule is a repeat within the interval and a new series after it" do
+      {:first, mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, 1, 100)
+
+      assert {:repeat, _mouse} =
+               Mouse.press_fold_capsule(mouse, 1, self(), 4, 1, 100 + Mouse.double_click_ms())
+
+      assert {:first, _mouse} =
+               Mouse.press_fold_capsule(mouse, 1, self(), 4, 1, 101 + Mouse.double_click_ms())
+    end
+
+    test "the header's text continues the series: native counts at any delay, count 1 within the interval" do
+      {:first, mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, 1, 100)
+
+      assert {:repeat, _mouse} = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 2, 5_000)
+      assert {:repeat, _mouse} = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 1, 300)
+      assert :new_press = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 1, 600)
+    end
+
+    test "every repeat restarts the interval, so a slow triple click stays one series" do
+      {:first, mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, 1, 100)
+      {:repeat, mouse} = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 1, 450)
+
+      assert {:repeat, _mouse} = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 1, 800)
+    end
+
+    test "a press on another line, window or buffer starts its own series" do
+      {:first, mouse} = Mouse.press_fold_capsule(%Mouse{}, 1, self(), 4, 1, 100)
+      other_buffer = spawn(fn -> :ok end)
+
+      assert :new_press = Mouse.continue_fold_capsule_series(mouse, 1, self(), 5, 2, 120)
+      assert :new_press = Mouse.continue_fold_capsule_series(mouse, 2, self(), 4, 2, 120)
+      assert :new_press = Mouse.continue_fold_capsule_series(mouse, 1, other_buffer, 4, 2, 120)
+      assert {:first, _mouse} = Mouse.press_fold_capsule(mouse, 1, self(), 5, 1, 120)
+    end
+
+    test "only a capsule press starts a series the header's text can continue" do
+      mouse = Mouse.record_text_press_at(%Mouse{}, 1, self(), 7, 44, 3, 1, 100)
+
+      assert :new_press = Mouse.continue_fold_capsule_series(mouse, 1, self(), 4, 2, 120)
+    end
+  end
+
   describe "hover transitions" do
     test "prepare_hover/4 stores position and returns workflow scheduling decision" do
       old_timer = Process.send_after(self(), :old_hover, 10_000)

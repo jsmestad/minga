@@ -83,6 +83,8 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   # Line numbers are secondary text, so they need 4.5:1 against `base`.
   # overlay2 reaches it on the dark flavours and subtext1 on Latte.
   # Latte's popup and pane borders also move to overlay2 to reach 3:1.
+  # The fold mark uses the line-number colour: overlay1 misses the 3:1 glyph target on Latte's `base` and on
+  # Frappé's cursor line, where the open-fold mark is drawn.
   # Severity roles also paint text in the modeline and over the terminal cursor line.
   @spec overrides(atom(), map()) :: map()
   defp overrides(:catppuccin_latte, p) do
@@ -91,6 +93,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
       gutter: %{
         current_fg: @latte_accent_ink,
         fg: p.subtext1,
+        fold_fg: p.subtext1,
         error_fg: 0xA80F2F,
         warning_fg: 0x694104
       },
@@ -101,7 +104,7 @@ defmodule MingaEditor.UI.Theme.Catppuccin do
   end
 
   defp overrides(name, p) do
-    gutter = %{current_fg: p.lavender, fg: p.overlay2}
+    gutter = %{current_fg: p.lavender, fg: p.overlay2, fold_fg: p.overlay2}
     gutter = if name == :catppuccin_frappe, do: Map.put(gutter, :error_fg, 0xF8ADB0), else: gutter
 
     %{

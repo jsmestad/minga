@@ -925,6 +925,7 @@ defmodule MingaEditor.PickerUI do
           | :picker_page_up
           | :picker_act_menu
           | :picker_open_split
+          | :picker_quickfix
 
   @spec run_command(state(), PickerState.t(), picker_command() | atom()) ::
           state() | {state(), action()}
@@ -968,14 +969,15 @@ defmodule MingaEditor.PickerUI do
       else: complete_selected_query(state, ps)
   end
 
-  defp run_command(state, %PickerState{picker: picker, activation_offer: offer}, :picker_act_menu) do
-    case Enum.find(ActivationOffer.offered_items(offer), fn {_id, index, _item} ->
-           index == picker.selected
-         end) do
-      {id, _index, _item} -> open_act_menu(state, offer.generation, id)
+  defp run_command(state, %PickerState{activation_offer: offer} = ps, :picker_act_menu) do
+    case selected_offer(ps) do
+      {id, _, _} -> open_act_menu(state, offer.generation, id)
       nil -> state
     end
   end
+
+  defp run_command(state, %PickerState{} = ps, :picker_quickfix),
+    do: send_matches_to_quickfix(state, ps)
 
   defp run_command(
          state,
@@ -996,6 +998,44 @@ defmodule MingaEditor.PickerUI do
 
   # A user override may bind a picker key to a command this scope does not run.
   defp run_command(state, %PickerState{}, _command), do: state
+
+  @spec selected_offer(PickerState.t()) :: {pos_integer(), non_neg_integer(), Item.t()} | nil
+  defp selected_offer(%PickerState{picker: picker, activation_offer: offer}) do
+    Enum.find(ActivationOffer.offered_items(offer), fn {_id, index, _item} ->
+      index == picker.selected
+    end)
+  end
+
+  @spec send_matches_to_quickfix(state(), PickerState.t()) :: state()
+  defp send_matches_to_quickfix(state, %PickerState{load_status: :ready} = ps) do
+    with {id, _index, %Item{} = item} <- selected_offer(ps),
+         {kind, _, _} = batch when kind in [:project_files, :directory_files, :locations] <-
+           match_offer(ps, item),
+         source =
+           {ps.activation_offer.generation, id, ps.acknowledged_query_edit_seq, item, batch},
+         {:pending, next, effect} <- act_on_item(state, source, {:matches, :quickfix}),
+         :ok <- MatchEffect.start(next, effect) do
+      next
+    else
+      {:error, :picker_action_unavailable} ->
+        NoticeWorkflow.publish(state, "Could not send the matches to Quickfix")
+
+      {:error, :choice_not_found} ->
+        stale_activation(state)
+
+      _unavailable ->
+        NoticeWorkflow.publish(state, "No file locations to send to Quickfix")
+    end
+  end
+
+  defp send_matches_to_quickfix(state, %PickerState{load_status: :loading}),
+    do:
+      NoticeWorkflow.publish(
+        state,
+        "Wait for the current matches before sending them to Quickfix"
+      )
+
+  defp send_matches_to_quickfix(state, %PickerState{}), do: state
 
   # A page is the rows the frontend reported it shows, never a count derived here.
   @spec page_rows(state()) :: pos_integer()
@@ -1240,12 +1280,13 @@ defmodule MingaEditor.PickerUI do
 
   defp perform_menu_action(
          state,
-         _ps,
+         %PickerState{load_status: load_status},
          _index,
          item,
          {_, _, _, _, {kind, _, _count}} = source,
          {:matches, action}
-       ) do
+       )
+       when action != :quickfix or load_status == :ready do
     case current_match_context(state, item, kind) do
       :ok -> {:pending, state, MatchEffect.new(source, action)}
       :stale -> {:error, :choice_not_found}
@@ -1288,8 +1329,9 @@ defmodule MingaEditor.PickerUI do
           MingaEditor.Effect.Outcome.t()
         ) ::
           ResultListWorkflow.applied() | {:pending_open, state()}
-  defp apply_match_action(state, :export, {:result_list, list, content}, _outcome),
-    do: ResultListWorkflow.export(state, list, content)
+  defp apply_match_action(state, action, {:result_list, list, content}, _outcome)
+       when action in [:export, :quickfix],
+       do: ResultListWorkflow.export(state, list, content)
 
   defp apply_match_action(state, :open, {:result_list, list, nil}, outcome),
     do: {:pending_open, ResultListWorkflow.open_all(state, list, outcome)}
@@ -1338,13 +1380,23 @@ defmodule MingaEditor.PickerUI do
     ]
   end
 
-  defp match_choices({_kind, _picker, count}) do
+  defp match_choices({kind, _picker, count}) do
     [
       {"Matches", "A", "Open all #{count} matches", "", "", false, {:picker, {:matches, :open}}},
       {"Matches", "E", "Export #{count} to a buffer", "", "", false,
        {:picker, {:matches, :export}}}
+    ] ++ quickfix_choice(kind)
+  end
+
+  @spec quickfix_choice(MatchEffect.kind()) :: [ActMenu.choice()]
+  defp quickfix_choice(kind) when kind in [:project_files, :directory_files] do
+    [
+      {"Matches", "Q", "Send matches to Quickfix", "", "", false,
+       {:picker, {:matches, :quickfix}}}
     ]
   end
+
+  defp quickfix_choice(_kind), do: []
 
   @spec current_match_context(state(), Item.t(), MatchEffect.kind()) :: :ok | :stale
   defp current_match_context(

@@ -8,9 +8,11 @@ package ui
 // Frames are [column, row, width, height] in cells.
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
@@ -26,6 +28,8 @@ type storyboardPart struct {
 	// Missing marks a part the semantic model says is on screen but the locator could not find in the cells, so
 	// the audit fails it instead of skipping the rules it would have measured.
 	Missing bool `json:"missing,omitempty"`
+	// Fold is "decoration" on a decoration fold's capsule, the only fold whose capsule the audit expects a count after.
+	Fold string `json:"fold,omitempty"`
 }
 
 // cellGrid is the drawn buffer as one cell per column: wide glyphs keep their first cell and leave an empty one after.
@@ -106,7 +110,125 @@ func storyboardParts(model Model, grid cellGrid) []storyboardPart {
 	if model.actMenu().Visible == 1 {
 		parts = append(parts, storyboardActMenuPart(model, grid))
 	}
+	parts = append(parts, storyboardFoldParts(model, grid)...)
 	return parts
+}
+
+// storyboardFoldParts finds the capsule, the closer and the count of every closed fold header a window shows. The
+// semantic row says it is a fold header and carries the tail's text and spans (storyboardFoldTail); the tail is found in
+// the cells by that text. A header the window shows whose tail is not in the cells (cut by the pane edge, say) is
+// reported missing.
+func storyboardFoldParts(model Model, grid cellGrid) []storyboardPart {
+	var parts []storyboardPart
+	used := map[[2]int]bool{}
+	for _, id := range model.windowOrder {
+		window := model.windows[id]
+		gutter, hasGutter := model.windowGutter(id)
+		_, height := model.windowRenderDimensions(window, hasGutter, gutter)
+		painted := model.windowVisibleRows(window, model.presentationSourceStart(window, height), height)
+		for _, row := range painted.rows {
+			tail, ok := storyboardFoldTail(row)
+			if !ok {
+				continue
+			}
+			x, y := findFoldTail(grid, tail.text, used)
+			for _, part := range tail.parts {
+				if x < 0 {
+					parts = append(parts, storyboardPart{Part: part.Part, Text: part.Text, Missing: true})
+					continue
+				}
+				part.Frame[0] += x
+				part.Frame[1] = y
+				parts = append(parts, part)
+			}
+			if x >= 0 {
+				used[[2]int{x, y}] = true
+			}
+		}
+	}
+	return parts
+}
+
+// foldTailParts is a closed fold header's tail as the BEAM composed it: its text from the capsule's first cell to the
+// end of the row, and its parts with columns counted from that cell.
+type foldTailParts struct {
+	text  string
+	parts []storyboardPart
+}
+
+// foldCountText matches a fold's count, "1 line" or "6 lines".
+var foldCountText = regexp.MustCompile(`^[0-9]+ lines?$`)
+
+// storyboardFoldTail reads a closed fold header's tail by span: the capsule is the tinted span that holds the row's last
+// ⋯ (foldCapsuleColumn), the count is the last span after it when its text is a count, and the closer, when the fold has
+// one, is every span between them. A window fold ends with its capsule or its closer; a decoration fold's row starts
+// with its capsule, which is marked so, and ends with its count.
+func storyboardFoldTail(row protocol.WindowRow) (foldTailParts, bool) {
+	start, ok := foldCapsuleColumn(row)
+	if !ok {
+		return foldTailParts{}, false
+	}
+	var capsule protocol.Span
+	var after []protocol.Span
+	for _, span := range row.Spans {
+		switch {
+		case span.StartCol == start && span.BG != 0:
+			capsule = span
+		case span.StartCol >= start && span.EndCol > span.StartCol:
+			after = append(after, span)
+		}
+	}
+	part := func(name string, first, last uint16) storyboardPart {
+		return storyboardPart{Part: name, Frame: [4]int{int(first - start), 0, int(last - first), 1},
+			Text: strings.TrimSpace(columnText(row.Text, int(first), int(last)))}
+	}
+	tail := foldTailParts{text: columnText(row.Text, int(start), displayWidth(row.Text))}
+	capsulePart := part("editor.foldCapsule", capsule.StartCol, capsule.EndCol)
+	if start == 0 {
+		capsulePart.Fold = "decoration"
+	}
+	tail.parts = append(tail.parts, capsulePart)
+	var count *protocol.Span
+	if n := len(after); n > 0 && foldCountText.MatchString(columnText(row.Text, int(after[n-1].StartCol), int(after[n-1].EndCol))) {
+		count, after = &after[n-1], after[:n-1]
+	}
+	if len(after) > 0 {
+		tail.parts = append(tail.parts, part("editor.foldCloser", after[0].StartCol, after[len(after)-1].EndCol))
+	}
+	if count != nil {
+		tail.parts = append(tail.parts, part("editor.foldCount", count.StartCol, count.EndCol))
+	}
+	return tail, capsule.EndCol > capsule.StartCol
+}
+
+// columnText is the text between two display columns.
+func columnText(text string, start, end int) string {
+	var out strings.Builder
+	column := 0
+	for _, r := range text {
+		if column >= start && column < end {
+			out.WriteRune(r)
+		}
+		column += displayWidth(string(r))
+	}
+	return out.String()
+}
+
+// findFoldTail is the first cell, row by row, where a fold's tail starts and no other fold's tail was found.
+func findFoldTail(grid cellGrid, tail string, used map[[2]int]bool) (int, int) {
+	for y := range grid {
+		for from := 0; from < len(grid[y]); {
+			x := grid.find(y, from, len(grid[y]), tail)
+			if x < 0 {
+				break
+			}
+			if !used[[2]int{x, y}] {
+				return x, y
+			}
+			from = x + 1
+		}
+	}
+	return -1, -1
 }
 
 func storyboardActMenuPart(model Model, grid cellGrid) storyboardPart {
@@ -426,5 +548,101 @@ func TestStoryboardWhichKeyKeepsLabelsWithSharedPrefixesOnTheirOwnRows(t *testin
 	}
 	if len(rows) != 2 || rows["Files ›"] != 2 || rows["Filetype ›"] != 1 {
 		t.Fatalf("label rows = %v, want Files in row 2 and Filetype in row 1", rows)
+	}
+}
+
+// The layout audit measures a closed fold's capsule and closer where the semantic row says they are; a header whose tail
+// the window does not draw is reported missing.
+func TestStoryboardFoldPartsFindTheCapsuleAndCloserOfEachClosedHeader(t *testing.T) {
+	header := "def merge(a, b) do  ⋯  end"
+	rows := []protocol.WindowRow{
+		{ID: 1, ContentHash: 1, BufferLine: 28, SourceLines: 1, Text: "@spec merge(t(), t()) :: t()"},
+		{ID: 2, ContentHash: 2, BufferLine: 29, SourceLines: 7, Kind: protocol.WindowRowFoldStart, Text: header,
+			Spans: append(foldTail(19, ""), protocol.Span{StartCol: 23, EndCol: 26, FG: 0xCA9EE6})},
+		{ID: 3, ContentHash: 3, BufferLine: 36, SourceLines: 1, Text: "@doc false"},
+	}
+	entries := []protocol.GutterEntry{{BufferLine: 28}, {BufferLine: 29, DisplayType: 1, FoldEndLine: 35}, {BufferLine: 36}}
+	model := applyTo(t, New(48, uint16(len(rows)+2), nil), beginFrame(1, 0), testThemeCommand(), commitFrame(1))
+	gutter := protocol.Gutter{WindowID: 7, ContentHeight: uint16(len(rows)), CursorLine: 28, LineNumberStyle: 1,
+		LineNumberWidth: 3, SignColWidth: 3, Entries: entries}
+	model.gutters = map[uint16]protocol.Gutter{7: gutter}
+	model.putWindow(protocol.WindowContent{ID: 7, Rows: rows})
+	grid := cellGrid{}
+	for _, line := range model.renderWindowRows(model.windows[7]) {
+		canvas := lipgloss.NewCanvas(48, 1).Compose(lipgloss.NewLayer(line))
+		row := make([]string, 48)
+		for x := range row {
+			row[x] = " "
+			if cell := canvas.CellAt(x, 0); cell != nil && cell.Content != "" {
+				row[x] = cell.Content
+			}
+		}
+		grid = append(grid, row)
+	}
+
+	parts := storyboardFoldParts(model, grid)
+	text := gutterRenderWidth(gutter)
+	want := []storyboardPart{
+		{Part: "editor.foldCapsule", Frame: [4]int{text + 19, 1, 3, 1}, Text: "⋯"},
+		{Part: "editor.foldCloser", Frame: [4]int{text + 23, 1, 3, 1}, Text: "end"},
+	}
+	if len(parts) != len(want) || parts[0] != want[0] || parts[1] != want[1] {
+		t.Fatalf("fold parts = %+v; want %+v", parts, want)
+	}
+
+	// A narrower pane cuts the tail off, so the parts the row promises are missing.
+	narrow := cellGrid{}
+	for _, row := range grid {
+		narrow = append(narrow, row[:text+21])
+	}
+	for _, part := range storyboardFoldParts(model, narrow) {
+		if !part.Missing {
+			t.Fatalf("a cut tail is found: %+v", part)
+		}
+	}
+}
+
+// A window fold's header keeps its closing word after the capsule, in its own colours, or ends with the capsule; only a
+// decoration fold's row, which starts with its capsule, draws a count. The audit finds each part where the row's spans
+// put it.
+func TestStoryboardFoldTailReadsTheCloserOrTheDecorationCount(t *testing.T) {
+	keyword := protocol.Span{StartCol: 23, EndCol: 26, FG: 0xCA9EE6}
+	for _, tc := range []struct {
+		name string
+		row  protocol.WindowRow
+		want []storyboardPart
+	}{
+		{"closer", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯  end",
+			Spans: append(foldTail(19, ""), keyword)},
+			[]storyboardPart{
+				{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯"},
+				{Part: "editor.foldCloser", Frame: [4]int{4, 0, 3, 1}, Text: "end"},
+			}},
+		{"capsule alone", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "def merge(a, b) do  ⋯ ",
+			Spans: foldTail(19, "")},
+			[]storyboardPart{{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯"}}},
+		{"decoration count", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: " ⋯  6 lines", Spans: foldTail(0, "6 lines")},
+			[]storyboardPart{
+				{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯", Fold: "decoration"},
+				{Part: "editor.foldCount", Frame: [4]int{4, 0, 7, 1}, Text: "6 lines"},
+			}},
+		{"closer alone", protocol.WindowRow{Kind: protocol.WindowRowFoldStart, Text: "a = [ ⋯ ]  ⋯  ]",
+			Spans: []protocol.Span{{StartCol: 10, EndCol: 13, FG: foldTestText, BG: foldTestCapsule}, {StartCol: 14, EndCol: 15}}},
+			[]storyboardPart{
+				{Part: "editor.foldCapsule", Frame: [4]int{0, 0, 3, 1}, Text: "⋯"},
+				{Part: "editor.foldCloser", Frame: [4]int{4, 0, 1, 1}, Text: "]"},
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tail, ok := storyboardFoldTail(tc.row)
+			if !ok || len(tail.parts) != len(tc.want) {
+				t.Fatalf("tail = %+v, %v; want %+v", tail, ok, tc.want)
+			}
+			for i, part := range tail.parts {
+				if part != tc.want[i] {
+					t.Fatalf("part %d = %+v; want %+v", i, part, tc.want[i])
+				}
+			}
+		})
 	}
 }

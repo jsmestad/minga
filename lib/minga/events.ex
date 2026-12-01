@@ -36,12 +36,15 @@ defmodule Minga.Events do
   | `:buffer_changed` | `BufferChangedEvent` | `buffer: pid(), source: EditSource.t(), sequence: ChangeLog.sequence()`  |
   | `:buffer_review_changed` | `BufferEvent` | `buffer, path`; review presentation changed without a text edit |
   | `:buffer_filetype_changed` | `BufferFiletypeChangedEvent` | `buffer: pid()` |
+  | `:buffer_syntax_changed` | `BufferSyntaxEvent` | `buffer: pid(), syntax: Syntax.t(), deltas: [EditDelta.t()] \| :unavailable` |
+  | `:buffer_conceals_changed` | `BufferConcealsChangedEvent` | `buffer: pid()`; the buffer placed or removed its tree-sitter conceals |
   | `:file_watcher_ready` | `Minga.FileWatcher.ReadyEvent` | `watcher: pid()` |
   | `:mode_changed`   | `ModeEvent`          | `old: atom(), new: atom()`        |
   | `:git_status_changed` | `GitStatusEvent` | `git_root, entries, branch, ahead, behind` plus cached `head_oid` and `last_commit_message` |
   | `:git_head_changed` | `GitHeadEvent` | `git_root, branch, head_oid`; a wakeup, not commit proof |
   | `:diagnostics_updated` | `DiagnosticsUpdatedEvent` | `uri: String.t(), source: atom()` |
   | `:lsp_status_changed` | `LspStatusEvent` | `name: atom(), status: atom(), uri: String.t() \| nil` |
+  | `:lsp_document_synced` | `Minga.LSP.DocumentSyncedEvent` | `context: DocumentContext.t(), semantic_token_legend`; a server's copy of a buffer's document advanced |
   | `:project_rebuilt` | `ProjectRebuiltEvent` | `root: String.t()` |
   | `:project_rebuild_failed` | `ProjectRebuildFailedEvent` | `root: String.t() \| nil, reason: String.t()` |
   | `:command_done`    | `CommandDoneEvent`    | `name: String.t(), exit_code: non_neg_integer()` |
@@ -143,6 +146,35 @@ defmodule Minga.Events do
             version: non_neg_integer() | nil,
             sequence: Minga.Buffer.ChangeLog.sequence()
           }
+  end
+
+  defmodule BufferSyntaxEvent do
+    @moduledoc """
+    Payload for `:buffer_syntax_changed` events.
+
+    The buffer publishes its accepted syntax (`Minga.Buffer.Syntax`) whenever a parse result, capture names, a completed parse, a cleared syntax or a reset changes it, never per edit. Its records describe the text at the syntax's sequence; `deltas` are the buffer's edits from that sequence to the buffer's sequence when it published, in edit order, or `:unavailable` when the buffer no longer keeps them. A subscriber carries the records through them to the text it has (`Minga.Buffer.Syntax.adopt/3`).
+    """
+
+    @enforce_keys [:buffer, :syntax, :deltas]
+    defstruct [:buffer, :syntax, :deltas]
+
+    @type t :: %__MODULE__{
+            buffer: pid(),
+            syntax: Minga.Buffer.Syntax.t(),
+            deltas: Minga.Buffer.Syntax.deltas()
+          }
+  end
+
+  defmodule BufferConcealsChangedEvent do
+    @moduledoc """
+    Payload for `:buffer_conceals_changed` events.
+
+    The buffer placed the tree-sitter conceals of a parse in its `:ts_conceal` decorations, or removed them. The decorations are the buffer's; a subscriber that shows the buffer draws a frame.
+    """
+    @enforce_keys [:buffer]
+    defstruct [:buffer]
+
+    @type t :: %__MODULE__{buffer: pid()}
   end
 
   defmodule ModeEvent do
@@ -387,12 +419,15 @@ defmodule Minga.Events do
           | :buffer_changed
           | :buffer_review_changed
           | :buffer_filetype_changed
+          | :buffer_syntax_changed
+          | :buffer_conceals_changed
           | :content_replaced
           | :mode_changed
           | :git_status_changed
           | :git_head_changed
           | :diagnostics_updated
           | :lsp_status_changed
+          | :lsp_document_synced
           | :tool_install_started
           | :tool_install_progress
           | :tool_install_complete
@@ -440,6 +475,8 @@ defmodule Minga.Events do
           | BufferCrashedEvent.t()
           | FileWrittenEvent.t()
           | BufferChangedEvent.t()
+          | BufferSyntaxEvent.t()
+          | BufferConcealsChangedEvent.t()
           | ModeEvent.t()
           | ToolMissingEvent.t()
           | ProjectRebuiltEvent.t()
@@ -449,6 +486,7 @@ defmodule Minga.Events do
           | GitHeadEvent.t()
           | DiagnosticsUpdatedEvent.t()
           | LspStatusEvent.t()
+          | Minga.LSP.DocumentSyncedEvent.t()
           | SupervisorRestartedEvent.t()
           | LogMessageEvent.t()
           | ExtensionRestartRequiredEvent.t()
@@ -578,6 +616,8 @@ defmodule Minga.Events do
   @spec broadcast(:buffer_crashed, BufferCrashedEvent.t()) :: :ok
   @spec broadcast(:buffer_changed, BufferChangedEvent.t()) :: :ok
   @spec broadcast(:buffer_filetype_changed, BufferFiletypeChangedEvent.t()) :: :ok
+  @spec broadcast(:buffer_syntax_changed, BufferSyntaxEvent.t()) :: :ok
+  @spec broadcast(:buffer_conceals_changed, BufferConcealsChangedEvent.t()) :: :ok
   @spec broadcast(:mode_changed, ModeEvent.t()) :: :ok
   @spec broadcast(:tool_missing, ToolMissingEvent.t()) :: :ok
   @spec broadcast(:project_rebuilt, ProjectRebuiltEvent.t()) :: :ok
@@ -587,6 +627,7 @@ defmodule Minga.Events do
   @spec broadcast(:git_head_changed, GitHeadEvent.t()) :: :ok
   @spec broadcast(:diagnostics_updated, DiagnosticsUpdatedEvent.t()) :: :ok
   @spec broadcast(:lsp_status_changed, LspStatusEvent.t()) :: :ok
+  @spec broadcast(:lsp_document_synced, Minga.LSP.DocumentSyncedEvent.t()) :: :ok
   @spec broadcast(:supervisor_restarted, SupervisorRestartedEvent.t()) :: :ok
   @spec broadcast(:log_message, LogMessageEvent.t()) :: :ok
   @spec broadcast(:extension_restart_required, ExtensionRestartRequiredEvent.t()) :: :ok

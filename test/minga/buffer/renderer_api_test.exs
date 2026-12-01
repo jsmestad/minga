@@ -520,36 +520,37 @@ defmodule Minga.Buffer.RendererAPITest do
              )
   end
 
-  # Replacing the whole document from a file records no deltas, so the
-  # renderer must be told to rebuild its line lineage instead of being handed
-  # an empty change list for content it has never seen.
+  # Opening another file into the buffer records no deltas: the renderer has never seen a text to follow from,
+  # so it is told to rebuild its line lineage instead of being handed an empty change list.
+  # A reload knows the text before and after it, so the renderer follows it as an edit (#4475).
   @tag :tmp_dir
-  test "replacing content from disk requires the renderer to rebuild its lineage",
+  test "opening another file requires the renderer to rebuild its lineage, and a reload is an edit",
        %{tmp_dir: dir} do
     path = Path.join(dir, "notes.md")
     other = Path.join(dir, "other.md")
     File.write!(path, "one\ntwo\n")
     File.write!(other, "a\nb\nc\nd\ne\n")
 
-    replacements = [
-      reload: fn buffer ->
-        File.write!(path, "one\ntwo\nthree\nfour\n")
-        Buffer.reload(buffer)
-      end,
-      open: fn buffer -> Buffer.open(buffer, other) end
-    ]
+    opened = start_supervised!({Buffer, file_path: path}, id: :open)
+    before = Buffer.renderer_consume(opened)
+    assert :ok = Buffer.open(opened, other)
 
-    for {operation, replace} <- replacements do
-      buffer = start_supervised!({Buffer, file_path: path}, id: operation)
-      before = Buffer.renderer_consume(buffer)
+    assert %RendererConsume{changes: :reset_required} =
+             consumed = Buffer.renderer_consume(opened)
 
-      assert :ok = replace.(buffer)
+    assert consumed.change_sequence > before.change_sequence
+    assert consumed.line_count != before.line_count
 
-      assert %RendererConsume{changes: :reset_required} =
-               consumed = Buffer.renderer_consume(buffer)
+    reloaded = start_supervised!({Buffer, file_path: path}, id: :reload)
+    before = Buffer.renderer_consume(reloaded)
+    File.write!(path, "one\ntwo\nthree\nfour\n")
+    assert :ok = Buffer.reload(reloaded)
 
-      assert consumed.change_sequence > before.change_sequence, "#{operation} kept the sequence"
-      assert consumed.line_count != before.line_count
-    end
+    assert %RendererConsume{changes: {:ok, [delta]}} =
+             consumed = Buffer.renderer_consume(reloaded)
+
+    assert consumed.change_sequence == before.change_sequence + 1
+    assert delta.inserted_text == "three\nfour\n"
+    assert consumed.line_count == before.line_count + 2
   end
 end

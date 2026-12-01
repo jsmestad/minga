@@ -2,72 +2,50 @@ defmodule MingaEditor.UI.Highlight do
   @moduledoc """
   Stores and queries tree-sitter highlight state for a buffer.
 
-  Holds the parser's capture names, its per-line highlight records in a `Minga.Language.Highlight.LineSpans` store, the theme and the face registry. Every query is addressed by line: `styles_for_line/5` and `styles_for_visible_lines/4` split lines into styled segments for rendering, `comment_ranges_for_line/4` finds the comment captures on a line, `scope_at/4` classifies a position as code, string or comment, and `captures_starting_on_line/4` lists the spans that start on a line. Each reads a line's own records, so its cost follows the line, not the lines before it.
+  Holds the buffer's parser-derived syntax, a `Minga.Buffer.Syntax` with the parser's capture names and its per-line highlight records, together with the theme and the face registry, and, in the renderer, the buffer's semantic token layer. Every query is addressed by line: `styles_for_line/4` and `styles_for_visible_lines/4` split lines into styled segments for rendering, `comment_ranges_for_line/3` finds the comment captures on a line, `scope_at/3` classifies a position as code, string or comment, and `captures_starting_on_line/2` lists the parser's spans that start on a line. Each reads a line's own records, so its cost follows the line, not the lines before it.
 
   ## The line store
 
-  `put_line_spans/3` keeps the records of one parse result. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and a result is compared line by line only when it was parsed from that sequence. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`.
+  The buffer process owns its syntax and decides which parse result is current; the Editor keeps this presentation copy. The store matches one buffer change sequence: `apply_buffer_change/3` carries it through each edit, and `adopt/3` takes each publication of the buffer's syntax, carried through the buffer's edits since it to the copy's sequence and compared line by line, so only lines whose records changed are stamped. A publication ahead of the copy is held until the copy has followed the edits up to it. `cursor/1` and `lines_changed_since/2` tell a renderer which lines may paint differently since it last looked. A snippet or a review side, which has no buffer behind it, takes its one result with `put_snippet_lines/2`. `Minga.Buffer.Syntax` owns these transitions.
 
-  Until semantic tokens move into a store of their own (#4475, slice 4), `compose_semantic_layer/2` keeps the semantic spans by absolute byte offset with a small index of their long spans, and the line painters add the ones that overlap the line. Any change to them makes every line a candidate.
+  ## The semantic layer
 
-  ## Finding the semantic spans on a line
-
-  The semantic spans are sorted by start byte, but their end bytes are not ordered. The index records the semantic spans wider than 128 bytes with a running maximum of their end bytes. A lookup of the byte range `[a, b)` reads two places. Short spans that reach `a` start after `a - 128`, so a binary search by start finds them. Long spans that reach `a` start at or after the first long span whose running maximum end passes `a`. The lookup walks forward from both points and merges the two in tuple order, so its work follows the spans near the range, not the spans before it.
+  Semantic tokens from a language server are a second line store, a `MingaEditor.UI.Highlight.SemanticLayer` with its own capture names, which `MingaEditor.State.LSP` keeps per buffer. The renderer attaches it with `with_semantic/2`. The painters read a line's records from both stores, the parser's first, and resolve each record's capture name in the names of the store it came from. Semantic records are at `Minga.LSP.SemanticTokens.layer/0`, above every parser layer at any depth of embedded language, so they win where they overlap. `cursor/1` and `lines_changed_since/2` cover both stores, so a token result that changes three lines makes three candidates. `scope_at/3` and `captures_starting_on_line/2` read the parser's records only.
   """
 
   alias Minga.Core.Face
   alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.LineSpans
   alias Minga.Language.Highlight.LineSpans.Record
-  alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
   alias MingaEditor.UI.Face.Registry, as: FaceRegistry
+  alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.UI.Theme
 
-  @long_span_bytes 128
-
-  @enforce_keys [:capture_names, :theme, :face_registry]
+  @enforce_keys [:syntax, :theme, :face_registry]
   defstruct [
-    :capture_names,
+    :syntax,
     :theme,
     :face_registry,
-    :parser_correlation,
-    :completed_parse,
-    syntax: nil,
-    syntax_sequence: 0,
-    syntax_identity: nil,
-    syntax_result: 0,
-    semantic: nil
+    semantic: nil,
+    pending: nil
   ]
 
-  @typep span_tuple :: tuple()
-  # The tuple positions of the spans wider than @long_span_bytes, in tuple order, and the running maximum of their
-  # end bytes.
-  @typep span_index :: {long_positions :: tuple(), long_max_ends :: tuple()}
-  # The semantic spans of a composed highlight, apart from the parser's, with the parser's own capture names.
-  @typep semantic_layer ::
-           {identity :: non_neg_integer(), parser_names :: tuple(), spans :: span_tuple(),
-            span_index()}
   @typedoc "Highlight state for a buffer."
   @type t :: %__MODULE__{
-          capture_names: tuple(),
+          syntax: Syntax.t(),
           theme: Theme.syntax(),
           face_registry: FaceRegistry.t(),
-          parser_correlation: EventCorrelation.t() | nil,
-          completed_parse: EventCorrelation.t() | nil,
-          syntax: LineSpans.t() | nil,
-          syntax_sequence: Minga.Buffer.ChangeLog.sequence(),
-          syntax_identity: reference() | nil,
-          syntax_result: non_neg_integer(),
-          semantic: semantic_layer() | nil
+          semantic: SemanticLayer.t() | nil,
+          pending: {Syntax.t(), Syntax.deltas()} | nil
         }
 
   @typedoc """
-  What a renderer last painted from: the line store's identity and revision, the semantic spans' identity, and whether there was any span at all (`has_line_spans?/1`, which decides which TODO markers every line paints). Opaque; compare it only through `lines_changed_since/2`.
+  What a renderer last painted from: each line store's identity and revision, the parser's and the semantic layer's, and whether there was any span at all (`has_line_spans?/1`, which decides which TODO markers every line paints). Opaque; compare it only through `lines_changed_since/2`.
   """
   @opaque cursor ::
-            {reference() | nil, LineSpans.revision(), semantic :: non_neg_integer() | nil,
-             any_spans :: boolean()}
+            {reference() | nil, LineSpans.revision(), semantic :: reference() | nil,
+             LineSpans.revision(), any_spans :: boolean()}
 
   @typedoc "Style resolver: a function that maps capture names to Face structs."
   @type style_resolver :: (String.t() -> Face.t())
@@ -81,7 +59,7 @@ defmodule MingaEditor.UI.Highlight do
   @typedoc "Reads the text of a buffer line without its newline, or returns `nil` past the last line."
   @type line_text :: (non_neg_integer() -> String.t() | nil)
 
-  @typedoc "A span that starts on a line: its start column and byte width, and its capture name."
+  @typedoc "A parser span that starts on a line: its start column and byte width, and its capture name."
   @type line_capture :: {start_col :: non_neg_integer(), width :: non_neg_integer(), String.t()}
 
   @doc "Creates an empty highlight state with the default theme."
@@ -101,13 +79,7 @@ defmodule MingaEditor.UI.Highlight do
   def new(syntax) when is_map(syntax) do
     registry = FaceRegistry.from_syntax(syntax)
 
-    %__MODULE__{
-      capture_names: {},
-      theme: syntax,
-      face_registry: registry,
-      parser_correlation: nil,
-      completed_parse: nil
-    }
+    %__MODULE__{syntax: Syntax.new(), theme: syntax, face_registry: registry}
   end
 
   @doc "Creates an empty highlight state using the syntax map from a `MingaEditor.UI.Theme.t()` struct."
@@ -115,79 +87,28 @@ defmodule MingaEditor.UI.Highlight do
   def from_theme(%MingaEditor.UI.Theme{} = theme) do
     registry = FaceRegistry.from_theme(theme)
 
-    %__MODULE__{
-      capture_names: {},
-      theme: theme.syntax,
-      face_registry: registry,
-      parser_correlation: nil,
-      completed_parse: nil
-    }
+    %__MODULE__{syntax: Syntax.new(), theme: theme.syntax, face_registry: registry}
   end
 
-  @doc "Stores the manager-owned correlation for parser events targeting this presentation."
-  @spec correlate(t(), EventCorrelation.t()) :: t()
-  def correlate(%__MODULE__{} = highlight, %EventCorrelation{} = correlation) do
-    %{highlight | parser_correlation: correlation}
-  end
+  @doc "Returns the buffer's parser-derived syntax this highlight paints from."
+  @spec syntax(t()) :: Syntax.t()
+  def syntax(%__MODULE__{syntax: syntax}), do: syntax
 
-  @doc """
-  Records that the parser finished the parse `correlation` names: every result of that parse has been applied.
-  """
-  @spec complete_parse(t(), EventCorrelation.t()) :: t()
-  def complete_parse(%__MODULE__{} = highlight, %EventCorrelation{} = correlation) do
-    %{highlight | parser_correlation: correlation, completed_parse: correlation}
-  end
+  @doc "Returns the parser's capture names, indexed by capture id. `{}` until the parser sends them."
+  @spec capture_names(t()) :: tuple()
+  def capture_names(%__MODULE__{syntax: syntax}), do: Syntax.capture_names(syntax)
 
   @doc """
   Returns whether the newest parse this presentation has heard from is complete, so no fold ranges, conceals or
   symbols of it are still on their way.
   """
   @spec parse_settled?(t()) :: boolean()
-  def parse_settled?(%__MODULE__{
-        parser_correlation: %EventCorrelation{} = newest,
-        completed_parse: newest
-      }),
-      do: true
-
-  def parse_settled?(%__MODULE__{}), do: false
-
-  @doc "Returns whether an event belongs to the current generation and is not stale."
-  @spec accepts_correlation?(t(), EventCorrelation.t()) :: boolean()
-  def accepts_correlation?(
-        %__MODULE__{
-          parser_correlation: %EventCorrelation{generation: generation, version: current}
-        },
-        %EventCorrelation{generation: generation, version: version}
-      ),
-      do: version >= current
-
-  def accepts_correlation?(%__MODULE__{}, %EventCorrelation{}), do: false
-
-  @doc "Advances the accepted parser correlation after applying an event."
-  @spec accept_correlation(t(), EventCorrelation.t()) :: t()
-  def accept_correlation(%__MODULE__{} = highlight, %EventCorrelation{} = correlation) do
-    %{highlight | parser_correlation: correlation}
-  end
-
-  @doc """
-  Resets only parser-version correlation while preserving its registration generation.
-
-  A restarted parser counts versions from 1 again, so the completed parse is forgotten too: a new parse that reuses
-  its version is not settled until it completes.
-  """
-  @spec reset_parser_version(t()) :: t()
-  def reset_parser_version(
-        %__MODULE__{parser_correlation: %EventCorrelation{} = correlation} = highlight
-      ) do
-    %{highlight | parser_correlation: %{correlation | version: 0}, completed_parse: nil}
-  end
-
-  def reset_parser_version(%__MODULE__{} = highlight), do: highlight
+  def parse_settled?(%__MODULE__{syntax: syntax}), do: Syntax.parse_settled?(syntax)
 
   @doc """
   Rebuilds the theme and face registry from a new `MingaEditor.UI.Theme.t()`.
 
-  Preserves the line store and `capture_names` (which are
+  Preserves the syntax (capture names and line store, which are
   theme-independent) while swapping the color mapping. Used when the editor
   theme changes so existing tree-sitter highlights re-render with the new
   palette instead of the stale one baked into the old `face_registry`.
@@ -206,34 +127,33 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns a render cache fingerprint without reading any line.
 
-  Every accepted result changes it, including an identical one, and so does a change of the semantic spans. Names, palette, face overrides, and parser correlation keep their existing invalidation behavior. A buffer change that only moves the store's lines leaves it alone: `lines_changed_since/2` reports those lines.
+  Every accepted result changes it, including an identical one, and so does every semantic result the attached layer installed, or attaching or removing a layer. Names, palette, face overrides, and parser correlation keep their existing invalidation behavior. A buffer change that only moves a store's lines leaves it alone: `lines_changed_since/2` reports those lines.
   """
   @spec fingerprint(t()) :: non_neg_integer()
   def fingerprint(%__MODULE__{} = hl) do
     :erlang.phash2(
-      {hl.capture_names, hl.theme, hl.face_registry, hl.parser_correlation, hl.syntax_identity,
-       hl.syntax_result, semantic_identity(hl)}
+      {hl.theme, hl.face_registry, Syntax.fingerprint_term(hl.syntax),
+       semantic_result(hl.semantic)}
     )
   end
+
+  @spec semantic_result(SemanticLayer.t() | nil) :: {reference() | nil, pos_integer()} | nil
+  defp semantic_result(nil), do: nil
+  defp semantic_result(%SemanticLayer{identity: identity, result: result}), do: {identity, result}
 
   @doc """
   Returns a fingerprint of what turns capture ids into faces: the theme, the face registry and the parser's capture names.
 
-  New spans change which text a face applies to, which rows can detect one by one. A new theme, registry or set of names changes what an unchanged line's records look like, and a row cannot detect that from its own text and records. The semantic layer's names are left out: they change whenever the tokens do, which makes every line a candidate (`lines_changed_since/2`) instead.
+  New spans change which text a face applies to, which rows can detect one by one. A new theme, registry or set of names changes what an unchanged line's records look like, and a row cannot detect that from its own text and records. The semantic layer's names are left out: they only grow, so an id keeps its name, and a record with a new name is on a line its result stamped.
   """
   @spec palette_fingerprint(t()) :: non_neg_integer()
   def palette_fingerprint(%__MODULE__{theme: theme, face_registry: face_registry} = hl),
-    do: :erlang.phash2({theme, face_registry, parser_names(hl)})
-
-  @spec parser_names(t()) :: tuple()
-  defp parser_names(%__MODULE__{semantic: {_identity, names, _spans, _index}}), do: names
-  defp parser_names(%__MODULE__{capture_names: names}), do: names
+    do: :erlang.phash2({theme, face_registry, capture_names(hl)})
 
   @doc "Stores capture names from a `highlight_names` event."
   @spec put_names(t(), [String.t()]) :: t()
-  def put_names(%__MODULE__{} = hl, names) when is_list(names) do
-    %{hl | capture_names: List.to_tuple(names)}
-  end
+  def put_names(%__MODULE__{} = hl, names) when is_list(names),
+    do: put_syntax(hl, Syntax.put_names(hl.syntax, names))
 
   @doc """
   Stores the per-line records of the one highlight result of a text no buffer holds: a snippet in a hover or a chat message, or one side of a diff review.
@@ -242,70 +162,76 @@ defmodule MingaEditor.UI.Highlight do
   """
   @spec put_snippet_lines(t(), LineSpans.lines()) :: t()
   def put_snippet_lines(%__MODULE__{} = hl, lines) when is_tuple(lines),
-    do: %{
-      hl
-      | syntax: LineSpans.reset(LineSpans.new(0), lines),
-        syntax_identity: make_ref(),
-        syntax_result: hl.syntax_result + 1
-    }
+    do: put_syntax(hl, Syntax.put_snippet_lines(hl.syntax, lines))
 
   @doc """
-  Adds a buffer's semantic token spans to the highlight a renderer paints from, beside the parser's line store.
+  Attaches a buffer's semantic token layer to the highlight a renderer paints from, beside the parser's line store, or removes it with `nil`.
 
-  The semantic names join the parser's (a name both use keeps the parser's id), and the spans are kept by absolute byte offset with their own index, which the line painters read. Takes `{version, names, spans}` or `{names, spans}`.
+  Neither store is copied or re-encoded: the painters read both, and resolve a semantic record's capture in the layer's own names.
   """
-  @spec compose_semantic_layer(t(), {non_neg_integer(), tuple(), tuple()} | {tuple(), tuple()}) ::
-          t()
-  def compose_semantic_layer(%__MODULE__{} = hl, {_version, names, spans}),
-    do: compose_semantic_layer(hl, {names, spans})
+  @spec with_semantic(t(), SemanticLayer.t() | nil) :: t()
+  def with_semantic(%__MODULE__{} = hl, semantic)
+      when is_struct(semantic, SemanticLayer) or is_nil(semantic),
+      do: %{hl | semantic: semantic}
 
-  def compose_semantic_layer(%__MODULE__{} = hl, {names, spans})
-      when is_tuple(names) and is_tuple(spans) do
-    parser_names = parser_names(hl)
+  @doc "Returns the parser's fold ranges of the buffer, line numbers in the text the copy describes (`Minga.Buffer.Syntax.folds/1`)."
+  @spec fold_ranges(t()) :: [Minga.Editing.Fold.Range.t()]
+  def fold_ranges(%__MODULE__{syntax: syntax}), do: Syntax.folds(syntax)
 
-    {capture_names, semantic_to_merged_ids} =
-      merge_capture_names(Tuple.to_list(parser_names), Tuple.to_list(names))
+  @doc "Starts a new copy at the buffer change `previous`, the copy it replaces, last heard (`Minga.Buffer.Syntax.continue_from/2`). A copy that already heard a change keeps its own."
+  @spec continue_from(t(), t()) :: t()
+  def continue_from(
+        %__MODULE__{syntax: %Syntax{folds_sequence: nil} = syntax} = hl,
+        %__MODULE__{} = previous
+      ),
+      do: %{hl | syntax: Syntax.continue_from(syntax, previous.syntax)}
 
-    semantic_spans =
-      spans
-      |> Tuple.to_list()
-      |> Enum.map(fn %Span{capture_id: id} = span ->
-        %{span | capture_id: elem(semantic_to_merged_ids, id)}
-      end)
-      |> Enum.sort_by(& &1.start_byte)
+  def continue_from(%__MODULE__{} = hl, %__MODULE__{}), do: hl
 
-    semantic =
-      {:erlang.phash2({names, spans}), parser_names, List.to_tuple(semantic_spans),
-       index_spans(semantic_spans)}
+  @doc "Returns whether a completed parse settled the fold ranges (`Minga.Buffer.Syntax.folds_settled?/1`)."
+  @spec folds_settled?(t()) :: boolean()
+  def folds_settled?(%__MODULE__{syntax: syntax}), do: Syntax.folds_settled?(syntax)
 
-    %{hl | capture_names: capture_names, semantic: semantic}
+  @doc """
+  Carries the line store and the parser's fold ranges through one buffer change, numbered `sequence`.
+
+  A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives. The emptied store no longer has a line for each line of the text, so it takes a new identity and `lines_changed_since/2` reports every line.
+  """
+  @spec apply_buffer_change(t(), EditDelta.t() | nil, Minga.Buffer.ChangeLog.sequence()) :: t()
+  def apply_buffer_change(%__MODULE__{} = hl, delta, sequence) do
+    hl
+    |> put_syntax(Syntax.apply_buffer_change(hl.syntax, delta, sequence))
+    |> adopt_pending()
   end
 
   @doc """
-  Carries the line store through one buffer change, numbered `sequence`.
+  Adopts a publication of the buffer's syntax, with `deltas`, the buffer's edits since the publication's sequence when it published (`Minga.Buffer.Syntax.adopt/3`).
 
-  A change the store already reflects, because a result parsed from it or from later text arrived first, is skipped. A change with no delta (a replaced document, a batch, an undo too large to describe) cannot say which line moved where, so it drops every line's records and lines paint without syntax until the next result arrives.
+  The copy decides nothing about which result is current: the buffer did. A publication ahead of the copy, because a `:buffer_changed` the buffer queued before it has not reached the copy yet, is held and adopted when `apply_buffer_change/3` brings the copy up to it, or dropped if the copy passes the edits it carries. A publication the copy cannot align leaves the copy as it is. A newer publication replaces a held one.
   """
-  @spec apply_buffer_change(t(), EditDelta.t() | nil, Minga.Buffer.ChangeLog.sequence()) :: t()
-  def apply_buffer_change(%__MODULE__{syntax_sequence: seen} = hl, _delta, sequence)
-      when sequence <= seen,
-      do: hl
+  @spec adopt(t(), Syntax.t(), Syntax.deltas()) :: t()
+  def adopt(%__MODULE__{} = hl, %Syntax{} = publication, deltas) do
+    case Syntax.adopt(hl.syntax, publication, deltas) do
+      {:adopted, syntax} -> %{hl | syntax: syntax, pending: nil}
+      :ahead -> %{hl | pending: {publication, deltas}}
+      :unaligned -> %{hl | pending: nil}
+    end
+  end
 
-  def apply_buffer_change(%__MODULE__{syntax: nil} = hl, _delta, sequence),
-    do: %{hl | syntax_sequence: sequence}
+  @spec adopt_pending(t()) :: t()
+  defp adopt_pending(%__MODULE__{pending: nil} = hl), do: hl
 
-  def apply_buffer_change(%__MODULE__{syntax: %LineSpans{} = store} = hl, nil, sequence),
-    do: %{hl | syntax: LineSpans.reset(store, {}), syntax_sequence: sequence}
-
-  def apply_buffer_change(%__MODULE__{syntax: %LineSpans{} = store} = hl, delta, sequence),
-    do: %{hl | syntax: splice_through(store, delta), syntax_sequence: sequence}
+  defp adopt_pending(%__MODULE__{pending: {publication, deltas}} = hl),
+    do: adopt(hl, publication, deltas)
 
   @doc """
   Returns the highlight a frame of the text at buffer change `sequence` paints from, without changing this one.
 
   The buffer events that move the line store can reach the Editor after a frame of the edited text is built. Painting that frame from the store as it is would give the lines below an inserted or deleted line another line's records. `edits` returns the edits between two sequences, `(from, to]` in edit order, or `:unavailable`. When the store is behind `sequence`, the result's store is the one `apply_buffer_change/3` will produce from those edits. When they are unavailable, or the store is ahead, the result has no records at all and paints lines without syntax.
 
-  The result keeps this highlight's `syntax_sequence`, so `syntax_matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep.
+  An attached semantic layer is projected the same way from its own sequence (`MingaEditor.UI.Highlight.SemanticLayer.following/3`). A layer that cannot be placed on the text, because the edits since it are unavailable or it is ahead of the text, is detached for this frame: the frame paints the parser's records alone, and `matches?/2` then depends on the parser's store only. So a semantic layer that no edit or result brings forward can never hold back the parser's restyles, and no semantic record is ever painted on lines it was not converted or carried for. The detached frame's cursor has no semantic identity, so when the layer is attached again every line is compared.
+
+  The result keeps this highlight's store sequence and the layer's sequence, so `matches?/2` still says the stored highlight has not followed the edits: it is for painting only, and its cursor is never one a renderer should keep.
   """
   @spec following(
           t(),
@@ -313,215 +239,112 @@ defmodule MingaEditor.UI.Highlight do
           (Minga.Buffer.ChangeLog.sequence(), Minga.Buffer.ChangeLog.sequence() ->
              {:ok, [EditDelta.t()]} | :unavailable)
         ) :: t()
-  def following(%__MODULE__{syntax: nil} = hl, _sequence, _edits), do: hl
-  def following(%__MODULE__{syntax_sequence: sequence} = hl, sequence, _edits), do: hl
-
-  def following(
-        %__MODULE__{syntax: %LineSpans{} = store, syntax_sequence: from} = hl,
-        sequence,
-        edits
-      )
-      when sequence > from do
-    case edits.(from, sequence) do
-      {:ok, deltas} -> %{hl | syntax: Enum.reduce(deltas, store, &splice_through(&2, &1))}
-      :unavailable -> without_records(hl)
-    end
+  def following(%__MODULE__{} = hl, sequence, edits) do
+    hl
+    |> put_syntax(Syntax.following(hl.syntax, sequence, edits))
+    |> follow_semantic(sequence, edits)
   end
 
-  def following(%__MODULE__{} = hl, _sequence, _edits), do: without_records(hl)
+  @spec follow_semantic(t(), Minga.Buffer.ChangeLog.sequence(), SemanticLayer.edits()) :: t()
+  defp follow_semantic(%__MODULE__{semantic: nil} = hl, _sequence, _edits), do: hl
 
-  # The edit's own splices, one delta at a time, as the buffer events carry them.
-  @spec splice_through(LineSpans.t(), EditDelta.t()) :: LineSpans.t()
-  defp splice_through(store, delta), do: LineSpans.edit(store, delta)
+  defp follow_semantic(%__MODULE__{semantic: %SemanticLayer{} = layer} = hl, sequence, edits),
+    do: %{hl | semantic: SemanticLayer.following(layer, sequence, edits)}
 
-  # No records and no store identity, so nothing is painted from another line and no cursor matches a real store.
-  @spec without_records(t()) :: t()
-  defp without_records(hl), do: %{hl | syntax: LineSpans.new(0), syntax_identity: nil}
-
-  @doc """
-  Stores the per-line records of one parse result, sliced by `Minga.Parser.Protocol`.
-
-  The correlation's sequence says which text the parse read. A result for the text the store matches is compared line by line. A result for later text than the store has seen is taken whole, every line stamped, and the store adopts its sequence, so the buffer changes up to it that arrive afterwards are skipped. A result for earlier text is dropped. The first result always replaces an empty store, stamping every line.
-  """
-  @spec put_line_spans(t(), EventCorrelation.t(), LineSpans.lines()) :: t()
-  def put_line_spans(%__MODULE__{syntax_sequence: seen} = hl, %EventCorrelation{sequence: seq}, _)
-      when seq < seen,
-      do: hl
-
-  def put_line_spans(%__MODULE__{syntax: nil} = hl, %EventCorrelation{sequence: seq}, lines)
-      when is_tuple(lines),
-      do:
-        put_syntax(
-          %{hl | syntax_identity: make_ref()},
-          LineSpans.reset(LineSpans.new(0), lines),
-          seq
-        )
-
-  def put_line_spans(
-        %__MODULE__{syntax: %LineSpans{} = store, syntax_sequence: seq} = hl,
-        %EventCorrelation{sequence: seq},
-        lines
-      )
-      when is_tuple(lines),
-      do: put_syntax(hl, LineSpans.replace(store, lines), seq)
-
-  def put_line_spans(
-        %__MODULE__{syntax: %LineSpans{} = store} = hl,
-        %EventCorrelation{sequence: seq},
-        lines
-      )
-      when is_tuple(lines),
-      do: put_syntax(hl, LineSpans.reset(store, lines), seq)
+  @spec put_syntax(t(), Syntax.t()) :: t()
+  defp put_syntax(%__MODULE__{} = hl, %Syntax{} = syntax), do: %{hl | syntax: syntax}
 
   @doc """
-  Withdraws every syntax highlight of the parser registration `generation`, whatever text the store describes.
+  Returns whether the highlight describes the text at buffer change `sequence`: the parser's line store, and an attached semantic layer, have followed every change up to it. With no store yet it does, because it paints nothing.
 
-  The parser manager sends this for a buffer it holds out of parsing because the parser died on it. Unlike a parse result it carries no text to compare with the store, so neither the change sequence nor the parser version can make it stale: every line's records go, the result counter advances so render caches see a new result, every line is repainted (the highlight loses its last span), and the store keeps its sequence so the next real result is accepted or dropped by the usual rules. The parse counts as settled, since nothing more is coming for it. A highlight correlated with another generation, such as a buffer registered again with another language, is left alone (`:foreign`).
+  A semantic layer that is behind can only stay attached in a frame's highlight when `following/3` projected it through the edits since; that wait ends when the buffer events reach it. A layer that cannot be projected is detached by `following/3`, so it never defers the parser's restyles.
   """
-  @spec clear_syntax(t(), EventCorrelation.generation()) :: {:ok, t()} | :foreign
-  def clear_syntax(
-        %__MODULE__{parser_correlation: %EventCorrelation{generation: generation} = correlation} =
-          hl,
-        generation
-      ) do
-    {:ok, %{clear_line_store(hl) | completed_parse: correlation}}
-  end
+  @spec matches?(t(), Minga.Buffer.ChangeLog.sequence()) :: boolean()
+  def matches?(%__MODULE__{semantic: nil} = hl, sequence),
+    do: Syntax.matches?(hl.syntax, sequence)
 
-  def clear_syntax(%__MODULE__{}, _generation), do: :foreign
-
-  @spec clear_line_store(t()) :: t()
-  defp clear_line_store(%__MODULE__{syntax: nil} = hl),
-    do: %{hl | syntax_result: hl.syntax_result + 1}
-
-  defp clear_line_store(%__MODULE__{syntax: %LineSpans{} = store} = hl),
-    do: put_syntax(hl, LineSpans.reset(store, {}), hl.syntax_sequence)
-
-  @spec put_syntax(t(), LineSpans.t(), Minga.Buffer.ChangeLog.sequence()) :: t()
-  defp put_syntax(hl, store, sequence),
-    do: %{hl | syntax: store, syntax_sequence: sequence, syntax_result: hl.syntax_result + 1}
-
-  @doc "Returns whether the line store describes the text at buffer change `sequence`. With no store yet it does, because it paints nothing."
-  @spec syntax_matches?(t(), Minga.Buffer.ChangeLog.sequence()) :: boolean()
-  def syntax_matches?(%__MODULE__{syntax: nil}, _sequence), do: true
-  def syntax_matches?(%__MODULE__{syntax_sequence: sequence}, sequence), do: true
-  def syntax_matches?(%__MODULE__{}, _sequence), do: false
+  def matches?(%__MODULE__{semantic: %SemanticLayer{} = layer} = hl, sequence),
+    do: Syntax.matches?(hl.syntax, sequence) and SemanticLayer.matches?(layer, sequence)
 
   @doc "Returns the point a renderer paints from now, for a later `lines_changed_since/2`."
   @spec cursor(t()) :: cursor()
-  def cursor(%__MODULE__{syntax: nil} = hl),
-    do: {nil, 0, semantic_identity(hl), has_line_spans?(hl)}
+  def cursor(%__MODULE__{} = hl) do
+    {semantic_identity, semantic_revision} = semantic_point(hl.semantic)
 
-  def cursor(%__MODULE__{syntax: %LineSpans{} = store} = hl),
-    do:
-      {hl.syntax_identity, LineSpans.revision(store), semantic_identity(hl), has_line_spans?(hl)}
+    {Syntax.identity(hl.syntax), Syntax.revision(hl.syntax), semantic_identity, semantic_revision,
+     has_line_spans?(hl)}
+  end
+
+  @spec semantic_point(SemanticLayer.t() | nil) :: {reference() | nil, LineSpans.revision()}
+  defp semantic_point(nil), do: {nil, 0}
+
+  defp semantic_point(%SemanticLayer{identity: identity, store: store}),
+    do: {identity, LineSpans.revision(store)}
 
   @doc """
   Returns the lines that may paint differently than they did at `cursor`, ascending, or `:all`.
 
-  A line is reported when a result or an edit stamped it since. Every line is reported for a `nil` cursor, a cursor from another store, when the semantic spans changed, or when the highlight gained its first span or lost its last one: with no span at all every TODO marker is painted, with any span only those in comments. The list can hold lines whose records did not change; it never misses one that did.
+  A line is reported when a result or an edit stamped it since, in the parser's store or in the semantic layer. Every line is reported for a `nil` cursor, a cursor from another parser store or another semantic layer (one attached, removed or created anew), or when the highlight gained its first span or lost its last one: with no span at all every TODO marker is painted, with any span only those in comments. The list can hold lines whose records did not change; it never misses one that did.
   """
   @spec lines_changed_since(t(), cursor() | nil) :: [non_neg_integer()] | :all
   def lines_changed_since(
-        %__MODULE__{syntax_identity: identity} = hl,
-        {identity, revision, semantic, any_spans?}
+        %__MODULE__{} = hl,
+        {identity, revision, semantic_identity, semantic_revision, any_spans?}
       ) do
-    if semantic == semantic_identity(hl) and any_spans? == has_line_spans?(hl),
-      do: stamped_lines(hl.syntax, revision),
-      else: :all
+    if identity == Syntax.identity(hl.syntax) and
+         semantic_identity == elem(semantic_point(hl.semantic), 0) and
+         any_spans? == has_line_spans?(hl),
+       do:
+         merge_lines(
+           Syntax.changed_lines(hl.syntax, revision),
+           stamped_semantic_lines(hl.semantic, semantic_revision)
+         ),
+       else: :all
   end
 
   def lines_changed_since(%__MODULE__{}, _foreign_or_nil), do: :all
 
-  @spec stamped_lines(LineSpans.t() | nil, LineSpans.revision()) :: [non_neg_integer()]
-  defp stamped_lines(nil, _revision), do: []
-  defp stamped_lines(%LineSpans{} = store, revision), do: LineSpans.changed_since(store, revision)
+  @spec stamped_semantic_lines(SemanticLayer.t() | nil, LineSpans.revision()) :: [
+          non_neg_integer()
+        ]
+  defp stamped_semantic_lines(nil, _revision), do: []
 
-  @spec semantic_identity(t()) :: non_neg_integer() | nil
-  defp semantic_identity(%__MODULE__{semantic: {identity, _names, _spans, _index}}), do: identity
-  defp semantic_identity(%__MODULE__{semantic: nil}), do: nil
+  defp stamped_semantic_lines(%SemanticLayer{store: store}, revision),
+    do: LineSpans.changed_since(store, revision)
 
-  # One pass over the start-sorted spans that records the position of every long span and the running maximum of
-  # their end bytes.
-  @spec index_spans([Span.t()]) :: span_index()
-  defp index_spans(spans), do: index_long_spans(spans, 0, 0, [], [])
-
-  @spec index_long_spans(
-          [Span.t()],
-          non_neg_integer(),
-          non_neg_integer(),
-          [non_neg_integer()],
-          [non_neg_integer()]
-        ) :: span_index()
-  defp index_long_spans([], _position, _max_end, positions, max_ends),
-    do:
-      {positions |> :lists.reverse() |> List.to_tuple(),
-       max_ends |> :lists.reverse() |> List.to_tuple()}
-
-  defp index_long_spans(
-         [%{start_byte: start_byte, end_byte: end_byte} | rest],
-         position,
-         max_end,
-         positions,
-         max_ends
-       )
-       when end_byte - start_byte > @long_span_bytes do
-    max_end = max(max_end, end_byte)
-    index_long_spans(rest, position + 1, max_end, [position | positions], [max_end | max_ends])
-  end
-
-  defp index_long_spans([_short | rest], position, max_end, positions, max_ends),
-    do: index_long_spans(rest, position + 1, max_end, positions, max_ends)
-
-  @spec merge_capture_names([String.t()], [String.t()]) :: {tuple(), tuple()}
-  defp merge_capture_names(parser_names, semantic_names) do
-    name_to_id = parser_names |> Enum.with_index() |> Map.new()
-
-    {semantic_to_merged_ids, {names, _ids, _next_id}} =
-      Enum.map_reduce(
-        semantic_names,
-        {Enum.reverse(parser_names), name_to_id, length(parser_names)},
-        fn name, {names, ids, next_id} = acc ->
-          case Map.fetch(ids, name) do
-            {:ok, id} -> {id, acc}
-            :error -> {next_id, {[name | names], Map.put(ids, name, next_id), next_id + 1}}
-          end
-        end
-      )
-
-    {names |> Enum.reverse() |> List.to_tuple(), List.to_tuple(semantic_to_merged_ids)}
-  end
-
-  @doc """
-  Computes the byte offset for a given line index within a list of lines.
-
-  Each line is separated by a newline (1 byte), so the offset is the
-  cumulative `byte_size` of all preceding lines plus their newlines.
-  """
-  @spec byte_offset_for_line([String.t()], non_neg_integer()) :: non_neg_integer()
-  def byte_offset_for_line(lines, line_index)
-      when is_list(lines) and is_integer(line_index) and line_index >= 0 do
-    lines
-    |> Enum.take(line_index)
-    |> Enum.reduce(0, fn line, acc -> acc + byte_size(line) + 1 end)
-  end
+  # The union of two ascending lists of lines, ascending.
+  @spec merge_lines([non_neg_integer()], [non_neg_integer()]) :: [non_neg_integer()]
+  defp merge_lines([], lines), do: lines
+  defp merge_lines(lines, []), do: lines
+  defp merge_lines([line | left], [line | right]), do: [line | merge_lines(left, right)]
+  defp merge_lines([a | left], [b | _] = right) when a < b, do: [a | merge_lines(left, right)]
+  defp merge_lines(left, [b | right]), do: [b | merge_lines(left, right)]
 
   @doc """
   Returns the tree-sitter scope at byte column `col` of buffer line `line`, from the line store.
 
-  Among the non-internal records that cover the column, a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
+  Among the records that cover the column, leaving out internal captures and Markdown's prose captures (`markup.*` other than `markup.raw`), a higher layer wins, then a narrower span, then a higher pattern index, then the record that comes first on the line, which is the span that starts first. A `string` capture is `:string` and a `comment.documentation` capture `:comment`. A `comment` capture is `:comment` when the span's text, from its start and with leading whitespace trimmed, begins with a comment delimiter; when the span started on an earlier line, its start is found by walking up the lines it continues from. With `line_text` `nil` every comment capture is `:comment`. `col` is at most the line's byte length, where the newline is. No store or no covering record degrades to `:code`, so editing features keep their existing behavior when no parser data is available.
+
+  Prose captures describe text, not code, so the span they sit in decides: a heading or emphasis in an Elixir doc string is `:comment`, like the rest of the doc, while its inline code and fenced code are code. In a Markdown file nothing lies under them, and they stay `:code`.
 
   Only the parser's records are read, never semantic spans: the Editor's highlights, which every caller holds, have none.
 
   The store can be one edit behind the text. A line inserted inside a span carries a continuation record for it (`Minga.Language.Highlight.LineSpans.splice/2`), so the walk crosses inserted lines. A splice that deleted lines can leave two lines whose continuing records differ in number: the walk then follows only a record whose span no other record above could be. When it cannot follow the span to its start, the chain is broken and the capture's own name decides, without the start-text check: a `comment` capture is `:comment`. That is the safe answer for the editing features that ask, which then treat the position as text, not code. Text slices are clamped to the lines `line_text` returns.
   """
   @spec scope_at(t(), {non_neg_integer(), non_neg_integer()}, line_text() | nil) :: scope()
-  def scope_at(%__MODULE__{syntax: %LineSpans{} = store} = hl, {line, col}, line_text)
+  def scope_at(%__MODULE__{} = hl, {line, col}, line_text)
       when is_integer(line) and line >= 0 and is_integer(col) and col >= 0 do
-    store
-    |> LineSpans.records(line)
-    |> Enum.with_index()
-    |> Enum.reduce(nil, &scope_winner(&1, hl, col, &2))
-    |> classify_scope(hl, store, line, line_text)
+    case Syntax.line_store(hl.syntax) do
+      %LineSpans{} = store ->
+        store
+        |> LineSpans.records(line)
+        |> Enum.with_index()
+        |> Enum.reduce(nil, &scope_winner(&1, hl, col, &2))
+        |> classify_scope(hl, store, line, line_text)
+
+      nil ->
+        :code
+    end
   end
 
   def scope_at(%__MODULE__{}, {_line, _col}, _line_text), do: :code
@@ -534,9 +357,18 @@ defmodule MingaEditor.UI.Highlight do
   @spec scope_winner(placed(), t(), non_neg_integer(), placed() | nil) :: placed() | nil
   defp scope_winner({record, _index} = placed, hl, col, winner) do
     if covers?(record, col) and not internal_capture?(hl, record.capture_id) and
-         precedes?(record, winner),
+         not prose_capture?(hl, record.capture_id) and precedes?(record, winner),
        do: placed,
        else: winner
+  end
+
+  @spec prose_capture?(t(), capture()) :: boolean()
+  defp prose_capture?(hl, capture) do
+    case capture_name_at(hl, capture) do
+      "markup.raw" <> _ -> false
+      "markup." <> _ -> true
+      _ -> false
+    end
   end
 
   @spec covers?(Record.t(), non_neg_integer()) :: boolean()
@@ -686,102 +518,60 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   @doc """
-  Returns the spans that start on buffer line `line_index`, in start order: each one's start column, byte width and capture name.
+  Returns the parser's spans that start on buffer line `line_index`, in start order: each one's start column, byte width and capture name.
 
-  The parser's records come from the line store, and the semantic spans from their own index, placed by `line_start_byte`; the line's own newline counts as part of the line, `line_byte_size` long without it. A span that starts on the line and goes on past it keeps its whole width. Equal starts keep the parser's span first.
+  The records come from the line store. A span that starts on the line and goes on past it keeps its whole width. Semantic records are not read.
   """
-  @spec captures_starting_on_line(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
-          [line_capture()]
-  def captures_starting_on_line(%__MODULE__{} = hl, line_index, line_start_byte, line_byte_size)
-      when is_integer(line_index) and line_index >= 0 and is_integer(line_start_byte) and
-             line_start_byte >= 0 and is_integer(line_byte_size) and line_byte_size >= 0 do
-    syntax =
-      for %Record{continued_above: false} = record <- syntax_records(hl.syntax, line_index),
-          do: {record.start_col, record.width, record.capture_id}
-
-    semantic = semantic_starts(hl.semantic, line_start_byte, line_byte_size)
-
-    for {start_col, width, capture_id} <- Enum.sort_by(syntax ++ semantic, &elem(&1, 0)),
-        do: {start_col, width, capture_name_at(hl, capture_id) || ""}
-  end
-
-  @spec syntax_records(LineSpans.t() | nil, non_neg_integer()) :: [Record.t()]
-  defp syntax_records(nil, _line_index), do: []
-  defp syntax_records(%LineSpans{} = store, line_index), do: LineSpans.records(store, line_index)
-
-  @spec semantic_starts(semantic_layer() | nil, non_neg_integer(), non_neg_integer()) ::
-          [{non_neg_integer(), non_neg_integer(), non_neg_integer()}]
-  defp semantic_starts(nil, _line_start, _line_size), do: []
-
-  defp semantic_starts({_identity, _names, spans, span_index}, line_start, line_size) do
-    # From one byte before the line, so a zero-width span at the line's start is found too.
-    {found, _read} = overlapping_in(spans, span_index, line_start - 1, line_start + line_size + 1)
-
-    for %Span{start_byte: start} = span <- found,
-        start >= line_start,
-        do: {start - line_start, span.end_byte - start, span.capture_id}
+  @spec captures_starting_on_line(t(), non_neg_integer()) :: [line_capture()]
+  def captures_starting_on_line(%__MODULE__{} = hl, line_index)
+      when is_integer(line_index) and line_index >= 0 do
+    for %Record{continued_above: false} = record <- Syntax.records(hl.syntax, line_index),
+        do: {record.start_col, record.width, capture_name_at(hl, record.capture_id) || ""}
   end
 
   @doc """
-  Splits buffer line `line_index` into styled segments from the line store.
+  Splits buffer line `line_index` into styled segments from the line stores.
 
-  The line's own records give its syntax spans, so no earlier line is read. `line_start_byte` places the semantic spans that `compose_semantic_layer/2` kept by absolute offset; it is not used for syntax. A line the store does not hold, or a highlight with no store, has no syntax spans.
+  The line's own records give its spans, the parser's and then the semantic layer's, so no earlier line is read. A line a store does not hold, or a highlight with no store, has no spans from it.
   """
-  @spec styles_for_line(
-          t(),
-          non_neg_integer(),
-          String.t(),
-          non_neg_integer(),
-          style_resolver() | nil
-        ) :: [styled_segment()]
-  def styles_for_line(%__MODULE__{} = hl, line_index, line_text, line_start_byte, resolver)
-      when is_integer(line_index) and line_index >= 0 and is_binary(line_text) and
-             is_integer(line_start_byte) and line_start_byte >= 0 do
-    paint_entries(
-      line_text,
-      line_entries(hl, line_index, line_text, line_start_byte),
-      hl,
-      resolver
-    )
-  end
+  @spec styles_for_line(t(), non_neg_integer(), String.t(), style_resolver() | nil) ::
+          [styled_segment()]
+  def styles_for_line(%__MODULE__{} = hl, line_index, line_text, resolver)
+      when is_integer(line_index) and line_index >= 0 and is_binary(line_text),
+      do: paint_entries(line_text, line_entries(hl, line_index, line_text), hl, resolver)
 
   @doc """
-  Splits consecutive buffer lines, starting at `first_line`, into styled segments from the line store.
+  Splits consecutive buffer lines, starting at `first_line`, into styled segments from the line stores.
 
-  Each element of `lines` is `{line_text, line_start_byte}`. Each line costs what `styles_for_line/5` costs for it alone.
+  Each line costs what `styles_for_line/4` costs for it alone.
   """
-  @spec styles_for_visible_lines(
-          t(),
-          non_neg_integer(),
-          [{String.t(), non_neg_integer()}],
-          style_resolver() | nil
-        ) :: [[styled_segment()]]
+  @spec styles_for_visible_lines(t(), non_neg_integer(), [String.t()], style_resolver() | nil) ::
+          [[styled_segment()]]
   def styles_for_visible_lines(%__MODULE__{} = hl, first_line, lines, resolver)
       when is_integer(first_line) and first_line >= 0 and is_list(lines) do
     {segments, _next_line} =
-      Enum.map_reduce(lines, first_line, fn {line_text, line_start_byte}, line_index ->
-        {styles_for_line(hl, line_index, line_text, line_start_byte, resolver), line_index + 1}
+      Enum.map_reduce(lines, first_line, fn line_text, line_index ->
+        {styles_for_line(hl, line_index, line_text, resolver), line_index + 1}
       end)
 
     segments
   end
 
   @doc """
-  Returns the byte ranges of buffer line `line_index` covered by comment captures, from the line store.
+  Returns the byte ranges of buffer line `line_index` covered by comment captures, from the line stores.
 
-  Syntax ranges come first, in the order of the line's records, then semantic ones.
+  The parser's ranges come first, in the order of the line's records, then the semantic layer's.
   """
-  @spec comment_ranges_for_line(t(), non_neg_integer(), String.t(), non_neg_integer()) :: [
+  @spec comment_ranges_for_line(t(), non_neg_integer(), String.t()) :: [
           {non_neg_integer(), non_neg_integer()}
         ]
-  def comment_ranges_for_line(%__MODULE__{} = hl, line_index, line_text, line_start_byte)
-      when is_integer(line_index) and line_index >= 0 and is_binary(line_text) and
-             is_integer(line_start_byte) and line_start_byte >= 0 do
+  def comment_ranges_for_line(%__MODULE__{} = hl, line_index, line_text)
+      when is_integer(line_index) and line_index >= 0 and is_binary(line_text) do
     line_len = byte_size(line_text)
 
-    for {rel_start, rel_end, {_layer, _width, _pattern_index, capture_id}} <-
-          line_entries(hl, line_index, line_text, line_start_byte),
-        comment_capture?(hl, capture_id),
+    for {rel_start, rel_end, {_layer, _width, _pattern_index, capture}} <-
+          line_entries(hl, line_index, line_text),
+        comment_capture?(hl, capture),
         start_col = max(rel_start, 0),
         end_col = min(rel_end, line_len),
         end_col > start_col,
@@ -789,223 +579,90 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   @doc """
-  Returns true when the line painters have any span to paint: a record in the line store or a semantic span.
+  Returns true when the line painters have any span to paint: a record in the parser's line store or in the semantic layer.
 
   It reads no line.
   """
   @spec has_line_spans?(t()) :: boolean()
   def has_line_spans?(%__MODULE__{syntax: syntax, semantic: semantic}),
-    do: syntax_records?(syntax) or semantic_spans?(semantic)
+    do: Syntax.has_records?(syntax) or semantic_records?(semantic)
 
-  @spec syntax_records?(LineSpans.t() | nil) :: boolean()
-  defp syntax_records?(nil), do: false
-  defp syntax_records?(%LineSpans{} = store), do: LineSpans.any_records?(store)
+  @doc """
+  Whether the highlight has no span to paint yet because its parse has not settled.
 
-  @spec semantic_spans?(semantic_layer() | nil) :: boolean()
-  defp semantic_spans?(nil), do: false
-  defp semantic_spans?({_identity, _names, spans, _index}), do: tuple_size(spans) > 0
+  A buffer publishes an empty highlight when it registers with the parser; its spans follow with the first parse. A
+  parse that settles with no span, such as one of an empty file, is not awaited.
+  """
+  @spec awaiting_parse?(t()) :: boolean()
+  def awaiting_parse?(%__MODULE__{} = hl),
+    do: not has_line_spans?(hl) and not parse_settled?(hl)
+
+  @spec semantic_records?(SemanticLayer.t() | nil) :: boolean()
+  defp semantic_records?(nil), do: false
+  defp semantic_records?(%SemanticLayer{} = layer), do: SemanticLayer.any_records?(layer)
 
   # The spans on one buffer line: starting before its end, ending after its start.
-  # Syntax spans come from the line's records, then the semantic spans that overlap the line.
-  # The two groups have different layers, so the order between them changes no segment.
-  @spec line_entries(t(), non_neg_integer(), String.t(), non_neg_integer()) :: [line_entry()]
-  defp line_entries(hl, line_index, line_text, line_start) do
+  # The parser's records come first, then the semantic layer's. The two groups have different layers, so the order
+  # between them changes no segment.
+  @spec line_entries(t(), non_neg_integer(), String.t()) :: [line_entry()]
+  defp line_entries(hl, line_index, line_text) do
     line_len = byte_size(line_text)
 
-    syntax_entries(hl.syntax, line_index, line_len) ++
-      semantic_entries(hl.semantic, line_start, line_start + line_len)
+    store_entries(Syntax.line_store(hl.syntax), line_index, line_len, & &1) ++
+      semantic_entries(hl.semantic, line_index, line_len)
   end
 
-  @spec syntax_entries(LineSpans.t() | nil, non_neg_integer(), non_neg_integer()) ::
+  @spec semantic_entries(SemanticLayer.t() | nil, non_neg_integer(), non_neg_integer()) ::
           [line_entry()]
-  defp syntax_entries(nil, _line_index, _line_len), do: []
+  defp semantic_entries(nil, _line_index, _line_len), do: []
 
-  defp syntax_entries(%LineSpans{} = store, line_index, line_len) do
+  defp semantic_entries(%SemanticLayer{store: store}, line_index, line_len),
+    do: store_entries(store, line_index, line_len, &{:semantic, &1})
+
+  # `capture` turns a record's capture id into the capture the entry carries, which says whose names it indexes.
+  @spec store_entries(
+          LineSpans.t() | nil,
+          non_neg_integer(),
+          non_neg_integer(),
+          (non_neg_integer() -> capture())
+        ) :: [line_entry()]
+  defp store_entries(nil, _line_index, _line_len, _capture), do: []
+
+  defp store_entries(%LineSpans{} = store, line_index, line_len, capture) do
     for record <- LineSpans.records(store, line_index),
-        {rel_start, rel_end, _entry} = entry = record_entry(record, line_len),
+        {rel_start, rel_end, _entry} = entry = record_entry(record, line_len, capture),
         rel_start < line_len and rel_end > 0,
         do: entry
   end
 
   # A span that started on an earlier line starts before this one, and one that goes on ends past this line's end.
   # Only the clipped columns matter after that.
-  @spec record_entry(Record.t(), non_neg_integer()) :: line_entry()
-  defp record_entry(%Record{} = record, line_len) do
+  @spec record_entry(Record.t(), non_neg_integer(), (non_neg_integer() -> capture())) ::
+          line_entry()
+  defp record_entry(%Record{} = record, line_len, capture) do
     rel_start = if record.continued_above, do: -1, else: record.start_col
     rel_end = if record.end_col == :line_end, do: line_len + 1, else: record.end_col
 
-    {rel_start, rel_end, {record.layer, record.width, record.pattern_index, record.capture_id}}
+    {rel_start, rel_end,
+     {record.layer, record.width, record.pattern_index, capture.(record.capture_id)}}
   end
 
-  @spec semantic_entries(semantic_layer() | nil, non_neg_integer(), non_neg_integer()) ::
-          [line_entry()]
-  defp semantic_entries(nil, _first_byte, _end_byte), do: []
-
-  defp semantic_entries({_identity, _names, spans, span_index}, first_byte, end_byte) do
-    {found, _read} = overlapping_in(spans, span_index, first_byte, end_byte)
-    Enum.map(found, &span_entry(&1, first_byte))
-  end
-
-  @spec overlapping_in(span_tuple(), span_index(), integer(), integer()) ::
-          {[Span.t()], read :: non_neg_integer()}
-  defp overlapping_in(spans, {long_positions, long_max_ends}, first_byte, end_byte) do
-    count = tuple_size(spans)
-
-    {short_from, short_probes} =
-      first_start_after(spans, first_byte - @long_span_bytes, 0, count, 0)
-
-    range = {first_byte, end_byte}
-    {short, short_read} = walk_short_spans(spans, count, short_from, range, [], 0)
-
-    {long_from, long_probes} =
-      first_max_end_after(long_max_ends, first_byte, 0, tuple_size(long_max_ends), 0)
-
-    {long, long_read} = walk_long_spans(spans, long_positions, long_from, range, [], 0)
-
-    {merge_by_position(short, long, []), short_probes + short_read + long_probes + long_read}
-  end
-
-  @spec comment_capture?(t(), non_neg_integer()) :: boolean()
-  defp comment_capture?(hl, capture_id) do
-    case capture_name_at(hl, capture_id) do
+  @spec comment_capture?(t(), capture()) :: boolean()
+  defp comment_capture?(hl, capture) do
+    case capture_name_at(hl, capture) do
       "comment" <> _rest -> true
       _ -> false
     end
   end
-
-  # ── Private: indexed lookup ──────────────────────────────────────────
-
-  @typep byte_range :: {first_byte :: integer(), end_byte :: integer()}
-  @typep positioned_spans :: [{non_neg_integer(), Span.t()}]
-
-  # The first tuple position whose span starts after `threshold`, with the number of probes. A short span that
-  # starts at or before `first_byte - @long_span_bytes` ends at or before `first_byte`.
-  @spec first_start_after(
-          span_tuple(),
-          integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer()
-        ) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp first_start_after(_spans, _threshold, low, high, probes) when low >= high,
-    do: {low, probes}
-
-  defp first_start_after(spans, threshold, low, high, probes) do
-    middle = div(low + high, 2)
-
-    if elem(spans, middle).start_byte > threshold,
-      do: first_start_after(spans, threshold, low, middle, probes + 1),
-      else: first_start_after(spans, threshold, middle + 1, high, probes + 1)
-  end
-
-  # The first long-span entry whose running maximum end passes `first_byte`, with the number of probes. Every long
-  # span before it ends at or before `first_byte`.
-  @spec first_max_end_after(
-          tuple(),
-          integer(),
-          non_neg_integer(),
-          non_neg_integer(),
-          non_neg_integer()
-        ) ::
-          {non_neg_integer(), non_neg_integer()}
-  defp first_max_end_after(_max_ends, _first_byte, low, high, probes) when low >= high,
-    do: {low, probes}
-
-  defp first_max_end_after(max_ends, first_byte, low, high, probes) do
-    middle = div(low + high, 2)
-
-    if elem(max_ends, middle) > first_byte,
-      do: first_max_end_after(max_ends, first_byte, low, middle, probes + 1),
-      else: first_max_end_after(max_ends, first_byte, middle + 1, high, probes + 1)
-  end
-
-  # Walks the span tuple from `position` until a span starts at or after the range end. Long spans are skipped
-  # here because the long-span walk finds them.
-  @spec walk_short_spans(
-          span_tuple(),
-          non_neg_integer(),
-          non_neg_integer(),
-          byte_range(),
-          positioned_spans(),
-          non_neg_integer()
-        ) :: {positioned_spans(), non_neg_integer()}
-  defp walk_short_spans(_spans, count, position, _range, acc, read) when position >= count,
-    do: {:lists.reverse(acc), read}
-
-  defp walk_short_spans(spans, count, position, {first_byte, end_byte} = range, acc, read) do
-    case elem(spans, position) do
-      %{start_byte: start_byte} when start_byte >= end_byte ->
-        {:lists.reverse(acc), read + 1}
-
-      %{start_byte: start_byte, end_byte: span_end} = span
-      when span_end > first_byte and span_end - start_byte <= @long_span_bytes ->
-        walk_short_spans(spans, count, position + 1, range, [{position, span} | acc], read + 1)
-
-      _outside_or_long ->
-        walk_short_spans(spans, count, position + 1, range, acc, read + 1)
-    end
-  end
-
-  # Walks the long-span entries from `entry` until a long span starts at or after the range end.
-  @spec walk_long_spans(
-          span_tuple(),
-          tuple(),
-          non_neg_integer(),
-          byte_range(),
-          positioned_spans(),
-          non_neg_integer()
-        ) :: {positioned_spans(), non_neg_integer()}
-  defp walk_long_spans(spans, long_positions, entry, range, acc, read)
-       when entry < tuple_size(long_positions) do
-    {first_byte, end_byte} = range
-    position = elem(long_positions, entry)
-
-    case elem(spans, position) do
-      %{start_byte: start_byte} when start_byte >= end_byte ->
-        {:lists.reverse(acc), read + 1}
-
-      %{end_byte: span_end} = span when span_end > first_byte ->
-        walk_long_spans(
-          spans,
-          long_positions,
-          entry + 1,
-          range,
-          [{position, span} | acc],
-          read + 1
-        )
-
-      _ended_before ->
-        walk_long_spans(spans, long_positions, entry + 1, range, acc, read + 1)
-    end
-  end
-
-  defp walk_long_spans(_spans, _long_positions, _entry, _range, acc, read),
-    do: {:lists.reverse(acc), read}
-
-  # Merges two position-ordered lists into tuple order, so ties between equal spans resolve as a full scan does.
-  @spec merge_by_position(positioned_spans(), positioned_spans(), [Span.t()]) :: [Span.t()]
-  defp merge_by_position([], [], acc), do: :lists.reverse(acc)
-
-  defp merge_by_position([{_p, span} | rest], [], acc),
-    do: merge_by_position(rest, [], [span | acc])
-
-  defp merge_by_position([], [{_p, span} | rest], acc),
-    do: merge_by_position([], rest, [span | acc])
-
-  defp merge_by_position([{p, span} | rest], [{q, _} | _] = long, acc) when p < q,
-    do: merge_by_position(rest, long, [span | acc])
-
-  defp merge_by_position(short, [{_q, span} | rest], acc),
-    do: merge_by_position(short, rest, [span | acc])
 
   # ── Private: innermost-wins span resolution ──────────────────────────
   #
   # Tree-sitter queries emit captures on both parent and child nodes. The
   # correct rendering is *innermost-wins*: a child node's capture overrides
   # its parent's capture for the child's byte range. The parent's style
-  # resumes after the child ends. Injection spans (layer > 0) always beat
-  # outer spans (layer 0) at the same position.
+  # resumes after the child ends. An injected language's spans (layer > 0,
+  # its depth of embedding) always beat the spans of the layers it is
+  # embedded in at the same position, and semantic tokens beat them all.
   #
   # Algorithm:
   #   1. Convert overlapping spans to boundary events (:open / :close)
@@ -1014,15 +671,12 @@ defmodule MingaEditor.UI.Highlight do
   #   4. Priority: layer DESC, width ASC, pattern_index DESC
   #   5. Emit segments at each style-change boundary
 
+  # A record's capture: a parser capture id, or a semantic one, which indexes the semantic layer's names.
+  @typep capture :: non_neg_integer() | {:semantic, non_neg_integer()}
+
   # One span on one line: its start and end relative to the line's start, and its precedence entry.
   # The start may lie before the line and the end past it.
   @typep line_entry :: {rel_start :: integer(), rel_end :: integer(), active_entry()}
-
-  @spec span_entry(Span.t(), non_neg_integer()) :: line_entry()
-  defp span_entry(%Span{} = span, line_start) do
-    {span.start_byte - line_start, span.end_byte - line_start,
-     {span.layer, span.end_byte - span.start_byte, span.pattern_index, span.capture_id}}
-  end
 
   # `entries` are the spans that overlap the line, in the order their ties resolve.
   @spec paint_entries(String.t(), [line_entry()], t(), style_resolver() | nil) ::
@@ -1031,7 +685,9 @@ defmodule MingaEditor.UI.Highlight do
     # Filter out internal captures (names starting with _) before the sweep.
     # These are used by tree-sitter queries for predicate matching only,
     # not for highlighting. Neovim and Helix both skip these.
-    case Enum.reject(entries, fn {_s, _e, {_l, _w, _p, id}} -> internal_capture?(hl, id) end) do
+    case Enum.reject(entries, fn {_s, _e, {_l, _w, _p, capture}} ->
+           internal_capture?(hl, capture)
+         end) do
       [] ->
         [{line_text, Face.new()}]
 
@@ -1042,21 +698,27 @@ defmodule MingaEditor.UI.Highlight do
     end
   end
 
-  @spec internal_capture?(t(), non_neg_integer()) :: boolean()
-  defp internal_capture?(hl, capture_id) do
-    case capture_name_at(hl, capture_id) do
+  @spec internal_capture?(t(), capture()) :: boolean()
+  defp internal_capture?(hl, capture) do
+    case capture_name_at(hl, capture) do
       "_" <> _ -> true
       _ -> false
     end
   end
 
-  # O(1) capture name lookup via tuple elem/2.
-  @spec capture_name_at(t(), non_neg_integer()) :: String.t() | nil
-  defp capture_name_at(%__MODULE__{capture_names: names}, id) when id >= 0 do
-    if id < tuple_size(names), do: elem(names, id), else: nil
-  end
+  # O(1) capture name lookup via tuple elem/2, in the names of the store the capture came from.
+  @spec capture_name_at(t(), capture()) :: String.t() | nil
+  defp capture_name_at(%__MODULE__{syntax: syntax}, id) when is_integer(id),
+    do: Syntax.capture_name(syntax, id)
 
-  defp capture_name_at(_hl, _id), do: nil
+  defp capture_name_at(%__MODULE__{semantic: %SemanticLayer{names: names}}, {:semantic, id}),
+    do: name_at(names, id)
+
+  defp capture_name_at(_hl, _capture), do: nil
+
+  @spec name_at(tuple(), integer()) :: String.t() | nil
+  defp name_at(names, id) when id >= 0 and id < tuple_size(names), do: elem(names, id)
+  defp name_at(_names, _id), do: nil
 
   @typep span_event :: {non_neg_integer(), :open | :close, active_entry()}
 
@@ -1082,10 +744,10 @@ defmodule MingaEditor.UI.Highlight do
   end
 
   # Walk events left-to-right, emitting segments at each style change.
-  # `active` is a sorted list of {layer, width, pattern_index, capture_id}
+  # `active` is a sorted list of {layer, width, pattern_index, capture}
   # where hd(active) is always the winning span.
   @typep active_entry ::
-           {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()}
+           {non_neg_integer(), non_neg_integer(), non_neg_integer(), capture()}
 
   @spec sweep_events(
           [span_event()],
@@ -1131,8 +793,8 @@ defmodule MingaEditor.UI.Highlight do
   @spec winning_style([active_entry()], t(), style_resolver() | nil) :: Face.t()
   defp winning_style([], _hl, _resolver), do: Face.new()
 
-  defp winning_style([{_layer, _width, _pidx, capture_id} | _], hl, resolver),
-    do: resolve_style(hl, capture_id, resolver)
+  defp winning_style([{_layer, _width, _pidx, capture} | _], hl, resolver),
+    do: resolve_style(hl, capture, resolver)
 
   # Insert into active set maintaining priority order:
   # (layer DESC, width ASC, pattern_index DESC)
@@ -1154,9 +816,9 @@ defmodule MingaEditor.UI.Highlight do
   defp remove_active([entry | tail], entry), do: tail
   defp remove_active([head | tail], entry), do: [head | remove_active(tail, entry)]
 
-  @spec resolve_style(t(), non_neg_integer(), style_resolver() | nil) :: Face.t()
-  defp resolve_style(hl, capture_id, resolver) do
-    case capture_name_at(hl, capture_id) do
+  @spec resolve_style(t(), capture(), style_resolver() | nil) :: Face.t()
+  defp resolve_style(hl, capture, resolver) do
+    case capture_name_at(hl, capture) do
       nil ->
         Face.new()
 
@@ -1172,7 +834,7 @@ defmodule MingaEditor.UI.Highlight do
   @doc """
   Returns a style resolver function for the given face registry.
 
-  Use this to pass to `styles_for_line/5` when you want to override
+  Use this to pass to `styles_for_line/4` when you want to override
   the Highlight struct's built-in face registry (e.g., with buffer-local
   face overrides applied).
   """

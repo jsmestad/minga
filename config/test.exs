@@ -4,7 +4,7 @@ import Config
 # Allocate a fresh root rather than adopting an older test namespace or inherited XDG state.
 test_profile =
   Path.join(
-    System.tmp_dir!(),
+    Path.expand(System.tmp_dir!()),
     "minga-test-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
   )
 
@@ -33,7 +33,10 @@ config :logger, level: :warning
 # Tests that need real git (git integration tests) override this in setup.
 config :minga, git_module: Minga.Git.Stub
 
-# A parser manager that stops a stalled parser reports the kill instead of spawning `kill`.
+# Tests run one parser program per pool, as the parser ran before the pool. Pool tests that need several pass `size:`.
+config :minga, parser_pool_size: 1
+
+# A parser worker that stops a stalled parser reports the kill instead of spawning `kill`.
 # Async tests therefore never spawn it.
 # Tests that must really kill a parser select Minga.Parser.OsProcess.System with the :os_process option.
 config :minga, parser_os_process: Minga.Test.ParserOsProcessStub

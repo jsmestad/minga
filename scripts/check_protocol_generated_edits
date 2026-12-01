@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when generated protocol artifacts are added back to Git."""
+"""Fail when ignored or legacy generated protocol paths are added to Git."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ LEGACY_GENERATED_SOURCE_PATHS = {
 GENERATED_SOURCE_PREFIXES = (
     ".generated/protocol/",
     "macos/.generated/protocol/",
-    "zig/src/generated/",
 )
 
 

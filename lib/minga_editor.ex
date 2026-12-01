@@ -358,11 +358,14 @@ defmodule MingaEditor do
     events_registry = state.extension_surfaces.events_registry
     EventBus.subscribe(:diagnostics_updated, events_registry)
     EventBus.subscribe(:lsp_status_changed, events_registry)
+    EventBus.subscribe(:lsp_document_synced, events_registry)
     EventBus.subscribe(:file_watcher_ready, events_registry)
     EventBus.subscribe(:buffer_opened, events_registry)
     EventBus.subscribe(:buffer_closed, events_registry)
     EventBus.subscribe(:buffer_crashed, events_registry)
     EventBus.subscribe(:buffer_filetype_changed, events_registry)
+    EventBus.subscribe(:buffer_syntax_changed, events_registry)
+    EventBus.subscribe(:buffer_conceals_changed, events_registry)
 
     # Refresh file tree state when buffers, project files, git, diagnostics, or project roots change.
     EventBus.subscribe(:buffer_saved, events_registry)
@@ -558,15 +561,16 @@ defmodule MingaEditor do
         nil ->
           state
 
-        %Window{id: id} ->
-          %{
-            state
-            | workspace:
-                MingaEditor.Session.State.set_windows(
-                  state.workspace,
-                  MingaEditor.State.Windows.set_fold_ranges(state.workspace.windows, id, ranges)
-                )
-          }
+        %Window{id: id} = window ->
+          windows =
+            MingaEditor.State.Windows.set_extension_fold_ranges(
+              state.workspace.windows,
+              id,
+              ranges,
+              MingaEditor.HighlightSync.parser_fold_ranges(state, window)
+            )
+
+          %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
       end
 
     new_state = Renderer.render_or_async(new_state)
@@ -913,7 +917,11 @@ defmodule MingaEditor do
     StartupTimer.mark(:first_render_dispatched)
     StartupTimer.report()
 
-    new_state = setup_highlight_or_defer(new_state)
+    # A reconnecting frontend keeps the shown buffers' colors; only a buffer with no highlight yet is registered.
+    new_state = HighlightSync.ensure_shown_buffers(new_state)
+
+    # A restarted Editor knows no document its language servers hold; the shown buffers ask for them again.
+    new_state = SemanticTokenSync.buffers_shown(new_state)
     new_state = Startup.ensure_session_started(new_state)
 
     {:noreply, new_state}
@@ -1056,6 +1064,7 @@ defmodule MingaEditor do
 
     snapshot = Input.Router.capture_snapshot(state)
     new_state = MingaEditor.Mouse.handle_text_event(state, event, target)
+
     new_state = Input.Router.post_action_housekeeping(new_state, snapshot)
     {:noreply, new_state}
   end
@@ -1334,6 +1343,10 @@ defmodule MingaEditor do
     {:noreply, handler.dispatch(state, msg)}
   end
 
+  def handle_info({:ensure_highlight, buffer} = msg, state) when is_pid(buffer) do
+    {:noreply, HighlightHandler.dispatch(state, msg)}
+  end
+
   # ── Highlight events from Parser.Manager ──────────────────────────────────────
   # These arrive as {:minga_highlight, event} from the dedicated parser process.
   # Legacy {:minga_input, event} forms are also accepted for backward
@@ -1359,6 +1372,11 @@ defmodule MingaEditor do
   end
 
   def handle_info({:lsp_response, _ref, _result} = msg, state) do
+    {:noreply, LspEventHandler.dispatch(state, msg)}
+  end
+
+  # A buffer's process converted a semantic token answer (`MingaEditor.SemanticTokenSync`).
+  def handle_info({:buffer_lines, {:semantic_tokens, _ref}, _result} = msg, state) do
     {:noreply, LspEventHandler.dispatch(state, msg)}
   end
 
@@ -1750,20 +1768,6 @@ defmodule MingaEditor do
 
   defp gui_action_tag(_action), do: :unknown
 
-  # In headless mode, apply highlight setup synchronously so tests get
-  # deterministic highlights without timer races. In normal mode, defer
-  # via a self-send so the first paint isn't blocked.
-  @spec setup_highlight_or_defer(state()) :: state()
-  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state) do
-    state = HighlightSync.setup_for_buffer(state)
-    SemanticTokenSync.request_tokens(state)
-  end
-
-  defp setup_highlight_or_defer(state) do
-    send(self(), :setup_highlight)
-    state
-  end
-
   # Run the blocking SystemObserver collection in a supervised Task so the
   # Editor GenServer mailbox stays free. The token is echoed back with the
   # result so the receiving clause can drop stale collections. Observatory
@@ -1791,7 +1795,16 @@ defmodule MingaEditor do
         {:noreply, Renderer.render_or_async(state)}
 
       :unknown ->
-        {:noreply, state}
+        language_client_down(state, ref, pid)
+    end
+  end
+
+  # A language client that supplied semantic tokens exited: its tokens go with it.
+  @spec language_client_down(EditorState.t(), reference(), pid()) :: {:noreply, EditorState.t()}
+  defp language_client_down(state, ref, pid) do
+    case SemanticTokenSync.client_down(state, ref, pid) do
+      {:ok, state} -> {:noreply, schedule_render(state, 16)}
+      :unknown -> {:noreply, state}
     end
   end
 

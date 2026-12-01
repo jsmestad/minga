@@ -197,6 +197,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :backend,
                :capabilities,
                :cursor_animate,
+               :diagnostics_drawer,
                :diff_views,
                :editing_model,
                :extension_surfaces,

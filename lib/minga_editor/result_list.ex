@@ -2,12 +2,9 @@ defmodule MingaEditor.ResultList do
   @moduledoc "An exported picker result list. Rows display text, but actions use the captured file or location."
 
   alias MingaEditor.Quickfix
-  alias MingaEditor.UI.Picker.FilesystemCandidate
-  alias MingaEditor.UI.Picker.ProjectFileCandidate
 
   @type kind :: :files | :locations
-  @type file_candidate :: ProjectFileCandidate.t() | FilesystemCandidate.t()
-  @type entry :: {Quickfix.entry(), String.t(), file_candidate() | nil}
+  @type entry :: {Quickfix.entry(), String.t()}
   @opaque t :: %__MODULE__{
             kind: kind(),
             origin: String.t(),
@@ -38,7 +35,7 @@ defmodule MingaEditor.ResultList do
   def content(%__MODULE__{rows: rows}) do
     rows
     |> Tuple.to_list()
-    |> Enum.map_join("\n", fn {_target, text, _candidate} -> one_line(text) end)
+    |> Enum.map_join("\n", fn {_target, text} -> one_line(text) end)
   end
 
   @doc "Returns exact inclusive document rows, in display order."

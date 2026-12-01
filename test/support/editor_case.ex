@@ -105,7 +105,7 @@ defmodule Minga.Test.EditorCase do
     - `:name` — optional Editor registration name (defaults to a unique test name)
     - `:child_id` — optional supervisor child id, so a caller can `stop_supervised/1` the editor before the test ends
     - `:record_packets` — keep every packet the editor sends, for `Minga.Test.HeadlessPort.packets/1` (default false)
-    - `:parser_manager` — a running `Minga.Parser.Manager` for real tree-sitter highlighting (default: none in tests)
+    - `:parser_manager` — a running `Minga.Parser.Pool` (or `Minga.Parser.Worker`) for real tree-sitter highlighting (default: none in tests)
   """
   @spec start_editor(String.t(), keyword()) :: editor_ctx()
   def start_editor(content, opts \\ []) do
@@ -126,7 +126,8 @@ defmodule Minga.Test.EditorCase do
     port_opts = [
       width: width,
       height: height,
-      record_packets: Keyword.get(opts, :record_packets, false)
+      record_packets: Keyword.get(opts, :record_packets, false),
+      record_only: Keyword.get(opts, :record_only, false)
     ]
 
     port_opts =

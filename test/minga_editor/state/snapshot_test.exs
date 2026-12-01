@@ -76,12 +76,6 @@ defmodule MingaEditor.State.SnapshotTest do
         | parser: MingaEditor.State.Parser.accept_highlighting(state.parser, highlighting)
       }
 
-      state = %{
-        state
-        | parser:
-            MingaEditor.State.Parser.accept_injection_ranges(state.parser, %{buf => [:range]})
-      }
-
       ctx = MingaEditor.State.Tab.Context.snapshot(state.workspace)
 
       assert ctx.buffers.active == buf
@@ -97,8 +91,6 @@ defmodule MingaEditor.State.SnapshotTest do
       # PID/process-keyed parser state is not representable in a tab snapshot.
       refute Map.has_key?(ctx, :highlight)
       refute :highlight in ctx.present_fields
-      refute Map.has_key?(ctx, :injection_ranges)
-      refute :injection_ranges in ctx.present_fields
     end
 
     test "does not carry agent UI projection" do
@@ -527,7 +519,7 @@ defmodule MingaEditor.State.SnapshotTest do
       assert new_ctx.document_highlights == old_ctx.document_highlights
 
       # The new path intentionally excludes PID-keyed shared state from the snapshot.
-      excluded = [:agent_ui, :highlight, :injection_ranges]
+      excluded = [:agent_ui, :highlight]
 
       assert Enum.sort(new_ctx.present_fields) ==
                Enum.sort(old_ctx.present_fields -- excluded)
@@ -562,7 +554,6 @@ defmodule MingaEditor.State.SnapshotTest do
       refute Map.has_key?(restored_map, :lsp_pending)
 
       refute Map.has_key?(restored_map, :highlight)
-      refute Map.has_key?(restored_map, :injection_ranges)
     end
 
     test "migrates legacy file tree from feature state into direct field" do

@@ -2,7 +2,7 @@ defmodule Minga.Test.Storyboard.ParserRelay do
   @moduledoc """
   Forwards one storyboard session's buffer edits to the shared parser.
 
-  `Minga.Parser.Manager` learns that a buffer changed from `:buffer_changed` events on the one events registry it subscribed to at start. Every storyboard session keeps its own private registry, so concurrent sessions never see each other's events, which means the shared parser would never hear about an edit and its highlights would go stale. The relay subscribes to the session's registry and hands each event to the parser exactly as the registry would.
+  Each `Minga.Parser.Worker` learns that a buffer changed from `:buffer_changed` events on the one events registry it subscribed to at start. Every storyboard session keeps its own private registry, so concurrent sessions never see each other's events, which means the shared parser would never hear about an edit and its highlights would go stale. The relay subscribes to the session's registry and hands each event to the parser exactly as the registry would.
   """
 
   use GenServer
@@ -21,12 +21,9 @@ defmodule Minga.Test.Storyboard.ParserRelay do
   end
 
   @impl true
+  # Every worker of the parser pool hears the event; a worker ignores buffers that are not registered with it.
   def handle_info({:minga_event, :buffer_changed, _payload} = event, parser) do
-    case GenServer.whereis(parser) do
-      nil -> :ok
-      pid -> send(pid, event)
-    end
-
+    parser |> Minga.Parser.Pool.worker_pids() |> Enum.each(&send(&1, event))
     {:noreply, parser}
   end
 

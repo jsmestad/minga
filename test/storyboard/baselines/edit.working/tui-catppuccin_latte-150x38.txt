@@ -7,8 +7,8 @@
 ## text
  ▌  storyboard.ex *
   / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ edit.working ❯ lib ❯ storyboard.ex
- 1▾   defmodule Limits do
- 1▾  │  def within_limit?(count) do
+ 1  ▾ defmodule Limits do
+ 1   │  def within_limit?(count) do
  2   ▚  │ count >= 0 and
  3   ▐  │ │ count < 90
  4      end
@@ -62,9 +62,8 @@ progress
 1 59-61 #4c4f69 #eff1f5 -
 1 62-64 #8c8fa1 #eff1f5 -
 1 65-149 #4c4f69 #eff1f5 -
-2 0-1 #1650c0 #ccd0da bold
-2 2-2 #8c8fa1 #ccd0da bold
-2 3-4 #1650c0 #ccd0da bold
+2 0-3 #1650c0 #ccd0da bold
+2 4-4 #5c5f77 #ccd0da bold
 2 5-5 #4c4f69 #eff1f5 -
 2 6-14 #8839ef #eff1f5 bold
 2 15-15 #4c4f69 #ccd0da -
@@ -72,9 +71,7 @@ progress
 2 22-22 #4c4f69 #ccd0da -
 2 23-24 #8839ef #eff1f5 bold
 2 25-149 #4c4f69 #eff1f5 -
-3 0-1 #5c5f77 #eff1f5 -
-3 2-2 #8c8fa1 #eff1f5 -
-3 3-4 #5c5f77 #eff1f5 -
+3 0-4 #5c5f77 #eff1f5 -
 3 5-5 #1e66f5 #eff1f5 -
 3 6-7 #4c4f69 #eff1f5 -
 3 8-10 #8839ef #eff1f5 bold

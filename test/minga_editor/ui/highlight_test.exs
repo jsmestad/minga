@@ -1,11 +1,13 @@
 defmodule Minga.HighlightTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Buffer.Syntax
   alias Minga.Core.Face
   alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
   alias Minga.Test.HighlightFixture
+  alias Minga.Language.Highlight.LineSpans
   alias MingaEditor.UI.Highlight
+  alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.UI.Theme
 
   defp assert_segments(result, expected) do
@@ -43,8 +45,8 @@ defmodule Minga.HighlightTest do
     {text, indexes} = document(lines)
     stored = HighlightFixture.with_spans(hl, spans, text)
 
-    for {{line, offset}, index} <- Enum.zip(lines, indexes),
-        do: Highlight.styles_for_line(stored, index, line, offset, nil)
+    for {{line, _offset}, index} <- Enum.zip(lines, indexes),
+        do: Highlight.styles_for_line(stored, index, line, nil)
   end
 
   defp document(lines) do
@@ -65,8 +67,9 @@ defmodule Minga.HighlightTest do
   describe "render fingerprint" do
     test "every highlight input invalidates rendering, including a replacement with the same spans" do
       original = stored(highlight_with(capture_names: ["keyword"], spans: [Span.new(0, 3, 0)]))
-      correlation = EventCorrelation.new(make_ref(), 5)
-      correlated = Highlight.correlate(original, correlation)
+      generation = make_ref()
+      published = publication(generation, 5, 0, [0])
+      correlated = Highlight.adopt(original, published, [])
 
       changes = [
         HighlightFixture.with_spans(original, [Span.new(4, 7, 0)], "xxxxxxxx"),
@@ -77,10 +80,7 @@ defmodule Minga.HighlightTest do
           original,
           Highlight.new(%{"keyword" => [fg: 0x123456]}).face_registry
         ),
-        Highlight.compose_semantic_layer(
-          original,
-          {5, {"@lsp.type.variable"}, {Span.new(0, 3, 0, 0, 2)}}
-        ),
+        Highlight.with_semantic(original, semantic_layer([{0, 3, 0}])),
         correlated
       ]
 
@@ -88,16 +88,16 @@ defmodule Minga.HighlightTest do
         refute Highlight.fingerprint(changed) == Highlight.fingerprint(original)
       end
 
-      refute Highlight.fingerprint(Highlight.reset_parser_version(correlated)) ==
+      restarted = Highlight.adopt(correlated, Syntax.reset_parser_version(published), [])
+      refute Highlight.fingerprint(restarted) == Highlight.fingerprint(correlated)
+
+      {:accepted, newer} = Syntax.accept_completion(published, {generation, 6, 0})
+
+      refute Highlight.fingerprint(Highlight.adopt(correlated, newer, [])) ==
                Highlight.fingerprint(correlated)
-
-      accepted =
-        Highlight.accept_correlation(correlated, EventCorrelation.new(correlation.generation, 6))
-
-      refute Highlight.fingerprint(accepted) == Highlight.fingerprint(correlated)
     end
 
-    test "every accepted result advances identity while repeated semantic composition stays stable" do
+    test "every accepted result advances identity, and attaching the same semantic layer again does not" do
       spans = [Span.new(0, 3, 0)]
       original = stored(highlight_with(capture_names: ["keyword"], spans: spans))
       rebuilt = stored(highlight_with(capture_names: ["keyword"], spans: spans))
@@ -108,27 +108,23 @@ defmodule Minga.HighlightTest do
                  Highlight.with_face_registry(original, original.face_registry)
                )
 
-      semantic = {5, {"@lsp.type.variable"}, {Span.new(0, 3, 0, 0, 2)}}
-      composed = Highlight.compose_semantic_layer(original, semantic)
+      layer = semantic_layer([{0, 3, 0}])
+      composed = Highlight.with_semantic(original, layer)
 
       assert Highlight.fingerprint(composed) ==
-               Highlight.fingerprint(Highlight.compose_semantic_layer(original, semantic))
+               Highlight.fingerprint(Highlight.with_semantic(original, layer))
+
+      # Every installed result is a new one, even with the same tokens; following an edit is not.
+      reinstalled = SemanticLayer.install(layer, layer.names, semantic_lines([{0, 3, 0}]), 0)
+
+      refute Highlight.fingerprint(composed) ==
+               Highlight.fingerprint(Highlight.with_semantic(original, reinstalled))
+
+      edit = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "x", {0, 1})
+      followed = SemanticLayer.apply_buffer_change(layer, edit, 1)
 
       assert Highlight.fingerprint(composed) ==
-               Highlight.fingerprint(
-                 Highlight.compose_semantic_layer(
-                   original,
-                   {6, elem(semantic, 1), elem(semantic, 2)}
-                 )
-               )
-
-      changed =
-        Highlight.compose_semantic_layer(
-          original,
-          {5, {"@lsp.type.variable"}, {Span.new(4, 7, 0, 0, 2)}}
-        )
-
-      refute Highlight.fingerprint(composed) == Highlight.fingerprint(changed)
+               Highlight.fingerprint(Highlight.with_semantic(original, followed))
     end
 
     test "fingerprint reductions do not grow with the document's span count" do
@@ -155,47 +151,130 @@ defmodule Minga.HighlightTest do
     after_count - before_count
   end
 
-  describe "parse completion" do
-    test "a parse is settled only when the newest correlated parse has completed" do
+  # The buffer's syntax as it publishes it: the result of `version` of `generation`, parsed from change `parsed`, with
+  # one record of capture `id` on each line, or none for `nil`.
+  defp publication(generation, version, parsed, ids) do
+    lines = ids |> Enum.map(&line_record/1) |> List.to_tuple()
+    parse = {generation, version, parsed}
+
+    {:accepted, syntax} =
+      generation |> Syntax.for_registration() |> Syntax.accept_names(parse, ["keyword", "string"])
+
+    {:accepted, syntax} = Syntax.accept_result(syntax, parse, lines, parsed)
+    syntax
+  end
+
+  defp line_record(nil), do: ""
+  defp line_record(id), do: LineSpans.line_record(0, 3, id, 0, 3)
+
+  defp line_break, do: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+
+  defp first_ids(highlight, count) do
+    for line <- 0..(count - 1) do
+      case Syntax.records(Highlight.syntax(highlight), line) do
+        [record | _] -> record.capture_id
+        [] -> nil
+      end
+    end
+  end
+
+  describe "adopting the buffer's syntax" do
+    test "a publication is carried to the copy's sequence, held while ahead of it, and dropped when it cannot be aligned" do
       generation = make_ref()
-      first = EventCorrelation.new(generation, 1)
-      second = EventCorrelation.new(generation, 2)
+      # The copy took the result parsed from change 0 and followed one line break (change 1).
+      copy = Highlight.new() |> Highlight.adopt(publication(generation, 1, 0, [0, 1]), [])
+      followed = Highlight.apply_buffer_change(copy, line_break(), 1)
 
-      highlight = Highlight.correlate(Highlight.new(), EventCorrelation.new(generation, 0))
-      refute Highlight.parse_settled?(highlight)
+      rows = [
+        # Parsed from change 0, with the line break since: carried through it.
+        behind:
+          {followed, publication(generation, 2, 0, [1, 0]), [line_break()],
+           {:adopted, [nil, 1, 0]}},
+        equal:
+          {followed, publication(generation, 2, 1, [nil, 1, 1]), [], {:adopted, [nil, 1, 1]}},
+        # Parsed from change 1, which the copy has not followed yet.
+        ahead: {copy, publication(generation, 2, 1, [nil, 1, 1]), [], :pending},
+        # The copy passed the edits the publication carries.
+        passed: {followed, publication(generation, 2, 0, [1, 0]), [], :kept},
+        unavailable: {followed, publication(generation, 2, 0, [1, 0]), :unavailable, :kept}
+      ]
 
-      highlight = Highlight.accept_correlation(highlight, first)
-      refute Highlight.parse_settled?(highlight)
+      for {row, {highlight, published, deltas, expected}} <- rows do
+        adopted = Highlight.adopt(highlight, published, deltas)
 
-      highlight = Highlight.complete_parse(highlight, first)
-      assert Highlight.parse_settled?(highlight)
+        case expected do
+          {:adopted, ids} ->
+            assert {row, first_ids(adopted, length(ids)), adopted.pending} == {row, ids, nil}
 
-      highlight = Highlight.accept_correlation(highlight, second)
-      refute Highlight.parse_settled?(highlight)
-      assert Highlight.parse_settled?(Highlight.complete_parse(highlight, second))
+          :pending ->
+            assert {row, adopted.syntax, adopted.pending} ==
+                     {row, highlight.syntax, {published, deltas}}
+
+          :kept ->
+            assert {row, adopted.syntax, adopted.pending} == {row, highlight.syntax, nil}
+        end
+      end
     end
 
-    test "after a parser restart, a parse that reuses a completed version is not settled until it completes" do
+    test "a held publication is adopted when the copy follows the edits up to it, and dropped if it passes them" do
       generation = make_ref()
-      first = EventCorrelation.new(generation, 1)
+      copy = Highlight.new() |> Highlight.adopt(publication(generation, 1, 0, [0, 1]), [])
+      # Parsed from change 1; the buffer's second line break followed it.
+      held = Highlight.adopt(copy, publication(generation, 2, 1, [nil, 1, 1]), [line_break()])
+      assert held.pending != nil
 
-      highlight =
+      reached = Highlight.apply_buffer_change(held, line_break(), 1)
+      assert reached.pending == nil
+      assert first_ids(reached, 3) == [nil, 1, 1]
+
+      # A copy that jumps past the publication's edits, with a change it cannot describe, drops it.
+      passed =
+        held
+        |> Highlight.apply_buffer_change(nil, 3)
+
+      assert passed.pending == nil
+      refute Highlight.has_line_spans?(passed)
+    end
+
+    # A semantic layer keeps spans on screen, so only a new store identity tells the renderer to repaint every line.
+    test "a withdrawn syntax that aligns with the copy still repaints every line under semantic tokens" do
+      generation = make_ref()
+      published = publication(generation, 1, 0, [0, 1])
+      {:ok, cleared} = Syntax.clear_syntax(published, generation)
+
+      copy =
         Highlight.new()
-        |> Highlight.correlate(EventCorrelation.new(generation, 0))
-        |> Highlight.accept_correlation(first)
-        |> Highlight.complete_parse(first)
-        |> Highlight.reset_parser_version()
-        |> Highlight.accept_correlation(first)
+        |> Highlight.adopt(published, [])
+        |> Highlight.with_semantic(semantic_layer([{0, 3, 0}]))
 
-      refute Highlight.parse_settled?(highlight)
-      assert Highlight.parse_settled?(Highlight.complete_parse(highlight, first))
+      followed = Highlight.apply_buffer_change(copy, line_break(), 1)
+
+      # At the copy's own sequence, and one edit behind it with that edit published.
+      for {before, deltas} <- [{copy, []}, {followed, [line_break()]}] do
+        adopted = Highlight.adopt(before, cleared, deltas)
+        assert Highlight.lines_changed_since(adopted, Highlight.cursor(before)) == :all
+        refute Syntax.has_records?(Highlight.syntax(adopted))
+      end
+    end
+
+    test "a parse is settled only when the buffer published its completion" do
+      generation = make_ref()
+      published = publication(generation, 1, 0, [0])
+      copy = Highlight.adopt(Highlight.new(), published, [])
+      refute Highlight.parse_settled?(copy)
+
+      {:accepted, completed} = Syntax.accept_completion(published, {generation, 1, 0})
+      assert Highlight.parse_settled?(Highlight.adopt(copy, completed, []))
+
+      restarted = Syntax.reset_parser_version(completed)
+      refute Highlight.parse_settled?(Highlight.adopt(copy, restarted, []))
     end
   end
 
   describe "state construction and versioning" do
     test "new, custom themes and capture names keep their public contracts" do
       hl = Highlight.new()
-      assert hl.capture_names == {}
+      assert Highlight.capture_names(hl) == {}
       refute Highlight.has_line_spans?(hl)
       assert is_map(hl.theme)
       assert map_size(hl.theme) > 0
@@ -205,27 +284,16 @@ defmodule Minga.HighlightTest do
 
       assert Highlight.new()
              |> Highlight.put_names(["keyword", "string"])
-             |> Map.fetch!(:capture_names) == {"keyword", "string"}
+             |> Highlight.capture_names() == {"keyword", "string"}
     end
 
-    test "line byte offsets count newlines and unicode bytes" do
-      assert Highlight.byte_offset_for_line(["hello", "world"], 0) == 0
-      assert Highlight.byte_offset_for_line(["hello", "world"], 1) == 6
-      assert Highlight.byte_offset_for_line(["ab", "cde", "f"], 2) == 7
-      assert Highlight.byte_offset_for_line(["café", "x"], 1) == 6
-    end
-
-    test "semantic layer composition is pure and deduplicates capture names" do
+    test "a semantic layer paints over the parser's spans in its own names, and leaves the parser's alone" do
       parser =
         highlight_with(
           spans: [Span.new(0, 3, 0), Span.new(4, 9, 1), Span.new(100, 103, 0)],
           capture_names: ["keyword", "@lsp.type.variable"],
           theme: %{"keyword" => [fg: 0xFF0000], "@lsp.type.variable" => [fg: 0x00FF00]}
         )
-
-      semantic =
-        {0, {"@lsp.type.variable", "@lsp.type.function"},
-         {Span.new(0, 3, 0, 0, 2), Span.new(4, 7, 1, 0, 2), Span.new(10, 13, 1, 0, 2)}}
 
       {parser_hl, parser_spans} = parser
 
@@ -236,20 +304,28 @@ defmodule Minga.HighlightTest do
           "def name\n" <> String.duplicate(" ", 200)
         )
 
-      composed = Highlight.compose_semantic_layer(stored_parser, semantic)
+      # The tokens of 0..3, 4..7 and 10..13: the last is on the second line.
+      layer =
+        SemanticLayer.install(
+          nil,
+          {"@lsp.type.variable", "@lsp.type.function"},
+          {LineSpans.line_record(0, 3, 0, 0, 2) <> LineSpans.line_record(4, 7, 1, 0, 2),
+           LineSpans.line_record(1, 4, 1, 0, 2)},
+          0
+        )
 
-      assert composed.capture_names == {"keyword", "@lsp.type.variable", "@lsp.type.function"}
-      assert stored_parser.capture_names == {"keyword", "@lsp.type.variable"}
+      composed = Highlight.with_semantic(stored_parser, layer)
 
-      assert Highlight.captures_starting_on_line(composed, 0, 0, 8) == [
+      assert Highlight.capture_names(composed) == {"keyword", "@lsp.type.variable"}
+      assert line_store(composed) == line_store(stored_parser)
+
+      assert Highlight.captures_starting_on_line(composed, 0) == [
                {0, 3, "keyword"},
-               {0, 3, "@lsp.type.variable"},
-               {4, 5, "@lsp.type.variable"},
-               {4, 3, "@lsp.type.function"}
+               {4, 5, "@lsp.type.variable"}
              ]
 
       assert_segments(
-        Highlight.styles_for_line(composed, 0, "def name", 0, nil),
+        Highlight.styles_for_line(composed, 0, "def name", nil),
         [
           {"def", fg: 0x00FF00},
           {" ", []},
@@ -257,23 +333,23 @@ defmodule Minga.HighlightTest do
           {"e", fg: 0x00FF00}
         ]
       )
+
+      assert Highlight.with_semantic(composed, nil) == stored_parser
     end
 
-    test "repeated semantic capture names reuse IDs without changing parser name precedence" do
-      parser = Highlight.new() |> Highlight.put_names(["keyword", "variable", "variable"])
-      names = {"function", "variable", "function", "class", "variable"}
-      spans = for id <- 0..4, do: Span.new(id, id + 1, id)
+    test "a semantic record resolves its capture in the layer's names, whatever the parser's names are" do
+      parser = Highlight.new(%{"keyword" => [fg: 0xFF0000], "function" => [fg: 0x0000FF]})
+      parser = Highlight.put_names(parser, ["keyword", "function"])
+      layer = SemanticLayer.install(nil, {"function"}, {LineSpans.line_record(0, 2, 0, 0, 2)}, 0)
 
-      composed = Highlight.compose_semantic_layer(parser, {names, List.to_tuple(spans)})
-
-      assert composed.capture_names == {"keyword", "variable", "variable", "function", "class"}
-
-      assert composed |> Highlight.captures_starting_on_line(0, 0, 5) |> Enum.map(&elem(&1, 2)) ==
-               ["function", "variable", "function", "class", "variable"]
+      assert_segments(
+        Highlight.styles_for_line(Highlight.with_semantic(parser, layer), 0, "abc", nil),
+        [{"ab", fg: 0x0000FF}, {"c", []}]
+      )
     end
   end
 
-  describe "styles_for_line/5" do
+  describe "styles_for_line/4" do
     test "empty or non-overlapping input returns unstyled or empty segments" do
       assert_segments(styles({Highlight.new(), []}, "hello world", 0), [
         {"hello world", []}
@@ -651,8 +727,8 @@ defmodule Minga.HighlightTest do
       rethemed = Highlight.retheme(hl, one_light)
 
       # Parse results are theme-independent and survive the swap.
-      assert rethemed.syntax == hl.syntax
-      assert rethemed.capture_names == {"keyword"}
+      assert line_store(rethemed) == line_store(hl)
+      assert Highlight.capture_names(rethemed) == {"keyword"}
 
       # Colors come from the new theme.
       assert rethemed.theme == one_light.syntax
@@ -662,4 +738,18 @@ defmodule Minga.HighlightTest do
   end
 
   defp joined_text(result), do: Enum.map_join(result, fn {text, _style} -> text end)
+
+  # A semantic layer of one line with records `{start_col, end_col, capture_id}` in the names `@lsp.type.variable`.
+  defp semantic_layer(records),
+    do: SemanticLayer.install(nil, {"@lsp.type.variable"}, semantic_lines(records), 0)
+
+  defp semantic_lines(records),
+    do:
+      {for(
+         {start_col, end_col, id} <- records,
+         into: <<>>,
+         do: LineSpans.line_record(start_col, end_col, id, 0, 2)
+       )}
+
+  defp line_store(hl), do: hl |> Highlight.syntax() |> Syntax.line_store()
 end

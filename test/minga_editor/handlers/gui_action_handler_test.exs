@@ -1573,7 +1573,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
     target =
       Window.new(2, state.workspace.buffers.active, 24, 80)
-      |> Window.set_fold_ranges([Minga.Editing.Fold.Range.new!(0, 2)])
+      |> Window.set_extension_fold_ranges([Minga.Editing.Fold.Range.new!(0, 2)], [])
 
     windows = %{state.workspace.windows | map: Map.put(state.workspace.windows.map, 2, target)}
     state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}

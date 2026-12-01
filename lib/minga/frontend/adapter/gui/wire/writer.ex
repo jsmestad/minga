@@ -125,6 +125,32 @@ defmodule Minga.Frontend.Adapter.GUI.Wire.Writer do
     |> append(payload)
   end
 
+  @doc """
+  Encodes one window style span: start and end columns (u16), foreground and background (u24), attributes, font weight
+  and font id (u8), in that order.
+
+  Rows carry tens of thousands of spans, so in-range spans are built as one binary. A field out of range takes the
+  field-by-field path, which raises the same encoding error, naming the field.
+  """
+  @spec style_span(atom(), term(), term(), term(), term(), term(), term(), term()) :: binary()
+  def style_span(_command, start_col, end_col, fg, bg, attrs, weight, font_id)
+      when start_col in 0..0xFFFF and end_col in 0..0xFFFF and fg in 0..0xFFFFFF and
+             bg in 0..0xFFFFFF and attrs in 0..0xFF and weight in 0..0xFF and font_id in 0..0xFF,
+      do: <<start_col::16, end_col::16, fg::24, bg::24, attrs::8, weight::8, font_id::8>>
+
+  def style_span(command, start_col, end_col, fg, bg, attrs, weight, font_id) do
+    command
+    |> new()
+    |> uint16(:span_start_col, start_col)
+    |> uint16(:span_end_col, end_col)
+    |> rgb24(:span_fg, fg)
+    |> rgb24(:span_bg, bg)
+    |> uint8(:span_attrs, attrs)
+    |> uint8(:span_font_weight, weight)
+    |> uint8(:span_font_id, font_id)
+    |> finish()
+  end
+
   @spec append(t(), bytes()) :: t()
   def append(%__MODULE__{} = writer, chunk), do: %{writer | chunks: [chunk | writer.chunks]}
 

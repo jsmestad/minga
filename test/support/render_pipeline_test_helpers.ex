@@ -43,6 +43,7 @@ defmodule MingaEditor.RenderPipeline.TestHelpers do
   * `:rows` — viewport rows (default: 24)
   * `:cols` — viewport cols (default: 80)
   * `:content` — buffer content (default: "line one\\nline two\\nline three")
+  * `:events_registry`: the events registry the buffer publishes on (default: the global one)
   """
   @spec base_state(keyword()) :: EditorState.t()
   def base_state(opts \\ []) do
@@ -53,7 +54,10 @@ defmodule MingaEditor.RenderPipeline.TestHelpers do
 
     sidebar_registry = Keyword.get_lazy(opts, :sidebar_registry, &private_sidebar_registry/0)
 
-    {:ok, buf} = BufferProcess.start_link(content: content, filetype: filetype)
+    buffer_opts =
+      [content: content, filetype: filetype] ++ Keyword.take(opts, [:events_registry])
+
+    {:ok, buf} = BufferProcess.start_link(buffer_opts)
 
     win_id = 1
     window = Window.new(win_id, buf, rows, cols)

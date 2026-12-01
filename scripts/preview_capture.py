@@ -143,7 +143,9 @@ def main(argv=None):
                                PREVIEW_OUTPUT_NAME=name, PREVIEW_OUTPUT_DIR=str(output),
                                PREVIEW_BUILD_CONFIGURATION="Debug", LC_ALL="en_US.UTF-8", TZ="UTC")
             capture_started = time.monotonic()
-            run([str(binary)], cwd=root, deadline=deadline, log=output / f"{name}.log", environment=environment)
+            # A restored SwiftUI scene can suppress the fixture window, leaving PreviewHost idle.
+            run([str(binary), "-ApplePersistenceIgnoreState", "YES"], cwd=root, deadline=deadline,
+                log=output / f"{name}.log", environment=environment)
             png = output / f"{name}.png"
             receipt = output / f"{name}.json"
             if not png.is_file() or not receipt.is_file():

@@ -119,6 +119,7 @@ enum RenderCommand: Sendable {
     case guiAgentQueue(Wire.AgentQueue?)
     case guiAgentHelp(visible: Bool, groups: [Wire.HelpGroup])
     case guiTasksDrawer(Wire.TasksDrawer)
+    case guiDiagnosticsDrawer(Wire.DiagnosticsDrawer)
     /// Resident agent-chat transcript stream (0x86, #2654). `mode` is 0=full_replace, 1=append.
     /// `truncated` marks older messages sitting outside the resident byte-cap window. On append,
     /// `trimFront` messages are first evicted from the store front, then over the remainder
@@ -2350,6 +2351,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         var wcOverlays = DecodedOverlaySections()
         var wcSawHeader = false
         var wcSawRows = false
+        var wcHiddenRows: HiddenRowRanges?
 
         for _ in 0..<wcSectionCount {
             guard wcPayloadEnd >= wcPos + 5 else { throw ProtocolDecodeError.malformed }
@@ -2381,12 +2383,18 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             case 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0C:
                 _ = try decodeOverlaySection(id: wcSId, data: data, start: wcSStart, length: wcSLen, end: wcSStart + wcSLen, into: &wcOverlays)
 
+            case 0x0D: // Hidden rows: range_count(4) + (start_row(4) + row_count(4)) per range
+                guard wcHiddenRows == nil else { throw ProtocolDecodeError.malformed }
+                wcHiddenRows = try hiddenRowRanges(GeneratedProtocol.decodeGuiWindowContentHiddenRows(data, wcSStart, wcSStart + wcSLen), sectionEnd: wcSStart + wcSLen)
+
             default: break
             }
 
             wcPos = wcSStart + wcSLen
         }
         guard wcPos == wcPayloadEnd, wcSawHeader, wcSawRows else { throw ProtocolDecodeError.malformed }
+        // Only an unwrapped resident store hides rows. The section may precede the header, so the flags are checked after the loop.
+        if wcHiddenRows != nil, wcFlags & 0x0C != 0x04 { throw ProtocolDecodeError.malformed }
 
         let scrollPresentation = try validatedScrollPresentation(wcOverlays.scrollPresentation, windowId: wcWindowId, contentEpoch: wcContentEpoch)
 
@@ -2413,6 +2421,7 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             accessibilityGeneration: wcOverlays.accessibilityGeneration,
             accessibilityCursor: wcOverlays.accessibilityCursor,
             accessibilitySelectionRanges: wcOverlays.accessibilitySelectionRanges,
+            hiddenRows: wcHiddenRows ?? .empty,
             residentLimit: FrameDecodeAccounting.residentLimit
         )
         return (.guiWindowContent(data: content), 1 + 4 + wcPayloadLen)
@@ -3141,8 +3150,8 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         }
         let start = rest + 2
         let surface = data[start + 1]
-        guard data[start] <= 3, surface <= Wire.FocusOwner.actMenuSurface,
-              surface != Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
+        guard data[start] <= 3, surface <= Wire.FocusOwner.diagnosticsSurface,
+              surface < Wire.FocusOwner.actMenuSurface || data[start] == Wire.FocusOwner.Responder.editorView.rawValue else {
             throw ProtocolDecodeError.malformed
         }
         let (fields, _) = try GeneratedProtocol.decodeGuiFocusOwnerFields(data, start, start + payloadLength)
@@ -3270,6 +3279,44 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
             )
         )
         return (.guiTasksDrawer(drawer), 5 + payloadLength)
+
+    case .guiDiagnosticsDrawer:
+        guard data.count >= rest + 4 else { throw ProtocolDecodeError.malformed }
+        let payloadLength = Int(try readU32(data, rest))
+        let start = rest + 4
+        let end = start + payloadLength
+        guard end <= data.count else { throw ProtocolDecodeError.malformed }
+        let (fields, next) = try GeneratedProtocol.decodeGuiDiagnosticsDrawerFields(data, start, end)
+        guard next == end, fields.replaceRows <= 1,
+              fields.replaceRows != 0 || fields.rows.isEmpty else {
+            throw ProtocolDecodeError.malformed
+        }
+        try FrameDecodeAccounting.reserve(.arrayEntries, fields.rows.count)
+        var previousID: UInt64 = 0
+        let rows = try fields.rows.map { row in
+            guard row.id > previousID, (1...4).contains(row.severity) else {
+                throw ProtocolDecodeError.malformed
+            }
+            previousID = row.id
+            return Wire.DiagnosticDrawerRow(
+                id: row.id, severity: row.severity, message: row.message,
+                location: row.location, producer: row.producer
+            )
+        }
+        let drawer = Wire.DiagnosticsDrawer(
+            offer: fields.offer, focused: fields.focused != 0, selectedID: fields.selectedID,
+            title: fields.title,
+            hints: fields.hints.map { Wire.TasksDrawer.Hint(key: $0.key, label: $0.label) },
+            empty: fields.empty.title.isEmpty ? nil : Wire.EmptyList(
+                glyph: fields.empty.glyph, title: fields.empty.title, why: fields.empty.why,
+                selected: fields.empty.selected,
+                actions: fields.empty.actions.map {
+                    Wire.EmptyListAction(id: $0.id, key: $0.key, label: $0.label)
+                }
+            ),
+            replaceRows: fields.replaceRows != 0, rows: rows
+        )
+        return (.guiDiagnosticsDrawer(drawer), 5 + payloadLength)
 
     case .guiEditTimeline:
         guard data.count >= rest + 2 else { throw ProtocolDecodeError.malformed }
@@ -4146,6 +4193,7 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
     var sawHeader = false
     var sawRows = false
     var sawRowSplices = false
+    var hiddenRows: HiddenRowRanges?
 
     for _ in 0..<sectionCount {
         let section = try readSection32(data, at: pos, containingEnd: data.endIndex)
@@ -4183,6 +4231,13 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
         case 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0C:
             _ = try decodeOverlaySection(id: sectionId, data: data, start: sectionStart, length: sectionLen, end: sectionEnd, into: &overlays)
 
+        case 0x0D:
+            // A1 and A2 inherit the committed store mode, so applying the delta rejects the section outside an unwrapped resident store.
+            guard hiddenRows == nil else { throw ProtocolDecodeError.malformed }
+            hiddenRows = try allowsRowSplices
+                ? hiddenRowRanges(GeneratedProtocol.decodeGuiWindowRowsDeltaHiddenRows(data, sectionStart, sectionEnd), sectionEnd: sectionEnd)
+                : hiddenRowRanges(GeneratedProtocol.decodeGuiWindowViewportDeltaHiddenRows(data, sectionStart, sectionEnd), sectionEnd: sectionEnd)
+
         default:
             break
         }
@@ -4208,7 +4263,8 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
             accessibilityLabel: overlays.accessibilityLabel,
             accessibilityGeneration: overlays.accessibilityGeneration,
             accessibilityCursor: overlays.accessibilityCursor,
-            accessibilitySelectionRanges: overlays.accessibilitySelectionRanges
+            accessibilitySelectionRanges: overlays.accessibilitySelectionRanges,
+            hiddenRows: hiddenRows
         )
     } else {
         delta = GUIWindowRowsDelta(
@@ -4223,11 +4279,22 @@ private func decodeWindowRowsDelta(data: Data, offset: Int,
             accessibilityLabel: overlays.accessibilityLabel,
             accessibilityGeneration: overlays.accessibilityGeneration,
             accessibilityCursor: overlays.accessibilityCursor,
-            accessibilitySelectionRanges: overlays.accessibilitySelectionRanges
+            accessibilitySelectionRanges: overlays.accessibilitySelectionRanges,
+            hiddenRows: hiddenRows
         )
     }
 
     return (delta, pos - offset)
+}
+
+/// Checks a decoded section `0x0D`: the section must hold exactly its ranges, and the list must satisfy the rules `HiddenRowRanges` checks. The bounds that need the final store are checked by the frame transaction.
+private func hiddenRowRanges(_ decoded: ([GeneratedProtocol.HiddenRowRange], Int), sectionEnd: Int) throws -> HiddenRowRanges {
+    let (ranges, next) = decoded
+    guard next == sectionEnd,
+          let hiddenRows = HiddenRowRanges(ranges: ranges.map { ($0.startRow, $0.rowCount) }) else {
+        throw ProtocolDecodeError.malformed
+    }
+    return hiddenRows
 }
 
 private func decodeWindowRowSplices(data: Data, start: Int, end: Int) throws ->

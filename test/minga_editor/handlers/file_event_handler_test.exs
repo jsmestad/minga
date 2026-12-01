@@ -4,6 +4,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
   @moduletag :tmp_dir
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.Events.GitStatusEvent
   alias Minga.Git.Repo.StatusSnapshot
   alias Minga.Git.StatusEntry
@@ -22,6 +23,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.UI.Highlight.SemanticLayer
   alias MingaEditor.State.Workspace, as: WorkspaceModel
   alias MingaEditor.Session.State, as: SessionState
 
@@ -328,7 +330,110 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         })
 
       assert effects == [{:render, 16}]
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
+
+      # A change with no delta cannot say where the tokens moved, so the layer keeps none until the next result.
+      refute SemanticLayer.any_records?(Map.fetch!(new_state.lsp.semantic_tokens, buffer))
+    end
+
+    test "an unknown change empties the highlight and the tokens at its sequence, so neither is left behind" do
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+      highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+
+      highlight =
+        Minga.Test.HighlightFixture.with_spans(
+          highlight,
+          [Minga.Language.Highlight.Span.new(0, 3, 0)],
+          "abc\ndef"
+        )
+
+      state = MingaEditor.HighlightSync.put_highlight(state, buffer, highlight)
+      layer = Map.fetch!(state.lsp.semantic_tokens, buffer)
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 4,
+            buffer: buffer,
+            source: :unknown,
+            delta: nil
+          }
+        })
+
+      emptied = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert emptied.sequence == 4
+      refute SemanticLayer.any_records?(emptied)
+      refute emptied.identity == layer.identity
+
+      moved = MingaEditor.HighlightSync.get_highlight(new_state, buffer)
+      assert MingaEditor.UI.Highlight.matches?(moved, 4)
+      refute MingaEditor.UI.Highlight.has_line_spans?(moved)
+    end
+
+    test "handling the change an agent's write caused writes nothing back and asks only for a frame" do
+      Minga.Events.subscribe(:buffer_changed)
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+
+      :ok = BufferProcess.accept_saved_content(buffer, "abc\nDEF")
+
+      assert_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer, source: :unknown} = event}
+
+      {version, sequence} = BufferProcess.sync_revision(buffer)
+
+      {new_state, effects} =
+        FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      assert Enum.all?(effects, &match?({:render, _}, &1))
+      assert BufferProcess.sync_revision(buffer) == {version, sequence}
+
+      refute_receive {:minga_event, :buffer_changed,
+                      %Minga.Events.BufferChangedEvent{buffer: ^buffer}},
+                     100
+
+      assert Map.fetch!(new_state.lsp.semantic_tokens, buffer).sequence == sequence
+    end
+
+    test "semantic tokens follow an edit instead of being cleared" do
+      {:ok, buffer} = BufferProcess.start_link(content: "abc\ndef")
+      state = base_state() |> seed_semantic_tokens(buffer)
+      before = Map.fetch!(state.lsp.semantic_tokens, buffer)
+      delta = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+
+      {new_state, _effects} =
+        FileEventHandler.handle(state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 1,
+            buffer: buffer,
+            source: :user,
+            delta: delta
+          }
+        })
+
+      moved = Map.fetch!(new_state.lsp.semantic_tokens, buffer)
+      assert LineSpans.records(moved.store, 1) == LineSpans.records(before.store, 0)
+      assert LineSpans.records(moved.store, 2) == LineSpans.records(before.store, 1)
+      assert moved.sequence == 1
+      refute new_state.lsp.semantic_token_revisions == state.lsp.semantic_token_revisions
+
+      {again, _effects} =
+        FileEventHandler.handle(new_state, {
+          :minga_event,
+          :buffer_changed,
+          %Minga.Events.BufferChangedEvent{
+            sequence: 1,
+            buffer: buffer,
+            source: :user,
+            delta: delta
+          }
+        })
+
+      assert again.lsp == new_state.lsp
     end
 
     test "buffer changes outside the tree root do not render the tree", %{tmp_dir: tmp_dir} do
@@ -347,7 +452,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
         })
 
       assert effects == []
-      refute Map.has_key?(new_state.lsp.semantic_tokens, buffer)
+      refute SemanticLayer.any_records?(Map.fetch!(new_state.lsp.semantic_tokens, buffer))
     end
 
     test "a change by another writer to a buffer shown in a window schedules a frame" do
@@ -375,21 +480,40 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       assert {_state, []} = FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
     end
 
-    test "an edit that moves a fold moves it in every window showing the buffer and schedules a frame" do
+    # Installs the Editor's copy of `buffer`'s syntax: a completed parse of change `sequence` with fold ranges `spans`.
+    defp with_parser_folds(state, buffer, spans, sequence) do
+      highlight =
+        state.appearance.theme
+        |> MingaEditor.UI.Highlight.from_theme()
+        |> Minga.Test.HighlightFixture.with_folds(spans, sequence)
+
+      MingaEditor.HighlightSync.put_highlight(state, buffer, highlight)
+    end
+
+    defp window_fold_spans(state, window_id) do
+      {:ok, window} = MingaEditor.State.Windows.fetch(state.workspace.windows, window_id)
+
+      state
+      |> MingaEditor.HighlightSync.fold_ranges(window)
+      |> Enum.map(&{&1.start_line, &1.end_line})
+    end
+
+    test "an edit that moves the parser's fold ranges moves them for every window showing the buffer and schedules a frame" do
       state = base_state()
       windows = state.workspace.windows
       {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
-
-      ranges = [Minga.Editing.Fold.Range.new!(10, 20)]
       other = MingaEditor.Window.new(id + 100, buffer, 24, 80)
 
-      windows =
-        windows
-        |> MingaEditor.State.Windows.add_window(other)
-        |> MingaEditor.State.Windows.set_fold_ranges(id, ranges)
-        |> MingaEditor.State.Windows.set_fold_ranges(other.id, ranges)
+      state = %{
+        state
+        | workspace:
+            SessionState.set_windows(
+              state.workspace,
+              MingaEditor.State.Windows.add_window(windows, other)
+            )
+      }
 
-      state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      state = with_parser_folds(state, buffer, [{10, 20}], 0)
       added_above = Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
       added_below = Minga.Buffer.EditDelta.insertion(0, {30, 0}, "\n", {31, 0})
 
@@ -406,8 +530,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
                  FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
 
         for window_id <- [id, other.id] do
-          {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, window_id)
-          assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+          assert window_fold_spans(new_state, window_id) == [{11, 21}]
         end
       end
 
@@ -422,26 +545,68 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
                FileEventHandler.handle(state, {:minga_event, :buffer_changed, below})
 
       for window_id <- [id, other.id] do
-        {:ok, window} = MingaEditor.State.Windows.fetch(after_below.workspace.windows, window_id)
-        assert [%{start_line: 10, end_line: 20}] = window.fold_ranges
+        assert window_fold_spans(after_below, window_id) == [{10, 20}]
       end
     end
 
-    test "a change the windows have already recorded moves no fold a second time" do
+    test "an edit that moves the fold ranges of a buffer no window shows schedules no frame" do
+      state = base_state()
+      {:ok, hidden} = BufferProcess.start_link(content: Enum.map_join(0..30, "\n", &"line #{&1}"))
+      state = with_parser_folds(state, hidden, [{10, 20}], 0)
+
+      event = %Minga.Events.BufferChangedEvent{
+        sequence: 1,
+        buffer: hidden,
+        source: {:lsp, :elixir_ls},
+        delta: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      }
+
+      assert {new_state, []} =
+               FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      # The copy still followed the edit.
+      assert Enum.map(
+               MingaEditor.HighlightSync.parser_fold_ranges(new_state, hidden),
+               &{&1.start_line, &1.end_line}
+             ) ==
+               [{11, 21}]
+    end
+
+    test "an edit moves an extension's fold ranges in the window that holds them" do
       state = base_state()
       windows = state.workspace.windows
       {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
 
-      # The parser's ranges for change 5 arrived before the change event did.
       windows =
-        MingaEditor.State.Windows.set_fold_ranges(
+        MingaEditor.State.Windows.set_extension_fold_ranges(
           windows,
           id,
-          [Minga.Editing.Fold.Range.new!(11, 21)],
-          5
+          [Minga.Editing.Fold.Range.new!(10, 20)],
+          []
         )
 
       state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+
+      event = %Minga.Events.BufferChangedEvent{
+        sequence: 1,
+        buffer: buffer,
+        source: :user,
+        delta: Minga.Buffer.EditDelta.insertion(0, {0, 0}, "\n", {1, 0})
+      }
+
+      assert {new_state, [{:render, 16}]} =
+               FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
+
+      assert window_fold_spans(new_state, id) == [{11, 21}]
+    end
+
+    test "a change the copy's fold ranges already reflect moves no range a second time" do
+      state = base_state()
+      windows = state.workspace.windows
+      {id, %{content: {:buffer, buffer}}} = MingaEditor.State.Windows.find_buffer_window(windows)
+
+      # The parse of change 5 published its ranges before the change event reached the Editor.
+      state = with_parser_folds(state, buffer, [{11, 21}], 5)
 
       event = %Minga.Events.BufferChangedEvent{
         sequence: 5,
@@ -453,8 +618,7 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
       {new_state, _effects} =
         FileEventHandler.handle(state, {:minga_event, :buffer_changed, event})
 
-      {:ok, window} = MingaEditor.State.Windows.fetch(new_state.workspace.windows, id)
-      assert [%{start_line: 11, end_line: 21}] = window.fold_ranges
+      assert window_fold_spans(new_state, id) == [{11, 21}]
     end
 
     test "a line the user opens inside a closed fold opens it only in the window they type in" do
@@ -475,8 +639,8 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
 
             window =
               window
-              |> MingaEditor.Window.set_fold_ranges(ranges)
-              |> MingaEditor.Window.fold_at(10)
+              |> MingaEditor.Window.set_extension_fold_ranges(ranges, [])
+              |> MingaEditor.Window.fold_at(10, [])
 
             MingaEditor.State.Windows.replace_buffer_windows(acc, buffer, %{window_id => window})
           end
@@ -743,10 +907,13 @@ defmodule MingaEditor.Handlers.FileEventHandlerTest do
     end
   end
 
+  # Tokens on the first two lines, for the text at change sequence 0.
   defp seed_semantic_tokens(state, buffer) do
+    lines = {LineSpans.line_record(0, 3, 0, 0, 2), LineSpans.line_record(1, 2, 0, 0, 2)}
+
     %{
       state
-      | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, 0, ["@lsp.type.variable"], [])
+      | lsp: LSPState.accept_semantic_tokens(state.lsp, buffer, {"@lsp.type.variable"}, lines, 0)
     }
   end
 

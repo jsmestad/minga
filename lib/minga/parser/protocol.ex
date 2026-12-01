@@ -52,6 +52,9 @@ defmodule Minga.Parser.Protocol do
   @op_node_info Opcodes.node_info()
   @op_document_symbols_result Opcodes.document_symbols_result()
   @op_parse_complete Opcodes.parse_complete()
+  @op_set_budget Opcodes.set_budget()
+  @op_prepare_language Opcodes.prepare_language()
+  @op_budget_exceeded Opcodes.budget_exceeded()
 
   # Text-object kind ids: the TEXTOBJ_* constants in zig/src/highlighter.zig.
   @textobject_kind_ids %{function: 0, class: 1, parameter: 2, block: 3, comment: 4, test: 5}
@@ -284,6 +287,28 @@ defmodule Minga.Parser.Protocol do
     <<@op_query_language_at, buffer_id::32, request_id::32, byte_offset::32>>
   end
 
+  @doc """
+  Encodes a set_budget command: milliseconds(4).
+
+  The parser stops a parse or a query that runs past the budget and answers `budget_exceeded` instead of the results of the command. The budget covers every command after it in the same frame; a frame without one runs with no limit, and 0 means no limit (#4476).
+  """
+  @spec encode_set_budget(non_neg_integer()) :: binary()
+  def encode_set_budget(milliseconds)
+      when is_integer(milliseconds) and milliseconds >= 0 and milliseconds <= 0xFFFFFFFF do
+    <<@op_set_budget, milliseconds::32>>
+  end
+
+  @doc """
+  Encodes a prepare_language command: name_len(2), name.
+
+  The parser compiles the language's highlight, injection and fold queries without taking the language, so a buffer of
+  it that arrives later starts parsing at once. It sends no answer.
+  """
+  @spec encode_prepare_language(String.t()) :: binary()
+  def encode_prepare_language(name) when is_binary(name) and byte_size(name) <= 0xFFFF do
+    <<@op_prepare_language, byte_size(name)::16, name::binary>>
+  end
+
   @doc "Encodes a close_buffer command: buffer_id(4)."
   @spec encode_close_buffer(non_neg_integer()) :: binary()
   def encode_close_buffer(buffer_id)
@@ -331,8 +356,11 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:language_at_response, request_id, name}}
   end
 
-  def decode_event(<<@op_injection_ranges, buffer_id::32, count::16, rest::binary>>) do
-    {:ok, {:injection_ranges, buffer_id, decode_injection_ranges(rest, count, [])}}
+  def decode_event(<<@op_injection_ranges, buffer_id::32, count::32, rest::binary>>) do
+    case decode_injection_ranges(rest, count, []) do
+      {:ok, ranges} -> {:ok, {:injection_ranges, buffer_id, ranges}}
+      :error -> {:error, :malformed}
+    end
   end
 
   def decode_event(<<@op_fold_ranges, buffer_id::32, version::32, count::32, rest::binary>>) do
@@ -400,6 +428,14 @@ defmodule Minga.Parser.Protocol do
   def decode_event(<<@op_parse_complete, buffer_id::32, version::32>>) do
     {:ok, {:parse_complete, buffer_id, version}}
   end
+
+  # A parse or request its budget stopped (#4476): nothing else of that work is sent. A parse names its version, a
+  # request its request ID.
+  def decode_event(<<@op_budget_exceeded, 0, buffer_id::32, version::32>>),
+    do: {:ok, {:budget_exceeded, :parse, buffer_id, version}}
+
+  def decode_event(<<@op_budget_exceeded, 1, buffer_id::32, request_id::32>>),
+    do: {:ok, {:budget_exceeded, :request, buffer_id, request_id}}
 
   def decode_event(<<@op_document_symbols_result, request_id::32, count::32, rest::binary>>) do
     case decode_document_symbols(rest, count, []) do
@@ -489,8 +525,8 @@ defmodule Minga.Parser.Protocol do
   defp decode_document_symbols(_data, _remaining, _acc), do: :error
 
   @spec decode_injection_ranges(binary(), non_neg_integer(), [InjectionRange.t()]) ::
-          [InjectionRange.t()]
-  defp decode_injection_ranges(_rest, 0, acc), do: Enum.reverse(acc)
+          {:ok, [InjectionRange.t()]} | :error
+  defp decode_injection_ranges(<<>>, 0, acc), do: {:ok, Enum.reverse(acc)}
 
   defp decode_injection_ranges(
          <<start_byte::32, end_byte::32, name_len::16, name::binary-size(name_len),
@@ -506,6 +542,8 @@ defmodule Minga.Parser.Protocol do
 
     decode_injection_ranges(rest, remaining - 1, [range | acc])
   end
+
+  defp decode_injection_ranges(_data, _remaining, _acc), do: :error
 
   @spec symbol_kind_to_atom(non_neg_integer()) :: Symbol.kind()
   defp symbol_kind_to_atom(@symbol_function), do: :function

@@ -18,8 +18,8 @@
    S│    No projects yet.                                                  │
    S│    Minga remembers folders you open.                                 │
    S│                                                                      │
-    │  ▌ Add a folder  SPC p a                                             │
-    │    Open a file  SPC f f                                              │
+    │  ▌ Add a folder                                             SPC p a  │
+    │    Open a file                                              SPC f f  │
     │                                            j k move  ↩ run  q close  │
     ╰──────────────────────────────────────────────────────────────────────╯
 

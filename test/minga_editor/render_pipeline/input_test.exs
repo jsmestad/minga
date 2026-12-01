@@ -255,9 +255,9 @@ defmodule MingaEditor.RenderPipeline.InputTest do
               LSPState.accept_semantic_tokens(
                 state.lsp,
                 state.workspace.buffers.active,
-                0,
-                ["@lsp.type.variable"],
-                []
+                {"@lsp.type.variable"},
+                {<<>>},
+                0
               )
         }
 

@@ -446,6 +446,71 @@ defmodule MingaEditor.State.TabSwitchTest do
       assert tab1.context.buffers.active == buf1
     end
 
+    test "a tab switch shows the parser's fold ranges of the buffer it shows at once, without a parse" do
+      {state, _buf1, buf2} = state_with_two_file_tabs()
+      tb = state.shell_runtime.state.tab_bar
+      tab2_id = Enum.find(tb.tabs, &(&1.id != tb.active_id)).id
+
+      highlight = Minga.Test.HighlightFixture.with_folds(Highlight.new(), [{0, 3}])
+      state = MingaEditor.HighlightSync.put_highlight(state, buf2, highlight)
+
+      {new_state, _result} = EditorState.switch_tab(state, tab2_id)
+      window = Map.fetch!(new_state.workspace.windows.map, new_state.workspace.windows.active)
+
+      assert Enum.map(
+               MingaEditor.HighlightSync.fold_ranges(new_state, window),
+               &{&1.start_line, &1.end_line}
+             ) == [{0, 3}]
+    end
+
+    test "a window a tab switch restores opens the closed folds its buffer's ranges no longer include" do
+      for {name, copy_while_hidden, expected} <- [
+            {"the same ranges", [{0, 3}], [{0, 3}]},
+            {"a new registration's empty copy", nil, []},
+            {"a reparse without the range", [{1, 3}], []}
+          ] do
+        {state, buf1, _buf2} = state_with_two_file_tabs()
+        tb = state.shell_runtime.state.tab_bar
+        tab1_id = tb.active_id
+        tab2_id = Enum.find(tb.tabs, &(&1.id != tab1_id)).id
+
+        state =
+          MingaEditor.HighlightSync.put_highlight(
+            state,
+            buf1,
+            Minga.Test.HighlightFixture.with_folds(Highlight.new(), [{0, 3}])
+          )
+
+        windows =
+          Windows.fold_at(
+            state.workspace.windows,
+            state.workspace.windows.active,
+            0,
+            MingaEditor.HighlightSync.parser_fold_ranges(state, buf1)
+          )
+
+        state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+        state = MingaEditor.TabWorkflow.switch(state, tab2_id)
+
+        hidden_copy =
+          case copy_while_hidden do
+            nil -> Highlight.new()
+            spans -> Minga.Test.HighlightFixture.with_folds(Highlight.new(), spans)
+          end
+
+        state = MingaEditor.HighlightSync.put_highlight(state, buf1, hidden_copy)
+        state = MingaEditor.TabWorkflow.switch(state, tab1_id)
+        window = Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
+
+        assert {name,
+                Enum.map(
+                  MingaEditor.FoldMap.folds(window.fold_map),
+                  &{&1.start_line, &1.end_line}
+                )} ==
+                 {name, expected}
+      end
+    end
+
     test "file-to-agent sets keymap_scope to :agent" do
       {state, file_tab_id, agent_tab_id, _file_buf} =
         state_with_file_and_agent_tabs()
@@ -802,56 +867,6 @@ defmodule MingaEditor.State.TabSwitchTest do
       {switched_back, _effects} = EditorState.switch_tab(switched, current_id)
 
       assert switched_back.parser.highlighting == live_highlight
-    end
-
-    test "tab switch preserves live injection ranges and ignores stale target ranges" do
-      {state, buf1, buf2} = state_with_two_file_tabs()
-      tb = state.shell_runtime.state.tab_bar
-      current_id = tb.active_id
-      target_id = Enum.find(tb.tabs, &(&1.id != tb.active_id)).id
-
-      live_ranges = %{buf1 => [:current_range], buf2 => [:parsed_after_restore]}
-      stale_ranges = %{buf2 => [:stale_range]}
-
-      state = %{
-        state
-        | parser: MingaEditor.State.Parser.accept_injection_ranges(state.parser, live_ranges)
-      }
-
-      target_tab = TabBar.get(tb, target_id)
-
-      target_context =
-        target_tab.context
-        |> Map.put(:injection_ranges, stale_ranges)
-        |> Map.update!(:present_fields, &[:injection_ranges | &1])
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_tab_bar(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              TabBar.update_context(tb, target_id, target_context)
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      {switched, _effects} = EditorState.switch_tab(state, target_id)
-
-      assert switched.parser.injection_ranges == live_ranges
-
-      refute :injection_ranges in TabBar.get(switched.shell_runtime.state.tab_bar, current_id).context.present_fields
-
-      {switched_back, _effects} = EditorState.switch_tab(switched, current_id)
-
-      assert switched_back.parser.injection_ranges == live_ranges
     end
   end
 end

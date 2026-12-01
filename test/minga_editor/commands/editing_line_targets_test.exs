@@ -7,7 +7,6 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
   alias Minga.Language.Highlight.InjectionRange
   alias MingaEditor.Commands.Editing
   alias MingaEditor.State.Parser, as: ParserState
-  alias MingaEditor.UI.Highlight
 
   test "counted indentation stops at EOF and keeps the cursor on the same text" do
     buffer = start_buffer("first\nsecond\nthird")
@@ -43,16 +42,40 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
         "javascript"
       )
 
-    state = %{
-      state
-      | parser: ParserState.accept_injection_ranges(state.parser, %{buffer => [injection]})
-    }
+    deliver_injection_ranges(buffer, [injection])
 
     assert Editing.execute(state, :comment_visual_selection) == state
     assert BufferProcess.content(buffer) == "outside\n  // alpha\n  // beta\nuntouched"
   end
 
-  test "a missing motion target keeps parser preparation but does not edit or move the cursor" do
+  test "commenting a line inside nested embedded languages uses the innermost language's comment" do
+    # CSS in the <style> of an HTML block in Markdown.
+    # The ranges are in the order the parser sends them: deepest first.
+    text = "<div>\n<style>\np { color: red; }\n</style>\n</div>\n\nAfter.\n"
+    buffer = start_buffer(text, filetype: :markdown)
+    css_start = BufferProcess.byte_offset_for_line(buffer, 2)
+    html_end = BufferProcess.byte_offset_for_line(buffer, 5)
+
+    ranges = [
+      InjectionRange.new(css_start, BufferProcess.byte_offset_for_line(buffer, 3), "css"),
+      InjectionRange.new(0, html_end, "html")
+    ]
+
+    deliver_injection_ranges(buffer, ranges)
+    BufferProcess.move_to(buffer, {2, 0})
+    state = command_state(buffer)
+    assert Editing.execute(state, :comment_line) == state
+
+    assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(2) ==
+             "/* p { color: red; }"
+
+    # The ranges describe the text before that comment; the buffer reads the first line through the edit.
+    BufferProcess.move_to(buffer, {0, 0})
+    assert Editing.execute(state, :comment_line) == state
+    assert BufferProcess.content(buffer) |> String.split("\n") |> Enum.at(0) == "<!-- <div>"
+  end
+
+  test "a missing motion target neither registers the buffer with the parser nor edits or moves the cursor" do
     buffer = start_buffer("  word\n  tail", filetype: :text)
     BufferProcess.move_to(buffer, {0, 2})
     state = command_state(buffer)
@@ -61,7 +84,8 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     for command <- [:indent_motion, :dedent_motion, :reindent_motion, :comment_motion] do
       result = Editing.execute(state, {command, :match_bracket})
 
-      assert %{^buffer => %Highlight{}} = result.parser.highlighting.highlights
+      # Motions never register a buffer (#4552); only file events do.
+      assert result.parser == state.parser
       assert BufferProcess.content(buffer) == "  word\n  tail"
       assert BufferProcess.cursor(buffer) == {0, 2}
     end
@@ -76,5 +100,21 @@ defmodule MingaEditor.Commands.EditingLineTargetsTest do
     assert Editing.execute(state, {:reindent_text_object, :inner, :word}) == state
     assert BufferProcess.content(buffer) == "  parent\n  child\nleaf"
     assert BufferProcess.cursor(buffer) == {1, 2}
+  end
+
+  # The ranges of one completed parse of the buffer's current text, as the parser delivers them.
+  defp deliver_injection_ranges(buffer, ranges) do
+    generation = make_ref()
+    {_version, sequence} = BufferProcess.sync_revision(buffer)
+    parse = {generation, 1, sequence}
+    lines = List.to_tuple(List.duplicate("", BufferProcess.line_count(buffer)))
+
+    for delivery <- [
+          {:registered, generation},
+          {:result, parse, {:line_spans, lines}},
+          {:result, parse, {:injections, ranges}},
+          {:result, parse, :parse_complete}
+        ],
+        do: :ok = BufferProcess.deliver_syntax(buffer, delivery)
   end
 end
