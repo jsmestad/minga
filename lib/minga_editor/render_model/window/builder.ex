@@ -2143,7 +2143,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {text, spans, font_registry} =
       segments
       |> Composition.present_whitespace(ctx.tab_width, ctx.show_invisible, ctx.whitespace_face)
-      |> Composition.segments_to_text_and_spans(font_registry)
+      |> Composition.segments_to_text_and_spans(ctx.editor_bg, font_registry)
 
     {{text, spans}, font_registry}
   end
@@ -3263,7 +3263,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       )
 
     # Convert to composed text + spans
-    Composition.segments_to_text_and_spans(segments, font_registry)
+    Composition.segments_to_text_and_spans(segments, ctx.editor_bg, font_registry)
   end
 
   @spec maybe_reveal_conceals(Context.t(), non_neg_integer()) :: Context.t()

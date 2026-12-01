@@ -1,4 +1,4 @@
-"""Storyboard renders: draw every built scenario on both frontends, diff against the baselines, build the page.
+"""Storyboard renders: draw every built scenario on both frontends, compare with main's renders, build the page.
 
 Usage, from the repository root:
 
@@ -8,45 +8,87 @@ Usage, from the repository root:
       --check runs the storyboard suite, exporting TUI packets from its text-grid checks.
   python3 design/tools/storyboard/renders.py render-macos [--out DIR]
       macOS only. Builds PreviewHost and draws every macOS transcript in DIR/transcripts to DIR/renders
-      (a PNG for people and an accessibility export that is the baseline).
-  python3 design/tools/storyboard/renders.py diff [--out DIR] [--base REF] [--frontends tui,macos]
-      Compares the renders with the committed baselines (a mismatch fails) and with the baselines on REF
-      (default origin/main) to list the changed scenarios, and checks the parity rule. Writes DIR/diff.json
-      and DIR/diff.md. Exit status 1 when a render does not match its committed baseline, a built scenario
-      has no baseline, or a scenario changed on one frontend only without a platform-specific reason.
-  python3 design/tools/storyboard/renders.py page [--out DIR]
-      Writes DIR/page/index.html: scenarios in rows, frontends in columns, journeys as frame strips.
-  python3 design/tools/storyboard/renders.py promote [--out DIR] [--macos DIR] [--scenario ID ...]
-                                                     [--platform-specific FRONTEND:REASON] [--no-render]
-      Accepts the renders as the new baselines: renders the TUI again (and accepts the text-grid snapshots),
-      then copies the renders into test/storyboard/baselines with the commit that produced them. --macos names
-      a directory with macOS renders (the storyboard-macos CI artifact), because macOS baselines come from CI.
+      (a PNG for people and an accessibility export that the comparison reads).
+  python3 design/tools/storyboard/renders.py baseline [--ref REF] [--dest DIR] [--wait MINUTES]
+      Fetches the baseline for REF (default origin/main): the renders main's CI run recorded for REF's newest commit
+      that has them (the storyboard-baselines artifact, through `gh`). --wait keeps polling while main's CI run for
+      REF itself is still going. Writes DIR (default _build/storyboard-baseline).
+  python3 design/tools/storyboard/renders.py diff [--out DIR] [--baseline DIR] [--base REF] [--frontends tui,macos]
+                                                  [--description FILE] [--check]
+      Compares the renders with the baseline and lists the changed scenarios. With --description (a pull request
+      description), also judges the pull request rules. Writes DIR/diff.json and DIR/diff.md. With --check, exit
+      status 1 when a render is missing or unexpected, or, with a description, when renders changed but the change
+      touches no UI path (UI_PATHS), a changed scenario is not listed under "Render changes", or a scenario changed
+      on one frontend only without a reason for that frontend.
+  python3 design/tools/storyboard/renders.py page [--out DIR] [--baseline DIR]
+      Writes DIR/page/index.html: each changed scenario before and after on both frontends, then every scenario
+      in rows and frontends in columns, and the journeys as frame strips.
+  python3 design/tools/storyboard/renders.py record [--out DIR] [--baseline DIR] --dest DIR --commit SHA
+                                                    [--frontends tui,macos]
+      Main's CI only. Writes this run's renders as the next baseline; a frontend the run did not draw keeps the
+      previous baseline's frames.
+  python3 design/tools/storyboard/renders.py comment [--out DIR] --pr N --page URL --run-url URL
+      Posts or updates the pull request's one Storyboard renders comment, which links the before-and-after page.
 
-The baseline store is test/storyboard/baselines/<scenario>/: one file per frontend, theme and size, and
-promotion.json with the commit that produced them. Boards are never a diff target.
-See docs/design/storyboard.md, "Renders and baselines". Python 3.11+, standard library only.
+Baselines are never committed. Main's CI run records its renders as the storyboard-baselines artifact, and a pull
+request compares with the renders of its base commit. Boards are never a diff target.
+See docs/design/storyboard.md, "Renders and baselines". Python 3.12+, standard library only; `gh` for `baseline`.
 """
 
 import argparse
 import difflib
-import hashlib
+import fnmatch
 import html
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[3]
-BASELINES = ROOT / "test" / "storyboard" / "baselines"
 BOARDS = ROOT / "design" / "boards"
 DEFAULT_OUT = ROOT / "_build" / "storyboard"
+DEFAULT_BASELINE = ROOT / "_build" / "storyboard-baseline"
+BASELINE_ARTIFACT = "storyboard-baselines"
+# The committed baseline store before #4663. A commit from before then is its own baseline.
+LEGACY_BASELINES = "test/storyboard/baselines"
+DEFAULT_REPO = os.environ.get("GITHUB_REPOSITORY", "jsmestad/minga")
+
+# The paths that draw the UI. A pull request whose renders change must touch one of them; otherwise the change is an
+# accident (a dependency bump, an LSP fix, a runtime change) and the Storyboard renders job fails. The editor layer is
+# presentation as a whole (AGENTS.md, Layer 2); below it only the facts the frontends draw directly count: render
+# models, frontend encoders, themes, highlighting, devicons, and the keymap that which-key lists. Add a path here,
+# in the same pull request, when it really draws the UI.
+UI_PATHS = (
+    "lib/minga_editor/",
+    "lib/minga/render_model/",
+    "lib/minga/frontend/",
+    "lib/minga/extensions/theme_packs",
+    "lib/minga/config/theme_registry.ex",
+    "lib/minga/language/",
+    "lib/minga/keymap/",
+    "priv/queries/",
+    "macos/Sources/",
+    "macos/Resources/",
+    "go/tui/",
+    "generated/",
+    "docs/design_tokens.toml",
+    "docs/protocol_schema.toml",
+    "docs/design/scenarios.toml",
+    "design/tools/storyboard/",
+    "test/storyboard/",
+    "test/support/storyboard/",
+    "test/fixtures/storyboard/",
+)
 FRONTENDS = ("tui", "macos")
 JOURNEY_PREFIX = "journey."
 
@@ -101,19 +143,14 @@ def check_scenario_transcripts(out):
             raise Failure(f"{scenario['id']} transcript targets: missing {missing}; unexpected {unexpected}")
 
 
-def cmd_render(args, update_snapshots=False):
+def cmd_render(args):
     out = args.out
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     env = dict(os.environ, MIX_ENV="test", MINGA_STORYBOARD_OUT=str(out))
     env.pop("MINGA_STORYBOARD_REUSE_TUI", None)
-    if update_snapshots:
-        # The text-grid snapshots are the same scenarios through the existing snapshot system; accept them together.
-        env["UPDATE_SNAPSHOTS"] = "1"
-        run(["mix", "test", "--only", "storyboard", "test/storyboard/render_test.exs"], env=env)
-    elif args.check:
-        env.pop("UPDATE_SNAPSHOTS", None)
+    if args.check:
         env["MINGA_STORYBOARD_REUSE_TUI"] = "1"
         run(["mix", "test", "--warnings-as-errors", "--only", "storyboard", "test/storyboard"], env=env)
         check_scenario_transcripts(out)
@@ -202,11 +239,16 @@ def run_native_tooltip(binary, jobs, env):
                 subprocess.run(["/usr/bin/pkill", "-TERM", "-f", f"^{re.escape(str(executable))}$"], check=False)
 
 
-# -- baselines and diff ------------------------------------------------------
+# -- baselines ---------------------------------------------------------------
+#
+# A baseline is a directory of renders, one folder per scenario, with baseline.json naming the commit that drew them.
+# Main's CI run records its renders as the storyboard-baselines artifact; a pull request compares with the baseline of
+# its base commit. Before #4663 the baselines were committed in test/storyboard/baselines, so a base commit that still
+# has that folder is its own baseline.
 
 
 def render_files(scenario_dir, frontend):
-    """The baseline files a frontend renders for one scenario: TUI text grids, macOS accessibility exports."""
+    """The files a frontend renders for one scenario that a baseline pins: TUI text grids, macOS accessibility exports."""
     pattern = "tui-*.txt" if frontend == "tui" else "macos-*.json"
     return sorted(path.name for path in scenario_dir.glob(pattern)) if scenario_dir.is_dir() else []
 
@@ -222,69 +264,298 @@ def comparable(frontend, text):
     return json.dumps(stable, sort_keys=True, indent=1)
 
 
-def git_show(ref, path):
-    relative = path.relative_to(ROOT).as_posix()
-    result = subprocess.run(["git", "show", f"{ref}:{relative}"], cwd=ROOT, capture_output=True, text=True)
+def git(*command):
+    result = subprocess.run(["git", *command], cwd=ROOT, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
 
 
 def resolve_ref(ref):
     for candidate in (ref, f"origin/{ref}"):
-        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", candidate], cwd=ROOT,
-                          capture_output=True).returncode == 0:
-            return candidate
+        sha = git("rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+        if sha:
+            return sha.strip()
     return None
+
+
+def changed_paths(base):
+    """The paths this change touches, from where it left base to the working tree, so a branch behind main does not
+    count main's newer commits and a local run counts uncommitted edits."""
+    fork = (git("merge-base", base, "HEAD") or "").strip()
+    output = git("diff", "--name-only", "--no-renames", fork) if fork else None
+    if output is None:
+        raise Failure(f"cannot list the paths changed since {base}")
+    return [line for line in output.splitlines() if line]
+
+
+def paths_between(older, newer):
+    output = git("diff", "--name-only", "--no-renames", older, newer)
+    return None if output is None else [line for line in output.splitlines() if line]
+
+
+def touches_ui(paths):
+    return any(path.startswith(UI_PATHS) for path in paths)
 
 
 def expected_frontends(scenario):
     return [frontend for frontend in FRONTENDS if frontend in scenario.get("frontends", FRONTENDS)]
 
 
-def load_promotion(scenario_id):
-    path = BASELINES / scenario_id / "promotion.json"
+def load_baseline_info(baseline):
+    path = baseline / "baseline.json"
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-# Inputs that change macOS frames without changing what the BEAM sends: the renderer's own tools, the window grid, and
-# the baselines themselves.
-MACOS_INPUT_PATHS = ("design/tools/storyboard", "test/storyboard/macos_geometry.json", "test/storyboard/baselines")
+def baseline_digests(baseline, scenario_id):
+    """What the BEAM sent for each macOS frame of the baseline, so CI knows when macOS must draw again."""
+    directory = baseline / scenario_id
+    legacy = directory / "promotion.json"
+    if legacy.is_file():
+        return json.loads(legacy.read_text()).get("macos", {}).get("transcripts", {})
+    return {name: json.loads((directory / name).read_text()).get("transcript_digest")
+            for name in render_files(directory, "macos")}
 
 
-def macos_required(out, manifest, base):
+def gh_api(path):
+    result = subprocess.run(["gh", "api", path], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(f"gh api {path} failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def recorded_baselines(repo):
+    """Main's recorded baselines by commit. A pull request's run never records one, and a fork's branch is not main."""
+    found = {}
+    data = gh_api(f"repos/{repo}/actions/artifacts?name={BASELINE_ARTIFACT}&per_page=100")
+    for artifact in data.get("artifacts", []):
+        run = artifact.get("workflow_run") or {}
+        if artifact.get("expired") or run.get("head_branch") != "main" or run.get("head_repository_id") != run.get("repository_id"):
+            continue
+        sha = run.get("head_sha")
+        if sha not in found or artifact["created_at"] > found[sha]["created_at"]:
+            found[sha] = artifact
+    return found
+
+
+def main_runs(repo, sha):
+    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&event=push&branch=main&per_page=20")
+    return [run for run in data.get("workflow_runs", []) if run.get("name") == "CI"]
+
+
+def ci_running(repo, sha):
+    """Whether main's CI run for this commit is still going, so its renders may still be recorded."""
+    return any(run.get("status") != "completed" for run in main_runs(repo, sha))
+
+
+def recorded_for(repo, sha):
+    """The baseline main recorded for one commit, found through its runs: the artifact list holds only the newest."""
+    for run in main_runs(repo, sha):
+        data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
+        for artifact in data.get("artifacts", []):
+            if not artifact.get("expired"):
+                return artifact
+    return None
+
+
+def has_committed_baselines(sha):
+    return git("cat-file", "-e", f"{sha}:{LEGACY_BASELINES}") is not None
+
+
+def extract_committed_baselines(sha, dest):
+    archive = subprocess.run(["git", "archive", "--format=tar", sha, LEGACY_BASELINES], cwd=ROOT, capture_output=True)
+    if archive.returncode != 0:
+        raise Failure(f"cannot read {LEGACY_BASELINES} at {sha}")
+    with tempfile.TemporaryDirectory() as directory, tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(directory, filter="data")
+        shutil.copytree(Path(directory) / LEGACY_BASELINES, dest, dirs_exist_ok=True)
+
+
+def download_baseline(repo, artifact, dest):
+    with tempfile.TemporaryDirectory() as directory:
+        archive = Path(directory) / "baseline.zip"
+        with archive.open("wb") as handle:
+            result = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact['id']}/zip"], cwd=ROOT,
+                                    stdout=handle, stderr=subprocess.PIPE, text=False)
+        if result.returncode != 0:
+            raise Failure(f"cannot download {BASELINE_ARTIFACT} {artifact['id']}: {result.stderr.decode().strip()}")
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(dest)
+
+
+def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monotonic):
+    """The newest baseline on ref's first-parent history: main's recorded renders, or the committed folder of a commit
+    from before #4663. With a wait, keeps polling while main's CI run for ref itself has not recorded yet."""
+    commits = (git("rev-list", "--first-parent", "--max-count=200", ref) or "").split()
+    if not commits:
+        raise Failure(f"unknown revision {ref}")
+    base = commits[0]
+    if has_committed_baselines(base):
+        return {"commit": base, "source": "git"}
+    recorded = recorded_baselines(repo)
+    deadline = clock() + wait_seconds
+    while base not in recorded and clock() < deadline and ci_running(repo, base):
+        print(f"waiting for main's CI run of {base[:12]} to record its renders", flush=True)
+        sleep(30)
+        recorded = recorded_baselines(repo)
+    if base not in recorded:
+        artifact = recorded_for(repo, base)
+        if artifact is not None:
+            return {"commit": base, "source": "artifact", "artifact": artifact}
+    for sha in commits:
+        if sha in recorded:
+            return {"commit": sha, "source": "artifact", "artifact": recorded[sha]}
+        if has_committed_baselines(sha):
+            return {"commit": sha, "source": "git"}
+    raise Failure(f"no recorded storyboard baseline in the last {len(commits)} commits of {ref}")
+
+
+def cmd_baseline(args):
+    ref = resolve_ref(args.ref) or args.ref
+    found = find_baseline(ref, args.repo, wait_seconds=args.wait * 60)
+    dest = args.dest
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    if found["source"] == "git":
+        extract_committed_baselines(found["commit"], dest)
+    else:
+        download_baseline(args.repo, found["artifact"], dest)
+    info = dict(load_baseline_info(dest), commit=found["commit"], source=found["source"], ref=ref)
+    if found["source"] == "artifact":
+        info["run"] = found["artifact"]["workflow_run"]["id"]
+    (dest / "baseline.json").write_text(json.dumps(info, indent=2) + "\n")
+    exact = found["commit"] == ref
+    print(f"baseline for {ref[:12]}: {found['source']} at {found['commit'][:12]}{'' if exact else ' (an older commit)'} in {dest}")
+    if args.github_output:
+        with open(args.github_output, "a") as handle:
+            handle.write(f"commit={found['commit']}\nexact={'true' if exact else 'false'}\n")
+    return 0
+
+
+# -- diff --------------------------------------------------------------------
+
+
+# Inputs that change macOS frames without changing what the BEAM sends: the renderer's own tools and the window grid.
+MACOS_INPUT_PATHS = ("design/tools/storyboard", "test/storyboard/macos_geometry.json")
+
+
+def baseline_lags(baseline, base):
+    """Whether main changed a UI path between the baseline's commit and base, so the baseline may predate them."""
+    commit = load_baseline_info(baseline).get("commit")
+    if not base or not commit or commit == base:
+        return False
+    paths = paths_between(commit, base)
+    return paths is None or touches_ui(paths)
+
+
+def macos_required(out, manifest, baseline, base):
     """Replay when a baseline target is added or removed, a transcript changes, or a macOS-only input changes."""
-    if base is None:
+    if base is None or not baseline.is_dir():
         return True
     changed = subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", *MACOS_INPUT_PATHS], cwd=ROOT).returncode != 0
-    if changed:
+    if changed or baseline_lags(baseline, base):
         return True
     for scenario in manifest["scenarios"]:
         if scenario["status"] != "built" or "macos" not in expected_frontends(scenario):
             continue
         sid = scenario["id"]
         expected = target_filenames(manifest, scenario, "macos", "json")
-        if set(render_files(BASELINES / sid, "macos")) != expected:
+        if set(render_files(baseline / sid, "macos")) != expected:
             return True
-        promoted = load_promotion(sid).get("macos", {}).get("transcripts", {})
+        recorded = baseline_digests(baseline, sid)
         for path in (out / "transcripts" / sid).glob("macos-*.json"):
-            if promoted.get(path.name) != json.loads(path.read_text()).get("digest"):
+            if recorded.get(path.name) != json.loads(path.read_text()).get("digest"):
                 return True
     return False
+
+
+# One "Render changes" line: `scenario-id`: reason, or `scenario-id` (macos only): reason. The id may be a pattern.
+LISTING_LINE = re.compile(r"^\s*[-*+]\s+`?(?P<pattern>[\w.*?\[\]-]+)`?\s*(?:\((?P<frontend>tui|macos) only\))?\s*:\s*(?P<reason>\S.*)$",
+                          re.IGNORECASE)
+HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(?P<title>.*?)\s*#*\s*$")
+
+
+def parse_render_changes(body):
+    """The "Render changes" section of a pull request description.
+
+    One line per changed scenario: "- `scenario-id`: reason". A scenario that changed on one frontend only says which,
+    with its reason on the same line: "- `scenario-id` (macos only): reason". An id may be a shell pattern such as
+    `agent.*`. "None" says the change draws nothing differently. Returns the entries, the bullet lines that did not
+    parse, and whether the section exists.
+    """
+    text = re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL)
+    entries, invalid, present, inside = [], [], False, False
+    for line in text.splitlines():
+        heading = HEADING.match(line)
+        if heading:
+            inside = heading.group("title").strip().lower() == "render changes"
+            present = present or inside
+            continue
+        if not inside or not line.strip():
+            continue
+        match = LISTING_LINE.match(line)
+        if match:
+            frontend = match.group("frontend")
+            entries.append({"pattern": match.group("pattern"), "frontend": frontend.lower() if frontend else None,
+                            "reason": match.group("reason").strip()})
+        elif re.match(r"^\s*[-*+]\s+", line) and line.strip(" -*+.").lower() != "none":
+            invalid.append(line.strip())
+    return {"present": present, "entries": entries, "invalid": invalid}
+
+
+def judge(report, listing, touched_ui):
+    """The pull request rules: every changed scenario is listed with a reason, a one-frontend change says why, and a
+    change that touches no UI path draws nothing differently."""
+    report["described"] = True
+    report["touches_ui"] = touched_ui
+    if report["changed"] and not touched_ui:
+        report["no_ui_change"] = [entry["scenario"] for entry in report["changed"]]
+    one_sided = {item["scenario"]: item["frontend"] for item in report["one_frontend"]}
+    used = set()
+    for entry in report["changed"]:
+        sid = entry["scenario"]
+        matches = [index for index, line in enumerate(listing["entries"]) if fnmatch.fnmatchcase(sid, line["pattern"])]
+        used.update(matches)
+        if not matches:
+            report["unlisted"].append({"scenario": sid, "frontend": ", ".join(entry["frontends"])})
+            continue
+        entry["reason"] = listing["entries"][matches[0]]["reason"]
+        only = one_sided.get(sid)
+        if only is None:
+            continue
+        reasons = [listing["entries"][index] for index in matches if listing["entries"][index]["frontend"] == only]
+        if reasons:
+            report["platform_specific"].append({"scenario": sid, "frontend": only, "reason": reasons[0]["reason"]})
+        else:
+            report["parity_violations"].append({"scenario": sid, "frontend": only})
+    report["listed_unchanged"] = [{"scenario": line["pattern"], "frontend": line["frontend"] or "both"}
+                                  for index, line in enumerate(listing["entries"]) if index not in used]
+    report["invalid_lines"] = listing["invalid"]
+
+
+FAILURES = ("missing_render", "unexpected_render", "no_ui_change", "unlisted", "parity_violations")
 
 
 def cmd_diff(args):
     out = args.out
     manifest = load_manifest(out)
     renders = out / "renders"
+    baseline = args.baseline
     frontends = [frontend for frontend in args.frontends.split(",") if frontend]
-    base = resolve_ref(args.base)
-    report = {"base": base, "frontends": frontends, "stale": [], "missing_baseline": [], "missing_render": [],
-              "unexpected_render": [],
-              "orphan_baseline": [], "changed": [], "parity_violations": [], "platform_specific": [], "pending": [],
-              "macos_required": macos_required(out, manifest, base)}
-    report["quarantined"] = []
+    base = resolve_ref(args.base) if args.base else None
+    if not baseline.is_dir():
+        raise Failure(f"{baseline} is missing; fetch main's renders with `renders.py baseline` first")
+    info = load_baseline_info(baseline)
+    report = {"base": base, "baseline": {"commit": info.get("commit"), "source": info.get("source"),
+                                         "lags": baseline_lags(baseline, base)},
+              "frontends": frontends, "changed": [], "missing_render": [], "unexpected_render": [],
+              "one_frontend": [], "pending": [], "quarantined": [], "described": False, "no_ui_change": [],
+              "unlisted": [], "parity_violations": [], "platform_specific": [], "listed_unchanged": [],
+              "invalid_lines": [], "macos_required": macos_required(out, manifest, baseline, base)}
     built = [scenario for scenario in manifest["scenarios"] if scenario["status"] == "built"]
     report["pending"] = [{"scenario": s["id"], "issue": s.get("issue"), "reason": s.get("reason")}
                          for s in manifest["scenarios"] if s["status"] != "built"]
+    # A frontend CI did not draw because none of its inputs changed is unchanged by construction.
+    judged = set(frontends) | set(args.assume_unchanged.split(",") if args.assume_unchanged else [])
     for scenario in built:
         sid = scenario["id"]
         changed_on = {}
@@ -303,72 +574,86 @@ def cmd_diff(args):
                 report["missing_render"].append({"scenario": sid, "frontend": frontend, "file": name})
             for name in sorted(rendered - expected):
                 report["unexpected_render"].append({"scenario": sid, "frontend": frontend, "file": name})
-            for orphan in sorted(set(render_files(BASELINES / sid, frontend)) - expected):
-                report["orphan_baseline"].append({"scenario": sid, "frontend": frontend, "file": orphan})
             targets = []
+            for name in sorted(set(render_files(baseline / sid, frontend)) - expected):
+                # A size, theme or target went away.
+                targets.append({"file": name, "kind": "removed"})
+                parity_changed_on.add(frontend)
             for name in sorted(rendered & expected):
-                current = comparable(frontend, (renders / sid / name).read_text())
-                baseline_path = BASELINES / sid / name
-                if not baseline_path.is_file():
-                    report["missing_baseline"].append({"scenario": sid, "frontend": frontend, "file": name})
-                elif comparable(frontend, baseline_path.read_text()) != current:
-                    report["stale"].append({"scenario": sid, "frontend": frontend, "file": name})
-                previous = git_show(base, baseline_path) if base else None
-                if previous is None:
+                previous = baseline / sid / name
+                if not previous.is_file():
                     targets.append({"file": name, "kind": "new"})
                     # A new compact capture adds coverage, not a change to an existing layout.
                     if name not in extra:
                         parity_changed_on.add(frontend)
-                elif comparable(frontend, previous) != current:
+                elif comparable(frontend, previous.read_text()) != comparable(frontend, (renders / sid / name).read_text()):
                     targets.append({"file": name, "kind": "changed"})
                     parity_changed_on.add(frontend)
             if targets:
                 changed_on[frontend] = targets
         if changed_on:
             report["changed"].append({"scenario": sid, "frontends": changed_on})
-        # A frontend CI did not draw because none of its inputs changed is unchanged by construction.
-        judged = set(frontends) | set(args.assume_unchanged.split(",") if args.assume_unchanged else [])
         both = set(expected_frontends(scenario)) == set(FRONTENDS) and judged >= set(FRONTENDS)
         if both and len(parity_changed_on) == 1:
             (only,) = parity_changed_on
-            tag = load_promotion(sid).get("platform_specific")
-            if tag and tag.get("frontend") == only and tag.get("reason"):
-                report["platform_specific"].append({"scenario": sid, "frontend": only, "reason": tag["reason"]})
-            else:
-                report["parity_violations"].append({"scenario": sid, "frontend": only})
+            report["one_frontend"].append({"scenario": sid, "frontend": only})
+    if args.description:
+        body = Path(args.description).read_text()
+        judge(report, parse_render_changes(body), touches_ui(changed_paths(base or "HEAD")))
     (out / "diff.json").write_text(json.dumps(report, indent=2) + "\n")
     summary = diff_markdown(report)
     (out / "diff.md").write_text(summary)
     print(summary)
     if args.github_output:
         with open(args.github_output, "a") as handle:
-            ui_changed = bool(report["changed"] or report["stale"] or report["missing_baseline"])
-            handle.write(f"ui_changed={'true' if ui_changed else 'false'}\n")
             handle.write(f"macos_required={'true' if report['macos_required'] else 'false'}\n")
             handle.write(f"changed_count={len(report['changed'])}\n")
-    if args.check and any(report[key] for key in ("stale", "missing_baseline", "missing_render", "unexpected_render",
-                                                 "orphan_baseline", "parity_violations")):
+    if args.check and any(report[key] for key in FAILURES):
         return 1
     return 0
 
 
+def frontends_label(entry):
+    return ", ".join(f"{frontend} ({len(targets)} frames)" for frontend, targets in entry["frontends"].items())
+
+
+def suggested_listing(report):
+    """A "Render changes" section that lists every changed scenario, for the author to fill in the reasons."""
+    one_sided = {item["scenario"]: item["frontend"] for item in report["one_frontend"]}
+    lines = ["## Render changes", ""]
+    for entry in report["changed"]:
+        only = one_sided.get(entry["scenario"])
+        qualifier = f" ({only} only)" if only else ""
+        lines.append(f"- `{entry['scenario']}`{qualifier}: {entry.get('reason') or 'why it changed'}")
+    return lines if report["changed"] else ["## Render changes", "", "None."]
+
+
 def diff_markdown(report):
     lines = ["## Storyboard renders", ""]
-    base = report["base"] or "no base revision"
-    lines.append(f"Compared with the baselines on `{base}` for: {', '.join(report['frontends'])}.")
+    info = report["baseline"]
+    commit = (info.get("commit") or "unknown")[:12]
+    lines.append(f"Compared with main's renders at `{commit}` ({info.get('source') or 'unknown source'}) for: "
+                 f"{', '.join(report['frontends'])}.")
+    if info.get("lags"):
+        lines += ["", f"Main's renders for the base commit were not recorded, so this compares with `{commit}`. Main "
+                  "changed a UI path since then, so some changes below may come from main. Rerun this job once main's "
+                  "CI run for the base commit has recorded its renders."]
     lines.append("")
     lines.append(f"**Changed scenarios: {len(report['changed'])}**")
     for entry in report["changed"]:
-        parts = ", ".join(f"{frontend} ({len(targets)} frames)" for frontend, targets in entry["frontends"].items())
-        lines.append(f"- `{entry['scenario']}`: {parts}")
+        reason = f": {entry['reason']}" if entry.get("reason") else ""
+        lines.append(f"- `{entry['scenario']}`: {frontends_label(entry)}{reason}")
+    if report["no_ui_change"]:
+        lines += ["", f"**Renders changed but this change touches no UI path: {len(report['no_ui_change'])}**",
+                  "An accidental render change. Find what changed them, or, when the path does draw the UI, add it to "
+                  "UI_PATHS in design/tools/storyboard/renders.py."]
     sections = [
-        ("stale", "Renders that do not match the committed baseline (accept with `renders.py promote`)"),
-        ("missing_baseline", "Built scenarios without a baseline (promote them once the layout audit and visual review pass)"),
         ("missing_render", "Expected renders that were not produced"),
         ("unexpected_render", "Renders outside the scenario's targets"),
-        ("orphan_baseline", "Baselines with no render (a target or scenario went away; promote to remove them)"),
-        ("parity_violations", "Changed on one frontend only, without a platform-specific reason"),
-        ("platform_specific", "Changed on one frontend only, tagged platform-specific"),
+        ("unlisted", "Changed but not listed under \"Render changes\" in the pull request description"),
+        ("parity_violations", "Changed on one frontend only, without a reason for that frontend in the description"),
+        ("platform_specific", "Changed on one frontend only, with a reason"),
+        ("listed_unchanged", "Listed in the description but unchanged (a note, not a failure)"),
         ("quarantined", "Explicitly skipped, not verified"),
     ]
     for key, title in sections:
@@ -377,124 +662,91 @@ def diff_markdown(report):
             for entry in report[key]:
                 detail = entry.get("file") or entry.get("reason") or ""
                 lines.append(f"- `{entry['scenario']}` {entry['frontend']} {detail}".rstrip())
+    if report.get("invalid_lines"):
+        lines += ["", "**Lines under \"Render changes\" that are not `- `scenario-id`: reason`:**"]
+        lines += [f"- {line}" for line in report["invalid_lines"]]
+    if report["described"] and any(report[key] for key in ("unlisted", "parity_violations", "invalid_lines")):
+        lines += ["", "Put this in the pull request description, with a reason on each line, then rerun this job:", "",
+                  "```markdown", *suggested_listing(report), "```"]
     lines += ["", f"Pending scenarios (not rendered, never failures): {len(report['pending'])}", ""]
     return "\n".join(lines)
 
 
-# -- promote -----------------------------------------------------------------
+# -- record ------------------------------------------------------------------
 
 
-def commit_identity():
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    dirty = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", ".", ":!test/storyboard/baselines",
-                            ":!test/snapshots"], cwd=ROOT).returncode != 0
-    return sha + ("-dirty" if dirty else "")
-
-
-def audit_blockers(out, sources, wanted):
-    """Open layout-audit findings in the renders about to be promoted. A render becomes a baseline only once it
-    passes the audit (docs/design/anatomy.md, "The layout audit"); visual review is the other half and is recorded
-    on the pull request."""
-    import audit  # noqa: PLC0415
-
-    staged = out / "audit-input"
-    if staged.exists():
-        shutil.rmtree(staged)
-    if (out / "renders").is_dir():
-        shutil.copytree(out / "renders", staged / "renders", ignore=shutil.ignore_patterns("*.png", "macos-*"))
-    frontends = ["tui"]
-    if sources["macos"] is not None:
-        frontends.append("macos")
-        for path in Path(sources["macos"]).glob("*/macos-*.json"):
-            (staged / "renders" / path.parent.name).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, staged / "renders" / path.parent.name / path.name)
-    shutil.copyfile(out / "manifest.json", staged / "manifest.json")
-    findings, _stale = audit.evaluate(staged, frontends)
-    return [f"{f['scenario']} {f['frontend']} {f['theme']} {f['size']} {f['part']}: {f['rule']}"
-            for f in findings if f["exception"] is None and (not wanted or f["scenario"] in wanted)]
-
-
-def promotion_inputs(manifest, sources, wanted):
-    inputs = []
-    for scenario in manifest["scenarios"]:
-        sid = scenario["id"]
-        if scenario["status"] != "built" or (wanted and sid not in wanted):
-            continue
-        frames = {}
-        for frontend in expected_frontends(scenario):
-            source = sources[frontend]
-            if source is None:
-                continue
-            names = set(render_files(source / sid, frontend))
-            suffix = "txt" if frontend == "tui" else "json"
-            expected = target_filenames(manifest, scenario, frontend, suffix)
-            if names != expected:
-                raise Failure(f"{sid} {frontend} promotion targets: missing {sorted(expected - names)}; "
-                              f"unexpected {sorted(names - expected)}")
-            frames[frontend] = (source, sorted(names))
-        inputs.append((sid, frames))
-    return inputs
-
-
-def cmd_promote(args):
+def cmd_record(args):
+    """Writes this run's renders as the next baseline. A frontend this run did not draw keeps the previous baseline's
+    frames, because CI draws a frontend whenever one of its inputs changed."""
     out = args.out
-    if not args.no_render:
-        cmd_render(args, update_snapshots=True)
     manifest = load_manifest(out)
-    sources = {"tui": out / "renders", "macos": Path(args.macos) / "renders" if args.macos else None}
-    if args.macos and not sources["macos"].is_dir():
-        sources["macos"] = Path(args.macos)
-    tag = None
-    if args.platform_specific:
-        frontend, _, reason = args.platform_specific.partition(":")
-        if frontend not in FRONTENDS or not reason.strip():
-            raise Failure("--platform-specific takes FRONTEND:REASON, for example 'macos:the hosting view now clips to the safe area'")
-        tag = {"frontend": frontend, "reason": reason.strip()}
-    wanted = set(args.scenario or [])
-    inputs = promotion_inputs(manifest, sources, wanted)
-    blocked = audit_blockers(out, sources, wanted)
-    if blocked:
-        raise Failure("these renders fail the layout audit, so they cannot become baselines; fix them or add an "
-                      "exception with its reason and issue to test/storyboard/audit_exceptions.toml:\n  "
-                      + "\n  ".join(blocked))
-    commit = commit_identity()
-    promoted = 0
-    for sid, frames in inputs:
-        target = BASELINES / sid
-        promotion = load_promotion(sid)
-        changed = False
-        for frontend, (source, names) in frames.items():
-            target.mkdir(parents=True, exist_ok=True)
-            for stale in render_files(target, frontend):
-                if stale not in names:
-                    (target / stale).unlink()
-            hashes = {}
-            transcripts = {}
-            for name in names:
-                data = (source / sid / name).read_text()
-                if frontend == "macos":
-                    transcripts[name] = json.loads(data).get("transcript_digest")
-                    data = comparable(frontend, data) + "\n"
-                (target / name).write_text(data)
-                hashes[name] = hashlib.sha256(data.encode()).hexdigest()
-            entry = {"commit": commit, "files": hashes}
-            if transcripts:
-                # What the BEAM sent for each frame, so CI knows when macOS must draw again (macos_required).
-                entry["transcripts"] = transcripts
-            if {k: v for k, v in promotion.get(frontend, {}).items() if k != "commit"} != {k: v for k, v in entry.items() if k != "commit"}:
-                promotion[frontend] = entry
-                changed = True
-        if tag is not None:
-            promotion["platform_specific"] = tag
-            changed = True
-        elif changed:
-            promotion.pop("platform_specific", None)
-        if changed:
-            promotion["scenario"] = sid
-            (target / "promotion.json").write_text(json.dumps(promotion, indent=2, sort_keys=True) + "\n")
-            promoted += 1
-            print(f"promoted {sid}")
-    print(f"{promoted} scenarios promoted into {BASELINES}")
+    drawn = [frontend for frontend in args.frontends.split(",") if frontend]
+    dest = args.dest
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(out / "renders", dest)
+    carried = [frontend for frontend in FRONTENDS if frontend not in drawn]
+    if carried and not args.baseline.is_dir():
+        raise Failure(f"{', '.join(carried)} not drawn and there is no previous baseline to keep the frames from")
+    built = sorted(s["id"] for s in manifest["scenarios"] if s["status"] == "built")
+    for frontend in FRONTENDS:
+        for directory in sorted(path for path in args.baseline.glob("*") if path.is_dir()):
+            # A drawn frontend keeps only the frames of a built scenario it skipped, such as a quarantined replay.
+            skipped = directory.name in built and not any((dest / directory.name).glob(f"{frontend}-*"))
+            if frontend not in carried and not skipped:
+                continue
+            for path in directory.glob(f"{frontend}-*"):
+                (dest / directory.name).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest / directory.name / path.name)
+    info = {"commit": args.commit, "drawn": drawn, "carried": carried, "scenarios": built}
+    (dest / "baseline.json").write_text(json.dumps(info, indent=2) + "\n")
+    print(f"recorded the renders of {args.commit[:12]} as the baseline in {dest} (carried: {', '.join(carried) or 'none'})")
+    return 0
+
+
+# -- comment -----------------------------------------------------------------
+
+COMMENT_MARKER = "<!-- storyboard-renders -->"
+COMMENT_LIMIT = 60000
+
+
+def comment_body(report, page, run_url, diff_status, audit_status):
+    """The one Storyboard renders comment on a pull request: the verdict, the link to the before-and-after page and
+    the job summary, then the full report folded away."""
+    failed = diff_status != "0" or audit_status != "0"
+    changed = len(report["changed"])
+    verdict = "fails" if failed else "passes"
+    lines = [COMMENT_MARKER, "### Storyboard renders", "",
+             f"**{changed} changed scenario{'' if changed == 1 else 's'}** against main at "
+             f"`{(report['baseline'].get('commit') or 'unknown')[:12]}`; the render gate {verdict}.", "",
+             f"[Before-and-after page]({page}) (download it, then open `page/index.html`) · [Job summary]({run_url})"]
+    if audit_status != "0":
+        lines += ["", "The layout audit has a finding without an exception; the job summary lists it."]
+    report_text = diff_markdown(report)
+    if len(report_text) > COMMENT_LIMIT:
+        report_text = report_text[:COMMENT_LIMIT] + "\n\n(cut; the job summary has the rest)"
+    lines += ["", "<details><summary>Report</summary>", "", report_text, "", "</details>", ""]
+    return "\n".join(lines)
+
+
+def cmd_comment(args):
+    """Posts the comment, or replaces the one an earlier run posted."""
+    report = json.loads((args.out / "diff.json").read_text())
+    body = comment_body(report, args.page, args.run_url, args.diff_status, args.audit_status)
+    listing = subprocess.run(["gh", "api", "--paginate", f"repos/{args.repo}/issues/{args.pr}/comments", "-q",
+                              f'.[] | select(.body | contains("{COMMENT_MARKER}")) | .id'],
+                             cwd=ROOT, capture_output=True, text=True)
+    if listing.returncode != 0:
+        raise Failure(f"cannot read the pull request comments: {listing.stderr.strip()}")
+    existing = listing.stdout.split()
+    if existing:
+        command = ["gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/comments/{existing[0]}", "--input", "-"]
+    else:
+        command = ["gh", "api", "-X", "POST", f"repos/{args.repo}/issues/{args.pr}/comments", "--input", "-"]
+    result = subprocess.run(command, cwd=ROOT, input=json.dumps({"body": body}), capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Failure(f"cannot post the comment: {result.stderr.strip()}")
+    print(json.loads(result.stdout).get("html_url"))
     return 0
 
 
@@ -608,6 +860,50 @@ def frame_cell(sid, frontend, theme, size, renders, page_dir):
     return f'<a href="{relative}"><img class="mac" src="{relative}" alt="{html.escape(sid)} on macOS at {size} pt, {theme}"></a>'
 
 
+def file_cell(directory, sid, name, page_dir, prefix):
+    """One frame from a render directory by file name: a TUI grid, or the PNG beside a macOS export."""
+    if name.startswith("tui-"):
+        path = directory / sid / name
+        return tui_html(path) if path.is_file() else None
+    png = directory / sid / (name.removesuffix(".json") + ".png")
+    if not png.is_file():
+        return None
+    relative = copy_asset(png, page_dir, f"{prefix}/{sid}/{png.name}")
+    return f'<a href="{relative}"><img class="mac" src="{relative}" alt="{html.escape(sid)} {html.escape(png.stem)}"></a>'
+
+
+def before_after(report, manifest, renders, baseline, page_dir):
+    """Each changed scenario on both frontends: every changed frame before and after, and one frame of a frontend
+    that did not change."""
+    scenarios = {scenario["id"]: scenario for scenario in manifest["scenarios"]}
+    commit = (report["baseline"].get("commit") or "the baseline")[:12]
+    parts = [f"<h2>Before and after ({len(report['changed'])} changed)</h2>"]
+    if not report["changed"]:
+        parts.append('<p class="meta">No scenario draws differently from main.</p>')
+    kinds = {"new": "new frame", "removed": "frame removed", "changed": "changed"}
+    for entry in report["changed"]:
+        sid = entry["scenario"]
+        reason = f' <span class="meta">{html.escape(entry["reason"])}</span>' if entry.get("reason") else ""
+        parts.append(f"<h3><code>{html.escape(sid)}</code>{reason}</h3>")
+        parts.append(f"<table><tr><th>Frame</th><th>Before (main at {html.escape(commit)})</th><th>After</th></tr>")
+        for frontend in expected_frontends(scenarios.get(sid, {})):
+            frames = entry["frontends"].get(frontend)
+            if frames is None:
+                names = render_files(renders / sid, frontend) or render_files(baseline / sid, frontend)
+                if names:
+                    cell = file_cell(renders, sid, names[0], page_dir, "after") or file_cell(
+                        baseline, sid, names[0], page_dir, "before") or '<span class="pending">no image</span>'
+                    parts.append(f"<tr><td>{html.escape(names[0])}<br>{frontend} unchanged</td><td colspan=2>{cell}</td></tr>")
+                continue
+            for frame in frames:
+                name = frame["file"]
+                before = file_cell(baseline, sid, name, page_dir, "before") or '<span class="pending">none</span>'
+                after = file_cell(renders, sid, name, page_dir, "after") or '<span class="pending">none</span>'
+                parts.append(f"<tr><td>{html.escape(name)}<br>{kinds[frame['kind']]}</td><td>{before}</td><td>{after}</td></tr>")
+        parts.append("</table>")
+    return parts
+
+
 def board_links(scenario, page_dir):
     links = []
     for frontend, board in sorted((scenario.get("boards") or {}).items()):
@@ -622,6 +918,7 @@ def cmd_page(args):
     out = args.out
     manifest = load_manifest(out)
     renders = out / "renders"
+    baseline = args.baseline
     page_dir = out / "page"
     if page_dir.exists():
         shutil.rmtree(page_dir)
@@ -638,13 +935,16 @@ def cmd_page(args):
              "<title>Minga storyboard</title>", f"<style>{PAGE_CSS}</style><body>",
              "<h1>Minga storyboard</h1>",
              f'<div class="meta">{len(built)} scenarios rendered, {len(pending)} pending, '
-             f'{len(changed)} changed against {html.escape(str((report or {}).get("base") or "no base"))}. '
-             "Boards are structural references; renders are the baselines.</div>",
+             f'{len(changed)} changed against main at '
+             f'{html.escape(str(((report or {}).get("baseline") or {}).get("commit") or "no baseline")[:12])}. '
+             "Boards are structural references; main's renders are the baselines.</div>",
              '<div class="themes">Theme: ']
     for index, theme in enumerate(themes):
         checked = " checked" if index == 0 else ""
         parts.append(f'<label><input type=radio name=theme value="{theme}"{checked}> {html.escape(theme)}</label>')
     parts.append("</div>")
+    if report:
+        parts += before_after(report, manifest, renders, baseline, page_dir)
 
     parts.append("<h2>Scenarios</h2><table><tr><th>Scenario</th>")
     for target in targets:
@@ -713,7 +1013,8 @@ def cmd_page(args):
                     if frame["kind"] != "changed":
                         continue
                     current = (renders / entry["scenario"] / frame["file"]).read_text().splitlines()
-                    previous = (git_show(report["base"], BASELINES / entry["scenario"] / frame["file"]) or "").splitlines()
+                    previous_path = baseline / entry["scenario"] / frame["file"]
+                    previous = previous_path.read_text().splitlines() if previous_path.is_file() else []
                     text = "\n".join(difflib.unified_diff(previous, current, "baseline", "render", lineterm="", n=1))
                     parts.append(f"<details><summary>{html.escape(entry['scenario'])} {html.escape(frame['file'])}</summary>"
                                  f"<pre>{html.escape(text)}</pre></details>")
@@ -741,24 +1042,44 @@ def main(argv=None):
     macos.add_argument("--skip-build", action="store_true", help="reuse the PreviewHost in STORYBOARD_DERIVED_DATA")
     macos.add_argument("--interactive-tooltip", action="store_true",
                        help="allow PreviewHost to take focus and send mouse motion on a dedicated desktop")
+    fetch = add("baseline")
+    fetch.add_argument("--ref", default="main", help="the commit whose baseline to fetch (default main)")
+    fetch.add_argument("--dest", type=Path, default=DEFAULT_BASELINE)
+    fetch.add_argument("--wait", type=int, default=0, metavar="MINUTES",
+                       help="poll this long while main's CI run for REF has not recorded its renders yet")
+    fetch.add_argument("--repo", default=DEFAULT_REPO)
+    fetch.add_argument("--github-output", default=None)
     diff = add("diff")
-    diff.add_argument("--base", default="main")
+    diff.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    diff.add_argument("--base", default="main", help="the base revision: the pull request rules judge base...HEAD")
     diff.add_argument("--frontends", default="tui,macos")
-    diff.add_argument("--check", action="store_true", help="exit 1 on a stale render, a missing baseline or a parity violation")
+    diff.add_argument("--description", default=None, help="a file with the pull request description; judges the PR rules")
+    diff.add_argument("--check", action="store_true", help="exit 1 on a missing render or a broken pull request rule")
     diff.add_argument("--github-output", default=None)
     diff.add_argument("--assume-unchanged", default="", help="frontends CI skipped because none of their inputs changed")
     for command in (macos, diff):
         command.add_argument("--quarantine-native-tooltip", action="store_true", help="skip only the native chrome.tooltip replay pending #4614")
-    add("page")
-    promote = add("promote")
-    promote.add_argument("--macos", default=None, help="directory with macOS renders, such as the downloaded storyboard-macos artifact")
-    promote.add_argument("--scenario", action="append")
-    promote.add_argument("--no-render", action="store_true", help="promote the renders already in --out instead of rendering again")
-    promote.add_argument("--platform-specific", default=None, metavar="FRONTEND:REASON")
+    page = add("page")
+    page.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    comment = add("comment")
+    comment.add_argument("--pr", required=True)
+    comment.add_argument("--page", required=True, help="the URL of the storyboard-page artifact")
+    comment.add_argument("--run-url", required=True)
+    comment.add_argument("--diff-status", default="0")
+    comment.add_argument("--audit-status", default="0")
+    comment.add_argument("--repo", default=DEFAULT_REPO)
+    record = add("record")
+    record.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="the previous baseline")
+    record.add_argument("--dest", type=Path, required=True)
+    record.add_argument("--commit", required=True)
+    record.add_argument("--frontends", default="tui,macos", help="the frontends this run drew")
     args = parser.parse_args(argv)
     args.out = args.out.resolve()
-    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "diff": cmd_diff, "page": cmd_page,
-                "promote": cmd_promote}
+    for name in ("baseline", "dest"):
+        if isinstance(getattr(args, name, None), Path):
+            setattr(args, name, getattr(args, name).resolve())
+    handlers = {"render": cmd_render, "render-macos": cmd_render_macos, "baseline": cmd_baseline, "diff": cmd_diff,
+                "page": cmd_page, "record": cmd_record, "comment": cmd_comment}
     try:
         return handlers[args.command](args) or 0
     except Failure as error:
