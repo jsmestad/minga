@@ -560,11 +560,11 @@ public struct ContentView<EditorSurface: View>: View {
     }
 
     private var titleBarLeadingPadding: CGFloat {
-        chrome.isFullScreen ? 10 : SidebarSizing.windowedHeaderLeadingInset
+        chrome.isFullScreen ? 10 : Spacing.windowControlClearance
     }
 
     private var sidebarHeaderLeadingPadding: CGFloat {
-        chrome.isFullScreen ? Spacing.lg : SidebarSizing.windowedHeaderLeadingInset
+        chrome.isFullScreen ? Spacing.lg : Spacing.windowControlClearance
     }
 
     private func projectName(_ input: ShellHostInput) -> String {

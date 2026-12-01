@@ -22,6 +22,8 @@ public enum Spacing {
     public static let panel: CGFloat = 24
     /// 32pt: major section breaks.
     public static let section: CGFloat = 32
+    /// 84pt: leading clearance for the native window controls in a windowed toolbar.
+    public static let windowControlClearance: CGFloat = 84
 }
 
 /// Chrome text sizes and shared styles, independent of theme and editor state.

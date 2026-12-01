@@ -24,22 +24,22 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     tui = target(:tui, "120x40")
 
     cases = [
-      {mac, [], {177, 43}},
-      {mac, [:file_tree], {145, 43}},
-      {mac, [:git_status], {145, 43}},
+      {mac, [], {181, 43}},
+      {mac, [:file_tree], {149, 43}},
+      {mac, [:git_status], {149, 43}},
       {tui, [:file_tree], {tui.cols, tui.grid_rows}},
       {tui, [:git_status], {tui.cols, tui.grid_rows}},
       # The project home draws no tab bar or breadcrumb, so both frontends report a larger grid there.
-      {mac, [:empty_state], {179, 45}},
+      {mac, [:empty_state], {183, 45}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
-      {mac, [:minibuffer], {177, 39}},
-      {mac, [:tasks_drawer], {177, 31}},
-      {mac, [:tasks_drawer, :agent_activity], {177, 31}},
-      {mac, [:tasks_drawer, :minibuffer], {177, 26}},
-      {mac, [:task_review], {177, 45}},
-      {mac, [:agent_activity, :task_review], {177, 43}},
-      {mac, [:minibuffer, :agent_activity, :task_review], {177, 39}},
+      {mac, [:minibuffer], {181, 39}},
+      {mac, [:tasks_drawer], {181, 31}},
+      {mac, [:tasks_drawer, :agent_activity], {181, 31}},
+      {mac, [:tasks_drawer, :minibuffer], {181, 26}},
+      {mac, [:task_review], {181, 45}},
+      {mac, [:agent_activity, :task_review], {181, 43}},
+      {mac, [:minibuffer, :agent_activity, :task_review], {181, 39}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
     ]
 
@@ -57,10 +57,10 @@ defmodule Minga.Storyboard.RenderGeometryTest do
     for surfaces <- [[:agent_chat], [:agent_chat, :agent_activity]] do
       fitted = Render.fitted_target(target(:macos, "1440"), %Model{ui: nil, surfaces: surfaces})
 
-      assert fitted.prompt_fit == {173, 8}
+      assert fitted.prompt_fit == {177, 8}
 
       assert Render.transcript("s", Map.put(fitted, :theme, :astrodark), [])["prompt"] == %{
-               "cols" => 173,
+               "cols" => 177,
                "rows" => 8
              }
     end

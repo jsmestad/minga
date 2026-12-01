@@ -39,8 +39,6 @@ public enum SidebarSizing {
         return max(proposed, preference)
     }
 
-    /// Common leading inset for toolbar content beside the macOS traffic lights.
-    static let windowedHeaderLeadingInset: CGFloat = 84
     static let resizeHandleWidth: CGFloat = 8
 
     /// The narrowest presented width, below the drag minimum. Its header still fits the traffic lights, project icon, and overflow actions.
