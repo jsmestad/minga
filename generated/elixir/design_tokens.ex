@@ -56,9 +56,6 @@ defmodule Minga.Design.Tokens do
   @typedoc "A voice line id."
   @type voice_line :: :welcome | :done | :farewell
 
-  @typedoc "A contrast target class."
-  @type contrast_class :: :text | :glyph
-
   @typedoc "Where a role's colour comes from: the first non-nil theme field in a list, or a mix of one role over another at a percentage."
   @type role_source ::
           {:fields, [{section :: atom(), field :: atom()}, ...]}
@@ -68,8 +65,7 @@ defmodule Minga.Design.Tokens do
   @type role_token :: %{
           id: color_role(),
           slot: byte(),
-          source: role_source(),
-          contrast: {contrast_class(), on :: color_role()} | nil
+          source: role_source()
         }
 
   @typedoc "A state token."
@@ -119,146 +115,63 @@ defmodule Minga.Design.Tokens do
 
   @doc "The token for one colour role."
   @spec color_role(color_role()) :: role_token()
-  def color_role(:you),
-    do: %{
-      id: :you,
-      slot: 0x70,
-      source: {:fields, [{:agent, :user_label}]},
-      contrast: {:glyph, :surface}
-    }
-
-  def color_role(:minga),
-    do: %{
-      id: :minga,
-      slot: 0x71,
-      source: {:fields, [{:agent, :minga_fg}]},
-      contrast: {:glyph, :surface}
-    }
+  def color_role(:you), do: %{id: :you, slot: 0x70, source: {:fields, [{:agent, :user_label}]}}
+  def color_role(:minga), do: %{id: :minga, slot: 0x71, source: {:fields, [{:agent, :minga_fg}]}}
 
   def color_role(:minga_shade),
-    do: %{
-      id: :minga_shade,
-      slot: 0x72,
-      source: {:mix, :minga, :surface, 25},
-      contrast: {:glyph, :minga}
-    }
+    do: %{id: :minga_shade, slot: 0x72, source: {:mix, :minga, :surface, 25}}
 
   def color_role(:needs_you),
-    do: %{
-      id: :needs_you,
-      slot: 0x73,
-      source: {:fields, [{:agent, :attention_fg}]},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :needs_you, slot: 0x73, source: {:fields, [{:agent, :attention_fg}]}}
 
   def color_role(:failure),
-    do: %{
-      id: :failure,
-      slot: 0x74,
-      source: {:fields, [{:gutter, :error_fg}]},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :failure, slot: 0x74, source: {:fields, [{:gutter, :error_fg}]}}
 
-  def color_role(:done),
-    do: %{
-      id: :done,
-      slot: 0x75,
-      source: {:fields, [{:agent, :status_done}]},
-      contrast: {:glyph, :surface}
-    }
+  def color_role(:done), do: %{id: :done, slot: 0x75, source: {:fields, [{:agent, :status_done}]}}
 
   def color_role(:warning),
-    do: %{
-      id: :warning,
-      slot: 0x76,
-      source: {:fields, [{:gutter, :warning_fg}]},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :warning, slot: 0x76, source: {:fields, [{:gutter, :warning_fg}]}}
 
   def color_role(:waiting),
-    do: %{
-      id: :waiting,
-      slot: 0x77,
-      source: {:fields, [{:agent, :status_idle}]},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :waiting, slot: 0x77, source: {:fields, [{:agent, :status_idle}]}}
 
-  def color_role(:info),
-    do: %{
-      id: :info,
-      slot: 0x78,
-      source: {:fields, [{:gutter, :info_fg}]},
-      contrast: {:glyph, :surface}
-    }
+  def color_role(:info), do: %{id: :info, slot: 0x78, source: {:fields, [{:gutter, :info_fg}]}}
 
   def color_role(:group),
-    do: %{
-      id: :group,
-      slot: 0x79,
-      source: {:fields, [{:popup, :group_fg}, {:popup, :fg}]},
-      contrast: {:text, :surface_raised}
-    }
+    do: %{id: :group, slot: 0x79, source: {:fields, [{:popup, :group_fg}, {:popup, :fg}]}}
 
-  def color_role(:text),
-    do: %{id: :text, slot: 0x7A, source: {:fields, [{:editor, :fg}]}, contrast: {:text, :surface}}
+  def color_role(:text), do: %{id: :text, slot: 0x7A, source: {:fields, [{:editor, :fg}]}}
 
   def color_role(:text_muted),
-    do: %{
-      id: :text_muted,
-      slot: 0x7B,
-      source: {:fields, [{:gutter, :fg}]},
-      contrast: {:text, :surface}
-    }
+    do: %{id: :text_muted, slot: 0x7B, source: {:fields, [{:gutter, :fg}]}}
 
-  def color_role(:surface),
-    do: %{id: :surface, slot: 0x7C, source: {:fields, [{:editor, :bg}]}, contrast: nil}
+  def color_role(:surface), do: %{id: :surface, slot: 0x7C, source: {:fields, [{:editor, :bg}]}}
 
   def color_role(:surface_raised),
-    do: %{id: :surface_raised, slot: 0x7D, source: {:fields, [{:popup, :bg}]}, contrast: nil}
+    do: %{id: :surface_raised, slot: 0x7D, source: {:fields, [{:popup, :bg}]}}
 
   def color_role(:surface_bar),
-    do: %{id: :surface_bar, slot: 0x7E, source: {:fields, [{:modeline, :bar_bg}]}, contrast: nil}
+    do: %{id: :surface_bar, slot: 0x7E, source: {:fields, [{:modeline, :bar_bg}]}}
 
   def color_role(:border),
-    do: %{
-      id: :border,
-      slot: 0x7F,
-      source: {:fields, [{:popup, :border_fg}]},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :border, slot: 0x7F, source: {:fields, [{:popup, :border_fg}]}}
 
   def color_role(:focus),
     do: %{
       id: :focus,
       slot: 0x80,
-      source: {:fields, [{:popup, :title_fg}, {:modeline, :filetype_fg}]},
-      contrast: {:glyph, :surface}
+      source: {:fields, [{:popup, :title_fg}, {:modeline, :filetype_fg}]}
     }
 
   def color_role(:you_shade),
-    do: %{
-      id: :you_shade,
-      slot: 0x81,
-      source: {:mix, :you, :surface, 23},
-      contrast: {:glyph, :minga}
-    }
+    do: %{id: :you_shade, slot: 0x81, source: {:mix, :you, :surface, 23}}
 
   def color_role(:minga_kept),
-    do: %{
-      id: :minga_kept,
-      slot: 0x82,
-      source: {:mix, :minga, :surface, 75},
-      contrast: {:glyph, :surface}
-    }
+    do: %{id: :minga_kept, slot: 0x82, source: {:mix, :minga, :surface, 75}}
 
   @doc "The gui_theme slot ID that carries a colour role."
   @spec color_role_slot(color_role()) :: byte()
   def color_role_slot(role), do: color_role(role).slot
-
-  @doc "The minimum contrast ratio for a target class."
-  @spec contrast_target(contrast_class()) :: float()
-  def contrast_target(:text), do: 4.5
-  def contrast_target(:glyph), do: 3.0
 
   @doc "Every state id, in token-file order."
   @spec state_ids() :: [state_id()]

@@ -47,7 +47,6 @@ defmodule MingaEditor.UI.Theme.DoomOne do
       editor: %MingaEditor.UI.Theme.Editor{
         bg: @bg,
         fg: @fg,
-        # Pane splits reach the 3:1 border target against the editor background.
         split_border_fg: @base6,
         cursorline_bg: 0x2C323C,
         nav_flash_bg: 0x3E4451,
@@ -61,14 +60,13 @@ defmodule MingaEditor.UI.Theme.DoomOne do
         link_fg: 0x61AFEF
       },
       gutter: %MingaEditor.UI.Theme.Gutter{
-        # Line numbers are secondary text and need 4.5:1 against the editor background.
         fg: 0x9299A0,
         current_fg: @fg,
         error_fg: @red,
         warning_fg: @yellow,
         info_fg: @blue,
         hint_fg: @base5,
-        # The fold mark shares the line numbers' colour to reach its 3:1 glyph target.
+        # The fold mark shares the line numbers' colour.
         fold_fg: 0x9299A0,
         separator_fg: @base5
       },
