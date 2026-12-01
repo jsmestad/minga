@@ -117,17 +117,37 @@ The factory's semantic checks prove what a frame says. Renders prove what each f
 
 `chrome.tooltip` is a frontend replay: the BEAM records `edit.working`, then each renderer moves onto the needs-you segment, verifies the visible explanation and key, and verifies that moving away dismisses it. The headless flow graph still sees `edit.working`; tooltip visibility belongs to the frontend. PreviewHost captures the detached AppKit help window and places its actual pixels where the system drew it. A normal macOS render skips this one scenario and reports the omission. `renders.py render-macos --interactive-tooltip` can take focus and move the pointer. Use it only on a dedicated desktop with input permission; storyboard CI uses a disposable macOS runner and captures all three themes.
 
-The text-grid snapshots of the existing snapshot system (`test/storyboard/render_test.exs`, `docs/SNAPSHOT_TESTING.md`) run in the same suite. Images are for people; the text grids and part exports are the baselines.
+`test/storyboard/render_test.exs` drives every scenario at every terminal size in every theme and checks that a theme changes colours, never the grid. It keeps no committed snapshot of its own: the TUI frame of the same session is the text grid the comparison reads. Images are for people; the text grids and part exports are what the comparison reads.
 
 **The editor grid on macOS.** The BEAM lays out in the rows and columns the frontend reports (ADR-0001), so each macOS window size has its grid in `test/storyboard/macos_geometry.json`. The macOS renderer measures its own row fit and fails with the measured grid when the file disagrees, for example after a chrome change moves the editor's edges. Chrome around the editor changes that grid: the project home (`empty_state`) draws no tab bar or breadcrumb, so both frontends report a larger grid there (the TUI computes its home grid: one header row at every width); on macOS the file tree and Git status are a native sidebar beside the editor, and the tasks drawer, and the minibuffer prompt under it, are native views below it. Each window's `chrome_grid` maps the grid-changing chrome open at a scenario's reached frame, joined with `+` (`file_tree`, `git_status`, `tasks_drawer`, `tasks_drawer+minibuffer`), to the grid the window reports then, as `{"rows": 31}` or `{"cols": 125, "rows": 38}`; `cols` defaults to the window's columns. Once a scenario is reached, the capture resizes the editor to that grid, as the frontend's report does in production. A scenario that shows chrome a frontend draws natively beside or below the editor without an entry fails `render_geometry_test.exs`, which names the key to add.
 
-**Baselines.** `test/storyboard/baselines/<scenario>/` holds one file per frontend, theme and size, and `promotion.json` records the commit that produced them. CI fails when:
+**Baselines.** Main's renders are the baseline. Nearly every pull request changes the UI on purpose, so CI does not fail a change for being a change; it fails a change nobody explained. No pull request commits a baseline. After a pull request merges, the CI run on `main` records that run's renders as the `storyboard-baselines` artifact, with the commit that drew them, and the next pull request compares with them. A frontend that run did not draw keeps the previous frames, because CI draws a frontend whenever one of its inputs changes. The nightly run draws every macOS frame and records them too, so a change in the macOS runner's fonts lands on `main`, not on the next pull request.
 
-- a render does not match its committed baseline (a stale baseline);
-- a built scenario has no baseline, or a baseline has no render (a size, theme or scenario went away);
-- an existing render changed against the base branch on one frontend but not the other, unless the scenario's promotion is tagged platform-specific with a reason. A first compact render adds coverage and appears in the review report without triggering the parity rule.
+A pull request compares with the renders `main` recorded for its base commit. When `main`'s run for that commit is still going, the job waits for it, up to 45 minutes. When it never records (it failed before the renders), the job uses the newest commit before it that did, and the summary says so when `main` changed a UI path in between.
 
-A scenario's first renders become its baseline once they pass the layout audit and visual review. `promote` refuses a render with an open layout-audit finding; visual review is recorded on the pull request. Pending scenarios are listed, never rendered and never failures.
+**Render changes.** A pull request lists every scenario it changes in its description, with the reason, under a `Render changes` heading:
+
+```markdown
+## Render changes
+
+- `agent.chat.idle`: the progress line drops its trailing separator
+- `chrome.tooltip` (macos only): AppKit draws the native tooltip one point lower
+- `agent.*`: the agent header loses its bottom rule
+```
+
+An id may be a pattern, such as `agent.*`. A scenario that changed on one frontend only says which, with its reason on the same line: `(macos only)` or `(tui only)`. A pull request that changes no render says `None.` or leaves the section out. The job reads the description when it runs, so after editing it, rerun the **Storyboard renders** job; nothing else needs to run again.
+
+**What fails.** The **Storyboard renders** job passes an explained change on its first run and fails when:
+
+- renders change but the pull request touches no UI path (`UI_PATHS` in `renders.py`: the editor layer, render models, frontend encoders, themes, highlighting, the keymap, both frontends' sources, design tokens and the storyboard itself). A dependency bump or an LSP fix that moves a frame is an accident to find. When the path really draws the UI, add it to `UI_PATHS` in the same pull request;
+- a changed scenario is not listed, or its line has no reason;
+- a scenario changed on one frontend but not the other, without a reason for that frontend. A first compact render adds coverage and needs a line, but not a frontend;
+- a built scenario's render is missing or outside its targets (a crash, or a scenario that failed to render);
+- the layout audit has a finding without an exception.
+
+When it fails on the description, the job summary and the pull request comment end with a `Render changes` section that lists every changed scenario, ready to paste with the reasons filled in. A listed scenario that did not change is a note, not a failure.
+
+**The before-and-after page.** Every pull request gets one **Storyboard renders** comment that links the `storyboard-page` artifact and the job summary; the comment is updated in place on each run. The page starts with each changed scenario on both frontends: every changed frame before (main) and after (the pull request), and one frame of a frontend that did not change. Below that it shows every scenario, the journeys, the TUI text diffs and the audit report. Fork pull requests get a read-only token, so they find the same link in the job summary.
 
 **The layout audit.** `design/tools/storyboard/audit.py` measures every rendered frame against [anatomy.md](anatomy.md): token gaps and row pitch, leading edges and baselines, clipping and truncation, macOS hit targets, and the same part measuring the same in every scenario. It reads its numbers from the token scales, never its own. The **Storyboard renders** job runs it and fails on a finding without an exception; see [The layout audit](anatomy.md#the-layout-audit) for the rules and the exceptions file.
 
@@ -135,29 +155,23 @@ The native audit checks an empty picker's action labels and annotations separate
 
 The native audit samples the mode pill at the label's bounds. It measures one text ink there, not the decorative pill edges or a nearby panel's shadow.
 
-**Running it.** From the repository root, with the pinned Elixir and Go toolchains:
+**Running it.** From the repository root, with the pinned Elixir and Go toolchains and `gh`:
 
 ```bash
 python3 design/tools/storyboard/renders.py render        # transcripts and TUI frames in _build/storyboard
 python3 design/tools/storyboard/renders.py render-macos  # macOS frames (macOS with Xcode only)
-python3 design/tools/storyboard/renders.py diff          # against the committed baselines and main
-python3 design/tools/storyboard/renders.py page          # _build/storyboard/page/index.html
+python3 design/tools/storyboard/renders.py baseline      # main's recorded renders in _build/storyboard-baseline
+python3 design/tools/storyboard/renders.py diff --frontends tui --assume-unchanged macos --description pr.md
+python3 design/tools/storyboard/renders.py page          # _build/storyboard/page/index.html, before and after
 ```
 
-**Accepting a change.** One command updates the baselines:
+`baseline --ref <commit>` fetches the renders for another commit of `main`. `diff` without `--description` lists the changes without judging them; with a file holding the description you are about to publish, it applies the pull request rules. macOS frames come from CI, because the runner's fonts and SDK decide the exact frames, so a local run compares the TUI and assumes macOS unchanged.
 
-```bash
-gh run download <run-id> -n storyboard-macos -D /tmp/storyboard-macos   # macOS frames from the PR's CI run
-python3 design/tools/storyboard/renders.py promote --macos /tmp/storyboard-macos
-```
-
-`promote` renders the TUI locally, copies both frontends' renders into the baseline store and records the commit. macOS baselines always come from CI, because the runner's fonts and SDK decide the exact frames; without `--macos` only the TUI baselines move. When a change is meant for one frontend only, add `--platform-specific 'macos:the reason'` (or `tui:`) so the parity check accepts it. `promote` also accepts the scenarios' text-grid snapshots, so one command updates every baseline.
-
-**In CI.** The **Storyboard (Elixir)** job records transcripts and draws the TUI frames. An independent `xcode-27` job draws the macOS frames when a pull request or push changes native render inputs, a macOS-only input (the renderer's tools, the window grid or the baselines), or the packets recorded for a macOS frame. Each promotion records a digest of those packets. The nightly CI run also draws all macOS frames. **Storyboard renders** compares both frontends with their baselines, checks parity, writes the changed scenarios to the job summary and publishes the `storyboard-page` artifact. It is part of the CI gate.
+**In CI.** The **Storyboard (Elixir)** job records transcripts and draws the TUI frames. An independent `xcode-27` job draws the macOS frames when a pull request or push changes native render inputs, a macOS-only input (the renderer's tools or the window grid), or the packets recorded for a macOS frame compared with the packets `main`'s renders were drawn from. The nightly CI run also draws all macOS frames. **Storyboard renders** compares both frontends with `main`'s renders, judges the pull request rules, writes the changed scenarios to the job summary, publishes the `storyboard-page` artifact, and on `main` records the next baseline. It is part of the CI gate.
 
 ## Visual review
 
-Hard gates decide whether a pull request merges: the semantic checks, the conformance transcripts, the snapshots, the render baselines and the layout audit. Visual review catches what they cannot, and never blocks. It is a look-back, not a per-PR step: when the owner asks, or after the last pull request of a major ticket merges, two independent reviewer agents check what shipped against each scenario's board and polish against [anatomy.md](anatomy.md), using the fixed [rubric](visual_rubric.md); a polish critic then runs once. Their verdicts are posted on the pull request as one "Visual review" comment with the number of changed scenarios reviewed. Each finding is fixed in that pull request or dropped; nothing is filed as a follow-up.
+Hard gates decide whether a pull request merges: the semantic checks, the conformance transcripts, the snapshots, the render rules and the layout audit. Visual review catches what they cannot, and never blocks. It is a look-back, not a per-PR step: when the owner asks, or after the last pull request of a major ticket merges, two independent reviewer agents check what shipped against each scenario's board and polish against [anatomy.md](anatomy.md), using the fixed [rubric](visual_rubric.md); a polish critic then runs once. Their verdicts are posted on the pull request as one "Visual review" comment with the number of changed scenarios reviewed. Each finding is fixed in that pull request or dropped; nothing is filed as a follow-up.
 
 CI does not run agents, so the Minga ticket runner runs the review after CI has rendered the storyboard. The procedure, the inputs script and the record format are in [Run the visual review](https://github.com/jsmestad/minga/blob/main/docs/recipes/visual-review.md).
 

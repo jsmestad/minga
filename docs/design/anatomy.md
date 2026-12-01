@@ -287,4 +287,4 @@ Parts measured today: the which-key panel and its entries, and the modeline with
 
 1. Change the token or the part here first, with the intent.
 2. Change `ChromeTokens.swift` and `chrome_tokens.go` in the same pull request when a scale changes; both guards fail on a literal, so there is no other way in.
-3. Let the storyboard factory re-render the affected scenarios. The layout audit must pass, and the new renders replace the baselines once reviewed.
+3. Let the storyboard factory re-render the affected scenarios. The layout audit must pass; list the changed scenarios in the pull request description, and `main` records the new renders as the baselines after the merge.
