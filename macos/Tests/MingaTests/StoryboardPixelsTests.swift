@@ -29,7 +29,11 @@ struct StoryboardPixelsTests {
 
     @Test("A Metal blend is an edge only beside the matching stem")
     func metalGlyphEdges() throws {
-        let glyph = Array(repeating: [(UInt32(0xdf8e1d), 1), (UInt32(0xc9b7ad), 1)], count: 16).flatMap { $0 }
+        let glyph: [(UInt32, Int)] = [
+            (0xdf8e1d, 16), (0xeff1f5, side - 16),
+            (0xd69453, 16), (0xeff1f5, side - 16),
+            (0xc9b7ad, 16), (0xeff1f5, side - 16),
+        ]
         let pixels = try bitmap(background: 0xeff1f5, swatches: glyph)
         let result = try #require(pixels.inks(frame))
         #expect(result.bg == "#eff1f5")

@@ -92,8 +92,9 @@ struct StoryboardPixels {
     /// covers enough pixels to be a stem. A region can have several surfaces (the editor background, the cursor
     /// line, a selection); a colour that lies between any surface and a kept ink is an antialiased edge, not an ink.
     /// Syntax colours in the editor come out once each.
-    func inks(_ frame: CGRect, minimumPixels: Int = 12, excluding covered: [CGRect] = []) -> (bg: String, inks: [String])? {
-        guard let histogram = histogram(frame, excluding: covered, identifyBands: !covered.isEmpty),
+    func inks(_ frame: CGRect, minimumPixels: Int = 12, excluding covered: [CGRect] = [],
+              excludingMarks marks: [CGRect] = []) -> (bg: String, inks: [String])? {
+        guard let histogram = histogram(frame, excluding: covered + marks, identifyBands: !covered.isEmpty),
               let bg = histogram.counts.max(by: { $0.value < $1.value })?.key else { return nil }
         let counts = histogram.counts
         let total = counts.values.reduce(0, +)
@@ -143,9 +144,10 @@ struct StoryboardPixels {
             for x in span {
                 let color = rgb[row + x]
                 guard let stems = edges[color], let count = remaining[color], count >= floor else { continue }
-                // The same RGB can be a genuine ink elsewhere. Discount only pixels touching the matching stem.
-                let touchesStem = (y - 1...y + 1).contains { neighborY in
-                    (x - 1...x + 1).contains { neighborX in
+                // The same RGB can be a genuine ink elsewhere. Sample within two backing pixels of the stem,
+                // since a Metal glyph can have two rows of partial coverage at its edge.
+                let touchesStem = (y - 2...y + 2).contains { neighborY in
+                    (x - 2...x + 2).contains { neighborX in
                         region.contains(x: neighborX, y: neighborY) && stems.contains(rgb[neighborY * width + neighborX])
                     }
                 }
