@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# Pull request runs cancel their superseded run. Every commit on main runs to completion in its own group, so a
+# breaking merge is always caught by its own run instead of being cancelled by the next merge.
 concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || (github.ref == 'refs/heads/main' && format('main-{0}', github.sha)) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   MIX_ENV: test

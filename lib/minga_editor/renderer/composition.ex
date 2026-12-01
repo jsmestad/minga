@@ -210,10 +210,13 @@ defmodule MingaEditor.Renderer.Composition do
 
   The text is the concatenation of all segment texts. Spans are built
   from each segment's Face, with display column coordinates.
+
+  `surface_bg` is the background the row is drawn on (the theme's editor background). Syntax faces inherit that color from the `"default"` face, so a segment whose background equals it has no background of its own: its span carries `bg: 0`, and frontends draw it on whatever band the row shows, such as the cursorline. A segment with any other background keeps it.
   """
-  @spec segments_to_text_and_spans([styled_segment()], FontRegistry.t()) ::
+  @spec segments_to_text_and_spans([styled_segment()], non_neg_integer(), FontRegistry.t()) ::
           {String.t(), [Minga.RenderModel.Window.Span.t()], FontRegistry.t()}
-  def segments_to_text_and_spans(segments, %FontRegistry{} = font_registry) do
+  def segments_to_text_and_spans(segments, surface_bg, %FontRegistry{} = font_registry)
+      when is_integer(surface_bg) do
     alias Minga.RenderModel.Window.Span
 
     {spans_rev, text_parts, _col, font_registry} =
@@ -223,7 +226,10 @@ defmodule MingaEditor.Renderer.Composition do
 
           if width > 0 do
             {font_id, registry} = font_id_for_face(face, registry)
-            span = Span.from_face(face, col, col + width, font_id)
+
+            span =
+              face |> Span.from_face(col, col + width, font_id) |> Span.on_surface(surface_bg)
+
             {[span | spans], [text | parts], col + width, registry}
           else
             {spans, parts, col, registry}
