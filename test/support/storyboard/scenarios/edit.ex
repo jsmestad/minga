@@ -12,14 +12,9 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
   alias Minga.Test.Storyboard.Model
+  alias Minga.Test.Storyboard.Session
 
-  @working_content """
-  defmodule Limits do
-    def allowed?(count) do
-      count < 60
-    end
-  end
-  """
+  @search Session.default_file()
 
   @doc "Every `edit` entry."
   @spec entries() :: [Entry.t()]
@@ -94,14 +89,20 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
         start: [
           minga: {:thinking, :in_file},
           tasks: [{"Add tests for the usage-limit classifier", :needs_you}],
-          content: @working_content,
           review_task: [id: "limits", title: "Update the usage limit"],
+          # Minga says how long the scan ran below the cursor; you shortened the timeout above it.
           review_edits: [
-            {{2, 4}, 10, "count >= 0 and\n      count < 90", EditSource.minga("limits", "guard")},
-            {{1, 6}, 8, "within_limit?", :user}
+            Session.fixture_edit(
+              @search,
+              380,
+              ~S'"#{label} timed out"',
+              ~S'"#{label} timed out after #{div(@search_timeout_ms, 1000)} s"',
+              EditSource.minga("limits", "guard")
+            ),
+            Session.fixture_edit(@search, 37, "30_000", "20_000", :user)
           ]
         ],
-        reach: "g g",
+        reach: "z z",
         recognize: &working?/1,
         checks: [
           Check.new(

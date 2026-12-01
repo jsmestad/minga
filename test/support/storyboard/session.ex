@@ -2,7 +2,7 @@ defmodule Minga.Test.Storyboard.Session do
   @moduledoc """
   Drives one headless editor through the BEAM for the storyboard factory.
 
-  A session wraps `Minga.Test.EditorCase.start_editor/2` with a project in a private temporary directory, so every scenario starts from the same cold start: `minga .` in a project with no saved session, which lands on the project home with the project's one Elixir file as recent file 1. `press/2` takes the key notation from `docs/design/scenarios.toml` (see `Minga.Test.Storyboard.Keys`), `click/2` sends a semantic click, and `model/1` returns the committed semantic frame as a `Minga.Test.Storyboard.Model`.
+  A session wraps `Minga.Test.EditorCase.start_editor/2` with a project in a private temporary directory, so every scenario starts from the same cold start: `minga .` in a project with no saved session, which lands on the project home with the project's search module as recent file 1. The project is a copy of the frozen fixture in `test/fixtures/storyboard/project/` (see `fixture_project/0`): a small Elixir and Go application with docs, tests and the long lines, nested blocks and UTF-8 text of a real working day. `press/2` takes the key notation from `docs/design/scenarios.toml` (see `Minga.Test.Storyboard.Keys`), `click/2` sends a semantic click, and `model/1` returns the committed semantic frame as a `Minga.Test.Storyboard.Model`.
 
   Call `start/1` from an ExUnit test process: the editor is started with `start_supervised`, so it stops with the test. Rendering is disabled by default because the model is built from editor state with the same builder the render pipeline uses; pass `rendering: :enabled` when a caller also needs rendered frames (#4036).
   """
@@ -35,15 +35,19 @@ defmodule Minga.Test.Storyboard.Session do
 
   @mod_ctrl MingaEditor.Input.mod_ctrl()
 
-  @default_content """
-  defmodule Storyboard do
-    @moduledoc "A small file every storyboard scenario starts in."
+  @fixture_project Path.expand("../../fixtures/storyboard/project", __DIR__)
 
-    def greet(name) do
-      "Hello, " <> name
-    end
-  end
-  """
+  # The file every scenario starts in, and where you last left it: inside a nested map in `parse_grep_line/1`,
+  # so the editor opens on a scrolled viewport with three-digit gutter numbers, folds and deep breadcrumbs.
+  @default_file "lib/ledger/search/project_search.ex"
+  @default_cursor {293, 21}
+
+  # The project home's recent files after the start file, most recent first.
+  @recent_files [
+    "lib/ledger/workspace/root.ex",
+    "test/ledger/search/project_search_test.exs",
+    "README.md"
+  ]
 
   @type t :: %__MODULE__{
           ctx: EditorCase.editor_ctx(),
@@ -55,6 +59,7 @@ defmodule Minga.Test.Storyboard.Session do
             {GenServer.server(), MingaAgent.SessionManager.foreground_identity()} | nil,
           home_window: pos_integer(),
           parser: GenServer.server(),
+          staged: pid() | nil,
           path: [String.t()]
         }
 
@@ -67,6 +72,7 @@ defmodule Minga.Test.Storyboard.Session do
     :child_id,
     :parser,
     :peek_parent,
+    :staged,
     children: [],
     path: []
   ]
@@ -81,7 +87,9 @@ defmodule Minga.Test.Storyboard.Session do
   @doc """
   Starts a headless editor at the factory's cold start.
 
-  Options: `:content` (the file's text), `:file_name` (relative to the project root, default `lib/storyboard.ex`), `:width` and `:height` (default 120 by 36), and `:rendering` (`:disabled` by default).
+  Options: `:file_name` (the start file, relative to the project root, default `#{@default_file}`), `:content` (replaces that file's text), `:cursor` (a 0-indexed `{line, byte_col}`: where the start file opens, as if you left it there), `:width` and `:height` (default 120 by 36), and `:rendering` (`:disabled` by default).
+
+  Every project is a copy of the fixture project (`fixture_project/0`). Without `:file_name` and `:content`, the start file opens mid-file at `default_cursor/0`; otherwise it opens at `:cursor`, or on the first line when none is given.
 
   `:place` says where `minga` was started: `:project` (default, the project home), `:folder` (a directory without project markers) or `:outside` (no project; the home lists the project as a recent project). `:restored` (default false) gives the project a saved session that shows the file in a vertical split, so the start is `minga .` picking up where you left off.
 
@@ -95,11 +103,11 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:review_edits` opens the fixture file and applies attributed edits before the keys or clicks that lead to a review scenario.
 
-  `:review_neighbor` adds a second tracked file with its own attributed edits for a multi-file review journey.
+  `:review_neighbor` (`{relative_path, edits}`) tracks a second project file with its own attributed edits for a multi-file review journey.
 
   `:review_task` binds the fixture's task identity and title. Its `:open?` option opens the review with the real leader keys and waits for the generated buffer before another key acts on it.
 
-  `:diagnostics` publishes diagnostic records for the fixture file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
+  `:diagnostics` publishes diagnostic records as `{relative_path, [diagnostic]}` pairs, for the start file and any other project file. `:hover_source` supplies an isolated language-server hover response for the same file. The scenario still drives the editor's real input and render paths.
 
   `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
@@ -107,8 +115,9 @@ defmodule Minga.Test.Storyboard.Session do
   """
   @spec start(keyword()) :: t()
   def start(opts \\ []) do
-    content = Keyword.get(opts, :content, @default_content)
-    file_name = Keyword.get(opts, :file_name, "lib/storyboard.ex")
+    content = Keyword.get(opts, :content)
+    file_name = Keyword.get(opts, :file_name, @default_file)
+    cursor = Keyword.get_lazy(opts, :cursor, fn -> start_cursor(opts) end)
     root = make_project(Keyword.get(opts, :root), file_name, content)
     file = Path.join(root, file_name)
     Enum.each(Keyword.get(opts, :empty_dirs, []), &File.mkdir_p!(Path.join(root, &1)))
@@ -148,16 +157,18 @@ defmodule Minga.Test.Storyboard.Session do
 
     ctx =
       EditorCase.start_editor(
-        content,
+        content || File.read!(file),
         editor_opts ++
           Keyword.take(opts, [:capabilities, :agent_provider_module]) ++
           theme_opts ++ project_opts
       )
 
     relay = start_relay(ctx, parser)
+    restored? = Keyword.get(opts, :restored, false)
+    staged = if restored?, do: nil, else: stage_cursor(ctx, file, cursor)
 
     # Outside a project nothing restores at start; the saved session waits for the project to be opened.
-    await_restore!(ctx, place != :outside and Keyword.get(opts, :restored, false))
+    await_restore!(ctx, place != :outside and restored?)
     settle_highlights(ctx, parser)
     seed_tasks(ctx, Keyword.get(opts, :tasks, []))
     install_git_status(ctx, root, Keyword.get(opts, :git_status))
@@ -171,6 +182,7 @@ defmodule Minga.Test.Storyboard.Session do
       child_id: child_id,
       parser: parser,
       peek_parent: peek_parent,
+      staged: staged,
       children: [relay | theme_children ++ project_children ++ conversation_children]
     }
 
@@ -186,19 +198,92 @@ defmodule Minga.Test.Storyboard.Session do
     |> seed_file_picker(project_opts[:project_server], inventory)
   end
 
-  @spec seed_diagnostics(t(), [Minga.Diagnostics.Diagnostic.t()]) :: t()
+  @spec seed_diagnostics(t(), [{Path.t(), [Minga.Diagnostics.Diagnostic.t()]}]) :: t()
   defp seed_diagnostics(session, []), do: session
 
   defp seed_diagnostics(session, diagnostics) do
     session = if file_open?(session), do: session, else: open_file(session)
-    uri = Minga.LSP.SyncServer.path_to_uri(session.file)
-    Minga.Diagnostics.publish(:storyboard_diagnostics, uri, diagnostics)
 
-    ExUnit.Callbacks.on_exit({:storyboard_diagnostics, uri}, fn ->
-      Minga.Diagnostics.clear(:storyboard_diagnostics, uri)
-    end)
+    for {relative, records} <- diagnostics do
+      uri = Minga.LSP.SyncServer.path_to_uri(Path.join(session.root, relative))
+      Minga.Diagnostics.publish(:storyboard_diagnostics, uri, records)
+
+      ExUnit.Callbacks.on_exit({:storyboard_diagnostics, uri}, fn ->
+        Minga.Diagnostics.clear(:storyboard_diagnostics, uri)
+      end)
+    end
 
     session
+  end
+
+  @doc """
+  The 0-indexed `{line, byte_col}` where `needle` starts on `line` of a fixture file.
+
+  Raises unless `needle` appears exactly once on that line, so a scenario cannot silently point at other code.
+  """
+  @spec fixture_position(Path.t(), non_neg_integer(), String.t()) ::
+          Minga.Buffer.Document.position()
+  def fixture_position(relative, line, needle) do
+    text =
+      @fixture_project
+      |> Path.join(relative)
+      |> File.read!()
+      |> String.split("\n")
+      |> Enum.at(line, "")
+
+    case :binary.matches(text, needle) do
+      [{col, _length}] ->
+        {line, col}
+
+      matches ->
+        raise ArgumentError,
+              "expected #{inspect(needle)} once on line #{line} of #{relative}, found #{length(matches)}"
+    end
+  end
+
+  @doc "An attributed edit that replaces `old` on `line` of a fixture file with `new` (see `fixture_position/3`)."
+  @spec fixture_edit(Path.t(), non_neg_integer(), String.t(), String.t(), EditSource.t()) ::
+          review_edit()
+  def fixture_edit(relative, line, old, new, source),
+    do: {fixture_position(relative, line, old), byte_size(old), new, source}
+
+  @doc "The frozen fixture project every session copies into its root."
+  @spec fixture_project() :: Path.t()
+  def fixture_project, do: @fixture_project
+
+  @doc "The start file, relative to the project root."
+  @spec default_file() :: Path.t()
+  def default_file, do: @default_file
+
+  @doc "Where the default start file opens: a 0-indexed `{line, byte_col}`."
+  @spec default_cursor() :: Minga.Buffer.Document.position()
+  def default_cursor, do: @default_cursor
+
+  @spec start_cursor(keyword()) :: Minga.Buffer.Document.position() | nil
+  defp start_cursor(opts) do
+    if Keyword.has_key?(opts, :file_name) or Keyword.has_key?(opts, :content),
+      do: nil,
+      else: @default_cursor
+  end
+
+  # Minga opens a file at its buffer's cursor. Acquiring the start file's buffer the way the editor does, with the
+  # cursor where you left it, makes the first open land mid-file. Returns the buffer so `stop/1` can stop it.
+  @spec stage_cursor(EditorCase.editor_ctx(), Path.t(), Minga.Buffer.Document.position() | nil) ::
+          pid() | nil
+  defp stage_cursor(_ctx, _file, nil), do: nil
+
+  defp stage_cursor(ctx, file, cursor) do
+    options_server = EditorCase.editor_state(ctx).interaction.options_server
+
+    {:ok, buffer} =
+      MingaEditor.Commands.start_buffer(file, options_server,
+        allow_missing: true,
+        events_registry: ctx.events_registry
+      )
+
+    :ok = Buffer.move_to(buffer, cursor)
+    ExUnit.Callbacks.on_exit(fn -> unlink_and_stop(buffer) end)
+    buffer
   end
 
   @spec seed_hover_source(t(), keyword() | nil) :: t()
@@ -234,8 +319,9 @@ defmodule Minga.Test.Storyboard.Session do
     reply_to_hover(reply)
   end
 
-  @typep review_edit ::
-           {Minga.Buffer.Document.position(), non_neg_integer(), binary(), EditSource.t()}
+  @typedoc "An attributed edit: replace `length` bytes at a `{line, byte_col}` position with the text."
+  @type review_edit ::
+          {Minga.Buffer.Document.position(), non_neg_integer(), binary(), EditSource.t()}
 
   @typedoc "The `:conversation` start option."
   @type conversation :: [
@@ -516,16 +602,11 @@ defmodule Minga.Test.Storyboard.Session do
     settle(session)
   end
 
-  @spec seed_review_neighbor(t(), nil | {Path.t(), String.t(), [review_edit()]}) :: t()
+  @spec seed_review_neighbor(t(), nil | {Path.t(), [review_edit()]}) :: t()
   defp seed_review_neighbor(session, nil), do: session
 
-  defp seed_review_neighbor(
-         %__MODULE__{ctx: ctx, root: root} = session,
-         {relative, content, edits}
-       ) do
+  defp seed_review_neighbor(%__MODULE__{ctx: ctx, root: root} = session, {relative, edits}) do
     path = Path.join(root, relative)
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, content)
 
     buffer =
       ExUnit.Callbacks.start_supervised!(
@@ -599,10 +680,15 @@ defmodule Minga.Test.Storyboard.Session do
     end
   end
 
-  # The project home's reads are fixed so every machine shows the same home: the project's one file is recent file 1.
+  # The project home's reads are fixed so every machine shows the same home: the start file is recent file 1.
   @spec home_opts(:project | :folder | :outside, Path.t(), String.t()) :: keyword()
   defp home_opts(:project, _root, file_name),
-    do: [place: :project, recents: [file_name], git: nil, projects: []]
+    do: [
+      place: :project,
+      recents: [file_name | @recent_files -- [file_name]],
+      git: nil,
+      projects: []
+    ]
 
   defp home_opts(:folder, _root, _file_name),
     do: [place: :folder, recents: [], git: nil, projects: []]
@@ -610,18 +696,19 @@ defmodule Minga.Test.Storyboard.Session do
   defp home_opts(:outside, root, _file_name),
     do: [place: :outside, recents: [], git: nil, projects: [root]]
 
-  # A saved session for the project: the file in a vertical split with its cursor on `greet`.
+  # A saved session for the project: the file in a vertical split, with its cursor where the default start leaves it.
   @spec restored_opts(boolean(), Path.t(), Path.t()) :: keyword()
   defp restored_opts(false, _root, _file), do: []
 
   defp restored_opts(true, root, file) do
     sessions = Path.join(root, ".storyboard-sessions-#{System.unique_integer([:positive])}")
-    pane = %Minga.Session.Pane{file: file, cursor_line: 3, cursor_col: 2}
+    {line, col} = @default_cursor
+    pane = %Minga.Session.Pane{file: file, cursor_line: line, cursor_col: col}
 
     snapshot = %Minga.Session.Snapshot{
       version: Minga.Session.Snapshot.current_version(),
       project_root: root,
-      buffers: [%Minga.Session.BufferEntry{file: file, cursor_line: 3, cursor_col: 2}],
+      buffers: [%Minga.Session.BufferEntry{file: file, cursor_line: line, cursor_col: col}],
       active_file: file,
       layout: {:split, :vertical, {:pane, pane}, {:pane, %{pane | cursor_line: 0}}, 0},
       active_pane: 0
@@ -1271,12 +1358,14 @@ defmodule Minga.Test.Storyboard.Session do
   Callers that start many sessions in one test (the flow explorer, the key walk) stop each one when done, so idle editors do not pile up. Safe to call on a session whose editor already died.
   """
   @spec stop(t()) :: :ok
-  def stop(%__MODULE__{ctx: ctx, child_id: child_id, children: children, peek_parent: peek}) do
+  def stop(
+        %__MODULE__{ctx: ctx, child_id: child_id, children: children, peek_parent: peek} = session
+      ) do
     stop_peek_fixture(peek)
 
     # The editor opened its files itself, under the global buffer supervisor; they go with the session, so the next
-    # session on the same project directory opens fresh buffers.
-    opened = opened_buffers(ctx)
+    # session on the same project directory opens fresh buffers. So does the start file's staged buffer.
+    opened = Enum.uniq(opened_buffers(ctx) ++ List.wrap(session.staged))
     _ = ExUnit.Callbacks.stop_supervised(child_id)
     Enum.each(opened, &unlink_and_stop/1)
     Enum.each(children, &ExUnit.Callbacks.stop_supervised/1)
@@ -1573,7 +1662,7 @@ defmodule Minga.Test.Storyboard.Session do
   # on the machine, including concurrent runs in other worktrees, so it is never deleted: its files are written
   # atomically with the same content every time, and a run never removes a project another run is using.
   # Clear the current capture profile's saved workspaces so the scenario does not restore tabs from a prior capture.
-  @spec make_project(Path.t() | nil, Path.t(), String.t()) :: Path.t()
+  @spec make_project(Path.t() | nil, Path.t(), String.t() | nil) :: Path.t()
   # Under `tmp/MingaEditor.*`, the project registry treats the root as a test fixture and never remembers it, so a
   # session that opens its project (the home's recent-project row) cannot add it to another session's project list.
   defp make_project(nil, file_name, content) do
@@ -1594,14 +1683,26 @@ defmodule Minga.Test.Storyboard.Session do
     write_project(root, file_name, content)
   end
 
-  @spec write_project(Path.t(), Path.t(), String.t()) :: Path.t()
+  @spec write_project(Path.t(), Path.t(), String.t() | nil) :: Path.t()
   defp write_project(root, file_name, content) do
-    atomic_write!(Path.join(root, "mix.exs"), "defmodule Storyboard.MixProject do\nend\n")
-    atomic_write!(Path.join(root, file_name), content)
+    for relative <- fixture_files() do
+      atomic_write!(Path.join(root, relative), File.read!(Path.join(@fixture_project, relative)))
+    end
+
+    if content, do: atomic_write!(Path.join(root, file_name), content)
 
     # The scenarios search for words the project does not hold, so the search answers from memory, never ripgrep.
     :ok = Minga.Test.ProjectSearchStub.set_results(root, [])
     root
+  end
+
+  @spec fixture_files() :: [Path.t()]
+  defp fixture_files do
+    @fixture_project
+    |> Path.join("**")
+    |> Path.wildcard(match_dot: true)
+    |> Enum.filter(&File.regular?/1)
+    |> Enum.map(&Path.relative_to(&1, @fixture_project))
   end
 
   @spec atomic_write!(Path.t(), String.t()) :: :ok
