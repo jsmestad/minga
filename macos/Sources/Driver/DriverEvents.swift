@@ -3,8 +3,7 @@ import AppKit
 
 /// Builds the AppKit events a keyboard, mouse or trackpad would deliver to one window (#4656).
 ///
-/// Every event names its window, so `NSWindow.sendEvent` routes it through the same responders, hit tests and scroll
-/// handling as real input, without moving the shared pointer or taking keyboard focus.
+/// Every event names its window, so `NSWindow.sendEvent` routes it through the same responders, hit tests and scroll handling as real input, without moving the shared pointer or taking keyboard focus.
 enum DriverEvents {
     /// Key down and key up for one key, as a US keyboard reports them.
     static func keyEvents(_ key: DriverKey, windowNumber: Int, timestamp: TimeInterval) -> [NSEvent] {
@@ -18,12 +17,9 @@ enum DriverEvents {
         }
     }
 
-    /// One scroll-wheel event at `location` (window points, bottom-left origin). Quartz holds a trackpad's point delta
-    /// as a whole number, so a fractional `dy` arrives truncated.
+    /// One scroll-wheel event at `location` (window points, bottom-left origin). Quartz holds a trackpad's point delta as a whole number, so a fractional `dy` arrives truncated.
     ///
-    /// AppKit has no initializer for a scroll event, so this starts from a mouse event that carries the window and
-    /// location, retypes its Quartz event, and sets the fields `NSEvent` reads: point deltas and phases for a trackpad,
-    /// line deltas for a mouse wheel.
+    /// AppKit has no initializer for a scroll event, so this starts from a mouse event that carries the window and location, retypes its Quartz event, and sets the fields `NSEvent` reads: point deltas and phases for a trackpad, line deltas for a mouse wheel.
     static func wheelEvent(_ wheel: DriverWheel, location: NSPoint, windowNumber: Int, timestamp: TimeInterval) -> NSEvent? {
         guard let carrier = NSEvent.mouseEvent(
             with: .mouseMoved, location: location, modifierFlags: [], timestamp: timestamp,
@@ -67,15 +63,14 @@ enum DriverEvents {
         return (down, up)
     }
 
-    /// The trackpad events of one gesture: began, one changed event per row, ended, then an optional momentum tail.
-    /// Positive `lines` scroll toward the end of the buffer, which a trackpad reports as negative deltas.
+    /// The trackpad events of one gesture: began, one changed event per row, ended, then an optional momentum tail. Positive `lines` scroll toward the end of the buffer, which a trackpad reports as negative deltas.
     static func gesture(_ gesture: DriverScrollGesture, rowHeight: CGFloat) -> [DriverWheel] {
         let direction: Double = gesture.lines > 0 ? -1 : 1
         switch gesture.device {
         case .mouse:
             return (0..<abs(gesture.lines)).map { _ in DriverWheel(dy: direction, precise: false, at: gesture.at) }
         case .trackpad:
-            let steps = rowSteps(abs(gesture.lines) + gesture.momentumLines, rowHeight: Double(rowHeight))
+            let steps = rowSteps(abs(gesture.lines) + gesture.momentumLines, rowHeight: Double(rowHeight), down: gesture.lines > 0)
             let fingers = steps.prefix(abs(gesture.lines)), momentum = steps.dropFirst(abs(gesture.lines))
             var events = [DriverWheel(precise: true, phase: .began, at: gesture.at)]
             events += fingers.map { DriverWheel(dy: $0 * direction, precise: true, phase: .changed, at: gesture.at) }
@@ -92,15 +87,14 @@ enum DriverEvents {
         }
     }
 
-    /// Whole-point steps, one per row, whose running sum reaches each row boundary on its own step.
+    /// Whole-point steps, one per row, whose running sum crosses one more row boundary on each step.
     ///
-    /// A Quartz scroll event carries its point delta as a whole number, so a fractional row height cannot be sent as
-    /// is: truncating every step would lose a fraction of a row each time. Step `i` instead ends at
-    /// `ceil((i + 1) * rowHeight)`, never short of its boundary and less than a point past it.
-    static func rowSteps(_ count: Int, rowHeight: Double) -> [Double] {
-        (0..<count).map { index in
-            (Double(index + 1) * rowHeight).rounded(.up) - (Double(index) * rowHeight).rounded(.up)
+    /// A Quartz scroll event carries its point delta as a whole number, so a fractional row height cannot be sent as is: truncating every step would lose a fraction of a row each time. The editor counts a row down once the offset reaches the row's end and a row up as soon as the offset passes the row's start. So after step `k` the sum is at least half a point past `k` rows going down, or at least half a point short of them going up, and less than a point and a half from them: on the side that counts the row exactly once, clear of the boundary by at least half a point, so float rounding in the editor's sum cannot count it twice.
+    static func rowSteps(_ count: Int, rowHeight: Double, down: Bool) -> [Double] {
+        let sums = [0] + (1...max(count, 1)).map { row in
+            down ? (Double(row) * rowHeight + 0.5).rounded(.up) : (Double(row) * rowHeight - 0.5).rounded(.down)
         }
+        return (0..<count).map { sums[$0 + 1] - sums[$0] }
     }
 
     /// `kCGScrollPhase*` values.

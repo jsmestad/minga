@@ -6,11 +6,7 @@ import ScreenCaptureKit
 
 /// Writes what a driven instance's window shows (#4656): `<path>.png` and `<path>.json`.
 ///
-/// The PNG is the window as the compositor draws it, Metal editor included, captured from this process's own window
-/// with ScreenCaptureKit, so it works while other windows cover it and needs no Screen Recording permission. The JSON
-/// carries the anatomy parts and accessibility tree the storyboard export carries (`AnatomyExport`), plus the editor
-/// panes as the last presented frame drew them: the committed scroll anchor, the local scroll offset, and the text of
-/// every visible row with its buffer line.
+/// The PNG is the window as the compositor draws it, Metal editor included, captured from this process's own window with ScreenCaptureKit, so it works while other windows cover it and needs no Screen Recording permission. The JSON carries the anatomy parts and accessibility tree the storyboard export carries (`AnatomyExport`), plus the editor panes as the last presented frame drew them: the committed scroll anchor, the local scroll offset, and the text of every visible row with its buffer line.
 @MainActor
 enum DriverCapture {
     static func write(editor: EditorNSView, window: NSWindow, to path: String) async throws -> [String: Any] {
@@ -62,8 +58,7 @@ enum DriverCapture {
 
     /// One pane: where it is scrolled and the rows it shows.
     ///
-    /// `topRank` is the visible rank on the top row, counting the local scroll offset, so it is fractional mid-gesture.
-    /// `rows` starts at the first row any part of which shows, one entry per text-area row.
+    /// `topRank` is the visible rank on the top row, counting the local scroll offset, so it is fractional mid-gesture. `rows` starts at the first row any part of which shows, one entry per text-area row.
     static func pane(_ surface: PresentedWindowSurface, localOffsetRows: Double, active: Bool) -> [String: Any] {
         let content = surface.content
         let viewport = surface.paneGeometry.viewport

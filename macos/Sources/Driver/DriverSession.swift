@@ -5,10 +5,7 @@ import MingaUI
 
 /// Performs `minga-drive` script actions on this instance's own editor window (#4656).
 ///
-/// Input reaches the window through `NSWindow.sendEvent`, so the window's responders, hit tests and scroll handling run
-/// as they do for real input, while the shared pointer and keyboard focus stay with the user. Clicks are the one
-/// exception: AppKit drops a first click into a window of an inactive app, so a click goes to the view the window hit
-/// tests, through that view's own mouse handlers.
+/// Input reaches the window through `NSWindow.sendEvent`, so the window's responders, hit tests and scroll handling run as they do for real input, while the shared pointer and keyboard focus stay with the user. Clicks are the one exception: AppKit drops a first click into a window of an inactive app, so a click goes to the view the window hit tests, through that view's own mouse handlers.
 @MainActor
 final class DriverSession {
     enum Failure: Error, CustomStringConvertible {
@@ -65,7 +62,10 @@ final class DriverSession {
             return [:]
         case .scroll(let gesture):
             let wheels = DriverEvents.gesture(gesture, rowHeight: editor.scrollRowHeightForDriver)
-            for wheel in wheels {
+            for (index, wheel) in wheels.enumerated() {
+                if index > 0, gesture.intervalMilliseconds > 0 {
+                    try await Task.sleep(for: .milliseconds(gesture.intervalMilliseconds))
+                }
                 try sendWheel(wheel)
             }
             return ["events": wheels.count]
@@ -76,7 +76,8 @@ final class DriverSession {
             let window = try requireWindow()
             window.setContentSize(NSSize(width: width, height: height))
             window.contentView?.layoutSubtreeIfNeeded()
-            return ["width": window.contentLayoutRect.width, "height": window.contentLayoutRect.height]
+            let content = window.contentView?.bounds.size ?? .zero
+            return ["width": content.width, "height": content.height]
         case .waitFrame(let timeout, let quiet):
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
         case .capture(let path):
@@ -165,10 +166,7 @@ final class DriverSession {
 
     /// Waits until the BEAM has handled all of this instance's input and the last frame it committed is on screen.
     ///
-    /// The BEAM is drained when a committed frame echoes the `input_barrier` sent here, which the BEAM handles after
-    /// every earlier event, and then no further frame (an echo, a deferred highlight) commits for `quiet`. The frame is
-    /// on screen when Metal has presented the last committed frame and no local animation (a trackpad settle, an edge
-    /// spring-back, a fold in motion) still moves the rows it draws.
+    /// The BEAM is drained when a committed frame echoes the `input_barrier` sent here, which the BEAM handles after every earlier event, and then no further frame (an echo, a deferred highlight) commits for `quiet`. The frame is on screen when Metal has presented the last committed frame and no local animation (a trackpad settle, an edge spring-back, a fold in motion) still moves the rows it draws.
     private func waitFrame(timeout: Duration, quiet: Duration) async throws -> [String: Any] {
         let start = clock.now
         let deadline = start.advanced(by: timeout)

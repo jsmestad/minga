@@ -1,11 +1,9 @@
 import AppKit
 import MingaUI
 
-/// The window facts a macOS render exports next to its PNG: the anatomy parts the chrome tagged and the AppKit
-/// accessibility tree, with frames in window points, top-left origin, rounded to half a point.
+/// The window facts a macOS render exports next to its PNG: the anatomy parts the chrome tagged and the AppKit accessibility tree, with frames in window points, top-left origin, rounded to half a point.
 ///
-/// The storyboard renderer (`PreviewRegistry+Storyboard.swift`) writes them as the macOS baseline, and the debug
-/// control socket (#4656) writes them for each capture of a driven instance, so both describe a window the same way.
+/// The storyboard renderer (`PreviewRegistry+Storyboard.swift`) writes them as the macOS baseline, and the debug control socket (#4656) writes them for each capture of a driven instance, so both describe a window the same way.
 @MainActor
 enum AnatomyExport {
     /// One entry per tagged part instance. The picker's panel is a container, not a measured part.
@@ -47,8 +45,7 @@ enum AnatomyExport {
         }
     }
 
-    /// AppKit elements that say something: the Metal editor's text area and native controls. Identifiers carry
-    /// per-run presentation ids, so the export keeps the role, label, value and frame.
+    /// AppKit elements that say something: the Metal editor's text area and native controls. Identifiers carry per-run presentation ids, so the export keeps the role, label, value and frame.
     private static func describe(_ node: NSAccessibilityProtocol, window: NSWindow) -> [String: Any]? {
         let label = node.accessibilityLabel() ?? ""
         let value = node.accessibilityValue() as? String ?? ""

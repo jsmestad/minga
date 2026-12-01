@@ -1,6 +1,6 @@
 # Bug 2 (#4655): after scrolling far down, the visible rows do not match the content at that position.
 # Every capture's rows must be the file's lines at the lines they name, with no blank rows past the end.
-{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "width": 1000, "height": 700}
+{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "config": ["set :lsp_auto_start, false"], "width": 1000, "height": 700}
 {"action": "key", "keys": "gg"}
 {"action": "waitFrame"}
 {"action": "capture", "name": "top"}
@@ -21,14 +21,14 @@
 {"action": "capture", "name": "step2"}
 {"action": "assert", "capture": "step2", "that": "topLine", "op": "==", "value": "$step1.topLine", "plus": 3}
 {"action": "assert", "capture": "step2", "that": "rowsMatchFile"}
-{"action": "scroll", "lines": 1000}
+{"action": "scroll", "lines": 600}
 {"action": "waitFrame"}
 {"action": "capture", "name": "bottom"}
 {"action": "assert", "capture": "bottom", "that": "rowsMatchFile"}
 {"action": "assert", "capture": "bottom", "that": "showsLastLine"}
 {"action": "assert", "capture": "bottom", "that": "fillsViewport", "message": "the view stops where the BEAM stops, with the last line on the bottom row"}
 {"action": "assert", "capture": "bottom", "that": "topLine", "op": "==", "value": "$bottom.committed.anchorTop", "message": "the view shows the BEAM's committed top"}
-{"action": "scroll", "lines": -1000}
+{"action": "scroll", "lines": -600}
 {"action": "waitFrame"}
 {"action": "capture", "name": "back"}
 {"action": "assert", "capture": "back", "that": "topLine", "op": "==", "value": 0}

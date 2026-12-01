@@ -3,27 +3,18 @@
 
     scripts/minga-drive run SCRIPT [SCRIPT ...] [--instances N] [--out DIR] [--no-build]
 
-Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile
-(HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own copy of the script's project, and a
-debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances
-never share the pointer, keyboard focus or screen, and none of them needs to be visible.
+Each instance is the worktree's debug Minga.app, started through `bin/lib/minga-mac` with its own private profile (HOME, XDG_*_HOME and TMPDIR, as `scripts/dev_profile.py` builds one), its own copy of the script's project, and a debug control socket (`MINGA_DRIVER_SOCKET`). The app injects every action into its own window, so the instances never share the pointer, keyboard focus or screen, and none of them needs to be visible.
 
-A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two
-actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift`
-parses them):
+A script is one JSON object per line; blank lines and lines starting with `#` are comments. The runner handles two actions itself and sends every other line to each instance unchanged (`macos/Sources/Driver/DriverCommand.swift` parses them):
 
-    {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex",
-     "width": 1100, "height": 760}
-        Must come first. Builds the project copy from repository files, opens `open` in it, and sizes the window.
+    {"action": "launch", "copy": {"lib/a.ex": "test/drive/fixtures/a.ex.fixture"}, "open": "lib/a.ex", "width": 1100, "height": 760}
+        Must come first. Builds the project copy from repository files, opens `open` in it, and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false".
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
 
-Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, resize, waitFrame, capture (`name`; the
-runner adds the output path) and quit. A script that does not quit is quit at the end.
+Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, resize, waitFrame, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
-Output: DIR/<script>/instance-<n>/ holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply)
-and `minga.log` (the instance's stdout and stderr). The exit status is 1 when an action fails or an assertion does
-not hold in any instance, and 2 when the run could not start.
+Output: DIR/<script>/instance-<n>/ holds each capture's PNG and JSON, `transcript.jsonl` (every request and reply), `minga.log` (the instance's stdout and stderr) and `profile-logs/` (the editor's own logs). The exit status is 1 when an action fails or an assertion does not hold in any instance, and 2 when the run could not start.
 """
 
 import argparse
@@ -51,9 +42,7 @@ APP = ROOT / "macos" / "DerivedData" / "Build" / "Products" / "Debug" / "Minga.a
 
 ASSERTIONS = """
 ASSERTIONS read the active editor pane of a capture's JSON (`editor.active`):
-  "that": a field path such as "topLine", "bottomLine", "topRank", "localOffsetRows", "committed.anchorTop",
-          "viewport.totalLines"; with "op" (==, !=, <, <=, >, >=) and "value", a number or "$NAME.path" for the same
-          field of an earlier capture, plus an optional "plus" added to it.
+  "that": a field path such as "topLine", "bottomLine", "topRank", "localOffsetRows", "committed.anchorTop" or "viewport.totalLines", with "op" (==, !=, <, <=, >, >=) and "value": a number, or "$NAME.path" for the same field of an earlier capture, plus an optional "plus" added to it.
   "that": "rowsMatchFile"   every visible row shows the text of the file line it names, the file being launch's open
   "that": "fillsViewport"   the pane shows a row on every text-area row, no blank rows past the end
   "that": "showsLastLine"   a visible row shows the file's last line
@@ -246,6 +235,10 @@ class Instance:
         opened = project / launch["open"]
         self.file_lines = opened.read_text().split("\n")
         env = instance_env(self.workspace / "profile", self.socket_path)
+        if launch.get("config"):
+            config = Path(env["XDG_CONFIG_HOME"]) / "minga" / "config.exs"
+            config.parent.mkdir(mode=0o700, exist_ok=True)
+            config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
         self.log = open(self.out / "minga.log", "wb")
         self.process = subprocess.Popen(
             [str(ROOT / "bin" / "lib" / "minga-mac"), str(opened)], cwd=project, env=env,
@@ -340,6 +333,12 @@ class Instance:
         for handle in ("transcript", "log"):
             if hasattr(self, handle):
                 getattr(self, handle).close()
+        # The profile is deleted with the run; keep the editor's own logs next to the captures.
+        profile = self.workspace / "profile"
+        for log in profile.rglob("*.log") if profile.exists() else []:
+            target = self.out / "profile-logs" / log.relative_to(profile)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(log, target)
 
 
 def run_script(path, instances, out_root, timeout):

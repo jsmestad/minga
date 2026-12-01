@@ -2481,11 +2481,8 @@ final class EditorNSView: MTKView {
     /// The row height the editor scrolls by: the cell height times the committed line spacing.
     var scrollRowHeightForDriver: CGFloat { effectiveCellHeight }
 
-    /// Sends an input barrier after the input already sent and returns its sequence, or nil when the BEAM is not
-    /// connected. The sequence comes from the key-press counter, so frames order it with key input; it is not a
-    /// keystroke, so it records no latency sample.
-    /// True while a local presentation animation still moves the drawn rows: a trackpad settle, an elastic edge
-    /// spring-back, a horizontal settle or a fold opening or closing.
+    /// Sends an input barrier after the input already sent and returns its sequence, or nil when the BEAM is not connected. The sequence comes from the key-press counter, so frames order it with key input; it is not a keystroke, so it records no latency sample.
+    /// True while a local presentation animation still moves the drawn rows: a trackpad settle, an elastic edge spring-back, a horizontal settle or a fold opening or closing.
     var presentationIsAnimatingForDriver: Bool {
         scrollSettleAnimator.isActive || scrollElasticAnimator.isActive || scrollHorizontalAnimator.isActive
             || foldTransition != nil

@@ -265,8 +265,7 @@ name = "horizontal_pan"
 value = 0x12
 direction = "frontend_to_beam"
 framing = "fixed:9"
-# Input correlation sequence (u32, nonzero). The BEAM handles it after every event the frontend sent before it and
-# commits a frame whose commit_frame echoes the sequence as input_seq, so the frontend knows its input is drained.
+# Input correlation sequence (u32, nonzero). The BEAM handles it after every event the frontend sent before it and commits a frame whose commit_frame echoes the sequence as input_seq, so the frontend knows its input is drained.
 [[opcodes]]
 category = "input"
 name = "input_barrier"

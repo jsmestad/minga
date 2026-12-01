@@ -338,8 +338,7 @@ final class CommandDispatcher {
     /// by `request_keyframe` on invalidation. 0 until the first clean commit.
     private(set) var lastCommittedFrameSeq: UInt32 = 0
     private(set) var lastCommittedGeneration: UInt32 = 0
-    /// The input correlation sequence the last cleanly committed frame echoed (0 for none). A frame that echoes an
-    /// `input_barrier` sequence reflects every event sent before that barrier.
+    /// The input correlation sequence the last cleanly committed frame echoed (0 for none). A frame that echoes an `input_barrier` sequence reflects every event sent before that barrier.
     private(set) var lastCommittedInputSeq: UInt32 = 0
     private var lastTerminalRejection: TerminalRejectionSignature?
     private var lastCorrelatedFailure: CorrelatedFailureIdentity?

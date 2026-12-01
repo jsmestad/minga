@@ -922,11 +922,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// If this runs before AppKit handles the open-application event, AppKit finds the open editor window and does not open another.
 #if DEBUG
-    /// Opens the debug control socket when `MINGA_DRIVER_SOCKET` names one (#4656). The window then presents while
-    /// covered, so `minga-drive` can run many instances side by side without any of them on top.
+    /// Opens the debug control socket when `MINGA_DRIVER_SOCKET` names one (#4656). The window then presents while covered, so `minga-drive` can run many instances side by side without any of them on top.
     private func startDriverSocketIfRequested(editor: EditorNSView) {
         guard let path = driverSocketPath else { return }
         editor.presentsWhileOccluded = true
+        editor.focusPolicy.activatesApplication = false
         let controller = DriverController(session: DriverSession(editor: editor, quit: { NSApp.terminate(nil) }))
         do {
             try DriverSocket.start(path: path) { line in await controller.handle(line: line) }

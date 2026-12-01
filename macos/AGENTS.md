@@ -262,7 +262,7 @@ The accessibility runner supplies its per-run bundle ID, profile, and IPC parent
 The debug and test builds compile `Sources/Driver/` (`#if DEBUG`); a release build has none of it. When `MINGA_DRIVER_SOCKET` names a socket path, the app listens there and takes one JSON action per line:
 
 - Input goes through `NSWindow.sendEvent` into the app's own window, so the window's responders, hit tests and scroll handling run as for real input, and the instance never takes the pointer or keyboard focus. A click is the exception: AppKit drops a first click into an inactive window, so the driver calls the mouse handlers of the view the window hit-tests.
-- A trackpad event carries its point delta as a whole number, as Quartz holds it. The `scroll` action splits a gesture into whole-point steps that each cross one row.
+- A trackpad event carries its point delta as a whole number, as Quartz holds it. The `scroll` action splits a gesture into whole-point steps that each cross one row, and sends them 8 ms apart (`intervalMs`), about the rate a trackpad reports, so frames and the BEAM's echoes interleave with the gesture as they do for a real one.
 - `waitFrame` sends `input_barrier` (see `docs/PROTOCOL.md`) and returns when a presented frame echoes it, no frame follows for the quiet period, and no local scroll or fold animation is still moving rows. A driven window presents while other windows cover it.
 - `capture` writes the window's PNG (ScreenCaptureKit on the app's own window, Metal included) and a JSON file with the anatomy parts and accessibility tree the storyboard exports (`AnatomyExport`) plus each editor pane's committed anchor, local scroll offset and visible rows.
 

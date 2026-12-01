@@ -3,9 +3,7 @@ import Foundation
 
 /// One action of a `minga-drive` script, as the debug control socket receives it (#4656).
 ///
-/// A script is one JSON object per line. The runner (`scripts/minga-drive`) keeps `launch` and `assert` for itself and
-/// sends every other line to each instance's socket unchanged, so this parser is the one authority for the actions an
-/// instance performs. Only debug and test builds compile it.
+/// A script is one JSON object per line. The runner (`scripts/minga-drive`) keeps `launch` and `assert` for itself and sends every other line to each instance's socket unchanged, so this parser is the one authority for the actions an instance performs. Only debug and test builds compile it.
 enum DriverCommand: Equatable, Sendable {
     /// Presses each key of a Vim-notation sequence, such as `gg`, `<C-u>` or `<Esc>`.
     case key([DriverKey])
@@ -57,6 +55,8 @@ struct DriverScrollGesture: Equatable, Sendable {
     /// Adds a momentum tail after the fingers lift, carrying `momentumLines` more rows.
     var momentumLines = 0
     var at: DriverPoint?
+    /// Time between events. A trackpad reports at about 120 Hz, so the default lets frames and the BEAM's echoes interleave with the gesture as they do for a real one; 0 sends the whole gesture at once.
+    var intervalMilliseconds = 8
 }
 
 struct DriverClick: Equatable, Sendable {
@@ -232,6 +232,10 @@ extension DriverCommand {
             guard gesture.momentumLines >= 0 else { throw DriverParseError.invalid("scroll: momentumLines is negative") }
             if gesture.device == .mouse, gesture.momentumLines > 0 {
                 throw DriverParseError.invalid("scroll: a mouse wheel has no momentum")
+            }
+            gesture.intervalMilliseconds = try fields.optionalInt("intervalMs") ?? 8
+            guard (0...1000).contains(gesture.intervalMilliseconds) else {
+                throw DriverParseError.invalid("scroll: intervalMs is 0 to 1000")
             }
             gesture.at = try fields.point()
             return .scroll(gesture)

@@ -6,9 +6,7 @@ import Testing
 
 /// The `minga-drive` script format and the debug control socket's handlers (#4656).
 ///
-/// Parsing is pure. The handler tests mount a real `EditorNSView` in a window and send script lines through
-/// `DriverController`, so they prove that injected events reach the editor's own input path (`NSWindow.sendEvent` to
-/// `scrollWheel(with:)` and `keyDown(with:)`) and come out as the protocol actions real input sends.
+/// Parsing is pure. The handler tests mount a real `EditorNSView` in a window and send script lines through `DriverController`, so they prove that injected events reach the editor's own input path (`NSWindow.sendEvent` to `scrollWheel(with:)` and `keyDown(with:)`) and come out as the protocol actions real input sends.
 @Suite("minga-drive script parsing")
 struct DriverScriptParsingTests {
     @Test("Vim key notation names plain, named, modified and escaped keys")
@@ -114,15 +112,16 @@ struct DriverEventTests {
         #expect(!mouse.hasPreciseScrollingDeltas && mouse.scrollingDeltaY == -1)
     }
 
-    @Test("a gesture's whole-point steps cross one row boundary each, however the row height rounds")
+    @Test("a gesture's whole-point steps scroll one row each through the editor's accumulator, down and up")
     func rowSteps() {
         for height in [15.0, 15.6, 19.5, 17.333] {
-            let steps = DriverEvents.rowSteps(40, rowHeight: height)
-            var total = 0.0
-            for (index, step) in steps.enumerated() {
-                #expect(step == step.rounded())
-                total += step
-                #expect(Int((total / height).rounded(.down)) == index + 1, "height \(height), step \(index)")
+            for down in [true, false] {
+                var accumulator = ScrollAccumulator()
+                for (index, step) in DriverEvents.rowSteps(40, rowHeight: height, down: down).enumerated() {
+                    #expect(step == step.rounded())
+                    let rows = accumulator.accumulateVertical(deltaY: down ? -step : step, cellHeight: height)
+                    #expect(rows == [down ? .scrollDown : .scrollUp], "height \(height), down \(down), step \(index)")
+                }
             }
         }
     }
@@ -132,7 +131,7 @@ struct DriverEventTests {
         let swipe = DriverEvents.gesture(DriverScrollGesture(lines: 3, momentumLines: 2), rowHeight: 16)
         #expect(swipe.map(\.phase) == [.began, .changed, .changed, .changed, .ended, .none, .none, .none])
         #expect(swipe.map(\.momentumPhase) == [.none, .none, .none, .none, .none, .began, .changed, .ended])
-        #expect(swipe.map(\.dy) == [0, -16, -16, -16, 0, -16, -16, 0])
+        #expect(swipe.map(\.dy) == [0, -17, -16, -16, 0, -16, -16, 0])
 
         let up = DriverEvents.gesture(DriverScrollGesture(lines: -2, device: .mouse), rowHeight: 16)
         #expect(up.map(\.dy) == [1, 1] && up.allSatisfy { !$0.precise })

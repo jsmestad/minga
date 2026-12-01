@@ -4,9 +4,7 @@ import os
 
 /// The debug control socket of a driven instance (#4656).
 ///
-/// `MINGA_DRIVER_SOCKET` names a Unix socket path. The app listens there and reads one JSON action per line, answers
-/// each with one JSON line once the action is done, and handles one connection at a time, in order. Only debug and
-/// test builds compile it, and the app opens it only when the variable is set.
+/// `MINGA_DRIVER_SOCKET` names a Unix socket path. The app listens there and reads one JSON action per line, answers each with one JSON line once the action is done, and handles one connection at a time, in order. Only debug and test builds compile it, and the app opens it only when the variable is set.
 enum DriverSocket {
     static let environmentKey = "MINGA_DRIVER_SOCKET"
 
@@ -111,8 +109,7 @@ final class DriverController {
         self.session = session
     }
 
-    /// One JSON reply line: `{"ok": true, ...}` with the action's fields, or `{"ok": false, "error": "..."}`.
-    /// A request's `id`, when it has one, comes back in its reply.
+    /// One JSON reply line: `{"ok": true, ...}` with the action's fields, or `{"ok": false, "error": "..."}`. A request's `id`, when it has one, comes back in its reply.
     func handle(line: String) async -> String {
         let object = line.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         var reply: [String: Any]
