@@ -18,6 +18,10 @@ Each frontend has its own AGENTS.md with architecture, coding standards, and con
 - **Terminal (Go/Bubble Tea):** `docs/CHARM_TUI.md` — semantic Charm/Bubble Tea client, the only terminal frontend
 - **Parser (Zig + tree-sitter):** `zig/AGENTS.md` — the `minga-parser` Port, tree-sitter grammar registration, queries, highlighter
 
+## Agent skills
+
+Minga-specific agent skills live in `.agents/skills/`, one folder per skill with a `SKILL.md`. Change a skill in the same PR as the code or workflow it describes. pi, omp and Codex read `.agents/skills/` directly; Claude Code reads `.claude/skills/`, which is a committed symlink to `.agents/skills/`. Do not add harness-specific copies or agent files.
+
 ## Tech Stack
 
 - **Elixir 1.20 / OTP 29**: editor core (buffers, modes, commands, orchestration)
@@ -317,6 +321,10 @@ Mouse events route through `MingaEditor.Input.Router.dispatch_mouse/7` and the `
 Read `docs/agents/documentation.md` before you edit `site/` or write a doc. It covers planned-content markup, `design/tools/site_check.py`, and the documentation voice.
 
 ## Adding New Features
+
+### The design is the spec for anything visible
+
+For a change users can see, `docs/design/` is the spec (start at `docs/design/README.md`), and the surface's board in `design/boards/` is the acceptance target for its structure. Read both before building, add or update the surface's scenarios in `docs/design/scenarios.toml`, and compare your render with the board before opening the PR. If the change alters the design itself, change the board and the rule first, as `docs/design/README.md` describes.
 
 ### Semantic UI first for shared visible chrome
 Shared visible chrome (status bar, tab bar, file tree, picker, popups, agent surfaces, panels, and similar) is delivered as a **Semantic UI** model, not as pre-encoded protocol binaries or cell draws. The canonical path is: build a `Minga.RenderModel.UI.*` semantic struct in a builder under `lib/minga_editor/render_model/ui/`, then encode it with a `Minga.Frontend.Adapter.GUI` encoder under `lib/minga/frontend/adapter/gui/`. The guardrail in `test/minga/render_model/guardrails_test.exs` enforces this: a `Minga.RenderModel.UI.*` struct must not carry a protocol-binary payload field (`:encoded`, `:cmd`, `*_encoded`, `*_cmd`, etc.), and a builder under `lib/minga_editor/render_model/` must not reference `MingaEditor.Frontend.Protocol.GUI`. Both allowlists are empty; keep them empty.
