@@ -255,6 +255,19 @@ Source GUI launches connect over stdin/stdout. A Debug app with an embedded core
 
 The accessibility runner supplies its per-run bundle ID, profile, and IPC parent. For an intentionally scoped helper invocation, pass `--runtime-parent /absolute/private/directory` immediately after its command, for example `minga-ipc probe --runtime-parent "$ipc_parent"`. It must match the app's `--minga-ipc-runtime-parent`. Without the option, the helper discovers the normal endpoint using Darwin's per-user temporary directory.
 
+## Driving many instances
+
+`scripts/minga-drive run SCRIPT --instances N` plays one script of user actions against N debug Minga.app instances at once, each with its own private profile and project copy, and writes what each window showed to a per-instance folder. Use it to check live behaviour, such as scrolling, across window sizes without computer use. The scroll-bug scripts in `test/drive/` are the examples; run `scripts/minga-drive --help` for the script format and assertions.
+
+The debug and test builds compile `Sources/Driver/` (`#if DEBUG`); a release build has none of it. When `MINGA_DRIVER_SOCKET` names a socket path, the app listens there and takes one JSON action per line:
+
+- Input goes through `NSWindow.sendEvent` into the app's own window, so the window's responders, hit tests and scroll handling run as for real input, and the instance never takes the pointer or keyboard focus. A click is the exception: AppKit drops a first click into an inactive window, so the driver calls the mouse handlers of the view the window hit-tests.
+- A trackpad event carries its point delta as a whole number, as Quartz holds it. The `scroll` action splits a gesture into whole-point steps that each cross one row.
+- `waitFrame` sends `input_barrier` (see `docs/PROTOCOL.md`) and returns when a presented frame echoes it, no frame follows for the quiet period, and no local scroll or fold animation is still moving rows. A driven window presents while other windows cover it.
+- `capture` writes the window's PNG (ScreenCaptureKit on the app's own window, Metal included) and a JSON file with the anatomy parts and accessibility tree the storyboard exports (`AnatomyExport`) plus each editor pane's committed anchor, local scroll offset and visible rows.
+
+The driver cannot prove what happens before AppKit builds an event: the trackpad driver's gesture recognition and momentum, or an input method's composition. A small set of real computer-use checks stays for those.
+
 ## Agent Chat Workflow Regression Checks
 
 A model-only scene cannot prove that the BEAM admitted the composer or that composer focus restores its keybindings after sidebar use. Run these checks in the ordinary native workspace. Use an existing completed conversation for scrolling; no new provider request is required.

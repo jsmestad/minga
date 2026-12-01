@@ -32,13 +32,10 @@ final class DriverSession {
     private let editor: EditorNSView
     private let quit: @MainActor () -> Void
     private let clock = ContinuousClock()
-    /// When this session last sent input. `waitFrame` measures its quiet period from here or the last commit.
-    private var lastInputAt: ContinuousClock.Instant
 
     init(editor: EditorNSView, quit: @escaping @MainActor () -> Void) {
         self.editor = editor
         self.quit = quit
-        lastInputAt = clock.now
     }
 
     private var dispatcher: CommandDispatcher { editor.dispatcher }
@@ -53,7 +50,6 @@ final class DriverSession {
                     window.sendEvent(event)
                 }
             }
-            markInput()
             return ["keys": keys.count]
         case .text(let text):
             let window = try requireWindow()
@@ -63,28 +59,23 @@ final class DriverSession {
                     window.sendEvent(event)
                 }
             }
-            markInput()
             return ["characters": text.count]
         case .wheel(let wheel):
             try sendWheel(wheel)
-            markInput()
             return [:]
         case .scroll(let gesture):
             let wheels = DriverEvents.gesture(gesture, rowHeight: editor.scrollRowHeightForDriver)
             for wheel in wheels {
                 try sendWheel(wheel)
             }
-            markInput()
             return ["events": wheels.count]
         case .click(let click):
             try sendClick(click)
-            markInput()
             return [:]
         case .resize(let width, let height):
             let window = try requireWindow()
             window.setContentSize(NSSize(width: width, height: height))
             window.contentView?.layoutSubtreeIfNeeded()
-            markInput()
             return ["width": window.contentLayoutRect.width, "height": window.contentLayoutRect.height]
         case .waitFrame(let timeout, let quiet):
             return try await waitFrame(timeout: .milliseconds(timeout), quiet: .milliseconds(quiet))
@@ -100,8 +91,6 @@ final class DriverSession {
     // MARK: - Input
 
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
-
-    private func markInput() { lastInputAt = clock.now }
 
     private func requireWindow() throws -> NSWindow {
         guard let window = editor.window else { throw Failure.noWindow }
@@ -174,17 +163,20 @@ final class DriverSession {
 
     // MARK: - waitFrame
 
-    /// Waits until the BEAM has gone quiet for this instance and the last frame it committed is on screen.
+    /// Waits until the BEAM has handled all of this instance's input and the last frame it committed is on screen.
     ///
-    /// The BEAM is drained when no frame has committed for `quiet` since the later of the last input and the last commit:
-    /// every input this session sent has had its frame, and no follow-up frame (an echo, a deferred highlight) is coming.
-    /// The frame is on screen when Metal has presented the last committed frame, with the local scroll offset it draws
-    /// now: a trackpad settle or momentum animation still in motion keeps the wait going.
+    /// The BEAM is drained when a committed frame echoes the `input_barrier` sent here, which the BEAM handles after
+    /// every earlier event, and then no further frame (an echo, a deferred highlight) commits for `quiet`. The frame is
+    /// on screen when Metal has presented the last committed frame and no local animation (a trackpad settle, an edge
+    /// spring-back, a fold in motion) still moves the rows it draws.
     private func waitFrame(timeout: Duration, quiet: Duration) async throws -> [String: Any] {
         let start = clock.now
         let deadline = start.advanced(by: timeout)
+        // At launch the editor core may not have connected yet; the barrier goes out as soon as it can.
+        var barrier = editor.sendInputBarrierForDriver()
+        var drainedAt: ContinuousClock.Instant?
         var observedSeq = dispatcher.lastCommittedFrameSeq
-        var lastChange = lastInputAt
+        var lastChange = clock.now
         var settledPolls = 0
         while true {
             let now = clock.now
@@ -193,27 +185,41 @@ final class DriverSession {
                 observedSeq = seq
                 lastChange = now
             }
+            if barrier == nil { barrier = editor.sendInputBarrierForDriver() }
+            if drainedAt == nil, let barrier, Self.echoes(dispatcher.lastCommittedInputSeq, barrier: barrier) {
+                drainedAt = now
+            }
             let visible = dispatcher.visibleEditorPresentation
-            let presented = visible?.snapshot.frameSeq == seq && visible != nil
-            let drawnOffset = visible?.localTransform?.offset ?? .zero
-            let liveOffset = editor.interactionSnapshot.scrollOffset
-            let settled = presented && drawnOffset == liveOffset
+            let presented = visible != nil && visible?.snapshot.frameSeq == seq
+            let settled = presented && !editor.presentationIsAnimatingForDriver
+                && (visible?.localTransform?.offset ?? .zero) == editor.interactionSnapshot.scrollOffset
             settledPolls = settled ? settledPolls + 1 : 0
-            if now - lastChange >= quiet, settledPolls >= 2 {
+            if let drainedAt, now - max(drainedAt, lastChange) >= quiet, settledPolls >= 2 {
                 return [
                     "frameSeq": Int(seq),
+                    "inputSeq": Int(barrier ?? 0),
                     "waitedMs": Int((now - start) / .milliseconds(1)),
                 ]
             }
             if now >= deadline {
                 let shown = visible.map { String($0.snapshot.frameSeq) } ?? "none"
-                throw Failure.timeout(
-                    "waitFrame timed out: committed frame \(seq), presented frame \(shown), drawn offset \(drawnOffset.y), live offset \(liveOffset.y)"
-                )
+                let state = if let barrier, drainedAt == nil {
+                    "the BEAM has not echoed input barrier \(barrier) (last echo \(dispatcher.lastCommittedInputSeq))"
+                } else if barrier == nil {
+                    "the editor core never connected"
+                } else {
+                    "committed frame \(seq), presented frame \(shown), animating \(editor.presentationIsAnimatingForDriver)"
+                }
+                throw Failure.timeout("waitFrame timed out: \(state)")
             }
-            if !presented || !settled { editor.renderFrame() }
+            if !settled { editor.renderFrame() }
             try await Task.sleep(for: .milliseconds(8))
         }
+    }
+
+    /// Whether a committed frame's input sequence is the barrier's or a later one, across the u32 wrap.
+    nonisolated static func echoes(_ committed: UInt32, barrier: UInt32) -> Bool {
+        committed != 0 && Int32(bitPattern: committed &- barrier) >= 0
     }
 }
 #endif

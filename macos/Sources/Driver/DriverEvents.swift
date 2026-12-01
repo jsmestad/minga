@@ -18,7 +18,8 @@ enum DriverEvents {
         }
     }
 
-    /// One scroll-wheel event at `location` (window points, bottom-left origin).
+    /// One scroll-wheel event at `location` (window points, bottom-left origin). Quartz holds a trackpad's point delta
+    /// as a whole number, so a fractional `dy` arrives truncated.
     ///
     /// AppKit has no initializer for a scroll event, so this starts from a mouse event that carries the window and
     /// location, retypes its Quartz event, and sets the fields `NSEvent` reads: point deltas and phases for a trackpad,
@@ -70,24 +71,35 @@ enum DriverEvents {
     /// Positive `lines` scroll toward the end of the buffer, which a trackpad reports as negative deltas.
     static func gesture(_ gesture: DriverScrollGesture, rowHeight: CGFloat) -> [DriverWheel] {
         let direction: Double = gesture.lines > 0 ? -1 : 1
-        let step = Double(rowHeight) * direction
         switch gesture.device {
         case .mouse:
             return (0..<abs(gesture.lines)).map { _ in DriverWheel(dy: direction, precise: false, at: gesture.at) }
         case .trackpad:
+            let steps = rowSteps(abs(gesture.lines) + gesture.momentumLines, rowHeight: Double(rowHeight))
+            let fingers = steps.prefix(abs(gesture.lines)), momentum = steps.dropFirst(abs(gesture.lines))
             var events = [DriverWheel(precise: true, phase: .began, at: gesture.at)]
-            events += (0..<abs(gesture.lines)).map { _ in DriverWheel(dy: step, precise: true, phase: .changed, at: gesture.at) }
-            // A quarter point more on the first step, so rounding in the sum of row-height steps never drops the last row.
-            events[1].dy += 0.25 * direction
+            events += fingers.map { DriverWheel(dy: $0 * direction, precise: true, phase: .changed, at: gesture.at) }
             events.append(DriverWheel(precise: true, phase: .ended, at: gesture.at))
-            if gesture.momentumLines > 0 {
-                events.append(DriverWheel(dy: step, precise: true, momentumPhase: .began, at: gesture.at))
-                events += (1..<max(gesture.momentumLines, 1)).map { _ in
-                    DriverWheel(dy: step, precise: true, momentumPhase: .changed, at: gesture.at)
-                }
+            for (index, step) in momentum.enumerated() {
+                events.append(DriverWheel(
+                    dy: step * direction, precise: true, momentumPhase: index == 0 ? .began : .changed, at: gesture.at
+                ))
+            }
+            if !momentum.isEmpty {
                 events.append(DriverWheel(precise: true, momentumPhase: .ended, at: gesture.at))
             }
             return events
+        }
+    }
+
+    /// Whole-point steps, one per row, whose running sum reaches each row boundary on its own step.
+    ///
+    /// A Quartz scroll event carries its point delta as a whole number, so a fractional row height cannot be sent as
+    /// is: truncating every step would lose a fraction of a row each time. Step `i` instead ends at
+    /// `ceil((i + 1) * rowHeight)`, never short of its boundary and less than a point past it.
+    static func rowSteps(_ count: Int, rowHeight: Double) -> [Double] {
+        (0..<count).map { index in
+            (Double(index + 1) * rowHeight).rounded(.up) - (Double(index) * rowHeight).rounded(.up)
         }
     }
 

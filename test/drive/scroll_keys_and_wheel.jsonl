@@ -1,0 +1,42 @@
+# Bug 1 (#4655): keyboard scrolling works but the same wheel scroll does not.
+# Every scroll here should land where the keyboard puts the view, and come back to where it started.
+{"action": "launch", "copy": {"lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "open": "lib/ledger/search/project_search.ex", "width": 1000, "height": 700}
+{"action": "key", "keys": "200Gzz"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "start"}
+{"action": "assert", "capture": "start", "that": "topLine", "op": ">", "value": 150, "message": "the view starts in the middle of the file"}
+{"action": "key", "keys": "<C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e><C-e>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "keys"}
+{"action": "assert", "capture": "keys", "that": "topLine", "op": "==", "value": "$start.topLine", "plus": 10, "message": "ten ⌃e scroll ten lines"}
+{"action": "assert", "capture": "keys", "that": "rowsMatchFile"}
+{"action": "key", "keys": "<C-y><C-y><C-y><C-y><C-y><C-y><C-y><C-y><C-y><C-y>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "keysBack"}
+{"action": "assert", "capture": "keysBack", "that": "topLine", "op": "==", "value": "$start.topLine", "message": "ten ⌃y scroll back"}
+{"action": "scroll", "lines": 10}
+{"action": "waitFrame"}
+{"action": "capture", "name": "trackpad"}
+{"action": "assert", "capture": "trackpad", "that": "topLine", "op": "==", "value": "$keys.topLine", "message": "a ten-line trackpad scroll lands where ten ⌃e do"}
+{"action": "assert", "capture": "trackpad", "that": "committed.anchorTop", "op": "==", "value": "$keys.topLine", "message": "the BEAM commits the trackpad scroll"}
+{"action": "assert", "capture": "trackpad", "that": "rowsMatchFile"}
+{"action": "scroll", "lines": -10}
+{"action": "waitFrame"}
+{"action": "capture", "name": "trackpadBack"}
+{"action": "assert", "capture": "trackpadBack", "that": "topLine", "op": "==", "value": "$start.topLine", "message": "a ten-line trackpad scroll back returns to the start"}
+{"action": "key", "keys": "<C-d>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "halfDown"}
+{"action": "assert", "capture": "halfDown", "that": "topLine", "op": ">", "value": "$start.topLine", "message": "⌃d scrolls down"}
+{"action": "key", "keys": "<C-u>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "halfUp"}
+{"action": "assert", "capture": "halfUp", "that": "topLine", "op": "==", "value": "$start.topLine", "message": "⌃u scrolls back up to where ⌃d started"}
+{"action": "key", "keys": "<C-f>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "pageDown"}
+{"action": "assert", "capture": "pageDown", "that": "topLine", "op": ">", "value": "$halfUp.topLine", "message": "⌃f scrolls down a page"}
+{"action": "key", "keys": "<C-b>"}
+{"action": "waitFrame"}
+{"action": "capture", "name": "pageUp"}
+{"action": "assert", "capture": "pageUp", "that": "topLine", "op": "==", "value": "$halfUp.topLine", "message": "⌃b scrolls back up to where ⌃f started"}

@@ -996,6 +996,13 @@ defmodule MingaEditor do
     {:noreply, new_state}
   end
 
+  # An input barrier (#4656) arrives after every event the frontend sent before it. Correlating its sequence and
+  # rendering commits a frame that echoes it, which tells the frontend that its earlier input is drained.
+  def handle_info({:minga_input, {:input_barrier, seq}}, state) do
+    state = %{state | frontend: MingaEditor.State.Frontend.correlate_input(state.frontend, seq)}
+    {:noreply, Renderer.render_or_async(state)}
+  end
+
   # Legacy 3-tuple key_press (frontends that predate the correlation sequence).
   def handle_info({:minga_input, {:key_press, codepoint, modifiers}}, state) do
     handle_info({:minga_input, {:key_press, codepoint, modifiers, 0}}, state)

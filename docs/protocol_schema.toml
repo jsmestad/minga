@@ -107,7 +107,8 @@ version = "2.0.0"
 # protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
 # protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
-protocol_version = 67
+# protocol_version 68 adds input_barrier (0x5E), a frontend-to-BEAM event that asks for a frame echoing its sequence once the BEAM has handled every earlier event (#4656).
+protocol_version = 68
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -264,6 +265,14 @@ name = "horizontal_pan"
 value = 0x12
 direction = "frontend_to_beam"
 framing = "fixed:9"
+# Input correlation sequence (u32, nonzero). The BEAM handles it after every event the frontend sent before it and
+# commits a frame whose commit_frame echoes the sequence as input_seq, so the frontend knows its input is drained.
+[[opcodes]]
+category = "input"
+name = "input_barrier"
+value = 0x5E
+direction = "frontend_to_beam"
+framing = "fixed:5"
 [[opcodes]]
 category = "input"
 name = "log_message"
