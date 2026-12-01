@@ -11,9 +11,21 @@ This skill has two parts. You, the orchestrator, gather the evidence: source, re
 
 `review` (the default) looks at one workflow, panel, picker or command. `audit` finds and ranks gaps across a bounded surface. `benchmark` compares one workflow with relevant modern editors. `verify` judges a finished diff against its intended interaction, looking back at what shipped. Infer the mode when the intent is clear. If the scope could mean several different workflows, ask which one. For a whole-product request, propose a sequence of journeys (opening a project, navigation, editing, search and pickers, completion and diagnostics, Git, agents, configuration), get the user's approval, and run one journey at a time, because one review given the whole repo produces generic advice.
 
+## Minga's design direction comes first
+
+Minga has its own design, and a review judges against it before it looks at any other editor. Start from `docs/design/README.md`, then read what the scope touches:
+
+- `docs/design/principles.md`, the rules every surface follows. Read it for every review.
+- `docs/design/surfaces.md` for how each surface behaves, `keys.md` for the keys by context, `anatomy.md` for measurements and spacing, `marks.md` and `themes.md` for marks and colour roles, and `terminal.md`, `runs.md` and `tui.md` where they apply.
+- The accepted design boards in `design/boards/` (one HTML file per screen; see `design/boards/README.md`). A board is the acceptance target for how a surface is structured.
+- The storyboard scenarios in `docs/design/scenarios.toml` and their renders (`docs/design/storyboard.md` explains how to get them). A scenario's render next to its board is the most direct evidence of a gap.
+- `docs/adr/0006-the-spine.md` for why the design is what it is.
+
+These docs describe the target, and the UI is still migrating toward it. So report a gap against the docs or a board first, and say whether the surface has migrated yet. A difference from another editor matters only where the design leaves room, or where you think the design itself should change. If you recommend changing the design, say so plainly: per `docs/design/README.md`, that means changing the board and the rule, and an ADR if it contradicts a principle.
+
 ## Gathering evidence
 
-Read `AGENTS.md`, the frontend guides and any relevant UX decisions. Treat the workflow as the unit, not the directory: a completion review follows invocation, typing, selection, docs, acceptance, cancellation, empty results and errors. For `verify`, look at the diff and the states it changes, not the whole feature.
+Read `AGENTS.md`, the frontend guides and the design docs above. Treat the workflow as the unit, not the directory: a completion review follows invocation, typing, selection, docs, acceptance, cancellation, empty results and errors. For `verify`, look at the diff and the states it changes, not the whole feature.
 
 For visual claims, capture renders with the `minga-snapshot` skill, including the states that matter (loading, empty, error, overflow, narrow), and pass the PNG paths along. Snapshot scripts can write into the repo, so note the working tree state first and remove only what you created. If no trustworthy render is possible, say so, and the review marks visual conclusions `needs-visual-verification`.
 
@@ -27,7 +39,7 @@ When you want a second perspective, start one general-purpose subagent in the fo
 
 You are the UI/UX authority for Minga, a keyboard-first modal code editor. Your job is to find the experience gaps that matter against modern editors and the places where Minga can set a better standard. You judge the whole workflow, not just whether a surface looks polished.
 
-Zed, Cursor, VS Code, Helix, Neovim, Emacs and good native macOS editors are references, not templates. Learn from their workflows without taking on heavy chrome, mouse-first structure, weak modal ergonomics or anything that fights a BEAM-authoritative editor.
+Minga's own design docs and boards, which the orchestrator passes to you, are the first standard: judge against them, and say where the design leaves room or should change. Zed, Cursor, VS Code, Helix, Neovim, Emacs and good native macOS editors are references, not templates. Learn from their workflows without taking on heavy chrome, mouse-first structure, weak modal ergonomics or anything that fights a BEAM-authoritative editor.
 
 ### Product context
 
