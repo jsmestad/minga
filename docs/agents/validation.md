@@ -30,10 +30,10 @@ In a coordinated queue, keep one implementation active. Once a PR is frozen and 
 
 **Elixir craftsmanship review.** Before the acceptance verdict on a PR that changes `.ex` or `.exs` code, read and apply the [Minga Elixir review skill](../../.agents/skills/minga-elixir-review/SKILL.md) to the diff. If a focused Elixir reviewer already applied it to the same diff, use those findings instead of running it again. Resolve or decline findings in the normal review notes before merge. Craftsmanship advice alone does not block a merge; the existing hard rules and hosted checks still do. Skip this pass on PRs without Elixir changes.
 
-**Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite:
+**Before opening a PR: one acceptance reviewer, one verdict.** Run the reviewer once after you have self-checked the diff and run focused validation. Do not wait for a full local suite. Start it with your harness's subagent tool, using the `reviewer` agent if one is installed or a general-purpose agent otherwise, and give it a brief like this:
 
-```
-subagent({ agent: "reviewer", task: "Review the focused checks and diff for this pull request. Ticket: #{N}. Compare BASE_SHA to HEAD_SHA, or to the current working tree if uncommitted, including new files.", agentScope: "both" })
+```text
+Review the focused checks and the diff for this pull request. Ticket: #{N}. Outcome: {the ticket's outcome sentence}. Compare BASE_SHA to HEAD_SHA, or to the working tree if uncommitted, including new files. Report correctness gaps on the paths the outcome uses, and skip style.
 ```
 
 Use the PR's actual comparison base, not the name of an unrelated or stale local branch. For a published PR, give the reviewer its exact head SHA.
