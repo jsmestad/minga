@@ -11,10 +11,11 @@ runs:
 
     - run: mix deps.get
       shell: bash
-    - run: mix protocol.gen
-      shell: bash
-    - run: mix conformance.gen
-      shell: bash
+    - name: Download the Swift sources verified by Test (Elixir)
+      uses: actions/download-artifact@v4
+      with:
+        name: swift-protocol-${{ github.sha }}
+        path: macos/.generated/protocol
 
     - name: Install pinned XcodeGen
       shell: bash
@@ -34,6 +35,7 @@ runs:
       run: |
         runner_temp=$(cd "$RUNNER_TEMP" && pwd -P)
         cat > "$runner_temp/swift-cache.xcconfig" <<EOF
+        MINGA_APP_PROTOCOL_PREGENERATED = 1
         COMPILATION_CACHE_ENABLE_CACHING = YES
         COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
         COMPILATION_CACHE_CAS_PATH = $runner_temp/swift-compiler-cas

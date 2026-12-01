@@ -325,9 +325,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha }}"
       - name: Check generated production conformance corpus
-        run: |
-          mix conformance.gen
-          git diff --exit-code -- test/conformance/corpus
+        run: mix conformance.gen --check
+      # The corpus is committed and verified above. Only the ignored Swift sources need transport.
+      - name: Publish Swift protocol inputs for this checkout
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-protocol-${{ github.sha }}
+          path: macos/.generated/protocol/*.generated.swift
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: ${{ github.run_attempt != '1' }}
+          retention-days: 30
       - name: Run BEAM production render gates
         run: |
           mix test --include perf test/conformance/production_render_corpus_test.exs \
@@ -475,18 +483,16 @@ jobs:
           printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
 
       # Keep timing first and serial, before other builds, tests and PreviewHost sessions.
-      # Only the outer lane tolerates failure. Its outcome (not conclusion) is reported below.
+      # Stop after the first failed lane. The named checks below still require success for every selected lane.
       - name: Swift performance
         id: swift-performance
         if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true'
-        continue-on-error: true
         timeout-minutes: 30
         uses: ./.github/actions/swift-performance
 
       - name: Swift correctness
         id: swift-tests
         if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true'
-        continue-on-error: true
         timeout-minutes: 45
         uses: ./.github/actions/swift-correctness
         with:
@@ -495,7 +501,6 @@ jobs:
       - name: Swift protocol integration
         id: swift-integration
         if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true'
-        continue-on-error: true
         timeout-minutes: 15
         uses: ./.github/actions/swift-integration
 
@@ -507,7 +512,6 @@ jobs:
             (needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true') ||
             needs.storyboard.outputs.macos_required == 'true'
           ) }}
-        continue-on-error: true
         timeout-minutes: 30
         uses: ./.github/actions/storyboard-macos
         with:
@@ -517,7 +521,6 @@ jobs:
       - name: Chrome preview capture
         id: chrome-preview
         if: github.event_name == 'pull_request' && needs.changes.outputs.preview_detection == 'success' && needs.changes.outputs.capture_required == 'true'
-        continue-on-error: true
         timeout-minutes: 60
         uses: ./.github/actions/chrome-preview-evidence
 
@@ -525,26 +528,8 @@ jobs:
       - name: Native release prerequisites
         id: release
         if: needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true'
-        continue-on-error: true
         timeout-minutes: 30
         uses: ./.github/actions/native-release-prerequisites
-
-      # Report after every lane has had a chance to run. Failed-only reruns must rerun the Mac.
-      - name: Require macOS work to succeed
-        if: ${{ !cancelled() }}
-        env:
-          SWIFT_TESTS: ${{ steps.swift-tests.outcome }}
-          SWIFT_PERFORMANCE: ${{ steps.swift-performance.outcome }}
-          SWIFT_INTEGRATION: ${{ steps.swift-integration.outcome }}
-          STORYBOARD_MACOS: ${{ steps.storyboard-macos.outcome }}
-          CHROME_PREVIEW: ${{ steps.chrome-preview.outcome }}
-          RELEASE: ${{ steps.release.outcome }}
-        run: |
-          printf 'Swift tests: %s; performance: %s; integration: %s; Storyboard: %s; Chrome: %s; release: %s\n' \
-            "$SWIFT_TESTS" "$SWIFT_PERFORMANCE" "$SWIFT_INTEGRATION" "$STORYBOARD_MACOS" "$CHROME_PREVIEW" "$RELEASE"
-          for outcome in "$SWIFT_TESTS" "$SWIFT_PERFORMANCE" "$SWIFT_INTEGRATION" "$STORYBOARD_MACOS" "$CHROME_PREVIEW" "$RELEASE"; do
-            [[ "$outcome" == success || "$outcome" == skipped ]] || exit 1
-          done
 
   storyboard-macos:
     name: Storyboard renders (macOS)
