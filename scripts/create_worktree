@@ -7,6 +7,8 @@ Usage: scripts/create_worktree <branch-name> [base-ref]
 
 Creates a worktree under ../minga-worktrees/ relative to the primary checkout and clones local development caches into it so the first Mix and Expert commands do not start cold.
 
+If <branch-name> already exists locally, the worktree checks it out. If it exists only on origin, the worktree checks out a local branch that tracks origin/<branch-name>. Otherwise the script creates the branch from [base-ref], which defaults to main. A base-ref is refused for an existing branch, because it would be ignored.
+
 Caches are cloned copy-on-write where the filesystem supports it (APFS on macOS; Btrfs, XFS with reflinks, bcachefs and OpenZFS 2.2+ on Linux), so a new worktree costs little disk until its builds diverge. Only _build/dev and _build/test are cloned.
 
 Before creating the worktree, the script runs scripts/prune_worktrees to remove worktrees whose pull requests are merged or closed and that hold no unsaved work. A pruning failure does not stop the new worktree. Set MINGA_SKIP_PRUNE=1 to skip pruning.
@@ -69,8 +71,25 @@ if [[ -z ${MINGA_SKIP_PRUNE:-} && -x "$prune_script" ]]; then
   fi
 fi
 
+if git -C "$repo_root" show-ref --verify --quiet "refs/heads/$branch"; then
+  branch_source=local
+elif git -C "$repo_root" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+  branch_source=origin
+else
+  branch_source=new
+fi
+
+if [[ $branch_source != new && $# -eq 2 ]]; then
+  echo "Branch $branch already exists; omit the base-ref to check it out." >&2
+  exit 64
+fi
+
 echo "Creating worktree: $worktree_path"
-git -C "$repo_root" worktree add "$worktree_path" -b "$branch" "$base_ref"
+case $branch_source in
+  local) git -C "$repo_root" worktree add "$worktree_path" "$branch" ;;
+  origin) git -C "$repo_root" worktree add --track -b "$branch" "$worktree_path" "origin/$branch" ;;
+  new) git -C "$repo_root" worktree add "$worktree_path" -b "$branch" "$base_ref" ;;
+esac
 
 source_lock="$repo_root/mix.lock"
 target_lock="$worktree_path/mix.lock"
