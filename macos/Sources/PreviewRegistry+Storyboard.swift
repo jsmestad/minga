@@ -252,8 +252,10 @@ enum StoryboardCapture {
         } else {
             (try await settledPNG(window: window, host: host), nil)
         }
+        let ribbons = presented.geometry?.ribbonMarks.map { windowFrame($0.rect, view: view, window: window) } ?? []
         let export = exportJSON(transcript: transcript, window: window, host: host, parts: recorder.frames,
                                 folds: foldSummaryFrames(presented.geometry?.foldSummaries ?? [], view: view, window: window),
+                                ribbons: ribbons,
                                 pixels: StoryboardPixels(png: png, scale: window.backingScaleFactor),
                                 scale: window.backingScaleFactor, fontManager: fontManager,
                                 snapshot: presented.snapshot, nativeTooltip: nativeTooltip)
@@ -603,7 +605,7 @@ enum StoryboardCapture {
         guard let pixels else { return [] }
         return parts.compactMap { part in
             var inkFrame = part.frame
-            var singleInk = part.name == "actMenu.key" || part.name == "modeline.modeText"
+            var singleInk = part.name == "actMenu.key" || part.name == "modeline.modeText" || part.name == "drawer.count"
             if part.name == "modeline.modePill",
                let label = parts.first(where: { $0.name == "modeline.modeText" && part.frame.contains($0.frame) }) {
                 // The pill has one text ink. Rounded edges and the overlapping menu shadow are not part of the label.
@@ -617,7 +619,7 @@ enum StoryboardCapture {
             }
             guard let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
                   let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
-                                             singleInk: singleInk) else { return nil }
+                                             singleInk: singleInk, countNearbyShades: part.name.hasPrefix("whichKey.")) else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
         }
     }
@@ -635,16 +637,18 @@ enum StoryboardCapture {
         let countText: String?
     }
 
+    private static func windowFrame(_ rect: CGRect, view: NSView, window: NSWindow) -> CGRect {
+        let base = view.convert(rect, to: nil)
+        return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
+    }
+
     private static func foldSummaryFrames(_ summaries: [PresentedEditorGeometry.FoldSummary], view: NSView,
                                           window: NSWindow) -> [FoldSummaryFrame] {
-        func inWindow(_ rect: CGRect) -> CGRect {
-            let base = view.convert(rect, to: nil)
-            return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
-        }
-        return summaries.map {
-            FoldSummaryFrame(capsule: inWindow($0.capsule), capsuleText: $0.capsuleText, decoration: $0.decoration,
-                             closer: $0.closer.map(inWindow), closerText: $0.closerText,
-                             count: $0.count.map(inWindow), countText: $0.countText)
+        summaries.map {
+            FoldSummaryFrame(capsule: windowFrame($0.capsule, view: view, window: window),
+                             capsuleText: $0.capsuleText, decoration: $0.decoration,
+                             closer: $0.closer.map { windowFrame($0, view: view, window: window) }, closerText: $0.closerText,
+                             count: $0.count.map { windowFrame($0, view: view, window: window) }, countText: $0.countText)
         }
     }
 
@@ -666,7 +670,8 @@ enum StoryboardCapture {
     }
 
     /// Every distinct ink colour in the visible Metal text, syntax colours included, with its surface.
-    private static func code(_ elements: [[String: Any]], pixels: StoryboardPixels?, covered: [CGRect]) -> [String: Any] {
+    private static func code(_ elements: [[String: Any]], pixels: StoryboardPixels?,
+                             covered: [CGRect], ribbons: [CGRect]) -> [String: Any] {
         guard let pixels,
               let editor = elements.first(where: { element in
                   guard element["role"] as? String == "AXTextArea",
@@ -674,7 +679,8 @@ enum StoryboardCapture {
                   return value.contains(where: { !$0.isWhitespace })
               }),
               let frame = editor["frame"] as? [Double], frame.count == 4,
-              let found = pixels.inks(CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]), excluding: covered) else { return [:] }
+              let found = pixels.inks(CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]),
+                                      excluding: covered, excludingMarks: ribbons) else { return [:] }
         // The block cursor is the system accent colour, a glyph rather than text. The audit leaves out inks near it:
         // a sampled colour can move by a step through Metal, capture and colour conversion, so not by equality.
         let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB).map {
@@ -704,9 +710,36 @@ enum StoryboardCapture {
         }
     }
 
+    /// Convert the Act menu's clip shape to visible pixel spans. The shadow and transparent corners stay in the editor aperture.
+    private static func actMenuMask(_ frame: CGRect, scale: CGFloat) -> [CGRect] {
+        let panel = RoundedRectangle(cornerRadius: Radius.lg).path(in: frame)
+        let firstX = Int((frame.minX * scale).rounded(.down))
+        let endX = Int((frame.maxX * scale).rounded(.up))
+        let firstY = Int((frame.minY * scale).rounded(.down))
+        let endY = Int((frame.maxY * scale).rounded(.up))
+        var spans: [CGRect] = []
+        for row in firstY..<endY {
+            let y = (CGFloat(row) + 0.5) / scale
+            var left = firstX
+            var right = endX
+            while left < right && !panel.contains(CGPoint(x: (CGFloat(left) + 0.5) / scale, y: y)) { left += 1 }
+            while left < right && !panel.contains(CGPoint(x: (CGFloat(right) - 0.5) / scale, y: y)) { right -= 1 }
+            guard left < right else { continue }
+            let span = CGRect(x: CGFloat(left) / scale, y: CGFloat(row) / scale, width: CGFloat(right - left) / scale, height: 1 / scale)
+            if let last = spans.indices.last, spans[last].minX == span.minX,
+               spans[last].width == span.width, spans[last].maxY == span.minY {
+                spans[last].size.height += span.height
+            } else {
+                spans.append(span)
+            }
+        }
+        return spans
+    }
+
     /// The accessibility tree as a flat list in document order, frames in window points with a top-left origin, rounded to half a point.
     private static func exportJSON(transcript: Transcript, window: NSWindow, host: NSView, parts: [AnatomyPartFrame],
-                                   folds: [FoldSummaryFrame], pixels: StoryboardPixels?, scale: CGFloat, fontManager: FontManager,
+                                   folds: [FoldSummaryFrame], ribbons: [CGRect], pixels: StoryboardPixels?, scale: CGFloat,
+                                   fontManager: FontManager,
                                    snapshot: CommittedEditorSnapshot, nativeTooltip: NativeTooltip?) -> Data {
         var elements: [[String: Any]] = []
         walk(host, depth: 0, window: window, into: &elements)
@@ -718,7 +751,7 @@ enum StoryboardCapture {
             case "picker.panel", "hover.panel":
                 [part.frame]
             case "actMenu.panel":
-                [part.frame.insetBy(dx: Radius.lg, dy: 0), part.frame.insetBy(dx: 0, dy: Radius.lg)]
+                actMenuMask(part.frame, scale: scale)
             default:
                 []
             }
@@ -771,7 +804,8 @@ enum StoryboardCapture {
             // Colours read from the pixels, for the layout audit's contrast rule. Not part of the baseline: antialiasing
             // can move a sampled colour by a step between runners.
             "samples": samples(parts, pixels: pixels, covered: covered) + foldSamples(folds, pixels: pixels),
-            "code": code(elements, pixels: pixels, covered: covered),
+            // Authorship ribbons are gutter glyphs, not syntax text. Their semantic marks are exported independently.
+            "code": code(elements, pixels: pixels, covered: covered, ribbons: ribbons),
         ]
         let marks = authorship(snapshot)
         if !marks.isEmpty { object["authorship"] = marks }

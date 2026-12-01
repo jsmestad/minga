@@ -14,8 +14,18 @@ defmodule Minga.LSP.ClientTest do
   @event_timeout 5_000
   @uri "file:///tmp/test.ex"
 
-  setup context do
+  setup [:start_diagnostics, :start_default_client]
+
+  defp start_diagnostics(_context) do
+    Minga.Events.subscribe(:lsp_status_changed)
     diag_server = start_supervised!({Diagnostics, name: :"diag_#{System.unique_integer()}"})
+    %{diag_server: diag_server}
+  end
+
+  # These tests start their own client to control startup or select a different destination.
+  defp start_default_client(%{custom_client: true}), do: :ok
+
+  defp start_default_client(%{diag_server: diag_server} = context) do
     server_settings = Map.get(context, :server_settings, %{})
 
     server_config =
@@ -40,8 +50,6 @@ defmodule Minga.LSP.ClientTest do
       Minga.Events.subscribe(:log_message)
     end
 
-    Minga.Events.subscribe(:lsp_status_changed)
-
     client =
       start_supervised!(
         {Client,
@@ -50,7 +58,7 @@ defmodule Minga.LSP.ClientTest do
 
     wait_until_ready(client)
 
-    %{client: client, diag_server: diag_server}
+    %{client: client}
   end
 
   describe "initialize handshake" do
@@ -73,6 +81,7 @@ defmodule Minga.LSP.ClientTest do
       refute Keyword.has_key?(dictionary, :diagnostics_server)
     end
 
+    @tag custom_client: true
     test "uses the supervised diagnostics service by default" do
       uri = "file:///tmp/default-diagnostics-#{System.unique_integer([:positive])}.ex"
       Minga.Events.subscribe(:diagnostics_updated)
@@ -100,10 +109,10 @@ defmodule Minga.LSP.ClientTest do
       assert Diagnostics.for_uri(uri) == []
     end
 
+    @tag custom_client: true
     test "server stderr output does not break stdio protocol", %{diag_server: diag_server} do
       root_path = Path.join(System.tmp_dir!(), "stderr_lsp_#{System.unique_integer([:positive])}")
       File.mkdir_p!(root_path)
-      Minga.Events.subscribe(:lsp_status_changed)
 
       client =
         start_supervised!(
@@ -165,6 +174,7 @@ defmodule Minga.LSP.ClientTest do
       assert diag.range.end_col == 5
     end
 
+    @tag custom_client: true
     test "didOpen during startup is sent once the client becomes ready", %{
       diag_server: diag_server
     } do
@@ -174,7 +184,6 @@ defmodule Minga.LSP.ClientTest do
         Path.join(System.tmp_dir!(), "queued_open_#{System.unique_integer([:positive])}")
 
       File.mkdir_p!(root_path)
-      Minga.Events.subscribe(:lsp_status_changed)
       Minga.Events.subscribe(:diagnostics_updated)
 
       client =
@@ -199,6 +208,7 @@ defmodule Minga.LSP.ClientTest do
       assert [_diag] = Diagnostics.for_uri(diag_server, uri)
     end
 
+    @tag custom_client: true
     test "a buffer's open queued during startup is sent with its newest text once ready", %{
       diag_server: diag_server
     } do
@@ -229,6 +239,7 @@ defmodule Minga.LSP.ClientTest do
       assert transcript(client)["documents"][uri]["text"] == "three"
     end
 
+    @tag custom_client: true
     # A client that is not ready has no capabilities yet, so it asks for whole texts.
     # It never receives an incremental change it would have to discard.
     # The server here never answers `initialize`.
@@ -544,6 +555,7 @@ defmodule Minga.LSP.ClientTest do
 
   describe "client exit" do
     @tag :capture_log
+    @tag custom_client: true
     test "a framing-limit exit fails every pending caller", %{diag_server: diag_server} do
       root = Path.join(System.tmp_dir!(), "framing_lsp_#{System.unique_integer([:positive])}")
       File.mkdir_p!(root)

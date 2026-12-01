@@ -20,7 +20,7 @@
   {
    "baseline": 21,
    "frame": [
-    311.5,
+    316,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    22.5,
+    23,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    94.5,
+    95,
     43.5,
     102,
     15
@@ -64,9 +64,9 @@
   {
    "baseline": 55,
    "frame": [
-    210.5,
+    211,
     43.5,
-    71.5,
+    72,
     15
    ],
    "part": "breadcrumb.segment",
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    296,
+    297,
     43.5,
-    106.5,
+    107,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    416.5,
+    418,
     43.5,
-    13.5,
+    14,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    444,
+    446,
     43.5,
     78,
     15
@@ -146,9 +146,9 @@
   {
    "baseline": 684.5,
    "frame": [
-    1291.5,
+    1290,
     674,
-    53,
+    54,
     14
    ],
    "part": "drawer.hint",
@@ -157,9 +157,9 @@
   {
    "baseline": 684.5,
    "frame": [
-    1352.5,
+    1352,
     674,
-    28.5,
+    29,
     14
    ],
    "part": "drawer.hint",
@@ -181,7 +181,7 @@
    "frame": [
     68,
     723,
-    158.5,
+    159,
     16
    ],
    "part": "emptyState.title",
@@ -203,7 +203,7 @@
    "frame": [
     142,
     782.5,
-    52.5,
+    53,
     15
    ],
    "part": "emptyState.actionLabel",
@@ -265,7 +265,7 @@
    "frame": [
     75,
     908,
-    72.5,
+    73,
     24
    ],
    "part": "modeline.segment",
@@ -273,9 +273,9 @@
   },
   {
    "frame": [
-    1386.5,
+    1386,
     908,
-    25.5,
+    26,
     24
    ],
    "part": "modeline.segment",
