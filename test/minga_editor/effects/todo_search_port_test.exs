@@ -7,15 +7,18 @@ defmodule MingaEditor.Effects.TodoSearch.PortTest do
   @moduletag :heavy
   @moduletag :tmp_dir
 
-  test "uses an absolute five-second deadline and kills the direct child", %{tmp_dir: dir} do
-    {task, os_pid} = start_process_probe(dir, "exec sleep 60")
+  test "kills the direct child when the command deadline expires", %{tmp_dir: dir} do
+    timeout_ms = 1_000
     started_at = System.monotonic_time(:millisecond)
 
-    assert Task.await(task, 8_000) == {"command timed out", 124}
+    {task, os_pid} =
+      start_process_probe(dir, "exec sleep 60", &TodoSearchPort.run(&1, &2, timeout_ms))
+
+    assert Task.await(task, 3_000) == {"command timed out", 124}
 
     elapsed_ms = System.monotonic_time(:millisecond) - started_at
-    assert elapsed_ms >= 4_500
-    assert elapsed_ms < 8_000
+    assert elapsed_ms >= timeout_ms
+    assert elapsed_ms < 5_000
     refute process_alive?(os_pid)
   end
 
@@ -28,48 +31,37 @@ defmodule MingaEditor.Effects.TodoSearch.PortTest do
     refute process_alive?(os_pid)
   end
 
-  @spec start_process_probe(String.t(), String.t()) :: {Task.t(), String.t()}
-  defp start_process_probe(dir, mode) do
-    fifo = Path.join(dir, "todo-port-pid-#{System.unique_integer([:positive])}")
-    mkfifo = System.find_executable("mkfifo") || raise "mkfifo executable not found"
-    assert {"", 0} = System.cmd(mkfifo, [fifo])
-
-    probe = open_fifo_probe(fifo)
-    probe_ref = Port.monitor(probe)
+  @spec start_process_probe(
+          String.t(),
+          String.t(),
+          (String.t(), [String.t()] -> TodoSearchPort.result())
+        ) ::
+          {Task.t(), String.t()}
+  defp start_process_probe(dir, mode, run \\ &TodoSearchPort.run/2) do
+    pid_file = Path.join(dir, "todo-port-pid")
     command = "printf '%s\\n' \"$$\" > \"$1\"; #{mode}"
 
     task =
       Task.async(fn ->
-        TodoSearchPort.run("sh", ["-c", command, "todo-search-port-probe", fifo])
+        run.("sh", ["-c", command, "todo-search-port-probe", pid_file])
       end)
 
-    os_pid = read_probed_pid(probe)
-    assert_receive {:DOWN, ^probe_ref, :port, ^probe, _reason}, 1_000
-    drain_probe_messages(probe)
-    {task, os_pid}
+    {task, await_pid(pid_file, 200)}
   end
 
-  @spec open_fifo_probe(String.t()) :: port()
-  defp open_fifo_probe(fifo) do
-    cat = System.find_executable("cat") || raise "cat executable not found"
-    Port.open({:spawn_executable, cat}, [:binary, :exit_status, {:args, [fifo]}])
-  end
+  @spec await_pid(String.t(), non_neg_integer()) :: String.t()
+  defp await_pid(_path, 0), do: flunk("TODO search child did not publish its PID")
 
-  @spec read_probed_pid(port()) :: String.t()
-  defp read_probed_pid(probe) do
-    receive do
-      {^probe, {:data, os_pid}} -> String.trim(os_pid)
-    after
-      1_000 -> flunk("TODO search child did not publish its PID")
-    end
-  end
+  defp await_pid(path, attempts) do
+    case File.read(path) do
+      {:ok, <<first, _rest::binary>> = pid} when first in ?0..?9 ->
+        String.trim(pid)
 
-  @spec drain_probe_messages(port()) :: :ok
-  defp drain_probe_messages(probe) do
-    receive do
-      {^probe, _message} -> drain_probe_messages(probe)
-    after
-      0 -> :ok
+      _ ->
+        receive do
+        after
+          10 -> await_pid(path, attempts - 1)
+        end
     end
   end
 

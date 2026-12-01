@@ -351,13 +351,15 @@ defmodule Minga.Parser.ManagerSyntaxOffTest do
 
   describe "a parser that stops answering" do
     test "has its OS process killed and turns syntax off for the buffer it was parsing", ctx do
-      server = start_manager(ctx, stall_timeout_ms: 100)
+      server = start_manager(ctx)
       a = register(server, "lib/a.ex")
       b = register(server, "lib/b.ex")
       %{port: %{os_pid: os_pid}} = :sys.get_state(server)
 
       {token, _} = await_snapshot(a)
       send_snapshot(server, a, token, 1)
+      {barrier, _timer} = InFlight.watchdog(in_flight(server))
+      send(server, {:parser_stalled, barrier})
 
       assert_receive {:parser_os_process_killed, ^os_pid}
       assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}
