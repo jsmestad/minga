@@ -121,9 +121,9 @@ def cmd_render_macos(args):
     jobs = [{"transcript": str(path), "output": str(renders / path.parent.name / path.stem)} for path in transcripts]
     tooltip_jobs = [job for job in jobs if Path(job["transcript"]).parent.name == "chrome.tooltip"]
     passive_jobs = [job for job in jobs if Path(job["transcript"]).parent.name != "chrome.tooltip"]
-    if tooltip_jobs and not args.interactive_tooltip:
-        print(f"warning: skipping {len(tooltip_jobs)} native tooltip frames; pass --interactive-tooltip on a dedicated desktop",
-              file=sys.stderr)
+    if tooltip_jobs and (args.quarantine_native_tooltip or not args.interactive_tooltip):
+        reason = "quarantined until #4614" if args.quarantine_native_tooltip else "requires --interactive-tooltip on a dedicated desktop"
+        print(f"warning: skipping {len(tooltip_jobs)} native chrome.tooltip frames: {reason}", file=sys.stderr)
         jobs = passive_jobs
         tooltip_jobs = []
         if not jobs:
@@ -263,6 +263,7 @@ def cmd_diff(args):
     report = {"base": base, "frontends": frontends, "stale": [], "missing_baseline": [], "missing_render": [],
               "orphan_baseline": [], "changed": [], "parity_violations": [], "platform_specific": [], "pending": [],
               "macos_required": macos_required(out, manifest, base)}
+    report["quarantined"] = []
     built = [scenario for scenario in manifest["scenarios"] if scenario["status"] == "built"]
     report["pending"] = [{"scenario": s["id"], "issue": s.get("issue"), "reason": s.get("reason")}
                          for s in manifest["scenarios"] if s["status"] != "built"]
@@ -274,6 +275,9 @@ def cmd_diff(args):
                 continue
             rendered = render_files(renders / sid, frontend)
             if not rendered:
+                if args.quarantine_native_tooltip and (sid, frontend) == ("chrome.tooltip", "macos"):
+                    report["quarantined"].append({"scenario": sid, "frontend": frontend, "reason": "Vision OCR, #4614"})
+                    continue
                 report["missing_render"].append({"scenario": sid, "frontend": frontend})
                 continue
             for orphan in sorted(set(render_files(BASELINES / sid, frontend)) - set(rendered)):
@@ -339,9 +343,10 @@ def diff_markdown(report):
         ("orphan_baseline", "Baselines with no render (a target or scenario went away; promote to remove them)"),
         ("parity_violations", "Changed on one frontend only, without a platform-specific reason"),
         ("platform_specific", "Changed on one frontend only, tagged platform-specific"),
+        ("quarantined", "Explicitly skipped, not verified"),
     ]
     for key, title in sections:
-        if report[key]:
+        if report.get(key):
             lines += ["", f"**{title}: {len(report[key])}**"]
             for entry in report[key]:
                 detail = entry.get("file") or entry.get("reason") or ""
@@ -697,6 +702,8 @@ def main(argv=None):
     diff.add_argument("--check", action="store_true", help="exit 1 on a stale render, a missing baseline or a parity violation")
     diff.add_argument("--github-output", default=None)
     diff.add_argument("--assume-unchanged", default="", help="frontends CI skipped because none of their inputs changed")
+    for command in (macos, diff):
+        command.add_argument("--quarantine-native-tooltip", action="store_true", help="skip only the native chrome.tooltip replay pending #4614")
     add("page")
     promote = add("promote")
     promote.add_argument("--macos", default=None, help="directory with macOS renders, such as the downloaded storyboard-macos artifact")

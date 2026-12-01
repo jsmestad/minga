@@ -16,6 +16,8 @@ concurrency:
 
 env:
   MIX_ENV: test
+  # Remove when #4614 restores native tooltip OCR. Never quarantine its repair PR.
+  STORYBOARD_TOOLTIP_ARG: ${{ github.event.pull_request.number != 4614 && '--quarantine-native-tooltip' || '' }}
 
 jobs:
   # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
@@ -590,7 +592,7 @@ jobs:
         run: |
           set +e
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check \
-            --assume-unchanged "$UNCHANGED" \
+            ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"} --assume-unchanged "$UNCHANGED" \
             --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
           status=$?
           cat "$RUNNER_TEMP/storyboard/diff.md" >> "$GITHUB_STEP_SUMMARY"
@@ -601,7 +603,7 @@ jobs:
         id: audit
         run: |
           set +e
-          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check
+          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"}
           status=$?
           cat "$RUNNER_TEMP/storyboard/audit.md" >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"

@@ -504,7 +504,7 @@ def matches(exception, finding):
     return True
 
 
-def stale_entries(exceptions, used, frontends):
+def stale_entries(exceptions, used, frontends, quarantine_native_tooltip=False):
     """Each listed scenario and colour pair of an exception that excused nothing, so a partial fix shrinks the list.
 
     An exception for a frontend this run did not audit (macOS skipped because none of its inputs changed) is not stale."""
@@ -514,6 +514,8 @@ def stale_entries(exceptions, used, frontends):
             continue
         hits = used.get(index, [])
         scenarios = [] if exception["scenario"] == "*" else listed(exception["scenario"])
+        if quarantine_native_tooltip and exception["frontend"] == "macos":
+            scenarios = [s for s in scenarios if s != "chrome.tooltip"]
         unused = [s for s in scenarios if not any(f["scenario"] == s for f in hits)]
         if exception["scenario"] == "*" and not hits:
             unused = ["*"]
@@ -558,7 +560,7 @@ def run_audit(out, frontends):
     return audit.findings
 
 
-def evaluate(out, frontends):
+def evaluate(out, frontends, quarantine_native_tooltip=False):
     """Runs the audit and applies the exceptions: every finding with its exception or None, and the stale exceptions."""
     findings = run_audit(out, frontends)
     exceptions = load_exceptions()
@@ -570,7 +572,7 @@ def evaluate(out, frontends):
                 finding["exception"] = f"#{exception['issue']}: {exception['reason']}"
                 used[index].append(finding)
                 break
-    return findings, stale_entries(exceptions, used, frontends)
+    return findings, stale_entries(exceptions, used, frontends, quarantine_native_tooltip)
 
 
 def main(argv=None):
@@ -578,10 +580,11 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--frontends", default="tui,macos")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--quarantine-native-tooltip", action="store_true", help="do not require macOS chrome.tooltip exception hits pending #4614")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     try:
-        findings, stale = evaluate(out, args.frontends.split(","))
+        findings, stale = evaluate(out, args.frontends.split(","), args.quarantine_native_tooltip)
     except Failure as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
