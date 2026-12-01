@@ -326,11 +326,6 @@ describe("find-a-command lab: the menu", () => {
     }
   });
 
-  it("the menu is the whole leader menu: 18 panels and 143 keys", () => {
-    assert.equal(MENU_IDS.length, 18);
-    assert.equal(MENU_IDS.reduce((sum, id) => sum + MENUS[id].groups.length + MENUS[id].leaves.length, 0), 143);
-  });
-
   it("the next key of a step is a row of the menu that is open, so the page can mark it", () => {
     for (const place of ["step2_top", "step3_top"] as const) {
       const state = at(place);

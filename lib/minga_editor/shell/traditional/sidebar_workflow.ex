@@ -70,6 +70,27 @@ defmodule MingaEditor.Shell.Traditional.SidebarWorkflow do
 
   def handle_git_status_action(%EditorState{} = state, _action, _source), do: state
 
+  @doc false
+  @spec select_git_status(state(), Sidebar.source(), boolean()) :: {:ok, state()} | :unavailable
+  def select_git_status(
+        %EditorState{shell_runtime: %Runtime{state: %TraditionalState{}}} = state,
+        source,
+        active?
+      ) do
+    if git_status_available?(source) do
+      panel = git_status_panel(state)
+
+      case {active?, panel} do
+        {true, %GitStatusPanel{}} -> {:ok, close_git_status(state)}
+        _ -> {:ok, apply_git_status_action(state, "activate", panel, source)}
+      end
+    else
+      :unavailable
+    end
+  end
+
+  def select_git_status(%EditorState{}, _source, _active?), do: :unavailable
+
   @doc "Clears the live native panel if it belongs to the unloading source."
   @spec remove_git_status_source(state(), Sidebar.source()) :: state()
   def remove_git_status_source(

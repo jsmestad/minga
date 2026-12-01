@@ -129,6 +129,9 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | `SPC o p` | Show or hide the file tree |
 | `SPC o r` | Reveal this file in the file tree |
 | `SPC o b` | Open the BEAM observatory |
+| `SPC o s` | Find and open a sidebar, or close the active sidebar |
+
+Press `SPC o s` or click the mode pill and choose **Open → Sidebars**. Type a sidebar name, then press Enter or click its row. Hidden sidebars from enabled extensions appear in the list. Select the active sidebar again to close it.
 
 **Minga (`SPC a`)**
 
