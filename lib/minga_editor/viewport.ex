@@ -259,8 +259,8 @@ defmodule MingaEditor.Viewport do
   The top a frame keeps after following the cursor, in rows.
 
   Following the cursor never scrolls past the end of the file: when it moves the top down, it stops with the last row
-  on the bottom row, as `G` does. A top a scroll already put past that point stays, because the user put it there,
-  and only the last row at the top bounds it.
+  on the bottom row, as `G` does. A top already past that point stays, bounded only by the last row at the top: one a
+  scroll put there, or one left behind when lines near the end were deleted, as in Vim and VS Code.
   """
   @spec settle_followed_top(
           non_neg_integer(),

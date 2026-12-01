@@ -333,19 +333,19 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
   describe "Layer 1 command/state handler — page movement" do
     test "half-page and page commands move the cursor by viewport content rows" do
-      buf = start_buffer(lines(0..29))
+      buf = unwrapped_buffer(lines(0..29))
       state = build_state(buf, rows: 10)
 
-      execute_all(state, [:half_page_down])
+      state = Movement.execute(state, :half_page_down)
       assert BufferProcess.cursor(buf) == {4, 0}
 
-      execute_all(state, [:page_down])
+      state = Movement.execute(state, :page_down)
       assert BufferProcess.cursor(buf) == {12, 0}
 
-      execute_all(state, [:half_page_up])
+      state = Movement.execute(state, :half_page_up)
       assert BufferProcess.cursor(buf) == {8, 0}
 
-      execute_all(state, [:page_up])
+      Movement.execute(state, :page_up)
       assert BufferProcess.cursor(buf) == {0, 0}
     end
 
@@ -353,8 +353,9 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       buf = start_buffer(lines(0..29))
       state = build_state(buf, rows: 10)
 
+      # Each motion starts with its cursor in view, as a rendered frame leaves it.
       BufferProcess.move_to(buf, {28, 0})
-      execute_all(state, [:half_page_down])
+      execute_all(put_top(state, 22), [:half_page_down])
       assert BufferProcess.cursor(buf) == {29, 0}
 
       BufferProcess.move_to(buf, {2, 0})
@@ -362,7 +363,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       assert BufferProcess.cursor(buf) == {0, 0}
 
       BufferProcess.move_to(buf, {29, 6})
-      execute_all(state, [:page_up])
+      execute_all(put_top(state, 22), [:page_up])
       {_line, col} = BufferProcess.cursor(buf)
       assert col <= 6
     end
@@ -404,7 +405,8 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       assert {top(state), BufferProcess.cursor(buf)} == {20, {25, 0}}
     end
 
-    test "at an end of the file the view stops and the cursor goes on to the first or last line" do
+    # Command state only: the frame that follows applies the scroll margin, which pulls a past-end top back a few rows.
+    test "at an end of the file the committed view stops and the cursor goes on to the first or last line" do
       buf = unwrapped_buffer(lines(0..29))
       state = buf |> build_state(rows: 10) |> put_top(20)
       BufferProcess.move_to(buf, {25, 0})
@@ -506,6 +508,34 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
       up = Movement.execute(down, :half_page_up)
       assert {top(up), BufferProcess.cursor(buf)} == {20, {25, 0}}
+    end
+
+    test "with lines that wrap over several rows the cursor moves the screen rows the view moves" do
+      # Each line is 100 columns, so in this 40-column pane it wraps over at least three rows.
+      text = Enum.map_join(0..99, "\n", fn n -> "#{n} " <> String.duplicate("word ", 20) end)
+      buf = start_buffer(text)
+      state = buf |> build_state(rows: 10) |> put_top(20)
+      BufferProcess.move_to(buf, {21, 0})
+
+      # Four screen rows on from line 21's first row is inside line 22, and the view's top is inside line 21.
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), elem(BufferProcess.cursor(buf), 0)} == {21, 22}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {20, {21, 0}}
+    end
+
+    test "a page key after a wheel scroll starts from the scrolled view, not the off-screen cursor" do
+      buf = unwrapped_buffer(lines(0..999))
+      state = buf |> build_state(rows: 10) |> put_top(500)
+      BufferProcess.move_to(buf, {10, 0})
+
+      # The cursor is far above the view, so it takes the first row inside the scroll margin (row 3 of 8), then pages.
+      down = Movement.execute(state, :half_page_down)
+      assert {top(down), BufferProcess.cursor(buf)} == {504, {507, 0}}
+
+      up = Movement.execute(down, :half_page_up)
+      assert {top(up), BufferProcess.cursor(buf)} == {500, {503, 0}}
     end
   end
 

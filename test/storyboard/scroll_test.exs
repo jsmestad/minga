@@ -179,6 +179,20 @@ defmodule Minga.Storyboard.ScrollTest do
       assert {presented.top, presented.row_offset} == {scrolled.top, scrolled.row_offset}
     end
 
+    test "⌃d and ⌃u after a wheel scroll page from the scrolled view, not back at the cursor", %{
+      session: session
+    } do
+      session = Session.wheel(session, 50)
+      scrolled = Session.presented(session)
+      assert scrolled.top > @start_line, "the cursor line should be above the view"
+
+      down = Session.press(session, "⌃d")
+      assert Session.presented(down).top == scrolled.top + @half_page
+
+      up = Session.press(down, "⌃u")
+      assert Session.presented(up).top == scrolled.top
+    end
+
     test "the next cursor motion brings the cursor back into view", %{session: session} do
       session = session |> Session.wheel(100) |> Session.press("j")
       presented = Session.presented(session)
