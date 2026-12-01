@@ -14,7 +14,7 @@ Run it when the **Storyboard renders** job of the pull request's latest CI run l
 python3 design/tools/storyboard/review.py inputs --run <ci-run-id> --out /tmp/visual-review
 ```
 
-This downloads the run's storyboard artifacts and writes one folder per changed scenario: every frame on both frontends in every theme and size as a PNG (TUI frames are drawn from their text grid and colours), the scenario's boards rendered with headless Chrome, and `review.json`, which lists them. Pass `--all` instead of relying on the diff when the pull request promotes first baselines. The number of scenarios it prints is the review's cost: reviewers and the critic only ever see changed scenarios.
+This downloads the run's storyboard artifacts and writes one folder per changed scenario: every selected frame as a PNG (TUI frames are drawn from their text grid and colours), the scenario's boards rendered with headless Chrome, and `review.json`, which lists them. Pass `--all` instead of relying on the diff when the pull request promotes first baselines. The number of scenarios it prints is the review's cost: reviewers and the critic only ever see changed scenarios.
 
 ## 2. Two independent reviewers
 
