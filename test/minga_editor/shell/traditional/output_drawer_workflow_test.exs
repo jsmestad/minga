@@ -5,11 +5,13 @@ defmodule MingaEditor.Shell.Traditional.OutputDrawerWorkflowTest do
   alias Minga.RenderModel.UI.OutputDrawer, as: View
   alias MingaEditor.Input.OutputDrawer, as: Input
   alias MingaEditor.MessageLog
+  alias MingaEditor.PromptUI
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow, as: Drawer
   alias MingaEditor.Shell.Traditional.State, as: ShellState
   alias MingaEditor.State
   alias MingaEditor.UI.Panel.MessageStore
+  alias MingaEditor.UI.Prompt.OutputQuery
 
   test "follows the newest matching identity over the cap without selecting nonmatching rows" do
     state = Drawer.open(base_state(), :warnings)
@@ -128,6 +130,39 @@ defmodule MingaEditor.Shell.Traditional.OutputDrawerWorkflowTest do
              evicted |> action({:scrolled_away, 2, 2}) |> view()
 
     assert action(evicted, {:visit, 2}) == evicted
+  end
+
+  test "submitting the output query requires the captured offer and stream" do
+    state = base_state() |> Drawer.open(:warnings) |> action({:query, "old"})
+    {offer, stream} = Drawer.target(state)
+    prompt = Drawer.key(state, :open_query)
+
+    assert {"Filter output: ", "old", _cursor} = PromptUI.render_data(prompt)
+    prompt = PromptUI.insert_text(prompt, " query")
+    assert {submitted, nil} = PromptUI.handle_key(prompt, 13, 0)
+    assert %{query: "old query"} = view(submitted)
+
+    reopened = Drawer.open(prompt, :messages)
+    assert {next_offer, ^stream} = Drawer.target(reopened)
+    assert next_offer != offer
+    assert {rejected_offer, nil} = PromptUI.handle_key(reopened, 13, 0)
+    assert %{query: ""} = view(rejected_offer)
+
+    replaced_stream = %{prompt | render: %{prompt.render | message_store: MessageStore.new()}}
+    assert {^offer, next_stream} = Drawer.target(replaced_stream)
+    assert next_stream != stream
+    assert {rejected_stream, nil} = PromptUI.handle_key(replaced_stream, 13, 0)
+    assert %{query: "old"} = view(rejected_stream)
+  end
+
+  test "submitting an output query without a captured target leaves the query unchanged" do
+    state = base_state() |> Drawer.open(:warnings) |> action({:query, "old"})
+
+    for context <- [nil, %{}, %{target: :invalid}] do
+      prompt = PromptUI.open(state, OutputQuery, default: "new", context: context)
+      assert {submitted, nil} = PromptUI.handle_key(prompt, 13, 0)
+      assert %{query: "old"} = view(submitted)
+    end
   end
 
   @tag :tmp_dir

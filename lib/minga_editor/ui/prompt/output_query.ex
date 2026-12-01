@@ -16,7 +16,7 @@ defmodule MingaEditor.UI.Prompt.OutputQuery do
       target ->
         PromptUI.open(state, __MODULE__,
           default: state.shell_runtime.state.output.query,
-          context: target
+          context: %{target: target}
         )
     end
   end
@@ -30,7 +30,9 @@ defmodule MingaEditor.UI.Prompt.OutputQuery do
   def on_submit(_query, state), do: state
 
   @impl true
-  @spec on_submit(String.t(), State.t(), Drawer.target()) :: State.t()
-  def on_submit(query, state, {offer, stream}),
+  @spec on_submit(String.t(), State.t(), map() | nil) :: State.t()
+  def on_submit(query, state, %{target: {offer, stream}}),
     do: Drawer.click(state, offer, stream, {:query, query})
+
+  def on_submit(query, state, _context), do: on_submit(query, state)
 end

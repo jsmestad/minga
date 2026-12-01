@@ -35,7 +35,8 @@ defmodule MingaEditor.UI.Panel.MessageStore do
   @doc "Creates a message stream with a producer-assigned restart instance."
   @spec new() :: t()
   def new do
-    %__MODULE__{stream_instance: next_stream_instance()}
+    # Construct the opaque tree at runtime instead of copying the literal struct default.
+    %__MODULE__{rows: :gb_trees.empty(), stream_instance: next_stream_instance()}
   end
 
   @doc "Ensures a raw struct has a producer-assigned restart instance."

@@ -449,8 +449,11 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec close_drawer(t(), Drawers.kind(), OutputDrawer.offer() | nil) :: t()
   defp close_drawer(state, kind, revealed_offer) do
     {drawers, revealed} = Drawers.close(state.drawers, kind)
+
     output =
-      if revealed == :output, do: OutputDrawer.reveal(state.output, revealed_offer), else: state.output
+      if revealed == :output,
+        do: OutputDrawer.reveal(state.output, revealed_offer),
+        else: state.output
 
     %{state | drawers: drawers, output: output}
   end

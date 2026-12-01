@@ -51,7 +51,8 @@ defmodule Minga.RenderModel.UI.OutputDrawer do
 
   @doc "Returns the default hidden view for a fresh render keyframe."
   @spec hidden() :: t()
-  def hidden, do: %__MODULE__{}
+  # Construct the opaque tree at runtime instead of copying the literal struct default.
+  def hidden, do: %__MODULE__{rows: :gb_trees.empty()}
 
   @doc "Returns the newest retained ID, including rows that do not match the filters."
   @spec last_id(t()) :: non_neg_integer()

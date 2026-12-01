@@ -89,7 +89,9 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
 
     {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
     [row_id] = TasksDrawerBuilder.row_ids(tasks)
-    output = TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:output, row_id}), 3, true, nil)
+
+    output =
+      TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:output, row_id}), 3, true, nil)
 
     assert Enum.all?(output.view_lines, &(byte_size(&1) <= 16_384 + 3))
     assert is_binary(TasksDrawerEncoder.encode_command(output))
