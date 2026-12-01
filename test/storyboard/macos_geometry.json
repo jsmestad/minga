@@ -18,7 +18,7 @@
         },
         "agent_chat": {
           "cols": 179,
-          "rows": 43,
+          "rows": 44,
           "prompt": {"cols": 173, "rows": 8}
         },
         "agent_chat+agent_activity": {
@@ -69,7 +69,7 @@
         },
         "tasks_drawer+agent_chat+agent_activity": {
           "cols": 179,
-          "rows": 29,
+          "rows": 30,
           "prompt": {"cols": 173, "rows": 8}
         },
         "tasks_drawer+minibuffer": {
@@ -113,16 +113,16 @@
         },
         "empty_state": {
           "cols": 159,
-          "rows": 39
+          "rows": 40
         },
         "result_list": {
-          "rows": 39
+          "rows": 40
         },
         "minibuffer": {
           "rows": 34
         },
         "task_review": {
-          "rows": 39
+          "rows": 40
         },
         "minibuffer+task_review": {
           "rows": 35
@@ -134,7 +134,7 @@
           "rows": 34
         },
         "tasks_drawer": {
-          "rows": 25
+          "rows": 26
         },
         "diagnostics_drawer": {
           "rows": 26
