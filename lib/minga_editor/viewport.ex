@@ -72,6 +72,22 @@ defmodule MingaEditor.Viewport do
     %__MODULE__{top: 0, left: 0, rows: rows, cols: cols, reserved: reserved}
   end
 
+  @doc """
+  Gives the viewport new dimensions and keeps the place it shows.
+
+  The top line and the horizontal position stay. The row inside the top line stays only while the width does, because a
+  new width rewraps the line and the old row would name other text. The render pipeline clamps the top to the end of
+  the file for the new height. Reserved rows return to the default, as for a new viewport.
+  """
+  @spec resize(t(), pos_integer(), pos_integer()) :: t()
+  def resize(%__MODULE__{cols: cols} = vp, rows, cols)
+      when is_integer(rows) and rows > 0 and is_integer(cols) and cols > 0,
+      do: %{vp | rows: rows, reserved: footer_rows()}
+
+  def resize(%__MODULE__{} = vp, rows, cols)
+      when is_integer(rows) and rows > 0 and is_integer(cols) and cols > 0,
+      do: %{put_top(vp, vp.top) | rows: rows, cols: cols, reserved: footer_rows()}
+
   @doc "Returns the committed logical line and numeric scroll offset."
   @spec vertical_anchor(t()) :: {non_neg_integer(), non_neg_integer()}
   def vertical_anchor(%__MODULE__{top: top, visual_row_offset: offset}), do: {top, offset}
@@ -226,6 +242,39 @@ defmodule MingaEditor.Viewport do
   def clamp_visual_row_offset(%__MODULE__{} = vp, visual_row_count)
       when is_integer(visual_row_count) and visual_row_count > 0 do
     %{vp | visual_row_offset: min(vp.visual_row_offset, visual_row_count - 1)}
+  end
+
+  @doc """
+  The last top an unwrapped scroll may reach in `row_count` rows: the last row at the top of the pane.
+
+  Like Neovim, Zed and VS Code, a scroll may go past the end of the file until the last line is the top row. Both
+  frontends stop a local scroll at the same row, so the BEAM's echo of a scroll never moves the view. Rows count
+  visible rows: a closed fold is one, and a virtual line is one.
+  """
+  @spec last_scroll_top(non_neg_integer()) :: non_neg_integer()
+  def last_scroll_top(row_count) when is_integer(row_count) and row_count >= 0,
+    do: max(row_count - 1, 0)
+
+  @doc """
+  The top a frame keeps after following the cursor, in rows.
+
+  Following the cursor never scrolls past the end of the file: when it moves the top down, it stops with the last row
+  on the bottom row, as `G` does. A top a scroll already put past that point stays, because the user put it there,
+  and only the last row at the top bounds it.
+  """
+  @spec settle_followed_top(
+          non_neg_integer(),
+          non_neg_integer(),
+          non_neg_integer(),
+          pos_integer()
+        ) ::
+          non_neg_integer()
+  def settle_followed_top(previous, followed, row_count, visible_rows)
+      when is_integer(previous) and is_integer(followed) and is_integer(row_count) and
+             is_integer(visible_rows) do
+    bottom_page = max(row_count - visible_rows, 0)
+    top = if followed > previous, do: min(followed, max(previous, bottom_page)), else: followed
+    min(top, last_scroll_top(row_count))
   end
 
   @doc """
@@ -576,8 +625,7 @@ defmodule MingaEditor.Viewport do
           {t(), non_neg_integer()}
   def scroll_line_down(%__MODULE__{} = vp, cursor_line, total_lines, margin) do
     visible = content_rows(vp)
-    max_top = max(total_lines - visible, 0)
-    new_top = min(vp.top + 1, max_top)
+    new_top = min(vp.top + 1, last_scroll_top(total_lines))
     effective_margin = min(margin, div(visible - 1, 2))
 
     # Scrolling down: enforce top margin (push cursor away from top edge)

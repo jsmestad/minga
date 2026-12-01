@@ -1538,20 +1538,18 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert cost.fetched <= 1 + 12
     end
 
-    test "the wheel stops at the last page of rows, not of lines" do
+    test "the wheel stops with the last row at the top, counting rows, not lines" do
       state = warm(close_fold(warm(resident_state(300)), 100, 180))
       id = state.editor.workspace.windows.active
 
-      # 300 lines show as 220 rows. A long wheel scroll must stop where the last 220th row is at the bottom.
+      # 300 lines show as 220 rows. A long wheel scroll stops where the 220th row, line 299, is the top row.
       editor = Mouse.handle_scroll_batch(state.editor, id, 5_000, :down)
       {model, _state} = build_frame(%{state | editor: editor})
 
       viewport = model.geometry.viewport
       assert viewport.total_visual_rows == 300
       assert viewport.total_visual_rows - hidden_rows(model) == 220
-      shown = resident_view(fresh_resident_frame(editor)).rows
-      assert length(shown) == viewport.rows
-      assert {299, :normal, _id, _text} = Enum.at(shown, viewport.rows - 1)
+      assert [{299, :normal, _id, _text}] = resident_view(fresh_resident_frame(editor)).rows
     end
 
     test "opening the fold shows its lines again with a one-row splice" do

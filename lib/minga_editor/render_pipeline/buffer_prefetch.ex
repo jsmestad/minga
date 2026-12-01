@@ -1205,7 +1205,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     do: {Viewport.source_rows(viewport), first}
 
   defp layout_anchor(viewport, _first, nil, false, line_count) do
-    viewport = viewport |> Viewport.put_top(viewport.top) |> Viewport.clamp_top_to_eof(line_count)
+    viewport = Viewport.put_top(viewport, min(viewport.top, Viewport.last_scroll_top(line_count)))
     {viewport, viewport.top}
   end
 
@@ -1308,14 +1308,22 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
           non_neg_integer()
         ) :: {Viewport.t(), non_neg_integer(), nil, non_neg_integer()}
   defp resident_row_anchor(viewport, {layout, fold_map}, {cursor_line, follow?}, scroll_margin) do
-    rank = RowLayout.top_rank(layout, viewport, fold_map)
+    stored = RowLayout.top_rank(layout, viewport, fold_map)
+
+    followed =
+      if follow?,
+        do:
+          follow_rank(viewport, stored, RowLayout.line_rank(layout, cursor_line), scroll_margin),
+        else: stored
 
     rank =
-      if follow?,
-        do: follow_rank(viewport, rank, RowLayout.line_rank(layout, cursor_line), scroll_margin),
-        else: rank
+      Viewport.settle_followed_top(
+        stored,
+        followed,
+        RowLayout.total_rows(layout),
+        Viewport.content_rows(viewport)
+      )
 
-    rank = min(rank, max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0))
     viewport = RowLayout.put_top_rank(layout, viewport, fold_map, rank)
 
     first_line =
@@ -1655,12 +1663,20 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
        ) do
     saved_left = viewport.left
 
-    # Clamp top to EOF after scrolling so the last line pins to the bottom
-    # instead of scrolling past it (scroll_to_cursor applies scroll_margin
-    # without knowing the buffer length). The wrap path clamps separately.
-    viewport
-    |> Viewport.scroll_to_cursor({visible_cursor_line, 0}, scroll_margin)
-    |> Viewport.clamp_top_to_eof(total_visible_lines)
+    # Following the cursor stops with the last line on the bottom row (scroll_to_cursor applies scroll_margin without
+    # knowing the buffer length), and keeps a top a scroll put past the end. The wrap path clamps separately.
+    followed = Viewport.scroll_to_cursor(viewport, {visible_cursor_line, 0}, scroll_margin)
+
+    top =
+      Viewport.settle_followed_top(
+        viewport.top,
+        followed.top,
+        total_visible_lines,
+        Viewport.content_rows(viewport)
+      )
+
+    followed
+    |> Viewport.put_top(top)
     |> Map.put(:left, saved_left)
   end
 

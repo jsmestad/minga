@@ -850,8 +850,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # the group of that hidden line; the anchor then names the hidden line, and the row it names still shows.
   defp resident_anchor(store, %WindowScroll{wrap_on: false, viewport: viewport} = scroll) do
     layout = scroll.row_layout
-    bottom = max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0)
-    rank = min(RowLayout.top_rank(layout, viewport, scroll.window.fold_map), bottom)
+    last = Viewport.last_scroll_top(RowLayout.total_rows(layout))
+    rank = min(RowLayout.top_rank(layout, viewport, scroll.window.fold_map), last)
     {rank, ResidentStore.anchor_at(store, RowLayout.store_index(layout, rank))}
   end
 

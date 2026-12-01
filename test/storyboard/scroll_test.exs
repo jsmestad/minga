@@ -79,12 +79,13 @@ defmodule Minga.Storyboard.ScrollTest do
   end
 
   describe "bug 2: rows at the scrolled position are the file's content" do
+    # Like Neovim, Zed and VS Code, the wheel scrolls past the end until the last line is the top row.
     test "a long wheel scroll shows the file's lines at the new top, down to the last line", %{
       session: session
     } do
       presented = session |> Session.wheel(1_000) |> Session.presented()
 
-      assert presented.top == length(@file_lines) - @rows
+      assert presented.top == @last_line
       assert_rows_are_file(presented)
       assert presented.last_row_visible?
     end
@@ -158,6 +159,14 @@ defmodule Minga.Storyboard.ScrollTest do
              "the grid report moved the view from line #{scrolled.top} to #{presented.top}"
 
       assert cursor(session) == Session.default_cursor()
+    end
+
+    test "a grid report keeps a view scrolled past the end of the file", %{session: session} do
+      session = Session.wheel(session, 1_000)
+      presented = session |> Session.resize(120, 30) |> Session.presented()
+
+      assert presented.top == @last_line,
+             "the grid report moved the view from the last line to line #{presented.top}"
     end
 
     test "a wrapped window keeps its wheel view through frames that do not move the cursor", %{
@@ -240,7 +249,8 @@ defmodule Minga.Storyboard.ScrollTest do
 
   @spec assert_rows_are_file(Session.presented()) :: :ok
   defp assert_rows_are_file(presented) do
-    assert length(presented.visible) == presented.rows
+    # Past the end of the file the rows below the last line are empty.
+    assert length(presented.visible) == min(presented.rows, length(@file_lines) - presented.top)
 
     for {row, rank} <- Enum.with_index(presented.visible) do
       assert row.line == presented.top + rank,

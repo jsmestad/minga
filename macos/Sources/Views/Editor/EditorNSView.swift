@@ -3289,9 +3289,12 @@ final class EditorNSView: MTKView {
            let rank = windowContent.residentAnchorRank, let lastTop = windowContent.residentMaxTop {
             return (rank, lastTop)
         }
-        guard let totalLines = windowContent?.paneGeometry?.viewport.totalLines,
+        guard let windowContent, let totalLines = windowContent.paneGeometry?.viewport.totalLines,
               EditorScrollTrack.isUnwrappedResident(scrollPresentation, totalLines: totalLines) else { return nil }
-        return (Int(scrollPresentation.anchorTop), Int(totalLines) - 1)
+        // Count the payload's rows, as the BEAM counts visible lines: a closed fold is one row, so its hidden lines never
+        // stretch the limit. The last row may come to the top.
+        let top = CoreTextMetalRenderer.presentationOverscanBeforeRows(windowContent)
+        return (top, max(windowContent.presentationRowCount - 1, top))
     }
 
     nonisolated static func presentationScrollBoundaryAvailability(

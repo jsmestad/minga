@@ -192,6 +192,34 @@ struct FoldedResidentFixture {
         #expect(folded.row(atPresentationRow: travel)?.row.bufLine == 49)
     }
 
+    @Test("a windowed pane that covers the document counts a fold below the top as one row at its last top")
+    func windowedFoldBelowTopCountsRows() throws {
+        // Lines 0 to 39, then a fold over lines 40 to 49 sent as its header row only: 41 rows for 50 lines.
+        var rows = (0..<40).map { line in
+            GUIVisualRow(kind: .normal, rowId: UInt64(line + 1), bufLine: UInt32(line), contentHash: UInt32(line + 1), text: "line \(line)", spans: [])
+        }
+        rows.append(GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 41, bufLine: 40, contentHash: 41, text: "fold 40", spans: []))
+        let rect = GUICellRect(row: 0, col: 0, width: 80, height: 10)
+        let geometry = GUIPaneGeometry(
+            windowId: 1, totalRect: rect, contentRect: rect, textRect: rect, gutterRect: GUICellRect(row: 0, col: 0, width: 0, height: 10),
+            clipRect: rect,
+            viewport: GUIViewportSummary(top: 31, left: 0, rows: 10, cols: 80, totalLines: 50, visualRowOffset: 0, totalVisualRows: 41),
+            gutterMetrics: GUIGutterMetrics(lineNumberWidth: 0, signColWidth: 0), hitRegions: []
+        )
+        let scroll = GUIScrollPresentation(
+            windowId: 1, resetRequired: false, anchorTop: 31, anchorLeft: 0, anchorVisualRowOffset: 0,
+            visibleStartLine: 31, visibleEndLine: 50, overscanStartLine: 0, overscanEndLine: 50, contentEpoch: 3, layoutGeneration: 1
+        )
+        let content = try GUIWindowContent(
+            windowId: 1, fullRefresh: true, contentEpoch: 3, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            rowStoreMode: .windowed, rows: rows, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: .empty
+        )
+        // The BEAM's last top is the fold's header, the 41st visible line: nine rows on from line 31, not eighteen lines.
+        #expect(try bounds(content).payloadAfter == 9)
+        #expect(content.row(atPresentationRow: 9)?.row.bufLine == 40)
+    }
+
     @Test("a fold at the start puts the first line after it at rank 1")
     func foldAtStartHasNothingBefore() throws {
         let inFold = try bounds(try FoldedResidentFixture.start.content(anchorTop: 0))
