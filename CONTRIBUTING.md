@@ -30,7 +30,7 @@ The first build takes a few minutes while Zig compiles 50 tree-sitter grammars. 
 
 ### Refresh generated sources
 
-Run `mix codegen` after changing `docs/protocol_schema.toml`, `config/language_aliases.json`, or either generator. Commit the refreshed Elixir and Go files and the Zig export block if they changed. Swift and Zig build inputs remain ignored. CI regenerates the sources on a clean checkout and rejects any tracked changes, missing generated files, or obsolete files in `generated/elixir/`. Ordinary `mix compile` reads the checked-in Elixir files without running either generator.
+Run `mix codegen` after changing `docs/protocol_schema.toml`, `config/language_aliases.json`, or either generator. Commit the refreshed Elixir, Go, and Zig files, including any changes to the Zig export block. Swift protocol build inputs remain ignored. CI regenerates the sources and rejects drift, including missing or obsolete files in `generated/elixir/` and `zig/src/generated/`. A fresh checkout can run Zig tests without Elixir or Mix.
 
 ### Run it
 

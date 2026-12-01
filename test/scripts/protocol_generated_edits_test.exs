@@ -58,8 +58,8 @@ defmodule Minga.ProtocolGeneratedEditsScriptTest do
 
       write!(
         dir,
-        "zig/src/generated/protocol_opcodes.zig",
-        "pub const OP_KEY_PRESS: u8 = 0x01;\n"
+        ".generated/protocol/elixir/lib/minga/protocol/opcodes.ex",
+        "defmodule Minga.Protocol.Opcodes do\nend\n"
       )
 
       commit_all!(dir, "force add ignored generated artifacts")
@@ -68,16 +68,23 @@ defmodule Minga.ProtocolGeneratedEditsScriptTest do
 
       assert code == 1
       assert output =~ "macos/.generated/protocol/ProtocolOpcodes.generated.swift"
-      assert output =~ "zig/src/generated/protocol_opcodes.zig"
+      assert output =~ ".generated/protocol/elixir/lib/minga/protocol/opcodes.ex"
     end)
   end
 
-  test "passes for schema and generator edits" do
+  test "passes for schema, generator, and current Zig output edits" do
     with_git_repo(fn dir ->
       commit_all!(dir, "baseline")
       write!(dir, "docs/protocol_schema.toml", "version = \"1.0.1\"\n")
       write!(dir, "mix/tasks/protocol.gen.ex", "defmodule Mix.Tasks.Protocol.Gen do\nend\n")
-      commit_all!(dir, "edit generator inputs")
+
+      write!(
+        dir,
+        "zig/src/generated/protocol_opcodes.zig",
+        "pub const OP_KEY_PRESS: u8 = 0x01;\n"
+      )
+
+      commit_all!(dir, "edit generator inputs and outputs")
 
       assert {"", 0} = System.cmd(@script, ["HEAD~1"], cd: dir, stderr_to_stdout: true)
     end)
