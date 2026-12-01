@@ -58,6 +58,8 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | `SPC b W` | Open the warnings log |
 | `SPC b l` | Set the buffer's language |
 
+Help pages open below the current pane. Press `q`, `Esc`, or `SPC b d` in Help to return to the pane you opened it from.
+
 **Windows (`SPC w`)**
 
 | Keys | Action |

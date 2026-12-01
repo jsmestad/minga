@@ -1608,7 +1608,8 @@ platform_only_reason = "Reports terminal features; macOS has no host terminal."
 status = "designed"
 boards = { tui = "V41TuiTerminalPowers.dc.html" }
 exits = [
-  { key = "q", click = "close", to = "edit.working" },
+  { key = "q", click = "close", to = "edit.plain" },
+  { key = "esc", click = "close", to = "edit.plain" },
 ]
 
 [[scenario]]

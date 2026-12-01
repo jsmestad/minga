@@ -75,6 +75,7 @@ defmodule Minga.Test.Storyboard.Model do
           echo: String.t() | nil,
           picker_title: String.t() | nil,
           minibuffer_prompt: String.t() | nil,
+          help_text: String.t() | nil,
           review_text: String.t() | nil
         }
 
@@ -87,6 +88,7 @@ defmodule Minga.Test.Storyboard.Model do
     :focus,
     :echo,
     :picker_title,
+    :help_text,
     :review_text,
     :minibuffer_prompt,
     mode: :normal,
@@ -181,6 +183,10 @@ defmodule Minga.Test.Storyboard.Model do
 
   def observe_review(%__MODULE__{} = model, text) when is_binary(text),
     do: %{model | review_text: text, surfaces: [:task_review | model.surfaces]}
+
+  @doc "Keeps the text of the focused generated Help page for scenario identification."
+  @spec observe_help(t(), String.t() | nil) :: t()
+  def observe_help(%__MODULE__{} = model, text), do: %{model | help_text: text}
 
   @doc "The title of the empty state an open picker shows instead of results, or `nil`."
   @spec picker_empty_title(t()) :: String.t() | nil
