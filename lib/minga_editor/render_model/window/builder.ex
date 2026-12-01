@@ -1671,6 +1671,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         {Keyword.delete(opts, :oracle), Minga.Core.WidthOracle.fingerprint(ctx.width_oracle)}
       end
 
+    band_width =
+      if Decorations.generated_row_backgrounds?(ctx.decorations), do: ctx.content_w
+
     :erlang.phash2({
       decoration_composition_key(ctx, resident?),
       ctx.show_invisible,
@@ -1678,6 +1681,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       ctx.whitespace_face,
       ctx.hl_todo_faces,
       wrap_geometry,
+      band_width,
       conceal_cursor
     })
   end
@@ -2203,6 +2207,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           {composed_text, spans, registry} =
             compose_line(line_text, hl_segments, ctx, buf_line, registry)
 
+          spans = paint_generated_row(spans, buf_line, ctx.decorations, ctx.content_w)
+
           {%Row{
              row_id: row_id,
              row_type: :normal,
@@ -2433,7 +2439,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       first_index,
       spans,
       {buf_line, source_id},
-      {offsets, width, decorations}
+      {offsets, width, decorations, ctx.content_w}
     )
   end
 
@@ -2493,8 +2499,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          first_index,
          spans,
          {buf_line, source_id},
-         {source_offset_map, source_line_width, decorations}
+         {source_offset_map, source_line_width, decorations, aperture}
        ) do
+    background = Decorations.generated_row_background(decorations, buf_line)
+
     rows
     |> Enum.with_index(first_index)
     |> Enum.map_reduce(spans, fn
@@ -2507,6 +2515,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
         {row_spans, pending_spans} =
           spans_for_visual_row(pending_spans, source_start, source_end, indent_width, [])
+
+        row_spans = paint_row_background(row_spans, background, aperture)
 
         source_start_col =
           Decorations.display_col_to_buf_col(
@@ -2879,7 +2889,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     rows = for index <- first..last, do: elem(metrics, index)
 
     entries =
-      project_measured_rows(rows, first, spans, address, {offsets, width, decorations})
+      project_measured_rows(
+        rows,
+        first,
+        spans,
+        address,
+        {offsets, width, decorations, ctx.content_w}
+      )
 
     {entries, Map.put(builds, line, build), registry}
   end
@@ -3097,6 +3113,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {composed, spans, font_registry} =
       compose_line(line_text, hl_segments, ctx, buf_line, font_registry)
 
+    spans = paint_generated_row(spans, buf_line, ctx.decorations, ctx.content_w)
+
     {%Row{
        row_id: row_id,
        row_type: :normal,
@@ -3135,6 +3153,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     {composed, spans} =
       FoldSummary.append(composed, spans, ctx.fold_summary_colors, closer)
+
+    spans = paint_generated_row(spans, buf_line, ctx.decorations, ctx.content_w)
 
     {%Row{
        row_id: Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line)),
@@ -3237,6 +3257,40 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   # ── Line composition ───────────────────────────────────────────────────
+
+  @spec paint_generated_row([Span.t()], non_neg_integer(), Decorations.t(), pos_integer()) ::
+          [Span.t()]
+  defp paint_generated_row(spans, line, decorations, aperture) do
+    paint_row_background(spans, Decorations.generated_row_background(decorations, line), aperture)
+  end
+
+  # Row bands never extend the source text or hit geometry. Their trailing
+  # span paints only the empty part of this physical row, as in Diff Review.
+  @spec paint_row_background([Span.t()], non_neg_integer() | nil, pos_integer()) :: [Span.t()]
+  defp paint_row_background(spans, nil, _aperture), do: spans
+
+  defp paint_row_background(spans, bg, aperture),
+    do: fill_row_background(spans, bg, aperture, 0, [])
+
+  @spec fill_row_background([Span.t()], non_neg_integer(), pos_integer(), non_neg_integer(), [
+          Span.t()
+        ]) :: [Span.t()]
+  defp fill_row_background([], bg, aperture, col, acc) do
+    Enum.reverse(maybe_fill_row_gap(acc, col, aperture, bg))
+  end
+
+  defp fill_row_background([span | spans], bg, aperture, col, acc) do
+    acc = maybe_fill_row_gap(acc, col, span.start_col, bg)
+    span = if span.bg == 0, do: %{span | bg: bg}, else: span
+    fill_row_background(spans, bg, aperture, span.end_col, [span | acc])
+  end
+
+  @spec maybe_fill_row_gap([Span.t()], non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          [Span.t()]
+  defp maybe_fill_row_gap(acc, first, last, bg) when first < last,
+    do: [%Span{start_col: first, end_col: last, fg: 0, bg: bg, attrs: 0} | acc]
+
+  defp maybe_fill_row_gap(acc, _first, _last, _bg), do: acc
 
   # Composes the final display text and highlight spans for a line.
   #

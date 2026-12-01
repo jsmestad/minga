@@ -53,6 +53,17 @@ defmodule MingaEditor.WindowTreeTest do
       assert WindowTree.leaves(tree) == [1, 3, 2]
       assert WindowTree.close(tree, 3) == {:ok, two_pane_tree()}
     end
+
+    test "a capped split gives the file space when wide and divides narrow panes evenly" do
+      assert {:ok, tree} =
+               WindowTree.split(WindowTree.new(1), 1, :vertical, 2, :before, {:capped_half, 52})
+
+      assert WindowTree.layout(tree, {0, 0, 160, 24}) ==
+               [{2, {0, 0, 52, 24}}, {1, {0, 53, 107, 24}}]
+
+      assert WindowTree.layout(tree, @screen) == [{2, {0, 0, 39, 24}}, {1, {0, 40, 40, 24}}]
+      assert WindowTree.close(tree, 2) == {:ok, WindowTree.new(1)}
+    end
   end
 
   describe "close/2" do
@@ -123,27 +134,26 @@ defmodule MingaEditor.WindowTreeTest do
   describe "resize_at/5" do
     test "resizes vertical and horizontal separators within bounds" do
       cases = [
-        {:vertical, 39, 50, [{1, {0, 0, 50, 24}}, {2, {0, 51, 29, 24}}]},
-        {:vertical, 39, 20, [{1, {0, 0, 20, 24}}, {2, {0, 21, 59, 24}}]},
-        {:horizontal, 11, 16, [{1, {0, 0, 80, 17}}, {2, {17, 0, 80, 7}}]},
-        {:horizontal, 11, 4, [{1, {0, 0, 80, 5}}, {2, {5, 0, 80, 19}}]}
+        {:vertical, {12, 39}, {12, 50}, [{1, {0, 0, 50, 24}}, {2, {0, 51, 29, 24}}]},
+        {:vertical, {12, 39}, {12, 20}, [{1, {0, 0, 20, 24}}, {2, {0, 21, 59, 24}}]},
+        {:horizontal, {11, 40}, {16, 40}, [{1, {0, 0, 80, 17}}, {2, {17, 0, 80, 7}}]},
+        {:horizontal, {11, 40}, {4, 40}, [{1, {0, 0, 80, 5}}, {2, {5, 0, 80, 19}}]}
       ]
 
-      for {direction, old_pos, new_pos, expected_layout} <- cases do
+      for {direction, press, drag, expected_layout} <- cases do
         tree =
           if direction == :vertical,
             do: two_pane_tree(),
             else: split!(WindowTree.new(1), 1, :horizontal, 2)
 
-        assert {:ok, resized} = WindowTree.resize_at(tree, @screen, direction, old_pos, new_pos)
+        resized = resize!(tree, press, drag)
         assert WindowTree.layout(resized, @screen) == expected_layout
       end
     end
 
     test "clamps vertical resize to non-empty panes" do
       for new_pos <- [0, 79] do
-        assert {:ok, resized} =
-                 WindowTree.resize_at(two_pane_tree(), @screen, :vertical, 39, new_pos)
+        resized = resize!(two_pane_tree(), {12, 39}, {12, new_pos})
 
         [{1, {_, _, left_w, _}}, {2, {_, _, right_w, _}}] = WindowTree.layout(resized, @screen)
         assert left_w >= 1
@@ -153,11 +163,11 @@ defmodule MingaEditor.WindowTreeTest do
     end
 
     test "reports missing separators and only resizes the matching nested separator" do
-      assert :error = WindowTree.resize_at(two_pane_tree(), @screen, :vertical, 99, 50)
-      assert :error = WindowTree.resize_at(WindowTree.new(1), @screen, :vertical, 39, 50)
-      assert :error = WindowTree.resize_at(two_pane_tree(), @screen, :horizontal, 11, 5)
+      assert :error = WindowTree.separator_at(two_pane_tree(), @screen, 12, 99)
+      assert :error = WindowTree.separator_at(WindowTree.new(1), @screen, 12, 39)
+      assert :error = WindowTree.separator_at(two_pane_tree(), @screen, 11, 50)
 
-      assert {:ok, resized} = WindowTree.resize_at(nested_tree(), @screen, :horizontal, 11, 15)
+      resized = resize!(nested_tree(), {11, 50}, {15, 50})
       [{1, {_, _, w1, h1}} | _] = WindowTree.layout(resized, @screen)
       assert w1 == 39
       assert h1 == 24
@@ -166,15 +176,15 @@ defmodule MingaEditor.WindowTreeTest do
 
   describe "reset_split_at/4" do
     test "resets vertical, horizontal, and nested matching separators" do
-      vertical = two_pane_tree() |> resize!(:vertical, 39, 30)
+      vertical = two_pane_tree() |> resize!({12, 39}, {12, 30})
       assert {:ok, reset} = WindowTree.reset_split_at(vertical, @screen, :vertical, 30)
       assert WindowTree.layout(reset, @screen) == [{1, {0, 0, 39, 24}}, {2, {0, 40, 40, 24}}]
 
-      horizontal = WindowTree.new(1) |> split!(1, :horizontal, 2) |> resize!(:horizontal, 11, 16)
+      horizontal = WindowTree.new(1) |> split!(1, :horizontal, 2) |> resize!({11, 40}, {16, 40})
       assert {:ok, reset} = WindowTree.reset_split_at(horizontal, @screen, :horizontal, 16)
       assert WindowTree.layout(reset, @screen) == [{1, {0, 0, 80, 12}}, {2, {12, 0, 80, 12}}]
 
-      nested = resize!(nested_tree(), :horizontal, 11, 16)
+      nested = resize!(nested_tree(), {11, 50}, {16, 50})
 
       assert {:ok,
               {:split, :vertical, {:leaf, 1}, {:split, :horizontal, {:leaf, 2}, {:leaf, 3}, 0}, 0}} =
@@ -233,7 +243,7 @@ defmodule MingaEditor.WindowTreeTest do
       vertical = two_pane_tree()
 
       for row <- [0, 12, 23],
-          do: assert({:ok, {:vertical, 39}} = WindowTree.separator_at(vertical, @screen, row, 39))
+          do: assert({:ok, _target} = WindowTree.separator_at(vertical, @screen, row, 39))
 
       for col <- [0, 38, 40],
           do: assert(:error = WindowTree.separator_at(vertical, @screen, 12, col))
@@ -243,10 +253,7 @@ defmodule MingaEditor.WindowTreeTest do
       horizontal = split!(WindowTree.new(1), 1, :horizontal, 2)
 
       for col <- [0, 40, 79],
-          do:
-            assert(
-              {:ok, {:horizontal, 11}} = WindowTree.separator_at(horizontal, @screen, 11, col)
-            )
+          do: assert({:ok, _target} = WindowTree.separator_at(horizontal, @screen, 11, col))
 
       for row <- [10, 12],
           do: assert(:error = WindowTree.separator_at(horizontal, @screen, row, 40))
@@ -254,11 +261,11 @@ defmodule MingaEditor.WindowTreeTest do
       assert :error = WindowTree.separator_at(WindowTree.new(1), @screen, 12, 39)
 
       nested = nested_tree()
-      assert {:ok, {:vertical, 39}} = WindowTree.separator_at(nested, @screen, 12, 39)
-      assert {:ok, {:horizontal, 11}} = WindowTree.separator_at(nested, @screen, 11, 50)
+      assert {:ok, _target} = WindowTree.separator_at(nested, @screen, 12, 39)
+      assert {:ok, _target} = WindowTree.separator_at(nested, @screen, 11, 50)
 
       screen = {5, 10, 80, 24}
-      assert {:ok, {:vertical, 49}} = WindowTree.separator_at(vertical, screen, 15, 49)
+      assert {:ok, _target} = WindowTree.separator_at(vertical, screen, 15, 49)
       assert :error = WindowTree.separator_at(vertical, screen, 15, 39)
     end
   end
@@ -300,8 +307,9 @@ defmodule MingaEditor.WindowTreeTest do
     tree
   end
 
-  defp resize!(tree, direction, old_pos, new_pos) do
-    assert {:ok, tree} = WindowTree.resize_at(tree, @screen, direction, old_pos, new_pos)
+  defp resize!(tree, {press_row, press_col}, {drag_row, drag_col}) do
+    assert {:ok, target} = WindowTree.separator_at(tree, @screen, press_row, press_col)
+    assert {:ok, tree, _target} = WindowTree.resize_at(tree, @screen, target, drag_row, drag_col)
     tree
   end
 

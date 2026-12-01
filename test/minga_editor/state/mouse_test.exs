@@ -2,6 +2,7 @@ defmodule MingaEditor.State.MouseTest do
   use ExUnit.Case, async: true
 
   alias MingaEditor.State.Mouse
+  alias MingaEditor.WindowTree
 
   test "default state uses tagged idle concerns" do
     assert %Mouse{} == %Mouse{drag: :idle, resize: :idle, clicks: :idle, hover: :idle}
@@ -42,15 +43,20 @@ defmodule MingaEditor.State.MouseTest do
   end
 
   describe "resize transitions" do
-    test "start_resize/3, update_resize/3, and stop_resize/1 use tagged resize state" do
-      mouse = %Mouse{} |> Mouse.start_resize(:vertical, 20)
+    test "start_resize/2, update_resize/2, and stop_resize/1 use tagged resize state" do
+      tree = {:split, :vertical, {:leaf, 1}, {:leaf, 2}, 20}
+      screen = {0, 0, 40, 20}
+      assert {:ok, target} = WindowTree.separator_at(tree, screen, 5, 20)
+      assert {:ok, _tree, next_target} = WindowTree.resize_at(tree, screen, target, 5, 25)
 
-      assert mouse.resize == {:active, {:vertical, 20}}
+      mouse = %Mouse{} |> Mouse.start_resize(target)
+
+      assert mouse.resize == {:active, target}
       assert Mouse.resizing?(mouse)
 
-      mouse = Mouse.update_resize(mouse, :vertical, 25)
+      mouse = Mouse.update_resize(mouse, next_target)
 
-      assert mouse.resize == {:active, {:vertical, 25}}
+      assert mouse.resize == {:active, next_target}
 
       mouse = Mouse.stop_resize(mouse)
 
@@ -74,6 +80,17 @@ defmodule MingaEditor.State.MouseTest do
 
       assert Mouse.click_count(mouse) == 1
     end
+  end
+
+  test "a buffer control activates once for a terminal or native click series" do
+    assert {:first, mouse} = Mouse.press_buffer_control(%Mouse{}, 1, self(), :reject, 1, 100)
+    assert {:repeat, mouse} = Mouse.press_buffer_control(mouse, 1, self(), :reject, 1, 120)
+    assert {:repeat, _mouse} = Mouse.press_buffer_control(mouse, 1, self(), :reject, 2, 140)
+    assert {:first, _mouse} = Mouse.press_buffer_control(mouse, 1, self(), :keep, 1, 140)
+    assert {:first, _mouse} = Mouse.press_buffer_control(mouse, 2, self(), :reject, 1, 140)
+
+    later = 121 + Mouse.double_click_ms()
+    assert {:first, _mouse} = Mouse.press_buffer_control(mouse, 1, self(), :reject, 1, later)
   end
 
   describe "fold capsule click series" do

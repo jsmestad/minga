@@ -236,7 +236,8 @@ defmodule MingaEditor.Renderer.TextPresentation do
            buffer: buffer,
            source_version: source_version,
            line: line,
-           byte: byte
+           byte: byte,
+           painted_source?: VisualRow.painted_source_hit?(row, utf16_offset)
          })}
 
       :not_source_backed ->

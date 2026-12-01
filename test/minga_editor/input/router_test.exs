@@ -17,6 +17,8 @@ defmodule MingaEditor.Input.RouterTest do
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.State.Mouse, as: MouseState
   alias MingaEditor.State.Windows
+  alias MingaEditor.Window
+  alias MingaEditor.WindowTree
 
   @async_render_timeout 5_000
 
@@ -173,12 +175,21 @@ defmodule MingaEditor.Input.RouterTest do
   end
 
   defp install_resize_drag(state) do
-    windows = Windows.set_tree(state.workspace.windows, {:leaf, state.workspace.windows.active})
+    buffer = state.workspace.buffers.active
+    tree = {:split, :vertical, {:leaf, 1}, {:leaf, 2}, 0}
+
+    windows =
+      Windows.new(tree, 1, 3, %{
+        1 => Window.new(1, buffer, 10, 20, {0, 0}),
+        2 => Window.new(2, buffer, 10, 20, {0, 0})
+      })
+
+    assert {:ok, target} = WindowTree.separator_at(tree, {0, 0, 20, 10}, 5, 9)
 
     workspace =
       state.workspace
       |> MingaEditor.Session.State.set_mouse(
-        MouseState.start_resize(state.workspace.mouse, :vertical, 10)
+        MouseState.start_resize(state.workspace.mouse, target)
       )
       |> MingaEditor.Session.State.set_windows(windows)
 

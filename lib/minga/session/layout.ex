@@ -17,7 +17,9 @@ defmodule Minga.Session.Layout do
 
   @typedoc "A live window tree: leaves carry a window id."
   @type window_tree ::
-          {:leaf, term()} | {:split, direction(), window_tree(), window_tree(), non_neg_integer()}
+          {:leaf, term()}
+          | {:split, direction(), window_tree(), window_tree(),
+             non_neg_integer() | {:capped_half, pos_integer()}}
 
   @doc """
   Builds a layout from a live window tree.
@@ -37,7 +39,7 @@ defmodule Minga.Session.Layout do
       {nil, nil} -> nil
       {kept, nil} -> kept
       {nil, kept} -> kept
-      {a, b} -> {:split, direction, a, b, size}
+      {a, b} -> {:split, direction, a, b, size(size)}
     end
   end
 

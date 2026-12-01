@@ -319,7 +319,7 @@ With `set :editing_model, :cua`, letters type text in a file at all times, as in
 
 ## In the task review
 
-Open `*minga-review*` with `SPC a r` to go through the connected task's changes across files. Keep records the decision without changing the text. Reject restores only the offered change and refuses when it would overwrite someone else's work.
+Open Task review (`*minga-review*`) with `SPC a r` to go through the connected task's changes across files. The read-only split groups pending, kept, and rejected changes by file. Keep records the decision without changing the text. Reject restores only the offered change and refuses when it would overwrite someone else's work.
 
 The cumulative file comparison in the agent view is read-only. Use the task review to decide changes already applied to files. An unapplied proposal or an actual fork conflict keeps its own controls.
 
@@ -332,6 +332,8 @@ The cumulative file comparison in the agent view is read-only. Use the task revi
 | `Y` | Keep all pending changes after confirmation |
 | `q` | Close the review and return to the file |
 | `Esc` | Dismiss the inline diff if it is open, otherwise close the review |
+
+With mouse reporting enabled, click a change to select it or click a shortcut's key or label to run its action. Keep all still asks for confirmation. The file split keeps its normal Vim bindings.
 
 If you opened the review from a conversation, `↩` on a pending local change takes you to the ordinary editor. It focuses the file's existing split if one is open. Press `SPC a v` to return to the conversation and its draft. If you opened the review from a file, `↩` jumps to the change beside the review instead.
 

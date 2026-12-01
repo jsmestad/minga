@@ -1277,8 +1277,9 @@ exits = [
   { key = "n", click = "Reject", to = "minga.review.buffer" },
   { key = "=", click = "Diff", to = "minga.review.diff_inline" },
   { key = "Y", click = "Keep all", to = "minga.review.keep_all.confirm" },
-  { key = "↩", click = "change row", to = "minga.review.in_file" },
-  { key = "q", click = "close", to = "edit.plain" },
+  { key = "]h / [h", click = "change row", to = "minga.review.buffer", note = "Selects a change without leaving review." },
+  { key = "↩", click = "Go to", to = "minga.review.in_file" },
+  { key = "q", click = "Close", to = "edit.plain" },
   { key = "q (while Minga works here)", click = "", to = "edit.working" },
 ]
 notes = "After the last change is decided, the buffer needs a defined end state: see minga.review.all_decided."
@@ -2549,8 +2550,8 @@ frontends = ["macos", "tui"]
 status = "designed"
 boards = { macos = "Batch7_act_change.dc.html", tui = "Batch7_act_change.dc.html" }
 exits = [
-  { key = "=", click = "", to = "minga.review.buffer", keyboard_only = "toggles the diff off in Task Review" },
-  { key = "esc", click = "click elsewhere", to = "minga.review.buffer" },
+  { key = "=", click = "Hide diff", to = "minga.review.buffer" },
+  { key = "esc", click = "", to = "minga.review.buffer", keyboard_only = "Hide diff is the pointer action for dismissing the inline preview" },
 ]
 notes = "Task Review expands the diff inline. The Act menu shows a focused preview over the file; Esc closes it and returns to the same pending change."
 

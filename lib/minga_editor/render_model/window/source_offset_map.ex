@@ -179,6 +179,15 @@ defmodule MingaEditor.RenderModel.Window.SourceOffsetMap do
     |> insertion_boundary(base, affinity)
   end
 
+  @doc "Returns whether the composed offset is on original source text, not an insertion or replacement."
+  @spec source_text_at?(t(), non_neg_integer()) :: boolean()
+  def source_text_at?(%__MODULE__{spans: spans}, offset) do
+    Enum.any?(spans, fn
+      {:source, _, _, first, last} -> first <= offset and offset < last
+      _ -> false
+    end)
+  end
+
   @doc """
   Maps a composed UTF-16 boundary to a source UTF-8 byte boundary.
 

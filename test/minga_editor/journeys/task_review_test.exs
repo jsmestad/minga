@@ -4,17 +4,25 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
   alias Minga.Buffer
   alias Minga.Buffer.FileMutation
   alias Minga.Config.Options
-  alias Minga.Core.Decorations
+  alias Minga.Core.{Decorations, Unicode}
   alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Project.FileRef
+  alias Minga.RenderModel.Window.Row
   alias MingaAgent.Session
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
+  alias MingaEditor.Agent.TaskReview
   alias MingaEditor.Agent.UIState
   alias MingaEditor.DisplayMap
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.FoldMap
   alias MingaEditor.Frontend.Capabilities
+  alias MingaEditor.Mouse
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.Mouse.TextEvent
+  alias MingaEditor.PromptUI
   alias MingaEditor.Quickfix
+  alias MingaEditor.RenderModel.Window.{SourceOffsetMap, VisualRow}
+  alias MingaEditor.Renderer.TextPresentation
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.{NoticeWorkflow, TaskReviewWorkflow, Workflow}
   alias MingaEditor.Shell.Runtime
@@ -33,15 +41,21 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "<SPC>ar")
     review = await_review(ctx, :open)
     assert Buffer.buffer_name(review) == "*minga-review*"
+    assert Buffer.get_option(review, :line_numbers) == :none
+    assert Buffer.get_option(ctx.buffer, :line_numbers) != :none
+    assert Buffer.read_only?(review)
+    assert Buffer.content(review) =~ "Task review"
     assert Buffer.content(review) =~ "No changes to review."
 
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
     change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
     send_keys_sync(ctx, "<SPC>ar")
-    wait_until(ctx, fn _state -> Buffer.content(review) =~ "Change at 3:1" end)
+    wait_until(ctx, fn _state -> Buffer.content(review) =~ "L3:1  THIRD" end)
     assert ^review = await_review(ctx, :open)
-    assert Buffer.content(review) =~ "Change at 1:1"
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L1:1  FIRST"
+    assert Buffer.content(review) =~ "L3:1  THIRD"
+    assert Buffer.content(review) =~ "Change 1 of 2 · 1 file"
+    refute Buffer.content(review) =~ "Starting"
 
     send_keys_sync(ctx, "]h=")
     assert ^review = await_review(ctx, :diff)
@@ -55,7 +69,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert {[_first, _last], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, @task)
 
     send_keys_sync(ctx, "Yn")
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L3:1  THIRD"
     refute Buffer.content(review) =~ "Passt."
 
     send_keys_sync(ctx, "Yy")
@@ -72,6 +86,152 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     send_keys_sync(ctx, "q")
     assert active_window_buffer(ctx) == ctx.buffer
+  end
+
+  test "pointer actions select and decide only the change from the painted review", %{
+    tmp_dir: dir
+  } do
+    ctx = start_review_editor(dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+
+    old_reject = review_pointer_target(ctx, review, "n Reject")
+    third = review_pointer_target(ctx, review, "L3:1")
+    assert Minga.Editing.in_leader?(send_keys_sync(ctx, "<SPC>"))
+    click_review(ctx, third)
+    selected = editor_state(ctx)
+    refute Minga.Editing.in_leader?(selected)
+    assert {model, _pane} = TaskReviewWorkflow.focused(selected)
+    assert {_, _, {2, 0}, _, _} = TaskReview.selected(model)
+
+    click_review(ctx, old_reject)
+    assert {[_first, _third], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, @task)
+
+    last = review_pointer_target(ctx, review, "Keep all", byte_size("Keep all") - 1)
+    blank = review_pointer_target(ctx, review, "Keep all", byte_size("Keep all"))
+    assert {_, %TextTarget{painted_source?: true} = last_target} = last
+    assert {_, %TextTarget{painted_source?: false} = blank_target} = blank
+    assert TextTarget.position(last_target) == TextTarget.position(blank_target)
+
+    click_review(ctx, blank)
+    refute PromptUI.open?(editor_state(ctx))
+    click_review(ctx, last)
+    assert PromptUI.open?(editor_state(ctx))
+    send_keys_sync(ctx, "n")
+    assert {[_first, _third], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, @task)
+
+    click_review(ctx, review_pointer_target(ctx, review, "n Reject"))
+    assert ^review = await_review(ctx, :decide)
+    assert ^review = await_review(ctx, :refresh)
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+    assert {[_first], _, {0, 1}} = Buffer.task_review_entries(ctx.buffer, @task)
+
+    click_review(ctx, review_pointer_target(ctx, review, "↩"))
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert Buffer.cursor(ctx.buffer) == {0, 0}
+  end
+
+  @tag :tmp_dir
+  test "Close still dismisses the mounted review after its connection changes", %{tmp_dir: dir} do
+    ctx = start_review_editor(dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    reject = review_pointer_target(ctx, review, "Reject")
+    close = review_pointer_target(ctx, review, "Close")
+
+    connect_review(ctx)
+    click_review(ctx, reject)
+    assert active_window_buffer(ctx) == review
+    assert {[_first], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, @task)
+
+    click_review(ctx, close)
+    assert active_window_buffer(ctx) == ctx.buffer
+    refute Process.alive?(review)
+    assert Buffer.content(ctx.buffer) == "FIRST\nsecond\nthird"
+  end
+
+  @tag :tmp_dir
+  test "switching light and dark restyles an open diff without replacing its text", %{
+    tmp_dir: dir
+  } do
+    ctx = start_review_editor(dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    send_keys_sync(ctx, "=")
+    assert ^review = await_review(ctx, :diff)
+    {text, version} = Buffer.content_with_version(review)
+    cursor = Buffer.cursor(review)
+
+    assert text =~ "+ FIRST"
+    added = elem(cursor, 0) + 3
+
+    :sys.replace_state(
+      ctx.editor,
+      &MingaEditor.apply_runtime_config_option(&1, :theme, :astrodark)
+    )
+
+    dark = Buffer.decorations(review)
+
+    :sys.replace_state(ctx.editor, fn state ->
+      MingaEditor.apply_runtime_config_option(state, :theme, :catppuccin_latte)
+    end)
+
+    light = Buffer.decorations(review)
+
+    assert Decorations.generated_row_background(dark, 0) !=
+             Decorations.generated_row_background(light, 0)
+
+    [dark_sign | _] = Enum.sort_by(Decorations.highlights_for_line(dark, added), & &1.start)
+    [light_sign | _] = Enum.sort_by(Decorations.highlights_for_line(light, added), & &1.start)
+    refute dark_sign.style.fg == light_sign.style.fg
+
+    assert Buffer.content_with_version(review) == {text, version}
+    assert Buffer.cursor(review) == cursor
+    assert active_window_buffer(ctx) == review
+  end
+
+  @tag :tmp_dir
+  test "a delayed reopen preserves the newer pointer selection in the same review", %{
+    tmp_dir: dir
+  } do
+    ctx = start_review_editor(dir)
+    other = add_background_review_buffer(ctx, dir)
+    change(ctx.buffer, "FIRST\nsecond\nthird", "a")
+    change(ctx.buffer, "FIRST\nsecond\nTHIRD", "b")
+    send_keys_sync(ctx, "<SPC>ar")
+    review = await_review(ctx, :open)
+    assert {initial, _} = TaskReviewWorkflow.focused(editor_state(ctx))
+    assert {first, _, {0, 0}, _, _} = TaskReview.selected(initial)
+
+    click = review_pointer_target(ctx, review, "L3:1")
+    :ok = :sys.suspend(other)
+
+    last =
+      try do
+        send_keys_sync(ctx, ":Minga review<CR>")
+        click_review(ctx, click)
+        assert {selected, _} = TaskReviewWorkflow.focused(editor_state(ctx))
+        assert {last, _, {2, 0}, _, _} = TaskReview.selected(selected)
+        last
+      after
+        :ok = :sys.resume(other)
+      end
+
+    assert ^review = await_review(ctx, :open_with_quickfix)
+    reopened = editor_state(ctx)
+    assert {:task_review, @task, _, _} = reopened.interaction.quickfix.source
+    assert {refreshed, _} = TaskReviewWorkflow.focused(reopened)
+    assert {^last, _, {2, 0}, _, _} = TaskReview.selected(refreshed)
+
+    connect_review(ctx)
+    send_keys_sync(ctx, "<SPC>ar")
+    assert ^review = await_review(ctx, :open)
+    assert {reconnected, _} = TaskReviewWorkflow.focused(editor_state(ctx))
+    assert {^first, _, {0, 0}, _, _} = TaskReview.selected(reconnected)
   end
 
   test "Enter from a conversation review focuses the original dirty split and returns to draft B",
@@ -94,13 +254,13 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     review = open_conversation_review(ctx)
     assert %Tab{kind: :file, group_id: group} = active_tab(editor_state(ctx))
     assert group == b.group_id
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L3:1"
 
     send_keys_sync(ctx, "<SPC>ar")
     assert ^review = await_review(ctx, :open)
     assert :ok = Buffer.move_to(ctx.buffer, {0, 0})
     assert :ok = Buffer.insert_text(ctx.buffer, "new first line\n")
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L3:1"
 
     folded = fold_ordinary_panes(ctx, ordinary, [{source_window, 0, 3}, {sibling_window, 0, 2}])
     assert FoldMap.folded?(folded.map[source_window].fold_map, 3)
@@ -149,7 +309,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     task = open_task(ctx, "Review these folds")
     task_change(ctx, task, "first\nsecond\nTHIRD\nfourth\nfifth\nsixth", "folds")
     review = open_conversation_review(ctx)
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L3:1"
 
     folded = fold_ordinary_panes(ctx, ordinary, [{source, 0, 2}, {sibling, 3, 4}])
     sibling_fold = folded.map[sibling].fold_map
@@ -250,7 +410,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     assert :ok = Buffer.open(ctx.buffer, Buffer.file_path(ctx.buffer))
     assert {[], nil, {0, 0}} = Buffer.task_review_entries(ctx.buffer, b.task)
     assert :ok = Buffer.move_to(ctx.buffer, {0, 2})
-    assert Buffer.content(review) =~ "Change at 3:1"
+    assert Buffer.content(review) =~ "L3:1"
 
     refused = send_keys_sync(ctx, "<CR>")
     assert active_tab(refused).id == before.id
@@ -282,7 +442,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "q<SPC>ar")
     manual_review = await_review(ctx, :open)
     refute manual_review == review
-    assert Buffer.content(manual_review) =~ "Change at 3:1"
+    assert Buffer.content(manual_review) =~ "L3:1"
     jumped = send_keys_sync(ctx, "<CR>")
     assert active_tab(jumped).id == before.id
     assert active_window_buffer(ctx) == ctx.buffer
@@ -362,16 +522,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     ctx = start_review_editor(dir)
     change(ctx.buffer, "FIRST\nsecond\nthird", "a")
 
-    other_path = Path.join(dir, "background.ex")
-    File.write!(other_path, "background")
-
-    other =
-      start_supervised!({Buffer, file_path: other_path, events_registry: ctx.events_registry})
-
-    :sys.replace_state(ctx.editor, fn state ->
-      buffers = Buffers.add_background(state.workspace.buffers, other)
-      %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
-    end)
+    other = add_background_review_buffer(ctx, dir)
 
     send_keys_sync(ctx, "<SPC>ar")
     review = await_review(ctx, :open)
@@ -400,7 +551,7 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     send_keys_sync(ctx, "<SPC>ar")
     reopened = await_review(ctx, :open)
     refute reopened == review
-    assert Buffer.content(reopened) =~ "Change at 1:1"
+    assert Buffer.content(reopened) =~ "L1:1"
   end
 
   test "force-kill closes the review instead of discarding its dirty source file", %{tmp_dir: dir} do
@@ -600,7 +751,12 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     path = Path.join(dir, "review.ex")
     File.write!(path, @original)
     ctx = start_editor(@original, Keyword.put_new(opts, :input_only, true) ++ [file_path: path])
+    connect_review(ctx)
+    observe_review_completions(ctx)
+    ctx
+  end
 
+  defp connect_review(ctx) do
     connection = %ConnectionSnapshot{
       target: ConnectionTarget.new(self(), @task, nil, make_ref()),
       credential_readiness: :configured,
@@ -614,9 +770,71 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
       ui = UIState.project_connection(state.workspace.agent_ui, connection)
       Workflow.install_agent_ui(state, ui)
     end)
+  end
 
-    observe_review_completions(ctx)
-    ctx
+  defp add_background_review_buffer(ctx, dir) do
+    path = Path.join(dir, "background.ex")
+    File.write!(path, "background")
+    other = start_supervised!({Buffer, file_path: path, events_registry: ctx.events_registry})
+
+    :sys.replace_state(ctx.editor, fn state ->
+      buffers = Buffers.add_background(state.workspace.buffers, other)
+      %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+    end)
+
+    other
+  end
+
+  defp review_pointer_target(ctx, review, label, offset \\ 0) do
+    {_, {^review, window, _}} = TaskReviewWorkflow.focused(editor_state(ctx))
+    {content, version} = Buffer.content_with_version(review)
+
+    {line, text, byte} =
+      content
+      |> String.split("\n")
+      |> Enum.with_index()
+      |> Enum.find_value(fn {row, index} ->
+        case :binary.match(row, label) do
+          {start, _} -> {index, row, start + offset}
+          :nomatch -> nil
+        end
+      end)
+
+    row_id = Row.stable_id(:normal, line)
+    row = %Row{row_id: row_id, row_type: :normal, buf_line: line, text: text, spans: []}
+    offsets = SourceOffsetMap.new(text, text, Decorations.new(), line)
+    visual = VisualRow.new(row, offsets, 0, Unicode.display_width(text), 0)
+
+    presentation =
+      TextPresentation.new(window, review, version, :displayed, {:windowed, {visual}}, 1)
+
+    utf16 = SourceOffsetMap.source_to_composed_utf16(offsets, byte, :start)
+
+    assert {:ok, %TextTarget{} = target} =
+             TextPresentation.resolve(presentation, 0, row_id, utf16)
+
+    event =
+      TextEvent.new(%{
+        window_id: window,
+        presentation_id: 1,
+        row_index: 0,
+        row_id: row_id,
+        utf16_offset: utf16,
+        button: :left,
+        mods: 0,
+        event_type: :press,
+        click_count: 1,
+        scroll_x: 0,
+        scroll_y: 0
+      })
+
+    {event, target}
+  end
+
+  # HeadlessPort has no frontend interaction index, so dispatch through the same
+  # mouse ingress once the retained semantic resolver has produced the target.
+  defp click_review(ctx, {event, target}) do
+    :sys.replace_state(ctx.editor, &Mouse.handle_text_event(&1, event, target))
   end
 
   defp change(buffer, text, step, task \\ @task) do
