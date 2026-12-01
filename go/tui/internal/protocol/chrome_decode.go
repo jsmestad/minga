@@ -144,6 +144,26 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 			return ChromePayload{}, true, err
 		}
 		chrome.TasksDrawer, chrome.Summary, chrome.Bytes = drawer, "tasks drawer", size
+	case generated.OPGuiDiagnosticsDrawer:
+		size := payloadLen32Size(payload)
+		if size == 0 {
+			return ChromePayload{}, true, fmt.Errorf("malformed diagnostics drawer: truncated payload")
+		}
+		drawer, end, err := generated.DecodeGuiDiagnosticsDrawerFields(payload, 5, size)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
+		if end != size || drawer.ReplaceRows > 1 || drawer.ReplaceRows == 0 && len(drawer.Rows) != 0 {
+			return ChromePayload{}, true, fmt.Errorf("malformed diagnostics drawer: invalid row update")
+		}
+		var last uint64
+		for _, row := range drawer.Rows {
+			if row.ID <= last || row.Severity < 1 || row.Severity > 4 {
+				return ChromePayload{}, true, fmt.Errorf("malformed diagnostics drawer: invalid row")
+			}
+			last = row.ID
+		}
+		chrome.DiagnosticsDrawer, chrome.Summary, chrome.Bytes = drawer, "diagnostics drawer", size
 	case generated.OPGuiGutterSep:
 		chrome.Gutter, chrome.Summary, chrome.Bytes = decodeGutterSeparator(payload)
 	case generated.OPGuiCursorline:

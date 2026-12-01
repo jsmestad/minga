@@ -220,6 +220,16 @@ defmodule Minga.Parser.Manager do
     correlation
   end
 
+  @doc """
+  Asks every worker to compile the color queries of `languages` ahead of their first buffers.
+
+  Each worker sends `prepare_language` once per language and parser program, so a language one of its buffers already
+  uses, or one prepared before, costs nothing.
+  """
+  @spec prepare_languages([String.t()], GenServer.server()) :: :ok
+  def prepare_languages(languages, server \\ __MODULE__) when is_list(languages),
+    do: Enum.each(languages, &prepare_language(&1, server))
+
   # A buffer reaches one worker, chosen by its pid, so the next buffer of the same language often reaches another. Every
   # worker compiles the language's color queries now, while idle, instead of in front of that buffer's first parse.
   # A worker that has the language already sends nothing.

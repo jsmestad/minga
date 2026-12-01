@@ -649,9 +649,10 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	queue := m.presentedAgentQueueHandler(layers)
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
+	diagnostics, diagnosticsStamp := m.presentedDiagnosticsHandler(layers)
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
-	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && actTarget == nil && hover == nil && hoverWheel == nil {
+	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil {
 		return nil, 0
 	}
 	return func(msg tea.MouseMsg) tea.Cmd {
@@ -674,6 +675,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if hover != nil {
 				hover(click)
 			}
+			if !claim.claimed && diagnostics != nil {
+				diagnostics(click)
+			}
 			if !claim.claimed && git != nil {
 				git(click)
 			}
@@ -691,7 +695,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {

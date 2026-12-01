@@ -13,7 +13,9 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
+// renderBody composes the editor body. Its third result is the body's lines when each is fitted to the terminal width
+// (the editor path), or nil for surfaces that are not (agent chat, launchpad).
+func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, []string) {
 	if chat, ok := m.agentChat(); ok && chat.Visible {
 		var agentLines []string
 		if panes := m.subagentPeek().Panes; len(panes) != 0 {
@@ -22,13 +24,13 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
 			agentLines = m.renderAgentChatBody(chat)
 		}
 		lines, hits := m.withFileTree(agentLines)
-		return strings.Join(lines, "\n"), hits
+		return strings.Join(lines, "\n"), hits, nil
 	}
 	// The launchpad (#2689) takes over the editor region when the workspace has
 	// zero buffers, exactly as the zero-windows path below takes over: its
 	// content replaces window content, not overlays it.
 	if state, ok := m.emptyState(); ok && state.Visible {
-		return strings.Join(m.renderEmptyState(state), "\n"), nil
+		return strings.Join(m.renderEmptyState(state), "\n"), nil, nil
 	}
 	var lines []string
 	if len(m.windows) > 0 {
@@ -38,7 +40,8 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
 		lines = m.withLegacyCursorline(nil)
 	}
 	lines, hits := m.withFileTree(m.withSplitSeparators(lines))
-	return strings.Join(m.fillBody(lines), "\n"), hits
+	filled := m.fillBody(lines)
+	return strings.Join(filled, "\n"), hits, filled
 }
 
 func (m Model) semanticLines(gutterHits *[]gutterActHit) []string {
@@ -361,6 +364,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 		key, cacheable := m.lineCacheKeyFor(window, row, sourceRowIndex)
 		key.twist = twist.ink
+		if semantics := m.residentSemanticsFor(window); semantics != nil {
+			key.semantic = residentRowDigest(semantics, uint32(sourceRowIndex))
+		}
 		if m.foldMotion.animates(window.ID) && sourceRowIndex == m.foldMotion.header() {
 			// A fading header keeps its row's identity while its colours change every frame.
 			cacheable = false

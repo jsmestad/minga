@@ -2069,6 +2069,12 @@ final class EditorNSView: MTKView {
         focusPolicy.pointerReturnedToEditor()
 
         let point = convert(event.locationInWindow, from: nil)
+        let diagnostics = dispatcher.guiState.diagnosticsDrawerState.drawer
+        if diagnostics.focused && diagnostics.offer != 0 {
+            consumeLeftGestureTail = true
+            encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
+            return
+        }
         if handleReviewRibbonPress(at: point, secondary: false) {
             consumeLeftGestureTail = true
             return

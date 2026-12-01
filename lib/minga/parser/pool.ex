@@ -97,7 +97,10 @@ defmodule Minga.Parser.Pool do
       |> Tuple.to_list()
       |> Enum.with_index()
       |> Enum.map(fn {worker, index} ->
-        Supervisor.child_spec({Worker, [name: worker, index: index] ++ worker_opts}, id: index)
+        Supervisor.child_spec(
+          {Worker, [name: worker, index: index, peers: names] ++ worker_opts},
+          id: index
+        )
       end)
 
     Supervisor.init(children, strategy: :one_for_all, max_restarts: 0)

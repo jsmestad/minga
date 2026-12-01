@@ -92,6 +92,10 @@ type lineCacheKey struct {
 	// A resident row can move to another line while its id, hash and rank stay the same.
 	line  uint32
 	hover [2]uint16
+	// semantic digests the resident semantics this row reads: whether the cursorline is on it, the part of the
+	// selection on it, its diagnostics and annotations, and its indent guide level. A semantic change elsewhere in the
+	// window leaves the row's cached line valid.
+	semantic uint64
 }
 
 func newLineCache() *lineCache {
@@ -286,8 +290,15 @@ func (m Model) windowContextFingerprint(window protocol.WindowContent, width int
 	writeUint(uint64(window.ScrollLeft))
 	writeUint(uint64(m.presentationScrollEffectiveLeft(window)))
 	if residentSemantics != nil {
-		writeUint(uint64(residentSemantics.revision))
-		writeUint(uint64(residentSemantics.rowRevision))
+		// What a resident row reads from the semantics is in its key (residentRowDigest); only window-wide settings
+		// stay here, so an edit or a cursor move recomposes only the rows it changed.
+		writeUint(uint64(residentSemantics.contentEpoch))
+		writeUint(uint64(residentSemantics.tabWidth))
+		writeUint(uint64(residentSemantics.activeGuideCol))
+		writeUint(uint64(len(residentSemantics.guideCols)))
+		for _, col := range residentSemantics.guideCols {
+			writeUint(uint64(col))
+		}
 	} else {
 		writeBool(window.Cursorline.Visible)
 		if window.Scroll.Wrapped {
@@ -408,6 +419,69 @@ func (m Model) paletteFingerprint() uint64 {
 		buf[3] = byte(v >> 16)
 		buf[4] = byte(v >> 24)
 		h.Write(buf[:5])
+	}
+	return h.Sum64()
+}
+
+// residentRowDigest folds everything a resident row's render reads from the window's semantics, at store index row:
+// the cursorline (applyWindowOverlaysAt, cursorlineForRow), the selection, diagnostics and annotations on that row,
+// and the row's indent guide level. Window-wide guide settings are in the context fingerprint.
+func residentRowDigest(semantics *residentSemanticStore, row uint32) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	write := func(v uint64) {
+		for i := range buf {
+			buf[i] = byte(v >> (8 * i))
+		}
+		h.Write(buf[:])
+	}
+	const outside = ^uint64(0)
+	edge := func(onEdge bool, col uint16) uint64 {
+		if onEdge {
+			return uint64(col)
+		}
+		return outside
+	}
+
+	if semantics.cursorline.Present && semantics.cursorline.Row == row {
+		write(1)
+		write(uint64(semantics.cursorline.BG))
+	} else {
+		write(0)
+	}
+
+	selection := semantics.selection
+	if selection.Present && row >= selection.StartRow && row <= selection.EndRow {
+		write(uint64(selection.Type))
+		write(edge(row == selection.StartRow, selection.StartCol))
+		write(edge(row == selection.EndRow, selection.EndCol))
+	} else {
+		write(outside)
+	}
+
+	for _, diagnostic := range semantics.rowDiagnostics(row) {
+		write(uint64(diagnostic.Severity))
+		write(edge(row == diagnostic.StartRow, diagnostic.StartCol))
+		write(edge(row == diagnostic.EndRow, diagnostic.EndCol))
+		if row < diagnostic.StartRow || row > diagnostic.EndRow {
+			write(outside)
+		}
+	}
+	write(outside)
+
+	for _, annotation := range semantics.rowAnnotations(row) {
+		write(uint64(annotation.Kind))
+		write(uint64(annotation.FG))
+		write(uint64(annotation.BG))
+		write(uint64(len(annotation.Text)))
+		h.Write([]byte(annotation.Text))
+	}
+	write(outside)
+
+	if level, ok := semantics.guideLevel(row); ok {
+		write(uint64(level))
+	} else {
+		write(outside)
 	}
 	return h.Sum64()
 }

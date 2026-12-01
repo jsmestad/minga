@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fold capsule: a closed fold on macOS and in the terminal</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+/* Catppuccin Frappé roles, as MingaEditor.UI.Theme.CatppuccinFrappe builds them. */
+.board{
+  --crust:#232634; --mantle:#292C3C; --base:#303446; --surface0:#414559; --surface1:#51576D;
+  --text:#C6D0F5; --subtext0:#A5ADCE; --overlay2:#949CBB; --overlay1:#838BA7; --overlay0:#737994;
+  --mauve:#CA9EE6; --blue:#8CAAEE; --yellow:#E5C890; --green:#A6D189; --peach:#EF9F76; --lavender:#BABBF1;
+  /* Theme.fold_summary_colors/1: text_muted over the editor background at 30%, and at 48% on hover. */
+  --capsule:#4E5369; --capsule-hover:#60667E; --capsule-fg:#C6D0F5; --count:#949CBB;
+  /* gutter.fold_fg */
+  --mark:#949CBB;
+  width:1440px; box-sizing:border-box; padding:36px 40px 48px; background:var(--crust); color:var(--text);
+  font-family:-apple-system,'SF Pro Text',system-ui,sans-serif; font-size:13px; line-height:19px; border-radius:12px; overflow:hidden;
+}
+.board h1{margin:0;font-size:15px;font-weight:600}
+.board h2{margin:34px 0 4px;font-size:13px;font-weight:600;color:var(--text)}
+.board .lede{color:var(--subtext0);max-width:1180px;margin:6px 0 0}
+.board .note{color:var(--overlay1);font-size:12px;margin:2px 0 12px;max-width:1180px}
+.board code{font-family:Menlo,'SF Mono',ui-monospace,monospace;font-size:12px;color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(2,671px);gap:20px 18px;align-items:start}
+.cell .cap-line{color:var(--overlay1);font-size:12px;line-height:17px;margin-top:7px}
+.cell .cap-line b{color:var(--text);font-weight:600}
+
+/* A macOS editor pane at the editor's own metrics: Menlo 13 px, 16 px rows (line spacing 1.0), one cell is 1ch. */
+.pane{background:var(--base);border:1px solid var(--surface0);border-radius:8px;padding:8px 0;overflow:hidden;
+  font-family:Menlo,'SF Mono',ui-monospace,monospace;font-size:13px;line-height:16px;color:var(--text)}
+.row{display:flex;height:16px;align-items:stretch}
+.row.cur{background:var(--surface0)}
+.g{display:inline-flex;flex:none;color:var(--overlay2)}
+.g .n{width:3ch;text-align:right;padding-right:1ch}
+.row.cur .g .n{color:var(--lavender)}
+.g .s{width:2ch}
+.g .m{width:1ch;height:16px;position:relative}
+.t{padding-left:1ch;white-space:pre}
+.gap1,.cap,.closer{vertical-align:top}
+/* The fold mark: one solid triangle, 0.36 of the text line tall, short side 0.75 of the long side. The open mark is the same triangle turned a quarter turn clockwise about its centre. */
+.mk{position:absolute;left:0;top:0;width:1ch;height:16px;transform-origin:50% 50%}
+.mk svg{display:block;width:100%;height:16px;overflow:visible}
+.mk.open{transform:rotate(90deg)}
+/* The capsule: one unpainted cell, then three cells (padding, the ellipsis, padding) on a pill 0.62 of the text line tall with fully round ends, then one unpainted cell before the closer or the count. */
+.gap1{display:inline-block;width:1ch;flex:none}
+.cap{display:inline-block;width:3ch;height:16px;position:relative;flex:none}
+.pill{position:absolute;left:0;right:0;top:3px;height:10px;border-radius:999px;background:var(--capsule);
+  display:flex;align-items:center;justify-content:center;color:var(--capsule-fg);line-height:10px;transform-origin:50% 50%}
+.pill.hover,.still .pill:hover{background:var(--capsule-hover);cursor:pointer}
+.closer{display:inline-block;flex:none}
+.count{color:var(--count)}
+.kw{color:var(--mauve)} .fn{color:var(--blue)} .md{color:var(--yellow)} .st{color:var(--green)}
+.pu{color:var(--overlay1)} .at{color:var(--peach)} .cm{color:var(--overlay2);font-style:italic}
+.hand{position:absolute;pointer-events:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.5))}
+.f-gap,.t-gap{overflow:hidden}
+.mac1 .f-gap,.mac10 .f-gap{height:0}
+
+/* The terminal: the same rows on the cell grid. Each glyph is one cell; the capsule is a tinted three-cell block. */
+.term{background:var(--base);border:1px solid var(--surface0);border-radius:10px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.term .bar{height:26px;background:var(--mantle);border-bottom:1px solid var(--surface0);position:relative}
+.term .bar i{position:absolute;top:8px;width:11px;height:11px;border-radius:6px}
+.term .bar span{position:absolute;left:0;right:0;top:4px;text-align:center;font-size:12px;color:var(--overlay1)}
+.cells{padding:8px 10px;font-family:Menlo,'SF Mono',ui-monospace,monospace;font-size:13px;line-height:16px;color:var(--text)}
+.cells .r{height:16px;white-space:pre}
+.cells .r.cur{background:var(--surface0)}
+.cells .ln{color:var(--overlay2)}
+.cells .r.cur .ln{color:var(--lavender)}
+.cells .fm{color:var(--mark)}
+.cells .c{display:inline-block;width:1ch;text-align:center}
+.cells .blk{background:var(--capsule);color:var(--capsule-fg)}
+.cells .lbl{color:var(--overlay0);font-family:-apple-system,system-ui,sans-serif;font-size:11.5px}
+.t-up,.t-down{position:absolute;left:0;top:0}
+.tui1 .t-down,.tui10 .t-down{opacity:0}
+
+/* Motion. Every macOS part shares one 160 ms ease-out, open and close alike: closing runs the same curve from the open values back to the closed ones (FoldTransition.frame(at:) computes it as 1 - eased). The terminal steps once per 60 Hz frame on a critically damped spring and shows whole rows. */
+/* macOS, real speed: 160 ms each way in a 3.2 s loop */
+@keyframes mac1-gap{0%{height:0}37.5%{height:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{height:112px}87.5%{height:112px;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{height:0}100%{height:0}}
+.mac1 .f-gap{animation:mac1-gap 3.2s linear infinite}
+@keyframes mac1-lm{0%{width:1ch}37.5%{width:1ch;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{width:0}87.5%{width:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{width:1ch}100%{width:1ch}}
+.mac1 .f-lm{animation:mac1-lm 3.2s linear infinite}
+@keyframes mac1-cap{0%{width:3ch}37.5%{width:3ch;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{width:0}87.5%{width:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{width:3ch}100%{width:3ch}}
+.mac1 .f-cap{animation:mac1-cap 3.2s linear infinite}
+@keyframes mac1-pill{0%{transform:scale(1);opacity:1}37.5%{transform:scale(1);opacity:1;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{transform:scale(0.6);opacity:0}87.5%{transform:scale(0.6);opacity:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:1}}
+.mac1 .f-pill{animation:mac1-pill 3.2s linear infinite}
+@keyframes mac1-closer{0%{opacity:1}37.5%{opacity:1;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{opacity:0}87.5%{opacity:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{opacity:1}100%{opacity:1}}
+.mac1 .f-closer{animation:mac1-closer 3.2s linear infinite}
+@keyframes mac1-mark{0%{transform:rotate(0deg)}37.5%{transform:rotate(0deg);animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}42.5%{transform:rotate(90deg)}87.5%{transform:rotate(90deg);animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}92.5%{transform:rotate(0deg)}100%{transform:rotate(0deg)}}
+.mac1 .f-mark{animation:mac1-mark 3.2s linear infinite}
+/* macOS, one tenth speed: 1.6 s each way in a 6.4 s loop */
+@keyframes mac10-gap{0%{height:0}18.75%{height:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{height:112px}68.75%{height:112px;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{height:0}100%{height:0}}
+.mac10 .f-gap{animation:mac10-gap 6.4s linear infinite}
+@keyframes mac10-lm{0%{width:1ch}18.75%{width:1ch;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{width:0}68.75%{width:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{width:1ch}100%{width:1ch}}
+.mac10 .f-lm{animation:mac10-lm 6.4s linear infinite}
+@keyframes mac10-cap{0%{width:3ch}18.75%{width:3ch;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{width:0}68.75%{width:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{width:3ch}100%{width:3ch}}
+.mac10 .f-cap{animation:mac10-cap 6.4s linear infinite}
+@keyframes mac10-pill{0%{transform:scale(1);opacity:1}18.75%{transform:scale(1);opacity:1;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{transform:scale(0.6);opacity:0}68.75%{transform:scale(0.6);opacity:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{transform:scale(1);opacity:1}100%{transform:scale(1);opacity:1}}
+.mac10 .f-pill{animation:mac10-pill 6.4s linear infinite}
+@keyframes mac10-closer{0%{opacity:1}18.75%{opacity:1;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{opacity:0}68.75%{opacity:0;animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{opacity:1}100%{opacity:1}}
+.mac10 .f-closer{animation:mac10-closer 6.4s linear infinite}
+@keyframes mac10-mark{0%{transform:rotate(0deg)}18.75%{transform:rotate(0deg);animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}43.75%{transform:rotate(90deg)}68.75%{transform:rotate(90deg);animation-timing-function:cubic-bezier(0, 0, 0.58, 1)}93.75%{transform:rotate(0deg)}100%{transform:rotate(0deg)}}
+.mac10 .f-mark{animation:mac10-mark 6.4s linear infinite}
+/* Terminal, real speed: one spring step per 60 Hz frame in a 3.2 s loop. Seven rows; a row shows once the spring has moved any part of it (foldMotion.shown rounds up). The tail's opacity is the blend toward the row background. Progress after spring step k (k = 1 at the start, one step per frame) is 1 - (1 + 48k/60) * e^(-48k/60); rows shown are 7 times that, rounded up; the tail's opacity is 1 minus it while opening and the progress itself while closing; the run ends at exactly 1 on the step that settles (the 9th). To change the spring, recompute these steps from motion.go. */
+@keyframes tui1-gap{0%{height:0}37.5%{height:32px}38.0208%{height:64px}38.5417%{height:80px}39.0625%{height:96px}39.5833%{height:112px}87.5%{height:80px}88.0208%{height:48px}88.5417%{height:32px}89.0625%{height:16px}89.5833%{height:0}}
+.tui1 .t-gap{animation:tui1-gap 3.2s step-end infinite}
+@keyframes tui1-tail{0%{opacity:1}37.5%{opacity:0.809}38.0208%{opacity:0.525}38.5417%{opacity:0.308}39.0625%{opacity:0.171}39.5833%{opacity:0.092}40.1042%{opacity:0.048}40.625%{opacity:0.024}41.1458%{opacity:0.012}41.6667%{opacity:0}87.5%{opacity:0.191}88.0208%{opacity:0.475}88.5417%{opacity:0.692}89.0625%{opacity:0.829}89.5833%{opacity:0.908}90.1042%{opacity:0.952}90.625%{opacity:0.976}91.1458%{opacity:0.988}91.6667%{opacity:1}}
+.tui1 .t-tail{animation:tui1-tail 3.2s step-end infinite}
+@keyframes tui1-up{0%{opacity:1}37.5%{opacity:0}87.5%{opacity:1}}
+.tui1 .t-up{animation:tui1-up 3.2s step-end infinite}
+@keyframes tui1-down{0%{opacity:0}37.5%{opacity:1}87.5%{opacity:0}}
+.tui1 .t-down{animation:tui1-down 3.2s step-end infinite}
+/* Terminal, one tenth speed: one spring step every 167 ms in a 6.4 s loop */
+@keyframes tui10-gap{0%{height:0}18.75%{height:32px}21.3542%{height:64px}23.9583%{height:80px}26.5625%{height:96px}29.1667%{height:112px}68.75%{height:80px}71.3542%{height:48px}73.9583%{height:32px}76.5625%{height:16px}79.1667%{height:0}}
+.tui10 .t-gap{animation:tui10-gap 6.4s step-end infinite}
+@keyframes tui10-tail{0%{opacity:1}18.75%{opacity:0.809}21.3542%{opacity:0.525}23.9583%{opacity:0.308}26.5625%{opacity:0.171}29.1667%{opacity:0.092}31.7708%{opacity:0.048}34.375%{opacity:0.024}36.9792%{opacity:0.012}39.5833%{opacity:0}68.75%{opacity:0.191}71.3542%{opacity:0.475}73.9583%{opacity:0.692}76.5625%{opacity:0.829}79.1667%{opacity:0.908}81.7708%{opacity:0.952}84.375%{opacity:0.976}86.9792%{opacity:0.988}89.5833%{opacity:1}}
+.tui10 .t-tail{animation:tui10-tail 6.4s step-end infinite}
+@keyframes tui10-up{0%{opacity:1}18.75%{opacity:0}68.75%{opacity:1}}
+.tui10 .t-up{animation:tui10-up 6.4s step-end infinite}
+@keyframes tui10-down{0%{opacity:0}18.75%{opacity:1}68.75%{opacity:0}}
+.tui10 .t-down{animation:tui10-down 6.4s step-end infinite}
+.rm{display:none}
+/* Reduce Motion: the editor opens and closes a fold at once, so the board holds every stage at rest, closed. */
+@media (prefers-reduced-motion: reduce){ .anim *{animation:none!important} .rm{display:block} }
+
+.tune{border-collapse:collapse;width:1360px;font-size:12px;line-height:17px}
+.tune th{text-align:left;color:var(--overlay1);font-weight:600;padding:6px 10px;border-bottom:1px solid var(--surface0)}
+.tune td{padding:6px 10px;border-bottom:1px solid rgba(65,69,89,.6);vertical-align:top;color:var(--subtext0)}
+.tune td:first-child{color:var(--text);width:210px}
+.tune td:nth-child(2){color:var(--text);width:330px}
+.tune td:nth-child(3){width:420px}
+.tune code{font-size:11.5px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:5px;border:1px solid rgba(255,255,255,.12)}
+.list{margin:6px 0 0;padding-left:18px;max-width:1180px;color:var(--subtext0)}
+.list li{margin:0 0 7px}
+.list b{color:var(--text);font-weight:600}
+.cmd{background:var(--mantle);border:1px solid var(--surface0);border-radius:8px;padding:10px 14px;margin:8px 0 10px;max-width:1340px;
+  font-family:Menlo,'SF Mono',ui-monospace,monospace;font-size:12px;line-height:18px;white-space:pre-wrap;color:var(--text)}
+</style>
+</helmet>
+<div class="board">
+  <h1>Fold capsule</h1>
+  <p class="lede">A closed fold on macOS and in the terminal. The header keeps its line, a capsule stands in for the hidden lines, and the word that closes the fold stays after it, so the row still reads as code. This is the picture of the shipped design and the place to start a change: the Tuning table names the file and symbol that owns every value. The rules are in <code>docs/design/marks.md</code> (Folds) and <code>docs/design/anatomy.md</code> (Fold summary). This board is hand-made; edit it directly.</p>
+  <p class="note">Terms. The <b>capsule</b> is the midline ellipsis <code>⋯</code> on a tinted pill. The <b>closer</b> is the fold's last line (such as <code>end</code> or <code>}</code>) kept after the capsule. A <b>window fold</b> folds lines of code; a <b>decoration fold</b> folds a row with no code of its own, such as an agent's output. Colours are Catppuccin Frappé. Panes are drawn at the editor's metrics (Menlo 13 px, 16 px rows, one cell is one <code>ch</code>), so a 1x screenshot of a pane compares with a 1x frame.</p>
+
+  <h2>macOS, at rest</h2>
+  <p class="note">Hover a closed capsule on this board: it lightens and the pointer becomes a hand, as in the app.</p>
+  <div class="grid still">
+    <div class="cell">
+      <div class="pane">
+        <div class="row"><span class="g"><span class="n">28</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()]) :: [splice()]</span></div>
+        <div class="row cur"><span class="g"><span class="n">29</span><span class="s"></span><span class="m"><span class="mk"><svg viewBox="-3.915 -8 7.83 16" aria-label="Closed fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t">  <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span><span class="gap1"></span><span class="cap"><span class="pill">⋯</span></span><span class="gap1"></span><span class="closer kw">end</span></span></div>
+        <div class="row"><span class="g"><span class="n">37</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">38</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@doc</span> <span class="st">"Returns the line before the edits."</span></span></div>
+      </div>
+      <div class="cap-line"><b>Closed, Elixir.</b> <code>do  ⋯  end</code>. The line numbers jump from 29 to 37, so no line count is needed. The closer keeps the keyword colour of its own line.</div>
+    </div>
+    <div class="cell">
+      <div class="pane" style="position:relative">
+        <div class="row"><span class="g"><span class="n">28</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()]) :: [splice()]</span></div>
+        <div class="row cur"><span class="g"><span class="n">29</span><span class="s"></span><span class="m"><span class="mk"><svg viewBox="-3.915 -8 7.83 16" aria-label="Closed fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t">  <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span><span class="gap1"></span><span class="cap"><span class="pill hover">⋯</span></span><span class="gap1"></span><span class="closer kw">end</span></span></div>
+        <div class="row"><span class="g"><span class="n">37</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">38</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@doc</span> <span class="st">"Returns the line before the edits."</span></span></div>
+        <svg class="hand" style="left:418px;top:34px" width="16" height="18" viewBox="0 0 16 18" aria-label="Pointing hand"><path d="M5.5 1.2c.9 0 1.5.6 1.5 1.5v5.1l.4-.1c.8-.2 1.5.2 1.7.9l.1.3.4-.1c.8-.2 1.5.2 1.7.9l.1.4.3-.1c.8-.1 1.5.4 1.6 1.2l.4 2.6c.2 1.6-.3 3.1-1.4 4.2l-.3.3H6.2l-.5-.6L2.3 12c-.6-.6-.6-1.5 0-2.1.6-.5 1.5-.5 2 .1l-.3-.2V2.7c0-.9.6-1.5 1.5-1.5z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="cap-line"><b>Closed, with hover.</b> The pill lightens from 30% to 48% muted text over the background and the pointer becomes a hand. Hover is local to the frontend and ends when a fold starts to move.</div>
+    </div>
+    <div class="cell">
+      <div class="pane">
+        <div class="row"><span class="g"><span class="n">10</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="cm">// Joins the edits that touch the same lines.</span></span></div>
+        <div class="row cur"><span class="g"><span class="n">11</span><span class="s"></span><span class="m"><span class="mk"><svg viewBox="-3.915 -8 7.83 16" aria-label="Closed fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t"><span class="kw">export</span> <span class="kw">function</span> <span class="fn">merge</span><span class="pu">(</span>a, b<span class="pu">)</span> <span class="pu">{</span><span class="gap1"></span><span class="cap"><span class="pill">⋯</span></span><span class="gap1"></span><span class="closer pu">}</span></span></div>
+        <div class="row"><span class="g"><span class="n">19</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">20</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="kw">export</span> <span class="kw">const</span> limit = <span class="at">20</span>;</span></div>
+      </div>
+      <div class="cap-line"><b>Closed, a brace language.</b> <code>{  ⋯  }</code>. The closer <code>}</code> is drawn in the bracket colour of its own line, not in the capsule's colours.</div>
+    </div>
+    <div class="cell">
+      <div class="pane">
+        <div class="row"><span class="g"><span class="n">4</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="kw">from</span> <span class="md">edits</span> <span class="kw">import</span> <span class="md">Splice</span></span></div>
+        <div class="row cur"><span class="g"><span class="n">6</span><span class="s"></span><span class="m"><span class="mk"><svg viewBox="-3.915 -8 7.83 16" aria-label="Closed fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t"><span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines):<span class="gap1"></span><span class="cap"><span class="pill">⋯</span></span></span></div>
+        <div class="row"><span class="g"><span class="n">13</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">14</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="kw">def</span> <span class="fn">to_splice</span>(span, edits):</span></div>
+      </div>
+      <div class="cap-line"><b>Closed, no closer.</b> A Python body ends on a line indented deeper than the header, so the row ends with the capsule: <code>def merge(...):  ⋯</code>. A markdown section and plain text under a manual fold read the same way.</div>
+    </div>
+    <div class="cell">
+      <div class="pane">
+        <div class="row"><span class="g"><span class="n">5</span><span class="s"></span><span class="m"></span></span><span class="t">Read lib/minga/fold.ex</span></div>
+        <div class="row"><span class="g"><span class="n">6</span><span class="s"></span><span class="m"><span class="mk"><svg viewBox="-3.915 -8 7.83 16" aria-label="Closed fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t"><span class="cap"><span class="pill">⋯</span></span><span class="gap1"></span><span class="count">120 lines</span></span></div>
+        <div class="row"><span class="g"><span class="n">127</span><span class="s"></span><span class="m"></span></span><span class="t">Done.</span></div>
+        <div class="row"><span class="g"><span class="n"></span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+      </div>
+      <div class="cap-line"><b>Decoration fold.</b> The row has no code of its own, so it starts with the capsule and keeps the count: <code>⋯  120 lines</code>, plain upright text in <code>text_muted</code>, the same size as the code ("1 line" for one).</div>
+    </div>
+    <div class="cell">
+      <div class="pane">
+        <div class="row"><span class="g"><span class="n">28</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()]) :: [splice()]</span></div>
+        <div class="row cur"><span class="g"><span class="n">29</span><span class="s"></span><span class="m"><span class="mk open"><svg viewBox="-3.915 -8 7.83 16" aria-label="Open fold"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t">  <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span></span></div>
+        <div class="row"><span class="g"><span class="n">30</span><span class="s"></span><span class="m"></span></span><span class="t">    edit_splices</span></div>
+        <div class="row"><span class="g"><span class="n">31</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>(&amp;1, changed_lines))</span></div>
+        <div class="row"><span class="g"><span class="n">32</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">reject</span>(&amp;is_nil/1)</span></div>
+        <div class="row"><span class="g"><span class="n">33</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">sort_by</span>(&amp; &amp;1.start)</span></div>
+        <div class="row"><span class="g"><span class="n">34</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="fn">collapse</span>()</span></div>
+        <div class="row"><span class="g"><span class="n">35</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">restyle</span>/1)</span></div>
+        <div class="row"><span class="g"><span class="n">36</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">end</span></span></div>
+      </div>
+      <div class="cap-line"><b>Open.</b> A solid <code>▾</code> shows only on the cursor's line (and on every open fold while the pointer is over the gutter). The gutter reads number, sign, fold mark.</div>
+    </div>
+  </div>
+
+  <h2>macOS, in motion</h2>
+  <p class="note">Each loop opens the fold, holds, closes it and holds. Opening: the rows below the header slide down and the fold's lines are uncovered from the header down, each at its open place. On the header, the capsule fades and shrinks to 60% about its centre while its three cells and the unpainted cell on each side close to nothing, so the closer, fading too, slides 5 cells left until it meets the line's text. The mark turns a quarter turn clockwise from <code>▸</code> to <code>▾</code>; the triangle is nearly equilateral, so partway through it briefly looks like <code>▴</code> and then <code>◂</code>, in the app and here. Closing plays the same in reverse. All of it shares one curve: 160 ms, CSS <code>ease-out</code>, <code>cubic-bezier(0, 0, 0.58, 1)</code>.</p>
+  <div class="anim">
+   <div style="display:flex;gap:28px;align-items:flex-start">
+    <div style="width:520px">
+      <div class="pane mac1" style="height:210px;box-sizing:border-box">
+        <div class="row"><span class="g"><span class="n">28</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()]) :: [splice()]</span></div>
+        <div class="row cur"><span class="g"><span class="n">29</span><span class="s"></span><span class="m"><span class="mk f-mark"><svg viewBox="-3.915 -8 7.83 16" aria-label="Fold mark"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t">  <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span><span class="gap1 f-lm"></span><span class="cap f-cap"><span class="pill f-pill">⋯</span></span><span class="gap1 f-lm"></span><span class="closer kw f-closer">end</span></span></div>
+        <div class="f-gap">
+          <div class="row"><span class="g"><span class="n">30</span><span class="s"></span><span class="m"></span></span><span class="t">    edit_splices</span></div>
+          <div class="row"><span class="g"><span class="n">31</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>(&amp;1, changed_lines))</span></div>
+          <div class="row"><span class="g"><span class="n">32</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">reject</span>(&amp;is_nil/1)</span></div>
+          <div class="row"><span class="g"><span class="n">33</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">sort_by</span>(&amp; &amp;1.start)</span></div>
+          <div class="row"><span class="g"><span class="n">34</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="fn">collapse</span>()</span></div>
+          <div class="row"><span class="g"><span class="n">35</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">restyle</span>/1)</span></div>
+          <div class="row"><span class="g"><span class="n">36</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">end</span></span></div>
+        </div>
+        <div class="row"><span class="g"><span class="n">37</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">38</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@doc</span> <span class="st">"Returns the line before the edits."</span></span></div>
+        <div class="row"><span class="g"><span class="n">39</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">def</span> <span class="fn">to_splice</span>(span, edits), <span class="at">do:</span> span</span></div>
+        <div class="row"><span class="g"><span class="n">40</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">41</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">defp</span> <span class="fn">collapse</span>(splices) <span class="kw">do</span></span></div>
+        <div class="row"><span class="g"><span class="n">42</span><span class="s"></span><span class="m"></span></span><span class="t">    splices |&gt; <span class="md">Enum</span>.<span class="fn">dedup_by</span>(&amp; &amp;1.start)</span></div>
+        <div class="row"><span class="g"><span class="n">43</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">end</span></span></div>
+        <div class="row"><span class="g"><span class="n">44</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+        <div class="row"><span class="g"><span class="n">45</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">defp</span> <span class="fn">restyle</span>(splice), <span class="at">do:</span> splice</span></div>
+        <div class="row"><span class="g"><span class="n">46</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="kw">end</span></span></div>
+      </div>
+      <div class="cap-line"><b>Real speed.</b> 160 ms each way, held 1.44 s at each end.</div>
+    </div>
+    <div style="width:700px">
+      <p class="note" style="margin-top:0">The motion is drawing only. The header's text, cells and click targets are the committed row's throughout, the header and every row above it stay still, and the BEAM sends nothing extra. The slide is at most the rows below the header in the window, so a 10,000-line fold costs what a 7-line fold does.</p>
+      <p class="note">A fold shows at once, with no motion, when more than one fold changes in a frame, when the frame is not a row update of the same layout, when the header is outside the window or the window is scrolled sideways, and while you scroll, drag the scrollbar or drag a selection. A newer frame, a key, a scroll or a resize ends the motion at its final state.</p>
+      <p class="note">A press during the motion lands on the row painted under the pointer, then ends the motion. The cursor rides its row and never slides on its own.</p>
+    </div>
+   </div>
+    <div style="margin-top:22px">
+      <div style="width:1040px;height:420px">
+        <div class="pane mac10" style="width:520px;height:210px;box-sizing:border-box;transform:scale(2);transform-origin:0 0">
+          <div class="row"><span class="g"><span class="n">28</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()]) :: [splice()]</span></div>
+          <div class="row cur"><span class="g"><span class="n">29</span><span class="s"></span><span class="m"><span class="mk f-mark"><svg viewBox="-3.915 -8 7.83 16" aria-label="Fold mark"><polygon points="-1.73,-2.88 2.59,0 -1.73,2.88" fill="#949CBB"/></svg></span></span></span><span class="t">  <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span><span class="gap1 f-lm"></span><span class="cap f-cap"><span class="pill f-pill">⋯</span></span><span class="gap1 f-lm"></span><span class="closer kw f-closer">end</span></span></div>
+          <div class="f-gap">
+            <div class="row"><span class="g"><span class="n">30</span><span class="s"></span><span class="m"></span></span><span class="t">    edit_splices</span></div>
+            <div class="row"><span class="g"><span class="n">31</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>(&amp;1, changed_lines))</span></div>
+            <div class="row"><span class="g"><span class="n">32</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">reject</span>(&amp;is_nil/1)</span></div>
+            <div class="row"><span class="g"><span class="n">33</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">sort_by</span>(&amp; &amp;1.start)</span></div>
+            <div class="row"><span class="g"><span class="n">34</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="fn">collapse</span>()</span></div>
+            <div class="row"><span class="g"><span class="n">35</span><span class="s"></span><span class="m"></span></span><span class="t">    |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">restyle</span>/1)</span></div>
+            <div class="row"><span class="g"><span class="n">36</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">end</span></span></div>
+          </div>
+          <div class="row"><span class="g"><span class="n">37</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+          <div class="row"><span class="g"><span class="n">38</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">@doc</span> <span class="st">"Returns the line before the edits."</span></span></div>
+          <div class="row"><span class="g"><span class="n">39</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">def</span> <span class="fn">to_splice</span>(span, edits), <span class="at">do:</span> span</span></div>
+          <div class="row"><span class="g"><span class="n">40</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+          <div class="row"><span class="g"><span class="n">41</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">defp</span> <span class="fn">collapse</span>(splices) <span class="kw">do</span></span></div>
+          <div class="row"><span class="g"><span class="n">42</span><span class="s"></span><span class="m"></span></span><span class="t">    splices |&gt; <span class="md">Enum</span>.<span class="fn">dedup_by</span>(&amp; &amp;1.start)</span></div>
+          <div class="row"><span class="g"><span class="n">43</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">end</span></span></div>
+          <div class="row"><span class="g"><span class="n">44</span><span class="s"></span><span class="m"></span></span><span class="t"></span></div>
+          <div class="row"><span class="g"><span class="n">45</span><span class="s"></span><span class="m"></span></span><span class="t">  <span class="kw">defp</span> <span class="fn">restyle</span>(splice), <span class="at">do:</span> splice</span></div>
+          <div class="row"><span class="g"><span class="n">46</span><span class="s"></span><span class="m"></span></span><span class="t"><span class="kw">end</span></span></div>
+        </div>
+      </div>
+      <div class="cap-line"><b>One tenth speed, drawn twice as large.</b> The same keyframes and curve over 1.6 s, to judge the tail while tuning. Only the speed differs.</div>
+    </div>
+  </div>
+  <p class="note rm" style="color:var(--yellow)">Reduce Motion is on, so every stage holds still at rest, closed. The app does the same: with Reduce Motion on, a fold opens and closes at once.</p>
+
+  <h2>Terminal</h2>
+  <p class="note">The same text on the cell grid. The capsule is a tinted three-cell block with square corners. There is no hover and no turn: the mark switches at once. A fold opens or closes whole rows at a time on a critically damped spring (Harmonica) that settles in about 133 ms, and the capsule and closer fade toward the row background with it. Without 24-bit colour the capsule switches instead of fading. With <code>MINGA_REDUCE_MOTION</code> set, the fold changes at once.</p>
+  <div class="anim" style="display:flex;gap:28px;align-items:flex-start">
+    <div class="term" style="width:540px;flex:none">
+      <div class="bar"><i style="left:12px;background:#ff5f57"></i><i style="left:30px;background:#febc2e"></i><i style="left:48px;background:#28c840"></i><span>merge.ex · minga</span></div>
+      <div class="cells">
+<div class="r lbl">closed, Elixir</div><div class="r cur"><span class="ln"> 29</span>  <span class="fm">▸</span>   <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span> <span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span> <span class="kw">end</span></div><div class="r"><span class="ln"> 37</span>    </div><div class="r lbl">closed, a brace language</div><div class="r"><span class="ln"> 11</span>  <span class="fm">▸</span> <span class="kw">export</span> <span class="kw">function</span> <span class="fn">merge</span><span class="pu">(</span>a, b<span class="pu">)</span> <span class="pu">{</span> <span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span> <span class="pu">}</span></div><div class="r"><span class="ln"> 19</span>    </div><div class="r lbl">closed, no closer (Python)</div><div class="r"><span class="ln">  6</span>  <span class="fm">▸</span> <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines): <span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span></div><div class="r"><span class="ln"> 13</span>    </div><div class="r lbl">decoration fold</div><div class="r"><span class="ln">  6</span>  <span class="fm">▸</span> <span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span> <span class="count">120 lines</span></div><div class="r"><span class="ln">127</span>    Done.</div><div class="r lbl">open</div><div class="r cur"><span class="ln"> 29</span>  <span class="fm">▾</span>   <span class="kw">def</span> <span class="fn">merge</span>(edit_splices, changed_lines) <span class="kw">do</span></div><div class="r"><span class="ln"> 30</span>        edit_splices</div><div class="r"><span class="ln"> 31</span>        |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>(&amp;1, changed_lines))</div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div style="display:flex;gap:18px">
+        <div>
+          <div class="term tui1" style="width:380px">
+            <div class="bar"><i style="left:12px;background:#ff5f57"></i><i style="left:30px;background:#febc2e"></i><i style="left:48px;background:#28c840"></i><span>real speed</span></div>
+            <div class="cells" style="height:208px;box-sizing:content-box;overflow:hidden;padding-bottom:0;border-bottom:8px solid var(--base)">
+<div class="r"><span class="ln">28</span>      <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()])</div><div class="r cur" style="position:relative"><span class="ln">29</span>  <span class="fm" style="position:relative;display:inline-block;width:1ch"><span class="t-up">▸</span><span class="t-down">▾</span> </span>   <span class="kw">def</span> <span class="fn">merge</span>(edits, lines) <span class="kw">do</span> <span class="t-tail"><span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span> <span class="kw">end</span></span></div><div class="t-gap" style="height:0"><div class="r"><span class="ln">30</span>        edits</div><div class="r"><span class="ln">31</span>        |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>/1)</div><div class="r"><span class="ln">32</span>        |&gt; <span class="md">Enum</span>.<span class="fn">reject</span>(&amp;is_nil/1)</div><div class="r"><span class="ln">33</span>        |&gt; <span class="md">Enum</span>.<span class="fn">sort_by</span>(&amp; &amp;1.start)</div><div class="r"><span class="ln">34</span>        |&gt; <span class="fn">collapse</span>()</div><div class="r"><span class="ln">35</span>        |&gt; <span class="fn">restyle</span>(lines)</div><div class="r"><span class="ln">36</span>      <span class="kw">end</span></div></div><div class="r"><span class="ln">37</span></div><div class="r"><span class="ln">38</span>      <span class="kw">@doc</span> <span class="st">"Returns the line before."</span></div><div class="r"><span class="ln">39</span>      <span class="kw">def</span> <span class="fn">to_splice</span>(span, edits), <span class="at">do:</span> span</div><div class="r"><span class="ln">40</span></div><div class="r"><span class="ln">41</span>      <span class="kw">defp</span> <span class="fn">collapse</span>(splices) <span class="kw">do</span></div><div class="r"><span class="ln">42</span>        <span class="md">Enum</span>.<span class="fn">dedup</span>(splices)</div><div class="r"><span class="ln">43</span>      <span class="kw">end</span></div><div class="r"><span class="ln">44</span></div><div class="r"><span class="ln">45</span>      <span class="kw">defp</span> <span class="fn">restyle</span>(splice), <span class="at">do:</span> splice</div><div class="r"><span class="ln">46</span>    <span class="kw">end</span></div>
+            </div>
+          </div>
+          <div class="cap-line"><b>Real speed.</b> One spring step per 60 Hz frame; the run settles on its 9th step, 133 ms in.</div>
+        </div>
+        <div>
+          <div class="term tui10" style="width:380px">
+            <div class="bar"><i style="left:12px;background:#ff5f57"></i><i style="left:30px;background:#febc2e"></i><i style="left:48px;background:#28c840"></i><span>one tenth speed</span></div>
+            <div class="cells" style="height:208px;box-sizing:content-box;overflow:hidden;padding-bottom:0;border-bottom:8px solid var(--base)">
+<div class="r"><span class="ln">28</span>      <span class="kw">@spec</span> <span class="fn">merge</span>([splice()], [integer()])</div><div class="r cur" style="position:relative"><span class="ln">29</span>  <span class="fm" style="position:relative;display:inline-block;width:1ch"><span class="t-up">▸</span><span class="t-down">▾</span> </span>   <span class="kw">def</span> <span class="fn">merge</span>(edits, lines) <span class="kw">do</span> <span class="t-tail"><span class="c blk"> </span><span class="c blk">⋯</span><span class="c blk"> </span> <span class="kw">end</span></span></div><div class="t-gap" style="height:0"><div class="r"><span class="ln">30</span>        edits</div><div class="r"><span class="ln">31</span>        |&gt; <span class="md">Enum</span>.<span class="fn">map</span>(&amp;<span class="fn">to_splice</span>/1)</div><div class="r"><span class="ln">32</span>        |&gt; <span class="md">Enum</span>.<span class="fn">reject</span>(&amp;is_nil/1)</div><div class="r"><span class="ln">33</span>        |&gt; <span class="md">Enum</span>.<span class="fn">sort_by</span>(&amp; &amp;1.start)</div><div class="r"><span class="ln">34</span>        |&gt; <span class="fn">collapse</span>()</div><div class="r"><span class="ln">35</span>        |&gt; <span class="fn">restyle</span>(lines)</div><div class="r"><span class="ln">36</span>      <span class="kw">end</span></div></div><div class="r"><span class="ln">37</span></div><div class="r"><span class="ln">38</span>      <span class="kw">@doc</span> <span class="st">"Returns the line before."</span></div><div class="r"><span class="ln">39</span>      <span class="kw">def</span> <span class="fn">to_splice</span>(span, edits), <span class="at">do:</span> span</div><div class="r"><span class="ln">40</span></div><div class="r"><span class="ln">41</span>      <span class="kw">defp</span> <span class="fn">collapse</span>(splices) <span class="kw">do</span></div><div class="r"><span class="ln">42</span>        <span class="md">Enum</span>.<span class="fn">dedup</span>(splices)</div><div class="r"><span class="ln">43</span>      <span class="kw">end</span></div><div class="r"><span class="ln">44</span></div><div class="r"><span class="ln">45</span>      <span class="kw">defp</span> <span class="fn">restyle</span>(splice), <span class="at">do:</span> splice</div><div class="r"><span class="ln">46</span>    <span class="kw">end</span></div>
+            </div>
+          </div>
+          <div class="cap-line"><b>One tenth speed.</b> The same steps, one every 167 ms, to see the rows arrive whole.</div>
+        </div>
+      </div>
+      <div class="note" style="max-width:778px;margin:0">The terminal gutter reads number, a blank cell, the sign, the fold mark, then the padding cell before the text. The mark sits one cell earlier than on macOS because the terminal spends the gutter's last cell on that padding; the sign keeps the same cell on both frontends. A click anywhere from the capsule's first cell to the end of the row opens the fold, on both frontends; a click on the mark's cell does too.</div>
+    </div>
+  </div>
+  <p class="note rm" style="color:var(--yellow)">Reduce Motion is on, so the terminal stages hold still, closed. In the terminal, <code>MINGA_REDUCE_MOTION</code> turns fold motion off the same way.</p>
+
+  <h2>Tuning</h2>
+  <p class="note">Every adjustable value, its value today and where it lives. When this board and the code disagree, the code wins. Some values live in two places that must change together; the last column says which. Frappé colours are given for reference; every theme derives its own.</p>
+  <table class="tune">
+    <tr><th>Value</th><th>Current</th><th>Owner (file, symbol)</th><th>Notes</th></tr>
+    <tr><td>Motion duration (macOS)</td><td>160 ms</td><td><code>macos/Sources/Renderer/EditorPresentation.swift</code>, <code>FoldTransition.duration</code></td><td>One duration for the slide, the fades, the shrink and the turn.</td></tr>
+    <tr><td>Easing curve (macOS)</td><td>CSS <code>ease-out</code>, <code>cubic-bezier(0, 0, 0.58, 1)</code></td><td><code>EditorPresentation.swift</code>, <code>CubicBezierEasing.cssEaseOut</code>, used by <code>FoldTransition.easing</code></td><td>Closing uses the same curve: <code>FoldTransition.frame(at:)</code> takes openness as <code>1 - eased</code>.</td></tr>
+    <tr><td>Capsule size when open</td><td>0.6 of its closed size, about its centre</td><td><code>EditorPresentation.swift</code>, <code>FoldTransition.openCapsuleScale</code></td><td>The ellipsis shrinks with it.</td></tr>
+    <tr><td>Capsule fill at rest</td><td><code>text_muted</code> over the editor background at 30% <span class="sw" style="background:#4E5369;margin-left:6px"></span><code>#4E5369</code></td><td><code>lib/minga_editor/ui/theme.ex</code>, <code>MingaEditor.UI.Theme.fold_summary_colors/1</code> (<code>capsule_bg</code>)</td><td>Change together with <code>CoreTextMetalRenderer.foldCapsuleRestMix</code> (0.30), which the hover fill divides by.</td></tr>
+    <tr><td>Capsule fill on hover (macOS)</td><td>the same mix at 48% <span class="sw" style="background:#60667E;margin-left:6px"></span><code>#60667E</code></td><td><code>macos/Sources/Renderer/CoreTextMetalRenderer.swift</code>, <code>CoreTextMetalRenderer.foldCapsuleHoverMix</code>, <code>foldCapsuleHoverFill(_:surface:)</code></td><td>Derived from the rest fill and the background, so no theme slot or wire field carries it.</td></tr>
+    <tr><td>Hover pointer (macOS)</td><td>pointing hand while over the pill</td><td><code>macos/Sources/Views/Editor/EditorNSView.swift</code>, <code>setFoldCapsuleHover(_:)</code></td><td>The hit test is <code>PresentedEditorGeometry.foldCapsuleHit(at:)</code> in <code>EditorPresentation.swift</code>.</td></tr>
+    <tr><td>Capsule foreground (the ellipsis)</td><td><code>text</code> role <span class="sw" style="background:#C6D0F5;margin-left:6px"></span><code>#C6D0F5</code></td><td><code>Theme.fold_summary_colors/1</code> (<code>capsule_fg</code>)</td><td>Judged as a glyph (3:1) against the pill (<code>docs/design/anatomy.md</code>).</td></tr>
+    <tr><td>Count colour (decoration folds)</td><td><code>text_muted</code> <span class="sw" style="background:#949CBB;margin-left:6px"></span><code>#949CBB</code>, upright, code size</td><td><code>Theme.fold_summary_colors/1</code> (<code>count_fg</code>); text from <code>FoldSummary.decoration/2</code></td><td>Judged as text (4.5:1) against the editor background.</td></tr>
+    <tr><td>Glyph and capsule padding</td><td><code>⋯</code> (U+22EF) with one padding cell on each side: <code>" ⋯ "</code></td><td><code>lib/minga_editor/render_model/window/fold_summary.ex</code>, <code>@ellipsis</code> and <code>@capsule</code> in <code>MingaEditor.RenderModel.Window.FoldSummary</code></td><td>Padding and gaps together set the tail's reach; see <code>foldTailReachCols</code> below.</td></tr>
+    <tr><td>Gap before the capsule</td><td>1 unpainted cell</td><td><code>FoldSummary.append/4</code> (<code>composed &lt;&gt; " "</code>)</td><td>The cell belongs to the line: a click there places the cursor. A decoration fold has none.</td></tr>
+    <tr><td>Gap before the closer or count</td><td>1 unpainted cell</td><td><code>FoldSummary.append/4</code> (closer), <code>FoldSummary.decoration/2</code> (count)</td><td></td></tr>
+    <tr><td>Closer max width</td><td>20 display cells</td><td><code>@closer_max_cells</code>, used by <code>FoldSummary.closer/2</code></td><td>Also: the trimmed last line is not empty, holds no <code>⋯</code>, and has exactly the header's indentation.</td></tr>
+    <tr><td>Closing tokens</td><td>delimiters <code>)</code> <code>]</code> <code>}</code> <code>"""</code> <code>'''</code> <code>&lt;/</code>; first words <code>end fi done esac od endif endfor endwhile endfunction endmodule endcase endclass enddef</code></td><td><code>@closing_tokens</code>, read by <code>closing_token?/1</code> in <code>FoldSummary</code></td><td><code>&gt;</code> and code fences are left out on purpose: a markdown section can end on one.</td></tr>
+    <tr><td>Pill height</td><td>0.62 of the text line height (without line spacing), centred on the row</td><td><code>CoreTextMetalRenderer.foldCapsuleHeightRatio</code>, applied in <code>foldCapsuleRect(...)</code></td><td>The terminal capsule is one full row.</td></tr>
+    <tr><td>Pill corner</td><td>radius half the pill's shorter side, so it stays round as it narrows; a pill cut by the pane edge draws square</td><td><code>macos/Sources/Renderer/CoreTextShaders.metal</code>, the <code>Capsule</code> paint in the quad fragment shader; <code>appendFoldCapsule</code> picks <code>.capsule</code> or <code>.solid</code></td><td>Square in the terminal.</td></tr>
+    <tr><td>Tail reach during motion</td><td>5 cells: gap, three capsule cells, gap</td><td><code>CoreTextMetalRenderer.foldTailReachCols</code>; positions from <code>foldTailMotion(of:capsule:widthFactor:)</code></td><td>Must match the gap and padding in <code>FoldSummary</code>.</td></tr>
+    <tr><td>Mark size</td><td>long side 0.36 of the text line height, short side 0.75 of the long side, 1 pt inset; never wider than its cell</td><td><code>CoreTextMetalRenderer.foldTriangleHeightRatio</code>, <code>foldTriangleAspect</code>, <code>foldTriangleInsetPt</code>, <code>foldMarkQuad(...)</code></td><td>Change together with <code>foldTriangleAspect</code>, <code>foldTriangleInset</code> and <code>foldMarkReach</code> in <code>CoreTextShaders.metal</code>.</td></tr>
+    <tr><td>Mark colour</td><td><code>gutter.fold_fg</code> <span class="sw" style="background:#949CBB;margin-left:6px"></span><code>#949CBB</code> (Catppuccin <code>overlay2</code>)</td><td>Each theme's gutter; Catppuccin in <code>lib/minga_editor/ui/theme/catppuccin.ex</code> (<code>fold_fg</code>)</td><td>Every built-in theme keeps 3:1 against the background and the cursor line.</td></tr>
+    <tr><td>Mark turn (macOS)</td><td>a quarter turn clockwise, <code>▸</code> to <code>▾</code>; fades as it turns when no <code>▾</code> would show</td><td><code>FoldMotionFrame.markAngle(turn:)</code> in <code>EditorPresentation.swift</code>; <code>foldMarkDistance</code> in <code>CoreTextShaders.metal</code>; alpha in <code>renderGutterFoldIndicator</code></td><td>The terminal switches the glyph at once.</td></tr>
+    <tr><td>Terminal spring</td><td>angular frequency 48 rad/s, damping ratio 1 (critical), 60 frames per second</td><td><code>go/tui/internal/ui/motion.go</code>, <code>motionAngularFrequency</code>, <code>motionDampingRatio</code>, <code>motionFPS</code></td><td>Shared by every terminal animation, not only folds. Settles on the 9th step, 133 ms in.</td></tr>
+    <tr><td>Terminal settle and time limit</td><td>settled within 0.01 of the end below 0.5 per second; a run ends after 300 ms whatever the spring says</td><td><code>motion.go</code>, <code>motionSettleDistance</code>, <code>motionSettleSpeed</code>, <code>motionLimit</code></td><td></td></tr>
+    <tr><td>Terminal rows and fade</td><td>whole rows, rounded up; capsule and tail blend toward the row background; without 24-bit colour the capsule switches at the start of an opening and the end of a closing</td><td><code>go/tui/internal/ui/fold_motion.go</code>, <code>foldMotion.shown</code>, <code>fadeFoldTail</code>, <code>foldMotion.headerRow</code></td><td></td></tr>
+    <tr><td>Reduce motion (macOS)</td><td>the system Reduce Motion setting: the fold changes at once</td><td><code>EditorNSView.swift</code>, <code>scrollAnimateEnabled</code>, passed as <code>FoldTransition.begin(...reduceMotion:)</code></td><td>Read from <code>NSWorkspace.accessibilityDisplayShouldReduceMotion</code> and updated when it changes.</td></tr>
+    <tr><td>Reduce motion (terminal)</td><td><code>MINGA_REDUCE_MOTION</code> set to <code>1</code>, <code>true</code>, <code>yes</code> or <code>on</code></td><td><code>motion.go</code>, <code>reduceMotionEnv</code>, read once by <code>newMotionClock</code></td><td>Turns every terminal animation off.</td></tr>
+  </table>
+
+  <h2>Decided, and why</h2>
+  <ul class="list">
+    <li><b>The glyph stays.</b> The capsule draws the <code>⋯</code> character on both frontends, not drawn dots, so the terminal and macOS show the same thing and the audit can find it as text.</li>
+    <li><b>No line count on a code fold.</b> As in Xcode, the header's line, its closer and the jump in the line numbers already say what the fold hides. A decoration fold keeps its count, because its row has no other text.</li>
+    <li><b>The count is not smaller.</b> It is plain upright text at the code's size in <code>text_muted</code>, so it stays readable and keeps the cell grid.</li>
+    <li><b>The closer is kept.</b> <code>def merge(...) do  ⋯  end</code> still reads as code, and the closer keeps its own syntax colour.</li>
+    <li><b>A closer must start with a closing token.</b> A closing delimiter or a closing word such as <code>end</code>, so markdown sections and plain text under a manual fold never show one.</li>
+    <li><b>The closer fades and slides; it is not cut.</b> On macOS it travels with the capsule's right edge until it meets the line's text, so the header never jumps.</li>
+  </ul>
+
+  <h2>How to re-render the real frames</h2>
+  <p class="note">The offscreen Metal test <code>foldMatchesTheMockup(opening:)</code> in <code>macos/Tests/MingaTests/TemporalOffscreenMetalTests.swift</code> (suite <code>TemporalOffscreenMetalTests</code>, target <code>MingaTests</code>) renders this design at 2x in Frappé. It writes PNGs when <code>MINGA_FOLD_CAPTURE_DIR</code> names a directory. Xcode passes an environment variable to the test runner when its name starts with <code>TEST_RUNNER_</code>. The directory must be an absolute path and must already exist, because the test does not create it; <code>mktemp -d</code> gives one outside the repository. Run from the repository root, with the Xcode project generated (<code>(cd macos &amp;&amp; xcodegen generate)</code>):</p>
+  <div class="cmd">FRAMES=$(mktemp -d)
+(cd macos &amp;&amp; TEST_RUNNER_MINGA_FOLD_CAPTURE_DIR="$FRAMES" xcodebuild test \
+  -project Minga.xcodeproj -scheme MingaUnitTests -configuration Debug \
+  -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO TEST_HOST= BUNDLE_LOADER= \
+  -destination platform=macOS \
+  '-only-testing:MingaTests/TemporalOffscreenMetalTests/foldMatchesTheMockup(opening:)')
+ls "$FRAMES"</div>
+  <p class="note">It writes <code>mockup-closed-rest.png</code>, <code>mockup-closed-hover.png</code>, <code>mockup-closed-beside.png</code> (pointer beside the pill, no tint), <code>mockup-open-rest.png</code>, and the motion at 0, 40, 80, 120 and 160 ms as <code>mockup-open-000ms.png</code> to <code>mockup-open-160ms.png</code> and <code>mockup-close-000ms.png</code> to <code>mockup-close-160ms.png</code>. The test also checks the hover tint, the tail's slide and the turning mark, so a failure names what drifted. The test fixture colours only <code>def</code> and <code>end</code>; the rest of its text is the default colour. The single quotes keep the shell from reading the parentheses. Keep the frames out of the repository; attach them to the pull request.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4200}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

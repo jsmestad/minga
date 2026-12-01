@@ -75,7 +75,7 @@ A real split along the bottom of the window. Structure: divider, header, body.
 | Body leading and trailing inset | `lg` | 12 pt | 1 column |
 | Body top inset | `sm` | 6 pt | 0 rows |
 
-The title uses `emphasis` semibold; counts and hints use `small` in the secondary colour, keys in the accent colour. In the TUI the title and counts sit in the top border and the hints in the bottom border, only while the drawer has focus. There is no second hint line on either frontend.
+The title uses `emphasis` semibold. Counts and hints use `small`, and hint keys use the accent colour. On macOS, the count numerals use the panel foreground and the adjacent marks carry the state colours. In the TUI the title and counts sit in the top border and the hints in the bottom border, only while the drawer has focus. There is no second hint line on either frontend.
 
 ## List row
 
@@ -212,6 +212,7 @@ Every empty state and every notice with actions, as listed in [surfaces.md](surf
 | Action key column | fixed | widest key plus `lg` | widest key plus 1 column |
 
 The title uses `emphasis` semibold; the why line uses `body` in the secondary colour; action keys use `Typography.monospacedSmall` in the accent colour; labels use `body`. The first action is preselected with a list-row selection.
+In the macOS Tasks drawer, the selected action uses the panel foreground for both key and label on a softer selection fill to keep both readable.
 
 ## Fold summary
 

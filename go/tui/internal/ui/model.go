@@ -47,15 +47,18 @@ type Model struct {
 	// A terminal that reports nothing is treated as focused.
 	terminalInBackground bool
 	viewport             viewport.Model
-	zones                *zoneManager
-	presentedClick       *presentedMouseClick
-	gitStatusHits        *gitStatusHits
-	gitHitRevision       uint64
-	reviewHitRevision    uint64
-	actMenuHitRevision   uint64
-	gutterHitRevision    uint64
-	gutterHits           []gutterActHit
-	windows              map[uint16]protocol.WindowContent
+	// fittedBody holds the body lines the last compose produced already fitted to the terminal width, or nil when the
+	// body came from a surface that does not fit its lines (agent chat, launchpad). View shows them directly.
+	fittedBody         []string
+	zones              *zoneManager
+	presentedClick     *presentedMouseClick
+	gitStatusHits      *gitStatusHits
+	gitHitRevision     uint64
+	reviewHitRevision  uint64
+	actMenuHitRevision uint64
+	gutterHitRevision  uint64
+	gutterHits         []gutterActHit
+	windows            map[uint16]protocol.WindowContent
 	// residentRows is the indexed, value-semantic authority for window rows.
 	// WindowContent.Rows is retained only as a small-fixture compatibility view.
 	residentRows      map[uint16]residentRows
@@ -808,7 +811,8 @@ func (m *Model) composeBody() string {
 	start := time.Now()
 	m.lineCache.resetCounters()
 	var gutterHits []gutterActHit
-	content, hits := m.renderBody(&gutterHits)
+	content, hits, fitted := m.renderBody(&gutterHits)
+	m.fittedBody = fitted
 	if !slices.Equal(m.gutterHits, gutterHits) {
 		m.gutterHitRevision++
 	}
@@ -826,6 +830,7 @@ func (m *Model) composeBody() string {
 
 func (m Model) View() tea.View {
 	var content string
+	coversFrame := false
 	if m.protocolError != "" {
 		// A protocol_error (0x18) latched: this frontend's protocol_version was
 		// rejected, so it will never reach ready. Render a blocking full-screen
@@ -834,8 +839,14 @@ func (m Model) View() tea.View {
 		content = m.protocolErrorView()
 	} else {
 		parts := m.headerLines()[:m.layout.header.Height]
+		chrome := len(parts)
+		body, bodyFitted := m.viewportFittedBody()
 		if m.layout.body.Height > 0 {
-			parts = append(parts, m.viewport.View())
+			if bodyFitted {
+				parts = append(parts, body...)
+			} else {
+				parts = append(parts, m.viewport.View())
+			}
 		}
 		if gap := m.layout.footer.Y - m.layout.body.Y - m.layout.body.Height; gap > 0 {
 			blank := strings.Repeat(" ", max(m.width, 1))
@@ -843,15 +854,22 @@ func (m Model) View() tea.View {
 				parts = append(parts, blank)
 			}
 		}
-		parts = append(parts, m.footerLines()[:m.layout.footer.Height]...)
-		content = m.zones.Scan(lipgloss.JoinVertical(lipgloss.Left, parts...))
+		footer := m.footerLines()[:m.layout.footer.Height]
+		parts = append(parts, footer...)
+		// Lines that all fill the terminal width join as JoinVertical would join them, and fill every cell of the frame.
+		if bodyFitted && len(parts) == m.height && fillsWidth(parts[:chrome], m.width) && fillsWidth(footer, m.width) {
+			content = m.zones.Scan(strings.Join(parts, "\n"))
+			coversFrame = true
+		} else {
+			content = m.zones.Scan(lipgloss.JoinVertical(lipgloss.Left, parts...))
+		}
 	}
 	var menu *lipgloss.Layer
 	var paintedMenu actMenuPresentation
 	if m.protocolError == "" {
 		menu, paintedMenu = m.floatingActMenu()
 	}
-	frame, layers, gutterHits := m.composeFrameWithLayers(content, menu)
+	frame, layers, gutterHits := m.composeFrameCovering(content, menu, coversFrame)
 	out := m.cursorStyleSequence() + frame + m.latencyHUDSequence()
 	if m.zones != nil && len(m.zones.approvalMarkers) != 0 {
 		if m.transcriptRenderer != nil {
@@ -1694,6 +1712,16 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.pickerPendingInputSeq = 0
 			m.pickerAwaitingPaste = false
 		}
+		if command.Chrome.Opcode == generated.OPGuiDiagnosticsDrawer {
+			next := &command.Chrome.DiagnosticsDrawer
+			if next.ReplaceRows == 0 {
+				previous, _ := m.diagnosticsDrawer()
+				if previous.Offer != next.Offer {
+					return
+				}
+				next.Rows = previous.Rows
+			}
+		}
 		m.chrome[command.Chrome.Opcode] = command.Chrome
 		switch command.Chrome.Opcode {
 		case generated.OPGuiTheme:
@@ -1974,4 +2002,24 @@ func latestToolMessageID(messages *residentTranscript) (uint32, bool) {
 func latestThinkingMessageID(messages *residentTranscript) (uint32, bool) {
 	message, found := messages.latest(transcriptSummaryThinking)
 	return message.ID, found
+}
+
+// viewportFittedBody returns the composed body lines when the viewport would show them exactly as they are: lines
+// already fitted to its width, as many as its height, with nothing scrolled.
+func (m Model) viewportFittedBody() ([]string, bool) {
+	if m.fittedBody == nil || len(m.fittedBody) != m.viewport.Height() || m.viewport.Width() != m.width ||
+		m.viewport.YOffset() != 0 || m.layout.body.Height != len(m.fittedBody) {
+		return nil, false
+	}
+	return m.fittedBody, true
+}
+
+// fillsWidth reports whether every line is exactly width cells wide.
+func fillsWidth(lines []string, width int) bool {
+	for _, line := range lines {
+		if strings.Contains(line, "\n") || ansi.StringWidth(line) != width {
+			return false
+		}
+	}
+	return true
 }

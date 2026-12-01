@@ -26,7 +26,7 @@ func (m Model) composeFrame(content string) string {
 }
 
 func (m Model) content() string {
-	content, _ := m.renderBody(nil)
+	content, _, _ := m.renderBody(nil)
 	return content
 }
 

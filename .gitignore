@@ -13,7 +13,6 @@ minga-*.tar
 zig/zig-out/
 zig/.zig-cache/
 zig/zig-pkg/
-zig/src/generated/
 go/tui/bin/
 
 # Python

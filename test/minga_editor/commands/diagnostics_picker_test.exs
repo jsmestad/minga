@@ -13,10 +13,8 @@ defmodule MingaEditor.Commands.DiagnosticsPickerTest do
   alias MingaEditor.UI.Picker.Item
   alias MingaEditor.UI.Picker.Sources.Diagnostics, as: DiagnosticsSource
 
-  @commands [:diagnostic_list, :diagnostic_picker, :diagnostics_list]
-
   @tag :tmp_dir
-  test "registered diagnostics picker commands use the current picker context", %{
+  test "the fuzzy diagnostics picker uses the current buffer context", %{
     tmp_dir: tmp_dir
   } do
     {state, uri} = state_for_path(tmp_dir)
@@ -55,20 +53,18 @@ defmodule MingaEditor.Commands.DiagnosticsPickerTest do
 
     on_exit(fn -> Diagnostics.clear(:expert, uri) end)
 
-    for command <- @commands do
-      assert {:picker, %{picker_ui: picker_ui}} =
-               execute_registered(command, state).shell_runtime.state.modal
+    assert {:picker, %{picker_ui: picker_ui}} =
+             execute_registered(:diagnostic_picker, state).shell_runtime.state.modal
 
-      assert picker_ui.source == DiagnosticsSource
+    assert picker_ui.source == DiagnosticsSource
 
-      assert picker_ui.picker.items == [
-               %Item{id: {1, 4}, label: "I 2:5  code point"},
-               %Item{id: {1, 4}, label: "W 2:5  code units"},
-               %Item{id: {1, 4}, label: "E 2:5  bytes (expert)"},
-               %Item{id: {5, 0}, label: "H 6:1  no line text"},
-               %Item{id: {5, 3}, label: "I 6:4  raw byte column"}
-             ]
-    end
+    assert picker_ui.picker.items == [
+             %Item{id: {1, 4}, label: "I 2:5  code point"},
+             %Item{id: {1, 4}, label: "W 2:5  code units"},
+             %Item{id: {1, 4}, label: "E 2:5  bytes (expert)"},
+             %Item{id: {5, 0}, label: "H 6:1  no line text"},
+             %Item{id: {5, 3}, label: "I 6:4  raw byte column"}
+           ]
   end
 
   @tag :tmp_dir
@@ -108,7 +104,7 @@ defmodule MingaEditor.Commands.DiagnosticsPickerTest do
     {state, uri} = state_for_path(tmp_dir)
     Diagnostics.clear(:expert, uri)
 
-    opened = execute_registered(:diagnostic_list, state)
+    opened = execute_registered(:diagnostic_picker, state)
     {:picker, %{picker_ui: %{picker: picker}}} = opened.shell_runtime.state.modal
 
     assert %{title: "No problems in this file.", why: "No language server checks this file."} =

@@ -892,6 +892,14 @@ public struct ContentView<EditorSurface: View>: View {
                 )
             }
 
+            if input.diagnosticsDrawerState.drawer.offer != 0 {
+                DiagnosticsDrawerView(
+                    state: input.diagnosticsDrawerState,
+                    sendAction: translatedAction(FrontendActionComposition.outbound),
+                    availableHeight: rightPaneHeight
+                )
+            }
+
             if input.bottomPanelState.visible {
                 BottomPanelView(
                     state: input.bottomPanelState,

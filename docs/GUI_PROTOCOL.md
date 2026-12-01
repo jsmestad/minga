@@ -77,6 +77,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xAB | gui_agent_help | Independent Agent Help groups. Uses a 32-bit payload length and remains available while Chat is hidden. |
 | 0xB1 | gui_act_menu | Shared menu offer and its current filter, selection, and rows. |
 | 0xB2 | gui_file_location_action | macOS-only effect, outside frame transactions. Reveals a path in Finder or opens a directory in Terminal after validating the exact file-tree offer. |
+| 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -628,6 +629,16 @@ Help overlays the existing body without reserving editor rows or changing the dr
 
 The Help button sends named command `agent_toggle_help`; Close Help sends directional command `agent_dismiss_help`. They do not synthesize question-mark or Escape typing. Covered editing input cannot change or submit the draft, and dismissal restores the same underlying context.
 
+
+### 0xB3 `gui_diagnostics_drawer`
+
+The Diagnostics drawer shows the current file's published diagnostics in document order. Treat the offer as the identity of that publication in its editor pane. A selection or focus update must not replace the rows or move the editor cursor.
+
+The command is `len32` framed. Its payload is `offer(u64) + focused(u8) + selected_id(u64) + title(string16) + hints + empty_list + replace_rows(u8) + rows`. An offer of zero hides the drawer. A selected ID of zero means no diagnostic is selected. A blank empty-list title means no empty-state controls.
+
+With `replace_rows = 1`, install all rows for the named offer. A keyframe always replaces them. With `replace_rows = 0`, the array is empty and the frontend retains only the rows it already has for the same offer. The array carries a `u32` count. Each row is `id(u64) + severity(u8) + message(string32) + location(string16) + producer(string32)`. IDs increase in document order. Severity values are 1 error, 2 warning, 3 info, and 4 hint.
+
+Focus surface 17 uses the editor responder. The terminal placement has surface ID 29. The `diagnostics_drawer_action` GUI action (0x7B) carries `offer(u64) + kind(u8) + target(u64)`. Kind 0 closes, 1 visits the exact row ID, and 2, 3 and 4 choose Restart language server, Install a language server and Show what ran. Only a visit carries a nonzero target. The BEAM rejects stale offers and unavailable remedies.
 
 ### 0xAC: gui_tasks_drawer
 
@@ -1945,7 +1956,7 @@ Note: GUI chrome commands are sent after `batch_end`. They are separate from the
 | Generated Swift opcodes | `macos/.generated/protocol/ProtocolOpcodes.generated.swift` | Swift |
 | Generated Zig opcodes | `zig/src/generated/protocol_opcodes.zig` | Zig |
 
-`docs/protocol_schema.toml` is the source of truth. After editing it, run `mix codegen` and commit the refreshed Elixir and Go sources and any changes to the Zig export block. Swift and Zig build inputs are ignored. `mix compile` uses the committed Elixir files; direct `cd zig && zig build test` requires generated Zig inputs, so run `mix codegen` first. Review the schema, generator, tests, and consumer code instead of editing generated files by hand. The generator also updates Zig's public `OP_*` and `GUI_ACTION_*` exports.
+`docs/protocol_schema.toml` is the source of truth. After editing it, run `mix codegen` and commit the refreshed Elixir, Go, and Zig files, including any changes to Zig's public `OP_*` and `GUI_ACTION_*` exports. Swift protocol build inputs remain ignored. A fresh checkout can run `(cd zig && zig build test)` without code generation. Review the schema, generator, tests, and consumer code instead of editing generated files by hand.
 
 ### BEAM GUI protocol implementation
 

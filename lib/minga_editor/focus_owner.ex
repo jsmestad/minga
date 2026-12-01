@@ -30,6 +30,11 @@ defmodule MingaEditor.FocusOwner do
   defp modal(%ShellState{modal: modal}), do: modal
   defp modal(_shell_state), do: :none
 
+  # The quit confirmation reserves input before the shell's overlay handlers.
+  defp overlay_owner(_tag, _modal, %{session: %{pending_quit: kind}})
+       when kind in [:quit, :quit_all],
+       do: {:editor_view, :prompt, 0}
+
   # Conflict precedes both inline overlays in Input.overlay_handlers/0.
   defp overlay_owner(:conflict, _modal, _state), do: {:editor_view, :conflict, 0}
 
@@ -97,21 +102,30 @@ defmodule MingaEditor.FocusOwner do
     do: {:editor_view, :hover_popup, 0}
 
   defp hover_owner(%ShellState{} = shell, state) do
-    if Drawers.focused?(ShellState.drawers(shell), :tasks),
-      do: drawer_owner(state),
-      else: surface_owner(state)
+    drawers = ShellState.drawers(shell)
+
+    case Drawers.top(drawers) do
+      kind when kind in [:tasks, :diagnostics] ->
+        if Drawers.focused?(drawers, kind) and
+             (kind != :diagnostics or MingaEditor.Layout.GUI.diagnostics_available?(state)),
+           do: drawer_owner(state, kind),
+           else: surface_owner(state)
+
+      _other ->
+        surface_owner(state)
+    end
   end
 
   defp hover_owner(_shell, state), do: surface_owner(state)
 
-  # The tasks drawer runs ahead of the active window's scope and yields only the leader.
-  defp drawer_owner(%{workspace: %{editing: %{mode: :normal}}} = state) do
+  # Focused list drawers run ahead of the active window's scope and yield the leader.
+  defp drawer_owner(%{workspace: %{editing: %{mode: :normal}}} = state, kind) do
     if Minga.Editing.in_leader?(state),
       do: {:editor_view, :editor, 0},
-      else: {:editor_view, :tasks, 0}
+      else: {:editor_view, kind, 0}
   end
 
-  defp drawer_owner(_state), do: {:editor_view, :tasks, 0}
+  defp drawer_owner(_state, kind), do: {:editor_view, kind, 0}
 
   defp surface_owner(%{workspace: %{keymap_scope: :file_tree, file_tree: ft}} = state) do
     case MingaEditor.State.FileTree.editing(ft) do

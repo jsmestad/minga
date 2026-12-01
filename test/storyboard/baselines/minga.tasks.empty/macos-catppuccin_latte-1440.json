@@ -20,7 +20,7 @@
   {
    "baseline": 21,
    "frame": [
-    316,
+    311.5,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    23,
+    22.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    94.5,
     43.5,
     102,
     15
@@ -64,9 +64,9 @@
   {
    "baseline": 55,
    "frame": [
-    211,
+    210.5,
     43.5,
-    72,
+    71.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    297,
+    296,
     43.5,
-    107,
+    106.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    418,
+    416.5,
     43.5,
-    14,
+    13.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    446,
+    444,
     43.5,
     78,
     15
@@ -108,7 +108,7 @@
   {
    "frame": [
     32,
-    664,
+    668,
     1408,
     240
    ],
@@ -117,7 +117,7 @@
   {
    "frame": [
     32,
-    664,
+    668,
     1408,
     1
    ],
@@ -126,17 +126,17 @@
   {
    "frame": [
     32,
-    665,
+    669,
     1408,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 681.5,
+   "baseline": 685.5,
    "frame": [
     44,
-    669,
+    673,
     78,
     16
    ],
@@ -144,32 +144,32 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1290,
-    670,
-    54,
+    1291.5,
+    674,
+    53,
     14
    ],
    "part": "drawer.hint",
    "text": "j/k move"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1352,
-    670,
-    29,
+    1352.5,
+    674,
+    28.5,
     14
    ],
    "part": "drawer.hint",
    "text": "\u21a9 run"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
     1389,
-    670,
+    674,
     39,
     14
    ],
@@ -177,21 +177,21 @@
    "text": "q close"
   },
   {
-   "baseline": 731.5,
+   "baseline": 735.5,
    "frame": [
     68,
-    719,
-    159,
+    723,
+    158.5,
     16
    ],
    "part": "emptyState.title",
    "text": "No one's at the table yet."
   },
   {
-   "baseline": 750.5,
+   "baseline": 754.5,
    "frame": [
     68,
-    739,
+    743,
     502,
     15
    ],
@@ -199,21 +199,21 @@
    "text": "Give Minga a task. Each one gets its own conversation, review and place in the modeline."
   },
   {
-   "baseline": 790,
+   "baseline": 794,
    "frame": [
     142,
-    778.5,
-    53,
+    782.5,
+    52.5,
     15
    ],
    "part": "emptyState.actionLabel",
    "text": "New task"
   },
   {
-   "baseline": 789.5,
+   "baseline": 793.5,
    "frame": [
     68,
-    779,
+    783,
     74,
     14
    ],
@@ -221,10 +221,10 @@
    "text": "c"
   },
   {
-   "baseline": 814,
+   "baseline": 818,
    "frame": [
     142,
-    802.5,
+    806.5,
     147,
     15
    ],
@@ -232,10 +232,10 @@
    "text": "Resume an earlier session"
   },
   {
-   "baseline": 813.5,
+   "baseline": 817.5,
    "frame": [
     68,
-    803,
+    807,
     74,
     14
    ],
@@ -245,7 +245,7 @@
   {
    "frame": [
     0,
-    904,
+    908,
     1440,
     24
    ],
@@ -254,7 +254,7 @@
   {
    "frame": [
     6,
-    904,
+    908,
     61,
     24
    ],
@@ -264,8 +264,8 @@
   {
    "frame": [
     75,
-    904,
-    73,
+    908,
+    72.5,
     24
    ],
    "part": "modeline.segment",
@@ -273,9 +273,9 @@
   },
   {
    "frame": [
-    1386,
-    904,
-    26,
+    1386.5,
+    908,
+    25.5,
     24
    ],
    "part": "modeline.segment",
@@ -284,7 +284,7 @@
   {
    "frame": [
     1420,
-    904,
+    908,
     14,
     24
    ],
@@ -294,7 +294,7 @@
   {
    "frame": [
     6,
-    907,
+    911,
     61,
     18
    ],
@@ -302,10 +302,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 919.5,
+   "baseline": 923.5,
    "frame": [
     12,
-    909,
+    913,
     49,
     14
    ],
@@ -317,7 +317,7 @@
  "size": "1440",
  "theme": "catppuccin_latte",
  "window": {
-  "height": 928,
+  "height": 932,
   "width": 1440
  }
 }

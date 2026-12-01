@@ -280,10 +280,16 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   @spec handle_diagnostics_updated(EditorState.t(), String.t()) ::
           {EditorState.t(), [file_effect()]}
   defp handle_diagnostics_updated(state, uri) do
-    if FileTreeFreshness.diagnostic_uri_under_tree?(state, uri) do
-      {state, [{:render, 16}]}
-    else
-      {state, []}
+    case MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.refresh(state, uri) do
+      {:updated, next} ->
+        {next, [{:render, 16}]}
+
+      :unchanged ->
+        if FileTreeFreshness.diagnostic_uri_under_tree?(state, uri) do
+          {state, [{:render, 16}]}
+        else
+          {state, []}
+        end
     end
   end
 
@@ -296,12 +302,35 @@ defmodule MingaEditor.Handlers.FileEventHandler do
     end
   end
 
+  # The project's most common languages are compiled in every parser program while idle, so the first file of each
+  # opens without waiting for its queries (MingaEditor.SyntaxPrewarm).
+  @spec prewarm_project_languages(EditorState.t()) :: EditorState.t()
+  defp prewarm_project_languages(%EditorState{effect_scheduler: nil} = state), do: state
+
+  defp prewarm_project_languages(%EditorState{} = state) do
+    request =
+      MingaEditor.SyntaxPrewarm.request(
+        state.interaction.project_server,
+        state.parser.parser_manager
+      )
+
+    case MingaEditor.EffectScheduler.schedule(state.effect_scheduler, request) do
+      {:ok, _id, _disposition} ->
+        state
+
+      {:error, reason} ->
+        Minga.Log.debug(:editor, "Syntax prewarm not scheduled: #{inspect(reason)}")
+        state
+    end
+  end
+
   @spec handle_project_rebuilt(EditorState.t(), String.t()) :: {EditorState.t(), [file_effect()]}
   defp handle_project_rebuilt(state, root) do
     state =
       state
       |> FileTreeFreshness.update_project_root(root)
       |> maybe_refresh_file_picker(root)
+      |> prewarm_project_languages()
 
     {state, [{:render, 16}]}
   end

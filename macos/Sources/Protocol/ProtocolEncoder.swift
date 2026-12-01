@@ -196,6 +196,11 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
             return oversizedString(id, limit: Int(UInt8.max))
         case .tasksDrawerAction(let rowID, let action):
             return oversizedString(rowID, limit: Int(UInt8.max)) ?? oversizedString(action, limit: Int(UInt8.max))
+        case .diagnosticsDrawerAction(let offer, let kind, let row):
+            guard offer != 0, kind <= 4, (kind == 1) == (row != 0) else {
+                return .invalidPayload("Diagnostics actions need a displayed offer and visits need a row")
+            }
+            return nil
         case .pickerQueryChanged(_, _, let text):
             return oversizedString(text, limit: Int(UInt16.max))
         case .fileTreeEditConfirm(_, let text):
@@ -385,6 +390,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .closeTab(let id): encodeCloseTab(id: id)
         case .emptyStateActivate(let id): encodeEmptyStateActivate(id: id)
         case .tasksDrawerAction(let rowID, let action): encodeTasksDrawerAction(rowID: rowID, action: action)
+        case .diagnosticsDrawerAction(let offer, let kind, let row):
+            encodeDiagnosticsDrawerAction(offer: offer, kind: kind, row: row)
         case .agentNotificationOpen(let alert): encodeAgentNotificationOpen(alert: alert)
         case .tabCopyPath(let id): encodeTabCopyPath(id: id)
         case .tabReorder(let id, let newIndex): encodeTabReorder(id: id, newIndex: newIndex)
@@ -944,6 +951,16 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf.append(contentsOf: row)
         buf.append(UInt8(verb.count))
         buf.append(contentsOf: verb)
+        writeFrame(buf)
+    }
+
+    private func encodeDiagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64) {
+        var buf = Data(count: 19)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION
+        writeU64(&buf, 2, offer)
+        buf[10] = kind
+        writeU64(&buf, 11, row)
         writeFrame(buf)
     }
 

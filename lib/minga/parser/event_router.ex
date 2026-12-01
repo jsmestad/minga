@@ -69,11 +69,16 @@ defmodule Minga.Parser.EventRouter do
     end
   end
 
-  @doc "Routes one encoded parser frame to a synchronous requester or subscriber."
-  @spec route(binary(), port() | nil, ParseSync.t(), SnippetState.t(), %{pid() => reference()}) ::
-          route_result()
-  def route(data, port, work, snippets, subscribers) do
-    case Protocol.decode_event(data) do
+  @doc "Routes one decoded parser frame (`Minga.Parser.Protocol.decode_event/1`) to a synchronous requester or subscriber."
+  @spec route(
+          {:ok, term()} | :unknown | {:error, :malformed},
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t(),
+          %{pid() => reference()}
+        ) :: route_result()
+  def route(decoded, port, work, snippets, subscribers) do
+    case decoded do
       {:ok, {:indent_result, request_id, _line, indent_level}} ->
         {reply_request(work, request_id, indent_level), snippets}
 
