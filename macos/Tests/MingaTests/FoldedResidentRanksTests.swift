@@ -150,12 +150,13 @@ struct FoldedResidentFixture {
 
     @Test("scroll bounds and the max top count rows", arguments: [
         // (fixture, anchor line, max top, payload before, payload after)
-        (FoldedResidentFixture.middle, UInt32(5), 29, 5, 15),
-        (FoldedResidentFixture.middle, UInt32(33), 29, 13, 7),
-        (FoldedResidentFixture.start, UInt32(10), 10, 1, 5),
-        (FoldedResidentFixture.end, UInt32(3), 10, 3, 3),
-        (FoldedResidentFixture.adjacent, UInt32(6), 9, 4, 2),
-        (FoldedResidentFixture.virtual, UInt32(1), 6, 2, 2),
+        // The payload after runs from the anchor's rank to the max top, the last row at the top, as the BEAM's limit does.
+        (FoldedResidentFixture.middle, UInt32(5), 29, 5, 24),
+        (FoldedResidentFixture.middle, UInt32(33), 29, 13, 16),
+        (FoldedResidentFixture.start, UInt32(10), 10, 1, 9),
+        (FoldedResidentFixture.end, UInt32(3), 10, 3, 7),
+        (FoldedResidentFixture.adjacent, UInt32(6), 9, 4, 5),
+        (FoldedResidentFixture.virtual, UInt32(1), 6, 2, 4),
     ])
     func scrollBoundsCountRows(fixture: FoldedResidentFixture, anchor: UInt32, maxTop: Int, before: Int, after: Int) throws {
         let content = try fixture.content(anchorTop: anchor)
@@ -410,10 +411,11 @@ struct FoldedResidentFixture {
 
     @Test("a re-based top clamps to the new store's local bounds")
     func rebasedTopClamps() throws {
-        // Three rows past the anchor at rank 19 would pass the last full page at rank 20 in the folded store.
+        // Fifteen rows past the anchor at rank 19 would pass the last row at rank 29 in the folded store, though not in the plain one.
         let before = try FoldedResidentFixture.plain.content(anchorTop: 39)
         let after = try FoldedResidentFixture.middle.content(anchorTop: 39)
-        #expect(try rebasedTop(pending: 3, from: before, to: after) == 20)
+        #expect(before.residentMaxTop == 49)
+        #expect(try rebasedTop(pending: 15, from: before, to: after) == 29)
     }
 
     // MARK: - Fold headers as source rows
