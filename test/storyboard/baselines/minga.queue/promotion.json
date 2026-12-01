@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "2cc94e0c0f4976f811cef20dee3971eb0448fd2c8668e8d25b885e8a3eef4ff9",
-      "macos-catppuccin_frappe-1440.json": "dfaa4268147bcbb9ed7091768b4312bb0898edd36be70bd3fadf6c53175e6fa2",
-      "macos-catppuccin_latte-1440.json": "79bd54aa90eb401b720803e6daf163ec91c9ec9d87c571c686588b5476b1db18"
+      "macos-astrodark-1440.json": "b97d4fcdd801185cbc81fa1e53305dbdb9fb295002d4f86d161ba2447d82038a",
+      "macos-catppuccin_frappe-1440.json": "5a0ad4f5e66d66cd3e36ecfde9295c3146b1a42042c0dff580ca007a914f59ef",
+      "macos-catppuccin_latte-1440.json": "f9561a555a79bed06f66c20a3d64739530ad14e72da28267afbef5569fee2e04"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6895fb5bdd44768fed7386a292fc62c0f70cbf145a9201c271767dfdd3f5948c",
-      "macos-catppuccin_frappe-1440.json": "76785a235098e7cbaa0fa7571071748cef9ca32a6eb02de9f07a5d80731a1056",
-      "macos-catppuccin_latte-1440.json": "6735cb927b16d4b584c1bf9a44f2937f02e12fd590ebe38b124f4d9ef0b688be"
+      "macos-astrodark-1440.json": "d22b4e16dfe3f37cdc8dd08db8ce9c8a07036c98bc815bc9e43564bcf0681078",
+      "macos-catppuccin_frappe-1440.json": "0685b5f8f3cfc816a2d68a54337ffa380191841a085bb155ccd34865d1891452",
+      "macos-catppuccin_latte-1440.json": "121d51f9dc2bb9e8f02e4aeaf4b02e74644d509d820d16f167a24212f3056ba0"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "minga.queue",
   "tui": {
