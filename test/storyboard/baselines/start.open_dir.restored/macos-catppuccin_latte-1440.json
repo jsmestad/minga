@@ -189,13 +189,35 @@
   {
    "baseline": 923.5,
    "frame": [
-    635.5,
+    555.5,
     913,
-    259,
+    150,
     14
    ],
    "part": "notice.message",
-   "text": "Restored 1 file from last time \u00b7 SPC q n start fresh"
+   "text": "Restored 1 file from last time"
+  },
+  {
+   "baseline": 923.5,
+   "frame": [
+    725.5,
+    913,
+    107,
+    14
+   ],
+   "part": "notice.action",
+   "text": "SPC q n start fresh"
+  },
+  {
+   "baseline": 923.5,
+   "frame": [
+    852.5,
+    913,
+    122,
+    14
+   ],
+   "part": "notice.action",
+   "text": "SPC p h project home"
   }
  ],
  "scenario": "start.open_dir.restored",

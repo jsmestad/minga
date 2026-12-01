@@ -44,7 +44,7 @@
       ~                                                    │      ~
       ~                                                    │      ~
       ~                                                    │      ~
-  NORMAL  storyboard.ex                 Restored 1 file from last time · SPC q n start fresh                 Elixir 4:3
+  NORMAL  storyboard.ex     Restored 1 file from last time · SPC q n start fresh · SPC p h project home      Elixir 4:3
 ## styles (row start-end fg bg attrs)
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
@@ -252,6 +252,10 @@
 39 1-1 #4c4f69 #1650c0 -
 39 2-7 #eff1f5 #1650c0 bold
 39 8-8 #4c4f69 #1650c0 -
-39 9-39 #4c4f69 #e6e9ef -
-39 40-91 #694104 #e6e9ef bold
-39 92-119 #4c4f69 #e6e9ef -
+39 9-57 #4c4f69 #e6e9ef -
+39 58-60 #8c8fa1 #e6e9ef -
+39 61-67 #1e66f5 #e6e9ef -
+39 68-79 #4c4f69 #e6e9ef -
+39 80-82 #8c8fa1 #e6e9ef -
+39 83-89 #1e66f5 #e6e9ef -
+39 90-119 #4c4f69 #e6e9ef -
