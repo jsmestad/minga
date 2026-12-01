@@ -41,7 +41,7 @@ Agent context
  Working
  Thinking
 progress
-0 tools / 1 file /
+0 tools / 1 file
   NORMAL  storyboard.ex ● change 1/1 ◐ Minga here                                                                                         Elixir 2:19
 ## styles (row start-end fg bg attrs)
 0 0-0 #c6d0f5 #303446 -
@@ -144,8 +144,8 @@ progress
 34 10-149 #c6d0f5 #303446 -
 35 0-7 #c6d0f5 #414559 -
 35 8-149 #c6d0f5 #303446 -
-36 0-18 #c6d0f5 #414559 -
-36 19-149 #c6d0f5 #303446 -
+36 0-15 #c6d0f5 #414559 -
+36 16-149 #c6d0f5 #303446 -
 37 0-0 #838ba7 #292c3c -
 37 1-1 #c6d0f5 #8caaee -
 37 2-7 #303446 #8caaee bold
