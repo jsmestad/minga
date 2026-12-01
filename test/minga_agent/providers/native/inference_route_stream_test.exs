@@ -77,37 +77,44 @@ defmodule MingaAgent.Providers.Native.InferenceRouteStreamTest do
     assert leases(ctx.source) == []
   end
 
-  test "cancelling or losing the consumer releases the lease", ctx do
+  test "explicit cancellation releases the lease", ctx do
     {:ok, _script} =
-      FixtureInferenceRoute.script(ctx.model_id, [
-        {:events, [{:text, "a"}]},
-        {:events, [{:text, "b"}]}
-      ])
+      FixtureInferenceRoute.script(ctx.model_id, [{:events, [{:text, "a"}]}])
 
     {:ok, response} = start(ctx)
     assert [_lease] = leases(ctx.source)
     response.cancel.()
     assert leases(ctx.source) == []
+  end
+
+  test "a consumer exiting before enumeration releases the lease", %{source: source} = ctx do
+    {:ok, _script} =
+      FixtureInferenceRoute.script(ctx.model_id, [{:events, [{:text, "a"}]}])
 
     parent = self()
 
-    {consumer, monitor} =
-      spawn_monitor(fn ->
-        {:ok, _response} =
-          start(ctx)
+    consume = fn ->
+      {:ok, _response} = start(ctx)
+      send(parent, :started)
 
-        send(parent, :started)
+      receive do
+        :exit -> :ok
+      end
+    end
 
-        receive do
-          :exit -> :ok
-        end
-      end)
+    consumer = start_supervised!({Task, consume})
+
+    monitor = Process.monitor(consumer)
 
     assert_receive :started
-    assert [%{owner: ^consumer}] = leases(ctx.source)
+    assert [%{owner: ^consumer}] = leases(source)
+    drain_ref = make_ref()
+    assert :ok = CodeLease.notify_when_drained(source, self(), drain_ref)
+
     send(consumer, :exit)
-    assert_receive {:DOWN, ^monitor, :process, ^consumer, _reason}
-    assert eventually_released(ctx.source)
+    assert_receive {:DOWN, ^monitor, :process, ^consumer, :normal}
+    assert_receive {CodeLease, :drained, ^source, ^drain_ref}
+    assert leases(source) == []
   end
 
   test "a failed start holds no lease and a missing route is unavailable", ctx do
@@ -141,25 +148,29 @@ defmodule MingaAgent.Providers.Native.InferenceRouteStreamTest do
     refute_receive {:fixture_route_cancelled, ^model_id}, 200
   end
 
-  test "the route is cancelled exactly once when its consumer dies mid-stream", ctx do
+  test "consumer death mid-stream cancels the route once and releases the lease",
+       %{source: source} = ctx do
     model_id = ctx.model_id
     {:ok, _script} = FixtureInferenceRoute.script(ctx.model_id, [{:block_after, [{:text, "a"}]}])
-    parent = self()
 
-    consumer =
-      spawn(fn ->
-        {:ok, response} = start(ctx)
-        send(parent, :started)
-        Enum.each(response.stream, fn _chunk -> :ok end)
-      end)
+    consume = fn ->
+      {:ok, response} = start(ctx)
+      Enum.each(response.stream, fn _chunk -> :ok end)
+    end
 
-    assert_receive :started
+    consumer = start_supervised!({Task, consume})
+
     assert_receive {:fixture_route_blocked, ^model_id}
+    assert [%{owner: ^consumer}] = leases(source)
+    drain_ref = make_ref()
+    assert :ok = CodeLease.notify_when_drained(source, self(), drain_ref)
+
     Process.exit(consumer, :kill)
 
     assert_receive {:fixture_route_cancelled, ^model_id}, 1_000
+    assert_receive {CodeLease, :drained, ^source, ^drain_ref}
+    assert leases(source) == []
     refute_receive {:fixture_route_cancelled, ^model_id}, 200
-    assert eventually_released(ctx.source)
   end
 
   test "stopping early or cancelling cancels the route once", ctx do
@@ -191,20 +202,5 @@ defmodule MingaAgent.Providers.Native.InferenceRouteStreamTest do
 
     assert_receive {:fixture_route_cancelled, ^model_id}, 1_000
     assert leases(ctx.source) == []
-  end
-
-  # CodeLease drops a dead owner's leases when it handles the owner's :DOWN message.
-  defp eventually_released(source, attempts \\ 50)
-  defp eventually_released(_source, 0), do: false
-
-  defp eventually_released(source, attempts) do
-    case leases(source) do
-      [] ->
-        true
-
-      _held ->
-        :sys.get_state(CodeLease)
-        eventually_released(source, attempts - 1)
-    end
   end
 end
