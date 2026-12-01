@@ -3,42 +3,42 @@
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 00│[project_search.ex]
-01│    7 Clarify the plan limit message                           261 defmodule Ledger.Search.ProjectSearch do
-02│    6 Starting · 1 file                                        260   @moduledoc """
-03│    5 y Keep  n Reject  = Diff  Y Keep all                     259   Searches across project files using `ripgrep` or `g
-04│    4 ]h Next  [h Previous  ↩ Go to  q Close                   258
-05│    3                                                          257   Shells out to the fastest available tool and parses
-06│    2 Unreviewed                                               256   into a flat list of match results.
-07│    1   lib/ledger/search/project_search.ex                    255
-08│    8   › Change at 260:18                                     254   The subprocess is driven through an Erlang `Port` i
-09│    1     Change at 261:17                                     253   is collected and parsed incrementally. The result c
-10│    2     Change at 262:50                                     252   collecting: once #{10_000} matches have been gather
-11│    3                                                          251   terminates the still-running scan instead of lettin
-12│    4 Kept                                                     250   buffer megabytes of output we would only throw away
-13│    5                                                          249   bounded on large repositories, where `rg`/`grep` ca
-14│      ~                                                        248   the cap.
-15│      ~                                                        247
-16│      ~                                                        246   This is line collection, not a streaming JSON Port
-17│      ~                                                        245   of `rg --json` results into the picker as they arri
-18│      ~                                                        244
-19│      ~                                                        243   ## Flags after `--`
-20│      ~                                                        242
-21│      ~                                                        241   Text after ` -- ` is ripgrep options, not part of t
-22│      ~                                                        240
-23│      ~                                                        239   Ledger does not load `RIPGREP_CONFIG_PATH` because
-24│      ~                                                        238
-25│      ~                                                        237   ## Tool preference
-26│      ~                                                        236
-27│      ~                                                        235   1. `rg` (ripgrep) — preferred, fast, respects `.git
-28│      ~                                                        234   2. `grep -rn` — universally available fallback, slo
-29│      ~                                                        233   """
-30│      ~                                                        232
-31│      ~                                                        231   alias Ledger.Workspace.Root
-32│      ~                                                        230
-33│      ~                                                        229   @max_results 10_000
-34│      ~                                                        228
-35│      ~                                                        227   # Upper bound on subprocess wall-clock time. A path
-36│      ~                                                        226   # reaches the cap (e.g. a huge tree with few matche
+01│    7 Clarify the plan limit message                             5         {:ok,
+02│    6 Starting · 1 file                                          4          %{
+03│    5 y Keep  n Reject  = Diff  Y Keep all                       3            file: normalize_path(file),
+04│    4 ]h Next  [h Previous  ↩ Go to  q Close                     2            line: max(line_num, 1),
+05│    3                                                            1            col: min(col, byte_size(text)),
+06│    2 Unreviewed                                               262            text: String.trim_trailing(text, "\n") |>
+07│    1   lib/ledger/search/project_search.ex                      1          }}
+08│    8   › Change at 260:18                                       2
+09│    1     Change at 261:17                                       3       _ ->
+10│    2     Change at 262:50                                       4         :skip
+11│    3                                                            5     end
+12│    4 Kept                                                       6   end
+13│    5                                                            7
+14│      ~                                                          8   @doc """
+15│      ~                                                          9   Parses a single grep output line (`file:line:text`)
+16│      ~                                                         10
+17│      ~                                                         11   Returns `{:ok, match}` for valid lines, `:skip` for
+18│      ~                                                         12
+19│      ~                                                         13   ## Examples
+20│      ~                                                         14
+21│      ~                                                         15       iex> Ledger.Search.ProjectSearch.parse_grep_lin
+22│      ~                                                         16       {:ok, %{file: "lib/foo.ex", line: 42, col: 0, t
+23│      ~                                                         17
+24│      ~                                                         18       iex> Ledger.Search.ProjectSearch.parse_grep_lin
+25│      ~                                                         19       {:ok, %{file: "journal/café.ledger", line: 7, c
+26│      ~                                                         20
+27│      ~                                                         21       iex> Ledger.Search.ProjectSearch.parse_grep_lin
+28│      ~                                                         22       :skip
+29│      ~                                                         23   """
+30│      ~                                                         24   @spec parse_grep_line(String.t()) :: {:ok, match()}
+31│      ~                                                         25   def parse_grep_line(line) do
+32│      ~                                                         26     case String.split(line, ":", parts: 3) do
+33│      ~                                                         27       [file, line_str, text] ->
+34│      ~                                                         28         case Integer.parse(line_str) do
+35│      ~                                                         29           {line_num, _} ->
+36│      ~                                                         30             {:ok,
 37│NORMAL *minga-review* [RO] 8:1/13
 38│
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

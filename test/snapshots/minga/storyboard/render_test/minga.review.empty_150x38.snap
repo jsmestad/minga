@@ -3,40 +3,40 @@
 # Mode: normal
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 00│[project_search.ex]
-01│    6 Clarify the plan limit message                                          293 defmodule Ledger.Search.ProjectSearch do
-02│    5 Starting · 0 files                                                      292   @moduledoc """
-03│    4 SPC a a Tasks  q Close                                                  291   Searches across project files using `ripgrep` or `grep`.
-04│    3                                                                         290
-05│    2                                                                         289   Shells out to the fastest available tool and parses its output, li
-06│    1 Unreviewed                                                              288   into a flat list of match results.
-07│    7                                                                         287
-08│    1 Kept                                                                    286   The subprocess is driven through an Erlang `Port` in `{:line, _}`
-09│    2                                                                         285   is collected and parsed incrementally. The result cap is enforced
-10│    3 No changes to review.                                                   284   collecting: once #{10_000} matches have been gathered the port is
-11│    4                                                                         283   terminates the still-running scan instead of letting it walk the w
-12│      ~                                                                       282   buffer megabytes of output we would only throw away. This keeps me
-13│      ~                                                                       281   bounded on large repositories, where `rg`/`grep` can otherwise emi
-14│      ~                                                                       280   the cap.
-15│      ~                                                                       279
-16│      ~                                                                       278   This is line collection, not a streaming JSON Port protocol; struc
-17│      ~                                                                       277   of `rg --json` results into the picker as they arrive is a separat
-18│      ~                                                                       276
-19│      ~                                                                       275   ## Flags after `--`
-20│      ~                                                                       274
-21│      ~                                                                       273   Text after ` -- ` is ripgrep options, not part of the pattern. For
-22│      ~                                                                       272
-23│      ~                                                                       271   Ledger does not load `RIPGREP_CONFIG_PATH` because it owns the res
-24│      ~                                                                       270
-25│      ~                                                                       269   ## Tool preference
-26│      ~                                                                       268
-27│      ~                                                                       267   1. `rg` (ripgrep) — preferred, fast, respects `.gitignore`, JSON o
-28│      ~                                                                       266   2. `grep -rn` — universally available fallback, slower, no column
-29│      ~                                                                       265   """
-30│      ~                                                                       264
-31│      ~                                                                       263   alias Ledger.Workspace.Root
-32│      ~                                                                       262
-33│      ~                                                                       261   @max_results 10_000
-34│      ~                                                                       260
+01│    6 Clarify the plan limit message                                           29       _ ->
+02│    5 Starting · 0 files                                                       28         :skip
+03│    4 SPC a a Tasks  q Close                                                   27     end
+04│    3                                                                          26   end
+05│    2                                                                          25
+06│    1 Unreviewed                                                               24   @doc """
+07│    7                                                                          23   Parses a single grep output line (`file:line:text`) into a match m
+08│    1 Kept                                                                     22
+09│    2                                                                          21   Returns `{:ok, match}` for valid lines, `:skip` for unparseable li
+10│    3 No changes to review.                                                    20
+11│    4                                                                          19   ## Examples
+12│      ~                                                                        18
+13│      ~                                                                        17       iex> Ledger.Search.ProjectSearch.parse_grep_line("lib/foo.ex:4
+14│      ~                                                                        16       {:ok, %{file: "lib/foo.ex", line: 42, col: 0, text: "defmodule
+15│      ~                                                                        15
+16│      ~                                                                        14       iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café
+17│      ~                                                                        13       {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2
+18│      ~                                                                        12
+19│      ~                                                                        11       iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match"
+20│      ~                                                                        10       :skip
+21│      ~                                                                         9   """
+22│      ~                                                                         8   @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip
+23│      ~                                                                         7   def parse_grep_line(line) do
+24│      ~                                                                         6     case String.split(line, ":", parts: 3) do
+25│      ~                                                                         5       [file, line_str, text] ->
+26│      ~                                                                         4         case Integer.parse(line_str) do
+27│      ~                                                                         3           {line_num, _} ->
+28│      ~                                                                         2             {:ok,
+29│      ~                                                                         1              %{
+30│      ~                                                                       294                file: normalize_path(file),
+31│      ~                                                                         1                line: line_num,
+32│      ~                                                                         2                col: 0,
+33│      ~                                                                         3                text: String.trim_trailing(text, "\n")
+34│      ~                                                                         4              }}
 35│NORMAL *minga-review* [RO] 7:1/11
 36│
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
