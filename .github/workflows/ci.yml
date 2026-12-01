@@ -360,7 +360,7 @@ jobs:
         run: MIX_ENV="test" mix protocol.golden --check
 
   elixir-native-support:
-    name: Build Linux Elixir test helpers
+    name: Build Linux Elixir test artifacts
     runs-on: ubuntu-latest
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
@@ -383,15 +383,18 @@ jobs:
         env:
           # setup-zig caches the workspace root, but Mix runs zig build inside zig/.
           ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
-      - name: Archive native test helpers
+      - name: Compile Minga for the test lanes
+        run: mix compile --warnings-as-errors
+      - name: Archive the test build
         run: |
-          tar -cf "$RUNNER_TEMP/elixir-native-support.tar" \
+          tar -cf "$RUNNER_TEMP/elixir-test-build.tar" \
+            _build/test/lib/minga \
             priv/minga-{parser,hook-runner,shell-output-reader,clone-tree,lsp-guard} \
             zig/zig-out/bin/minga-parser
       - uses: actions/upload-artifact@v4
         with:
-          name: elixir-native-support
-          path: ${{ runner.temp }}/elixir-native-support.tar
+          name: elixir-test-build
+          path: ${{ runner.temp }}/elixir-test-build.tar
           if-no-files-found: error
           retention-days: 30
           overwrite: true
