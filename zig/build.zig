@@ -1,41 +1,5 @@
 const std = @import("std");
 
-const GeneratedArtifact = struct {
-    path: []const u8,
-    generator: []const u8,
-};
-
-const generated_zig_artifacts = [_]GeneratedArtifact{
-    .{ .path = "src/generated/protocol_opcodes.zig", .generator = "mix protocol.gen" },
-    .{ .path = "src/generated/protocol_schema_test.zig", .generator = "mix protocol.gen" },
-    .{ .path = "src/generated/protocol_command_size.zig", .generator = "mix protocol.gen" },
-    .{ .path = "src/generated/language_aliases.zig", .generator = "mix language_aliases.gen" },
-};
-
-fn ensureGeneratedZigArtifacts(b: *std.Build) void {
-    var missing: [generated_zig_artifacts.len]GeneratedArtifact = undefined;
-    var missing_count: usize = 0;
-
-    for (generated_zig_artifacts) |artifact| {
-        b.dependOnFileMetadata(b.path(artifact.path));
-        if (b.root.access(b.graph.io, artifact.path, .{})) |_| {} else |err| switch (err) {
-            error.FileNotFound => {
-                missing[missing_count] = artifact;
-                missing_count += 1;
-            },
-            else => std.debug.panic("failed to check for generated Zig build artifacts at {s}: {s}", .{ artifact.path, @errorName(err) }),
-        }
-    }
-
-    if (missing_count == 0) return;
-
-    std.debug.print("error: missing generated Zig build artifacts.\nRun the listed generator(s) from the repository root, then rerun `zig build` in `zig/`.\nMissing files:\n", .{});
-    for (missing[0..missing_count]) |artifact| {
-        std.debug.print("  - {s} (run `{s}`)\n", .{ artifact.path, artifact.generator });
-    }
-    std.process.exit(1);
-}
-
 /// Configure native helpers, parser tests, and the highlight benchmark.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -44,8 +8,6 @@ pub fn build(b: *std.Build) void {
     // Use LLVM code generation with bundled LLD for Linux x86_64 final links; leave other targets on Zig's default.
     // LLD alone crashes when paired with Zig 0.16's default x86_64 code generator.
     const use_lld: ?bool = if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) true else null;
-
-    ensureGeneratedZigArtifacts(b);
 
     // ── Tree-sitter static library ────────────────────────────────────────
     // Always optimize vendored C code — query compilation is 100x slower
