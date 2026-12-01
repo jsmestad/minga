@@ -584,10 +584,16 @@ defmodule MingaEditor.Commands.Editing do
   defp toggle_comment_range({state, _buf, nil}), do: state
 
   defp toggle_comment_range({state, buf, {start_line, end_line}}) do
-    filetype = Buffer.filetype(buf)
-    injection_ranges = Map.get(state.parser.injection_ranges, buf, [])
+    # The buffer answers from its own injected regions, carried through the edits since its last parse.
+    language = Buffer.language_at_line(buf, start_line)
 
-    prefix = resolve_comment_prefix(buf, start_line, filetype, injection_ranges)
+    prefix =
+      Minga.Editing.Comment.comment_prefix_in(
+        language_comment_token(Buffer.filetype(buf)),
+        language,
+        &language_comment_token/1
+      )
+
     raw = Buffer.content_on_lines(buf, start_line, end_line)
     lines = String.split(raw, "\n")
 
@@ -616,24 +622,6 @@ defmodule MingaEditor.Commands.Editing do
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
       state,
       "#{action} failed: #{inspect(reason)}"
-    )
-  end
-
-  @spec resolve_comment_prefix(pid(), non_neg_integer(), atom(), [map()]) :: String.t()
-  defp resolve_comment_prefix(_buf, _start_line, filetype, []) do
-    language_comment_token(filetype)
-    |> Minga.Editing.Comment.comment_prefix()
-  end
-
-  defp resolve_comment_prefix(buf, start_line, filetype, injection_ranges) do
-    byte_offset = Buffer.byte_offset_for_line(buf, start_line)
-    default_token = language_comment_token(filetype)
-
-    Minga.Editing.Comment.comment_prefix_at(
-      default_token,
-      byte_offset,
-      injection_ranges,
-      &language_comment_token/1
     )
   end
 
@@ -866,7 +854,6 @@ defmodule MingaEditor.Commands.Editing do
 
   @spec motion_line_target(state(), pid(), atom()) :: line_target()
   defp motion_line_target(state, buf, motion) do
-    state = Helpers.setup_for_motion(state, motion)
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
 

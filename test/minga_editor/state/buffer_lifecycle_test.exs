@@ -485,7 +485,14 @@ defmodule MingaEditor.State.BufferLifecycleTest do
         )
 
       parser =
-        ParserState.accept_injection_ranges(%ParserState{}, %{retired => []})
+        ParserState.accept_highlighting(
+          %ParserState{},
+          MingaEditor.State.Highlighting.put_highlight(
+            %MingaEditor.State.Highlighting{},
+            retired,
+            MingaEditor.UI.Highlight.new()
+          )
+        )
 
       info = %{
         source_buf: retired,
@@ -516,7 +523,7 @@ defmodule MingaEditor.State.BufferLifecycleTest do
       tab_bar = removed.shell_runtime.state.tab_bar
 
       assert removed.workspace.agent_ui.panel.prompt_buffer == nil
-      refute Map.has_key?(removed.parser.injection_ranges, retired)
+      refute Map.has_key?(removed.parser.highlighting.highlights, retired)
       assert removed.git.diff_views == %{}
 
       Enum.each(tab_bar.tabs, fn tab ->

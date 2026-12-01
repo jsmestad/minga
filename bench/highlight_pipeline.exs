@@ -18,9 +18,9 @@ defmodule Minga.Bench.HighlightPipeline do
       (#4477) and reports their work under `requests`; an edit itself computes neither.
     * Editor: a real Editor (`Minga.Test.EditorCase`, headless frontend, 140x50) with a real `Minga.Parser.Manager` on a `ReleaseSafe` parser and the storyboard `ParserRelay`. Each edit is typed as keys. It reports full hydrations and their reasons, resident rows emitted by operation, renders, parses, the candidate lines a parse result's restyle hashed (`:restyle_candidates`), render stage times and the time from the key to settled highlights, with wrapping off and on. A burst types 20 edits 50 ms apart and reports the time from the last key to settled highlights, how many parses ran and the deepest Editor mailbox seen. On `elixir_7000`, a fake language server attached to the buffer answers semantic token requests with about four tokens per line: `semantic_response` is a response that changes the tokens of two lines, `semantic_edit` the middle edit with tokens attached, `agent_write` an agent's write the buffer adopts that changes the middle edit's line; the first two also report the words of the buffer's semantic layer, which is what a changed layer sends to the renderer.
 
-  Settled means: the parser's `parse_complete` for the buffer's latest change sequence has reached the Editor
-  and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call to
-  the Editor after `parse_complete` reaches it is the barrier; no quiet period is used.
+  Settled means: the buffer's publication of its completed parse of its latest change sequence has reached the
+  Editor and the Editor has finished the renders it caused. The headless frontend renders synchronously, so a call
+  to the Editor after that publication reaches it is the barrier; no quiet period is used.
 
   The fixtures come from `bench/fixtures/highlight_fixtures.exs`; see its moduledoc for the edits.
 
@@ -564,7 +564,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   alias Minga.Bench.HighlightFixtures
   alias Minga.Buffer.Process, as: BufferProcess
-  alias Minga.Parser.Manager
+  alias Minga.Buffer.Syntax
+  alias Minga.Events.BufferSyntaxEvent
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.ParserRelay
 
@@ -704,8 +705,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp start(scenario, parser) do
     fixture = scenario.fixture
     name = :"highlight_pipeline_parser_#{System.unique_integer([:positive])}"
-    manager = ExUnit.Callbacks.start_supervised!({Manager, name: name, parser_path: parser})
-    :ok = Manager.subscribe(manager)
+
+    manager =
+      ExUnit.Callbacks.start_supervised!({Minga.Parser.Pool, name: name, parser_path: parser})
 
     # The buffer reads its text from `content`, and its file must exist at `file_path` for filetype and
     # parser registration to see a real file.
@@ -722,6 +724,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     ExUnit.Callbacks.start_supervised!(
       {ParserRelay, registry: ctx.events_registry, parser: manager}
     )
+
+    # The parser sends the buffer its syntax, and the buffer publishes it to the editor on its events registry.
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: ctx.events_registry)
 
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :wrap, scenario.wrap)
     {:ok, _} = BufferProcess.set_option(ctx.buffer, :autopair, false)
@@ -790,7 +795,9 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       env.fixture.content
       |> String.split("\n")
       |> Enum.with_index()
-      |> Enum.filter(fn {text, line} -> line >= @semantic_changed_from and byte_size(text) > 6 end)
+      |> Enum.filter(fn {text, line} ->
+        line >= @semantic_changed_from and byte_size(text) > 6
+      end)
       |> Enum.take(2)
       |> Enum.map(&elem(&1, 1))
 
@@ -811,6 +818,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
         send(server, {:data, nil})
         semantic_records!(env, "before the edit")
         sample = measure_edit(env, middle, false)
+
         # Positive control: the edit's count is only about tokens if they were attached throughout.
         semantic_records!(env, "after the edit and its undo")
         with_semantic_words(sample, env)
@@ -840,7 +848,10 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   # follow it like a keystroke.
   defp measure_agent_write(env, %{line: line}) do
     original = env.fixture.content
-    written = original |> String.split("\n") |> List.update_at(line, &("x" <> &1)) |> Enum.join("\n")
+
+    written =
+      original |> String.split("\n") |> List.update_at(line, &("x" <> &1)) |> Enum.join("\n")
+
     drain()
     sequence = current_sequence(env)
     started = System.monotonic_time()
@@ -952,7 +963,11 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
       encoding: :utf16
     }
 
-    synced = %Minga.LSP.DocumentSyncedEvent{context: context, semantic_token_legend: @semantic_legend}
+    synced = %Minga.LSP.DocumentSyncedEvent{
+      context: context,
+      semantic_token_legend: @semantic_legend
+    }
+
     send(env.ctx.editor, {:minga_event, :lsp_document_synced, synced})
 
     receive do
@@ -1013,7 +1028,11 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   end
 
   defp semantic_records!(env, moment) do
-    layer = env.ctx.editor |> :sys.get_state() |> then(& &1.lsp.semantic_tokens) |> Map.get(env.ctx.buffer)
+    layer =
+      env.ctx.editor
+      |> :sys.get_state()
+      |> then(& &1.lsp.semantic_tokens)
+      |> Map.get(env.ctx.buffer)
 
     unless layer && MingaEditor.UI.Highlight.SemanticLayer.any_records?(layer) do
       raise "#{env.fixture.name}: the buffer had no semantic tokens #{moment}; the semantic counts would prove nothing"
@@ -1086,16 +1105,16 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   # ── Settling ─────────────────────────────────────────────────────────────────
 
-  # Collects events until a parse_complete for `sequence` or later has reached the Editor and the Editor has
+  # Collects events until the buffer published its completed parse of `sequence` or later and the Editor has
   # rendered everything it caused. Returns the events in arrival order.
   defp settle(env, sequence) do
     deadline = System.monotonic_time(:millisecond) + @settle_timeout_ms
     events = collect_until_parsed(env, sequence, deadline, [])
 
-    # Every subscriber's copy of parse_complete was sent before the manager answers this call, and the Editor
-    # answers the next one only after handling its copy and rendering what it caused (headless renders
+    # The buffer answers a call only after it finished publishing, so the Editor's copy of the publication is queued
+    # by then. The Editor answers the next call only after handling it and rendering what it caused (headless renders
     # synchronously), so every telemetry event of the edit is already in this mailbox.
-    sync_manager(env.manager)
+    _ = BufferProcess.sync_revision(env.ctx.buffer)
     sync_editor(env.ctx.editor)
     Enum.reverse(collect_available(events))
   end
@@ -1105,18 +1124,36 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     buffer = env.ctx.buffer
 
     receive do
-      {:minga_highlight, {:buffer_event, ^buffer, correlation, :parse_complete}} ->
-        acc = [{:parse_complete, System.monotonic_time(), correlation.sequence} | acc]
+      {:minga_event, :buffer_syntax_changed, %BufferSyntaxEvent{buffer: ^buffer} = event} =
+          message ->
+        acc = record(message, acc)
 
-        if correlation.sequence >= sequence and correlation.sequence >= current_sequence(env),
-          do: acc,
-          else: collect_until_parsed(env, sequence, deadline, acc)
+        case completed_sequence(event.syntax) do
+          nil ->
+            collect_until_parsed(env, sequence, deadline, acc)
+
+          parsed ->
+            acc = [{:parse_complete, System.monotonic_time(), parsed} | acc]
+
+            if parsed >= sequence and parsed >= current_sequence(env),
+              do: acc,
+              else: collect_until_parsed(env, sequence, deadline, acc)
+        end
 
       message ->
         collect_until_parsed(env, sequence, deadline, record(message, acc))
     after
       remaining ->
-        raise "no parse_complete for sequence #{sequence} within #{@settle_timeout_ms} ms"
+        raise "no completed parse for sequence #{sequence} within #{@settle_timeout_ms} ms"
+    end
+  end
+
+  # The buffer publishes once when a parse completes, settled on that parse.
+  @spec completed_sequence(Syntax.t()) :: non_neg_integer() | nil
+  defp completed_sequence(syntax) do
+    case {Syntax.parse_settled?(syntax), Syntax.completed(syntax)} do
+      {true, {_generation, _version, parsed}} -> parsed
+      _not_settled -> nil
     end
   end
 
@@ -1131,8 +1168,8 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp record({:bench_telemetry, event, at, measurements, metadata}, acc),
     do: [{:tel, event, at, measurements, metadata} | acc]
 
-  defp record({:minga_highlight, {:buffer_event, _buffer, _correlation, {kind, _payload}}}, acc),
-    do: [{:parser_event, kind, System.monotonic_time()} | acc]
+  defp record({:minga_event, :buffer_syntax_changed, _event}, acc),
+    do: [{:syntax_published, System.monotonic_time()} | acc]
 
   defp record(_other, acc), do: acc
 
@@ -1140,6 +1177,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
     receive do
       {:bench_telemetry, _, _, _, _} -> drain()
       {:minga_highlight, _} -> drain()
+      {:minga_event, :buffer_syntax_changed, _} -> drain()
     after
       0 -> :ok
     end
@@ -1152,8 +1190,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
   defp keys(env, sequence), do: EditorCase.send_keys_async(env.ctx, sequence)
 
-  # Cheap calls as barriers: `:sys.get_state/1` would copy a large Editor state into this process every time.
-  defp sync_manager(manager), do: Manager.available?(manager) && :ok
+  # A cheap call as a barrier: `:sys.get_state/1` would copy a large Editor state into this process every time.
   defp sync_editor(editor), do: GenServer.call(editor, :api_mode, 60_000) && :ok
 
   defp verify_content(env, expected, edit) do
@@ -1189,7 +1226,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
 
     spans_at =
       Enum.find_value(events, fn
-        {:parser_event, :highlight_line_spans, at} -> at
+        {:syntax_published, at} -> at
         _other -> nil
       end)
 
@@ -1229,7 +1266,7 @@ defmodule Minga.Bench.HighlightPipeline.Editor do
   defp sum_rows(work),
     do: work |> Enum.map(fn {_op, m} -> Map.get(m, :rows_emitted, 0) end) |> Enum.sum()
 
-  # The last render after the parse completed, or the arrival of parse_complete when nothing rendered after it.
+  # The last render after the parse completed, or the arrival of its completion when nothing rendered after it.
   # A semantic token response has no parse, so its last render settles it.
   defp settled_time(events) do
     renders = for {:tel, [:minga, :render, :pipeline, :stop], at, _m, _meta} <- events, do: at

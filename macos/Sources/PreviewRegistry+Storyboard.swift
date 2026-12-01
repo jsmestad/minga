@@ -71,6 +71,7 @@ enum StoryboardCapture {
         case malformed(String)
         case rejected(String)
         case notPresented(String)
+        case system(step: String, Error)
         case gridMismatch(scenario: String, size: String, expected: String, measured: String)
         case promptFitMismatch(scenario: String, size: String, expected: String, measured: String)
         case promptPaneWidthMismatch(scenario: String, size: String, expected: Int, measured: Int?)
@@ -81,6 +82,8 @@ enum StoryboardCapture {
             case .malformed(let message): message
             case .rejected(let message): message
             case .notPresented(let message): message
+            case let .system(step, error):
+                "\(step) failed: \(error) (\((error as NSError).domain) \((error as NSError).code))"
             case let .gridMismatch(scenario, size, expected, measured):
                 "\(scenario) at \(size) pt: the transcript was laid out in \(expected), but this window reports \(measured). Update test/storyboard/macos_geometry.json."
             case let .promptFitMismatch(scenario, size, expected, measured):
@@ -250,6 +253,7 @@ enum StoryboardCapture {
             (try await settledPNG(window: window, host: host), nil)
         }
         let export = exportJSON(transcript: transcript, window: window, host: host, parts: recorder.frames,
+                                folds: foldSummaryFrames(presented.geometry?.foldSummaries ?? [], view: view, window: window),
                                 pixels: StoryboardPixels(png: png, scale: window.backingScaleFactor),
                                 scale: window.backingScaleFactor, fontManager: fontManager,
                                 snapshot: presented.snapshot, nativeTooltip: nativeTooltip)
@@ -427,7 +431,11 @@ enum StoryboardCapture {
                 let image = try await captureWindow(windowID: popup.windowID, width: Int(bounds.width * scale),
                                                     height: Int(bounds.height * scale))
                 let request = VNRecognizeTextRequest()
-                try VNImageRequestHandler(cgImage: image).perform([request])
+                do {
+                    try VNImageRequestHandler(cgImage: image).perform([request])
+                } catch {
+                    throw Failure.system(step: "Vision text recognition of the native tooltip", error)
+                }
                 let words = request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ") ?? ""
                 let text = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 observedText.insert(text)
@@ -553,7 +561,7 @@ enum StoryboardCapture {
     }
 
     private nonisolated static func shareablePopups(excluding editorID: CGWindowID) async throws -> [(windowID: CGWindowID, frame: CGRect)] {
-        let content = try await SCShareableContent.currentProcess
+        let content = try await shareableContent()
         return content.windows.compactMap { window in
             window.windowID == editorID ? nil : (window.windowID, window.frame)
         }
@@ -562,7 +570,7 @@ enum StoryboardCapture {
     /// The window as the compositor draws it, Metal editor included. PreviewHost's own capture transport stays private
     /// to its delegate, so the chrome preview evidence can share it between revisions unchanged.
     private nonisolated static func captureWindow(windowID: CGWindowID, width: Int, height: Int) async throws -> CGImage {
-        let content = try await SCShareableContent.currentProcess
+        let content = try await shareableContent()
         guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
             throw Failure.notPresented("the storyboard window is not shareable with ScreenCaptureKit")
         }
@@ -571,8 +579,22 @@ enum StoryboardCapture {
         configuration.height = height
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
-        return try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        // Compare frames in a fixed color space, not the connected display's profile.
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        do {
+            return try await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        } catch {
+            throw Failure.system(step: "ScreenCaptureKit capture of window \(windowID)", error)
+        }
+    }
+
+    private nonisolated static func shareableContent() async throws -> SCShareableContent {
+        do {
+            return try await SCShareableContent.currentProcess
+        } catch {
+            throw Failure.system(step: "ScreenCaptureKit shareable content of PreviewHost", error)
+        }
     }
 
     /// The surface and every ink under each part that shows text. A part can hold an icon and words; each ink is
@@ -597,6 +619,49 @@ enum StoryboardCapture {
                   let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
                                              singleInk: singleInk) else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
+        }
+    }
+
+    /// A closed fold's capsule, closer and count as the renderer drew them, in window points with a top-left origin. Metal
+    /// draws them, so no view can tag them with `anatomyPart`; the renderer reports them with the frame's other geometry.
+    /// Only a decoration fold has a count, so its capsule is marked for the audit.
+    private struct FoldSummaryFrame {
+        let capsule: CGRect
+        let capsuleText: String
+        let decoration: Bool
+        let closer: CGRect?
+        let closerText: String?
+        let count: CGRect?
+        let countText: String?
+    }
+
+    private static func foldSummaryFrames(_ summaries: [PresentedEditorGeometry.FoldSummary], view: NSView,
+                                          window: NSWindow) -> [FoldSummaryFrame] {
+        func inWindow(_ rect: CGRect) -> CGRect {
+            let base = view.convert(rect, to: nil)
+            return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
+        }
+        return summaries.map {
+            FoldSummaryFrame(capsule: inWindow($0.capsule), capsuleText: $0.capsuleText, decoration: $0.decoration,
+                             closer: $0.closer.map(inWindow), closerText: $0.closerText,
+                             count: $0.count.map(inWindow), countText: $0.countText)
+        }
+    }
+
+    /// The capsule's glyph on its fill and the count's words on the editor, each sampled as its own part. The glyph is
+    /// sampled in the capsule's middle cell, clear of the pill's rounded ends, as the mode pill is sampled at its label.
+    private static func foldSamples(_ folds: [FoldSummaryFrame], pixels: StoryboardPixels?) -> [[String: Any]] {
+        guard let pixels else { return [] }
+        return folds.flatMap { fold -> [[String: Any]] in
+            var samples: [[String: Any]] = []
+            let glyph = fold.capsule.insetBy(dx: fold.capsule.width / 3, dy: 0)
+            if let sample = pixels.sample(glyph, singleInk: true) {
+                samples.append(["part": "editor.foldCapsule", "text": fold.capsuleText, "inks": sample.inks, "bg": sample.bg])
+            }
+            if let count = fold.count, let text = fold.countText, let sample = pixels.sample(count) {
+                samples.append(["part": "editor.foldCount", "text": text, "inks": sample.inks, "bg": sample.bg])
+            }
+            return samples
         }
     }
 
@@ -626,8 +691,8 @@ enum StoryboardCapture {
                 return []
             }
             var firstSourceRow = true
-            return surface.visibleRowRange.enumerated().compactMap { offset, index in
-                guard let row = surface.content.rowStore.row(at: index), row.showsSourceText else { return nil }
+            return surface.content.presentedRows(visibleRanks: surface.visibleRanks).rows.enumerated().compactMap { offset, row in
+                guard row.showsSourceText else { return nil }
                 let pin = firstSourceRow
                 firstSourceRow = false
                 guard let mark = authored.region(at: row.bufLine, pin: pin, continuation: row.rowType == .wrapContinuation) else {
@@ -641,12 +706,13 @@ enum StoryboardCapture {
 
     /// The accessibility tree as a flat list in document order, frames in window points with a top-left origin, rounded to half a point.
     private static func exportJSON(transcript: Transcript, window: NSWindow, host: NSView, parts: [AnatomyPartFrame],
-                                   pixels: StoryboardPixels?, scale: CGFloat, fontManager: FontManager,
+                                   folds: [FoldSummaryFrame], pixels: StoryboardPixels?, scale: CGFloat, fontManager: FontManager,
                                    snapshot: CommittedEditorSnapshot, nativeTooltip: NativeTooltip?) -> Data {
         var elements: [[String: Any]] = []
         walk(host, depth: 0, window: window, into: &elements)
         // Sample visible editor and breadcrumb ink, not the overlaid panel's fill or text.
         // Retain the Act menu's transparent corners and shadow in the editor sample.
+        // A fold's capsule is measured as its own part: its fill and glyph are not code text.
         let covered = parts.flatMap { part -> [CGRect] in
             switch part.name {
             case "picker.panel", "hover.panel":
@@ -656,7 +722,7 @@ enum StoryboardCapture {
             default:
                 []
             }
-        }
+        } + folds.map(\.capsule)
         var measured: [[String: Any]] = parts.filter { $0.name != "picker.panel" }.map { part in
             var entry: [String: Any] = [
                 "part": part.name,
@@ -665,6 +731,19 @@ enum StoryboardCapture {
             if let text = part.text { entry["text"] = text }
             if let baseline = part.baseline { entry["baseline"] = half(baseline) }
             return entry
+        }
+        for fold in folds {
+            let tail: [(String, CGRect?, String?)] = [("editor.foldCapsule", fold.capsule, fold.capsuleText),
+                                                      ("editor.foldCloser", fold.closer, fold.closerText),
+                                                      ("editor.foldCount", fold.count, fold.countText)]
+            for case let (name, frame?, text?) in tail {
+                var entry: [String: Any] = [
+                    "part": name, "text": text,
+                    "frame": [half(frame.minX), half(frame.minY), half(frame.width), half(frame.height)],
+                ]
+                if name == "editor.foldCapsule", fold.decoration { entry["fold"] = "decoration" }
+                measured.append(entry)
+            }
         }
         if let tooltip = nativeTooltip {
             let frame = tooltip.frame
@@ -691,7 +770,7 @@ enum StoryboardCapture {
             "elements": elements,
             // Colours read from the pixels, for the layout audit's contrast rule. Not part of the baseline: antialiasing
             // can move a sampled colour by a step between runners.
-            "samples": samples(parts, pixels: pixels, covered: covered),
+            "samples": samples(parts, pixels: pixels, covered: covered) + foldSamples(folds, pixels: pixels),
             "code": code(elements, pixels: pixels, covered: covered),
         ]
         let marks = authorship(snapshot)

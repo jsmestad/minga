@@ -101,9 +101,9 @@ func (m Model) renderAgentComposerWithLimit(chat protocol.AgentChat, width, budg
 	}
 	window, committed := m.windows[protocol.AgentPromptWindowID]
 	start := m.presentationSourceStart(window, placement.rows)
-	var painted []protocol.WindowRow
+	var painted presentedRows
 	if committed {
-		painted = m.windowRowRange(window, start, placement.rows)
+		painted = m.windowVisibleRows(window, start, placement.rows)
 	}
 	for index := range placement.rows {
 		prefix := strings.Repeat(" ", placement.prefix)
@@ -112,8 +112,8 @@ func (m Model) renderAgentComposerWithLimit(chat protocol.AgentChat, width, budg
 		}
 		text := ""
 		if committed {
-			if row, ok := rowAt(painted, start, start+index); ok {
-				text = m.renderRowAt(window, row, start+index, index, placement.width, false, 0, nil, "")
+			if row, ok := painted.row(index); ok {
+				text = m.renderRowAt(window, row, painted.index(index), index, placement.width, false, 0, nil, "")
 				if index == 0 && row.Text == "" && chat.Prompt == "" {
 					text = lipgloss.NewStyle().Foreground(p.AgentInputPlaceholder()).Background(bg).Italic(true).Render(fit("Ask Minga to edit, explain, search, or run tools", placement.width))
 				}
@@ -443,8 +443,7 @@ func (m Model) agentPromptTextTargetAt(screenX, screenY int, captured bool) (edi
 		return editorTextTarget{}, false
 	}
 	localRow := clampInt(y-p.row, 0, p.rows-1)
-	source := m.presentationSourceStart(window, p.rows) + localRow
-	row, exists := m.windowRow(window, source)
+	row, source, exists := m.windowVisibleRow(window, m.presentationSourceStart(window, p.rows)+localRow)
 	if !exists || row.ID == 0 {
 		return editorTextTarget{}, false
 	}

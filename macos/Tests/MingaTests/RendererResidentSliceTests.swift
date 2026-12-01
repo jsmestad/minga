@@ -79,8 +79,8 @@ struct RendererResidentSliceTests {
         )
 
         #expect(content.wrappedResidentAnchor == anchor)
-        #expect(surface.visibleRowRange == anchor..<fixture.rows.count)
-        #expect(prepared.range == surface.visibleRowRange)
+        #expect(surface.visibleRanks == anchor..<fixture.rows.count)
+        #expect(prepared.visibleRanks == surface.visibleRanks)
         #expect(prepared.commands.map(\.rowIndex) == (anchor..<fixture.rows.count).map { UInt32($0) })
         #expect(prepared.commands.first?.presentationRow == 0)
         #expect(prepared.commands.first?.row.rowType == .wrapContinuation)
@@ -95,10 +95,10 @@ struct RendererResidentSliceTests {
         #expect(presented.residentSemanticRows.first?.diagnostics.first?.severity == .error)
         #expect(presented.residentSemanticRows.last?.annotations.map(\.text) == ["last"])
         #expect(CoreTextMetalRenderer.projectedSelection(
-            semantics.selection, visibleStart: anchor, visibleRows: Int(fixture.fittedRows)
+            semantics.selection, hiddenRows: .empty, visibleStart: anchor, visibleRows: Int(fixture.fittedRows)
         )?.startRow == 0)
         #expect(ax.value == (earlierSourceLine ? "row 3row 4\nrow 5\nrow 6" : "row 6row 7row 8"))
-        #expect(ax.rows.map(\.absoluteRow) == Array(prepared.range))
+        #expect(ax.rows.map(\.absoluteRow) == Array(prepared.visibleRanks))
         #expect(ax.hasSelection)
     }
 
@@ -131,10 +131,10 @@ struct RendererResidentSliceTests {
         let smallSlice = RendererSignposts.visibleSlice(for: small, fallbackVisibleRows: 40)
         let largeSlice = RendererSignposts.visibleSlice(for: large, fallbackVisibleRows: 40)
 
-        #expect(smallSlice.range == 2_001..<2_045)
-        #expect(largeSlice.range == smallSlice.range)
-        #expect(RendererSignposts.gutterRange(for: smallGutter, slice: smallSlice) == smallSlice.range)
-        #expect(RendererSignposts.gutterRange(for: largeGutter, slice: largeSlice) == largeSlice.range)
+        #expect(smallSlice.visibleRanks == 2_001..<2_045)
+        #expect(largeSlice.visibleRanks == smallSlice.visibleRanks)
+        #expect(RendererSignposts.gutterRange(for: smallGutter, slice: smallSlice) == smallSlice.visibleRanks)
+        #expect(RendererSignposts.gutterRange(for: largeGutter, slice: largeSlice) == largeSlice.visibleRanks)
         #expect(large.cursorRow == 0)
         #expect(large.selection?.startRow == 0)
         #expect(large.lineAnnotations[0].row == 0)
@@ -313,7 +313,7 @@ struct RendererResidentSliceTests {
     func viewportLocalOverlayCoordinates() throws {
         let resident = try content(rowCount: 65_536, visibleStart: 50_000, visibleRows: 40, visualOffset: 3)
         let slice = RendererSignposts.visibleSlice(for: resident, fallbackVisibleRows: 40)
-        #expect(slice.visibleStartIndex == 50_003)
+        #expect(slice.originRank == 50_003)
 
         let gutters = [UInt16(1): gutter(entries: [])]
         let cursor = try #require(CoreTextMetalRenderer.resolveCursor(
@@ -357,7 +357,7 @@ struct RendererResidentSliceTests {
         )
 
         let slice = RendererSignposts.visibleSlice(for: content, fallbackVisibleRows: 2, overscanRows: 0)
-        #expect(slice.visibleStartIndex == 1)
+        #expect(slice.originRank == 1)
         #expect(slice.rows.map(\.rowId) == [2, 3])
         #expect(slice.overscanBeforeRows == 0)
     }
@@ -369,12 +369,12 @@ struct RendererResidentSliceTests {
             let prepared = ResidentRenderPreparation.prepare(content: resident, fallbackVisibleRows: 40, overscanRows: 2, localOffsetRows: offsetRows)
             let firstVisible = Int((2_000 + offsetRows).rounded(.down))
             let endVisible = Int((2_040 + offsetRows).rounded(.up))
-            #expect(prepared.range == (firstVisible - 2)..<(endVisible + 2))
+            #expect(prepared.visibleRanks == (firstVisible - 2)..<(endVisible + 2))
             #expect(prepared.counters.rowsVisited <= 45)
             #expect(prepared.commands.first?.presentationRow == firstVisible - 2 - 2_000)
             #expect(prepared.commands.last?.gutterBufferLine == UInt32(endVisible + 1))
             let slice = RendererSignposts.rowSlice(for: prepared)
-            #expect(slice.overscanBeforeRows == 2_000 - prepared.range.lowerBound)
+            #expect(slice.overscanBeforeRows == 2_000 - prepared.visibleRanks.lowerBound)
         }
     }
 
@@ -423,15 +423,15 @@ struct RendererResidentSliceTests {
     @Test("resident selection projects continuation edges into a local slice")
     func residentSelectionProjection() throws {
         let selection = GUIResidentSelection(type: .char, startRow: 2, startCol: 7, endRow: 12, endCol: 3)
-        let projected = try #require(CoreTextMetalRenderer.projectedSelection(selection, visibleStart: 5, visibleRows: 4))
+        let projected = try #require(CoreTextMetalRenderer.projectedSelection(selection, hiddenRows: .empty, visibleStart: 5, visibleRows: 4))
         #expect(projected.startRow == 0)
         #expect(projected.startCol == nil)
         #expect(projected.endRow == 3)
         #expect(projected.endCol == nil)
-        #expect(CoreTextMetalRenderer.projectedSelection(selection, visibleStart: 20, visibleRows: 4) == nil)
+        #expect(CoreTextMetalRenderer.projectedSelection(selection, hiddenRows: .empty, visibleStart: 20, visibleRows: 4) == nil)
 
         let block = GUIResidentSelection(type: .block, startRow: 2, startCol: 3, endRow: 12, endCol: 7)
-        let clippedBlock = try #require(CoreTextMetalRenderer.projectedSelection(block, visibleStart: 5, visibleRows: 4))
+        let clippedBlock = try #require(CoreTextMetalRenderer.projectedSelection(block, hiddenRows: .empty, visibleStart: 5, visibleRows: 4))
         #expect(clippedBlock.startRow == 0)
         #expect(clippedBlock.endRow == 3)
         #expect(clippedBlock.startCol == 3)
@@ -480,7 +480,7 @@ struct RendererResidentSliceTests {
         #expect(semanticRow.annotations.map(\.text) == ["hint 0", "hint 1", "hint 2", "hint 3", "hint 4"])
         #expect(semanticRow.diagnostics.map(\.severity) == [.error])
         #expect(presented.residentSemanticSlice?.cursorline?.row == 4)
-        #expect(CoreTextMetalRenderer.projectedSelection(semantics.selection, visibleStart: 3, visibleRows: 3)?.startRow == 1)
+        #expect(CoreTextMetalRenderer.projectedSelection(semantics.selection, hiddenRows: .empty, visibleStart: 3, visibleRows: 3)?.startRow == 1)
         #expect(CoreTextMetalRenderer.resolveCursor(preparedSurfaces: [presented], activeWindowId: 1, cellW: 8, displayCellH: 20, scale: 1, gutterLeftMarginPx: 0, gutterPaddingPx: 0)?.y == 80)
         #expect(CoreTextMetalRenderer.atlasSlotDemand(
             frameState: FrameState(cols: 12, rows: 3), preparedSurfaces: [presented]

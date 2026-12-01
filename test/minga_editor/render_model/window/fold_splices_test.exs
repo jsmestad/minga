@@ -4,95 +4,43 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
 
   alias MingaEditor.RenderModel.Window.FoldSplices
 
-  # The model of a resident store: one row per visible line, and one header row per closed fold. A line is
-  # known by an identity that survives edits, as a row id does.
-  defp rows(lines, folds) do
-    starts = Map.new(folds)
+  # The model of a resident store: one group of rows per source line, hidden or not, known by an identity that
+  # survives edits, as a row id does, and by what it shows, which changes when the line's head or virtual lines do.
 
-    hidden =
-      for {first, last} <- folds, line <- (first + 1)..last//1, into: MapSet.new(), do: line
+  # Applies line splices to the old groups, reading the groups each splice inserts from the new document at their
+  # current lines.
+  defp apply_splices(old_groups, splices, new_groups) do
+    {groups, _shift} =
+      Enum.reduce(splices, {old_groups, 0}, fn {start, delete_count, insert_count},
+                                               {groups, shift} ->
+        inserted = Enum.slice(new_groups, start + shift, insert_count)
 
-    lines
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {id, line} ->
-      cond do
-        MapSet.member?(hidden, line) -> []
-        Map.has_key?(starts, line) -> [{:fold, id, starts[line] - line + 1}]
-        true -> [{:line, id}]
-      end
-    end)
-  end
-
-  # The first rank of the group that holds a line: a hidden line resolves to its fold's header.
-  defp rank(line, folds) do
-    group_first =
-      Enum.find_value(folds, line, fn {first, last} ->
-        if line > first and line <= last, do: first
+        {Enum.take(groups, start + shift) ++
+           inserted ++ Enum.drop(groups, start + shift + delete_count),
+         shift + insert_count - delete_count}
       end)
 
-    hidden_before =
-      Enum.sum_by(folds, fn {first, last} -> max(min(last, group_first - 1) - first, 0) end)
-
-    group_first - hidden_before
+    groups
   end
 
-  defp apply_splices(old_rows, splices, old_folds, new_lines, new_folds) do
-    {rows, _shift, _line_shift} =
-      Enum.reduce(splices, {old_rows, 0, 0}, fn {start, delete_count, insert_count},
-                                                {rows, shift, line_shift} ->
-        first = rank(start, old_folds)
-        past = rank(start + delete_count, old_folds)
-        new_first = start + line_shift
+  # The document after the edits: every inserted line gets a new identity. `changed` are lines before the edits whose
+  # groups now show something else.
+  defp apply_edits(line_count, splices, changed) do
+    old =
+      for line <- 0..(line_count - 1)//1,
+          do: {line, if(line in changed, do: :changed, else: :same)}
 
-        inserted =
-          new_lines
-          |> rows(new_folds)
-          |> Enum.zip(row_lines(new_lines, new_folds))
-          |> Enum.filter(fn {_row, line} ->
-            line >= new_first and line < new_first + insert_count
-          end)
-          |> Enum.map(&elem(&1, 0))
+    {groups, _shift, _fresh} =
+      Enum.reduce(splices, {old, 0, 1000}, fn {start, delete_count, insert_count},
+                                              {groups, shift, fresh} ->
+        inserted = for id <- fresh..(fresh + insert_count - 1)//1, do: {id, :same}
 
-        {List.flatten([Enum.take(rows, first + shift), inserted, Enum.drop(rows, past + shift)]),
-         shift + length(inserted) - (past - first), line_shift + insert_count - delete_count}
-      end)
-
-    rows
-  end
-
-  # The line each row of `rows/2` starts at.
-  defp row_lines(lines, folds) do
-    hidden =
-      for {first, last} <- folds, line <- (first + 1)..last//1, into: MapSet.new(), do: line
-
-    for line <- 0..(length(lines) - 1)//1, not MapSet.member?(hidden, line), do: line
-  end
-
-  defp apply_edits(lines, splices, fresh) do
-    {lines, _shift, _fresh} =
-      Enum.reduce(splices, {lines, 0, fresh}, fn {start, delete_count, insert_count},
-                                                 {lines, shift, fresh} ->
-        inserted = Enum.to_list(fresh..(fresh + insert_count - 1)//1)
-
-        {Enum.take(lines, start + shift) ++
-           inserted ++ Enum.drop(lines, start + shift + delete_count),
+        {Enum.take(groups, start + shift) ++
+           inserted ++ Enum.drop(groups, start + shift + delete_count),
          shift + insert_count - delete_count, fresh + insert_count}
       end)
 
-    lines
-  end
-
-  defp folds_gen(line_count) do
-    gen all(cuts <- list_of(integer(0..max(line_count - 1, 0)//1), max_length: 8)) do
-      cuts
-      |> Enum.uniq()
-      |> Enum.sort()
-      |> Enum.chunk_every(2)
-      |> Enum.flat_map(fn
-        [first, last] -> [{first, last}]
-        _ -> []
-      end)
-    end
+    groups
   end
 
   defp edits_gen(line_count) do
@@ -133,20 +81,32 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
     |> Enum.reverse()
   end
 
-  property "the merged splices turn the old rows into the rows of a fresh build" do
+  # Lines an edit does not remove, as `RowLayout.store_changed_lines/3` reports them.
+  defp changed_gen(line_count, edits) do
+    gen all(lines <- list_of(integer(0..(line_count - 1)), max_length: 6)) do
+      lines
+      |> Enum.reject(fn line ->
+        Enum.any?(edits, fn {start, delete_count, _} ->
+          line >= start and line < start + delete_count
+        end)
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
+    end
+  end
+
+  property "the merged splices turn the old groups into the groups of a fresh build" do
     check all(
             line_count <- integer(1..40),
-            old_folds <- folds_gen(line_count),
             edits <- edits_gen(line_count),
-            new_lines = apply_edits(Enum.to_list(0..(line_count - 1)), edits, 1000),
-            new_folds <- folds_gen(length(new_lines)),
+            changed <- changed_gen(line_count, edits),
             max_runs: 500
           ) do
-      old_lines = Enum.to_list(0..(line_count - 1))
-      splices = FoldSplices.merge(edits, old_folds, new_folds)
+      old = apply_edits(line_count, [], [])
+      new = apply_edits(line_count, edits, changed)
+      splices = FoldSplices.merge(edits, changed)
 
-      assert apply_splices(rows(old_lines, old_folds), splices, old_folds, new_lines, new_folds) ==
-               rows(new_lines, new_folds)
+      assert apply_splices(old, splices, new) == new
 
       # Ascending, with an untouched line between two splices.
       for [{start, delete_count, _}, {next_start, _, _}] <-
@@ -156,32 +116,42 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
     end
   end
 
-  describe "line_splices/2" do
-    test "an edit that reaches a fold is reported as the edit, and the fold's other lines as placed again" do
-      # `dd` on line 9 joins it with line 10, the first line of a fold over lines 10 to 20.
-      merged = FoldSplices.merge([{9, 2, 1}], [{10, 20}], [{9, 19}])
-      assert merged == [{9, 12, 11}]
+  describe "merge/2" do
+    test "no edit and no changed line is no splice" do
+      assert FoldSplices.merge([], []) == []
+    end
 
-      assert FoldSplices.line_splices(merged, [{9, 2, 1}]) == [{9, 2, 1}, {11, 10, 10}]
+    test "a fold that closes or opens is an in-place splice of its first line" do
+      assert FoldSplices.merge([], [10]) == [{10, 1, 1}]
+    end
+
+    test "an edit inside a closed fold is the edit, and the fold's resized header an in-place splice" do
+      assert FoldSplices.merge([{15, 1, 2}], [10]) == [{10, 1, 1}, {15, 1, 2}]
+    end
+
+    test "a changed line that touches an edit shares its splice" do
+      assert FoldSplices.merge([{9, 2, 1}], [11]) == [{9, 3, 2}]
+
+      assert FoldSplices.merge([{9, 2, 1}, {30, 1, 1}], [8, 20]) == [
+               {8, 3, 2},
+               {20, 1, 1},
+               {30, 1, 1}
+             ]
+    end
+  end
+
+  describe "line_splices/2" do
+    test "a changed line joined to an edit is reported as placed again" do
+      merged = FoldSplices.merge([{9, 2, 1}], [11])
+      assert FoldSplices.line_splices(merged, [{9, 2, 1}]) == [{9, 2, 1}, {11, 1, 1}]
     end
 
     test "a fold that only closes or opens removes no line" do
-      merged = FoldSplices.merge([], [], [{10, 30}])
-      assert FoldSplices.line_splices(merged, []) == [{10, 21, 21}]
+      merged = FoldSplices.merge([], [10])
+      assert FoldSplices.line_splices(merged, []) == [{10, 1, 1}]
     end
 
-    test "an edit in the middle of a fold keeps the lines on both sides of it" do
-      merged = FoldSplices.merge([{15, 1, 3}], [{10, 20}], [{10, 22}])
-      assert merged == [{10, 11, 13}]
-
-      assert FoldSplices.line_splices(merged, [{15, 1, 3}]) == [
-               {10, 5, 5},
-               {15, 1, 3},
-               {16, 5, 5}
-             ]
-    end
-
-    test "splices that touch no fold are returned as they are" do
+    test "splices that join nothing are returned as they are" do
       assert FoldSplices.line_splices([{3, 1, 2}, {40, 2, 2}], [{3, 1, 2}, {40, 2, 2}]) == [
                {3, 1, 2},
                {40, 2, 2}
@@ -191,15 +161,13 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
     property "the line splices add and remove the same lines as the merged ones, and name every edit" do
       check all(
               line_count <- integer(1..40),
-              old_folds <- folds_gen(line_count),
               generated <- edits_gen(line_count),
               # A buffer edit always replaces at least the line it starts on.
               edits = Enum.filter(generated, fn {_start, removed, _added} -> removed > 0 end),
-              new_lines = apply_edits(Enum.to_list(0..(line_count - 1)), edits, 1000),
-              new_folds <- folds_gen(length(new_lines)),
+              changed <- changed_gen(line_count, edits),
               max_runs: 300
             ) do
-        merged = FoldSplices.merge(edits, old_folds, new_folds)
+        merged = FoldSplices.merge(edits, changed)
         lines = FoldSplices.line_splices(merged, edits)
 
         net = fn splices ->
@@ -216,37 +184,6 @@ defmodule MingaEditor.RenderModel.Window.FoldSplicesTest do
 
         assert Enum.all?(edits, &(&1 in lines))
       end
-    end
-  end
-
-  describe "merge/3" do
-    test "no edit and no fold change is no splice" do
-      assert FoldSplices.merge([], [{3, 9}], [{3, 9}]) == []
-    end
-
-    test "closing a fold replaces exactly the lines it covers" do
-      assert FoldSplices.merge([], [], [{10, 30}]) == [{10, 21, 21}]
-    end
-
-    test "opening one of two folds leaves the other alone" do
-      assert FoldSplices.merge([], [{2, 5}, {40, 60}], [{40, 60}]) == [{2, 4, 4}]
-    end
-
-    test "a fold that an edit above it only moved is left alone" do
-      assert FoldSplices.merge([{0, 0, 3}], [{10, 20}], [{13, 23}]) == [{0, 0, 3}]
-    end
-
-    test "an edit inside a closed fold rebuilds the whole fold, with its new length" do
-      # One line is added among the hidden lines, so the fold now covers one more line.
-      assert FoldSplices.merge([{15, 0, 1}], [{10, 20}], [{10, 21}]) == [{10, 11, 12}]
-    end
-
-    test "an edit that reaches into a fold from above takes the whole fold" do
-      assert FoldSplices.merge([{8, 4, 4}], [{10, 20}], [{10, 20}]) == [{8, 13, 13}]
-    end
-
-    test "a fold that grows over the next lines rebuilds the old and the new range together" do
-      assert FoldSplices.merge([], [{10, 14}], [{10, 15}]) == [{10, 6, 6}]
     end
   end
 end

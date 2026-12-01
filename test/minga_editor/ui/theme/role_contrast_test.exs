@@ -77,6 +77,30 @@ defmodule MingaEditor.UI.Theme.RoleContrastTest do
     assert failures == [], Enum.join(failures, "\n")
   end
 
+  # The closed mark sits on the editor background and the open mark on the cursor line; the count is muted text.
+  test "a fold's gutter mark, capsule and count reach their contrast targets in every theme" do
+    glyph = Tokens.contrast_target(:glyph)
+    text = Tokens.contrast_target(:text)
+
+    failures =
+      for module <- @theme_modules,
+          theme = module.theme(),
+          colors = Theme.fold_summary_colors(theme),
+          {what, ratio, target} <- [
+            {"fold mark", contrast(theme.gutter.fold_fg, theme.editor.bg), glyph},
+            {"fold mark on the cursor line",
+             contrast(theme.gutter.fold_fg, theme.editor.cursorline_bg || theme.editor.bg),
+             glyph},
+            {"capsule ellipsis", contrast(colors.capsule_fg, colors.capsule_bg), glyph},
+            {"count", contrast(colors.count_fg, theme.editor.bg), text}
+          ],
+          ratio < target do
+        "#{theme.name}: #{what} #{Float.round(ratio, 2)} < #{target}"
+      end
+
+    assert failures == [], Enum.join(failures, "\n")
+  end
+
   test "Latte Normal mode text reaches the text contrast target on its pill" do
     {ink, fill} = Theme.CatppuccinLatte.theme().modeline.mode_colors.normal
     assert contrast(ink, fill) >= Tokens.contrast_target(:text)

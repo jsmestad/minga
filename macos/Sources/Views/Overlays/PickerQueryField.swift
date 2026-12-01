@@ -231,11 +231,7 @@ struct PickerQueryField: NSViewRepresentable {
                 binds: binds
             ) {
             case .forward(let key):
-                consumedKeyTimestamp = timestamp
-                sendAction?(.keyPress(codepoint: key.codepoint, modifiers: key.modifiers))
-                if awaitingCompletion(), let field = control as? NSTextField {
-                    beginCompletion(in: field)
-                }
+                forward(key, timestamp: timestamp, field: control as? NSTextField)
                 return true
             case .lineEdit(.deleteWordBackward):
                 textView.deleteWordBackward(nil)
@@ -248,6 +244,25 @@ struct PickerQueryField: NSViewRepresentable {
                 return true
             case .native:
                 return false
+            }
+        }
+
+        // Cocoa can consume a Control chord without calling doCommandBy, for example Control-Q.
+        func forwardBoundControlKey(_ event: NSEvent, in field: NSTextField, editor: NSTextView) -> Bool {
+            guard !editor.hasMarkedText(), event.modifierFlags.contains(.control),
+                  let key = KeyPressIdentity.command(from: event),
+                  case .forward = PickerQueryKeyRouting.route(key: key, selector: "", fieldIsEmpty: false, binds: binds)
+            else { return false }
+
+            forward(key, timestamp: event.timestamp, field: field)
+            return true
+        }
+
+        private func forward(_ key: KeyPressIdentity, timestamp: TimeInterval?, field: NSTextField?) {
+            consumedKeyTimestamp = timestamp
+            sendAction?(.keyPress(codepoint: key.codepoint, modifiers: key.modifiers))
+            if awaitingCompletion(), let field {
+                beginCompletion(in: field)
             }
         }
 
@@ -377,6 +392,14 @@ private final class PickerQueryCell: NSTextFieldCell {
 
 private final class PickerQueryEditor: NSTextView {
     weak var queryField: PickerNSTextField?
+
+    override func keyDown(with event: NSEvent) {
+        if let field = queryField, let coordinator = field.delegate as? PickerQueryField.Coordinator,
+           coordinator.forwardBoundControlKey(event, in: field, editor: self) {
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         if let replacementString, let coordinator = queryField?.delegate as? PickerQueryField.Coordinator,

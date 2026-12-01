@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - The file gutter marks pending Minga changes on macOS and in the terminal. Use `]h` and `[h` to move between them, `ih` or `ah` to select one, and `SPC a y` or `SPC a d` to keep or reject it in place. Kept changes stay dim until a later commit includes them.
 - `SPC a F` attaches saved text from a selected project file to a local Agent draft. The attachment retains what was read, even if the file changes before sending.
 - `SPC a D` or the macOS editor context menu captures a file's published diagnostics as an inspectable Agent draft attachment.
+- Press `Ctrl+Q` in a file or location picker to send the current matches to Quickfix. Close the list with `q`, then use `]q` and `[q` to visit the saved results.
+- `SPC c x` or the diagnostics count in the modeline opens a Diagnostics drawer for the current file. Press Enter or click a row to jump to that report. If the file has no reports, the drawer explains why and offers a next step.
 - The Agent can pause for a question. Use **Answer question** or `SPC a Q` to choose an answer, type your own, or cancel without granting tool permission.
 - Agent chat keeps Send, Steer, Queue Next, and Stop in fixed positions on macOS and in the terminal. Steer and Queue Next act on the displayed saved conversation and appear disabled when that action is unavailable.
 - Agent tabs show their conversation, a starting message, or the reason the chat is unavailable. A failed start keeps the current draft. Returning to an Agent tab restores its composer, including when the previous composer closed unexpectedly.
@@ -166,6 +168,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Saved workspaces now live in Minga's data directory, separate for each project and profile. Minga no longer writes workspace records inside projects. Older records are left in place and are not loaded.
+- Opening a recent project from Home activates the Project service that belongs to that editor.
 - If a new syntax grammar is unavailable, the buffer keeps highlighting with its last working grammar. Highlighting in other buffers continues without restarting the parser.
 - Opening the file tree, expanding folders, and revealing the active file no longer wait for a directory scan. If the tree has too many rows or levels to display, the sidebar shows an error instead of dropping the editor frame.
 - The file tree shows the delete confirmation without counting a folder's contents. Creating an item in the last empty folder now shows a name field.

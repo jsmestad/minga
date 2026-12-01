@@ -130,7 +130,7 @@ struct AccessibilitySelectionOverlayTests {
 
     private func rect(_ row: PresentedTextLayout.Row, _ start: Int, _ end: Int) -> SIMD4<Float> {
         let x = edge(row, start)
-        return SIMD4(x, Float(row.presentationRow) * rowHeight, edge(row, end) - x, rowHeight)
+        return SIMD4(x, Float(row.presentationRow ?? 0) * rowHeight, edge(row, end) - x, rowHeight)
     }
 
     /// Appends quads in prepared-row order and returns their (x, y, width, height) rectangles.
@@ -142,7 +142,7 @@ struct AccessibilitySelectionOverlayTests {
         var quads: [QuadGPU] = []
         for row in rows {
             overlay.appendQuads(
-                for: row, y: yOffset + Float(row.presentationRow) * rowHeight, height: rowHeight, scale: scale,
+                for: row, y: yOffset + Float(row.presentationRow ?? 0) * rowHeight, height: rowHeight, scale: scale,
                 clipLeft: clipLeft, clipRight: clipRight, clipTop: clipTop, clipBottom: clipBottom,
                 to: &quads
             )

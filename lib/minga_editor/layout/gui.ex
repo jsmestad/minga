@@ -19,7 +19,20 @@ defmodule MingaEditor.Layout.GUI do
   @timeline_rows 3
   @drawer_share 0.4
   @drawer_min_rows 4
+  @diagnostics_min_rows 5
   @editor_min_rows 3
+
+  @doc "Whether the frontend has enough room to present and operate the Diagnostics split."
+  @spec diagnostics_available?(EditorState.t()) :: boolean()
+  def diagnostics_available?(%EditorState{} = state) do
+    if Capabilities.gui?(capabilities(state)) do
+      true
+    else
+      height = terminal_editor_height(state)
+      available = height - timeline_rows(height, windows(state))
+      available >= @editor_min_rows + @diagnostics_min_rows
+    end
+  end
 
   @doc """
   Computes content, timeline and minibuffer rectangles from the reported row grid.
@@ -46,15 +59,16 @@ defmodule MingaEditor.Layout.GUI do
         {vp.rows, {vp.rows, 0, vp.cols, 1}}
       else
         # Terminal chrome owns one status row and an additional row for a visible minibuffer.
-        footer_rows = if MinibufferData.visible?(state), do: 2, else: 1
-        {max(vp.rows - footer_rows, 1), {vp.rows - 1, 0, vp.cols, 1}}
+        {terminal_editor_height(state), {vp.rows - 1, 0, vp.cols, 1}}
       end
 
     {editor_height, edit_timeline} =
       reserve_timeline(editor_height, vp.cols, native_gui?, windows)
 
-    {editor_height, tasks_drawer} =
-      reserve_drawer(editor_height, vp.cols, native_gui?, drawer_showing?(state))
+    drawer_kind = drawer_kind(state)
+
+    {editor_height, drawer} =
+      reserve_drawer(editor_height, vp.cols, native_gui?, drawer_kind)
 
     editor_area = {0, 0, vp.cols, editor_height}
 
@@ -78,9 +92,16 @@ defmodule MingaEditor.Layout.GUI do
       agent_panel: nil,
       status_bar: nil,
       edit_timeline: edit_timeline,
-      tasks_drawer: tasks_drawer,
+      tasks_drawer: if(drawer_kind == :tasks, do: drawer),
+      diagnostics_drawer: if(drawer_kind == :diagnostics, do: drawer),
       minibuffer: minibuffer
     }
+  end
+
+  @spec terminal_editor_height(EditorState.t() | RenderInput.t()) :: pos_integer()
+  defp terminal_editor_height(state) do
+    footer_rows = if MinibufferData.visible?(state), do: 2, else: 1
+    max(terminal_viewport(state).rows - footer_rows, 1)
   end
 
   @spec reserve_timeline(non_neg_integer(), pos_integer(), boolean(), map()) ::
@@ -88,35 +109,40 @@ defmodule MingaEditor.Layout.GUI do
   defp reserve_timeline(height, _cols, true, _windows), do: {height, nil}
 
   defp reserve_timeline(height, cols, false, windows) do
+    rows = timeline_rows(height, windows)
+    remaining = height - rows
+    {remaining, timeline_rect(remaining, cols, rows)}
+  end
+
+  @spec timeline_rows(non_neg_integer(), map()) :: non_neg_integer()
+  defp timeline_rows(height, windows) do
     case Map.get(windows.map, windows.active) do
       %{content: content} ->
-        if Content.agent_body?(content) do
-          rows = min(@timeline_rows, max(height - 1, 0))
-          remaining = height - rows
-          rect = timeline_rect(remaining, cols, rows)
-          {remaining, rect}
-        else
-          {height, nil}
-        end
+        if Content.agent_body?(content), do: min(@timeline_rows, max(height - 1, 0)), else: 0
 
-      _ ->
-        {height, nil}
+      _absent ->
+        0
     end
   end
 
   # A drawer is a real split along the bottom (docs/design/surfaces.md "Drawers"): the terminal gives it 40% of the rows
   # above the footer, at least a header, two rows and a hint border, and never the editor's last three rows.
   # Native drawers sit outside the reported grid.
-  @spec reserve_drawer(non_neg_integer(), pos_integer(), boolean(), boolean()) ::
+  @spec reserve_drawer(non_neg_integer(), pos_integer(), boolean(), Drawers.kind() | nil) ::
           {non_neg_integer(), Layout.rect() | nil}
-  defp reserve_drawer(height, _cols, _native_gui?, false), do: {height, nil}
-  defp reserve_drawer(height, _cols, true, true), do: {height, nil}
+  defp reserve_drawer(height, _cols, true, _drawer), do: {height, nil}
 
-  defp reserve_drawer(height, cols, false, true) do
+  defp reserve_drawer(height, _cols, false, :diagnostics)
+       when height < @editor_min_rows + @diagnostics_min_rows,
+       do: {height, nil}
+
+  defp reserve_drawer(height, cols, false, kind) when kind in [:tasks, :diagnostics] do
+    minimum = if kind == :diagnostics, do: @diagnostics_min_rows, else: @drawer_min_rows
+
     rows =
       (height * @drawer_share)
       |> round()
-      |> max(@drawer_min_rows)
+      |> max(minimum)
       |> min(height - @editor_min_rows)
 
     if rows > 0,
@@ -124,14 +150,16 @@ defmodule MingaEditor.Layout.GUI do
       else: {height, nil}
   end
 
-  @spec drawer_showing?(EditorState.t() | RenderInput.t()) :: boolean()
-  defp drawer_showing?(%EditorState{shell_runtime: %{state: %ShellState{} = shell}}),
-    do: shell |> ShellState.drawers() |> Drawers.showing?(:tasks)
+  defp reserve_drawer(height, _cols, false, _drawer), do: {height, nil}
 
-  defp drawer_showing?(%RenderInput{intent: %{frame: %{shell_state: %ShellState{} = shell}}}),
-    do: shell |> ShellState.drawers() |> Drawers.showing?(:tasks)
+  @spec drawer_kind(EditorState.t() | RenderInput.t()) :: Drawers.kind() | nil
+  defp drawer_kind(%EditorState{shell_runtime: %{state: %ShellState{} = shell}}),
+    do: shell |> ShellState.drawers() |> Drawers.top()
 
-  defp drawer_showing?(_state), do: false
+  defp drawer_kind(%RenderInput{intent: %{frame: %{shell_state: %ShellState{} = shell}}}),
+    do: shell |> ShellState.drawers() |> Drawers.top()
+
+  defp drawer_kind(_state), do: nil
 
   @spec timeline_rect(non_neg_integer(), pos_integer(), non_neg_integer()) :: Layout.rect() | nil
   defp timeline_rect(_row, _cols, 0), do: nil

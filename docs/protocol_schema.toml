@@ -105,7 +105,9 @@ version = "2.0.0"
 # protocol_version 63 projects every single picker key with its local preview kind in section 0x08, adds the offered list revision to the picker header, and widens gui_picker section lengths and the key count to u32.
 # protocol_version 64 gives every resident row a source-line count: every full row carries source_lines(4) after content_hash, fixed by the row type except for a fold_start row. Both resident modes derive a row's source line from those counts.
 # protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
-protocol_version = 65
+# protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
+# protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
+protocol_version = 67
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -609,6 +611,14 @@ direction = "beam_to_parser"
 category = "parser_commands"
 name = "set_budget"
 value = 0x44
+direction = "beam_to_parser"
+
+# Compile a language's highlight, injection and fold queries without taking it, so a later buffer of that language
+# starts parsing at once. The BEAM sends it to the parser programs a language's buffers have not reached yet.
+[[opcodes]]
+category = "parser_commands"
+name = "prepare_language"
+value = 0x46
 direction = "beam_to_parser"
 
 # Parser responses.
@@ -1253,6 +1263,15 @@ consumers = ["swift"]
 skip = { go = "Finder and Terminal.app actions are specific to native macOS" }
 framing = "len16"
 
+# The Diagnostics split retains its rows for an offer; selection and focus updates do not send them again.
+[[opcodes]]
+category = "gui_semantic"
+name = "gui_diagnostics_drawer"
+value = 0xB3
+direction = "beam_to_frontend"
+consumers = ["swift", "go"]
+framing = "len32"
+
 # Sub-opcodes inside gui_action (0x07).
 [[gui_actions]]
 name = "select_tab"
@@ -1743,6 +1762,11 @@ value = 0x79
 name = "act_menu_target"
 value = 0x7A
 
+# Payload: offer(u64), kind(u8), target(u64). Kind 0 closes the offer, 1 visits the row id, and 2, 3, 4 run the offered check, install, or info remedy respectively. Target is 0 unless kind is 1.
+[[gui_actions]]
+name = "diagnostics_drawer_action"
+value = 0x7B
+
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #
 # Capability payload version 2 appends these fields after the original seven
@@ -2112,6 +2136,14 @@ fields = [
   { name = "severity", type = "u8" },
 ]
 
+# A run of store rows a closed fold hides in an unwrapped resident store: the store index of the first and how many.
+[[structures]]
+name = "hidden_row_range"
+fields = [
+  { name = "start_row", type = "u32" },
+  { name = "row_count", type = "u32" },
+]
+
 [[structures]]
 name = "accessibility_range"
 fields = [
@@ -2364,6 +2396,16 @@ name = "tasks_drawer_hint"
 fields = [
   { name = "key", type = "string8" },
   { name = "label", type = "string16" },
+]
+
+[[structures]]
+name = "diagnostics_drawer_row"
+fields = [
+  { name = "id", type = "u64" },
+  { name = "severity", type = "u8" },
+  { name = "message", type = "string32" },
+  { name = "location", type = "string16" },
+  { name = "producer", type = "string32" },
 ]
 
 [[structures]]
@@ -2655,6 +2697,16 @@ fields = [
   { name = "selection_ranges", type = "counted_array", count_type = "u16", element = "accessibility_range" },
   { name = "label", type = "string16" },
 ]
+
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_content"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
 
 # gui_status_bar (0x76) sections
 
@@ -2952,6 +3004,16 @@ fields = [
   { name = "label", type = "string16" },
 ]
 
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
+
 # gui_window_rows_delta (0xA2) sections
 
 [[sections]]
@@ -3000,6 +3062,16 @@ fields = [
   { name = "selection_ranges", type = "counted_array", count_type = "u16", element = "accessibility_range" },
   { name = "label", type = "string16" },
 ]
+
+# Hidden store rows (protocol_version 66). Only with header flag 0x04; absent means no hidden rows. Ranges are
+# strictly ascending store indices in the store that results from the frame, with a visible row between two ranges.
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x0D
+name = "hidden_rows"
+layout = "counted_array"
+count_type = "u32"
+element = "hidden_row_range"
 
 # gui_surface_layout (0xA4) sections
 
@@ -3357,6 +3429,20 @@ fields = [
   { name = "prompt", type = "string16" },
   { name = "has_empty", type = "u8" },
   { name = "empty", type = "struct", element = "empty_list" },
+]
+
+# offer 0 is hidden. For a different offer or a keyframe, replace_rows is 1 and rows are complete. Other frames only update presentation metadata. Selected id 0 means no diagnostic row is selected; empty.title empty means no empty state. Severity is 1 error, 2 warning, 3 info, 4 hint.
+[[command_fields]]
+opcode = "gui_diagnostics_drawer"
+fields = [
+  { name = "offer", type = "u64" },
+  { name = "focused", type = "u8" },
+  { name = "selected_id", type = "u64" },
+  { name = "title", type = "string16" },
+  { name = "hints", type = "counted_array", count_type = "u8", element = "tasks_drawer_hint" },
+  { name = "empty", type = "struct", element = "empty_list" },
+  { name = "replace_rows", type = "u8" },
+  { name = "rows", type = "counted_array", count_type = "u32", element = "diagnostics_drawer_row" },
 ]
 
 # gui_agent_queue: hide is exactly one zero byte. EmptyList with an empty title is absent.

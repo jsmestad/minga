@@ -18,6 +18,7 @@ package ui
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,6 +115,10 @@ type conformanceExpect struct {
 	CursorRow            *int                         `json:"cursor_row"`
 	OffsetDiscarded      *bool                        `json:"offset_discarded"`
 	NormalizedBufferLine *int                         `json:"normalized_buffer_line"`
+	NormalizedStoreIndex *int                         `json:"normalized_store_index"`
+	HiddenRanges         *[]conformanceHiddenRange    `json:"hidden_ranges"`
+	VisibleRows          *int                         `json:"visible_rows"`
+	StoreRejected        *bool                        `json:"store_rejected"`
 	Transcript           *conformanceTranscriptExpect `json:"transcript"`
 	FocusTarget          *conformanceFocusTarget      `json:"focus_target"`
 	TransactionResult    *conformanceTransaction      `json:"transaction_result"`
@@ -179,6 +184,12 @@ type conformanceLineRank struct {
 type conformanceScrollBounds struct {
 	AnchorRank int `json:"anchor_rank"`
 	MaxTopRank int `json:"max_top_rank"`
+}
+
+// conformanceHiddenRange is one range of the committed hidden-row list, in store indices.
+type conformanceHiddenRange struct {
+	StartRow uint32 `json:"start_row"`
+	RowCount uint32 `json:"row_count"`
 }
 
 type conformanceAnchor struct {
@@ -504,27 +515,105 @@ func applyConformanceFrame(t *testing.T, model *Model, i int, step conformanceSt
 	if err != nil {
 		t.Fatalf("step %d (%s): base64 decode: %v", i, step.Note, err)
 	}
+	wantRejected := step.Expect != nil && step.Expect.StoreRejected != nil && *step.Expect.StoreRejected
 	command, err := protocol.DecodeCommand(payload)
-	if err != nil {
+	if err != nil && !wantRejected {
 		t.Fatalf("step %d (%s): DecodeCommand: %v", i, step.Note, err)
 	}
 
 	windowID := command.Window.ID
 	_, offsetBefore := model.localPresentation.scrolls[windowID]
 
-	switch command.Kind {
-	case protocol.CommandWindowContent:
-		model.putWindow(command.Window)
-	case protocol.CommandWindowDelta:
-		model.applyWindowDelta(command.Window)
-	default:
-		model.applyMutation(command)
+	rejected := err != nil
+	if !rejected {
+		rejected = !applyConformanceWindowCommand(model, command)
+	}
+	if rejected != wantRejected {
+		t.Fatalf("step %d (%s): store_rejected = %v, want %v", i, step.Note, rejected, wantRejected)
 	}
 
 	if step.Expect == nil {
 		return
 	}
+	if err != nil {
+		// A frame that does not decode names no window; the store transcripts hold one committed window.
+		windowID = conformanceWindowID(model)
+	}
 	assertConformanceFrame(t, model, i, step, windowID, offsetBefore)
+}
+
+// conformanceWindowID returns the one committed window a store transcript holds.
+func conformanceWindowID(model *Model) uint16 {
+	if len(model.windowOrder) == 0 {
+		return 0
+	}
+	return model.windowOrder[0]
+}
+
+// applyConformanceWindowCommand applies one decoded window command as a frame transaction judges it.
+// It builds the next store with the production store operations, including the frame's hidden list, and checks the final store with the production validator.
+// It reports false for a rejected frame and leaves the committed window untouched.
+// A retained-ref miss drops the window, the outcome the store transcripts name with store_present.
+func applyConformanceWindowCommand(model *Model, command protocol.Command) bool {
+	switch command.Kind {
+	case protocol.CommandWindowContent:
+		store, err := buildWindowRowStore(command.Window)
+		if err != nil {
+			return false
+		}
+		window := command.Window
+		window.Rows = compatibilityRows(store)
+		if store.validateComplete(window) != nil {
+			return false
+		}
+		model.publishWindow(window, store)
+	case protocol.CommandWindowDelta:
+		delta := command.Window
+		window, ok := model.windows[delta.ID]
+		if !ok || window.ContentEpoch != delta.ContentEpoch {
+			return true
+		}
+		next := model.residentRows[delta.ID]
+		if delta.Rows != nil || delta.RowSplicesSet {
+			var refMiss bool
+			var err error
+			if delta.RowSplicesSet {
+				next, refMiss, err = next.splice(delta, model.renderWork)
+			} else {
+				next, refMiss, err = next.resolveRows(delta.Rows)
+			}
+			if refMiss {
+				model.removeWindow(delta.ID)
+				return true
+			}
+			if err == nil {
+				next, err = next.withHiddenRows(delta)
+			}
+			if err != nil {
+				return false
+			}
+			window.Rows = compatibilityRows(next)
+		}
+		merged := mergeWindowDelta(window, delta)
+		if next.validateComplete(merged) != nil {
+			return false
+		}
+		model.publishWindow(merged, next)
+	default:
+		model.applyMutation(command)
+		return true
+	}
+	model.refreshCursorFromWindows()
+	return true
+}
+
+// committedHiddenRanges reads the hidden list a store holds back into wire ranges.
+func committedHiddenRanges(store residentRows) []conformanceHiddenRange {
+	ranges := make([]conformanceHiddenRange, 0, len(store.hidden.starts))
+	for i, start := range store.hidden.starts {
+		ranges = append(ranges, conformanceHiddenRange{StartRow: uint32(start), RowCount: uint32(store.hidden.ends[i] - start)})
+	}
+	return ranges
 }
 
 func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceStep, windowID uint16, offsetBefore bool) {
@@ -545,6 +634,16 @@ func assertConformanceFrame(t *testing.T, model *Model, i int, step conformanceS
 		// The test helpers bypass the frame transaction, so judge the final store here.
 		if err := store.validateComplete(window); err != nil {
 			t.Fatalf("step %d (%s): final resident store rejected: %v", i, step.Note, err)
+		}
+	}
+	if want := expect.HiddenRanges; want != nil {
+		if got := committedHiddenRanges(store); fmt.Sprint(got) != fmt.Sprint(*want) {
+			t.Fatalf("step %d (%s): hidden_ranges = %v, want %v", i, step.Note, got, *want)
+		}
+	}
+	if want := expect.VisibleRows; want != nil {
+		if got := model.windowVisibleRowCount(window); got != *want {
+			t.Fatalf("step %d (%s): visible_rows = %d, want %d", i, step.Note, got, *want)
 		}
 	}
 	for _, want := range expect.LineRanks {
@@ -636,19 +735,27 @@ func assertConformancePointer(t *testing.T, model *Model, i int, step conformanc
 
 	normalizedBodyRow := int(mouseRow(packet))
 	bufferLine := int(window.Scroll.AnchorTop) + normalizedBodyRow
+	storeIndex := normalizedBodyRow
 	if store := model.residentRows[step.WindowID]; store.complete() {
-		// A resident store can hold fewer or more rows than lines, so the committed row resolves through its rank to the row's source line.
-		row, found := model.windowRow(window, model.presentationPayloadStart(window)+normalizedBodyRow)
+		// A resident store's rows are not its lines, and hidden rows have no rank.
+		// The committed row resolves through its visible rank to a store row and that row's source line.
+		row, index, found := model.windowVisibleRow(window, model.presentationPayloadStart(window)+normalizedBodyRow)
 		if !found {
 			t.Fatalf("step %d (%s): normalized row %d is outside the resident store", i, step.Note, normalizedBodyRow)
 		}
-		bufferLine = int(row.BufferLine)
+		bufferLine, storeIndex = int(row.BufferLine), index
 	}
 
 	if step.Expect != nil && step.Expect.NormalizedBufferLine != nil {
 		if bufferLine != *step.Expect.NormalizedBufferLine {
 			t.Fatalf("step %d (%s): normalized_buffer_line = %d, want %d",
 				i, step.Note, bufferLine, *step.Expect.NormalizedBufferLine)
+		}
+	}
+	if step.Expect != nil && step.Expect.NormalizedStoreIndex != nil {
+		if storeIndex != *step.Expect.NormalizedStoreIndex {
+			t.Fatalf("step %d (%s): normalized_store_index = %d, want %d",
+				i, step.Note, storeIndex, *step.Expect.NormalizedStoreIndex)
 		}
 	}
 }

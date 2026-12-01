@@ -2,7 +2,6 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
   # Uses the application-wide buffer supervisor and event registry while restoring real file buffers.
   use ExUnit.Case, async: false
 
-  alias Minga.Parser.EventCorrelation
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
   alias Minga.Language.Highlight.Span
@@ -47,33 +46,26 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
 
     assert Manager.buffer_id(second_buffer, restored.parser.parser_manager) > 0
 
-    {with_names, []} =
-      HighlightHandler.handle(
-        restored,
-        {:minga_highlight, {:highlight_names, second_buffer, ["keyword"]}}
-      )
-
+    # The buffer publishes the parse result of its text, names and records together, after the restore.
     lines = LineSpansEncoder.encode([Span.new(0, 9, 0)], File.read!(second_path))
+    {_version, sequence} = Minga.Buffer.sync_revision(second_buffer)
 
-    %EventCorrelation{} =
-      registered = HighlightSync.get_highlight(with_names, second_buffer).parser_correlation
-
-    parse = %{registered | version: registered.version + 1}
+    event = %Minga.Events.BufferSyntaxEvent{
+      buffer: second_buffer,
+      syntax: Minga.Test.HighlightFixture.publication(["keyword"], lines, sequence),
+      deltas: []
+    }
 
     {with_spans, _effects} =
-      HighlightHandler.handle(
-        with_names,
-        {:minga_highlight, {:buffer_event, second_buffer, parse, {:highlight_line_spans, lines}}}
-      )
+      HighlightHandler.handle(restored, {:minga_event, :buffer_syntax_changed, event})
 
     switched = MingaEditor.TabWorkflow.switch(with_spans, second_tab.id)
     highlight = HighlightSync.get_highlight(switched, second_buffer)
 
-    assert highlight.capture_names == {"keyword"}
+    assert Highlight.capture_names(highlight) == {"keyword"}
     assert Highlight.has_line_spans?(highlight)
     assert highlight == HighlightSync.get_highlight(with_spans, second_buffer)
     assert switched.parser.highlighting == with_spans.parser.highlighting
-    assert switched.parser.injection_ranges == with_spans.parser.injection_ranges
   end
 
   test "non-headless session restore schedules one post-batch LSP refresh", %{tmp_dir: dir} do
@@ -319,7 +311,9 @@ defmodule MingaEditor.Handlers.SessionRestoreTest do
     manager_name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
     manager =
-      start_supervised!({Manager, name: manager_name, parser_path: "/missing/minga-parser"})
+      start_supervised!(
+        {Minga.Parser.Pool, name: manager_name, parser_path: "/missing/minga-parser"}
+      )
 
     sidebar = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
     start_supervised!({MingaEditor.Extension.Sidebar, name: sidebar, notify: false})

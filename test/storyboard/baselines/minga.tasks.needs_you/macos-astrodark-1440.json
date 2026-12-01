@@ -20,7 +20,7 @@
   {
    "baseline": 21,
    "frame": [
-    343,
+    339,
     9.5,
     78,
     15
@@ -44,7 +44,7 @@
    "frame": [
     58,
     43.5,
-    23,
+    22.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -53,7 +53,7 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    94.5,
     43.5,
     102,
     15
@@ -64,9 +64,9 @@
   {
    "baseline": 55,
    "frame": [
-    211,
+    210.5,
     43.5,
-    72,
+    71.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -75,7 +75,7 @@
   {
    "baseline": 55,
    "frame": [
-    297,
+    296,
     43.5,
     133,
     15
@@ -86,9 +86,9 @@
   {
    "baseline": 55,
    "frame": [
-    444,
+    443,
     43.5,
-    14,
+    13.5,
     15
    ],
    "part": "breadcrumb.segment",
@@ -97,7 +97,7 @@
   {
    "baseline": 55,
    "frame": [
-    472,
+    470.5,
     43.5,
     78,
     15
@@ -108,7 +108,7 @@
   {
    "frame": [
     32,
-    664,
+    668,
     1408,
     240
    ],
@@ -117,7 +117,7 @@
   {
    "frame": [
     32,
-    664,
+    668,
     1408,
     1
    ],
@@ -126,17 +126,17 @@
   {
    "frame": [
     32,
-    665,
+    669,
     1408,
     24
    ],
    "part": "drawer.header"
   },
   {
-   "baseline": 681.5,
+   "baseline": 685.5,
    "frame": [
     44,
-    669,
+    673,
     78,
     16
    ],
@@ -144,98 +144,98 @@
    "text": "Minga Tasks"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    130,
-    670,
-    18,
+    142,
+    674,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    164,
-    670,
-    19,
+    175.5,
+    674,
+    7,
     14
    ],
    "part": "drawer.count",
    "text": "3"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    199,
-    670,
-    18,
+    210.5,
+    674,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    233,
-    670,
-    18,
+    244,
+    674,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    267,
-    670,
-    18,
+    277.5,
+    674,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    301,
-    670,
-    18,
+    311,
+    674,
+    5.5,
     14
    ],
    "part": "drawer.count",
    "text": "1"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1172,
-    670,
-    54,
+    1174,
+    674,
+    53,
     14
    ],
    "part": "drawer.hint",
    "text": "j/k move"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1234,
-    670,
-    38,
+    1235,
+    674,
+    37.5,
     14
    ],
    "part": "drawer.hint",
    "text": "\u21a9 open"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1280,
-    670,
+    1280.5,
+    674,
     58,
     14
    ],
@@ -243,21 +243,21 @@
    "text": "c new task"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
-    1346,
-    670,
-    35,
+    1346.5,
+    674,
+    34.5,
     14
    ],
    "part": "drawer.hint",
    "text": "x stop"
   },
   {
-   "baseline": 680.5,
+   "baseline": 684.5,
    "frame": [
     1389,
-    670,
+    674,
     39,
     14
    ],
@@ -267,28 +267,28 @@
   {
    "frame": [
     44,
-    695,
-    1369,
+    699,
+    1367,
     62
    ],
    "part": "listRow"
   },
   {
-   "baseline": 711,
+   "baseline": 715,
    "frame": [
     72,
-    699.5,
-    216,
+    703.5,
+    215.5,
     15
    ],
    "part": "listRow.title",
    "text": "Add tests for the usage-limit classifier"
   },
   {
-   "baseline": 710.5,
+   "baseline": 714.5,
    "frame": [
-    1185,
-    700,
+    1183,
+    704,
     180,
     14
    ],
@@ -298,17 +298,17 @@
   {
    "frame": [
     44,
-    757,
-    1369,
+    761,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 773,
+   "baseline": 777,
    "frame": [
     72,
-    761.5,
+    765.5,
     245,
     15
    ],
@@ -316,11 +316,11 @@
    "text": "Show the plan limit instead of \"rate limited\""
   },
   {
-   "baseline": 772.5,
+   "baseline": 776.5,
    "frame": [
-    1102,
-    762,
-    197,
+    1100.5,
+    766,
+    196.5,
     14
    ],
    "part": "listRow.meta",
@@ -329,17 +329,17 @@
   {
    "frame": [
     44,
-    781,
-    1369,
+    785,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 797,
+   "baseline": 801,
    "frame": [
     92,
-    785.5,
+    789.5,
     152,
     15
    ],
@@ -347,11 +347,11 @@
    "text": "Fact-check the reset times"
   },
   {
-   "baseline": 796.5,
+   "baseline": 800.5,
    "frame": [
-    1321,
-    786,
-    44,
+    1319.5,
+    790,
+    43.5,
     14
    ],
    "part": "listRow.meta",
@@ -360,17 +360,17 @@
   {
    "frame": [
     44,
-    805,
-    1369,
+    809,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 821,
+   "baseline": 825,
    "frame": [
     92,
-    809.5,
+    813.5,
     163,
     15
    ],
@@ -378,11 +378,11 @@
    "text": "Read the usage-limit fixtures"
   },
   {
-   "baseline": 820.5,
+   "baseline": 824.5,
    "frame": [
-    1321,
-    810,
-    44,
+    1319.5,
+    814,
+    43.5,
     14
    ],
    "part": "listRow.meta",
@@ -391,17 +391,17 @@
   {
    "frame": [
     44,
-    829,
-    1369,
+    833,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 845,
+   "baseline": 849,
    "frame": [
     72,
-    833.5,
+    837.5,
     156,
     15
    ],
@@ -409,10 +409,10 @@
    "text": "Refactor the picker sources"
   },
   {
-   "baseline": 844.5,
+   "baseline": 848.5,
    "frame": [
-    1107,
-    834,
+    1105.5,
+    838,
     178,
     14
    ],
@@ -422,29 +422,29 @@
   {
    "frame": [
     44,
-    853,
-    1369,
+    857,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 869,
+   "baseline": 873,
    "frame": [
     72,
-    857.5,
-    144,
+    861.5,
+    143.5,
     15
    ],
    "part": "listRow.title",
    "text": "Rename the queue buffer"
   },
   {
-   "baseline": 868.5,
+   "baseline": 872.5,
    "frame": [
-    1245,
-    858,
-    45,
+    1244,
+    862,
+    44.5,
     14
    ],
    "part": "listRow.meta",
@@ -453,29 +453,29 @@
   {
    "frame": [
     44,
-    877,
-    1369,
+    881,
+    1367,
     24
    ],
    "part": "listRow"
   },
   {
-   "baseline": 893,
+   "baseline": 897,
    "frame": [
     72,
-    881.5,
-    146,
+    885.5,
+    145.5,
     15
    ],
    "part": "listRow.title",
    "text": "Run the session test suite"
   },
   {
-   "baseline": 892.5,
+   "baseline": 896.5,
    "frame": [
-    1172,
-    882,
-    129,
+    1171,
+    886,
+    128.5,
     14
    ],
    "part": "listRow.meta",
@@ -484,8 +484,8 @@
   {
    "frame": [
     44,
-    901,
-    1369,
+    905,
+    1367,
     24
    ],
    "part": "listRow"
@@ -493,7 +493,7 @@
   {
    "frame": [
     0,
-    904,
+    908,
     1440,
     24
    ],
@@ -502,7 +502,7 @@
   {
    "frame": [
     6,
-    904,
+    908,
     61,
     24
    ],
@@ -512,8 +512,8 @@
   {
    "frame": [
     75,
-    904,
-    71,
+    908,
+    70.5,
     24
    ],
    "part": "modeline.segment",
@@ -521,9 +521,9 @@
   },
   {
    "frame": [
-    154,
-    904,
-    73,
+    153.5,
+    908,
+    72.5,
     24
    ],
    "part": "modeline.segment",
@@ -531,9 +531,9 @@
   },
   {
    "frame": [
-    1386,
-    904,
-    26,
+    1386.5,
+    908,
+    25.5,
     24
    ],
    "part": "modeline.segment",
@@ -542,7 +542,7 @@
   {
    "frame": [
     1420,
-    904,
+    908,
     14,
     24
    ],
@@ -550,22 +550,22 @@
    "text": "position: 1:1"
   },
   {
-   "baseline": 917,
+   "baseline": 921,
    "frame": [
     72,
-    905.5,
-    206,
+    909.5,
+    205.5,
     15
    ],
    "part": "listRow.title",
    "text": "Update the agent docs for the Spine"
   },
   {
-   "baseline": 916.5,
+   "baseline": 920.5,
    "frame": [
-    1272,
-    906,
-    28,
+    1271,
+    910,
+    27.5,
     14
    ],
    "part": "listRow.meta",
@@ -574,7 +574,7 @@
   {
    "frame": [
     6,
-    907,
+    911,
     61,
     18
    ],
@@ -582,10 +582,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 919.5,
+   "baseline": 923.5,
    "frame": [
     12,
-    909,
+    913,
     49,
     14
    ],
@@ -597,7 +597,7 @@
  "size": "1440",
  "theme": "astrodark",
  "window": {
-  "height": 928,
+  "height": 932,
   "width": 1440
  }
 }

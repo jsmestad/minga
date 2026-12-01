@@ -116,7 +116,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       set_tags_query: 0x40,
       request_textobject_target: 0x42,
       request_document_symbols: 0x43,
-      set_budget: 0x44
+      set_budget: 0x44,
+      prepare_language: 0x46
     )
   end
 
@@ -206,7 +207,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_subagent_peek: 0xAF,
       gui_subagent_peek_transcript: 0xB0,
       gui_act_menu: 0xB1,
-      gui_file_location_action: 0xB2
+      gui_file_location_action: 0xB2,
+      gui_diagnostics_drawer: 0xB3
     )
   end
 
@@ -308,7 +310,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       subagent_peek_action: 0x77,
       act_menu_action: 0x78,
       review_ribbon_act: 0x79,
-      act_menu_target: 0x7A
+      act_menu_target: 0x7A,
+      diagnostics_drawer_action: 0x7B
     )
   end
 

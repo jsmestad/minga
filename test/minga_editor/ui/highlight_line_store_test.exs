@@ -7,8 +7,9 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   use ExUnitProperties
 
   alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.Syntax
   alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
+  alias Minga.Test.HighlightFixture
   alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
@@ -82,13 +83,15 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
   defp sort_semantic(nil), do: nil
   defp sort_semantic(semantic), do: Enum.sort_by(semantic, & &1.start_byte)
 
-  defp correlation(sequence), do: EventCorrelation.new(make_ref(), 1, sequence)
+  # The buffer's result parsed from `sequence`, published with `deltas` since, as the Editor's copy adopts it.
+  defp put_result(hl, sequence, lines, deltas \\ []),
+    do: HighlightFixture.put_lines(hl, lines, sequence, deltas)
 
   # The spans as one parse result's line records, with a semantic layer of the semantic spans attached.
   defp highlight(text, spans, semantic) do
     Highlight.new(@syntax)
     |> Highlight.put_names(@capture_names)
-    |> Highlight.put_line_spans(correlation(0), LineSpansEncoder.encode(spans, text))
+    |> put_result(0, LineSpansEncoder.encode(spans, text))
     |> Highlight.with_semantic(semantic_layer(text, semantic))
   end
 
@@ -105,12 +108,12 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
   # The absolute spans the naive painter reads, under one names tuple: the semantic names follow the parser's, and
   # the two sets are ordered by start, the parser's first on equal starts.
-  defp absolute(hl, spans, nil), do: {spans, hl.capture_names}
+  defp absolute(hl, spans, nil), do: {spans, Highlight.capture_names(hl)}
 
   defp absolute(hl, spans, semantic) do
-    shift = tuple_size(hl.capture_names)
+    shift = tuple_size(Highlight.capture_names(hl))
     shifted = Enum.map(semantic, &%{&1 | capture_id: &1.capture_id + shift})
-    names = List.to_tuple(Tuple.to_list(hl.capture_names) ++ @semantic_names)
+    names = List.to_tuple(Tuple.to_list(Highlight.capture_names(hl)) ++ @semantic_names)
     {Enum.sort_by(spans ++ shifted, & &1.start_byte), names}
   end
 
@@ -173,7 +176,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert listed ==
                Enum.map(spans, fn span ->
                  {span.start_byte, span.end_byte - span.start_byte,
-                  elem(hl.capture_names, span.capture_id)}
+                  elem(Highlight.capture_names(hl), span.capture_id)}
                end)
     end
   end
@@ -200,6 +203,22 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     assert Highlight.comment_ranges_for_line(hl, 0, "abc") == []
   end
 
+  test "a highlight awaits its first parse until it has spans or its parse settles" do
+    empty = Highlight.new(@syntax) |> Highlight.put_names(@capture_names)
+    registered = Highlight.adopt(empty, Syntax.for_registration(make_ref()), [])
+
+    cases = [
+      {"registered, before any result", registered, true},
+      {"a result with spans", HighlightFixture.with_spans(empty, [Span.new(0, 3, 1)], "abc"),
+       false},
+      {"a settled parse with no span", HighlightFixture.with_folds(empty, []), false}
+    ]
+
+    for {name, hl, awaiting?} <- cases do
+      assert {name, Highlight.awaiting_parse?(hl)} == {name, awaiting?}
+    end
+  end
+
   # ── Results and buffer changes ───────────────────────────────────────
 
   defp lines(names), do: List.to_tuple(Enum.map(names, &line/1))
@@ -222,21 +241,23 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
     %{delta(line) | new_end_position: {line + 1, 0}, inserted_text: "\n"}
   end
 
-  defp stored(names, sequence) do
-    Highlight.new(@syntax) |> Highlight.put_line_spans(correlation(sequence), lines(names))
-  end
+  defp stored(names, sequence), do: Highlight.new(@syntax) |> put_result(sequence, lines(names))
 
-  describe "put_line_spans/3" do
-    # {name, store's sequence, buffer changes after the stored result, the result's sequence, outcome}
-    @temporal_cases [
-      {"a result for the store's sequence is compared line by line", 3, [], 3, {:replace, [1]}},
-      {"a result after an edit the store followed is compared", 3, [{4, 0}], 4, {:replace, [1]}},
-      {"a result ahead of the store is taken whole", 3, [], 5, {:reset, [0, 1, 2]}},
-      {"a result behind the store is dropped", 3, [{4, 0}], 3, :dropped},
-      {"a result older than the stored one is dropped", 3, [], 2, :dropped}
+  describe "adopt/3" do
+    # {name, the copy's sequence, changes it followed after its result, the result's sequence, the edits published with
+    # it, outcome}. A change or a published edit is {sequence, line}.
+    @adoption_cases [
+      {"a result for the copy's sequence is compared line by line", 3, [], 3, [],
+       {:replace, [1]}},
+      {"a result parsed before an edit the copy followed is carried through it", 3, [{4, 0}], 3,
+       [{4, 0}], {:replace, [1]}},
+      {"a result after an edit the copy followed is compared", 3, [{4, 0}], 4, [],
+       {:replace, [1]}},
+      {"a result ahead of the copy is held", 3, [], 5, [], :held},
+      {"a result the copy cannot carry to its sequence is not adopted", 3, [{4, 0}], 3, [], :kept}
     ]
 
-    for {name, sequence, changes, result_sequence, outcome} <- @temporal_cases do
+    for {name, sequence, changes, result_sequence, published, outcome} <- @adoption_cases do
       test name do
         before =
           Enum.reduce(unquote(changes), stored([1, 2, 3], unquote(sequence)), fn {seq, line},
@@ -244,60 +265,53 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
             Highlight.apply_buffer_change(hl, delta(line), seq)
           end)
 
-        after_result =
-          Highlight.put_line_spans(
-            before,
-            correlation(unquote(result_sequence)),
-            lines([1, 9, 3])
-          )
-
+        deltas = Enum.map(unquote(published), fn {_seq, line} -> delta(line) end)
+        after_result = put_result(before, unquote(result_sequence), lines([1, 9, 3]), deltas)
         changed = Highlight.lines_changed_since(after_result, Highlight.cursor(before))
 
         case unquote(outcome) do
-          :dropped ->
+          :held ->
+            assert after_result.syntax == before.syntax
+            assert {%Minga.Buffer.Syntax{}, []} = after_result.pending
+            assert changed == []
+
+          :kept ->
             assert after_result == before
             assert changed == []
 
-          {_taken, lines} ->
-            assert Highlight.matches?(after_result, unquote(result_sequence))
+          {:replace, lines} ->
+            assert Highlight.matches?(after_result, Highlight.syntax(before).sequence)
             assert changed == lines
             refute Highlight.fingerprint(after_result) == Highlight.fingerprint(before)
         end
       end
     end
 
-    test "buffer changes the result already read are skipped afterwards" do
-      ahead = stored([1, 2, 3], 3) |> Highlight.put_line_spans(correlation(5), lines([1, 2, 3]))
-
-      assert Highlight.apply_buffer_change(ahead, newline_delta(0), 4) == ahead
-      assert Highlight.apply_buffer_change(ahead, newline_delta(0), 5) == ahead
-      refute Highlight.apply_buffer_change(ahead, newline_delta(0), 6) == ahead
-    end
-
-    test "after a parser restart a result for the same text is compared like any other" do
-      generation = make_ref()
-      first = EventCorrelation.new(generation, 7, 3)
-      restarted = EventCorrelation.new(generation, 1, 3)
-
-      before =
+    test "a copy with no store takes a result carried to the buffer's sequence, and skips the changes it carried" do
+      ahead =
         Highlight.new(@syntax)
-        |> Highlight.accept_correlation(first)
-        |> Highlight.put_line_spans(first, lines([1, 2, 3]))
+        |> put_result(3, lines([1, 2, 3]), [newline_delta(0), newline_delta(0)])
 
-      reset = Highlight.reset_parser_version(before)
-      assert Highlight.accepts_correlation?(reset, restarted)
+      assert Highlight.matches?(ahead, 5)
 
-      after_restart = Highlight.put_line_spans(reset, restarted, lines([1, 2, 4]))
-      assert Highlight.lines_changed_since(after_restart, Highlight.cursor(before)) == [2]
+      # The store skips them; the copy only records that it heard them (its fold ranges follow what it heard).
+      assert store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 4)) ==
+               store_of(ahead)
+
+      assert store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 5)) ==
+               store_of(ahead)
+
+      refute store_of(Highlight.apply_buffer_change(ahead, newline_delta(0), 6)) ==
+               store_of(ahead)
     end
 
-    test "the first result stamps every line, whatever the sequence" do
+    test "the first result stamps every line, and one the copy has passed is not adopted" do
       empty = Highlight.new(@syntax) |> Highlight.apply_buffer_change(delta(0), 2)
-      first = Highlight.put_line_spans(empty, correlation(2), lines([1, nil]))
+      first = put_result(empty, 2, lines([1, nil]))
 
       assert Highlight.lines_changed_since(first, Highlight.cursor(empty)) == :all
       assert Highlight.matches?(first, 2)
-      assert empty |> Highlight.put_line_spans(correlation(1), lines([1])) == empty
+      assert empty |> put_result(1, lines([1])) == empty
     end
   end
 
@@ -337,14 +351,14 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
     test "a change the store already followed is skipped" do
       before = stored([1, 2, 3], 3)
-      assert Highlight.apply_buffer_change(before, delta(0), 3) == before
+      assert store_of(Highlight.apply_buffer_change(before, delta(0), 3)) == store_of(before)
     end
 
     test "an edit before any result only records the sequence" do
       edited = Highlight.new(@syntax) |> Highlight.apply_buffer_change(delta(0), 4)
 
       assert Highlight.matches?(edited, 0)
-      assert edited |> Highlight.put_line_spans(correlation(3), lines([1])) == edited
+      assert edited |> put_result(3, lines([1])) == edited
     end
   end
 
@@ -407,7 +421,9 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
         assert projected.semantic == nil
         assert Highlight.matches?(projected, 5)
-        assert projected.syntax == synced.syntax
+
+        assert Syntax.line_store(Highlight.syntax(projected)) ==
+                 Syntax.line_store(Highlight.syntax(synced))
 
         # The frame painted without the layer remembers no semantic identity, so attaching it compares every line.
         attached =
@@ -467,8 +483,8 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
 
     test "gaining the first span or losing the last one reports every line" do
       empty = stored([nil, nil], 0)
-      first = Highlight.put_line_spans(empty, correlation(0), lines([nil, 1]))
-      cleared = Highlight.put_line_spans(first, correlation(0), lines([nil, nil]))
+      first = put_result(empty, 0, lines([nil, 1]))
+      cleared = put_result(first, 0, lines([nil, nil]))
 
       assert Highlight.lines_changed_since(first, Highlight.cursor(empty)) == :all
       assert Highlight.lines_changed_since(cleared, Highlight.cursor(first)) == :all
@@ -505,7 +521,7 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       layer = semantic_stored([0, nil, nil, 3], 0)
       before = Highlight.with_semantic(hl, layer)
 
-      syntax = Highlight.put_line_spans(hl, correlation(0), lines([1, 9, 3, 4]))
+      syntax = put_result(hl, 0, lines([1, 9, 3, 4]))
       semantic = SemanticLayer.install(layer, layer.names, semantic_lines([0, 2, nil, 2]), 0)
       both = Highlight.with_semantic(syntax, semantic)
 
@@ -555,5 +571,13 @@ defmodule MingaEditor.UI.HighlightLineStoreTest do
       assert Highlight.palette_fingerprint(Highlight.with_semantic(hl, layer)) ==
                Highlight.palette_fingerprint(hl)
     end
+  end
+
+  # The line store a highlight paints from: its records, its sequence and its cursor.
+  defp store_of(highlight) do
+    syntax = Highlight.syntax(highlight)
+
+    {Minga.Buffer.Syntax.line_store(syntax), Minga.Buffer.Syntax.sequence(syntax),
+     Highlight.cursor(highlight)}
   end
 end

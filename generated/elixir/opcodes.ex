@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 65
+  def protocol_version, do: 67
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -130,6 +130,8 @@ defmodule Minga.Protocol.Opcodes do
   def request_document_symbols, do: 0x43
   @spec set_budget() :: non_neg_integer()
   def set_budget, do: 0x44
+  @spec prepare_language() :: non_neg_integer()
+  def prepare_language, do: 0x46
 
   # Parser Responses
   @spec highlight_names() :: non_neg_integer()
@@ -286,6 +288,8 @@ defmodule Minga.Protocol.Opcodes do
   def gui_act_menu, do: 0xB1
   @spec gui_file_location_action() :: non_neg_integer()
   def gui_file_location_action, do: 0xB2
+  @spec gui_diagnostics_drawer() :: non_neg_integer()
+  def gui_diagnostics_drawer, do: 0xB3
 
 
   # GUI action sub-opcodes (Frontend to BEAM)
@@ -483,5 +487,7 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_review_ribbon_act, do: 0x79
   @spec gui_action_act_menu_target() :: non_neg_integer()
   def gui_action_act_menu_target, do: 0x7A
+  @spec gui_action_diagnostics_drawer_action() :: non_neg_integer()
+  def gui_action_diagnostics_drawer_action, do: 0x7B
 
 end

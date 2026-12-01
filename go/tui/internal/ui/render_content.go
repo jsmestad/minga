@@ -13,7 +13,9 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
+// renderBody composes the editor body. Its third result is the body's lines when each is fitted to the terminal width
+// (the editor path), or nil for surfaces that are not (agent chat, launchpad).
+func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, []string) {
 	if chat, ok := m.agentChat(); ok && chat.Visible {
 		var agentLines []string
 		if panes := m.subagentPeek().Panes; len(panes) != 0 {
@@ -22,13 +24,13 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
 			agentLines = m.renderAgentChatBody(chat)
 		}
 		lines, hits := m.withFileTree(agentLines)
-		return strings.Join(lines, "\n"), hits
+		return strings.Join(lines, "\n"), hits, nil
 	}
 	// The launchpad (#2689) takes over the editor region when the workspace has
 	// zero buffers, exactly as the zero-windows path below takes over: its
 	// content replaces window content, not overlays it.
 	if state, ok := m.emptyState(); ok && state.Visible {
-		return strings.Join(m.renderEmptyState(state), "\n"), nil
+		return strings.Join(m.renderEmptyState(state), "\n"), nil, nil
 	}
 	var lines []string
 	if len(m.windows) > 0 {
@@ -38,7 +40,8 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits) {
 		lines = m.withLegacyCursorline(nil)
 	}
 	lines, hits := m.withFileTree(m.withSplitSeparators(lines))
-	return strings.Join(m.fillBody(lines), "\n"), hits
+	filled := m.fillBody(lines)
+	return strings.Join(filled, "\n"), hits, filled
 }
 
 func (m Model) semanticLines(gutterHits *[]gutterActHit) []string {
@@ -190,12 +193,16 @@ func visibleSidebars(sidebars protocol.Sidebars) []protocol.Sidebar {
 	return visible
 }
 
-func (m Model) windowRowCount(window protocol.WindowContent) int {
-	if store, ok := m.residentRows[window.ID]; ok {
-		return store.count()
+// windowVisibleRowCount is the number of rows that show: every presentation bound, clamp and extent counts these.
+// Only an unwrapped resident store hides rows, so for every other store it is the row count.
+func (m Model) windowVisibleRowCount(window protocol.WindowContent) int {
+	if store, ok := m.paintedStore(window.ID); ok {
+		return store.visibleCount()
 	}
 	return len(window.Rows)
 }
+
+// windowRow returns the row at a store index.
 func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.WindowRow, bool) {
 	if store, ok := m.residentRows[window.ID]; ok {
 		return store.get(index)
@@ -206,26 +213,55 @@ func (m Model) windowRow(window protocol.WindowContent, index int) (protocol.Win
 	return window.Rows[index], true
 }
 
-// windowRowRange returns up to count rows from start.
-// A resident store locates the first row once and walks forward, so painting a contiguous range never descends the store per row.
-func (m Model) windowRowRange(window protocol.WindowContent, start, count int) []protocol.WindowRow {
-	if store, ok := m.residentRows[window.ID]; ok {
-		return store.rangeRows(start, count)
-	}
-	start = max(start, 0)
-	end := min(start+max(count, 0), len(window.Rows))
-	if start >= end {
-		return nil
-	}
-	return window.Rows[start:end]
+// presentedRows holds rows that show, from a visible top: rows[i] is at visible rank top+i, and indices[i] is its store index.
+type presentedRows struct {
+	top     int
+	rows    []protocol.WindowRow
+	indices []int
+	hidden  hiddenRows
 }
 
-// rowAt reads a row from a range that begins at rank base.
-func rowAt(rows []protocol.WindowRow, base, index int) (protocol.WindowRow, bool) {
-	if index < base || index-base >= len(rows) {
+// row returns the row that shows offset rows below the top.
+func (p presentedRows) row(offset int) (protocol.WindowRow, bool) {
+	if offset < 0 || offset >= len(p.rows) {
 		return protocol.WindowRow{}, false
 	}
-	return rows[index-base], true
+	return p.rows[offset], true
+}
+
+// index returns the store index of the row offset rows below the top.
+// Past the last row it continues the store's indices, which name no row.
+func (p presentedRows) index(offset int) int {
+	if offset >= 0 && offset < len(p.indices) {
+		return p.indices[offset]
+	}
+	return p.hidden.indexOf(p.top + offset)
+}
+
+// windowVisibleRows returns up to count rows that show from a visible rank.
+// A resident store fetches each run of consecutive visible rows with one descent, so painting never descends the store per row or visits a hidden row.
+func (m Model) windowVisibleRows(window protocol.WindowContent, top, count int) presentedRows {
+	if store, ok := m.paintedStore(window.ID); ok {
+		rows, indices := store.visibleRows(top, count)
+		return presentedRows{top: top, rows: rows, indices: indices, hidden: store.hidden}
+	}
+	start := max(top, 0)
+	end := min(start+max(count, 0), len(window.Rows))
+	if start >= end {
+		return presentedRows{top: top}
+	}
+	indices := make([]int, 0, end-start)
+	for index := start; index < end; index++ {
+		indices = append(indices, index)
+	}
+	return presentedRows{top: start, rows: window.Rows[start:end], indices: indices}
+}
+
+// windowVisibleRow returns the row at a visible rank with its store index.
+func (m Model) windowVisibleRow(window protocol.WindowContent, rank int) (protocol.WindowRow, int, bool) {
+	painted := m.windowVisibleRows(window, rank, 1)
+	row, ok := painted.row(0)
+	return row, painted.index(0), ok
 }
 
 // windowResident reports whether the window's rows form a complete resident store.
@@ -241,9 +277,9 @@ func (m Model) renderWindowRows(window protocol.WindowContent) []string {
 func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int, gutterHits *[]gutterActHit) []string {
 	gutter, hasGutter := m.windowGutter(window.ID)
 	cursor := wireGutterCursor(gutter)
-	if store, ok := m.residentRows[window.ID]; ok {
-		// The cursor line shows on its group's count-bearing row, so a line hidden in a closed fold shows on the fold header.
-		cursor.row = uint32(store.groupLine(int(cursor.line)))
+	if store, ok := m.paintedStore(window.ID); ok {
+		// The gutter names the cursor's source line; a line whose row is hidden shows on the row that presents it.
+		cursor.row = uint32(store.shownLine(int(cursor.line)))
 	}
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	sourceStart := m.presentationSourceStart(window, height)
@@ -281,17 +317,20 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	gutterWidth := gutterRenderWidth(gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
 	resident := m.windowResident(window)
-	// One extra row covers the cursor diagnostic's look at the next row.
-	painted := m.windowRowRange(window, sourceStart, height+1)
+	// sourceStart and overscanBefore are visible ranks; each painted row also carries its store index.
+	// One extra row covers the cursor diagnostic's look at the next row that shows.
+	painted := m.windowVisibleRows(window, sourceStart, height+1)
 	for rowIndex := 0; rowIndex < height; rowIndex++ {
 		m.renderWork.editorRowVisits++
 		trailing := blankMargin
 		if sb.active {
 			trailing = marginPrefix + m.renderScrollbarCell(rowIndex, sb)
 		}
-		sourceRowIndex := rowIndex + sourceStart
-		contentRowIndex := sourceRowIndex - overscanBefore
-		row, hasRow := rowAt(painted, sourceStart, sourceRowIndex)
+		// Store-indexed semantics, gutter and cache keys use sourceRowIndex.
+		// Rows the BEAM numbers from the visible top (legacy overlays, hover) use contentRowIndex.
+		sourceRowIndex := painted.index(rowIndex)
+		contentRowIndex := m.committedContentRow(window.ID, sourceRowIndex, sourceStart+rowIndex-overscanBefore, overscanBefore)
+		row, hasRow := painted.row(rowIndex)
 		var twist gutterTwist
 		var entry protocol.GutterEntry
 		var hasEntry bool
@@ -300,8 +339,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 				entry, hasEntry = presentedGutterEntry(resident, gutter, sourceRowIndex, row, hasRow)
 			}
 			if hasRow {
-				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted[:min(height, len(painted))])
+				twist = gutterTwistAt(gutter.Authorship, row, rowIndex, painted.rows[:min(height, len(painted.rows))])
 			}
+			// During a fold reveal each target names the row painted here, so a press acts on the row the user saw.
 			if gutterHits != nil {
 				if twist.ink != 0 {
 					*gutterHits = append(*gutterHits, gutterActHit{
@@ -309,9 +349,14 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 						window: window.ID, revision: gutter.Authorship.Revision, head: twist.head, authored: true,
 					})
 				}
-				if glyph := gutterFoldGlyph(entry); hasEntry && gutter.SignColWidth > gutterSignCells && glyph != "" {
+				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" {
+					// An open fold off the cursor row keeps its click target on the blank cell its mark leaves.
+					glyph := gutterFoldMark(entry, cursor)
+					if glyph == "" {
+						glyph = " "
+					}
 					*gutterHits = append(*gutterHits, gutterActHit{
-						x: x + gutterNumberCells(gutter), y: y + rowIndex, glyph: glyph,
+						x: x + gutterFoldCell(gutter), y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
 					})
 				}
@@ -319,6 +364,13 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 		key, cacheable := m.lineCacheKeyFor(window, row, sourceRowIndex)
 		key.twist = twist.ink
+		if semantics := m.residentSemanticsFor(window); semantics != nil {
+			key.semantic = residentRowDigest(semantics, uint32(sourceRowIndex))
+		}
+		if m.foldMotion.animates(window.ID) && sourceRowIndex == m.foldMotion.header() {
+			// A fading header keeps its row's identity while its colours change every frame.
+			cacheable = false
+		}
 		hover := hoverHighlightAt(window.Highlights, contentRowIndex)
 		if len(hover) == 1 {
 			key.hover = [2]uint16{hover[0].StartCol, hover[0].EndCol}
@@ -329,7 +381,7 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		diagnostic := ""
 		if hasRow && gutter.Active && gutter.CursorDiagnostic != "" && row.BufferLine == cursor.row &&
 			(row.Kind == protocol.WindowRowNormal || row.Kind == protocol.WindowRowFoldStart || row.Kind == protocol.WindowRowWrapContinuation) {
-			next, ok := rowAt(painted, sourceStart, sourceRowIndex+1)
+			next, ok := painted.row(rowIndex + 1)
 			if !ok || next.Kind != protocol.WindowRowWrapContinuation || next.BufferLine != row.BufferLine {
 				diagnostic = gutter.CursorDiagnostic
 				// A cursor diagnostic can change while this row's text is unchanged.
@@ -345,6 +397,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 
 		cursorline, cursorlineBG := m.cursorlineForRow(window, sourceRowIndex, contentRowIndex)
+		if hasRow {
+			row, _ = m.foldHeaderRow(window.ID, sourceRowIndex, row, cursorline, cursorlineBG)
+		}
 		gutterText := ""
 		if hasGutter && gutterWidth > 0 {
 			if !trackFolds {
@@ -401,9 +456,9 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 	// Scroll-past-end: the last document line can reach the top of the
 	// viewport, so maxStart is rows-1 (not rows-height). Rows past the
 	// document end render as tilde fills.
-	maxStart := max(m.windowRowCount(window)-1, 0)
+	maxStart := max(m.windowVisibleRowCount(window)-1, 0)
 	if !m.windowCoversDocument(window) {
-		maxStart = max(m.windowRowCount(window)-height, 0)
+		maxStart = max(m.windowVisibleRowCount(window)-height, 0)
 	}
 	start := min(before, maxStart)
 	if scroll, ok := m.localPresentation.scrolls[window.ID]; ok && scroll.keysMatch(window.Scroll) {
@@ -413,14 +468,14 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 }
 
 func (m Model) wrappedResidentMaxTop(window protocol.WindowContent, height int) int {
-	return max(m.windowRowCount(window)-max(height, 1), 0)
+	return max(m.windowVisibleRowCount(window)-max(height, 1), 0)
 }
 
-// residentScroll holds the local scroll bounds of an unwrapped resident store, in ranks.
+// residentScroll holds the local scroll bounds of an unwrapped resident store, in visible ranks.
 type residentScroll struct {
-	// anchor is the rank of the committed anchor in the current store.
+	// anchor is the visible rank of the committed anchor in the current store.
 	anchor int
-	// maxTop is the last top local motion may reach: scroll-past-end lets the last row come to the top.
+	// maxTop is the last top local motion may reach: scroll-past-end lets the last visible row come to the top.
 	maxTop int
 }
 
@@ -434,11 +489,11 @@ func (r residentScroll) top(offset int) int {
 // unwrappedResidentScroll returns the local scroll bounds of an unwrapped resident store.
 // It reports false for every other store, which keeps its own bounds.
 func (m Model) unwrappedResidentScroll(window protocol.WindowContent) (residentScroll, bool) {
-	store, ok := m.residentRows[window.ID]
+	store, ok := m.paintedStore(window.ID)
 	if !ok || store.mode != residentMode || !window.ScrollSet {
 		return residentScroll{}, false
 	}
-	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.count()-1, 0)}, true
+	return residentScroll{anchor: m.presentationPayloadStart(window), maxTop: max(store.visibleCount()-1, 0)}, true
 }
 
 func scrollOverscanBefore(scroll protocol.ScrollPresentation) int {
@@ -491,7 +546,7 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 	}
 	return window.Scroll.OverscanStartLine == 0 &&
 		window.Scroll.OverscanEndLine >= window.Geometry.TotalLines &&
-		m.windowRowCount(window) >= int(window.Geometry.TotalLines)
+		m.windowVisibleRowCount(window) >= int(window.Geometry.TotalLines)
 }
 
 // presentationDocumentRowBounds clamps the local offset to a windowed payload that covers the document.
@@ -501,14 +556,14 @@ func (m Model) windowCoversDocument(window protocol.WindowContent) bool {
 // tilde fills.
 func (m Model) presentationDocumentRowBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
-	documentRows := m.windowRowCount(window)
+	documentRows := m.windowVisibleRowCount(window)
 	return before, max(documentRows-1-before, 0)
 }
 
 func (m Model) presentationPayloadOverscanBounds(window protocol.WindowContent, visibleRows int) (before int, after int) {
 	before = m.presentationPayloadStart(window)
 	if visibleRows > 0 {
-		return before, max(m.windowRowCount(window)-visibleRows-before, 0)
+		return before, max(m.windowVisibleRowCount(window)-visibleRows-before, 0)
 	}
 	return before, scrollOverscanAfter(window.Scroll)
 }
@@ -517,25 +572,26 @@ func (m Model) presentationPayloadStart(window protocol.WindowContent) int {
 	if !window.ScrollSet {
 		return 0
 	}
-	if store, ok := m.residentRows[window.ID]; ok {
+	if store, ok := m.paintedStore(window.ID); ok {
 		if store.mode == residentWrappedMode {
 			anchor, _ := store.anchorRank(window.Scroll)
 			return anchor
 		}
+		// The anchor is a store index; presentation counts visible ranks.
 		anchor := store.lowerBoundBufferLine(window.Scroll.AnchorTop) + int(window.Scroll.AnchorVisualRowOffset)
 		if anchor < store.count() {
-			return anchor
+			return store.hidden.rankAtOrAfter(anchor)
 		}
 		visible := store.lowerBoundBufferLine(window.Scroll.VisibleStartLine)
 		if visible < store.count() {
-			return visible
+			return store.hidden.rankAtOrAfter(visible)
 		}
 	}
 	return scrollOverscanBefore(window.Scroll)
 }
 
 func (m Model) windowRenderDimensions(window protocol.WindowContent, hasGutter bool, gutter protocol.Gutter) (width int, height int) {
-	height = m.windowRowCount(window)
+	height = m.windowVisibleRowCount(window)
 	availableRows := m.bodyHeight()
 	width = m.width
 	if placement, ok := m.semanticWindowPlacement(window); ok {
@@ -626,9 +682,9 @@ func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, s
 	}
 	totalRows := int(window.Geometry.TotalLines)
 	scrollTop := int(window.Geometry.ViewportTop)
-	if store, ok := m.residentRows[window.ID]; ok && store.mode == residentMode {
-		// A resident store has fewer rows than lines when a fold is closed, so its extent and position are ranks.
-		totalRows, scrollTop = store.count(), store.lowerBoundBufferLine(window.Geometry.ViewportTop)
+	if store, ok := m.paintedStore(window.ID); ok && store.mode == residentMode {
+		// A closed fold hides rows of a resident store, so its extent and position are visible ranks.
+		totalRows, scrollTop = store.visibleCount(), store.hidden.rankAtOrAfter(store.lowerBoundBufferLine(window.Geometry.ViewportTop))
 		if window.ScrollSet {
 			scrollTop = m.presentationPayloadStart(window)
 		}
@@ -969,11 +1025,18 @@ func rangeContains(startRow uint16, startCol uint16, endRow uint16, endCol uint1
 func (m Model) fillBody(lines []string) []string {
 	height := m.bodyHeight()
 	filled := make([]string, 0, height)
+	style := m.editorStyle()
+	// Fitting and painting a line runs lipgloss over its whole text, so unchanged lines reuse last frame's result.
+	m.lineCache.beginFill(m.width, fmt.Sprint(m.palette().Text(), m.editorBackground()))
+	paint := func(line string) string { return style.Render(fitStyled(line, m.width)) }
 	for _, line := range lines[:min(len(lines), height)] {
-		filled = append(filled, m.editorStyle().Render(fitStyled(line, m.width)))
+		filled = append(filled, m.lineCache.filledLine(line, paint))
 	}
-	for len(filled) < height {
-		filled = append(filled, m.editorStyle().Render(strings.Repeat(" ", max(m.width, 1))))
+	if len(filled) < height {
+		blank := style.Render(strings.Repeat(" ", max(m.width, 1)))
+		for len(filled) < height {
+			filled = append(filled, blank)
+		}
 	}
 	return filled
 }
@@ -1395,14 +1458,10 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 	}
 	cellStyle := style.Width(0)
 	content := cellStyle.Render(m.gutterLineNumber(gutter, cursor, entry))
+	// The columns read number, sign, fold mark on every frontend: the mark sits in the cell beside the text's padding.
 	signWidth := int(gutter.SignColWidth)
-	if signWidth > gutterSignCells {
-		fold := gutterFoldGlyph(entry)
-		if fold == "" {
-			content += cellStyle.Render(" ")
-		} else {
-			content += cellStyle.Foreground(m.palette().GutterFold()).Render(fold)
-		}
+	hasFoldCell := signWidth > gutterSignCells
+	if hasFoldCell {
 		signWidth--
 	}
 	if signWidth > 0 {
@@ -1410,7 +1469,22 @@ func (m Model) renderGutterEntry(gutter protocol.Gutter, cursor gutterCursor, en
 		if signColor, ok := m.gutterSignColor(entry); ok {
 			signStyle = lipgloss.NewStyle().Foreground(signColor).Background(bg)
 		}
-		content += signStyle.Render(fit(m.gutterSign(entry), signWidth))
+		sign := fit(m.gutterSign(entry), signWidth)
+		if hasFoldCell {
+			// Beside a fold cell the sign's glyph takes the last of its cells, so a blank cell keeps it clear of the
+			// digits, in the same cell as on macOS.
+			sign = strings.TrimRight(sign, " ")
+			sign = strings.Repeat(" ", signWidth-displayWidth(sign)) + sign
+		}
+		content += signStyle.Render(sign)
+	}
+	if hasFoldCell {
+		fold := gutterFoldMark(entry, cursor)
+		if fold == "" {
+			content += cellStyle.Render(" ")
+		} else {
+			content += cellStyle.Foreground(m.palette().GutterFold()).Render(fold)
+		}
 	}
 	return style.Render(fitStyled(content, width)) + mark
 }
@@ -1442,6 +1516,13 @@ func (m Model) gutterSignColor(entry protocol.GutterEntry) (color.Color, bool) {
 
 func gutterNumberCells(gutter protocol.Gutter) int {
 	return max(int(gutter.LineNumberWidth)-1, 0)
+}
+
+// gutterFoldCell is the gutter cell, counted from the gutter's left edge, that holds the fold mark and its click
+// target: the last of the sign-and-fold cells, after the line number and the sign. The cell after it is the padding
+// before the text, where the authorship twist draws.
+func gutterFoldCell(gutter protocol.Gutter) int {
+	return gutterNumberCells(gutter) + max(int(gutter.SignColWidth)-1, 0)
 }
 
 // gutterLineNumber shows a hybrid gutter's current row absolute and every relative distance from the real cursor line.
@@ -1484,6 +1565,15 @@ func (m Model) gutterSign(entry protocol.GutterEntry) string {
 	return strings.Repeat(" ", gutterSignCells)
 }
 
+// gutterFoldMark is the fold mark the gutter draws: ▸ on every closed fold, and ▾ only on the cursor's row when that row starts an open fold.
+func gutterFoldMark(entry protocol.GutterEntry, cursor gutterCursor) string {
+	if entry.DisplayType == 4 && entry.BufferLine != cursor.row {
+		return ""
+	}
+	return gutterFoldGlyph(entry)
+}
+
+// gutterFoldGlyph is the mark of the fold a gutter entry starts, closed or open, whether or not it is drawn.
 func gutterFoldGlyph(entry protocol.GutterEntry) string {
 	switch entry.DisplayType {
 	case 1:

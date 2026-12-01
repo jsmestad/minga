@@ -34,7 +34,8 @@ defmodule Minga.Test.GUIWindowDecoder do
       annotations: [],
       geometry: nil,
       cursorline: nil,
-      scroll_presentation: nil
+      scroll_presentation: nil,
+      hidden_ranges: []
     }
 
     {result, <<>>} = decode_sections(rest, section_count, result)
@@ -114,7 +115,19 @@ defmodule Minga.Test.GUIWindowDecoder do
     %{result | scroll_presentation: scroll_presentation}
   end
 
+  defp decode_section(0x0D, <<count::32, rest::binary>>, result) do
+    %{result | hidden_ranges: decode_hidden_ranges(rest, count)}
+  end
+
   defp decode_section(_unknown, _payload, result), do: result
+
+  @doc "Decodes the ranges of a hidden-rows section (0x0D) after its count; the payload must hold exactly them."
+  @spec decode_hidden_ranges(binary(), non_neg_integer()) :: [
+          {non_neg_integer(), non_neg_integer()}
+        ]
+  def decode_hidden_ranges(payload, count) when byte_size(payload) == count * 8 do
+    for <<start_row::32, row_count::32 <- payload>>, do: {start_row, row_count}
+  end
 
   defp decode_content_epoch(<<content_epoch::32, _rest::binary>>), do: content_epoch
   defp decode_content_epoch(_rest), do: 0

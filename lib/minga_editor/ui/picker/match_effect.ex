@@ -22,7 +22,7 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
 
   @type kind :: :project_files | :directory_files | :locations | :buffers
   @type offer :: {kind(), Picker.t(), pos_integer()}
-  @type action :: :open | :export | :close_buffers
+  @type action :: :open | :export | :quickfix | :close_buffers
   @type result :: {:result_list, ResultList.t(), String.t() | nil} | {:close_buffers, [Item.t()]}
   @type receipt :: {GenServer.server(), pos_integer()}
   @typep point ::
@@ -78,14 +78,15 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
       do: {:ok, {:close_buffers, Picker.all_matches(snapshot)}}
 
   def run(%__MODULE__{source: {_, _, _, _, {kind, snapshot, _count}}, action: action} = effect) do
-    with {:ok, entries} <- resolve_entries(Picker.all_matches(snapshot), kind, effect.file_limit) do
-      list_kind = if kind == :locations, do: :locations, else: :files
+    list_kind = if kind == :locations or action == :quickfix, do: :locations, else: :files
 
+    with {:ok, entries} <-
+           resolve_entries(Picker.all_matches(snapshot), kind, effect.file_limit, list_kind) do
       origin =
         if snapshot.query == "", do: snapshot.title, else: "#{snapshot.title}: #{snapshot.query}"
 
       list = ResultList.new(list_kind, origin, entries)
-      content = if action == :export, do: ResultList.content(list)
+      content = if action in [:export, :quickfix], do: ResultList.content(list)
       {:ok, {:result_list, list, content}}
     end
   end
@@ -187,9 +188,9 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
   defp log_receipt_failure(reason),
     do: Minga.Log.warning(:editor, "Picker operation receipt unavailable: #{inspect(reason)}")
 
-  @spec resolve_entries([Item.t()], kind(), pos_integer() | nil) ::
+  @spec resolve_entries([Item.t()], kind(), pos_integer() | nil, ResultList.kind()) ::
           {:ok, [ResultList.entry()]} | {:error, String.t()}
-  defp resolve_entries(items, :locations, limit) do
+  defp resolve_entries(items, :locations, limit, :locations) do
     by_path =
       items
       |> Enum.with_index(fn item, index -> {index, item, location(item)} end)
@@ -203,44 +204,60 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
     end
   end
 
-  defp resolve_entries(items, kind, _limit), do: entries(items, kind, [])
+  defp resolve_entries(items, kind, _limit, list_kind), do: entries(items, kind, list_kind, [])
 
-  @spec entries([Item.t()], kind(), [ResultList.entry()]) ::
+  @spec entries([Item.t()], kind(), ResultList.kind(), [ResultList.entry()]) ::
           {:ok, [ResultList.entry()]} | {:error, String.t()}
-  defp entries([], _kind, acc), do: {:ok, Enum.reverse(acc)}
+  defp entries([], _kind, _list_kind, acc), do: {:ok, Enum.reverse(acc)}
 
-  defp entries([%Item{id: %FilesystemCandidate{kind: :directory}} | rest], :directory_files, acc),
-    do: entries(rest, :directory_files, acc)
+  defp entries(
+         [%Item{id: %FilesystemCandidate{kind: :directory}} | rest],
+         :directory_files,
+         list_kind,
+         acc
+       ),
+       do: entries(rest, :directory_files, list_kind, acc)
 
-  defp entries([item | rest], kind, acc) do
-    case entry(item, kind) do
-      {:ok, entry} -> entries(rest, kind, [entry | acc])
+  defp entries([item | rest], kind, list_kind, acc) do
+    case entry(item, kind, list_kind) do
+      {:ok, entry} -> entries(rest, kind, list_kind, [entry | acc])
       :error -> {:error, "Could not resolve #{item.label}; no matches were applied"}
     end
   end
 
-  @spec entry(Item.t(), kind()) :: {:ok, ResultList.entry()} | :error
-  defp entry(%Item{id: %ProjectFileCandidate{} = candidate}, :project_files) do
+  @spec entry(Item.t(), kind(), ResultList.kind()) :: {:ok, ResultList.entry()} | :error
+  defp entry(%Item{id: %ProjectFileCandidate{} = candidate}, :project_files, list_kind) do
     case ProjectFileCandidate.resolve(candidate) do
       {:ok, path} ->
-        {:ok, {{path, {0, 0}, :file}, candidate.path, candidate}}
+        {:ok, file_entry(path, candidate, list_kind)}
 
       {:error, _reason} ->
         :error
     end
   end
 
-  defp entry(%Item{id: %FilesystemCandidate{} = candidate}, :directory_files) do
+  defp entry(%Item{id: %FilesystemCandidate{} = candidate}, :directory_files, list_kind) do
     case FilesystemCandidate.resolve_file(candidate) do
       {:ok, path} ->
-        {:ok, {{path, {0, 0}, :file}, candidate.path, candidate}}
+        {:ok, file_entry(path, candidate, list_kind)}
 
       {:error, _reason} ->
         :error
     end
   end
 
-  defp entry(%Item{}, _kind), do: :error
+  defp entry(%Item{}, _kind, _list_kind), do: :error
+
+  @spec file_entry(
+          String.t(),
+          ProjectFileCandidate.t() | FilesystemCandidate.t(),
+          ResultList.kind()
+        ) ::
+          ResultList.entry()
+  defp file_entry(path, candidate, list_kind) do
+    description = if list_kind == :locations, do: "#{path}:1:1", else: candidate.path
+    {{path, {0, 0}, {:picker_file, candidate}}, description}
+  end
 
   @spec resolve_file(
           {String.t() | nil, [indexed_location()]},
@@ -271,7 +288,7 @@ defmodule MingaEditor.UI.Picker.MatchEffect do
          :ok <- verify_search_line(item, text),
          {:ok, col} <- PositionEncoding.exact_byte_column(text, column, encoding) do
       description = "#{path}:#{row + 1}:#{col + 1}  #{item.description}"
-      entry = {{path, {row, col}, {:captured_file, observed}}, description, nil}
+      entry = {{path, {row, col}, {:captured_file, observed}}, description}
       locations(rest, doc, observed, Map.put(resolved, index, entry))
     else
       _missing_or_changed -> location_error(item)

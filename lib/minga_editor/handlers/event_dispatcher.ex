@@ -77,6 +77,12 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   def dispatch(state, event, _payload, msg) when event in @file_events,
     do: FileEventHandler.dispatch(state, msg)
 
+  def dispatch(state, :buffer_syntax_changed, %Events.BufferSyntaxEvent{}, msg),
+    do: MingaEditor.Handlers.HighlightHandler.dispatch(state, msg)
+
+  def dispatch(state, :buffer_conceals_changed, %Events.BufferConcealsChangedEvent{}, msg),
+    do: MingaEditor.Handlers.HighlightHandler.dispatch(state, msg)
+
   def dispatch(state, :file_watcher_ready, %ReadyEvent{watcher: watcher}, _msg),
     do: FileWatcherHelpers.restore_authority(state, watcher)
 

@@ -8,6 +8,8 @@ One Zig binary that runs as a BEAM Port process (plus a small one-shot hook-runn
 
 It speaks the same binary protocol as the Swift, Go, and (planned) GTK4 frontends. The BEAM side is the source of truth for all editor state. This process is deliberately "dumb."
 
+The editor runs several copies of it at once: `Minga.Parser.Pool` starts up to 4 `Minga.Parser.Worker` processes, and each owns one `minga-parser` Port. A buffer is parsed by one program for its whole life, so every program holds only its own buffers' trees, and a program that crashes or hangs costs only those buffers. Programs share nothing; each loads grammars and compiles queries on its own. Nothing in the binary needs to know about the pool, but do not add state that assumes one program sees every buffer or every grammar load.
+
 > The legacy Zig/libvaxis terminal renderer (`minga-renderer`) was removed in #2223. Zig is now parser infrastructure only; the terminal frontend is the Go/Bubble Tea renderer (`docs/CHARM_TUI.md`). The protocol decoder (`protocol.zig`) still decodes the full schema, including GUI/render opcodes it treats as no-ops, because schema/opcode retirement is tracked separately in #2237.
 
 ## Architecture
@@ -15,13 +17,13 @@ It speaks the same binary protocol as the Swift, Go, and (planned) GTK4 frontend
 ```
 BEAM (parent)                         minga-parser
 ─────────────                         ─────────────
-Parser.Manager ──stdin ({:packet,4})──► parser_main.zig
+Parser.Worker  ──stdin ({:packet,4})──► parser_main.zig      (one pair per program of Parser.Pool)
                                            │
                                            ▼
                                        highlighter.zig (tree-sitter)
                                            │
                                            ▼
-                                       protocol.zig (encoder) ──stdout──► Parser.Manager
+                                       protocol.zig (encoder) ──stdout──► Parser.Worker
 ```
 
 ## Project Structure
@@ -66,12 +68,12 @@ Opcode constants are generated from `docs/protocol_schema.toml`.
 - Regenerate with `mix protocol.gen`
 - `src/protocol.zig` has a generated public export block that re-exports opcode values from `src/generated/protocol_opcodes.zig`; do not edit that block by hand
 - Swift opcodes are generated to `macos/.generated/protocol/ProtocolOpcodes.generated.swift`
-- BEAM-side protocol modules consume generated opcode values from `.generated/protocol/elixir/lib/minga/protocol/opcodes.ex`
-- Generated opcode files are ignored build artifacts, not committed source
+- BEAM-side protocol modules consume generated opcode values from `generated/elixir/opcodes.ex`
+- Commit the refreshed Zig outputs under `src/generated/`. Swift build inputs remain ignored.
 
 When adding or changing opcodes, edit the schema and regenerate instead of hand-editing the generated files.
 
-Direct `cd zig && zig build test` expects `zig/src/generated/protocol_opcodes.zig`, `zig/src/generated/protocol_schema_test.zig`, and `zig/src/generated/language_aliases.zig` to already exist. Run `mix protocol.gen` and `mix language_aliases.gen` first, or use `mix zig.lint` / `mix compile`, which generate them for you.
+Run `cd zig && zig build test` from a fresh checkout without Mix. The checkout includes the generated protocol files and language alias table. If you edit the protocol schema or `config/language_aliases.json`, run `mix codegen` from the repository root before testing.
 
 The parser process handles the parse/highlight commands and parser responses it knows about from the schema. GUI chrome, semantic, and render opcodes are schema-defined and target the frontends; the parser's `protocol.zig` decodes them as no-ops so a shared schema stays consistent. If a new frontend-only opcode can appear on the parser stream, add an explicit decoder skip or no-op handler for it.
 

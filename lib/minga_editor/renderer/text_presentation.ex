@@ -11,7 +11,9 @@ defmodule MingaEditor.Renderer.TextPresentation do
 
   @type rows :: {:resident, ResidentStore.t()} | {:windowed, tuple()}
   @type wrap_counts :: {tuple(), WrapLayout.counts()}
-  @type target :: TextTarget.t() | VisualRow.block_target()
+  @typedoc "A hit on a closed fold header's capsule, with the text target the same hit has without it."
+  @type fold_capsule_target :: {:fold_capsule, TextTarget.t()}
+  @type target :: TextTarget.t() | VisualRow.block_target() | fold_capsule_target()
 
   @enforce_keys [:window_id, :presentation_id, :buffer, :source_version, :identity, :rows]
   defstruct [{:settled_scroll_seq, nil} | @enforce_keys]
@@ -176,8 +178,13 @@ defmodule MingaEditor.Renderer.TextPresentation do
       {:error, :row_id_mismatch}
     else
       case VisualRow.block_target(row, utf16_offset) do
-        nil -> resolve_character(window_id, buffer, source_version, row, utf16_offset)
-        target -> {:ok, target}
+        nil ->
+          window_id
+          |> resolve_character(buffer, source_version, row, utf16_offset)
+          |> on_fold_capsule(row, utf16_offset)
+
+        target ->
+          {:ok, target}
       end
     end
   end
@@ -200,6 +207,21 @@ defmodule MingaEditor.Renderer.TextPresentation do
         {:error, :not_source_backed}
     end
   end
+
+  # A hit on a closed fold's capsule keeps the text target the same hit has without it, so a drag, a modified click
+  # or a secondary click there still reads as the end of the header's line.
+  @spec on_fold_capsule(
+          {:ok, TextTarget.t()} | {:error, :not_source_backed},
+          VisualRow.t(),
+          non_neg_integer()
+        ) :: {:ok, TextTarget.t() | fold_capsule_target()} | {:error, :not_source_backed}
+  defp on_fold_capsule({:ok, %TextTarget{} = target}, row, utf16_offset) do
+    if VisualRow.fold_capsule_hit?(row, utf16_offset),
+      do: {:ok, {:fold_capsule, target}},
+      else: {:ok, target}
+  end
+
+  defp on_fold_capsule(error, _row, _utf16_offset), do: error
 
   @spec row_at(rows(), non_neg_integer()) :: {:ok, VisualRow.t()} | :error
   defp row_at({:resident, %ResidentStore{} = store}, row_index),

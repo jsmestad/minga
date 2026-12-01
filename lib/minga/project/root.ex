@@ -125,9 +125,8 @@ defmodule Minga.Project.Root do
   @doc "Returns the canonical target of an existing filesystem path."
   @spec canonical_path(String.t()) :: {:ok, String.t()} | {:error, canonical_error()}
   def canonical_path(path) when is_binary(path) do
-    path
-    |> Path.expand()
-    |> canonical_path(0)
+    {anchor, parts} = path |> Path.expand() |> split_anchor()
+    resolve_components(parts, anchor, 0)
   end
 
   @doc "Returns true when a path names a root whose recursive traversal needs explicit confirmation."
@@ -222,26 +221,27 @@ defmodule Minga.Project.Root do
   defp unchanged_root(path, path), do: :ok
   defp unchanged_root(_authorized_path, _current_path), do: {:error, :root_changed}
 
-  @spec canonical_path(String.t(), non_neg_integer()) ::
-          {:ok, String.t()} | {:error, canonical_error()}
-  defp canonical_path(_path, depth) when depth >= @max_symlink_depth,
-    do: {:error, :too_many_symlinks}
-
-  defp canonical_path(path, depth) do
-    {anchor, parts} = split_anchor(path)
-    resolve_components(parts, anchor, depth)
-  end
-
   @spec resolve_components([String.t()], String.t(), non_neg_integer()) ::
           {:ok, String.t()} | {:error, canonical_error()}
+  defp resolve_components(_parts, _current, depth) when depth >= @max_symlink_depth,
+    do: {:error, :too_many_symlinks}
+
   defp resolve_components([], current, _depth), do: {:ok, current}
+
+  defp resolve_components(["." | rest], current, depth),
+    do: resolve_components(rest, current, depth)
+
+  defp resolve_components([".." | rest], current, depth),
+    do: resolve_components(rest, Path.dirname(current), depth)
 
   defp resolve_components([part | rest], current, depth) do
     candidate = Path.join(current, part)
 
     case File.lstat(candidate) do
       {:ok, %File.Stat{type: :symlink}} -> resolve_symlink(candidate, rest, depth)
-      {:ok, _stat} -> resolve_components(rest, candidate, depth)
+      {:ok, %File.Stat{type: :directory}} -> resolve_components(rest, candidate, depth)
+      {:ok, _stat} when rest == [] -> {:ok, candidate}
+      {:ok, _stat} -> {:error, :enotdir}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -251,12 +251,23 @@ defmodule Minga.Project.Root do
   defp resolve_symlink(candidate, rest, depth) do
     case File.read_link(candidate) do
       {:ok, target} ->
-        resolved_target = Path.expand(target, Path.dirname(candidate))
-        combined = Enum.reduce(rest, resolved_target, &Path.join(&2, &1))
-        canonical_path(combined, depth + 1)
+        resolve_link_target(target, Path.dirname(candidate), rest, depth + 1)
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  @spec resolve_link_target(String.t(), String.t(), [String.t()], non_neg_integer()) ::
+          {:ok, String.t()} | {:error, canonical_error()}
+  defp resolve_link_target(target, parent, rest, depth) do
+    case Path.type(target) do
+      :relative ->
+        resolve_components(Path.split(target) ++ rest, parent, depth)
+
+      _absolute_or_volume_relative ->
+        {anchor, parts} = target |> Path.absname(parent) |> split_anchor()
+        resolve_components(parts ++ rest, anchor, depth)
     end
   end
 

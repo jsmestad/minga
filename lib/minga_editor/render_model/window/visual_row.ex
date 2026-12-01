@@ -4,6 +4,7 @@ defmodule MingaEditor.RenderModel.Window.VisualRow do
   alias Minga.Core.Unicode
   alias Minga.Core.Decorations.BlockDecoration
   alias Minga.RenderModel.Window.Row
+  alias MingaEditor.RenderModel.Window.FoldSummary
   alias MingaEditor.RenderModel.Window.SourceOffsetMap
 
   @enforce_keys ~w(row buf_line visual_index display_row source_text source_offset_map source_start_byte source_end_byte source_start_col source_end_col composed_start_utf16 composed_end_utf16 indent_width row_width)a
@@ -81,6 +82,21 @@ defmodule MingaEditor.RenderModel.Window.VisualRow do
     col = display_col_for_utf16(row.text, offset, 0, 0)
     if col < width, do: {:block_action, click, line, col}
   end
+
+  @doc """
+  True when a pointer at a row-local UTF-16 offset lands on a closed fold header's capsule or the count after it.
+
+  The capsule is not buffer text, so the row's own text decides: a hit before the capsule is on the line's text.
+  """
+  @spec fold_capsule_hit?(t(), non_neg_integer()) :: boolean()
+  def fold_capsule_hit?(%__MODULE__{row: %Row{row_type: :fold_start, text: text}}, offset) do
+    case FoldSummary.capsule_column(text) do
+      nil -> false
+      column -> display_col_for_utf16(text, offset, 0, 0) >= column
+    end
+  end
+
+  def fold_capsule_hit?(%__MODULE__{}, _offset), do: false
 
   @spec with_display_row(t(), non_neg_integer()) :: t()
   def with_display_row(%__MODULE__{} = entry, display_row),

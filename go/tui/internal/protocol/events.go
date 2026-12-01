@@ -355,6 +355,15 @@ func EncodeGUITasksDrawerAction(rowID, action string) []byte {
 	return append(out, action...)
 }
 
+// EncodeGUIDiagnosticsDrawerAction targets the offer the user clicked and, for a visit, its exact row.
+func EncodeGUIDiagnosticsDrawerAction(offer uint64, kind byte, row uint64) []byte {
+	packet := [19]byte{generated.OPGuiAction, generated.GUIActionDiagnosticsDrawerAction}
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	packet[10] = kind
+	binary.BigEndian.PutUint64(packet[11:19], row)
+	return packet[:]
+}
+
 // EncodeGUIActMenuAction activates a displayed action, or dismisses its offer when id is zero.
 func EncodeGUIActMenuAction(offer uint64, id uint16) []byte {
 	packet := [12]byte{generated.OPGuiAction, generated.GUIActionActMenuAction}

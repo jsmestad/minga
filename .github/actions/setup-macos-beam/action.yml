@@ -1,0 +1,18 @@
+name: Set up BEAM on macOS
+description: Reuse the pinned BEAM toolchain across lanes on the same runner
+runs:
+  using: composite
+  steps:
+    - uses: erlef/setup-beam@v1
+      if: env.MINGA_CI_MACOS_BEAM_READY != '1'
+      env:
+        # setup-beam does not recognize macOS 27 yet. On Darwin the OTP archive is selected by architecture, not ImageOS.
+        ImageOS: macos26
+      with:
+        version-file: .tool-versions
+        version-type: strict
+
+    - name: Record successful toolchain setup
+      if: env.MINGA_CI_MACOS_BEAM_READY != '1'
+      shell: bash
+      run: echo 'MINGA_CI_MACOS_BEAM_READY=1' >> "$GITHUB_ENV"

@@ -298,6 +298,35 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
     end
   end
 
+  describe "a header's closing line" do
+    test "closing_lines/2 names the last line of each window fold a header line starts, and no decoration fold's" do
+      layout = layout(20, [{2, 6}, {15, 25}], [{:fold, 8, 10}])
+
+      assert RowLayout.closing_lines(layout, [2, 3, 8, 15, 0]) == %{2 => 6, 15 => 19}
+      assert RowLayout.closing_lines(layout(5, []), [0, 1]) == %{}
+    end
+
+    # Splices: `{base_start, delete_count, insert_count}`, addressed before the frame's edits.
+    test "closer_header_lines/3 names a header whose closing line is replaced, or becomes another line, while it stays" do
+      layout = layout(20, [{2, 6}, {10, 12}], [{:fold, 14, 16}])
+
+      assert RowLayout.closer_header_lines(layout, [], []) == []
+
+      # The closing line edited or restyled: its header follows. A decoration fold's header shows no line.
+      assert RowLayout.closer_header_lines(layout, [{6, 1, 1}, {16, 1, 1}], [{6, 1, 1}]) == [2]
+      assert RowLayout.closer_header_lines(layout, [{12, 1, 1}], []) == [10]
+
+      # An edit inside the fold that leaves its last line alone, and one that replaces the header itself.
+      assert RowLayout.closer_header_lines(layout, [{4, 1, 1}, {10, 1, 1}], [
+               {4, 1, 1},
+               {10, 1, 1}
+             ]) == []
+
+      # An edit inside a fold whose range stayed: line 6 is now the old line 7, so the header shows another line.
+      assert RowLayout.closer_header_lines(layout, [{3, 2, 1}], [{3, 2, 1}]) == [2]
+    end
+  end
+
   test "a layout cannot be built for decorations that hold a block decoration" do
     {_id, decs} =
       Decorations.add_block_decoration(Decorations.new(), 1,
@@ -467,5 +496,185 @@ defmodule MingaEditor.RenderModel.Window.RowLayoutTest do
         hidden -> {:header, hidden}
       end
     end
+  end
+
+  describe "store indices" do
+    # Lines 0 to 11. A window fold over lines 0 to 2 starts on the first line; folds over 4 to 5 and 6 to 7 sit next
+    # to each other; a decoration fold over 9 to 11 ends on the last line. Line 0 has a row above and below it, line 1
+    # (hidden) has rows above and below it, line 3 and line 8 have a row above them, and line 4's header a row below.
+    defp store_case do
+      layout(12, [{0, 2}, {4, 5}, {6, 7}], [
+        {:fold, 9, 11},
+        {:above, 0, "lens"},
+        {:below, 0, "under zero"},
+        {:above, 1, "hidden above"},
+        {:below, 1, "hidden below"},
+        {:above, 3, "after the first fold"},
+        {:below, 4, "under a header"},
+        {:above, 8, "between folds"}
+      ])
+    end
+
+    test "a store holds every line's rows, and the hidden ranges name the rows the folds hide" do
+      layout = store_case()
+
+      # Store: 0 lens, 1 line 0 (header), 2 under zero, 3 hidden above, 4 line 1, 5 hidden below, 6 line 2,
+      # 7 after the first fold, 8 line 3, 9 line 4 (header), 10 under a header, 11 line 5, 12 line 6 (header),
+      # 13 line 7, 14 between folds, 15 line 8, 16 line 9 (header), 17 line 10, 18 line 11.
+      assert RowLayout.store_rows(layout) == 19
+      assert RowLayout.hidden_ranges(layout) == [{3, 4}, {11, 1}, {13, 1}, {17, 2}]
+      assert RowLayout.total_rows(layout) == 19 - 8
+
+      assert RowLayout.store_line_index(layout, 0) == 1
+      assert RowLayout.store_line_index(layout, 1) == 4
+      assert RowLayout.store_group_start(layout, 1) == 3
+      assert RowLayout.store_line_index(layout, 3) == 8
+      assert RowLayout.store_group_start(layout, 3) == 7
+      assert RowLayout.store_line_index(layout, 11) == 18
+
+      # Visible ranks: 0 lens, 1 header, 2 under zero, 3 after the first fold, 4 line 3, 5 header 4, 6 under it,
+      # 7 header 6, 8 between folds, 9 line 8, 10 header 9.
+      assert Enum.map(0..10, &RowLayout.store_index(layout, &1)) ==
+               [0, 1, 2, 7, 8, 9, 10, 12, 14, 15, 16]
+
+      assert Enum.map([0, 1, 2, 7, 8, 9, 10, 12, 14, 15, 16], &RowLayout.visible_rank(layout, &1)) ==
+               Enum.to_list(0..10)
+
+      assert RowLayout.store_runs(layout, 0, 100) ==
+               [{0, 3}, {7, 4}, {12, 1}, {14, 3}]
+
+      assert RowLayout.store_runs(layout, 4, 4) == [{8, 3}, {12, 1}]
+      assert RowLayout.store_runs(layout, 11, 3) == []
+    end
+
+    test "every line's store wire group, hidden or not, builds the whole store in order" do
+      layout = store_case()
+
+      assert {["lens"], {:window_fold, 2}, ["under zero"], {1, ["hidden above"]}} =
+               wire_texts(RowLayout.store_wire_group(layout, 0))
+
+      # A hidden line has its own row, and the rows above the line after the fold are in its group.
+      assert {[], :line, [], {3, ["after the first fold"]}} =
+               wire_texts(RowLayout.store_wire_group(layout, 2))
+
+      assert {[], {:decoration_fold, 2}, [], {10, []}} =
+               wire_texts(RowLayout.store_wire_group(layout, 9))
+
+      assert {[], :line, [], nil} = wire_texts(RowLayout.store_wire_group(layout, 11))
+
+      rows =
+        Enum.flat_map(0..11, fn line ->
+          {leading, _head, below, next} = wire_texts(RowLayout.store_wire_group(layout, line))
+          next_above = if next, do: elem(next, 1), else: []
+          leading ++ [line] ++ below ++ next_above
+        end)
+
+      assert length(rows) == RowLayout.store_rows(layout)
+
+      for line <- 0..11 do
+        assert Enum.find_index(rows, &(&1 == line)) == RowLayout.store_line_index(layout, line)
+      end
+    end
+
+    defp wire_texts({leading, head, below, next}) do
+      next = with {line, above} <- next, do: {line, texts(above)}
+      {texts(leading), head, texts(below), next}
+    end
+
+    test "closing or opening a fold changes only its first line's store group" do
+      open = layout(10_000, [])
+      closed = layout(10_000, [{1, 9_998}])
+
+      assert RowLayout.store_rows(closed) == 10_000
+      assert RowLayout.hidden_ranges(closed) == [{2, 9_997}]
+      assert RowLayout.store_changed_lines(open, closed, []) == [1]
+      assert RowLayout.store_changed_lines(closed, open, []) == [1]
+
+      # A fold that grows by one line changes its header's count; a fold an edit above only moved changes nothing.
+      grown = layout(10_001, [{1, 9_999}])
+      assert RowLayout.store_changed_lines(closed, grown, [{5_000, 1, 2}]) == [1]
+      moved = layout(10_001, [{2, 9_999}])
+      assert RowLayout.store_changed_lines(closed, moved, [{0, 1, 2}]) == []
+    end
+
+    test "a virtual line on a hidden line is a change of that line's group" do
+      without = layout(10, [{2, 6}])
+      with_one = layout(10, [{2, 6}], [{:below, 4, "hidden"}, {:above, 5, "hidden above"}])
+
+      assert RowLayout.total_rows(with_one) == RowLayout.total_rows(without)
+      assert RowLayout.store_rows(with_one) == 12
+      assert RowLayout.hidden_ranges(with_one) == [{3, 6}]
+      assert RowLayout.store_changed_lines(without, with_one, []) == [4]
+    end
+  end
+
+  describe "property: store indices match a store built line by line" do
+    property "store indices, hidden ranges and visible ranks agree with every line's rows and DisplayMap" do
+      check all({total, window_folds, specs, virtual_lines} <- layout_case(), max_runs: 300) do
+        fold_map = fold_map_ignoring_conflicts(window_folds)
+        decs = specs |> decorations() |> add_virtual_lines(virtual_lines)
+        layout = RowLayout.new(fold_map, decs, total)
+        shown = shown_lines(fold_map, decs, total)
+        store = brute_store(decs, total)
+
+        assert RowLayout.store_rows(layout) == length(store)
+
+        for line <- 0..(total - 1) do
+          assert RowLayout.store_line_index(layout, line) ==
+                   Enum.find_index(store, &(&1 == {line, :head}))
+
+          assert RowLayout.store_group_start(layout, line) ==
+                   Enum.find_index(store, &(elem(&1, 0) == line))
+        end
+
+        # A row is hidden exactly when DisplayMap does not show its line.
+        hidden? = Enum.map(store, fn {line, _kind} -> not MapSet.member?(shown, line) end)
+        assert RowLayout.hidden_ranges(layout) == runs(hidden?)
+
+        visible = for {false, index} <- Enum.with_index(hidden?), do: index
+        assert RowLayout.total_rows(layout) == length(visible)
+
+        for {index, rank} <- Enum.with_index(visible) do
+          assert RowLayout.store_index(layout, rank) == index
+          assert RowLayout.visible_rank(layout, index) == rank
+        end
+
+        for start <- 0..max(length(visible) - 1, 0)//3, count <- [1, 5, 40] do
+          assert layout |> RowLayout.store_runs(start, count) |> Enum.flat_map(&run_indices/1) ==
+                   Enum.slice(visible, start, count)
+        end
+      end
+    end
+
+    # Every line's rows in fold-free order: the virtual lines above it, its own row, the virtual lines below it.
+    defp brute_store(decs, total) do
+      cached = Decorations.build_vt_line_cache(decs)
+
+      for line <- 0..(total - 1),
+          {above, below} = Decorations.virtual_lines_for_line(cached, line),
+          row <-
+            List.duplicate({line, :above}, length(above)) ++
+              [{line, :head}] ++ List.duplicate({line, :below}, length(below)),
+          do: row
+    end
+
+    defp shown_lines(fold_map, decs, total) do
+      case DisplayMap.compute(fold_map, decs, 0, 100_000, total) do
+        nil -> MapSet.new(0..(total - 1))
+        map -> map |> DisplayMap.to_visible_line_map() |> MapSet.new(&elem(&1, 0))
+      end
+    end
+
+    defp runs(flags) do
+      flags
+      |> Enum.with_index()
+      |> Enum.chunk_by(&elem(&1, 0))
+      |> Enum.flat_map(fn
+        [{true, start} | _] = run -> [{start, length(run)}]
+        _visible -> []
+      end)
+    end
+
+    defp run_indices({start, count}), do: Enum.to_list(start..(start + count - 1))
   end
 end

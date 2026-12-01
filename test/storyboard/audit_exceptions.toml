@@ -147,13 +147,12 @@ theme = "astrodark"
 pairs = [
   "#3a3e47 on #1a1d23",
   "#595c66 on #1a1d23",
-  "#595c66 on #1e222a",
 ]
 reason = "Empty-line tildes, fold marks, separators and icon colours miss 3:1 in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "start.open_dir.restored", "start.project_switcher.empty", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
+scenario = ["edit.whichkey.leader", "minga.whichkey", "start.project_switcher.empty", "code.diagnostics.none", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
@@ -1082,36 +1081,6 @@ reason = "The same breadcrumb.segment pairs the entries above record for other s
 issue = 4137
 
 [[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "astrodark"
-pairs = [
-  "#7b7e88 on #1a1d23",
-]
-reason = "The drawer's drawer.count colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#388e25 on #eff1f5",
-  "#797c8f on #eff1f5",
-  "#7e8195 on #eff1f5",
-  "#808397 on #eff1f5",
-  "#898b9e on #eff1f5",
-  "#8a8d9e on #eff1f5",
-  "#d35400 on #eff1f5",
-]
-reason = "The drawer's drawer.count colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
 scenario = ["minga.approval.diff"]
 frontend = "macos"
 part = "drawer.hint"
@@ -1183,47 +1152,11 @@ scenario = ["minga.tasks.empty"]
 frontend = "macos"
 part = "emptyState.actionKey"
 rule = "contrast"
-theme = "catppuccin_frappe"
-pairs = [
-  "#8caaee on #626880",
-]
-reason = "The drawer's emptyState.actionKey colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionKey"
-rule = "contrast"
 theme = "catppuccin_latte"
 pairs = [
   "#1e66f5 on #eff1f5",
 ]
 reason = "The drawer's emptyState.actionKey colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionLabel"
-rule = "contrast"
-theme = "catppuccin_frappe"
-pairs = [
-  "#c6d0f5 on #626880",
-]
-reason = "The drawer's emptyState.actionLabel colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.tasks.empty"]
-frontend = "macos"
-part = "emptyState.actionLabel"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = [
-  "#4c4f69 on #acb0be",
-]
-reason = "The drawer's emptyState.actionLabel colour comes from the theme's tokens and misses its contrast target on the drawer surface or the list selection in this theme."
 issue = 4137
 
 [[exception]]
@@ -1323,15 +1256,13 @@ theme = "astrodark"
 pairs = [
   "#3a3e47 on #1a1d23",
   "#595c66 on #111317",
-  "#595c66 on #1a1d23",
-  "#595c66 on #1e222a",
   "#696c76 on #26343f",
 ]
 reason = "The drawer's muted text, counts, ages, state words and tree glyphs come from the theme's tokens and miss their contrast target on the drawer surface or the list selection in this theme."
 issue = 4137
 
 [[exception]]
-scenario = ["minga.approval.diff", "minga.task.new", "minga.task.output", "minga.tasks.empty", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
+scenario = ["minga.task.new", "minga.tasks.list", "minga.tasks.needs_you", "minga.tasks.working", "minga.tasks.child_selected"]
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
@@ -1485,27 +1416,6 @@ pairs = [
 reason = "The modeline.segment text misses 4.5:1 in this theme: the Insert mode pill (the theme's base colour on its green, 2.96:1), and Minga's words in the minga role while it works (4.45:1), and \"Minga stopped\" in the stopped state's muted role colour (3.25:1 or more)."
 issue = 4137
 
-# The foreground task's four finished children use the existing secondary count style.
-[[exception]]
-scenario = "minga.tasks.child_selected"
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "astrodark"
-pairs = ["#6c6f78 on #1a1d23"]
-reason = "The existing done count samples at 3.36:1 on the hosted macOS renderer."
-issue = 4137
-
-[[exception]]
-scenario = "minga.tasks.child_selected"
-frontend = "macos"
-part = "drawer.count"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#9b9ead on #eff1f5"]
-reason = "The existing done count samples at 2.35:1 on the hosted macOS renderer."
-issue = 4137
-
 # The review fixtures expose existing editor, breadcrumb and modeline colors behind the confirmation.
 # Exact hosted measurements: CI 45942839741, compared with main and the same dirty text without the prompt.
 [[exception]]
@@ -1580,7 +1490,7 @@ frontend = "tui"
 part = "glyph"
 rule = "contrast"
 theme = "astrodark"
-pairs = ["#3a3e47 on #1a1d23", "#595c66 on #1a1d23"]
+pairs = ["#3a3e47 on #1a1d23"]
 reason = "The existing breadcrumb separator, fold mark and empty-line tilde are visible behind the prompt."
 issue = 4137
 
@@ -1691,22 +1601,12 @@ reason = "The existing Minga status label misses text contrast in Latte."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.working", "chrome.tooltip"]
-frontend = "tui"
-part = "glyph"
-rule = "contrast"
-theme = "astrodark"
-pairs = ["#595c66 on #1e222a"]
-reason = "Existing muted Astrodark editor glyphs miss non-text contrast on the active row."
-issue = 4137
-
-[[exception]]
 scenario = ["edit.working", "minga.review.in_file", "chrome.tooltip"]
 frontend = "tui"
 part = "glyph"
 rule = "contrast"
 theme = "astrodark"
-pairs = ["#3a3e47 on #1a1d23", "#595c66 on #1a1d23"]
+pairs = ["#3a3e47 on #1a1d23"]
 reason = "Existing muted Astrodark editor glyphs miss non-text contrast on the code surface."
 issue = 4137
 
@@ -1721,16 +1621,6 @@ reason = "Existing muted Astrodark editor text misses text contrast."
 issue = 4137
 
 [[exception]]
-scenario = ["edit.working", "chrome.tooltip"]
-frontend = "tui"
-part = "glyph"
-rule = "contrast"
-theme = "catppuccin_frappe"
-pairs = ["#838ba7 on #414559"]
-reason = "Existing muted Frappé editor glyphs miss non-text contrast on the active row."
-issue = 4137
-
-[[exception]]
 scenario = ["edit.working", "minga.review.in_file", "chrome.tooltip"]
 frontend = "tui"
 part = "text"
@@ -1738,16 +1628,6 @@ rule = "contrast"
 theme = "catppuccin_frappe"
 pairs = ["#838ba7 on #303446", "#8caaee on #414559", "#c6d0f5 on #626880", "#ca9ee6 on #626880"]
 reason = "Existing muted and syntax ink and selected text miss text contrast in Frappé."
-issue = 4137
-
-[[exception]]
-scenario = ["edit.working", "chrome.tooltip"]
-frontend = "tui"
-part = "glyph"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#8c8fa1 on #ccd0da"]
-reason = "Existing muted Latte editor glyphs miss non-text contrast on the active row."
 issue = 4137
 
 [[exception]]
@@ -1794,16 +1674,6 @@ issue = 4137
 [[exception]]
 scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
 frontend = "tui"
-part = "glyph"
-rule = "contrast"
-theme = "astrodark"
-pairs = ["#595c66 on #1a1d23"]
-reason = "The existing fold chevrons and empty-line tildes miss glyph contrast beside Task Review."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
-frontend = "tui"
 part = "text"
 rule = "contrast"
 theme = "astrodark"
@@ -1819,16 +1689,6 @@ rule = "contrast"
 theme = "catppuccin_frappe"
 pairs = ["#838ba7 on #303446"]
 reason = "The existing muted syntax ink in the editor misses text contrast beside Task Review."
-issue = 4137
-
-[[exception]]
-scenario = ["minga.review.buffer", "minga.review.diff_inline", "minga.review.keep_all.confirm", "minga.review.all_decided", "minga.review.empty"]
-frontend = "tui"
-part = "glyph"
-rule = "contrast"
-theme = "catppuccin_latte"
-pairs = ["#8c8fa1 on #eff1f5"]
-reason = "The existing fold chevrons and empty-line tildes miss glyph contrast beside Task Review."
 issue = 4137
 
 [[exception]]
@@ -1929,7 +1789,7 @@ frontend = "tui"
 part = "glyph"
 rule = "contrast"
 theme = "astrodark"
-pairs = ["#3a3e47 on #1a1d23", "#595c66 on #1a1d23"]
+pairs = ["#3a3e47 on #1a1d23"]
 reason = "The existing breadcrumb separators and empty-line marks stay visible outside the popup."
 issue = 4137
 

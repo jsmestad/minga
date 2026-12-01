@@ -77,6 +77,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xAB | gui_agent_help | Independent Agent Help groups. Uses a 32-bit payload length and remains available while Chat is hidden. |
 | 0xB1 | gui_act_menu | Shared menu offer and its current filter, selection, and rows. |
 | 0xB2 | gui_file_location_action | macOS-only effect, outside frame transactions. Reveals a path in Finder or opens a directory in Terminal after validating the exact file-tree offer. |
+| 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -629,6 +630,16 @@ Help overlays the existing body without reserving editor rows or changing the dr
 The Help button sends named command `agent_toggle_help`; Close Help sends directional command `agent_dismiss_help`. They do not synthesize question-mark or Escape typing. Covered editing input cannot change or submit the draft, and dismissal restores the same underlying context.
 
 
+### 0xB3 `gui_diagnostics_drawer`
+
+The Diagnostics drawer shows the current file's published diagnostics in document order. Treat the offer as the identity of that publication in its editor pane. A selection or focus update must not replace the rows or move the editor cursor.
+
+The command is `len32` framed. Its payload is `offer(u64) + focused(u8) + selected_id(u64) + title(string16) + hints + empty_list + replace_rows(u8) + rows`. An offer of zero hides the drawer. A selected ID of zero means no diagnostic is selected. A blank empty-list title means no empty-state controls.
+
+With `replace_rows = 1`, install all rows for the named offer. A keyframe always replaces them. With `replace_rows = 0`, the array is empty and the frontend retains only the rows it already has for the same offer. The array carries a `u32` count. Each row is `id(u64) + severity(u8) + message(string32) + location(string16) + producer(string32)`. IDs increase in document order. Severity values are 1 error, 2 warning, 3 info, and 4 hint.
+
+Focus surface 17 uses the editor responder. The terminal placement has surface ID 29. The `diagnostics_drawer_action` GUI action (0x7B) carries `offer(u64) + kind(u8) + target(u64)`. Kind 0 closes, 1 visits the exact row ID, and 2, 3 and 4 choose Restart language server, Install a language server and Show what ran. Only a visit carries a nonzero target. The BEAM rejects stale offers and unavailable remedies.
+
 ### 0xAC: gui_tasks_drawer
 
 `*minga-tasks*` lists every task Minga is working on, so one place can show and answer all of them. The BEAM decides every word, the order (needs-you first), the selection, each row's actions and the drawer's views; frontends lay it out by the "Drawer" and "List row" anatomy in `docs/design/anatomy.md` and draw the state marks from the design tokens.
@@ -769,7 +780,7 @@ Sign type values:
 | 8 | annotation |
 | 9 | git removed |
 
-Diagnostics take priority over git signs (same line shows only the highest-priority sign). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column when `display_type` is `fold_start` or `fold_open`. Blank gutter rows and wrap continuations do not render line numbers.
+Diagnostics take priority over git signs (same line shows only the highest-priority sign). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
 
 This opcode carries the authoritative semantic line-number, sign, and fold-entry path. The BEAM builds and encodes that model and retains shared gutter geometry helpers; the macOS GUI and Go TUI render the entries directly, with no gutter cell draws emitted.
 
@@ -874,6 +885,7 @@ A full 0x80 message is sent for the first frame, epoch changes, full refreshes, 
 | 0x09 | Cursorline | window-local cursorline row and background color |
 | 0x0A | ScrollPresentation | metadata for safe client-local presentation scrolling and reconciliation |
 | 0x0C | Accessibility | BEAM-owned pane generation, UTF-16 cursor and selection ranges, and label |
+| 0x0D | HiddenRows | range_count + ranges of store rows closed folds hide, only in an unwrapped resident store (protocol_version 66; see [Resident source lines](#resident-source-lines)) |
 
 ```
 opcode(1) + payload_len(4) + section_count(1) + sections...
@@ -906,8 +918,9 @@ Row types:
 
 source_lines (protocol_version 64): the number of buffer lines a row stands for. Every full row carries it, in every store mode.
   normal = 1; wrap_continuation, virtual_line and block_decoration = 0.
-  fold_start = at least 1 and at most 67,108,862: the header's own line plus the lines the closed fold hides.
-  Lines hidden by a fold have no rows. A decoder rejects a row whose count does not fit its row type.
+  fold_start in a windowed or wrapped resident store = at least 1 and at most 67,108,862: the header's own line plus the lines the closed fold hides. Lines hidden by the fold have no rows.
+  fold_start in an unwrapped resident store (header flag 0x04, protocol_version 66) = exactly 1. Every hidden line keeps its own row, and section 0x0D hides it.
+  A decoder rejects a row whose count does not fit its row type and store mode.
 
 content_hash covers what a row reference (`row_id + content_hash`) leaves out and the row id does not fix: the text, the spans, and a fold_start row's source_lines. A row id never changes its row type, so two rows with the same row_id and content_hash are the same row.
 
@@ -1059,7 +1072,13 @@ Per row or insert entry:
 
 Sections 0x03-0x0A and 0x0C:
   same selection, search, diagnostics, document highlights, annotations, geometry, cursorline, scroll-presentation, and accessibility sections used by 0x80
+
+HiddenRows section 0x0D (protocol_version 66, unwrapped resident stores only):
+  range_count(4) + ranges...
+  Per range: start_row(4) + row_count(4)
 ```
+
+Section 0x0D carries the same list on 0x80, A1 and A2: the store rows closed folds hide, as store indices in the store that results from the frame. Every row-carrying frame of an unwrapped resident window carries the whole list, and an absent section means no row is hidden. So a frame whose only change is the list is still an A2, with no splice if no row changed. The overlay delta (A0) never carries the list and leaves the retained one unchanged. A decoder rejects section 0x0D in a wrapped or windowed store. For example, one fold that hides store rows 11 to 30 is `0D 0000000C 00000001 0000000B 00000014`: section id, section length 12, one range, start row 11, row count 20.
 
 A v11 producer emits section 0x0B for A2 and omits section 0x02. Decoders keep the v10 section 0x02 form for replay, but reject an A2 command that carries both forms. All splice coordinates address the same immutable base sequence. Splices must be strictly ascending and non-overlapping, each deletion must fit within `base_row_count`, and applying the exact arithmetic `base - deleted + inserted` must equal `result_row_count`. Empty or trailing bytes, duplicate row identities, invalid buffer-line ordering, and malformed entry tags reject the staged frame.
 
@@ -1815,34 +1834,47 @@ The frontend uses this to compute `displayCellH = cellH * (spacing_x100 / 100.0)
 
 `gui_text_presentation` binds a window's committed row store to an immutable input presentation. Fixed 11 bytes: `opcode:u8 = 0xA8, window_id:u16, presentation_id:u64`, all integers big endian. The command is staged inside a frame transaction after window data. Each frame supplies the current ID for every source-backed editor window; unchanged interaction data may reuse its ID.
 
-A client reports text hits using that presentation ID, the absolute row-store rank, the row ID, and row-local composed UTF-16 offset. See `editor_text_event` and `text_presentation_state` in [PROTOCOL.md](PROTOCOL.md). Native drawing must publish its row hit geometry together with the exact snapshot that produced the displayed pixels. Committing a newer snapshot does not replace the input geometry of an older visible snapshot.
+A client reports text hits using that presentation ID, the row's store index, the row ID, and row-local composed UTF-16 offset. See `editor_text_event` and `text_presentation_state` in [PROTOCOL.md](PROTOCOL.md). Native drawing must publish its row hit geometry together with the exact snapshot that produced the displayed pixels. Committing a newer snapshot does not replace the input geometry of an older visible snapshot.
 
 For a windowed wrapped payload, `ScrollPresentation.anchor_visual_row_offset` counts continuation rows retained before the visible anchor in that payload. Rows already trimmed from the payload are not counted again. The document viewport's visual-row offset can therefore differ from the payload-relative offset.
 
 <a id="resident-source-lines"></a>
-**Resident source lines (protocol_version 64).** Both resident modes use one rule. Every row stands for the number of source lines in its `source_lines` field: 1 for a normal row, the fold's length for a `fold_start` row, and 0 for every other row. A row that stands for at least one line starts a group, and the rows after it that stand for none (its wrap continuations, virtual lines and block rows) belong to that group. A row's current source line is the sum of the counts before its group's count-bearing row, so the embedded `buf_line` can be historical. A source line inside a closed fold resolves to that fold's group. The frontend never decides what a fold hides: it holds the rows it was sent and sums their counts.
+**Resident source lines (protocol_version 64, hidden rows in 66).** Both resident modes use one rule. Every row stands for the number of source lines in its `source_lines` field: 1 for a normal row, 0 for a wrap continuation, virtual line or block row, and for a `fold_start` row 1 in an unwrapped store or the fold's length in a wrapped store. A row that stands for at least one line starts a group, and the rows after it that stand for none (its wrap continuations, virtual lines and block rows) belong to that group. A row's current source line is the sum of the counts before its group's count-bearing row, so the embedded `buf_line` can be historical. The frontend never decides what a fold hides: it holds the rows it was sent, sums their counts, and in an unwrapped store hides the rows the frame names.
 
-A resident store may begin with virtual or block rows that stand for no line (for example a virtual line above line 0). That leading run belongs to line 0's group, so line 0's group begins at rank 0 and its count-bearing row is not its first rank. A frontend draws a gutter entry and matches the cursor line on the count-bearing row of a group, never on the group's first rank, and gives virtual and block rows neither.
+A resident store may begin with virtual or block rows that stand for no line (for example a virtual line above line 0). That leading run belongs to line 0's group, so line 0's group begins at row 0 and its count-bearing row is not its first row. A frontend draws a gutter entry and matches the cursor line on the count-bearing row of a group, never on the group's first row, and gives virtual and block rows neither.
+
+**Hidden rows (protocol_version 66).** An unwrapped resident store keeps a row for every line, including the lines a closed fold hides, and every virtual row, including those on hidden lines. Store order is the order without folds: for each line, its rows above, its own row, its rows below. The first line of a closed fold shows a `fold_start` row in its own row's place, with the same row id a header has always had and a count of 1. Closing a fold is a one-row A2 splice that replaces the line's row with the header; opening it replaces the header with the line's row. The hidden lines' rows are never sent again for a toggle, so a toggle costs the same for a 20-line fold and a 10,000-line fold.
+
+Section 0x0D names the rows the frame hides. For a closed fold over lines `first..last`, the hidden rows run from the first row after the header's group (the header and its rows below) up to, but not including, the first row of line `last + 1`'s rows above, or to the end of the store. So the rows above and below the header line stay visible, every row on a hidden line is hidden, and the rows above the first line after the fold stay visible. Those rows sit in the group of line `last`, a hidden line: a source line keeps its own group even when a fold hides it, and a pointer on such a row reports line `last`.
+
+A resident store holds two coordinate spaces:
+
+- A **store index** is a position in the retained store. A2 splices, A9 resident semantics (cursor row, cursorline, selection, guides, diagnostics, annotations) and every other field that names a row use store indices, exactly as before version 66.
+- A **visible rank** is a store index less the hidden rows before it, and only a row that is not hidden has one. Every presentation quantity uses visible ranks: the committed anchor's position, a pending local scroll offset, scroll bounds and clamps, the scrollbar's extent and thumb, which rows a viewport draws, a row's y position, the row a pointer hits, and an absolute visual scroll target. The number of visible rows is the store row count less the sum of the hidden counts.
+
+A frontend never draws, hit-tests or gives a gutter entry to a hidden row. Semantics that land on a hidden row are not drawn: a selection, diagnostic or annotation that crosses hidden rows shows only on the rows that show. A frontend converts between the two spaces from the sorted range list with prefix sums and a binary search, so a change to the list costs nothing per row. A wrapped resident store and a windowed payload hide no rows.
 
 A final resident store must satisfy all of the following, or the frame is rejected without publishing any of it:
 
-- every `fold_start` count is in range, and the sum of all counts equals `viewport.total_lines` (checked without integer overflow);
-- the row count equals `viewport.total_visual_rows`;
+- every `fold_start` count is in range for the store mode (exactly 1 in an unwrapped store), and the sum of all counts equals `viewport.total_lines` (checked without integer overflow);
+- the row count equals `viewport.total_visual_rows`, which counts every store row, hidden or not;
 - a `wrap_continuation` row follows a normal, `fold_start` or `wrap_continuation` row;
 - a leading run of rows that stand for no line contains only virtual and block rows, and a store with `total_lines > 0` has at least one count-bearing row;
 - row ids are unique;
 - the resident gutter's `line_count` equals the sum of the counts;
-- the anchor line is below `total_lines`, and `anchor_visual_row_offset` is less than the row count of the anchor's group.
+- the anchor line is below `total_lines`, and `anchor_visual_row_offset` is less than the row count of the anchor's group;
+- the hidden ranges are strictly ascending with at least one visible row between two ranges, every `row_count` is at least 1, every `start_row` is at least 1, and every range ends within the store (`start_row + row_count <= row count`);
+- the anchor's row (the first row of the anchor line's group plus `anchor_visual_row_offset`) is not hidden.
 
-These are checks on the final store. A splice does not have to be aligned to a group boundary; the BEAM aligns its splices, and a frontend judges only the store that results. A fold opening or closing is an ordinary A2 splice: it never changes the row-store mode.
+These are checks on the final store. A splice does not have to be aligned to a group boundary; the BEAM aligns its splices, and a frontend judges only the store that results. A fold opening or closing never changes the row-store mode.
 
-A2 splices and A9 layers use visual ranks, while sparse gutter overrides use source lines. The viewport's logical top selects the group's first rank, and `anchor_visual_row_offset` advances within that full group.
+A2 splices and A9 layers use store indices, while sparse gutter overrides use source lines. The viewport's logical top selects the first row of the line's group, and `anchor_visual_row_offset` advances within that full group, in store rows.
 
-Every local presentation quantity in a resident store is a count of visual rows, never of source lines: the committed anchor's position (its rank), a pending local scroll offset, scroll bounds, the scrollbar's extent, and the row a pointer hits. The two differ as soon as a row stands for several lines or for none. A frontend converts the committed anchor to a rank through its store, keeps a pending local offset relative to that rank across commits, and reports a pointer's line as the line of the row at the resulting rank. Under the wrapped flag, clamp local movement to `max(total_visual_rows - viewport_rows, 0)`; elastic presentation must not add pending row motion beyond that bound. Under the unwrapped flag a local scroll may bring the last row to the top, so its bound is at most `max(total_visual_rows - 1, 0)`.
+Every local presentation quantity in a resident store counts visible rows, never source lines and never hidden rows. The two differ as soon as a row stands for several lines or for none, or a fold hides rows. A frontend converts the committed anchor to a store index through its store and then to a visible rank, keeps a pending local offset relative to that rank across commits, and reports a pointer's line as the line of the store row at the resulting visible rank. Under the wrapped flag, clamp local movement to `max(total_visual_rows - viewport_rows, 0)`; elastic presentation must not add pending row motion beyond that bound. Under the unwrapped flag a local scroll may bring the last visible row to the top, so its bound is at most `max(visible_rows - 1, 0)`.
 
 ## Resident Semantics (0xA9)
 
-`gui_resident_semantics` publishes renderer-owned semantics beside a resident row store. It uses a u32 length envelope. All row coordinates are absolute u32 visual ranks in the retained store. Clients clip and rebase the committed model for the locally displayed slice; they do not recompute indentation, diagnostics, annotations, selection, or cursor policy.
+`gui_resident_semantics` publishes renderer-owned semantics beside a resident row store. It uses a u32 length envelope. All row coordinates are absolute u32 store indices in the retained store (see [Resident source lines](#resident-source-lines)); a semantic that lands on a hidden row is not drawn. Clients clip and rebase the committed model for the locally displayed slice; they do not recompute indentation, diagnostics, annotations, selection, or cursor policy.
 
 Resident `gui_window_content` commands omit the viewport selection, search, diagnostics, document highlight, annotation, and cursorline sections, and resident frame metadata omits legacy `gui_cursorline` and `gui_indent_guides`. Their legacy cursor and accessibility cursor fields are absent or hidden; the client projects cursor and selection accessibility from the committed resident semantics and local text slice. Search and document highlight colors remain part of each retained row's composed spans. Windowed frames keep the legacy viewport sections and metadata.
 
@@ -1924,7 +1956,7 @@ Note: GUI chrome commands are sent after `batch_end`. They are separate from the
 | Generated Swift opcodes | `macos/.generated/protocol/ProtocolOpcodes.generated.swift` | Swift |
 | Generated Zig opcodes | `zig/src/generated/protocol_opcodes.zig` | Zig |
 
-`docs/protocol_schema.toml` is the source of truth. After editing it, run `mix codegen` and commit the refreshed Elixir and Go sources and any changes to the Zig export block. Swift and Zig build inputs are ignored. `mix compile` uses the committed Elixir files; direct `cd zig && zig build test` requires generated Zig inputs, so run `mix codegen` first. Review the schema, generator, tests, and consumer code instead of editing generated files by hand. The generator also updates Zig's public `OP_*` and `GUI_ACTION_*` exports.
+`docs/protocol_schema.toml` is the source of truth. After editing it, run `mix codegen` and commit the refreshed Elixir, Go, and Zig files, including any changes to Zig's public `OP_*` and `GUI_ACTION_*` exports. Swift protocol build inputs remain ignored. A fresh checkout can run `(cd zig && zig build test)` without code generation. Review the schema, generator, tests, and consumer code instead of editing generated files by hand.
 
 ### BEAM GUI protocol implementation
 

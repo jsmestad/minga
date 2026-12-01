@@ -226,35 +226,44 @@ defmodule MingaEditor.State.FileTree do
     }
   end
 
-  @doc "Installs a loading topology with no actionable rows while a scan is in flight."
+  @doc """
+  Installs a topology whose listings a scan is about to read.
+
+  A tree laid out from resident listings stays visible and actionable while the
+  scan reads the directories it is missing. Only a tree with no layout yet, such
+  as one whose root was never read, shows the loading state.
+  """
   @spec begin_loading_scan(t(), FileTree.t(), keyword()) :: t()
   def begin_loading_scan(%__MODULE__{} = ft, %FileTree{} = tree, opts) do
-    refresh =
-      Refresh.prepare_scan(
-        Keyword.get(opts, :selection_path),
-        ft.refresh.previous_root,
-        Keyword.get(opts, :creation)
-      )
+    content = if FileTree.resident?(tree), do: content_for_tree(tree), else: loading_content(tree)
 
     %{
       ft
-      | content: loading_content(tree),
+      | content: content,
         interaction: :browse,
-        refresh: refresh,
+        refresh: Refresh.prepare_scan(ft.refresh, opts),
         filter_request: nil
     }
   end
 
-  @doc "Returns the topology intent retained across refresh retries."
-  @spec refresh_scan_options(t()) :: keyword()
-  def refresh_scan_options(%__MODULE__{refresh: %Refresh{} = refresh}) do
-    for {key, value} <- [
-          selection_path: refresh.selection_path,
-          previous_root: refresh.previous_root,
-          creation: refresh.creation
-        ],
-        not is_nil(value),
-        do: {key, value}
+  @doc """
+  Installs rows laid out again from resident listings, with no scan.
+
+  Watcher intent is retargeted only when the expanded directories changed.
+  Returns whether it was, so the caller knows to synchronize watchers.
+  """
+  @spec replace_layout(t(), FileTree.t()) :: {:unchanged | :retargeted, t()}
+  def replace_layout(%__MODULE__{} = ft, %FileTree{} = tree) do
+    content = content_for_tree(tree)
+
+    case tree(ft) do
+      %FileTree{expanded: expanded} when expanded == tree.expanded ->
+        {:unchanged, %{ft | content: content, tree_width: tree.width}}
+
+      _changed ->
+        watchers = Watchers.retarget(ft.watchers, current_tree_roots(ft), tree)
+        {:retargeted, %{ft | content: content, tree_width: tree.width, watchers: watchers}}
+    end
   end
 
   @doc "Returns the pending refresh timer to arm after a topology scan completes."
@@ -335,7 +344,7 @@ defmodule MingaEditor.State.FileTree do
         tree_width: tree.width,
         interaction: :browse,
         filter_request: nil,
-        refresh: Refresh.prepare_scan(nil, ft.refresh.previous_root || List.first(roots)),
+        refresh: Refresh.prepare_root_scan(ft.refresh, List.first(roots)),
         watchers: watchers,
         presentation_generation: presentation_generation
     }
@@ -401,14 +410,31 @@ defmodule MingaEditor.State.FileTree do
   @doc "Records one debounced request to refresh the open tree."
   @spec request_refresh_debounce(t(), Refresh.debounce_token()) ::
           {:scheduled | :already_scheduled, t()}
+  # A scan admitted for a loading tree, or for one laid out from listings, stays
+  # authoritative and the refresh runs after it. A listing result merges by read
+  # time, so it cannot overwrite newer listings. Any other newer intent supersedes.
   def request_refresh_debounce(
-        %__MODULE__{content: {:loading, _}, refresh: %Refresh{phase: {:admitted, _, _}}} = ft,
+        %__MODULE__{refresh: %Refresh{phase: {:admitted, _, _}}} = ft,
         token
       )
-      when is_reference(token),
-      do: {:already_scheduled, %{ft | refresh: Refresh.defer_debounce(ft.refresh, token)}}
+      when is_reference(token) do
+    if keeps_admitted_scan?(ft.content) do
+      {:already_scheduled, %{ft | refresh: Refresh.defer_debounce(ft.refresh, token)}}
+    else
+      supersede_refresh(ft, token)
+    end
+  end
 
-  def request_refresh_debounce(%__MODULE__{} = ft, token) when is_reference(token) do
+  def request_refresh_debounce(%__MODULE__{} = ft, token) when is_reference(token),
+    do: supersede_refresh(ft, token)
+
+  @spec keeps_admitted_scan?(content()) :: boolean()
+  defp keeps_admitted_scan?({:loading, _tree}), do: true
+  defp keeps_admitted_scan?({:ready, %FileTree{} = tree}), do: FileTree.resident?(tree)
+  defp keeps_admitted_scan?(_content), do: false
+
+  @spec supersede_refresh(t(), Refresh.debounce_token()) :: {:scheduled | :already_scheduled, t()}
+  defp supersede_refresh(%__MODULE__{} = ft, token) do
     {status, refresh} = Refresh.request_debounce(ft.refresh, token)
     {status, %{ft | refresh: refresh}}
   end
@@ -442,17 +468,40 @@ defmodule MingaEditor.State.FileTree do
     {attempt, %{ft | refresh: refresh}}
   end
 
-  @doc "Atomically accepts a current refresh result or identifies why it cannot apply."
-  @spec accept_refresh_result(t(), String.t(), Refresh.request_token(), FileTree.t()) ::
-          {:accepted | :closed | :rerooted | :stale, t()}
-  def accept_refresh_result(%__MODULE__{} = ft, root, token, %FileTree{} = refreshed_tree)
-      when is_binary(root) and is_reference(token) do
-    case Refresh.request_finished(ft.refresh, root, token) do
-      {:stale, refresh} ->
-        {:stale, %{ft | refresh: refresh}}
+  @doc """
+  Atomically accepts a current refresh result or identifies why it cannot apply.
 
-      {:current, refresh} ->
-        accept_current_refresh(%{ft | refresh: refresh}, root, refreshed_tree)
+  An unfiltered result merges its listings into the live tree, which keeps the
+  expansion and selection the user changed while the scan ran. `selection_path`
+  is the scan's requested selection, applied when that path is now visible.
+  """
+  @spec accept_refresh_result(
+          t(),
+          String.t(),
+          Refresh.request_token(),
+          FileTree.t(),
+          String.t() | nil
+        ) :: {:accepted | :closed | :rerooted | :stale, t()}
+  def accept_refresh_result(
+        %__MODULE__{} = ft,
+        root,
+        token,
+        %FileTree{} = refreshed_tree,
+        selection_path \\ nil
+      )
+      when is_binary(root) and is_reference(token) do
+    case finish_refresh_for_tree(ft, root, token) do
+      {:current, live_tree, ft} ->
+        if is_nil(ft.filter_request) and Path.expand(refreshed_tree.root) == root do
+          tree = FileTree.reconcile_scan(live_tree, refreshed_tree, selection_path)
+          ft = cancel_creation_for_missing_parent(ft, tree)
+          {:accepted, replace_tree(ft, tree)}
+        else
+          {:stale, ft}
+        end
+
+      {reason, ft} ->
+        {reason, ft}
     end
   end
 
@@ -461,9 +510,9 @@ defmodule MingaEditor.State.FileTree do
           {:current | :closed | :rerooted | :stale, t()}
   def finish_refresh(%__MODULE__{} = ft, root, token)
       when is_binary(root) and is_reference(token) do
-    case Refresh.request_finished(ft.refresh, root, token) do
-      {:stale, refresh} -> {:stale, %{ft | refresh: refresh}}
-      {:current, refresh} -> classify_current_tree(%{ft | refresh: refresh}, root)
+    case finish_refresh_for_tree(ft, root, token) do
+      {:current, _live_tree, ft} -> {:current, ft}
+      {reason, ft} -> {reason, ft}
     end
   end
 
@@ -755,43 +804,6 @@ defmodule MingaEditor.State.FileTree do
     end
   end
 
-  @spec accept_current_refresh(t(), String.t(), FileTree.t()) ::
-          {:accepted | :closed | :rerooted | :stale, t()}
-  defp accept_current_refresh(
-         %__MODULE__{} = ft,
-         root,
-         %FileTree{root: result_root} = refreshed_tree
-       ) do
-    expanded_root = Path.expand(root)
-
-    case tree(ft) do
-      nil ->
-        {:closed, ft}
-
-      %FileTree{root: live_root} = live_tree ->
-        case {Path.expand(live_root) == expanded_root,
-              is_binary(ft.project_root) and Path.expand(ft.project_root) == expanded_root,
-              Path.expand(result_root) == expanded_root, is_nil(ft.filter_request)} do
-          {false, _project_matches?, _result_matches?, _filter_idle?} ->
-            {:rerooted, ft}
-
-          {true, false, _result_matches?, _filter_idle?} ->
-            {:rerooted, ft}
-
-          {true, true, false, _filter_idle?} ->
-            {:stale, ft}
-
-          {true, true, true, false} ->
-            {:stale, ft}
-
-          {true, true, true, true} ->
-            refreshed_tree = preserve_refresh_selection(refreshed_tree, live_tree)
-            ft = cancel_creation_for_missing_parent(ft, refreshed_tree)
-            {:accepted, replace_tree(ft, refreshed_tree)}
-        end
-    end
-  end
-
   @spec cancel_creation_for_missing_parent(t(), FileTree.t()) :: t()
   defp cancel_creation_for_missing_parent(
          %__MODULE__{interaction: {:editing, %{type: type, parent_path: parent}}} = ft,
@@ -805,33 +817,27 @@ defmodule MingaEditor.State.FileTree do
 
   defp cancel_creation_for_missing_parent(ft, _tree), do: ft
 
-  # Worker cursors belong to the scan's old row ordering. Resolve the selection
-  # from the resident tree at acceptance time, including input received in flight.
-  @spec preserve_refresh_selection(FileTree.t(), FileTree.t()) :: FileTree.t()
-  defp preserve_refresh_selection(refreshed_tree, %FileTree{entries: entries, cursor: cursor})
-       when is_list(entries) do
-    with %{path: path} <- Enum.at(entries, cursor),
-         {:ok, selected_tree} <- FileTree.select_path(refreshed_tree, path) do
-      selected_tree
-    else
-      _missing_selection -> refreshed_tree
+  @spec finish_refresh_for_tree(t(), String.t(), Refresh.request_token()) ::
+          {:current, FileTree.t(), t()} | {:closed | :rerooted | :stale, t()}
+  defp finish_refresh_for_tree(ft, root, token) do
+    case Refresh.request_finished(ft.refresh, root, token) do
+      {:current, refresh} -> authorize_refresh_tree(%{ft | refresh: refresh}, root)
+      {:stale, _refresh} -> {:stale, ft}
     end
   end
 
-  defp preserve_refresh_selection(refreshed_tree, _live_tree), do: refreshed_tree
-
-  @spec classify_current_tree(t(), String.t()) :: {:current | :closed | :rerooted, t()}
-  defp classify_current_tree(%__MODULE__{} = ft, root) do
-    expanded_root = Path.expand(root)
-
+  # A matched request has already supplied the expanded root stored at admission.
+  @spec authorize_refresh_tree(t(), String.t()) ::
+          {:current, FileTree.t(), t()} | {:closed | :rerooted, t()}
+  defp authorize_refresh_tree(ft, root) do
     case tree(ft) do
       nil ->
         {:closed, ft}
 
-      %FileTree{root: live_root} ->
-        if Path.expand(live_root) == expanded_root and is_binary(ft.project_root) and
-             Path.expand(ft.project_root) == expanded_root do
-          {:current, ft}
+      %FileTree{root: live_root} = live ->
+        if Path.expand(live_root) == root and is_binary(ft.project_root) and
+             Path.expand(ft.project_root) == root do
+          {:current, live, ft}
         else
           {:rerooted, ft}
         end

@@ -1,40 +1,34 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
-      "macos-astrodark-1280.json": "ac1e966367a54fbb7620cb124fdfbf665c769b2d2afdde2dcf02d6601b3e5688",
       "macos-astrodark-1440.json": "53cc97858451e732dd4af33ab8fe052021298906c2283418ab325e6a9920f922",
-      "macos-catppuccin_frappe-1280.json": "c4bf28e2e9f56fac29f285f57da765d75aaa85ae889bcb2e81df15101711f614",
       "macos-catppuccin_frappe-1440.json": "acd88fed1fd7daf815f7ec3917a7f17f4e64f58bba5c80b01862c2c2c16dee70",
-      "macos-catppuccin_latte-1280.json": "b78323afafc25524e838c36f68fb0920d44296574f9d8af433b46417d7ec0acb",
       "macos-catppuccin_latte-1440.json": "341fef8f6e2f5b8e58dd66056d77fedb0437cbf3e1ddcb914b3d5d04cf7e1bc3"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "e7841222fc1a638002c38a0ef3e7994ce8b2b76f7078433fbf9ffcc91b207093",
-      "macos-astrodark-1440.json": "b9ad4d918a35bd4c58f629bf293eb2b5a92e264dd22a132bb782f5ab6457bf7c",
-      "macos-catppuccin_frappe-1280.json": "12c065fd9a0ba73f8058c40e9cd7f2c950095b41645f151add8228c13171938b",
-      "macos-catppuccin_frappe-1440.json": "7dab64ac6f03f3c392cab602e98e58ed622dc54fab02bf9a5e2477f584349323",
-      "macos-catppuccin_latte-1280.json": "752f0bef7e47dbd178fbe7cb3b22d2f1a1657a9442a5fe034ab9e05cb15ebcff",
-      "macos-catppuccin_latte-1440.json": "3ebd33022618ae53d61fce459b4fd0883c60010be492611bacc24c4876e014a1"
+      "macos-astrodark-1440.json": "5ff842cd43e145b9e9512233be1ffdaad3a7fa66cae1c7a21a2d625a9ff1a656",
+      "macos-catppuccin_frappe-1440.json": "2566c790fd02661d7ec5e4db0a9918d60b9905a2e40d2437a4c12be210c981a6",
+      "macos-catppuccin_latte-1440.json": "aaba28c33fdb29a278c47b91254329678104bda7ffa989628e5a02854895d9d3"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
+    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "code.diagnostics.hover",
   "tui": {
-    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
-      "tui-astrodark-120x40.txt": "1359a73b34b61d8b0fba52747a9bf5e4bdb3fc2f703535a61372333dcce477eb",
-      "tui-astrodark-150x38.txt": "6c5b5aa2da1bb98a0984bc792ad908d94864a78ff1088e80e083f8071ae6082e",
-      "tui-astrodark-80x24.txt": "6cbb385e11b88c8dc6c5347249f0c4f5c6bdc6253ceaf34dcdcca9125a9edc88",
-      "tui-catppuccin_frappe-120x40.txt": "54f674ce4da74d6075de81954b7c88d46627688a278c644adfe105f0b3bbbecd",
-      "tui-catppuccin_frappe-150x38.txt": "600e786d4ca4644c3416cdf1f33eb3ee4019a1e98c8510474f4054099d7acd16",
-      "tui-catppuccin_frappe-80x24.txt": "d97813a7dc8587b3c26ca9a242e6de279375ef1e5af841e145d09d38a7c05091",
-      "tui-catppuccin_latte-120x40.txt": "beac7c5658e9dfc68ec828b69ef225c66dcc7754f6161a1469fd7d982bf23246",
-      "tui-catppuccin_latte-150x38.txt": "c5a82456e129c377d2eaebb2e066be5014ec6b12dd89c4fd6e2048ade5fa5b31",
-      "tui-catppuccin_latte-80x24.txt": "68340564704510b262cab7007d32c96f5074acb7d93f99b441e934b842f3e423"
+      "tui-astrodark-120x40.txt": "419b3e563d96665a463deb0bee244d84d792c63306cd7d671e90353aa761dfe5",
+      "tui-astrodark-150x38.txt": "f143bdb48706fcccd0eb374bb2d42b351ce914a5514ab8e573f259a1ee6c2e1e",
+      "tui-astrodark-80x24.txt": "f142c408eb2976017e52d4c44ca7aefc25f228fe6878c89d256897f6c1bb01bd",
+      "tui-catppuccin_frappe-120x40.txt": "8c3881ec281d2c987e137fb36ad0a05178846bb0037af22b09a10d9c6c0f2059",
+      "tui-catppuccin_frappe-150x38.txt": "c6f7cad50147170b59cbf1116724a56809108bad88d53b6e8869e236cb637f33",
+      "tui-catppuccin_frappe-80x24.txt": "4e7cf8f130822c56569bfd5b8a738a6ee41eaa36f371fb3b77407291fa528900",
+      "tui-catppuccin_latte-120x40.txt": "5599a000f6ec2f2c51b5e2a53834b16198a0f17c4e8a09b02d76247ec1b77c7b",
+      "tui-catppuccin_latte-150x38.txt": "80493ae641462bb64fc07225321b55807ad8b8b2a8183933d130066437b7a840",
+      "tui-catppuccin_latte-80x24.txt": "3aaee386460e5364b6b04a46a393bbdc108da96e00b66f25b6c1298dbb1e1949"
     }
   }
 }

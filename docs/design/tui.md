@@ -16,6 +16,15 @@ The Go TUI is not a fallback that gets a simplified design. It draws the same sc
 
 The glyphs for states, the twist and diagnostics are in [marks.md](marks.md).
 
+## Motion
+
+Motion in a terminal moves in whole cells, so it has to be short to feel deliberate rather than slow. Every animation runs on one critically damped spring at 60 frames a second: it starts fast, eases into place without overshooting, and settles in about 130 ms. The spring follows the clock, not the frame count, so a slow terminal shows fewer frames of the same motion rather than a longer one, and an animation still running 300 ms after it started ends at its next frame. Nothing ticks while nothing moves.
+
+- **Folds.** When a fold opens or closes on screen, its hidden lines unroll beneath the header, or roll up into it, whole rows at a time, and the rows below move with them. A six-line fold has all its lines in place after about 70 ms. The header's capsule and closer fade out as the fold opens and fade in as it closes; the fold mark switches `▸` and `▾` at once. A terminal without 24-bit colour cannot draw the fade exactly, so there the capsule leaves when an opening starts and arrives when a closing ends.
+- **Only what you asked for.** A fold animates only when you opened or closed it in view and nothing else changed: no scroll, edit, resize or second fold in the same frame. Anything else shows its final state at once. A key, a wheel or a resize during the motion ends it at the final state first, so the input acts on the screen as it will be. A click acts on what you see: it lands on the line painted under the pointer at that moment, in the text or the gutter, and then the motion ends at the final state. Moving the pointer or releasing the button names the painted line too, and does not end the motion.
+
+Reduced motion turns all of this off. Set `MINGA_REDUCE_MOTION=1` in the environment Minga starts from (also `true`, `yes` or `on`); folds then open and close at once and the working mark stays on its first frame.
+
 ## Colour profiles
 
 Colours come from theme roles ([themes.md](themes.md)), never literals, and each role is a light and dark pair (`lipgloss.LightDark`) chosen from the detected terminal background. Lip Gloss's colour profile maps truecolor down to 256 and 16 colours. Because every state is a shape plus a word, nothing depends on hue surviving the downgrade.

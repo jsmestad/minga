@@ -75,7 +75,7 @@ A real split along the bottom of the window. Structure: divider, header, body.
 | Body leading and trailing inset | `lg` | 12 pt | 1 column |
 | Body top inset | `sm` | 6 pt | 0 rows |
 
-The title uses `emphasis` semibold; counts and hints use `small` in the secondary colour, keys in the accent colour. In the TUI the title and counts sit in the top border and the hints in the bottom border, only while the drawer has focus. There is no second hint line on either frontend.
+The title uses `emphasis` semibold. Counts and hints use `small`, and hint keys use the accent colour. On macOS, the count numerals use the panel foreground and the adjacent marks carry the state colours. In the TUI the title and counts sit in the top border and the hints in the bottom border, only while the drawer has focus. There is no second hint line on either frontend.
 
 ## List row
 
@@ -212,6 +212,23 @@ Every empty state and every notice with actions, as listed in [surfaces.md](surf
 | Action key column | fixed | widest key plus `lg` | widest key plus 1 column |
 
 The title uses `emphasis` semibold; the why line uses `body` in the secondary colour; action keys use `Typography.monospacedSmall` in the accent colour; labels use `body`. The first action is preselected with a list-row selection.
+In the macOS Tasks drawer, the selected action uses the panel foreground for both key and label on a softer selection fill to keep both readable.
+
+## Fold summary
+
+The tail of a closed fold's header row: a capsule that stands for the hidden lines, then the fold's closing word when it has one; a decoration fold's row is the capsule and how many lines it hides (see [marks.md](marks.md#folds)). All are measured in cells because the BEAM lays them out in the row's text.
+
+| Part | Token | macOS | TUI |
+|---|---|---|---|
+| Line text to capsule | one cell | one unpainted cell | 1 column |
+| Capsule padding | one cell each side of the ellipsis | one cell each side | 1 column each side |
+| Capsule height | text line | 0.62 of a text line, centred on the row | 1 row |
+| Capsule corner | fully round | half the capsule's height | square, a tinted block |
+| Capsule to closer, or to a decoration fold's count | one cell | one unpainted cell | 1 column |
+
+The ellipsis is primary text on the capsule's tint and must reach the glyph target (3:1) against it; the count is `text_muted` text and must reach the text target (4.5:1) against the editor background. [themes.md](themes.md) sets both targets.
+
+Record `editor.foldCapsule` (the ellipsis, measured on the capsule's tint), `editor.foldCloser` (the cells of the fold's closing word, when the header keeps one) and `editor.foldCount` (the count's cells over the row, on a decoration fold only). A fold whose last line closes it, with a closing delimiter or a closing word such as `end`, keeps that word after the capsule. `editor.foldCount` applies to decoration folds only, because a window fold's line, closer and line numbers already say what it hides, while a decoration fold's row has no other text ([Marks, Folds](marks.md#folds)). Both frontends mark a decoration fold's capsule with `fold: decoration`, found as a capsule that starts its row. Metal draws all three, so on macOS the renderer reports their frames with the frame's other presented geometry, and the storyboard export samples the ellipsis in the capsule's middle cell, clear of the round ends. Both frontends find the capsule as the tinted span that holds the row's last `⋯`, the count as the last span when its text is a count, and the closer as the spans between them. The layout audit checks that any frame whose fold header row tags a capsule, a closer or a count shows the capsule (a frame with no fold header row is not judged), that a decoration fold's capsule has its count after it on its row and a window fold's capsule has none, that the capsule stays within its row on macOS, and the capsule's and the count's contrast. The closer is code text in its line's own colours, so it is measured with the code. In the TUI a tail cut by the pane edge is not found in the cells, so it is a missing part; macOS reports frames already clipped to the pane and has no clip rule yet. It leaves the capsule out of the editor's code inks, because its tint and ellipsis are not code text.
 
 ## Notice
 
@@ -260,10 +277,10 @@ What it measures, per frontend, theme and size:
 | Nothing clips; truncated text ends in `…` | a part outside its container | a label shown as a prefix without `…` |
 | Hit targets at least one row pitch tall | the modeline and its controls | not applicable |
 | Every part the semantic model shows is found | not applicable (the view reports its own frame) | a which-key panel, entry or left modeline segment not found in the cells is a finding, not a skipped rule |
-| Contrast: 4.5:1 for text, 3:1 for glyphs and borders | every ink under each text part and every ink colour in the editor, syntax colours included; the block cursor is left out | every cell's effective colours (a faint cell halfway to its surface), syntax colours included |
+| Contrast: 4.5:1 for text, 3:1 for glyphs and borders | every ink under each text part and every ink colour in the editor, syntax colours included; the block cursor and a fold's capsule are left out of the editor's inks and the capsule's ellipsis is judged as a glyph | every cell's effective colours (a faint cell halfway to its surface), syntax colours included; the capsule's `⋯` is a glyph |
 | The same part measures the same everywhere | across scenarios at one theme and size | the same |
 
-Parts measured today: the which-key panel and its entries, the modeline with its segments and controls, and the tab bar and the breadcrumb (contrast only). A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
+Parts measured today: the which-key panel and its entries, the modeline with its segments and controls, and the tab bar and the breadcrumb (contrast only). A closed fold's capsule and count are measured once a built storyboard scenario shows a fold; none does yet. A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
 
 **Exceptions.** A violation that a later ticket fixes is listed in `test/storyboard/audit_exceptions.toml` with its scenarios, frontend, part, rule, reason and the issue that removes it. A contrast exception also names its theme and lists the exact colour pairs it excuses (macOS pairs match within a sampling step), so a new failing colour is a new finding. Every listed scenario and colour pair that no longer matches a finding fails the audit, so the list only shrinks.
 

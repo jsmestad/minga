@@ -118,6 +118,9 @@ func (m *Model) applyWindowDelta(delta protocol.WindowContent) {
 	} else if delta.Rows != nil {
 		next, _, err = next.resolveRows(delta.Rows)
 	}
+	if err == nil && (delta.Rows != nil || delta.RowSplicesSet) {
+		next, err = next.withHiddenRows(delta)
+	}
 	if err != nil {
 		m.removeWindow(delta.ID)
 		return

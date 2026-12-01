@@ -116,11 +116,16 @@ defmodule Minga.Parser.LanguageAtTest do
         _other -> nil
       end
 
-      assert Minga.Editing.Comment.comment_prefix_at("# ", at.("Cart.total"), ranges, token_for) ==
-               "# "
+      prefix_at = fn offset ->
+        Minga.Editing.Comment.comment_prefix_in(
+          "# ",
+          InjectionRange.language_at(ranges, offset),
+          token_for
+        )
+      end
 
-      assert Minga.Editing.Comment.comment_prefix_at("# ", at.("```elixir"), ranges, token_for) ==
-               "<!-- "
+      assert prefix_at.(at.("Cart.total")) == "# "
+      assert prefix_at.(at.("```elixir")) == "<!-- "
     end)
   end
 

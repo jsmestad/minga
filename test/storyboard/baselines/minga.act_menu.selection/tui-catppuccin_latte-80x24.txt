@@ -6,7 +6,7 @@
 # cursor: none
 ## text
  ▌  storyboard.ex *
- 3▾   defmodule UsageLimit do
+ 3    defmodule UsageLimit do
  2   ▚  def label, do: "Your plan limit applies"
  1      def window, do: 60
  4   ▚  def retry?, do: true
@@ -41,8 +41,7 @@
 0 20-79 #9ea0af #eff1f5 -
 1 0-0 #a6a8b6 #eff1f5 -
 1 1-1 #6c6d76 #eff1f5 -
-1 2-2 #6c6d73 #eff1f5 -
-1 3-4 #a6a8b6 #eff1f5 -
+1 2-4 #a6a8b6 #eff1f5 -
 1 5-5 #9ea0af #eff1f5 -
 1 6-14 #715991 #dfe1e8 bold
 1 15-15 #9ea0af #dfe1e8 -

@@ -10,11 +10,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
   alias Minga.Editing.Search.Index
   alias Minga.Events.BufferChangedEvent
   alias Minga.Language.Highlight.Span, as: HighlightSpan
-  alias Minga.Parser.EventCorrelation
   alias Minga.Search.IndexOwner
   alias MingaEditor.Handlers.GuiActionHandler
   alias MingaEditor.Layout
   alias MingaEditor.Mouse
+  alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.Mouse.TextEvent
   alias Minga.RenderModel.Window.Row
   alias Minga.RenderModel.Window.Gutter.Authorship
   alias Minga.RenderModel.Window.Gutter.ResidentRows
@@ -56,14 +57,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  # Installs `spans` the way a parse result does, as per-line records.
+  # Installs `spans` the way the buffer's published parse result does, as per-line records.
   # The records are for the buffer's current text and change sequence.
-  defp with_spans(%Highlight{} = highlight, buffer, version, spans) do
+  defp with_spans(%Highlight{} = highlight, buffer, _version, spans) do
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    correlation = EventCorrelation.new(make_ref(), version, sequence)
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
-
-    Highlight.put_line_spans(highlight, correlation, lines)
+    Minga.Test.HighlightFixture.put_lines(highlight, lines, sequence)
   end
 
   # Delivers one buffer change to the editor as the event bus does, so the highlight follows the edit.
@@ -96,21 +95,22 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     follow_edit(state, EditDelta.insertion(byte, {line, 0}, text, {line, byte_size(text)}))
   end
 
-  # Delivers a parse result of the buffer's current text through the highlight handler, as the parser manager does.
-  # It sends the result's line spans under the parse's correlation.
+  # Delivers a parse result of the buffer's current text through the highlight handler, as the buffer publishes it.
   defp deliver_parse(%{editor: editor} = state, spans) do
     buffer = editor.workspace.buffers.active
     highlight = Map.fetch!(editor.parser.highlighting.highlights, buffer)
     {_version, sequence} = BufferProcess.sync_revision(buffer)
-    %EventCorrelation{} = registered = highlight.parser_correlation
-    correlation = %{registered | version: registered.version + 1, sequence: sequence}
     lines = Minga.Test.LineSpansEncoder.encode(spans, BufferProcess.content(buffer))
+    names = highlight |> Highlight.capture_names() |> Tuple.to_list()
+
+    event = %Minga.Events.BufferSyntaxEvent{
+      buffer: buffer,
+      syntax: Minga.Test.HighlightFixture.publication(names, lines, sequence),
+      deltas: []
+    }
 
     {editor, _effects} =
-      HighlightHandler.handle(
-        editor,
-        {:minga_highlight, {:buffer_event, buffer, correlation, {:highlight_line_spans, lines}}}
-      )
+      HighlightHandler.handle(editor, {:minga_event, :buffer_syntax_changed, event})
 
     %{state | editor: editor}
   end
@@ -1093,10 +1093,13 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       ranges = Enum.map(folds, fn {first, last} -> Minga.Editing.Fold.Range.new!(first, last) end)
 
       update_active_window(state, editor, fn window ->
-        Enum.reduce(folds, MingaEditor.Window.set_fold_ranges(window, ranges), fn {first, _last},
-                                                                                  window ->
-          MingaEditor.Window.fold_at(window, first)
-        end)
+        Enum.reduce(
+          folds,
+          MingaEditor.Window.set_extension_fold_ranges(window, ranges, []),
+          fn {first, _last}, window ->
+            MingaEditor.Window.fold_at(window, first, [])
+          end
+        )
       end)
     end
 
@@ -1144,7 +1147,56 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
           &{&1.start_index, &1.delete_count, length(&1.insert_rows)}
         )
 
-    test "closing a fold in a resident window is one splice, and the window stays resident" do
+    # A frontend sliding a fold shut draws its lines until the slide ends, so a press can name a row the window hides.
+    # The press resolves, because the store still holds the row, but it acts on nothing.
+    test "a press naming a row a fold has just hidden leaves the cursor and the fold alone" do
+      state = warm(resident_state(300))
+      buffer = state.editor.workspace.buffers.active
+      id = state.editor.workspace.windows.active
+      :ok = BufferProcess.move_to(buffer, {10, 0})
+      {model, state} = build_frame(close_fold(state, 3, 8))
+      assert model.hidden_ranges == [{4, 5}]
+
+      renderer = RendererState.acknowledge_text_presentations(state.renderer, state.output)
+
+      assert {:ok, renderer} =
+               RendererState.text_presentation_state(
+                 renderer,
+                 id,
+                 model.text_presentation_id,
+                 :active
+               )
+
+      reader = RendererState.text_interaction_reader(renderer)
+      hidden_row = Enum.at(fresh_resident_frame(state.editor).rows, 5)
+
+      for button <- [:left, :right, :middle] do
+        event =
+          TextEvent.new(%{
+            window_id: id,
+            presentation_id: model.text_presentation_id,
+            row_index: 5,
+            row_id: hidden_row.row_id,
+            utf16_offset: 2,
+            button: button,
+            mods: 0,
+            event_type: :press,
+            click_count: 1,
+            scroll_x: 0,
+            scroll_y: 0
+          })
+
+        assert {:ok, %TextTarget{line: 5} = target} = Reader.resolve(reader, event)
+        pressed = Mouse.handle_text_event(state.editor, event, target)
+
+        assert BufferProcess.cursor(buffer) == {10, 0}, "after a #{button} press"
+        assert BufferProcess.line_count(buffer) == 300, "after a #{button} press"
+        assert MingaEditor.FoldMap.fold_start?(pressed.workspace.windows.map[id].fold_map, 3)
+        assert pressed.workspace.editing.mode == :normal
+      end
+    end
+
+    test "closing a fold in a resident window replaces one row, and the window stays resident" do
       state = warm(resident_state(300))
       plain_rows = fresh_resident_frame(state.editor).rows
 
@@ -1152,22 +1204,24 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         count_full_hydrations(fn -> build_frame(close_fold(state, 100, 180)) end)
 
       assert hydrations == []
-      assert model.row_store_mode == {:resident, 220}
-      assert splice_shapes(model) == [{100, 81, 1}]
+      assert model.row_store_mode == {:resident, 300}
+      assert splice_shapes(model) == [{100, 1, 1}]
+      assert model.hidden_ranges == [{101, 80}]
 
-      [%Row{row_type: :fold_start, source_lines: 81} = header] =
+      [%Row{row_type: :fold_start, source_lines: 1} = header] =
         hd(model.row_delta.splices).insert_rows
 
-      assert header.text =~ "80 lines"
+      # A window fold's header ends with its capsule: it draws no count.
+      assert String.ends_with?(header.text, "  ⋯ ")
 
-      # The store holds the rows before the fold, its header, and the rows after it, unchanged.
+      # The store holds every row it held before, with the fold's first row replaced by its header.
       folded_rows = fresh_resident_frame(state.editor).rows
-      assert Enum.count(folded_rows) == 220
+      assert Enum.count(folded_rows) == 300
       assert Enum.take(folded_rows, 100) == Enum.take(plain_rows, 100)
       assert Enum.at(folded_rows, 100).row_id == header.row_id
 
       assert Enum.map(Enum.drop(folded_rows, 101), &{&1.row_id, &1.content_hash}) ==
-               Enum.map(Enum.drop(plain_rows, 181), &{&1.row_id, &1.content_hash})
+               Enum.map(Enum.drop(plain_rows, 101), &{&1.row_id, &1.content_hash})
     end
 
     # What a frontend shows from a windowed frame: the rows it was sent, its cursor, and its gutter marks.
@@ -1180,30 +1234,54 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     # What a frontend shows from a resident frame. It holds every row, finds each row's line by adding up the
-    # counts before it, finds its top row from the committed anchor, and draws a gutter mark on each row
-    # that stands for a line: the override for that line, or a plain mark.
+    # counts before it, skips the rows the frame's hidden ranges name, finds its top row from the committed anchor,
+    # and draws a gutter mark on each row that stands for a line: the override for that line, or a plain mark.
+    # Store indices (the anchor's row, the cursor's row) become visible ranks by the hidden rows before them.
     defp resident_view(model) do
+      {shown, top, visible_rank} = resident_shown(model)
+      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
+      cursor = model.resident_semantics.cursor
+      rows = model.geometry.viewport.rows
+      cursor_rank = visible_rank.(cursor.row)
+
+      %{
+        rows: Enum.map(shown, fn {line, row} -> {line, row.row_type, row.row_id, row.text} end),
+        cursor:
+          if(cursor.eligible and cursor_rank >= top and cursor_rank < top + rows,
+            do: {cursor_rank - top, cursor.col}
+          ),
+        gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
+      }
+    end
+
+    # The rows a frontend draws from a resident frame, each with its line; the visible rank of the top row; and the
+    # conversion from a store index to a visible rank.
+    defp resident_shown(model) do
       {rows, _next_line} =
         Enum.map_reduce(model.rows, 0, fn row, next_line ->
           {{next_line, row}, next_line + Row.source_lines(row)}
         end)
 
+      hidden =
+        for {start, count} <- model.hidden_ranges,
+            index <- start..(start + count - 1),
+            into: MapSet.new(),
+            do: index
+
+      visible_rank = fn index ->
+        Enum.count(0..(index - 1)//1, &(not MapSet.member?(hidden, &1)))
+      end
+
       viewport = model.geometry.viewport
-      top = resident_top(rows, viewport)
+      top = rows |> resident_top(viewport) |> visible_rank.()
 
-      shown = Enum.slice(rows, top, viewport.rows)
-      overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
-      cursor = model.resident_semantics.cursor
+      visible =
+        for {entry, index} <- Enum.with_index(rows), not MapSet.member?(hidden, index), do: entry
 
-      %{
-        rows: Enum.map(shown, fn {line, row} -> {line, row.row_type, row.row_id, row.text} end),
-        cursor:
-          if(cursor.eligible and cursor.row >= top and cursor.row < top + viewport.rows,
-            do: {cursor.row - top, cursor.col}
-          ),
-        gutter: Enum.map(shown, fn {line, _row} -> {line, Map.get(overrides, line, :normal)} end)
-      }
+      {Enum.slice(visible, top, viewport.rows), top, visible_rank}
     end
+
+    defp hidden_rows(model), do: Enum.sum_by(model.hidden_ranges, &elem(&1, 1))
 
     # The anchor names a source line and a row of its group: the group starts at the row that carries the line's
     # count, except line 0's, which starts at rank 0 (docs/GUI_PROTOCOL.md, "Resident source lines").
@@ -1259,10 +1337,16 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         assert resident.cursor == windowed.cursor
         assert resident.gutter == windowed.gutter
 
+        # The caret's row on screen counts the rows that show, as the windowed frame's does.
+        assert model.cursor_visible == windowed_model.cursor_visible
+        if model.cursor_visible, do: assert(model.cursor_row == windowed_model.cursor_row)
+
+        # The store holds a row for every line; the rows the folds hide are named, not left out.
         hidden = Enum.sum_by(unquote(folds), fn {first, last} -> last - first end)
-        assert model.row_store_mode == {:resident, 300 - hidden}
+        assert model.row_store_mode == {:resident, 300}
+        assert hidden_rows(model) == hidden
         assert model.geometry.viewport.total_lines == 300
-        assert model.geometry.viewport.total_visual_rows == 300 - hidden
+        assert model.geometry.viewport.total_visual_rows == 300
         assert model.gutter.entries.line_count == 300
       end
     end
@@ -1297,10 +1381,10 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp rows_composed(model),
       do: model.row_delta.splices |> Enum.map(&length(&1.insert_rows)) |> Enum.sum()
 
-    test "with 50 closed folds in 5,000 lines, an edit costs one row and a fold change costs its own rows" do
+    test "with 50 closed folds in 5,000 lines, an edit costs one row and a fold change costs one row" do
       # A 20-line fold every 100 lines: lines 10 to 29, 110 to 129, and so on.
       folds = for index <- 0..49, do: {index * 100 + 10, index * 100 + 29}
-      rows = 5_000 - 50 * 19
+      rows = 5_000
 
       state = resident_state(5_000)
 
@@ -1322,23 +1406,136 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       assert rows_composed(model) == 1
       assert cost.fetched <= 2
 
-      # Opening one fold builds the 20 rows of its lines and reads no more than those lines and the viewport's.
+      # Opening one fold builds the row of its first line; the lines it hid kept their rows.
       open = %{state | editor: open_fold(%{editor: state.editor}, 2_510).editor}
       {{model, state}, cost} = measure_frame(fn -> build_frame(open) end)
 
-      assert model.row_store_mode == {:resident, rows + 19}
+      assert model.row_store_mode == {:resident, rows}
+      assert hidden_rows(model) == 49 * 19
       assert cost.hydrations == 0
-      assert rows_composed(model) == 20
-      assert cost.fetched <= 20 + 12
+      assert rows_composed(model) == 1
+      assert cost.fetched <= 1 + 12
 
       # Closing it again builds one header.
       closed = %{state | editor: close_folds(%{editor: state.editor}, folds).editor}
       {{model, _state}, cost} = measure_frame(fn -> build_frame(closed) end)
 
       assert model.row_store_mode == {:resident, rows}
+      assert hidden_rows(model) == 50 * 19
       assert cost.hydrations == 0
       assert rows_composed(model) == 1
-      assert cost.fetched <= 20 + 12
+      assert cost.fetched <= 1 + 12
+    end
+
+    # The budget is the 12 lines of the view, where the header line sits, plus one line: the fold's closing line, which
+    # a closing header reads for its closer.
+    test "closing and opening a fold over 10,000 lines composes and sends one row, and reads the view and the closing line" do
+      state = warm(resident_state(10_000))
+
+      {{model, state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert model.hidden_ranges == [{2, 9_997}]
+      assert cost.fetched <= 1 + 12
+
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(open_fold(state, 1)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert model.hidden_ranges == []
+      assert cost.fetched <= 1 + 12
+    end
+
+    # A warm 300-line buffer whose lines 100 to 180 are a function: its header, a body and its closing `end`.
+    defp function_editor do
+      lines =
+        for line <- 0..299 do
+          case line do
+            100 -> "def merge(a, b) do"
+            180 -> "end"
+            _ -> "line #{line}: content here for testing"
+          end
+        end
+
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      warm(editor)
+    end
+
+    defp function_state, do: warm(close_fold(function_editor(), 100, 180))
+
+    defp header_text(model, line) do
+      model.row_delta.splices
+      |> Enum.flat_map(& &1.insert_rows)
+      |> Enum.find_value(&if(&1.row_type == :fold_start and &1.buf_line == line, do: &1.text))
+    end
+
+    defp edit_line(%{editor: editor} = state, position, replacement) do
+      buffer = editor.workspace.buffers.active
+
+      assert {:ok, _} =
+               BufferProcess.replace_byte_range_if_version(
+                 buffer,
+                 BufferProcess.version(buffer),
+                 position,
+                 0,
+                 replacement,
+                 EditSource.minga("task", "closer")
+               )
+
+      state
+    end
+
+    test "a closed fold's header shows its closing word and no count" do
+      {model, _state} = build_frame(close_fold(function_editor(), 100, 180))
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end"
+    end
+
+    test "an edit of a closed fold's closing line sends the header again with the new closer, or without one" do
+      state = function_state()
+
+      {{model, state}, cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 3}, ")")) end)
+
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯  end)"
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+
+      # Indented deeper than its header, the line no longer closes the fold, so the header ends at its capsule.
+      {{model, state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {180, 0}, "  ")) end)
+
+      assert splice_shapes(model) == [{100, 1, 1}, {180, 1, 1}]
+      assert header_text(model, 100) == "def merge(a, b) do  ⋯ "
+      assert model.content_digest == fresh_resident_frame(state.editor).content_digest
+    end
+
+    test "an edit inside a closed fold, not on its closing line, leaves the header alone" do
+      state = function_state()
+
+      {{model, _state}, _cost} =
+        measure_frame(fn -> build_frame(edit_line(state, {150, 0}, "x")) end)
+
+      assert splice_shapes(model) == [{150, 1, 1}]
+    end
+
+    test "closing a fold over 10,000 lines with a closing word composes one row and reads its closing line once" do
+      lines = for line <- 0..9_999, do: if(line == 9_998, do: "end", else: "line #{line}")
+      editor = gui_state(content: Enum.join(lines, "\n"), rows: 12, cols: 60, filetype: :text)
+
+      assert {:ok, false} =
+               BufferProcess.set_option(editor.workspace.buffers.active, :wrap, false)
+
+      state = warm(editor)
+
+      {{model, _state}, cost} = measure_frame(fn -> build_frame(close_fold(state, 1, 9_998)) end)
+      assert cost.hydrations == 0
+      assert splice_shapes(model) == [{1, 1, 1}]
+      assert header_text(model, 1) == "line 1  ⋯  end"
+      assert cost.fetched <= 1 + 12
     end
 
     test "the wheel stops at the last page of rows, not of lines" do
@@ -1350,13 +1547,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       {model, _state} = build_frame(%{state | editor: editor})
 
       viewport = model.geometry.viewport
-      assert viewport.total_visual_rows == 220
+      assert viewport.total_visual_rows == 300
+      assert viewport.total_visual_rows - hidden_rows(model) == 220
       shown = resident_view(fresh_resident_frame(editor)).rows
       assert length(shown) == viewport.rows
       assert {299, :normal, _id, _text} = Enum.at(shown, viewport.rows - 1)
     end
 
-    test "opening the fold puts its lines back with one splice" do
+    test "opening the fold shows its lines again with a one-row splice" do
       state = warm(close_fold(warm(resident_state(300)), 100, 180))
       plain_rows = fresh_resident_frame(open_fold(state, 100).editor).rows
 
@@ -1365,7 +1563,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert hydrations == []
       assert model.row_store_mode == {:resident, 300}
-      assert splice_shapes(model) == [{100, 1, 81}]
+      assert model.hidden_ranges == []
+      assert splice_shapes(model) == [{100, 1, 1}]
       assert fresh_resident_frame(state.editor).rows == plain_rows
     end
   end
@@ -1426,7 +1625,28 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     # What a frontend shows, compared by content: each row's type, text and line count, the caret, and the gutter
     # mark of each row that stands for a line. A virtual row's line is not compared: a windowed frame sends the line
     # it is anchored on, and a resident store places it in the group of the row before it.
-    defp shown(rows), do: Enum.map(rows, &{&1.row_type, &1.text, Row.source_lines(&1)})
+    # A fold header's count is not compared: a windowed header stands for every line it hides, and a resident one for
+    # its own line only, because the hidden lines keep their rows. Its text names how many lines it hides.
+    defp shown(rows), do: Enum.map(rows, &{&1.row_type, &1.text, shown_count(&1)})
+
+    defp shown_count(%Row{row_type: :fold_start}), do: :header
+    defp shown_count(row), do: Row.source_lines(row)
+
+    # A windowed header stands for its own line and every line it hides, so the next row that stands for a line is
+    # that many lines further on. A resident header stands for its own line only.
+    defp assert_header_counts(windowed, resident) do
+      counted = Enum.filter(windowed.rows, &(Row.source_lines(&1) > 0))
+
+      for {row, next} <- Enum.zip(counted, Enum.drop(counted, 1)) do
+        assert next.buf_line - row.buf_line == Row.source_lines(row)
+      end
+
+      {visible, _top, _visible_rank} = resident_shown(resident)
+
+      for {_line, %Row{row_type: :fold_start} = row} <- visible do
+        assert Row.source_lines(row) == 1
+      end
+    end
 
     # The windowed frame places its caret by counting visible lines from its top, which misses the virtual rows and
     # closed decoration folds above the caret. So the caret's row here is the row that shows the cursor's line, found
@@ -1448,22 +1668,17 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     end
 
     defp resident_content(model) do
-      {rows, _next_line} =
-        Enum.map_reduce(model.rows, 0, fn row, next_line ->
-          {{next_line, row}, next_line + Row.source_lines(row)}
-        end)
-
-      viewport = model.geometry.viewport
-      top = resident_top(rows, viewport)
-      visible = Enum.slice(rows, top, viewport.rows)
+      {visible, top, visible_rank} = resident_shown(model)
       overrides = Map.new(model.gutter.entries.overrides, &{&1.buf_line, &1.display_type})
       cursor = model.resident_semantics.cursor
+      rows = model.geometry.viewport.rows
+      cursor_rank = visible_rank.(cursor.row)
 
       %{
         rows: shown(Enum.map(visible, &elem(&1, 1))),
         cursor:
-          if(cursor.eligible and cursor.row >= top and cursor.row < top + viewport.rows,
-            do: {cursor.row - top, cursor.col}
+          if(cursor.eligible and cursor_rank >= top and cursor_rank < top + rows,
+            do: {cursor_rank - top, cursor.col}
           ),
         gutter:
           for {line, row} <- visible, Row.source_lines(row) > 0 do
@@ -1517,9 +1732,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         assert {:resident, rows} = resident.row_store_mode
 
         assert resident_content(resident) == windowed_content(windowed, {unquote(cursor), 3})
+        assert_header_counts(windowed, resident)
 
-        # The frontend holds every row: the windowed frame shows them all from the top.
-        assert rows == length(windowed.rows)
+        # The frontend holds every row, and shows those outside the hidden ranges: the windowed frame shows them all
+        # from the top.
+        assert rows - hidden_rows(resident) == length(windowed.rows)
         assert resident.geometry.viewport.total_visual_rows == rows
         assert resident.geometry.viewport.total_lines == 30
       end
@@ -1675,7 +1892,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       end)
     end
 
-    test "closing and opening a decoration fold costs the fold's rows, as a window fold does" do
+    test "closing and opening a decoration fold costs one row, as a window fold does" do
       state = 300 |> resident_state() |> fresh_state() |> warm()
       plain_rows = fresh_resident_frame(state.editor).rows
 
@@ -1683,10 +1900,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         count_full_hydrations(fn -> state |> decorate([{:fold, 100, 180}]) |> build_frame() end)
 
       assert hydrations == []
-      assert model.row_store_mode == {:resident, 220}
-      assert splice_shapes(model) == [{100, 81, 1}]
+      assert model.row_store_mode == {:resident, 300}
+      assert model.hidden_ranges == [{101, 80}]
+      assert splice_shapes(model) == [{100, 1, 1}]
 
-      [%Row{row_type: :fold_start, source_lines: 81, text: " ··· 80 lines"}] =
+      [%Row{row_type: :fold_start, source_lines: 1, text: " ⋯  80 lines"}] =
         hd(model.row_delta.splices).insert_rows
 
       {{model, state}, hydrations} =
@@ -1694,8 +1912,36 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert hydrations == []
       assert model.row_store_mode == {:resident, 300}
-      assert splice_shapes(model) == [{100, 1, 81}]
+      assert model.hidden_ranges == []
+      assert splice_shapes(model) == [{100, 1, 1}]
       assert fresh_resident_frame(state.editor).rows == plain_rows
+    end
+
+    # A decoration fold, because only its row keeps a count.
+    test "a new theme repaints a closed fold's capsule and count in its colours" do
+      state = 300 |> resident_state() |> fresh_state() |> warm() |> decorate([{:fold, 100, 180}])
+      {_model, state} = build_frame(state)
+      held = fresh_resident_frame(state.editor).rows
+      theme = Theme.OneLight.theme()
+      old_colors = Theme.fold_summary_colors(state.editor.appearance.theme)
+      colors = Theme.fold_summary_colors(theme)
+      refute colors == old_colors
+
+      editor =
+        state.editor
+        |> EditorState.apply_theme(theme)
+        |> EditorState.reset_frontend_render_state()
+
+      {model, state} = build_frame(%{state | editor: editor})
+      held = apply_row_update(held, model)
+
+      assert [%Row{spans: spans}] = Enum.filter(held, &(&1.row_type == :fold_start))
+      assert [capsule, count] = Enum.take(spans, -2)
+
+      assert {capsule.fg, capsule.bg, count.fg} ==
+               {colors.capsule_fg, colors.capsule_bg, colors.count_fg}
+
+      assert held == fresh_resident_frame(state.editor).rows
     end
 
     test "a block decoration makes the window windowed, and removing it makes it resident again" do
@@ -2521,7 +2767,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
             editor.appearance.theme
             |> Highlight.from_theme()
             |> Highlight.put_names(["comment", "string"])
-            |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         end
         |> with_spans(buffer, version, spans)
 
@@ -2536,11 +2781,12 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp line_span(line, first, last, capture),
       do: HighlightSpan.new(line * @line_bytes + first, line * @line_bytes + last, capture)
 
-    # A warm 300-line resident buffer that already shows spans on lines 10 and 40.
-    defp highlighted_state do
+    # A warm 300-line resident buffer that already shows spans on lines 10 and 40. `lines` replaces lines by number
+    # with text of the same byte length, so every line's byte offset stays `line * @line_bytes`.
+    defp highlighted_state(lines \\ %{}) do
       editor =
         gui_state(
-          content: Enum.map_join(1..300, "\n", fn _ -> @line end),
+          content: Enum.map_join(0..299, "\n", &Map.get(lines, &1, @line)),
           rows: 12,
           cols: 60,
           filetype: :text
@@ -2604,6 +2850,34 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       fresh = fresh_resident_frame(state.editor)
       assert model.content_digest == fresh.content_digest
+    end
+
+    test "new spans on a closed fold's closing line repaint the closer on its header" do
+      # Line 180 is `end`, padded to the line's byte length; the padding is trimmed from the closer.
+      closing = String.pad_trailing("end", byte_size(@line))
+      state = warm(close_fold(highlighted_state(%{180 => closing}), 100, 180))
+
+      state =
+        install_spans(state, 2, [
+          line_span(10, 0, 8, 0),
+          line_span(40, 0, 8, 0),
+          line_span(180, 0, 8, 0)
+        ])
+
+      {{model, state}, hydrations} = count_hydrations(fn -> build_frame(state) end)
+
+      assert hydrations == 0
+
+      assert [%{start_index: 100, delete_count: 1}, %{start_index: 180, delete_count: 1}] =
+               model.row_delta.splices
+
+      fresh = fresh_resident_frame(state.editor)
+      assert model.content_digest == fresh.content_digest
+
+      # The closer starts after the line, one cell, the three-cell capsule and one cell, and takes the span's colour.
+      [%{insert_rows: [header]} | _] = model.row_delta.splices
+      assert header.text == "ordinary line  ⋯  end"
+      assert Enum.any?(header.spans, &(&1.start_col == 18 and &1.end_col == 21 and &1.fg != 0))
     end
 
     test "the same spans arriving again send no rows" do
@@ -2829,7 +3103,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         editor.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["comment", "string", "keyword"])
-        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         |> with_spans(buffer, 1, letter_spans(content))
 
       highlighting =
@@ -2876,8 +3149,11 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       window =
         editor.workspace.windows.map
         |> Map.fetch!(id)
-        |> MingaEditor.Window.set_fold_ranges([Minga.Editing.Fold.Range.new!(first, last)])
-        |> MingaEditor.Window.fold_at(first)
+        |> MingaEditor.Window.set_extension_fold_ranges(
+          [Minga.Editing.Fold.Range.new!(first, last)],
+          []
+        )
+        |> MingaEditor.Window.fold_at(first, [])
 
       windows = MingaEditor.State.Windows.replace_window(editor.workspace.windows, id, window)
       %{editor | workspace: SessionState.set_windows(editor.workspace, windows)}
@@ -3541,8 +3817,27 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       on_exit(fn -> File.rm(path) end)
       :ok = BufferProcess.open(buffer, path)
 
-      # No buffer change reaches the editor: the parse result moves the parser's store, the layer stays behind.
+      # The unknown change reaches the parser's store before the parse result the buffer publishes after it. The
+      # tokens never hear of it: the layer stays behind.
       {_replacement_frame, state} = build_frame(state)
+      {_version, sequence} = BufferProcess.sync_revision(buffer)
+
+      highlighting =
+        Highlighting.put_highlight(
+          state.editor.parser.highlighting,
+          buffer,
+          state.editor.parser.highlighting.highlights
+          |> Map.fetch!(buffer)
+          |> Highlight.apply_buffer_change(nil, sequence)
+        )
+
+      state = %{
+        state
+        | editor: %{
+            state.editor
+            | parser: Parser.accept_highlighting(state.editor.parser, highlighting)
+          }
+      }
 
       state =
         deliver_parse(state, [
@@ -3565,7 +3860,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       state = semantic_state()
       buffer = state.editor.workspace.buffers.active
       highlight = Map.fetch!(state.editor.parser.highlighting.highlights, buffer)
-      {:ok, cleared} = Highlight.clear_syntax(highlight, highlight.parser_correlation.generation)
+      cleared = Minga.Test.HighlightFixture.withdraw(highlight)
       highlighting = Highlighting.put_highlight(state.editor.parser.highlighting, buffer, cleared)
 
       editor = %{
@@ -3636,7 +3931,6 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         editor.appearance.theme
         |> Highlight.from_theme()
         |> Highlight.put_names(["comment", "string", "keyword"])
-        |> Highlight.correlate(EventCorrelation.new(make_ref(), 0))
         |> with_spans(buffer, 1, scroll_spans(content))
 
       highlighting =
@@ -4726,7 +5020,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
   describe "semantic tokens on a pane with virtual lines and a decoration fold (#4388, #4475)" do
     # The semantic fixture with a lens above line 0 and line 100, a row below line 150, and lines 21 to 30 folded.
-    # So row ranks and line numbers differ: line 100 is row 92.
+    # So store indices and line numbers differ: line 100 is row 102. The folded lines keep their rows.
     defp decorated_semantic_state do
       semantic_state()
       |> decorate([
@@ -4744,7 +5038,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     defp resident_rows_of(state),
       do: for(%VisualRow{row: row} <- ResidentStore.payloads(wrapped_store(state)), do: row)
 
-    test "a token change repaints the rows of its visible lines and no row for a line a fold hides" do
+    test "a token change repaints the row of each line it changes, a line a fold hides included" do
       state = decorated_semantic_state()
 
       # Line 100 loses its token, line 200 gains one, and line 25, inside the fold, gains one.
@@ -4753,7 +5047,14 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       assert hydrations == 0
       assert candidates == [3]
-      assert Enum.map(model.row_delta.splices, &splice_shape/1) == [{92, 1, 1}, {193, 1, 1}]
+
+      # Line 25's row (hidden), line 100's row after its lens, and line 200's row after three virtual rows.
+      assert Enum.map(model.row_delta.splices, &splice_shape/1) == [
+               {26, 1, 1},
+               {102, 1, 1},
+               {203, 1, 1}
+             ]
+
       assert model.content_digest == fresh_resident_frame(state.editor).content_digest
     end
 

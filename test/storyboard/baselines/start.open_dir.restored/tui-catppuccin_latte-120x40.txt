@@ -7,10 +7,10 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ start.open_dir.restored ❯ lib ❯ storyboard.ex
- 3▾   defmodule Storyboard do                              │ 1▾   defmodule Storyboard do
+ 3    defmodule Storyboard do                              │ 1  ▾ defmodule Storyboard do
  2      @moduledoc "A small file every storyboard scenario │ 1      @moduledoc "A small file every storyboard scenario s
  1                                                         │ 2
- 4▾     def greet(name) do                                 │ 3▾     def greet(name) do
+ 4  ▾   def greet(name) do                                 │ 3      def greet(name) do
  1      │ "Hello, " <> name                                │ 4      │ "Hello, " <> name
  2      end                                                │ 5      end
  3    end                                                  │ 6    end
@@ -62,9 +62,7 @@
 1 70-72 #4c4f69 #eff1f5 -
 1 73-75 #8c8fa1 #eff1f5 -
 1 76-119 #4c4f69 #eff1f5 -
-2 0-1 #5c5f77 #eff1f5 -
-2 2-2 #8c8fa1 #eff1f5 -
-2 3-4 #5c5f77 #eff1f5 -
+2 0-4 #5c5f77 #eff1f5 -
 2 5-5 #4c4f69 #eff1f5 -
 2 6-14 #8839ef #eff1f5 bold
 2 15-15 #4c4f69 #eff1f5 -
@@ -73,9 +71,8 @@
 2 27-28 #8839ef #eff1f5 bold
 2 29-58 #4c4f69 #eff1f5 -
 2 59-59 #7c7f93 #eff1f5 -
-2 60-61 #1650c0 #eff1f5 bold
-2 62-62 #8c8fa1 #eff1f5 bold
-2 63-64 #1650c0 #eff1f5 bold
+2 60-63 #1650c0 #eff1f5 bold
+2 64-64 #5c5f77 #eff1f5 bold
 2 65-65 #4c4f69 #eff1f5 -
 2 66-74 #8839ef #eff1f5 bold
 2 75-75 #4c4f69 #eff1f5 -
@@ -99,9 +96,8 @@
 4 59-59 #7c7f93 #eff1f5 -
 4 60-64 #5c5f77 #eff1f5 -
 4 65-119 #4c4f69 #eff1f5 -
-5 0-1 #1650c0 #ccd0da bold
-5 2-2 #8c8fa1 #ccd0da bold
-5 3-4 #1650c0 #ccd0da bold
+5 0-3 #1650c0 #ccd0da bold
+5 4-4 #5c5f77 #ccd0da bold
 5 5-5 #4c4f69 #eff1f5 -
 5 6-7 #4c4f69 #ccd0da -
 5 8-10 #8839ef #eff1f5 bold
@@ -114,9 +110,7 @@
 5 24-25 #8839ef #eff1f5 bold
 5 26-58 #4c4f69 #eff1f5 -
 5 59-59 #7c7f93 #eff1f5 -
-5 60-61 #5c5f77 #eff1f5 -
-5 62-62 #8c8fa1 #eff1f5 -
-5 63-64 #5c5f77 #eff1f5 -
+5 60-64 #5c5f77 #eff1f5 -
 5 65-67 #4c4f69 #eff1f5 -
 5 68-70 #8839ef #eff1f5 bold
 5 71-71 #4c4f69 #eff1f5 -

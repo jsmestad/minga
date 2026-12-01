@@ -20,7 +20,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     ctx = start_editor(Enum.map_join(0..(lines - 1), "\n", &"line #{&1}"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
     BufferProcess.set_option(buffer, :wrap, false)
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}])
     send_keys_sync(ctx, "zMlh")
     ctx
   end
@@ -36,11 +36,12 @@ defmodule MingaEditor.FoldedResidenceTest do
     ctx = start_folded()
     window = frontend_window(ctx)
 
+    # The store keeps a row for every line, the hidden ones included.
     assert window.sequential_rows
-    assert length(window.rows) == @lines - 20
+    assert length(window.rows) == @lines
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header - 1) =~ "line 9"
     assert screen_row(ctx, header + 1) =~ "line 31"
@@ -52,7 +53,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     send_keys_sync(ctx, "10j")
     assert buffer_cursor(ctx) == {10, 0}
     {header_row, _col} = screen_cursor(ctx)
-    assert screen_row(ctx, header_row) =~ "line 10 ··· 20 lines"
+    assert screen_row(ctx, header_row) =~ ~r/line 10  ⋯\s*$/
 
     send_keys_sync(ctx, "j")
     assert buffer_cursor(ctx) == {31, 0}
@@ -85,8 +86,8 @@ defmodule MingaEditor.FoldedResidenceTest do
     row = Enum.find_index(screen_rows(ctx), &(&1 =~ "hello below"))
     assert row != nil
     assert screen_row(ctx, row + 1) =~ "line 35"
-    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
-    assert length(frontend_window(ctx).rows) == @lines - 20 + 1
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
+    assert length(frontend_window(ctx).rows) == @lines + 1
   end
 
   test "an edit above the fold moves the fold down with its lines" do
@@ -96,16 +97,16 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert hd(String.split(buffer_content(ctx), "\n")) == "on top"
 
     window = frontend_window(ctx)
-    assert length(window.rows) == @lines - 20 + 1
+    assert length(window.rows) == @lines + 1
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
     assert screen_row(ctx, 1) =~ "on top"
   end
 
-  test "a change among the lines a fold hides updates its header and nothing else on screen" do
+  test "a change among the lines a fold hides keeps them hidden and changes nothing else on screen" do
     ctx = start_folded()
     buffer = editor_state(ctx).workspace.buffers.active
     before = screen_rows(ctx)
@@ -117,10 +118,10 @@ defmodule MingaEditor.FoldedResidenceTest do
     send_keys_sync(ctx, "lh")
 
     window = frontend_window(ctx)
-    assert length(window.rows) == @lines - 20
+    assert length(window.rows) == @lines + 1
     assert Enum.sum_by(window.rows, & &1.source_lines) == @lines + 1
 
-    header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 21 lines"))
+    header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
     assert header != nil
     assert screen_row(ctx, header + 1) =~ "line 31"
     refute Enum.any?(screen_rows(ctx), &(&1 =~ "added inside"))
@@ -143,6 +144,19 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert far_col == near_col
   end
 
+  test "a selection started on a line the fold hides shows on the fold's header, where the cursor is" do
+    ctx = start_folded()
+
+    for keys <- ["V", "v"] do
+      send_keys_sync(ctx, ":20<CR>" <> keys)
+      %{resident_semantics: %{selection: selection}} = frontend_window(ctx)
+
+      # Store row 10 is the header; rows 11 to 30 are the lines it hides.
+      assert {selection.start_row, selection.end_row} == {10, 10}
+      send_keys_sync(ctx, "<Esc>")
+    end
+  end
+
   test "scrolling to a line below the fold shows that line on top, and repeating the committed top does not move" do
     # Long enough that line 40 can be the top row.
     ctx = start_folded(100)
@@ -158,7 +172,7 @@ defmodule MingaEditor.FoldedResidenceTest do
 
     # A line inside the fold shows the fold's header on top.
     send_gui_action(ctx, {:scroll_to_line, window.id, window.accessibility_generation, 20})
-    assert screen_row(ctx, 1) =~ "line 10 ··· 20 lines"
+    assert screen_row(ctx, 1) =~ ~r/line 10  ⋯\s*$/
     assert frontend_window(ctx).geometry.viewport.top == 10
   end
 
@@ -172,9 +186,62 @@ defmodule MingaEditor.FoldedResidenceTest do
     assert length(frontend_window(ctx).rows) == @lines
 
     send_keys_sync(ctx, "zM")
-    assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
-    assert length(frontend_window(ctx).rows) == @lines - 20
+    assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
+    assert length(frontend_window(ctx).rows) == @lines
     assert frontend_window(ctx).sequential_rows
+  end
+
+  describe "input over a closed fold" do
+    # The pane's first text row and the column of its text's first cell, as screen coordinates.
+    defp text_origin(ctx) do
+      state = editor_state(ctx)
+      id = Windows.active_struct(state.workspace.windows).id
+      %{content: {row, col, _width, _height}} = MingaEditor.Layout.get(state).window_layouts[id]
+      buffer = state.workspace.buffers.active
+
+      gutter =
+        MingaEditor.Mouse.HitTest.buffer_gutter_width(buffer, BufferProcess.line_count(buffer))
+
+      {row + HeadlessPort.editor_row_offset(ctx.port), col + gutter}
+    end
+
+    defp click_text(ctx, local_row) do
+      {row, col} = text_origin(ctx)
+      send_mouse(ctx, row + local_row, col + 2, :left, 0, :press)
+      send_mouse(ctx, row + local_row, col + 2, :left, 0, :release)
+    end
+
+    defp wheel(ctx, rows) do
+      id = Windows.active_struct(editor_state(ctx).workspace.windows).id
+      send(ctx.editor, {:minga_input, {:scroll_batch, id, rows, :down}})
+      _ = editor_state(ctx)
+      ctx
+    end
+
+    # What the editor decides from its own layout, whatever the frontend draws: the cursor's line after keys, and the
+    # line a click on a row resolves to after the wheel moved the top by rows that show.
+    test "keys, the wheel and a click below the fold land on the lines that show" do
+      ctx = start_folded()
+
+      send_keys_sync(ctx, "10j")
+      assert buffer_cursor(ctx) == {10, 0}
+      send_keys_sync(ctx, "j")
+      assert buffer_cursor(ctx) == {31, 0}
+      send_keys_sync(ctx, "k")
+      assert buffer_cursor(ctx) == {10, 0}
+      send_keys_sync(ctx, "kj")
+      assert buffer_cursor(ctx) == {10, 0}
+
+      # Five rows down puts line 5 on top, so the fold's header is the sixth row and line 31 the seventh. Each click
+      # stays outside the scroll margin, so the top does not move between them.
+      wheel(ctx, 5)
+      click_text(ctx, 6)
+      assert elem(buffer_cursor(ctx), 0) == 31
+      click_text(ctx, 8)
+      assert elem(buffer_cursor(ctx), 0) == 33
+      click_text(ctx, 5)
+      assert elem(buffer_cursor(ctx), 0) == 10
+    end
   end
 
   describe "fold commands at the cursor" do
@@ -186,10 +253,10 @@ defmodule MingaEditor.FoldedResidenceTest do
       send_keys_sync(ctx, "za")
       rows = screen_rows(ctx)
       assert Enum.any?(rows, &(&1 =~ ~r/line 11\s*$/))
-      refute Enum.any?(rows, &(&1 =~ "20 lines"))
+      refute Enum.any?(rows, &(&1 =~ "line 10  ⋯"))
 
       send_keys_sync(ctx, "za")
-      assert Enum.any?(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+      assert Enum.any?(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
       assert buffer_cursor(ctx) == {10, 0}
     end
 
@@ -201,7 +268,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       send_keys_sync(ctx, "zc")
 
       assert buffer_cursor(ctx) == {10, 0}
-      header = Enum.find_index(screen_rows(ctx), &(&1 =~ "line 10 ··· 20 lines"))
+      header = Enum.find_index(screen_rows(ctx), &(&1 =~ ~r/line 10  ⋯\s*$/))
       assert header != nil
       assert screen_cursor(ctx) |> elem(0) == header
     end
@@ -213,7 +280,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       ctx = start_editor(Enum.map_join(0..199, "\n", &"line #{&1}"), height: 24)
       buffer = editor_state(ctx).workspace.buffers.active
       BufferProcess.set_option(buffer, :wrap, false)
-      send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}, {50, 70}]}})
+      Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}, {50, 70}])
       send_keys_sync(ctx, "121Gzzlh")
       ctx
     end
@@ -225,7 +292,7 @@ defmodule MingaEditor.FoldedResidenceTest do
 
       send_keys_sync(ctx, "zM")
       assert frontend_window(ctx).sequential_rows
-      assert length(frontend_window(ctx).rows) == 160
+      assert length(frontend_window(ctx).rows) == 200
       assert screen_rows(ctx) == before
 
       send_keys_sync(ctx, "zR")
@@ -245,7 +312,7 @@ defmodule MingaEditor.FoldedResidenceTest do
       window = Windows.active_struct(editor_state(ctx).workspace.windows)
       send_gui_action(ctx, {:fold_toggle_at_line, window.id, window.accessibility_generation, 10})
 
-      assert length(frontend_window(ctx).rows) == 180
+      assert length(frontend_window(ctx).rows) == 200
       assert screen_rows(ctx) == before
       assert buffer_cursor(ctx) == {0, 0}
     end
@@ -255,7 +322,7 @@ defmodule MingaEditor.FoldedResidenceTest do
     long = String.duplicate("w", 300)
     ctx = start_editor(Enum.join([long | Enum.map(1..59, &"line #{&1}")], "\n"), height: 24)
     buffer = editor_state(ctx).workspace.buffers.active
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}])
 
     # Scroll one row, so the top of the pane is the second row of the wrapped first line.
     send_keys_sync(ctx, ":13<CR><C-e>")

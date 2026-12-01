@@ -226,7 +226,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
         )
       end
 
-      send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 30}, {50, 70}]}})
+      Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 30}, {50, 70}])
       send_keys_sync(ctx, "121Gzzlh")
       ctx
     end
@@ -238,7 +238,8 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
       send_keys_sync(ctx, "zM")
       assert frontend_window(ctx).sequential_rows
-      assert length(frontend_window(ctx).rows) == 160 + 3
+      # The store keeps the rows the folds hide.
+      assert length(frontend_window(ctx).rows) == 200 + 3
       assert screen_rows(ctx) == before
 
       send_keys_sync(ctx, "zR")
@@ -275,7 +276,8 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     test "an edit that leaves the fold past the end keeps every later frame drawing" do
       ctx = start_decorated([{:fold, 8, 9}], 10)
       buffer = active_buffer(ctx)
-      assert length(frontend_window(ctx).rows) == 9
+      # The store keeps the row of the line the fold hides.
+      assert length(frontend_window(ctx).rows) == 10
 
       # Deleting line 7 leaves the fold on lines 8 and 9 of a 9-line document: `Decorations.adjust_fold_lines/5`
       # treats an edit that ends at the fold's first line as one inside it, so it moves neither end.
@@ -301,8 +303,11 @@ defmodule MingaEditor.VirtualRowResidenceTest do
 
       assert frontend_window(ctx).sequential_rows
       assert held_lines(ctx) == 10
-      assert length(frontend_window(ctx).rows) == 9
-      assert [_header] = Enum.filter(frontend_window(ctx).rows, &(&1.source_lines == 2))
+      # Every line keeps its row, and the header stands for its own line only.
+      assert length(frontend_window(ctx).rows) == 10
+
+      assert [%{source_lines: 1}] =
+               Enum.filter(frontend_window(ctx).rows, &(&1.row_type == :fold_start))
 
       send_keys_sync(ctx, "ggiX<Esc>")
       assert ctx |> screen_row(1) |> strip_number() == "Xline 0"
@@ -474,7 +479,7 @@ defmodule MingaEditor.VirtualRowResidenceTest do
     # Line 15 is inside the closed fold, so the cursor's row is the fold's header. A decoration fold's header shows
     # its summary and not the line's text.
     send_keys_sync(ctx, ":16<CR>")
-    assert cursor_text(ctx) =~ "··· 10 lines"
+    assert cursor_text(ctx) =~ "⋯  10 lines"
 
     send_keys_sync(ctx, "gg/line 3<CR>")
     assert buffer_cursor(ctx) == {3, 0}

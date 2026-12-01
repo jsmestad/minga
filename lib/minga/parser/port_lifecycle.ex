@@ -18,16 +18,13 @@ defmodule Minga.Parser.PortLifecycle do
   alias Minga.Parser.SnippetState
 
   @max_backoff_ms 5_000
-  @max_restart_attempts 5
-  @restart_window_ms 30_000
 
   @type start_result :: {:ok, port(), pos_integer() | nil} | :unavailable
-  @type schedule_result ::
-          :unchanged | {:scheduled, [integer()], pos_integer()} | {:gave_up, [integer()]}
+  @type schedule_result :: :unchanged | {:scheduled, pos_integer()}
   @type restart_result :: {:restarted, port(), pos_integer() | nil} | :unavailable | :unchanged
   @type write_result :: {:ok, InFlight.t()} | :closed
 
-  @doc "Starts the parser executable when it exists."
+  @doc "Starts the parser executable when it exists. The caller reports a missing one, once per pool."
   @spec start(String.t()) :: start_result()
   def start(parser_path) do
     if File.exists?(parser_path) do
@@ -39,7 +36,6 @@ defmodule Minga.Parser.PortLifecycle do
 
       {:ok, port, os_pid(port)}
     else
-      Minga.Log.warning(:port, "Parser binary not found at #{parser_path}")
       :unavailable
     end
   end
@@ -169,37 +165,21 @@ defmodule Minga.Parser.PortLifecycle do
     end
   end
 
-  @doc "Schedules a bounded exponential-backoff restart unless retries gave up."
-  @spec schedule_restart(
-          boolean(),
-          [integer()],
-          pos_integer(),
-          %{pid() => reference()},
-          Minga.Events.registry()
-        ) :: schedule_result()
-  def schedule_restart(true, _timestamps, _backoff_ms, _subscribers, _events), do: :unchanged
-
-  def schedule_restart(false, timestamps, backoff_ms, subscribers, events) do
-    now = System.monotonic_time(:millisecond)
-    recent = Enum.filter(timestamps, fn timestamp -> now - timestamp < @restart_window_ms end)
-    schedule_restart_attempt([now | recent], backoff_ms, subscribers, events)
-  end
-
   @doc """
-  Schedules a restart after a death that was contained to one buffer or snippet.
+  Schedules a restart after `backoff_ms` and returns the backoff of the next one, doubled up to 5 seconds.
 
-  The death is not added to the restart history, so it never counts toward the limit that disables highlighting.
+  A missing parser binary schedules nothing: only a manual restart tries again.
   """
-  @spec schedule_contained_restart(boolean(), [integer()], pos_integer()) :: schedule_result()
-  def schedule_contained_restart(true, _timestamps, _backoff_ms), do: :unchanged
+  @spec schedule_restart(boolean(), pos_integer()) :: schedule_result()
+  def schedule_restart(true, _backoff_ms), do: :unchanged
 
-  def schedule_contained_restart(false, timestamps, backoff_ms) do
-    Minga.Log.info(:port, "Parser: scheduling restart in #{backoff_ms}ms (contained failure)")
+  def schedule_restart(false, backoff_ms) do
+    Minga.Log.info(:port, "Parser: scheduling restart in #{backoff_ms}ms")
     Process.send_after(self(), :restart_parser, backoff_ms)
-    {:scheduled, timestamps, min(backoff_ms * 2, @max_backoff_ms)}
+    {:scheduled, min(backoff_ms * 2, @max_backoff_ms)}
   end
 
-  @doc "Attempts a scheduled restart."
+  @doc "Attempts a scheduled restart, unless the parser binary is missing or a Port is already open."
   @spec attempt_restart(boolean(), port() | nil, String.t()) :: restart_result()
   def attempt_restart(true, _handle, _parser_path), do: :unchanged
   def attempt_restart(false, handle, _parser_path) when handle != nil, do: :unchanged
@@ -269,46 +249,5 @@ defmodule Minga.Parser.PortLifecycle do
       {:os_pid, os_pid} -> os_pid
       nil -> nil
     end
-  end
-
-  @spec schedule_restart_attempt(
-          [integer()],
-          pos_integer(),
-          %{pid() => reference()},
-          Minga.Events.registry()
-        ) :: schedule_result()
-  defp schedule_restart_attempt([_, _, _, _, _ | _] = recent, _backoff_ms, subscribers, events) do
-    Minga.Log.error(
-      :port,
-      "Parser crashed repeatedly (#{@max_restart_attempts} times in #{div(@restart_window_ms, 1000)}s), syntax highlighting disabled. Use :parser-restart to retry."
-    )
-
-    Minga.Events.broadcast(
-      :log_message,
-      %Minga.Events.LogMessageEvent{
-        text:
-          "Parser crashed repeatedly, syntax highlighting disabled. Use :parser-restart to retry.",
-        level: :warning
-      },
-      events
-    )
-
-    broadcast(subscribers, {:minga_highlight, :parser_gave_up})
-    {:gave_up, recent}
-  end
-
-  defp schedule_restart_attempt(recent, backoff_ms, _subscribers, _events) do
-    Minga.Log.info(
-      :port,
-      "Parser: scheduling restart in #{backoff_ms}ms (attempt #{length(recent)}/#{@max_restart_attempts})"
-    )
-
-    Process.send_after(self(), :restart_parser, backoff_ms)
-    {:scheduled, recent, min(backoff_ms * 2, @max_backoff_ms)}
-  end
-
-  @spec broadcast(%{pid() => reference()}, term()) :: :ok
-  defp broadcast(subscribers, message) do
-    subscribers |> Map.keys() |> Enum.each(&send(&1, message))
   end
 end

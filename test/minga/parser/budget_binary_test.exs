@@ -8,6 +8,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
   # async: false: every test spawns the real minga-parser OS process through Port.open/2.
   use ExUnit.Case, async: false
 
+  alias Minga.Buffer.Syntax
   alias Minga.Events
   alias Minga.Parser.BufferConfig
   alias Minga.Parser.BufferRegistration
@@ -34,10 +35,11 @@ defmodule Minga.Parser.BudgetBinaryTest do
     events = :"budget_binary_events_#{System.unique_integer([:positive])}"
     start_supervised!({Events, name: events})
     :ok = Events.subscribe(:log_message, events)
+    :ok = Events.subscribe(:buffer_syntax_changed, events)
     %{events: events}
   end
 
-  test "a buffer over its parse budget loses its highlighting alone, with no restart, until an edit fixes it",
+  test "a buffer over its parse budget loses its colors alone, with no restart, and an edit does not retry it",
        %{events: events} do
     server = start_manager(events, parse_budget_ms: @budget_ms)
     %{port: %{os_pid: os_pid}} = :sys.get_state(server)
@@ -54,24 +56,34 @@ defmodule Minga.Parser.BudgetBinaryTest do
 
     assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}, 30_000
     assert text =~ "Parser took longer than 0.3 seconds to parse deep.json and stopped"
-    assert_receive {:minga_highlight, {:syntax_unavailable, ^bad, _generation}}
+    withdrawn = await_settled(bad)
+    refute Syntax.has_records?(withdrawn)
 
     # The good buffer is parsed next, from its edit, by the same process: nothing restarted.
     assert_highlighted(good)
     assert %{port: %{os_pid: ^os_pid}} = :sys.get_state(server)
-    refute_received {:minga_highlight, :parser_crashed}
-    refute_received {:minga_highlight, :parser_restarted}
-    assert :sys.get_state(server).port.restart_timestamps == []
-    assert quarantined?(server, bad)
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
+    refute_received {:minga_highlight, {:parser_restarted, _index, _buffers}}
+    assert syntax_off?(server, bad)
 
-    # Editing the file down to something small parses it again, with no command.
+    # An edit does not hold the parser for another full budget: the buffer is not parsed again.
+    flush_syntax(bad)
     :ok = Minga.Buffer.apply_edit(bad, 0, 0, 0, byte_size(@deep_json), "[1, 2]\n")
+
+    refute_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^bad}},
+                   1_000
+
+    assert syntax_off?(server, bad)
+
+    # Registering it again, as reopening it or :reload-highlights does, parses the edited text.
+    _ = Manager.register_buffer(bad, json, server: server, label: "deep.json")
     assert_highlighted(bad)
-    refute quarantined?(server, bad)
+    refute syntax_off?(server, bad)
     assert %{port: %{os_pid: ^os_pid}} = :sys.get_state(server)
   end
 
-  test "requests and snippets over their budgets are answered at once, and the parser keeps going",
+  test "requests and snippets over their budgets are answered at once, never refused, and the parser keeps going",
        %{events: events} do
     server = start_manager(events, request_budget_ms: 1, snippet_budget_ms: 1)
     %{port: %{os_pid: os_pid}} = :sys.get_state(server)
@@ -86,13 +98,15 @@ defmodule Minga.Parser.BudgetBinaryTest do
 
     assert_highlighted(big)
 
-    # Each request walks the whole file, far past a 1 ms budget, and is answered nil; the third in a row refuses them.
-    for _slow <- 1..BufferRegistration.max_slow_requests() do
+    # Each request walks the whole file, far past a 1 ms budget, and is answered nil. Every one reaches the parser.
+    written_before = units_written(server)
+
+    for _slow <- 1..5 do
       assert Manager.request_textobject_target(big, 0, 0, :function, :next, 1, server) == nil
     end
 
-    assert_receive {:minga_event, :log_message, %Events.LogMessageEvent{text: text}}, 30_000
-    assert text =~ "on #{BufferRegistration.max_slow_requests()} requests in a row for big.ex"
+    assert units_written(server) == written_before + 5
+    refute_received {:minga_event, :log_message, _}
 
     snippet = String.duplicate(@healthy_json, 20_000)
 
@@ -106,8 +120,8 @@ defmodule Minga.Parser.BudgetBinaryTest do
     :ok = Minga.Buffer.apply_edit(big, 0, 0, 0, 0, "# edited\n")
     assert_highlighted(big)
     assert %{port: %{os_pid: ^os_pid}} = :sys.get_state(server)
-    refute_received {:minga_highlight, :parser_crashed}
-    refute quarantined?(server, big)
+    refute_received {:minga_highlight, {:parser_crashed, _index, _buffers}}
+    refute syntax_off?(server, big)
   end
 
   defp big_elixir(definitions) do
@@ -119,7 +133,7 @@ defmodule Minga.Parser.BudgetBinaryTest do
     name = Module.concat(__MODULE__, "Server#{System.unique_integer([:positive])}")
 
     start_supervised!(
-      {Manager,
+      {Minga.Parser.Worker,
        [
          name: name,
          parser_path: @parser_path,
@@ -140,20 +154,38 @@ defmodule Minga.Parser.BudgetBinaryTest do
     )
   end
 
-  # Highlight records for the buffer, then the parse_complete that says the parse delivered all of its results.
+  # The buffer's syntax settled on a parse that delivered all of its results, with highlight records.
   defp assert_highlighted(buffer) do
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, correlation, {:highlight_line_spans, lines}}},
-                   30_000
-
-    assert lines |> Tuple.to_list() |> Enum.any?(&(&1 != <<>>))
-
-    assert_receive {:minga_highlight, {:buffer_event, ^buffer, ^correlation, :parse_complete}},
-                   30_000
+    syntax = await_settled(buffer)
+    assert Syntax.has_records?(syntax)
   end
 
-  defp quarantined?(server, buffer) do
+  defp await_settled(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
+                   30_000
+
+    if Syntax.parse_settled?(syntax), do: syntax, else: await_settled(buffer)
+  end
+
+  # Every publication the buffer has made so far; the call returns after the buffer sent them.
+  defp flush_syntax(buffer) do
+    _ = Minga.Buffer.syntax(buffer)
+
+    receive do
+      {:minga_event, :buffer_syntax_changed, %Events.BufferSyntaxEvent{buffer: ^buffer}} ->
+        flush_syntax(buffer)
+    after
+      0 -> :ok
+    end
+  end
+
+  # Every unit of work written to the parser takes the next barrier ID.
+  defp units_written(server),
+    do: Minga.Parser.InFlight.next_id(:sys.get_state(server).work.in_flight)
+
+  defp syntax_off?(server, buffer) do
     {:ok, registration} = BufferRegistry.fetch(:sys.get_state(server).work.buffers, buffer)
-    BufferRegistration.quarantined?(registration)
+    BufferRegistration.syntax_off?(registration)
   end
 end

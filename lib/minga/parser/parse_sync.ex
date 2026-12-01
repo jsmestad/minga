@@ -1,10 +1,10 @@
 defmodule Minga.Parser.ParseSync do
   @moduledoc """
-  Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the manager process; the port stays explicit and the manager owns recovery after write failure.
+  Editor-buffer synchronization work: registrations, global admission, sequence-fenced requests, and the record of unanswered parser work. Workflows run in the worker process; the port stays explicit and the worker owns recovery after write failure.
 
   Admission holds one buffer from its snapshot request until its parse completes. The parser's progress is watched by `Minga.Parser.InFlight`, not by admission: a parse that the parser finishes without a `parse_complete` is ended when its barrier is answered, and a parser that stops answering is detected by the stall timer of the unit at the head of the record.
 
-  Every parse and request is written with its time budget (`Minga.Parser.Budgets`). Work the parser stops for running past its budget is attributed to the unit at the head of the record, like a death, but the parser lives on: a stopped parse quarantines its buffer and admits the next one, with no restart and no other buffer's tree lost.
+  Every parse and request is written with its time budget (`Minga.Parser.Budgets`). Work the parser stops for running past its budget is attributed to the unit at the head of the record, like a death, but the parser lives on: a stopped parse turns its buffer's syntax off and admits the next one, with no restart and no other buffer's tree lost. A stopped request is answered `nil` and changes nothing else.
   """
 
   alias Minga.Buffer
@@ -41,15 +41,14 @@ defmodule Minga.Parser.ParseSync do
   @type hold_result :: {:held, pid(), BufferRegistration.t(), t()} | :not_registered
 
   @typedoc """
-  Why a registration was held without a parser restart.
+  Why a registration's syntax was turned off without a parser restart.
 
-    * `:over_budget`: the parser stopped its parse for running past the parse budget; it is quarantined.
-    * `:incomplete`: the parser ended `BufferRegistration.max_abandons/0` of its parses in a row without `parse_complete`; it is quarantined.
-    * `:slow_requests`: `BufferRegistration.max_slow_requests/0` of its requests in a row ran past the request budget; its requests are refused.
+    * `:over_budget`: the parser stopped its parse for running past the parse budget.
+    * `:incomplete`: the parser ended `BufferRegistration.max_abandons/0` of its parses in a row without `parse_complete`.
   """
-  @type contained_cause :: :over_budget | :incomplete | :slow_requests
+  @type contained_cause :: :over_budget | :incomplete
 
-  @typedoc "A registration held without a parser restart: the buffer, its new registration, and why."
+  @typedoc "A registration whose syntax was turned off without a parser restart: the buffer, its new registration, and why."
   @type contained :: {pid(), BufferRegistration.t(), contained_cause()}
 
   @typedoc "What answering a unit's barrier did."
@@ -75,7 +74,7 @@ defmodule Minga.Parser.ParseSync do
   @doc """
   Consumes the answer to a unit's barrier.
 
-  A parse the parser finished without a `parse_complete`, such as an edit it could not decode, is still in flight when its barrier is answered. It is abandoned: the buffer releases admission and is parsed again from a full snapshot, which always completes. The `BufferRegistration.max_abandons/0`-th abandon in a row quarantines the buffer instead, without a restart, and is returned as `{:held, ...}` so the manager announces it.
+  A parse the parser finished without a `parse_complete`, such as an edit it could not decode, is still in flight when its barrier is answered. It is abandoned: the buffer releases admission and is parsed again from a full snapshot, which always completes. The `BufferRegistration.max_abandons/0`-th abandon in a row turns the buffer's syntax off instead, without a restart, and is returned as `{:held, ...}` so the manager announces it.
   """
   @spec complete_unit(t(), port() | nil, InFlight.barrier_id()) :: unit_result()
   def complete_unit(work, port, barrier_id) do
@@ -86,7 +85,7 @@ defmodule Minga.Parser.ParseSync do
   end
 
   @doc """
-  Quarantines the buffer whose parse, the unit `owner`, the parser stopped for running past its budget.
+  Turns syntax off for the buffer whose parse, the unit `owner`, the parser stopped for running past its budget.
 
   The parser lives on and has dropped only this buffer's trees, so nothing restarts: the buffer releases admission, its waiting requests are answered `nil`, and the next queued buffer is admitted. Work that belongs to no current registration, or a version no longer in flight, holds nothing.
   """
@@ -105,35 +104,9 @@ defmodule Minga.Parser.ParseSync do
   def exceed_parse_budget(_work, _port, _owner), do: :not_registered
 
   @doc """
-  Counts a request, the unit `owner`, that the parser stopped for running past its budget.
-
-  Returns `{:held, ...}` when the count refuses the buffer's requests; its waiting requests are then answered `nil`.
-  """
-  @spec exceed_request_budget(t(), InFlight.owner()) ::
-          {:counted, t()} | {:held, contained(), t()} | :not_registered
-  def exceed_request_budget(work, {:request, buffer_pid, generation, _sequence}) do
-    case BufferRegistry.fetch(work.buffers, buffer_pid) do
-      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
-        case BufferRegistration.exceed_request_budget(registration) do
-          {:counted, counted} ->
-            {:counted, put_registration(work, buffer_pid, counted)}
-
-          {:refused, refused} ->
-            work = work |> put_registration(buffer_pid, refused) |> fail_requests(buffer_pid)
-            {:held, {buffer_pid, refused, :slow_requests}, work}
-        end
-
-      _gone_or_replaced ->
-        :not_registered
-    end
-  end
-
-  def exceed_request_budget(_work, _owner), do: :not_registered
-
-  @doc """
   Records that the parser reported the head unit's work stopped by its time budget.
 
-  The parser has just proved it is alive, so the unit's stall timer goes back to the plain stall timeout, and the unit becomes `{:reported, owner}`: a failure before its barrier answer is not charged to its buffer again.
+  The parser has just proved it is alive, so the unit's stall timer goes back to the plain stall timeout, and the unit becomes `{:reported, owner}`: a failure before its barrier answer is a plain restart, because the stop was already handled.
   """
   @spec report_stop(t()) :: t()
   def report_stop(work) do
@@ -143,20 +116,6 @@ defmodule Minga.Parser.ParseSync do
     end
   end
 
-  @doc "Clears the count of slow requests of the buffer whose request, the unit `owner`, the parser answered."
-  @spec answer_request(t(), InFlight.owner()) :: t()
-  def answer_request(work, {:request, buffer_pid, generation, _sequence}) do
-    case BufferRegistry.fetch(work.buffers, buffer_pid) do
-      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
-        put_registration(work, buffer_pid, BufferRegistration.answer_request(registration))
-
-      _gone_or_replaced ->
-        work
-    end
-  end
-
-  def answer_request(work, _owner), do: work
-
   @doc "Forgets every unit and every admission of a parser process that is gone."
   @spec port_lost(t()) :: t()
   def port_lost(work) do
@@ -164,28 +123,28 @@ defmodule Minga.Parser.ParseSync do
   end
 
   @doc """
-  Holds the registration whose work the parser died on: a parse quarantines it, a request refuses its requests.
+  Turns syntax off for the buffer whose parse, the unit `owner`, the parser died or stalled on.
 
-  Work that belongs to no current registration, because the buffer was closed or registered again with another language since it was written, holds nothing.
+  Any other work, and a parse that belongs to no current registration because the buffer was closed or registered again since it was written, holds nothing: the parser is only restarted.
   """
   @spec hold(t(), InFlight.owner()) :: hold_result()
-  def hold(work, {:parse, buffer_pid, generation, _version, sequence}),
-    do:
-      hold_registration(
-        work,
-        buffer_pid,
-        generation,
-        &BufferRegistration.quarantine(&1, sequence)
-      )
+  def hold(work, {:parse, buffer_pid, generation, _version, _sequence}) do
+    case BufferRegistry.fetch(work.buffers, buffer_pid) do
+      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
+        held = BufferRegistration.turn_syntax_off(registration)
+        work = work |> put_registration(buffer_pid, held) |> release_buffer(buffer_pid)
+        {:held, buffer_pid, held, work}
 
-  def hold(work, {:request, buffer_pid, generation, _sequence}),
-    do: hold_registration(work, buffer_pid, generation, &BufferRegistration.refuse_requests/1)
+      _gone_or_replaced ->
+        :not_registered
+    end
+  end
 
   def hold(_work, _owner), do: :not_registered
 
-  @doc "Releases every quarantine and refusal of requests for a manual parser restart."
-  @spec release_holds(t()) :: t()
-  def release_holds(work), do: %{work | buffers: BufferRegistry.release_holds(work.buffers)}
+  @doc "Turns syntax back on for every registration, for a manual parser restart."
+  @spec turn_syntax_on(t()) :: t()
+  def turn_syntax_on(work), do: %{work | buffers: BufferRegistry.turn_syntax_on(work.buffers)}
 
   @doc "Releases admission for a buffer whose registration was removed or reset."
   @spec release_buffer(t(), pid()) :: t()
@@ -230,15 +189,26 @@ defmodule Minga.Parser.ParseSync do
   def pump(work, nil, _buffer_pid), do: work
 
   def pump(work, port, buffer_pid) do
+    work
+    |> enqueue_pumpable(buffer_pid)
+    |> dispatch_next(port)
+  end
+
+  @spec enqueue_pumpable(t(), pid()) :: t()
+  defp enqueue_pumpable(work, buffer_pid) do
     case pumpable_registration(work, buffer_pid) do
       %BufferRegistration{} ->
-        scheduler = ParseScheduler.enqueue(work.scheduler, buffer_pid)
-        dispatch_next(%{work | scheduler: scheduler}, port)
+        %{work | scheduler: ParseScheduler.enqueue(work.scheduler, buffer_pid)}
 
       nil ->
         work
     end
   end
+
+  @doc "Records the buffers some window shows, so queued and later parses admit them first."
+  @spec set_visible(t(), [pid()]) :: t()
+  def set_visible(work, buffer_pids),
+    do: %{work | scheduler: ParseScheduler.set_visible(work.scheduler, buffer_pids)}
 
   @doc "Activates the next queued parse synchronization operation."
   @spec dispatch_next(t(), port() | nil) :: t()
@@ -332,11 +302,19 @@ defmodule Minga.Parser.ParseSync do
     buffers = BufferRegistry.restart_all(work.buffers)
     work = reset_admission(%{work | buffers: buffers})
 
+    # Every buffer is queued before the first is admitted, so shown buffers are parsed first.
     buffers
     |> BufferRegistry.entries()
     |> Map.keys()
-    |> Enum.reduce(work, fn buffer_pid, work -> pump(work, port, buffer_pid) end)
+    |> then(&enqueue_all(work, port, &1))
+    |> dispatch_next(port)
   end
+
+  @spec enqueue_all(t(), port() | nil, [pid()]) :: t()
+  defp enqueue_all(work, nil, _buffer_pids), do: work
+
+  defp enqueue_all(work, _port, buffer_pids),
+    do: Enum.reduce(buffer_pids, work, &enqueue_pumpable(&2, &1))
 
   @doc "Builds parser setup commands for a registered buffer configuration."
   @spec setup_commands(pos_integer(), BufferConfig.t()) :: [binary()]
@@ -489,7 +467,7 @@ defmodule Minga.Parser.ParseSync do
      |> dispatch_next(port)}
   end
 
-  defp end_abandoned({:quarantined, held}, work, port, buffer_pid, version) do
+  defp end_abandoned({:syntax_off, held}, work, port, buffer_pid, version) do
     log_abandoned(buffer_pid, version, held)
     {:held, {buffer_pid, held, :incomplete}, hold_in_place(work, port, buffer_pid, held)}
   end
@@ -502,7 +480,7 @@ defmodule Minga.Parser.ParseSync do
     )
   end
 
-  # A hold that needs no restart: the parser is alive and every other buffer keeps its tree. The held buffer leaves
+  # Syntax off that needs no restart: the parser is alive and every other buffer keeps its tree. The buffer leaves
   # admission, its waiting requests are answered nil, and the next queued buffer is admitted.
   @spec hold_in_place(t(), port() | nil, pid(), BufferRegistration.t()) :: t()
   defp hold_in_place(work, port, buffer_pid, held) do
@@ -516,24 +494,6 @@ defmodule Minga.Parser.ParseSync do
   @spec fail_requests(t(), pid()) :: t()
   defp fail_requests(work, buffer_pid),
     do: %{work | requests: RequestHandler.fail_buffer(work.requests, buffer_pid)}
-
-  @spec hold_registration(
-          t(),
-          pid(),
-          reference(),
-          (BufferRegistration.t() -> BufferRegistration.t())
-        ) :: hold_result()
-  defp hold_registration(work, buffer_pid, generation, transition) do
-    case BufferRegistry.fetch(work.buffers, buffer_pid) do
-      {:ok, %BufferRegistration{generation: ^generation} = registration} ->
-        held = transition.(registration)
-        work = work |> put_registration(buffer_pid, held) |> release_buffer(buffer_pid)
-        {:held, buffer_pid, held, work}
-
-      _gone_or_replaced ->
-        :not_registered
-    end
-  end
 
   @spec put_registration(t(), pid(), BufferRegistration.t()) :: t()
   defp put_registration(work, buffer_pid, registration) do

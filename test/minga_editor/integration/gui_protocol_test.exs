@@ -2055,6 +2055,81 @@ defmodule Minga.Integration.GUIProtocolTest do
       assert decoded["full_refresh"] == true
       assert decoded["rows"] |> Enum.map(& &1["buf_line"]) == [0, 1]
       assert decoded["rows"] |> Enum.map(& &1["text"]) == ["first", "second"]
+      assert decoded["hidden_rows"] == []
+    end
+
+    test "round-trips the hidden rows of an unwrapped resident store on 0x80 and A2", %{
+      harness: harness
+    } do
+      alias Minga.RenderModel.Window
+      alias Minga.RenderModel.Window.{Row, RowDelta}
+
+      header_text = "def run do ··· 2 lines"
+
+      rows = [
+        %Row{
+          row_id: Row.stable_id(:fold_start, 0),
+          row_type: :fold_start,
+          buf_line: 0,
+          text: header_text,
+          spans: [],
+          source_lines: 1,
+          content_hash: Row.compute_fold_hash(header_text, [], 1)
+        }
+        | for line <- 1..3 do
+            %Row{
+              row_id: Row.stable_id(:normal, line),
+              row_type: :normal,
+              buf_line: line,
+              text: "line #{line}",
+              spans: [],
+              content_hash: Row.compute_hash("line #{line}", [])
+            }
+          end
+      ]
+
+      window = %Window{
+        window_id: 7,
+        content_kind: :buffer,
+        rect: {0, 0, 80, 20},
+        full_refresh: true,
+        cursor_row: 0,
+        cursor_col: 0,
+        cursor_shape: :beam,
+        content_epoch: 11,
+        row_store_mode: {:resident, 4},
+        hidden_ranges: [{1, 2}],
+        rows: rows
+      }
+
+      decoded =
+        round_trip(harness, WindowEncoder.encode_window_content(window), "gui_window_content")
+
+      assert decoded["hidden_rows"] == [%{"start_row" => 1, "row_count" => 2}]
+      assert decoded["rows"] |> Enum.map(& &1["source_lines"]) == [1, 1, 1, 1]
+
+      {:ok, no_splices} = RowDelta.new(4, 4, [])
+      hashes = Map.new(rows, &{&1.row_id, &1.content_hash})
+
+      {delta, _refs?} =
+        WindowEncoder.encode_rows_delta(
+          %{window | full_refresh: false, hidden_ranges: [{1, 1}]},
+          no_splices,
+          hashes
+        )
+
+      decoded = round_trip(harness, delta, "gui_window_rows_delta")
+      assert decoded["hidden_rows"] == [%{"start_row" => 1, "row_count" => 1}]
+      assert decoded["row_splices"] == []
+
+      {cleared, _refs?} =
+        WindowEncoder.encode_rows_delta(
+          %{window | full_refresh: false, hidden_ranges: []},
+          no_splices,
+          hashes
+        )
+
+      refute Map.has_key?(round_trip(harness, cleared, "gui_window_rows_delta"), "hidden_rows")
     end
 
     test "round-trips a large full row through the viewport delta", %{harness: harness} do

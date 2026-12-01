@@ -17,6 +17,7 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.MenuBarEncoder
   alias Minga.Frontend.Adapter.GUI.CursorAnimationEncoder
   alias Minga.Frontend.Adapter.GUI.EditTimelineEncoder
+  alias Minga.Frontend.Adapter.GUI.DiagnosticsDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.TasksDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.EmptyStateEncoder
   alias Minga.Frontend.Adapter.GUI.EncodedFrame
@@ -80,6 +81,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:bottom_panel, BottomPanelEncoder},
     {:edit_timeline, EditTimelineEncoder},
     {:tasks_drawer, TasksDrawerEncoder},
+    {:diagnostics_drawer, DiagnosticsDrawerEncoder},
     {:extension_overlay, ExtensionOverlayEncoder},
     {:extension_panel, ExtensionPanelEncoder},
     {:hover_popup, HoverPopupEncoder},
@@ -438,6 +440,9 @@ defmodule Minga.Frontend.Adapter.GUI do
       window.horizontal_pan_ack,
       window.horizontal_pan_limit,
       row_content_key(window),
+      # The rows a closed fold hides travel only in content frames (0x80, A1, A2), so a frame whose only change
+      # is this list must fail the content gate and send a row-carrying frame, never an overlay delta.
+      window.hidden_ranges,
       window.geometry
     })
   end

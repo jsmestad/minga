@@ -3,10 +3,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
   A resident store follows virtual lines and fold changes with row splices (#4388).
 
   The model gives every line an identity, which a row id is built from, and a text token, which a row's content
-  hash is built from. Rows are grouped the way the wire groups them: a line owns its own row, the rows below it, and
-  the rows above the next visible line (`RowLayout.wire_group/2`). The promise under test is that one frame of edits,
-  fold changes and virtual-line changes, spliced into the previous store, gives exactly the store a fresh build gives:
-  the same row ids, content hashes, line counts and order.
+  hash is built from. The store holds a row for every line, hidden or not, and rows are grouped the way the wire
+  groups them: a line owns its own row (or a fold's header), the rows below it, and the rows above the next line
+  (`RowLayout.store_wire_group/2`). The promise under test is that one frame of edits, fold changes and virtual-line
+  changes, spliced into the previous store, gives exactly the store a fresh build gives: the same row ids, content
+  hashes, line counts and order. The rows that show, the store less its hidden ranges, are the rows `DisplayMap`
+  projects.
   """
 
   use ExUnit.Case, async: true
@@ -79,15 +81,11 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
   # ── Rows ──────────────────────────────────────────────────────────────────
 
   defp wire_rows(layout, doc, line) do
-    case RowLayout.wire_group(layout, line) do
-      :hidden ->
-        []
+    {leading, head, below, next} = RowLayout.store_wire_group(layout, line)
 
-      {leading, head, below, next} ->
-        virtual_rows(doc, 0, :above, leading) ++
-          [head_row(doc, line, head)] ++
-          virtual_rows(doc, line, :below, below) ++ next_rows(doc, next)
-    end
+    virtual_rows(doc, 0, :above, leading) ++
+      [head_row(doc, line, head)] ++
+      virtual_rows(doc, line, :below, below) ++ next_rows(doc, next)
   end
 
   defp next_rows(_doc, nil), do: []
@@ -98,16 +96,17 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     entry({Row.stable_id(:normal, id), id}, :normal, {:text, elem(doc.tokens, line)}, 1, line)
   end
 
+  # A window fold's header shows its closing line's word after the capsule, so it is painted from that line too.
   defp head_row(doc, line, {:window_fold, hidden}) do
     id = elem(doc.ids, line)
-    content = {:window_header, elem(doc.tokens, line), hidden}
-    entry({Row.stable_id(:fold_start, id), id}, :fold_start, content, hidden + 1, line)
+    content = {:window_header, elem(doc.tokens, line), hidden, elem(doc.tokens, line + hidden)}
+    entry({Row.stable_id(:fold_start, id), id}, :fold_start, content, 1, line)
   end
 
   defp head_row(doc, line, {:decoration_fold, hidden}) do
     id = elem(doc.ids, line)
     content = {:decoration_header, hidden}
-    entry({Row.stable_id(:fold_start, id), id}, :fold_start, content, hidden + 1, line)
+    entry({Row.stable_id(:fold_start, id), id}, :fold_start, content, 1, line)
   end
 
   defp virtual_rows(doc, line, placement, virtual_texts) do
@@ -148,6 +147,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
       line_count: count,
       layout: layout,
       compose_fp: 1,
+      compose_base_fp: 1,
+      highlight_pending?: false,
       highlight_fp: nil,
       palette_fp: fn -> nil end,
       highlight_cursor: nil,
@@ -221,14 +222,94 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
   defp oracle_row({line, {:decoration_fold, fold}}),
     do: {:fold, line, fold.end_line - fold.start_line}
 
+  # What a fresh build of `doc` must store, in fold-free order: for every line, hidden or not, the virtual lines above
+  # it, its own row or the header of the closed fold it starts, then the virtual lines below it. Which lines start a
+  # closed fold, and how many lines each hides, comes from `DisplayMap`'s projection.
+  defp store_oracle(doc) do
+    count = line_count(doc)
+    cached = Decorations.build_vt_line_cache(decorations(doc))
+    headers = fold_headers(doc)
+
+    for line <- 0..(count - 1), row <- store_line_rows(doc, cached, headers, line), do: row
+  end
+
+  defp store_line_rows(doc, cached, headers, line) do
+    id = elem(doc.ids, line)
+    {above, below} = Decorations.virtual_lines_for_line(cached, line)
+    virtual = fn texts -> for vt <- texts, do: {:virtual_line, id, {:virtual, vt.segments}} end
+
+    head =
+      case Map.fetch(headers, line) do
+        {:ok, hidden} -> {:fold_start, id, hidden}
+        :error -> {:normal, id, {:text, elem(doc.tokens, line)}}
+      end
+
+    virtual.(above) ++ [head | virtual.(below)]
+  end
+
+  defp fold_headers(doc) do
+    count = line_count(doc)
+
+    case DisplayMap.compute(fold_map(doc.folds), decorations(doc), 0, 100_000, count) do
+      nil ->
+        %{}
+
+      %DisplayMap{entries: entries} ->
+        for entry <- entries,
+            {:fold, line, hidden} <- [oracle_row(entry)],
+            hidden = min(hidden, count - 1 - line),
+            hidden > 0,
+            into: %{},
+            do: {line, hidden}
+    end
+  end
+
   defp stored_rows(%ResidentBuild{store: store}, _doc) do
     for %VisualRow{row: row} <- ResidentStore.payloads(store) do
       {{identity, content}, _binding} = Code.eval_string(row.text)
 
-      case row.row_type do
-        :fold_start -> {:fold_start, identity, row.source_lines - 1}
-        type -> {type, identity, content}
+      case {row.row_type, content} do
+        {:fold_start, {:window_header, _token, hidden, _closer}} ->
+          {:fold_start, identity, hidden}
+
+        {:fold_start, {:decoration_header, hidden}} ->
+          {:fold_start, identity, hidden}
+
+        {type, content} ->
+          {type, identity, content}
       end
+    end
+  end
+
+  # The stored rows that show: every row outside the layout's hidden ranges.
+  defp shown_rows(%ResidentBuild{layout: layout} = state, doc) do
+    hidden =
+      for {start, count} <- RowLayout.hidden_ranges(layout),
+          index <- start..(start + count - 1),
+          into: MapSet.new(),
+          do: index
+
+    for {row, index} <- Enum.with_index(stored_rows(state, doc)),
+        not MapSet.member?(hidden, index),
+        do: row
+  end
+
+  defp assert_stores_document(state, doc) do
+    assert stored_rows(state, doc) == store_oracle(doc)
+    assert shown_rows(state, doc) == display_oracle(doc)
+    assert_anchors_show(state)
+  end
+
+  # Every row that shows can be the top: the anchor read at its store index (a line, possibly one a fold hides, and a
+  # row of that line's group) names that same row again, and the row is outside every hidden range.
+  defp assert_anchors_show(%ResidentBuild{store: store, layout: layout}) do
+    hidden = RowLayout.hidden_ranges(layout)
+
+    for rank <- 0..(RowLayout.total_rows(layout) - 1)//1 do
+      index = RowLayout.store_index(layout, rank)
+      {line, offset} = ResidentStore.anchor_at(store, index)
+      assert ResidentStore.visual_rank(store, line) + offset == index
+      refute Enum.any?(hidden, fn {start, count} -> index >= start and index < start + count end)
     end
   end
 
@@ -410,7 +491,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
 
   defp assert_spliced_equals_fresh(old, new, splices) do
     previous = hydrate(old)
-    assert stored_rows(previous, old) == display_oracle(old)
+    assert_stores_document(previous, old)
 
     deltas = deltas(splices)
     assert EditDelta.line_splices(deltas) == splices
@@ -419,7 +500,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     refute match?({:hydrate, _}, plan), "a layout change must not rebuild the store"
 
     fresh = hydrate(new)
-    assert stored_rows(fresh, new) == display_oracle(new)
+    assert_stores_document(fresh, new)
+    assert_stores_document(spliced, new)
     assert shape(spliced) == shape(fresh)
     assert ResidentStore.digest(spliced.store) == ResidentStore.digest(fresh.store)
     {plan, spliced}
@@ -523,6 +605,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
         new = next_document(old, frame)
         {_plan, spliced, _result} = next_frame(previous, new, deltas(frame.splices))
         assert shape(spliced) == shape(hydrate(new))
+        assert_stores_document(spliced, new)
         {new, spliced}
       end)
     end
@@ -581,9 +664,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     assert splice_shapes(result) == [{0, 3, 1}]
   end
 
-  test "a deleted line with rows above it, after a line a closed fold hides, rebuilds the fold's group" do
+  test "a deleted line with rows above it, after a line a closed fold hides, rebuilds that hidden line's group" do
     # Lines 2 to 4 are folded; lines 5 and 6 each have the same virtual line above them. The rows above line 5 are
-    # in the fold header's group.
+    # in the group of line 4, the fold's last, hidden line.
     old = plain(10, %{5 => {["a"], []}, 6 => {["a"], []}}, [{2, 4}])
 
     # `dd` on line 5: the line splice holds lines 5 and 6, and old line 6 keeps its identity, text and virtual line
@@ -595,9 +678,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     {_plan, spliced} = assert_spliced_equals_fresh(old, new, splices)
     {_plan, _state, result} = next_frame(hydrate(old), new, deltas(splices))
 
-    # The fold header's group and the deleted lines' rows, in one splice.
-    assert splice_shapes(result) == [{2, 5, 3}]
-    assert ResidentStore.size(spliced.store) == RowLayout.total_rows(layout(new))
+    # Line 4's group and the deleted lines' rows, in one splice; the fold's header is untouched.
+    assert splice_shapes(result) == [{4, 5, 3}]
+    assert ResidentStore.size(spliced.store) == RowLayout.store_rows(layout(new))
   end
 
   test "a fold that closes right before a decorated line, and opens again" do
@@ -607,9 +690,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     assert_spliced_equals_fresh(open, closed, [])
     assert_spliced_equals_fresh(closed, open, [])
 
-    # Closing it costs the fold's rows and the group that holds the virtual line above line 6.
+    # Closing it replaces the fold's first row with its header; the group that holds the virtual line above line 6
+    # is untouched, and so is every line the fold hides.
     {_plan, _state, result} = next_frame(hydrate(open), closed, [])
-    assert splice_shapes(result) == [{2, 5, 2}]
+    assert splice_shapes(result) == [{2, 1, 1}]
   end
 
   test "a virtual line below a fold header, under a window fold and a decoration fold" do
@@ -621,11 +705,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     assert_spliced_equals_fresh(window, decoration, [])
     assert_spliced_equals_fresh(decoration, plain_doc, [])
 
-    # The two headers over the same lines share a row id and differ in content.
-    [window_header] = Enum.filter(shape(hydrate(window)), fn {_, _, lines} -> lines == 4 end)
-
-    [decoration_header] =
-      Enum.filter(shape(hydrate(decoration)), fn {_, _, lines} -> lines == 4 end)
+    # The two headers over the same lines share a row id, stand for their own line only, and differ in content.
+    header_id = Row.stable_id(:fold_start, 2)
+    [window_header] = Enum.filter(shape(hydrate(window)), &(elem(&1, 0) == header_id))
+    [decoration_header] = Enum.filter(shape(hydrate(decoration)), &(elem(&1, 0) == header_id))
+    assert elem(window_header, 2) == 1
+    assert elem(decoration_header, 2) == 1
 
     assert elem(window_header, 0) == elem(decoration_header, 0)
     refute elem(window_header, 1) == elem(decoration_header, 1)
@@ -672,5 +757,117 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuildLayoutTest do
     # Line 3's group: its own row and the row below it.
     assert splice_shapes(result) == [{4, 2, 2}]
     assert_spliced_equals_fresh(old, new, [])
+  end
+
+  describe "the cost of a fold change" do
+    # Runs one frame and reports the lines it composed, with the frame's result.
+    defp counted_frame(previous, doc, edit_deltas) do
+      test = self()
+      inputs = inputs(doc, edit_deltas)
+
+      inputs = %{
+        inputs
+        | build_dirty: fn dirty, registry ->
+            send(test, {:composed, MapSet.size(dirty)})
+            inputs.build_dirty.(dirty, registry)
+          end
+      }
+
+      plan = ResidentBuild.plan(previous, inputs)
+      {state, result, _registry} = ResidentBuild.run(previous, Map.put(inputs, :plan, plan))
+      assert_received {:composed, composed}
+      {state, result, composed}
+    end
+
+    test "closing and opening a fold over 10,000 lines composes and sends one row each time" do
+      open = plain(10_000)
+      closed = plain(10_000, %{}, [{1, 9_998}])
+
+      {state, result, composed} = counted_frame(hydrate(open), closed, [])
+      assert composed == 1
+      assert length(result.payloads) == 1
+      assert splice_shapes(result) == [{1, 1, 1}]
+      assert ResidentStore.size(state.store) == 10_000
+      assert shape(state) == shape(hydrate(closed))
+
+      {state, result, composed} = counted_frame(state, open, [])
+      assert composed == 1
+      assert length(result.payloads) == 1
+      assert splice_shapes(result) == [{1, 1, 1}]
+      assert shape(state) == shape(hydrate(open))
+    end
+
+    test "an edit inside a closed fold over 10,000 lines composes and sends the edited line's row only" do
+      closed = plain(10_000, %{}, [{1, 9_998}])
+      splices = [{5_000, 1, 1}]
+      edited = %{apply_edits(closed, splices, :none) | folds: [{1, 9_998}]}
+
+      {state, result, composed} = counted_frame(hydrate(closed), edited, deltas(splices))
+      assert composed == 1
+      assert length(result.payloads) == 1
+      assert splice_shapes(result) == [{5_000, 1, 1}]
+      assert shape(state) == shape(hydrate(edited))
+    end
+  end
+
+  describe "a header follows its fold's closing line" do
+    test "an edit of the closing line of a closed fold over 10,000 lines replaces that line and the header only" do
+      closed = plain(10_000, %{}, [{1, 9_998}])
+      splices = [{9_998, 1, 1}]
+      edited = %{apply_edits(closed, splices, :none) | folds: [{1, 9_998}]}
+
+      {state, result, composed} = counted_frame(hydrate(closed), edited, deltas(splices))
+      assert composed == 2
+      assert splice_shapes(result) == [{1, 1, 1}, {9_998, 1, 1}]
+      assert shape(state) == shape(hydrate(edited))
+    end
+
+    test "an edit of the closing line of a decoration fold leaves its header alone" do
+      closed = plain(20, %{}, [], [{1, 10}])
+      splices = [{10, 1, 1}]
+      edited = %{apply_edits(closed, splices, :none) | decoration_folds: [{1, 10}]}
+
+      {state, result, composed} = counted_frame(hydrate(closed), edited, deltas(splices))
+      assert composed == 1
+      assert splice_shapes(result) == [{10, 1, 1}]
+      assert shape(state) == shape(hydrate(edited))
+    end
+
+    test "new highlight spans on the closing line restyle the header with it" do
+      closed = plain(20, %{}, [{1, 10}])
+      previous = hydrate(closed)
+      # The closing line is painted again in place: same identity, new paint.
+      restyled = %{closed | tokens: put_elem(closed.tokens, 10, {:token, :restyled})}
+
+      inputs = %{
+        inputs(restyled, [])
+        | highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{10, :erlang.phash2(:restyled)}] end
+      }
+
+      plan = ResidentBuild.plan(previous, inputs)
+      assert plan == {:restyle, []}
+
+      {state, result, _registry} = ResidentBuild.run(previous, Map.put(inputs, :plan, plan))
+      assert splice_shapes(result) == [{1, 1, 1}, {10, 1, 1}]
+      assert shape(state) == shape(hydrate(restyled))
+    end
+
+    test "new highlight spans on a line inside the fold, not its closing line, leave the header alone" do
+      closed = plain(20, %{}, [{1, 10}])
+      previous = hydrate(closed)
+      restyled = %{closed | tokens: put_elem(closed.tokens, 5, {:token, :restyled})}
+
+      inputs = %{
+        inputs(restyled, [])
+        | highlight_fp: 2,
+          candidate_hashes: fn _cursor -> [{5, :erlang.phash2(:restyled)}] end
+      }
+
+      plan = ResidentBuild.plan(previous, inputs)
+      {state, result, _registry} = ResidentBuild.run(previous, Map.put(inputs, :plan, plan))
+      assert splice_shapes(result) == [{5, 1, 1}]
+      assert shape(state) == shape(hydrate(restyled))
+    end
   end
 end

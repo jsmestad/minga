@@ -23,6 +23,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   @type t :: %__MODULE__{
           store: ResidentStore.t(),
           compose_fp: integer() | nil,
+          compose_base_fp: integer() | nil,
           highlight_fp: integer() | nil,
           palette_fp: integer() | nil,
           highlight_cursor: Highlight.cursor() | nil,
@@ -32,6 +33,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         }
   defstruct store: %ResidentStore{},
             compose_fp: nil,
+            compose_base_fp: nil,
             highlight_fp: nil,
             palette_fp: nil,
             highlight_cursor: nil,
@@ -69,6 +71,8 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
           required(:plan) => plan(),
           required(:line_count) => non_neg_integer(),
           required(:compose_fp) => integer(),
+          required(:compose_base_fp) => integer(),
+          required(:highlight_pending?) => boolean(),
           required(:highlight_fp) => integer() | nil,
           required(:palette_fp) => (-> integer() | nil),
           required(:highlight_cursor) => Highlight.cursor() | nil,
@@ -164,7 +168,15 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # So its change waits for a frame where it does: the buffer change that moves it has reached it.
   defp transition(prev, inputs) do
     cond do
-      inputs.reset? or prev.compose_fp != inputs.compose_fp ->
+      inputs.reset? ->
+        :hydrate
+
+      prev.compose_fp != inputs.compose_fp and awaiting_first_highlight?(prev, inputs) ->
+        inputs.edit_deltas
+        |> delta_transition(prev.line_count, inputs.line_count)
+        |> layout_transition(prev.layout, layout(inputs))
+
+      prev.compose_fp != inputs.compose_fp ->
         :hydrate
 
       prev.highlight_fp == inputs.highlight_fp or not inputs.highlight_synced? ->
@@ -180,9 +192,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     end
   end
 
-  # A fold that opened, closed or changed size is a splice over the lines it covers, and a line whose virtual lines
-  # changed is a splice of that line; both are joined with the frame's edits. A layout whose rows all match the
-  # store's, as after a refresh that re-adds the same virtual lines, splices nothing.
+  # A fold that opened, closed or changed size is an in-place splice of its first line, whose head is the fold's
+  # header or its own row; the lines the fold covers keep their rows. A line whose virtual lines changed is an
+  # in-place splice of that line. Both are joined with the frame's edits. A layout whose rows all match the store's,
+  # as after a refresh that re-adds the same virtual lines, splices nothing.
   @spec layout_transition(
           :reuse | :hydrate | {:splices, [source_splice()]},
           RowLayout.t(),
@@ -200,20 +213,21 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   defp layout_transition({:splices, edits}, old, new),
     do: {:splices, with_layout_changes(edits, edits, old, new)}
 
-  # With no fold and no virtual line before or after, the edit splices are already whole groups and stay as they
-  # are. `edit_splices` are the frame's own edits; `splices` may also hold restyled lines, which move no line.
+  # Every line has its own group in a store, so the edit splices are already whole groups; only the lines whose
+  # groups hold different rows are added, and the header of every closed window fold whose closing line `splices`
+  # replace, because the header shows that line's word. With no fold and no virtual line before or after, there are
+  # none. `edit_splices` are the frame's own edits; `splices` may also hold restyled lines, which move no line.
   @spec with_layout_changes([source_splice()], [source_splice()], RowLayout.t(), RowLayout.t()) ::
           [source_splice()]
   defp with_layout_changes(splices, edit_splices, old, new) do
     if RowLayout.uniform?(old) and RowLayout.uniform?(new) do
       splices
     else
-      FoldSplices.merge(
-        splices,
-        RowLayout.folds(old),
-        RowLayout.folds(new),
-        RowLayout.changed_lines(old, new, edit_splices)
-      )
+      changed =
+        RowLayout.store_changed_lines(old, new, edit_splices) ++
+          RowLayout.closer_header_lines(new, splices, edit_splices)
+
+      FoldSplices.merge(splices, changed)
     end
   end
 
@@ -288,14 +302,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
         do: base
   end
 
-  # A hidden line has no row to repaint. Any other line is repainted when its rows were painted from another hash.
-  defp restyled?(:hidden, _hash), do: false
+  # A line is repainted when its rows were painted from another hash.
   defp restyled?(stored, hash), do: stored != hash or hash == nil
 
-  # The hash a line's stored rows were painted from, read from the row that starts the line.
-  # The first row of a wrapped line carries the hash of the whole line it was wrapped from, and a fold header
-  # carries the hash of the line it sits on. A line a closed fold hides has no row, so it gives `:hidden` and is
-  # never restyled.
+  # The hash a line's stored rows were painted from, read from the row that carries its count. Every line has one,
+  # hidden or not. The first row of a wrapped line carries the hash of the whole line it was wrapped from, and a fold
+  # header carries the hash of the line it sits on.
   defp stored_line_hash(store, line) do
     case ResidentStore.source_row(store, line) do
       {:ok, %VisualRow{wrap_line_hash: wrap_line_hash}} when wrap_line_hash != nil ->
@@ -304,14 +316,10 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
       {:ok, %VisualRow{input_hash: input_hash}} ->
         input_hash
 
-      _no_row ->
-        if hidden_line?(store, line), do: :hidden
+      :error ->
+        nil
     end
   end
-
-  # A line inside the document that starts no group of rows: a closed fold's header stands for it.
-  defp hidden_line?(store, line),
-    do: line < ResidentStore.line_count(store) and ResidentStore.line_extent(store, line) == nil
 
   # Merges runs of consecutive restyled lines with the edit splices, all addressed in the store before the edits.
   # Returns splices in descending order.
@@ -383,6 +391,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     state = %__MODULE__{
       store: store,
       compose_fp: inputs.compose_fp,
+      compose_base_fp: inputs.compose_base_fp,
       highlight_fp: highlight_fp,
       palette_fp: inputs.palette_fp.(),
       highlight_cursor: highlight_cursor,
@@ -547,8 +556,9 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
   # A restyle brings every row up to the highlight it read.
   # Edit splices do not: a highlight change they did not look at, and the lines the edits stamped, stay pending.
   # The highlight stamps exactly the lines each edit touched, so an edit frame drawn before it followed the edits
-  # keeps the invariant only when its splices replaced no other line. A fold that opens, an edit that touches a
-  # fold, or a line whose virtual lines changed replaces lines no edit stamped, so such a frame forgets too.
+  # keeps the invariant only when its splices replaced no other line. A fold that opens, closes or changes size
+  # replaces its first line's row, and a line whose virtual lines changed replaces its group; neither line was
+  # stamped by an edit, so such a frame forgets too.
   defp follow_highlight(state, :restyle, inputs, _fold_lines_replaced?),
     do: %{state | highlight_fp: inputs.highlight_fp, highlight_cursor: inputs.highlight_cursor}
 
@@ -581,11 +591,12 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     end
   end
 
-  # An unwrapped store holds exactly the rows its layout shows. The scroll stage admits, clamps and anchors the window
-  # from that layout, so a store with any other row count would put every rank it computed on the wrong row.
+  # An unwrapped store holds a row for every line its layout has, hidden or not. The scroll stage admits, clamps and
+  # anchors the window from that layout, so a store with any other row count would put every rank it converted on
+  # the wrong row.
   defp validate_row_count!(store, %{layout: %RowLayout{} = layout}) do
     rows = ResidentStore.size(store)
-    expected = RowLayout.total_rows(layout)
+    expected = RowLayout.store_rows(layout)
 
     if rows != expected do
       raise ArgumentError, "resident build produced #{rows} rows for a layout of #{expected} rows"
@@ -599,16 +610,34 @@ defmodule MingaEditor.RenderModel.Window.ResidentBuild do
     delta
   end
 
+  # A highlight that has just appeared, such as the empty one a buffer publishes when it registers with the parser,
+  # has nothing to paint until it describes the frame's text. Rebuilding the store for it would only repaint every row
+  # as it is. The rows stay, and so does the composition they were painted with, so the frame that brings the
+  # highlight's colors rebuilds the store once, with them. Only the highlight's arrival may differ: any other
+  # composition change rebuilds at once.
+  @spec awaiting_first_highlight?(t(), map()) :: boolean()
+  defp awaiting_first_highlight?(prev, inputs),
+    do: prev.compose_base_fp == inputs.compose_base_fp and inputs.highlight_pending?
+
   defp hydration_reason(_previous, %{hydration_reason: reason}) when reason != nil, do: reason
   defp hydration_reason(nil, _), do: :initial
   defp hydration_reason(_, %{reset?: true}), do: :reset_required
+
+  # Only a highlight appearing or going away changes the composition without changing its base.
+  defp hydration_reason(
+         %__MODULE__{compose_base_fp: base, compose_fp: painted},
+         %{compose_base_fp: base, compose_fp: current}
+       )
+       when painted != current,
+       do: :highlight_presence
+
   defp hydration_reason(_, _), do: :composition_context
 
   @doc """
   Builds the store entry for a visual row, with the number of source lines the row stands for.
 
-  The row owns that count (`Row.source_lines/1`): one for a line's first row, a fold header's own count, and
-  none for a row that belongs to the line before it.
+  The row owns that count (`Row.source_lines/1`): one for a line's first row, a fold header's own count (one in a
+  resident store, whose hidden lines keep their rows), and none for a row that belongs to the line before it.
   """
   @spec store_entry(VisualRow.t()) :: ResidentStore.entry()
   def store_entry(%VisualRow{row: %Row{} = row} = payload),

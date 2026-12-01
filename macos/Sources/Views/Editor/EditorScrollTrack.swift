@@ -10,7 +10,7 @@ enum EditorScrollTrack {
     enum Coordinate: Equatable {
         /// Source lines of a windowed pane, sent as a scroll to that line.
         case logicalLine
-        /// Ranks of an unwrapped resident store, sent as a scroll to the line of the row at that rank. A closed fold is one row.
+        /// Visible ranks of an unwrapped resident store, sent as a scroll to the line of the row at that rank. A closed fold is one row: the rows it hides take no track.
         case residentRow
         /// Ranks of a wrapped resident store, sent as a scroll to that rank.
         case visualRank
@@ -82,9 +82,9 @@ enum EditorScrollTrack {
         let scroll = content.scrollPresentation
         guard scroll?.isWrapped != true, viewport.top != UInt32.max else { return nil }
         let resident = isUnwrappedResident(scroll, totalLines: viewport.totalLines)
-        // An unwrapped resident store counts ranks, so a closed fold takes one row of the track.
+        // An unwrapped resident store counts visible ranks, so a closed fold takes one row of the track.
         if content.rowStore.mode == .resident, let anchor = content.residentAnchorRank {
-            let totalRows = viewport.totalVisualRows
+            let totalRows = UInt32(clamping: content.presentationRowCount)
             let maxTop = totalRows > visibleRows ? totalRows - (resident ? 1 : visibleRows) : 0
             return Metrics(
                 coordinate: .residentRow, totalRows: totalRows, visibleRows: visibleRows,

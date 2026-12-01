@@ -396,7 +396,9 @@ defmodule MingaEditor.Commands.ScrollCommandsTest do
       window = MingaEditor.Session.State.active_window_struct(state.workspace)
 
       window =
-        window |> Window.set_fold_ranges([FoldRange.new!(first, last)]) |> Window.fold_at(first)
+        window
+        |> Window.set_extension_fold_ranges([FoldRange.new!(first, last)], [])
+        |> Window.fold_at(first, [])
 
       windows = %{state.workspace.windows | map: %{window.id => window}}
       state = %{state | workspace: SessionState.set_windows(state.workspace, windows)}

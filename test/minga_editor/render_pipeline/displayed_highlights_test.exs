@@ -81,7 +81,7 @@ defmodule MingaEditor.RenderPipeline.DisplayedHighlightsTest do
        } do
     shown = Intent.displayed_highlights(intent)[buffer]
     assert shown == Highlight.with_semantic(syntax, editor.lsp.semantic_tokens[buffer])
-    assert shown.capture_names == {"keyword"}
+    assert Highlight.capture_names(shown) == {"keyword"}
 
     replaced = put_semantic(editor, buffer, [[{8, 11}]])
     shown = Intent.displayed_highlights(Intent.from_editor_state(replaced))[buffer]
@@ -98,7 +98,7 @@ defmodule MingaEditor.RenderPipeline.DisplayedHighlightsTest do
 
     no_syntax = %{editor | parser: Parser.retire_buffer(editor.parser, buffer)}
     semantic_only = Intent.displayed_highlights(Intent.from_editor_state(no_syntax))[buffer]
-    assert semantic_only.capture_names == {}
+    assert Highlight.capture_names(semantic_only) == {}
     assert semantic_only.semantic == editor.lsp.semantic_tokens[buffer]
 
     empty = %{no_syntax | lsp: LSP.clear_semantic_tokens(editor.lsp, buffer)}

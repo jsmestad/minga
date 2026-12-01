@@ -118,8 +118,8 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
 
       id = state.workspace.windows.active
       window = Map.fetch!(state.workspace.windows.map, id)
-      window = Window.set_fold_ranges(window, [Minga.Editing.Fold.Range.new!(1, 2)])
-      window = Window.fold_at(window, 1)
+      window = Window.set_extension_fold_ranges(window, [Minga.Editing.Fold.Range.new!(1, 2)], [])
+      window = Window.fold_at(window, 1, [])
 
       state = %{
         state
@@ -144,7 +144,7 @@ defmodule MingaEditor.RenderPipeline.ContentTest do
       assert Enum.map(model.rows, & &1.text) ==
                ["block above", "virtual above"] ++
                  wrap_text ++
-                 ["virtual below", "block first", "block second", "folded ··· 1 line", "tail"]
+                 ["virtual below", "block first", "block second", "folded  ⋯ ", "tail"]
 
       assert Enum.map(model.gutter.entries, & &1.display_type) ==
                [:blank, :blank, :normal] ++

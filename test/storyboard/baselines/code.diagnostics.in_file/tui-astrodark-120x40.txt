@@ -7,8 +7,8 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ code.diagnostics.in_file ❯ lib ❯ storyboard.ex
- 2▾   defmodule Example do
- 1▾     def load do
+ 2    defmodule Example do
+ 1      def load do
  3 E    │ name = fetch(:missing)  Expert: Undefined function fetch/1
  1 W    │ size = 1
  2      │ name
@@ -62,9 +62,7 @@
 1 71-73 #adb0bb #1a1d23 -
 1 74-76 #3a3e47 #1a1d23 -
 1 77-119 #adb0bb #1a1d23 -
-2 0-1 #858892 #1a1d23 -
-2 2-2 #595c66 #1a1d23 -
-2 3-4 #858892 #1a1d23 -
+2 0-4 #858892 #1a1d23 -
 2 5-5 #adb0bb #1a1d23 -
 2 6-14 #dd97f1 #1a1d23 bold
 2 15-15 #adb0bb #1a1d23 -
@@ -72,9 +70,7 @@
 2 23-23 #adb0bb #1a1d23 -
 2 24-25 #dd97f1 #1a1d23 bold
 2 26-119 #adb0bb #1a1d23 -
-3 0-1 #858892 #1a1d23 -
-3 2-2 #595c66 #1a1d23 -
-3 3-4 #858892 #1a1d23 -
+3 0-4 #858892 #1a1d23 -
 3 5-7 #adb0bb #1a1d23 -
 3 8-10 #dd97f1 #1a1d23 bold
 3 11-11 #adb0bb #1a1d23 -
@@ -82,8 +78,9 @@
 3 16-16 #adb0bb #1a1d23 -
 3 17-18 #dd97f1 #1a1d23 bold
 3 19-119 #adb0bb #1a1d23 -
-4 0-2 #adb0bb #1e222a bold
-4 3-4 #f8747e #1e222a -
+4 0-1 #adb0bb #1e222a bold
+4 2-3 #f8747e #1e222a -
+4 4-4 #adb0bb #1e222a bold
 4 5-5 #adb0bb #1a1d23 -
 4 6-7 #adb0bb #1e222a -
 4 8-8 #858892 #1e222a -
@@ -98,8 +95,9 @@
 4 31-31 #595c66 #1a1d23 -
 4 32-67 #adb0bb #1e222a italic
 4 68-119 #adb0bb #1a1d23 -
-5 0-2 #858892 #1a1d23 -
-5 3-4 #d09214 #1a1d23 -
+5 0-1 #858892 #1a1d23 -
+5 2-3 #d09214 #1a1d23 -
+5 4-4 #858892 #1a1d23 -
 5 5-7 #adb0bb #1a1d23 -
 5 8-8 #858892 #1a1d23 -
 5 9-9 #adb0bb #1a1d23 -

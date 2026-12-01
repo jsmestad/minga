@@ -10,6 +10,8 @@ defmodule Minga.RenderModel.Window do
 
   `row_store_mode` describes the complete row-store extent independently of this frame's payload. `{:resident, row_count}` is a complete document in visual-row order; `wrapped` selects the grouped source-line projection. When `row_delta` is present, `rows` contains only inserted payloads and can be empty. `:windowed` carries a dense viewport row set.
 
+  `hidden_ranges` lists the rows of an unwrapped resident store that closed folds hide, as `{start_row, row_count}` store indices, ascending. The store holds a row for every line; frontends draw, scroll and hit-test only the rows outside these ranges (docs/GUI_PROTOCOL.md, "Resident source lines"). It is `[]` for every other window.
+
   `scroll_seq` is the monotonic scroll-authority sequence (#2661) encoded onto `ScrollPresentation`. It advances when the committed viewport top changes for a reason other than an echoed frontend scroll report, or when an authoritative viewport-jump command explicitly marked the window even though the top was unchanged (#2652); see `MingaEditor.Window.settle_scroll_seq/1`. Frontends discard their local offset on any increase, so a BEAM-initiated jump racing a local scroll is distinguished from the frontend's own reported delta being reflected back.
   """
 
@@ -25,6 +27,9 @@ defmodule Minga.RenderModel.Window do
     SearchMatch,
     Selection
   }
+
+  @typedoc "A run of store rows a closed fold hides: the store index of the first and how many."
+  @type hidden_range :: {start_row :: non_neg_integer(), row_count :: pos_integer()}
 
   @type content_kind :: :buffer | :agent_chat | :agent_review | :agent_prompt | :empty
   @type cursor_shape :: :block | :beam | :underline
@@ -63,6 +68,7 @@ defmodule Minga.RenderModel.Window do
             content_digest: nil,
             row_delta: nil,
             row_store_mode: :windowed,
+            hidden_ranges: [],
             resident_semantics: nil,
             scroll_seq: 0,
             horizontal_pan_ack: 0,
@@ -101,6 +107,7 @@ defmodule Minga.RenderModel.Window do
           content_digest: Minga.RenderModel.Window.ContentDigest.t() | nil,
           row_delta: Minga.RenderModel.Window.RowDelta.t() | nil,
           row_store_mode: :windowed | {:resident, non_neg_integer()},
+          hidden_ranges: [hidden_range()],
           resident_semantics: Minga.RenderModel.Window.ResidentSemantics.t() | nil,
           scroll_seq: non_neg_integer(),
           horizontal_pan_ack: non_neg_integer(),

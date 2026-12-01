@@ -25,7 +25,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.Core.Decorations.HighlightRange
   alias Minga.Core.HlTodo
   alias Minga.Core.IndentGuide
-  alias Minga.Core.Plural
   alias Minga.Core.Unicode
   alias Minga.Core.WrapMap
   alias Minga.Diagnostics.Diagnostic
@@ -45,6 +44,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   alias Minga.RenderModel.Window, as: RenderWindow
   alias Minga.RenderModel.Window.ContentDigest
   alias MingaEditor.RenderModel.Window.BuildResult
+  alias MingaEditor.RenderModel.Window.FoldSummary
+  alias MingaEditor.RenderModel.Window.ParallelRows
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentSemanticState
   alias MingaEditor.Renderer.SearchHighlight
@@ -92,6 +93,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
            prev: %{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}},
            prev_wrap: %{optional(non_neg_integer()) => {non_neg_integer(), [visual_row_entry()]}},
            compose_fp: non_neg_integer(),
+           compose_base_fp: non_neg_integer(),
            line_identity: LineIdentity.t() | nil,
            decoration_slots: %{optional(term()) => Row.row_slot()}
          }
@@ -100,8 +102,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
   @typep folded_source_ctx :: %{
            source: (non_neg_integer() -> {String.t(), non_neg_integer()}),
+           closer_source: closer_lookup(),
            highlighted_by_line: %{non_neg_integer() => folded_source()}
          }
+
+  # The closing line, with its text, of the window fold a header at a line hides `hidden` lines from, or nil when the
+  # frame holds no such line.
+  @typep closer_lookup :: (non_neg_integer(), pos_integer() -> closer_source() | nil)
 
   @doc """
   Builds a `RenderWindow` for one editor window.
@@ -158,7 +165,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     retain_ctx =
       retain_ctx(
-        composition_fingerprint(ctx, wrap_on, snapshot.options, scroll.full_residence),
+        composition_base_fingerprint(ctx, wrap_on, snapshot.options, scroll.full_residence),
+        ctx,
         Keyword.get(opts, :retained_rows, %{}),
         Keyword.get(opts, :retained_wrap_lines, %{}),
         scroll.line_identity,
@@ -218,8 +226,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
 
     {display_cursor_row, display_cursor_col} =
       case resident_cursor do
-        {rank, col} ->
-          {max(rank - visible_row_start_index, 0), col}
+        {index, col} ->
+          {max(resident_visible_rank(resident_build_state, index) - visible_row_start_index, 0),
+           col}
 
         nil ->
           compute_display_cursor(
@@ -253,7 +262,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     # row to 0). Cursor-follow re-anchors on the next cursor-moving key.
     cursor_on_screen? =
       case resident_cursor do
-        {rank, _} ->
+        {index, _} ->
+          rank = resident_visible_rank(resident_build_state, index)
           rank >= visible_row_start_index and rank < visible_row_start_index + visible_row_count
 
         nil ->
@@ -483,6 +493,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       content_digest: content_digest,
       row_delta: resident_field(resident_result, :row_delta, nil),
       row_store_mode: row_store_mode,
+      hidden_ranges: hidden_ranges(resident_build_state, wrapped_coordinates?),
       resident_semantics: resident_semantics
     }
 
@@ -549,10 +560,26 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       {text, offset}
     end
 
+    # A page measures only the lines that show, so a fold's closing line is always one fetched for its header.
+    closer_source = fn line, hidden ->
+      case DisplayMap.closing_line(line, hidden, scroll.snapshot.line_count) do
+        nil -> nil
+        closing -> fetched_closer({}, 0, closing, ctx.fold_closers)
+      end
+    end
+
     builds = Map.take(builds, Map.keys(page.sources))
 
     {entries, builds, registry} =
-      build_folded_entries(page.entries, source, page, ctx, retain_ctx, registry, builds)
+      build_folded_entries(
+        page.entries,
+        {source, closer_source},
+        page,
+        ctx,
+        retain_ctx,
+        registry,
+        builds
+      )
 
     {entries, nil, builds, registry}
   end
@@ -634,9 +661,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     |> MapSet.member?(window_id)
   end
 
-  # The cursor's rank and display column in a resident store. A wrapped line's caret row is found from its byte. An
-  # unwrapped line shows on the row that carries its count, which virtual rows above it and closed folds before it
-  # move away from its line number, so its rank comes from the store and not from the viewport's line arithmetic.
+  # The cursor's store index and display column in a resident store. A wrapped line's caret row is found from its
+  # byte. An unwrapped line shows on the row that carries its count, which virtual rows above it and the rows of
+  # lines before it move away from its line number, so its index comes from the store and not from the viewport's
+  # line arithmetic. A line a closed fold hides shows on the fold's header.
   @spec resident_cursor(
           ResidentBuild.t() | nil,
           boolean(),
@@ -660,8 +688,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   def plan_resident_build(%WindowScroll{} = scroll, ctx) do
     window = scroll.window
 
+    compose_base_fp =
+      composition_base_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options, true)
+
     %{
-      compose_fp: composition_fingerprint(ctx, scroll.wrap_on, scroll.snapshot.options, true),
+      compose_fp: composition_fingerprint(compose_base_fp, ctx),
+      compose_base_fp: compose_base_fp,
+      highlight_pending?: highlight_pending?(ctx.highlight, scroll.snapshot),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
       highlight_synced?: highlight_synced?(ctx.highlight, scroll.snapshot),
@@ -718,6 +751,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       source: resident_source(first_line, lines, snapshot.line_count, scroll.extra_sources),
       line_count: snapshot.line_count,
       compose_fp: retain_ctx.compose_fp,
+      compose_base_fp: retain_ctx.compose_base_fp,
+      highlight_pending?: highlight_pending?(ctx.highlight, snapshot),
       highlight_fp: highlight_content_fingerprint(ctx.highlight),
       palette_fp: fn -> highlight_palette_fingerprint(ctx.highlight) end,
       highlight_cursor: highlight_cursor(ctx.highlight),
@@ -783,7 +818,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     context_before = 8
     context_start = max(visible_start - context_before, 0)
     context_count = Viewport.content_rows(scroll.viewport) + context_before * 2
-    context_payloads = ResidentStore.payload_range(state.store, context_start, context_count)
+    context_payloads = shown_payloads(state.store, scroll, context_start, context_count)
 
     {context_payloads,
      Map.merge(result, %{
@@ -794,14 +829,30 @@ defmodule MingaEditor.RenderModel.Window.Builder do
      }), font_registry}
   end
 
+  # The rows that show at visible ranks `start..start + count - 1`, in order. An unwrapped store skips the rows its
+  # closed folds hide; a wrapped store shows every row it holds, so its ranks are its store indices.
+  @spec shown_payloads(ResidentStore.t(), WindowScroll.t(), non_neg_integer(), non_neg_integer()) ::
+          [visual_row_entry()]
+  defp shown_payloads(store, %WindowScroll{wrap_on: false, row_layout: layout}, start, count) do
+    layout
+    |> RowLayout.store_runs(start, count)
+    |> Enum.flat_map(fn {first, run} -> ResidentStore.payload_range(store, first, run) end)
+  end
+
+  defp shown_payloads(store, %WindowScroll{}, start, count),
+    do: ResidentStore.payload_range(store, start, count)
+
   defp resident_anchor(%ResidentStore{size: 0}, _scroll), do: {0, {0, 0}}
 
   # An unwrapped viewport names a visible line and a row of its display group; the frame's layout turns that into the
-  # rank of the top row. The anchor a frontend is told is that row's place in its store group, read from the store.
+  # visible rank of the top row, clamped by the rows that show. The anchor a frontend is told is that row's place in
+  # its store group, read from the store at the row's store index. The row after a closed fold's last line can sit in
+  # the group of that hidden line; the anchor then names the hidden line, and the row it names still shows.
   defp resident_anchor(store, %WindowScroll{wrap_on: false, viewport: viewport} = scroll) do
-    bottom = max(ResidentStore.size(store) - Viewport.content_rows(viewport), 0)
-    rank = min(RowLayout.top_rank(scroll.row_layout, viewport, scroll.window.fold_map), bottom)
-    {rank, ResidentStore.anchor_at(store, rank)}
+    layout = scroll.row_layout
+    bottom = max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0)
+    rank = min(RowLayout.top_rank(layout, viewport, scroll.window.fold_map), bottom)
+    {rank, ResidentStore.anchor_at(store, RowLayout.store_index(layout, rank))}
   end
 
   # A wrapped viewport names a source line and a row within it.
@@ -820,13 +871,23 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp row_viewport(viewport, _result, false, visible_start),
     do: Viewport.put_top(viewport, visible_start)
 
-  # The row the cursor's line shows on: the row that carries the line's count. A line inside a closed fold shows on
-  # the fold's header, and rows above the line come before it.
+  # The store index of the row the cursor's line shows on: the row that carries the count of the line that shows it.
+  # A line inside a closed fold shows on the fold's header, and rows above the line come before it.
   @spec resident_cursor_rank(ResidentBuild.t() | nil, non_neg_integer()) :: non_neg_integer()
-  defp resident_cursor_rank(%ResidentBuild{store: store}, line),
-    do: ResidentStore.count_row_rank(store, line) || line
+  defp resident_cursor_rank(%ResidentBuild{store: store, layout: layout}, line),
+    do: ResidentStore.count_row_rank(store, RowLayout.shown_line(layout, line)) || line
 
   defp resident_cursor_rank(nil, line), do: line
+
+  # The visible rank of a resident row that shows, from its store index. A wrapped store hides no row.
+  @spec resident_visible_rank(ResidentBuild.t(), non_neg_integer()) :: non_neg_integer()
+  defp resident_visible_rank(%ResidentBuild{layout: layout}, index),
+    do: RowLayout.visible_rank(layout, index)
+
+  # The rows an unwrapped resident store hides, by store index. Every other window hides none.
+  @spec hidden_ranges(ResidentBuild.t() | nil, boolean()) :: [RowLayout.store_run()]
+  defp hidden_ranges(%ResidentBuild{layout: layout}, false), do: RowLayout.hidden_ranges(layout)
+  defp hidden_ranges(_resident, _wrapped?), do: []
 
   # DisplayMap already selected the visible rows, including a partial source group at the top.
   defp presentation_anchor(%WindowScroll{visible_line_map: %DisplayMap{}} = scroll, nil),
@@ -940,8 +1001,12 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   # A whole-document build. With no closed fold it is the sequential or wrapped build it always was. With closed
-  # folds, every line is built through the same per-line path a splice uses, so a fold's header and the lines it
-  # hides come out the same in a full build and in a splice.
+  # folds, every line, hidden or not, is built through the same per-line path a splice uses, so a fold's header and
+  # the lines it hides come out the same in a full build and in a splice.
+  # A full rebuild of at least this many unwrapped lines is built in parallel chunks (build_entries_in_parallel/6).
+  @parallel_rebuild_min_lines 1024
+  @parallel_rebuild_min_chunk 256
+
   defp build_all_resident_entries(
          layout,
          lines,
@@ -953,7 +1018,28 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          registry
        ) do
     if RowLayout.uniform?(layout) do
-      build_visual_entries(lines, first_line, nil, wrapped?, ctx, snapshot, retain_ctx, registry)
+      if length(lines) >= @parallel_rebuild_min_lines do
+        build_entries_in_parallel(
+          lines,
+          first_line,
+          wrapped?,
+          ctx,
+          snapshot,
+          retain_ctx,
+          registry
+        )
+      else
+        build_visual_entries(
+          lines,
+          first_line,
+          nil,
+          wrapped?,
+          ctx,
+          snapshot,
+          retain_ctx,
+          registry
+        )
+      end
     else
       last_line = first_line + length(lines) - 1
       every_line = MapSet.new(first_line..last_line//1)
@@ -973,7 +1059,50 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end
   end
 
-  # Composes complete visual groups only for dirty logical lines.
+  # A full rebuild of a large document composes its lines in chunks on every scheduler (ParallelRows).
+  # Each logical line composes and wraps alone from its text, highlight segments and buffer line.
+  # So the chunks' rows are the rows one run gives.
+  # Only the font registry carries from line to line.
+  # A chunk that registers a new font family could number it differently, so then the document is built in one run.
+  @spec build_entries_in_parallel(
+          [String.t()],
+          non_neg_integer(),
+          boolean(),
+          Context.t(),
+          map(),
+          retain_ctx(),
+          FontRegistry.t()
+        ) :: {[visual_row_entry()], FontRegistry.t()}
+  defp build_entries_in_parallel(lines, first_line, wrapped?, ctx, snapshot, retain_ctx, registry) do
+    results =
+      ParallelRows.map_chunks(
+        lines,
+        first_line,
+        snapshot.first_line_byte_offset,
+        @parallel_rebuild_min_chunk,
+        fn {chunk, chunk_line, chunk_byte} ->
+          build_visual_entries(
+            chunk,
+            chunk_line,
+            nil,
+            wrapped?,
+            ctx,
+            %{snapshot | first_line_byte_offset: chunk_byte},
+            retain_ctx,
+            registry
+          )
+        end
+      )
+
+    if Enum.all?(results, fn {_entries, chunk_registry} -> chunk_registry == registry end) do
+      {Enum.flat_map(results, &elem(&1, 0)), registry}
+    else
+      build_visual_entries(lines, first_line, nil, wrapped?, ctx, snapshot, retain_ctx, registry)
+    end
+  end
+
+  # Composes complete visual groups only for dirty logical lines. A closed window fold's header also reads its closing
+  # line, from the sources or from the closing lines the frame fetched for it (`Context.fold_closers`).
   @spec build_dirty_entries(
           MapSet.t(non_neg_integer()),
           [Minga.Buffer.RenderSnapshot.extra_range()],
@@ -993,21 +1122,17 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          font_registry
        ) do
     wrap_opts = if wrapped?, do: wrap_options(ctx, snapshot.options), else: nil
+    closers = header_closers(RowLayout.closing_lines(layout, dirty), sources, ctx.fold_closers)
 
     # Each source range is a separate run of the document, so byte offsets and highlight walks restart in it.
     Enum.reduce(sources, {%{}, font_registry}, fn {first_line, first_byte_off, lines}, acc ->
       last_line = first_line + length(lines) - 1
       in_range = Enum.filter(dirty, &(&1 >= first_line and &1 <= last_line))
 
-      # A line a closed fold hides has no rows, so it is never composed or styled.
-      {hidden, shown} = Enum.split_with(in_range, &(RowLayout.role(layout, &1) == :hidden))
-      {groups, registry} = acc
-      acc = {Enum.reduce(hidden, groups, &Map.put(&2, &1, [])), registry}
-
       build_dirty_in_source(
-        shown,
+        in_range,
         {first_line, first_byte_off, lines},
-        {wrap_opts, layout},
+        {wrap_opts, layout, closers},
         ctx,
         retain_ctx,
         acc
@@ -1015,12 +1140,46 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end)
   end
 
+  @typep closer_source :: {line :: non_neg_integer(), text :: String.t()}
+
+  # Each header's closing line with its text, read from the sources or from the lines fetched for it. A header whose
+  # closing line the frame holds nowhere is left out, and draws without a closer.
+  @spec header_closers(
+          %{non_neg_integer() => non_neg_integer()},
+          [Minga.Buffer.RenderSnapshot.extra_range()],
+          %{non_neg_integer() => String.t()}
+        ) :: %{non_neg_integer() => closer_source()}
+  defp header_closers(closing, _sources, _fetched) when map_size(closing) == 0, do: %{}
+
+  defp header_closers(closing, sources, fetched) do
+    wanted = closing |> Map.values() |> MapSet.new()
+    last_wanted = Enum.max(wanted)
+
+    texts =
+      Enum.reduce(sources, fetched, fn {first_line, _offset, lines}, texts ->
+        pick_lines(lines, first_line, {wanted, last_wanted}, texts)
+      end)
+
+    for {header, line} <- closing,
+        {:ok, text} <- [Map.fetch(texts, line)],
+        into: %{},
+        do: {header, {line, text}}
+  end
+
+  defp pick_lines([], _line, _wanted, texts), do: texts
+  defp pick_lines(_lines, line, {_set, last}, texts) when line > last, do: texts
+
+  defp pick_lines([text | rest], line, {set, _last} = wanted, texts) do
+    texts = if MapSet.member?(set, line), do: Map.put(texts, line, text), else: texts
+    pick_lines(rest, line + 1, wanted, texts)
+  end
+
   defp build_dirty_in_source([], _source, _layout, _ctx, _retain_ctx, acc), do: acc
 
   defp build_dirty_in_source(
          dirty,
          {first_line, first_byte_off, lines},
-         {wrap_opts, layout},
+         group_layout,
          ctx,
          retain_ctx,
          acc
@@ -1039,7 +1198,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
           line_text,
           Map.get(masked, local_index),
           line_byte_offset,
-          {wrap_opts, layout},
+          group_layout,
           ctx,
           retain_ctx,
           registry
@@ -1049,14 +1208,31 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end)
   end
 
-  # An unwrapped line's rows in its store group (`RowLayout.wire_group/2`): the leading run for line 0, its own row
-  # or fold header, the virtual lines below it, and the virtual lines above the next visible line. Virtual rows are
-  # built from the layout, the same value the scroll stage counted, never from the content stage's decorations.
-  defp compose_dirty_group(line, text, segments, offset, {nil, layout}, ctx, retain_ctx, registry) do
-    {leading, head, below, next} = RowLayout.wire_group(layout, line)
+  # An unwrapped line's rows in its store group (`RowLayout.store_wire_group/2`): the leading run for line 0, its own
+  # row or fold header, the virtual lines below it, and the virtual lines above the next line. A line a closed fold
+  # hides has its group too. Virtual rows are built from the layout, the same value the scroll stage counted, never
+  # from the content stage's decorations.
+  defp compose_dirty_group(
+         line,
+         text,
+         segments,
+         offset,
+         {nil, layout, closers},
+         ctx,
+         retain_ctx,
+         registry
+       ) do
+    {leading, head, below, next} = RowLayout.store_wire_group(layout, line)
 
     {head_entry, registry} =
-      compose_head_entry(head, {line, text, segments, offset}, ctx, retain_ctx, registry)
+      compose_head_entry(
+        head,
+        {line, text, segments, offset},
+        Map.get(closers, line),
+        ctx,
+        retain_ctx,
+        registry
+      )
 
     {leading_rows, registry} =
       compose_virtual_rows({0, :above, 0}, leading, ctx, retain_ctx, registry)
@@ -1087,7 +1263,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          text,
          segments,
          offset,
-         {opts, _layout},
+         {opts, _layout, _closers},
          ctx,
          retain_ctx,
          registry
@@ -1113,16 +1289,25 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   @spec compose_head_entry(
           RowLayout.head(),
           line_source(),
+          closer_source() | nil,
           Context.t(),
           retain_ctx(),
           FontRegistry.t()
         ) :: {visual_row_entry(), FontRegistry.t()}
-  defp compose_head_entry(:line, {line, text, segments, offset}, ctx, retain_ctx, registry),
-    do: compose_sequential_entry(line, text, segments, offset, ctx, retain_ctx, registry)
+  defp compose_head_entry(
+         :line,
+         {line, text, segments, offset},
+         _closer,
+         ctx,
+         retain_ctx,
+         registry
+       ),
+       do: compose_sequential_entry(line, text, segments, offset, ctx, retain_ctx, registry)
 
   defp compose_head_entry(
          {:window_fold, hidden},
          {line, text, segments, offset},
+         closer,
          ctx,
          retain_ctx,
          registry
@@ -1130,10 +1315,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        do:
          compose_fold_header_entry(
            line,
-           hidden,
-           text,
-           segments,
-           offset,
+           {hidden, closer},
+           {text, segments, offset},
            ctx,
            retain_ctx,
            registry
@@ -1142,6 +1325,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp compose_head_entry(
          {:decoration_fold, hidden},
          {line, text, segments, offset},
+         _closer,
          ctx,
          retain_ctx,
          registry
@@ -1156,8 +1340,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   # A closed decoration fold's header in a resident store: the summary the windowed path draws for it, with the id a
-  # window fold's header over the same line has. Its text reads nothing from the line, so it is never restyled; it
-  # carries its line's hash so a restyle compares it as the line it sits on, as a window fold's header does.
+  # window fold's header over the same line has. It stands for its own line only, because the lines it hides keep
+  # their rows. Its text reads nothing from the line, so it is never restyled; it carries its line's hash so a
+  # restyle compares it as the line it sits on, as a window fold's header does.
   @spec compose_decoration_fold_header_entry(
           non_neg_integer(),
           pos_integer(),
@@ -1172,7 +1357,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          ctx,
          retain_ctx
        ) do
-    text = decoration_fold_summary(hidden)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
     line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx)
 
     %Row{
@@ -1180,17 +1365,17 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       row_type: :fold_start,
       buf_line: buf_line,
       text: text,
-      spans: [],
-      source_lines: hidden + 1,
-      content_hash: Row.compute_fold_hash(text, [], hidden + 1)
+      spans: spans,
+      source_lines: 1,
+      content_hash: Row.compute_fold_hash(text, spans, 1)
     }
     |> visual_entry(line_text, ctx, 0, Unicode.display_width(text), 0)
-    |> VisualRow.with_retention(row_input_hash(retain_ctx, {:decoration_fold, hidden}), false)
+    |> VisualRow.with_retention(
+      row_input_hash(retain_ctx, {:decoration_fold, hidden, ctx.fold_summary_colors}),
+      false
+    )
     |> VisualRow.with_wrap_line_hash(row_input_hash(retain_ctx, line_key))
   end
-
-  @spec decoration_fold_summary(pos_integer()) :: String.t()
-  defp decoration_fold_summary(hidden), do: " ··· #{Plural.count(hidden, "line", "lines")}"
 
   # The virtual rows of one placement on one line, as the windowed path draws them. A row is known by its anchor
   # line, its placement and its place among that placement's rows, never by its decoration's id, so the same text
@@ -1261,7 +1446,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp above_count(_layout, [], _line), do: 0
 
   defp above_count(layout, _below, line) do
-    {above, _role, _below} = RowLayout.group(layout, line)
+    {above, _below} = RowLayout.virtual_lines(layout, line)
     length(above)
   end
 
@@ -1314,6 +1499,13 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        do: Highlight.matches?(hl, sequence)
 
   defp highlight_synced?(_highlight, _snapshot), do: true
+
+  # A present highlight that cannot paint this text yet: it describes other text, or its first parse is still running.
+  @spec highlight_pending?(Highlight.t() | nil, map()) :: boolean()
+  defp highlight_pending?(nil, _snapshot), do: false
+
+  defp highlight_pending?(%Highlight{} = hl, snapshot),
+    do: not highlight_synced?(hl, snapshot) or Highlight.awaiting_parse?(hl)
 
   # One hash per candidate line of a complete source, without composing any row.
   # A hash is the row input hash of an unwrapped line, or the wrap hash of a wrapped line.
@@ -1417,17 +1609,19 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # conservatively forces a full recompose.
   @spec retain_ctx(
           non_neg_integer(),
+          Context.t(),
           %{optional(non_neg_integer()) => {non_neg_integer(), Row.t()}},
           %{optional(non_neg_integer()) => {non_neg_integer(), [visual_row_entry()]}},
           LineIdentity.t() | nil,
           map()
         ) :: retain_ctx()
-  defp retain_ctx(compose_fp, prev, prev_wrap, line_identity, decoration_slots)
+  defp retain_ctx(compose_base_fp, ctx, prev, prev_wrap, line_identity, decoration_slots)
        when is_map(prev) and is_map(prev_wrap) and is_map(decoration_slots) do
     %{
       prev: prev,
       prev_wrap: prev_wrap,
-      compose_fp: compose_fp,
+      compose_fp: composition_fingerprint(compose_base_fp, ctx),
+      compose_base_fp: compose_base_fp,
       line_identity: line_identity,
       decoration_slots: decoration_slots
     }
@@ -1436,8 +1630,16 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   # What every row of a frame is painted from. A resident store follows virtual lines and fold regions with row
   # splices (`ResidentBuild`), so its fingerprint reads only the decorations that paint rows in place; a windowed
   # frame lays its rows out again and reads them all.
-  @spec composition_fingerprint(Context.t(), boolean(), map(), boolean()) :: non_neg_integer()
-  defp composition_fingerprint(ctx, wrapped?, options, resident?) do
+  # The base fingerprint is computed once per frame; the full one adds only whether a highlight is present.
+  @spec composition_fingerprint(non_neg_integer(), Context.t()) :: non_neg_integer()
+  defp composition_fingerprint(compose_base_fp, ctx),
+    do: :erlang.phash2({compose_base_fp, ctx.highlight != nil})
+
+  # Everything the composition fingerprint covers except whether a highlight is present. The resident build compares
+  # it to tell a highlight that just appeared, and has nothing to paint yet, from any other composition change.
+  @spec composition_base_fingerprint(Context.t(), boolean(), map(), boolean()) ::
+          non_neg_integer()
+  defp composition_base_fingerprint(ctx, wrapped?, options, resident?) do
     conceal_cursor =
       if Decorations.has_conceal_ranges?(ctx.decorations), do: ctx.cursor_line, else: nil
 
@@ -1453,7 +1655,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       ctx.tab_width,
       ctx.whitespace_face,
       ctx.hl_todo_faces,
-      ctx.highlight != nil,
       wrap_geometry,
       conceal_cursor
     })
@@ -1762,6 +1963,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       prev: %{},
       prev_wrap: %{},
       compose_fp: 0,
+      compose_base_fp: 0,
       line_identity: line_identity,
       decoration_slots: %{}
     }
@@ -1863,32 +2065,40 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     end)
   end
 
-  # A closed fold's header in a resident store. It is the same row the windowed path draws for the fold. It is
-  # retained on what its line is painted from plus the number of lines it hides, and it carries its line's own
-  # hash, so a restyle compares it as the line it sits on.
+  # A closed fold's header in a resident store. It shows what the windowed path draws for the fold, but stands for its
+  # own line only, because the lines it hides keep their rows. It is retained on what its line is painted from, the
+  # number of lines it hides and the closer it shows, and it carries its line's own hash, so a restyle compares it as
+  # the line it sits on. A restyle or an edit of its closing line replaces it too (`RowLayout.closer_header_lines/3`).
+  @spec compose_fold_header_entry(
+          non_neg_integer(),
+          {pos_integer(), closer_source() | nil},
+          {String.t(), [Highlight.styled_segment()] | nil, non_neg_integer()},
+          Context.t(),
+          retain_ctx(),
+          FontRegistry.t()
+        ) :: {visual_row_entry(), FontRegistry.t()}
   defp compose_fold_header_entry(
          buf_line,
-         hidden,
-         line_text,
-         hl_segments,
-         line_byte_offset,
+         {hidden, closer_source},
+         {line_text, hl_segments, line_byte_offset},
          ctx,
          retain_ctx,
          font_registry
        ) do
     row_id = Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line))
     line_key = sequential_row_key(buf_line, line_text, hl_segments, ctx)
+    closer = fold_closer(line_text, closer_source, ctx)
 
     {row, input_hash, reused?, font_registry} =
       compose_or_reuse(
         retain_ctx,
         row_id,
-        {:fold_header, line_key, hidden},
+        {:fold_header, line_key, hidden, ctx.fold_summary_colors, closer},
         font_registry,
         fn registry ->
           build_visual_row_entry(
             buf_line,
-            {:fold_start, hidden},
+            {:fold_start, hidden, 1, closer},
             ctx,
             {line_text, line_byte_offset, hl_segments},
             0,
@@ -1906,6 +2116,36 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       |> VisualRow.with_wrap_line_hash(row_input_hash(retain_ctx, line_key))
 
     {entry, font_registry}
+  end
+
+  # The closer a window fold's header shows, cut from its closing line's own highlight segments, or nil when the fold
+  # has none (`FoldSummary.closer/2`). The closing line's segments are read only for a line that closes the fold.
+  @spec fold_closer(String.t(), closer_source() | nil, Context.t()) ::
+          [Highlight.styled_segment()] | nil
+  defp fold_closer(_header_text, nil, _ctx), do: nil
+
+  defp fold_closer(header_text, {line, text}, ctx) do
+    case FoldSummary.closer(header_text, text) do
+      nil ->
+        nil
+
+      _word ->
+        FoldSummary.closer_segments(header_text, text, line_segments(ctx.highlight, line, text))
+    end
+  end
+
+  # The closer's text and spans as its header draws them: whitespace shown as on any line, faces resolved to spans.
+  @spec compose_closer([Highlight.styled_segment()] | nil, Context.t(), FontRegistry.t()) ::
+          {FoldSummary.closer() | nil, FontRegistry.t()}
+  defp compose_closer(nil, _ctx, font_registry), do: {nil, font_registry}
+
+  defp compose_closer(segments, ctx, font_registry) do
+    {text, spans, font_registry} =
+      segments
+      |> Composition.present_whitespace(ctx.tab_width, ctx.show_invisible, ctx.whitespace_face)
+      |> Composition.segments_to_text_and_spans(font_registry)
+
+    {{text, spans}, font_registry}
   end
 
   # Composes (or reuses) the single visual-row entry for one sequential line.
@@ -2410,15 +2650,53 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       if index >= 0 and index < tuple_size(pairs), do: elem(pairs, index), else: {"", 0}
     end
 
+    # A fold's closing line is in the fetched lines when a line after the fold shows, else one fetched for its header.
+    closer_source = fn line, hidden ->
+      case DisplayMap.closing_line(line, hidden, snapshot.line_count) do
+        nil -> nil
+        closing -> fetched_closer(pairs, closing - first_line, closing, ctx.fold_closers)
+      end
+    end
+
     {entries, _, registry} =
-      build_folded_entries(visible_line_map, source, nil, ctx, retain_ctx, font_registry, %{})
+      build_folded_entries(
+        visible_line_map,
+        {source, closer_source},
+        nil,
+        ctx,
+        retain_ctx,
+        font_registry,
+        %{}
+      )
 
     {entries, registry}
   end
 
-  defp build_folded_entries(entries, source, page, ctx, retain_ctx, registry, builds) do
+  @spec fetched_closer(tuple(), integer(), non_neg_integer(), %{non_neg_integer() => String.t()}) ::
+          closer_source() | nil
+  defp fetched_closer(pairs, index, closing, _fold_closers)
+       when index >= 0 and index < tuple_size(pairs),
+       do: {closing, elem(elem(pairs, index), 0)}
+
+  defp fetched_closer(_pairs, _index, closing, fold_closers) do
+    case Map.fetch(fold_closers, closing) do
+      {:ok, text} -> {closing, text}
+      :error -> nil
+    end
+  end
+
+  defp build_folded_entries(
+         entries,
+         {source, closer_source},
+         page,
+         ctx,
+         retain_ctx,
+         registry,
+         builds
+       ) do
     source_ctx = %{
       source: source,
+      closer_source: closer_source,
       highlighted_by_line: build_highlighted_source_by_line(entries, source, ctx.highlight)
     }
 
@@ -2494,6 +2772,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        ) do
     {index, counters} = next_visual_identity(line, kind, counters)
     row_source = folded_row_source({line, kind}, source_ctx)
+    kind = with_fold_closer(kind, line, row_source, source_ctx, ctx)
 
     {row, input_hash, reused?, registry} =
       build_visual_row_entry_retained(line, kind, ctx, row_source, index, retain, registry)
@@ -2519,6 +2798,22 @@ defmodule MingaEditor.RenderModel.Window.Builder do
       {style_key, builds, counters, registry, [entry | acc]}
     )
   end
+
+  # A windowed fold header stands for its line and every line it hides, and shows the closer its closing line gives it.
+  @spec with_fold_closer(
+          term(),
+          non_neg_integer(),
+          folded_source() | nil,
+          folded_source_ctx(),
+          Context.t()
+        ) ::
+          term()
+  defp with_fold_closer({:fold_start, hidden}, line, {text, _offset, _segments}, source_ctx, ctx) do
+    closer = fold_closer(text, source_ctx.closer_source.(line, hidden), ctx)
+    {:fold_start, hidden, hidden + 1, closer}
+  end
+
+  defp with_fold_closer(kind, _line, _row_source, _source_ctx, _ctx), do: kind
 
   @spec retain_block_click(VisualRow.t(), term()) :: VisualRow.t()
   defp retain_block_click(row, {:block, block, line}),
@@ -2790,6 +3085,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
      }, font_registry}
   end
 
+  # A fold header, `{:fold_start, hidden, source_lines, closer}`, shows its line, then its fold's tail with the closer
+  # its closing line gives it (`fold_closer/3`). A windowed header stands for its line and every line it hides; a
+  # resident one for its own line only, because the lines it hides keep their rows.
   @spec build_visual_row_entry(
           non_neg_integer(),
           term(),
@@ -2801,7 +3099,7 @@ defmodule MingaEditor.RenderModel.Window.Builder do
         ) :: {Row.t(), FontRegistry.t()}
   defp build_visual_row_entry(
          buf_line,
-         {:fold_start, hidden_count},
+         {:fold_start, _hidden_count, source_lines, closer},
          ctx,
          {line_text, _line_byte_offset, hl_segments},
          _index,
@@ -2811,7 +3109,10 @@ defmodule MingaEditor.RenderModel.Window.Builder do
     {composed, spans, font_registry} =
       compose_line(line_text, hl_segments, ctx, buf_line, font_registry)
 
-    {composed, spans} = append_fold_summary(composed, spans, hidden_count, ctx)
+    {closer, font_registry} = compose_closer(closer, ctx, font_registry)
+
+    {composed, spans} =
+      FoldSummary.append(composed, spans, ctx.fold_summary_colors, closer)
 
     {%Row{
        row_id: Row.stable_id(:fold_start, durable_source_id(retain_ctx, buf_line)),
@@ -2819,8 +3120,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        buf_line: buf_line,
        text: composed,
        spans: spans,
-       source_lines: hidden_count + 1,
-       content_hash: Row.compute_fold_hash(composed, spans, hidden_count + 1)
+       source_lines: source_lines,
+       content_hash: Row.compute_fold_hash(composed, spans, source_lines)
      }, font_registry}
   end
 
@@ -2888,14 +3189,14 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   defp build_visual_row_entry(
          buf_line,
          {:decoration_fold, fold},
-         _ctx,
+         ctx,
          _row_source,
          _index,
          retain_ctx,
          font_registry
        ) do
     hidden = FoldRegion.hidden_count(fold)
-    text = decoration_fold_summary(hidden)
+    {text, spans} = FoldSummary.decoration(hidden, ctx.fold_summary_colors)
 
     {%Row{
        row_id:
@@ -2907,9 +3208,9 @@ defmodule MingaEditor.RenderModel.Window.Builder do
        row_type: :fold_start,
        buf_line: buf_line,
        text: text,
-       spans: [],
+       spans: spans,
        source_lines: hidden + 1,
-       content_hash: Row.compute_fold_hash(text, [], hidden + 1)
+       content_hash: Row.compute_fold_hash(text, spans, hidden + 1)
      }, font_registry}
   end
 
@@ -2978,19 +3279,6 @@ defmodule MingaEditor.RenderModel.Window.Builder do
   end
 
   defp maybe_reveal_conceals(%Context{} = ctx, _buf_line), do: ctx
-
-  @spec append_fold_summary(String.t(), [Span.t()], non_neg_integer(), Context.t()) ::
-          {String.t(), [Span.t()]}
-  defp append_fold_summary(composed, spans, hidden_count, ctx) do
-    suffix = " ··· #{Plural.count(hidden_count, "line", "lines")}"
-    start_col = Unicode.display_width(composed)
-    end_col = start_col + Unicode.display_width(suffix)
-
-    fold_span =
-      Span.from_face(Minga.Core.Face.new(fg: ctx.gutter_colors.fold_fg), start_col, end_col)
-
-    {composed <> suffix, Enum.concat(spans, [fold_span])}
-  end
 
   @spec todo_highlight_ranges(String.t(), non_neg_integer(), Context.t()) :: [HighlightRange.t()]
   defp todo_highlight_ranges(line_text, buf_line, ctx) do
@@ -3619,7 +3907,8 @@ defmodule MingaEditor.RenderModel.Window.Builder do
          {row, col, width, height} = gutter_rect,
          %GutterMetrics{} = metrics
        ) do
-    fold_col = col + max(metrics.sign_col_width - 1, 0)
+    # The gutter reads number, sign, fold mark: the fold control is the last sign-and-fold cell, after the number.
+    fold_col = col + metrics.line_number_width + max(metrics.sign_col_width - 1, 0)
     fold_width = if metrics.sign_col_width > 0 and fold_col < col + width, do: 1, else: 0
 
     [

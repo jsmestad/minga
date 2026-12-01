@@ -69,6 +69,7 @@ defmodule Minga.Credo.DependencyDirectionCheck do
     "Minga.Buffer.SaveState",
     "Minga.Buffer.Selection",
     "Minga.Buffer.Span",
+    "Minga.Buffer.Syntax",
     "Minga.Buffer.State",
     "Minga.Buffer.UndoHistory",
     "Minga.Buffer.UndoPatch",

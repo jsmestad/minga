@@ -12,7 +12,7 @@ Two frontends drift apart one reasonable local decision at a time. Prose specs a
 
 Designed scenarios get a design-time flow map: every exit by key and by click. Missing scenarios get design boards, in batches, for both frontends. The boards are committed in [`design/boards/`](https://github.com/jsmestad/minga/blob/main/design/boards/README.md), and the inventory board shows every scenario as a grid, so gaps are visible as empty cells.
 
-**2. The storyboard factory (after design tokens).** The same scenario ids become fixtures that build editor state through the BEAM. Each scenario produces the semantic render model once; the macOS harness renders it offscreen, and the Go TUI renders it to ANSI and then to an image. A generated page lays out every scenario in columns (macOS, macOS narrow, TUI, TUI at 16 colours), and CI publishes it on every UI pull request with a visual diff against `main`.
+**2. The storyboard factory (after design tokens).** The same scenario ids become fixtures that build editor state through the BEAM. The macOS harness renders that state offscreen, and the Go TUI renders it to ANSI and then to an image. CI publishes a page with both frontends' renders and a visual diff against `main`.
 
 The factory renders today's UI first, as a baseline. Each migration change then switches its scenarios to the new design, with the design board beside the rendered frame as its acceptance target.
 
@@ -110,12 +110,12 @@ model = Minga.Test.Storyboard.Session.model(session)
 
 The factory's semantic checks prove what a frame says. Renders prove what each frontend draws: every built scenario is drawn by the real renderers on both frontends, and those drawings, not the boards, are the baselines a pull request is compared against.
 
-**What renders.** Each built scenario renders in three themes (Catppuccin Frappé, astrodark and Catppuccin Latte), in the terminal at 80x24, 120x40 and 150x38, and on macOS in windows 1440 and 1280 points wide. `Minga.Test.Storyboard.Render` drives the scenario once per frontend, theme and size, tells the editor the capabilities that frontend reports, and records every packet the editor sends. The frontends replay those packets through their production decoders:
+**What renders.** Each built scenario renders in three themes (Catppuccin Frappé, astrodark and Catppuccin Latte). The terminal still renders at 80x24, 120x40 and 150x38. macOS uses one standard window, 1440×900 points, for palette and contrast coverage. A scenario gets a compact render only where the smaller window exercises a different layout: `search.buffer.no_results` at 480×800 in Frappé checks that the notice keeps the shortcut but drops its action label. `Minga.Test.Storyboard.Render` drives the scenario once per selected target and records the packets. The frontends replay them through their production decoders:
 
 - the Go TUI in `go/tui/internal/ui/storyboard_render_test.go` writes a text grid with its style runs (every cell's colours and attributes);
 - macOS, in PreviewHost's storyboard mode, hosts the production `ContentView` and Metal editor in a real window and writes a PNG plus an export of every anatomy part the chrome tags with `View.anatomyPart(_:)`: its frame, text and baseline in window points.
 
-`chrome.tooltip` is a frontend replay: the BEAM records `edit.working`, then each renderer moves onto the needs-you segment, verifies the visible explanation and key, and verifies that moving away dismisses it. The headless flow graph still sees `edit.working`; tooltip visibility belongs to the frontend. PreviewHost captures the detached AppKit help window and places its actual pixels where the system drew it. A normal macOS render skips this one scenario and reports the omission. `renders.py render-macos --interactive-tooltip` can take focus and move the pointer. Use it only on a dedicated desktop with input permission; storyboard CI uses a disposable macOS runner and captures all six variants.
+`chrome.tooltip` is a frontend replay: the BEAM records `edit.working`, then each renderer moves onto the needs-you segment, verifies the visible explanation and key, and verifies that moving away dismisses it. The headless flow graph still sees `edit.working`; tooltip visibility belongs to the frontend. PreviewHost captures the detached AppKit help window and places its actual pixels where the system drew it. A normal macOS render skips this one scenario and reports the omission. `renders.py render-macos --interactive-tooltip` can take focus and move the pointer. Use it only on a dedicated desktop with input permission; storyboard CI uses a disposable macOS runner and captures all three themes.
 
 The text-grid snapshots of the existing snapshot system (`test/storyboard/render_test.exs`, `docs/SNAPSHOT_TESTING.md`) run in the same suite. Images are for people; the text grids and part exports are the baselines.
 
@@ -125,7 +125,7 @@ The text-grid snapshots of the existing snapshot system (`test/storyboard/render
 
 - a render does not match its committed baseline (a stale baseline);
 - a built scenario has no baseline, or a baseline has no render (a size, theme or scenario went away);
-- a scenario changed against the base branch on one frontend but not the other, unless the scenario's promotion is tagged platform-specific with a reason.
+- an existing render changed against the base branch on one frontend but not the other, unless the scenario's promotion is tagged platform-specific with a reason. A first compact render adds coverage and appears in the review report without triggering the parity rule.
 
 A scenario's first renders become its baseline once they pass the layout audit and visual review. `promote` refuses a render with an open layout-audit finding; visual review is recorded on the pull request. Pending scenarios are listed, never rendered and never failures.
 
@@ -153,7 +153,7 @@ python3 design/tools/storyboard/renders.py promote --macos /tmp/storyboard-macos
 
 `promote` renders the TUI locally, copies both frontends' renders into the baseline store and records the commit. macOS baselines always come from CI, because the runner's fonts and SDK decide the exact frames; without `--macos` only the TUI baselines move. When a change is meant for one frontend only, add `--platform-specific 'macos:the reason'` (or `tui:`) so the parity check accepts it. `promote` also accepts the scenarios' text-grid snapshots, so one command updates every baseline.
 
-**In CI.** The **Storyboard (Elixir)** job records the transcripts and draws the TUI frames. **Storyboard renders (macOS)** draws the macOS frames on `macos-15` whenever native sources changed, a macOS-only input changed (the renderer's tools, the window grid, the baselines), or the packets for a macOS frame differ from the ones its baseline was promoted from (each promotion records a digest of them). When it is skipped, its frames equal their baselines by construction, so the parity check still applies. **Storyboard renders** compares both with the baselines, checks parity, writes the changed scenarios to the job summary and publishes the generated storyboard page as the `storyboard-page` artifact: scenarios in rows, frontends and sizes in columns, a theme switch, and the journeys below as frame strips. It is part of the CI gate.
+**In CI.** The **Storyboard (Elixir)** job records transcripts and draws the TUI frames. An independent `xcode-27` job draws the macOS frames when a pull request or push changes native render inputs, a macOS-only input (the renderer's tools, the window grid or the baselines), or the packets recorded for a macOS frame. Each promotion records a digest of those packets. The nightly CI run also draws all macOS frames. **Storyboard renders** compares both frontends with their baselines, checks parity, writes the changed scenarios to the job summary and publishes the `storyboard-page` artifact. It is part of the CI gate.
 
 ## Visual review
 

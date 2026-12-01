@@ -37,10 +37,21 @@ defmodule MingaEditor.State.FileTree.Refresh do
             creation: nil,
             trailing_token: nil
 
-  @doc "Starts a topology scan while retaining its selection and root cleanup intent."
-  @spec prepare_scan(String.t() | nil, String.t() | nil, creation() | nil) :: t()
-  def prepare_scan(path, previous_root, creation \\ nil),
-    do: %__MODULE__{selection_path: path, previous_root: previous_root, creation: creation}
+  @doc "Starts a topology scan, retaining selection and creation intent omitted by the new request."
+  @spec prepare_scan(t(), keyword()) :: t()
+  def prepare_scan(%__MODULE__{} = refresh, opts) do
+    %__MODULE__{
+      previous_root: refresh.previous_root,
+      selection_path: Keyword.get(opts, :selection_path, refresh.selection_path),
+      creation: Keyword.get(opts, :creation, refresh.creation)
+    }
+  end
+
+  @doc "Starts a root scan with fresh selection and creation intent, retaining the root to clean up."
+  @spec prepare_root_scan(t(), String.t() | nil) :: t()
+  def prepare_root_scan(%__MODULE__{} = refresh, departing_root) do
+    %__MODULE__{previous_root: refresh.previous_root || departing_root}
+  end
 
   @doc "Keeps an admitted topology scan authoritative and queues one subsequent refresh."
   @spec defer_debounce(t(), debounce_token()) :: t()

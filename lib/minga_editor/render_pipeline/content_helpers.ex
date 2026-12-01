@@ -177,6 +177,7 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       diagnostics: Caches.diagnostics_for(state.caches, Map.get(params, :file_path)),
       git_signs: prefetched_git_signs(params, state, window),
       gutter_colors: frame.theme.gutter,
+      fold_summary_colors: MingaEditor.UI.Theme.fold_summary_colors(frame.theme),
       git_colors: frame.theme.git,
       show_invisible: show_invisible,
       tab_width: tab_width,
@@ -194,7 +195,8 @@ defmodule MingaEditor.RenderPipeline.ContentHelpers do
       cursor_col: Map.get(params, :cursor_col, cursor_display_col(lines, cursor, first_line)),
       cursor_line: elem(cursor, 0),
       hover_row: extract_hover_row(state),
-      fold_ranges: window.fold_ranges
+      fold_ranges: window.fold_ranges,
+      fold_closers: Map.get(params, :fold_closers, %{})
     }
 
     {ctx, state}

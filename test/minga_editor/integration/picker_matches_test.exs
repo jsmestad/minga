@@ -44,6 +44,83 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert active_window_buffer(ctx) != quickfix
   end
 
+  test "clicking Quickfix in the picker menu sends file matches without opening them", %{
+    tmp_dir: dir
+  } do
+    ctx = start_project(dir, ["trial.txt", "unrelated.txt"])
+    send_keys_sync(ctx, "<Space><Space>trial")
+    wait_for_matches(ctx, 1)
+    send_keys_sync(ctx, "<C-.>")
+    offer = menu(ctx)
+    choice = Enum.find(offer.rows, &(&1.label == "Send matches to Quickfix"))
+    send_gui_action(ctx, {:act_menu_action, offer.id, choice.id})
+
+    quickfix = await_buffer(ctx, "*quickfix*")
+    assert Buffer.content(quickfix) == "#{Path.join(dir, "trial.txt")}:1:1"
+  end
+
+  test "Control-Q sends only current file matches and keeps them after closing the list", %{
+    tmp_dir: dir
+  } do
+    names = ["retry_one.txt", "retry_two.txt"]
+    ctx = start_project(dir, ["unrelated.txt" | names])
+    paths = Enum.map(names, &Path.join(dir, &1))
+
+    send_keys_sync(ctx, "<Space><Space>retry")
+    wait_for_matches(ctx, 2)
+    send_keys_sync(ctx, "<C-q>")
+    quickfix = await_buffer(ctx, "*quickfix*")
+    assert Buffer.read_only?(quickfix)
+
+    assert Buffer.content(quickfix) |> String.split("\n") |> Enum.sort() ==
+             Enum.map(paths, &(&1 <> ":1:1"))
+
+    send_keys_sync(ctx, "q]q")
+    first = Buffer.file_path(active_window_buffer(ctx))
+    assert first in paths
+    send_keys_sync(ctx, "]q")
+    assert Buffer.file_path(active_window_buffer(ctx)) == List.first(paths -- [first])
+    send_keys_sync(ctx, "[q")
+    assert Buffer.file_path(active_window_buffer(ctx)) == first
+  end
+
+  test "closing Quickfix does not let motion or cdo resurrect a deleted file or follow its replacement",
+       %{tmp_dir: dir} do
+    project = Path.join(dir, "project")
+    File.mkdir!(project)
+    ctx = start_project(project, ["retry_keep.txt", "retry_only.txt"])
+    target = Path.join(project, "retry_only.txt")
+    outside = Path.join(dir, "outside.txt")
+    File.write!(outside, "Outside the project\n")
+    keep = Path.join(project, "retry_keep.txt")
+
+    send_keys_sync(ctx, "<Space><Space>retry")
+    wait_for_matches(ctx, 2)
+    send_keys_sync(ctx, "<C-q>")
+    _list = await_buffer(ctx, "*quickfix*")
+    send_keys_sync(ctx, "q]q")
+    retained = active_window_buffer(ctx)
+    assert Buffer.file_path(retained) == keep
+    assert Buffer.pid_for_path(target) == :not_found
+
+    File.rm!(target)
+    send_keys_sync(ctx, "]q")
+    assert active_window_buffer(ctx) == retained
+    assert Buffer.pid_for_path(target) == :not_found
+    assert notice_message(ctx) == "The quickfix location is unavailable"
+
+    File.ln_s!(outside, target)
+    send_keys_sync(ctx, "[q[q")
+    assert active_window_buffer(ctx) == retained
+    assert notice_message(ctx) == "The quickfix location is unavailable"
+
+    send_keys_sync(ctx, ":cdo normal dd<CR>")
+    assert active_window_buffer(ctx) == retained
+    assert Buffer.pid_for_file(outside) == :not_found
+    assert File.read!(outside) == "Outside the project\n"
+    assert notice_message(ctx) == "The quickfix location is unavailable"
+  end
+
   test "clicking visits a result but dragging selects rows without visiting", %{tmp_dir: dir} do
     ctx = start_project(dir, ["retry_one.txt", "retry_two.txt", "retry_three.txt"])
     send_keys_sync(ctx, "<Space><Space>retry")
@@ -221,6 +298,24 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
     assert Path.basename(Buffer.file_path(active_window_buffer(ctx))) in rows
   end
 
+  test "Control-Q uses the directory match text rather than the full displayed path", %{
+    tmp_dir: dir
+  } do
+    ctx = start_project(dir, ["retry_one.txt", "unrelated.txt"])
+    File.mkdir!(Path.join(dir, "retry_folder"))
+    send_keys_sync(ctx, "<Space>ff")
+
+    {:picker, %{picker_ui: %{query_generation: generation}}} =
+      editor_state(ctx).shell_runtime.state.modal
+
+    send_gui_action(ctx, {:picker_query_changed, generation, 1, Path.join(dir, "retry")})
+    wait_for_matches(ctx, 2)
+    send_keys_sync(ctx, "<C-q>")
+
+    quickfix = await_buffer(ctx, "*quickfix*")
+    assert Buffer.content(quickfix) == "#{Path.join(dir, "retry_one.txt")}:1:1"
+  end
+
   test "opening a result in a split keeps the list and opens the exact file in the new pane", %{
     tmp_dir: dir
   } do
@@ -268,7 +363,7 @@ defmodule MingaEditor.Integration.PickerMatchesTest do
 
     send_keys_sync(ctx, "<Space>spneedle<CR>")
     wait_for_matches(ctx, 1)
-    send_keys_sync(ctx, "<C-.>E")
+    send_keys_sync(ctx, "<C-q>")
     list = await_buffer(ctx, "*quickfix*")
     assert Buffer.content(list) == "#{target}:2:5  needle here"
 

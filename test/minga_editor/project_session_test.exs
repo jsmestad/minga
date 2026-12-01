@@ -12,6 +12,7 @@ defmodule MingaEditor.ProjectSessionTest do
   alias MingaEditor.Session.Capture
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.State.Windows
+  alias MingaEditor.State.Workspace.Persistence
   alias MingaEditor.Window
   alias MingaEditor.WindowTree
 
@@ -267,8 +268,8 @@ defmodule MingaEditor.ProjectSessionTest do
   end
 
   defp write_manual_workspace(root, files) do
-    dir = Path.join(root, ".minga/workspaces")
-    File.mkdir_p!(dir)
+    path = Persistence.path_for(root, 0)
+    File.mkdir_p!(Path.dirname(path))
 
     workspace = %{
       "schema_version" => 2,
@@ -296,7 +297,7 @@ defmodule MingaEditor.ProjectSessionTest do
       }
     }
 
-    File.write!(Path.join(dir, "0.json"), JSON.encode!(workspace))
+    File.write!(path, JSON.encode!(workspace))
   end
 
   defp write_agent_workspace(root, id) do
@@ -318,6 +319,6 @@ defmodule MingaEditor.ProjectSessionTest do
       }
     }
 
-    File.write!(Path.join(root, ".minga/workspaces/#{id}.json"), JSON.encode!(workspace))
+    File.write!(Persistence.path_for(root, id), JSON.encode!(workspace))
   end
 end

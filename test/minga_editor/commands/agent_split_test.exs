@@ -138,7 +138,7 @@ defmodule MingaEditor.Commands.AgentSplitTest do
     test "no-tab return restores parser presentation for the saved active buffer", %{test: test} do
       manager =
         start_supervised!(
-          {Manager,
+          {Minga.Parser.Pool,
            name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
         )
 

@@ -1578,7 +1578,9 @@ defmodule MingaEditor.Renderer.ServerTest do
       assert result.render.render_correlation.latest_intent_revision ==
                state.render.render_correlation.latest_intent_revision + 1
 
-      assert %{result | render: state.render} == state
+      # The submission also tells the parser pool which buffers are shown; nothing else in the Editor state changes.
+      assert result.parser.visible_sent == MapSet.new([state.workspace.buffers.active])
+      assert %{result | render: state.render, parser: state.parser} == state
 
       assert_receive {:render_done, %RenderReceipt{}},
                      @async_render_timeout
@@ -1787,7 +1789,7 @@ defmodule MingaEditor.Renderer.ServerTest do
 
       result = MingaEditor.Renderer.render_or_async(state)
 
-      assert result == state
+      assert %{result | parser: state.parser} == state
       refute_receive {:render_done, _writeback}, 50
     end
   end

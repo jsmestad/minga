@@ -1,6 +1,6 @@
 defmodule Minga.Parser.InFlight do
   @moduledoc """
-  The ordered record of work written to one parser process and not yet answered, owned by `Minga.Parser.Manager`.
+  The ordered record of work written to one parser process and not yet answered, owned by `Minga.Parser.Worker`.
 
   Every write to the parser is one unit: the unit's command frame followed by a barrier frame of its own. The barrier is a `query_language_at` for a buffer ID that is never registered, which the parser always answers, after every earlier command, with a `language_at_response` carrying the barrier's request ID. The parser reads frames in order and handles one command at a time, so a barrier answer proves that every command written before it is finished. The unit at the head of this record is therefore exactly the work the parser is doing, or about to do, and nothing else can be.
 
@@ -12,7 +12,7 @@ defmodule Minga.Parser.InFlight do
 
   The stall timer is the backstop for work a time budget (`Minga.Parser.Budgets`) cannot stop, such as an external scanner, so it must never fire while a unit is still inside its budget. Each unit's stall deadline is the stall timeout, or its budget plus `stall_margin_ms/0` (5 seconds) when that is later; raising a budget raises the stall deadline of the units it covers with it. The margin covers how late a stop can land (measured at 0 to 45 ms past the deadline), freeing the stopped buffer's trees, the encoding of any results already computed, and the barrier, on a loaded machine.
 
-  When the parser reports that a unit ran past its budget, it has just proved it is alive, and only that unit's barrier answer is outstanding. The unit becomes `{:reported, owner}` and its stall deadline drops back to the plain stall timeout. A failure after the report is not that unit's work: the buffer was already held for it, so it is restarted around without a second strike.
+  When the parser reports that a unit ran past its budget, it has just proved it is alive, and only that unit's barrier answer is outstanding. The unit becomes `{:reported, owner}` and its stall deadline drops back to the plain stall timeout. A failure after the report is not that unit's work: the stop was already handled, so the failure is a plain restart.
   """
 
   alias Minga.Buffer.ChangeLog
@@ -33,6 +33,7 @@ defmodule Minga.Parser.InFlight do
     * `{:snippet, key}`: a snippet highlight.
     * `{:setup, key}`: setup every parser process needs, such as a grammar load, which the manager sends again after a restart.
     * `{:replay, key}`: that setup sent again to a restarted parser. A grammar it loads again is not announced again.
+    * `{:mirror, key}`: setup sent by a pool worker other than worker 0, which announces it. The answer to the grammar load it carries, loaded or failed, is not announced.
     * `{:reported, owner}`: a unit whose work the parser reported stopped by its time budget; only its barrier answer is outstanding.
     * `:command`: setup, grammar loads and closed buffers, which belong to no open editor buffer.
   """
@@ -42,6 +43,7 @@ defmodule Minga.Parser.InFlight do
           | {:snippet, term()}
           | {:setup, term()}
           | {:replay, term()}
+          | {:mirror, term()}
           | {:reported, owner()}
           | :command
 

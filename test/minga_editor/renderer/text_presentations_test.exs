@@ -237,7 +237,7 @@ defmodule MingaEditor.Renderer.TextPresentationsTest do
     state = TestHelpers.base_state()
     input = Input.from_editor_state(state)
     window = state.workspace.windows.map |> Map.fetch!(1) |> Window.show_empty_state()
-    empty = RenderWindow.materialize(1, WindowIntent.from_window(window), %WindowCache{})
+    empty = RenderWindow.materialize(1, WindowIntent.from_window(window, []), %WindowCache{})
     output = %{input | windows: Windows.set_map(input.windows, %{1 => empty})}
     registry = TextPresentations.acknowledge_output(registry, output)
 
@@ -253,7 +253,7 @@ defmodule MingaEditor.Renderer.TextPresentationsTest do
   test "a gutter input lease follows acknowledged frames even when the marks do not move" do
     state = TestHelpers.base_state()
     input = Input.from_editor_state(state)
-    window = state.workspace.windows.map |> Map.fetch!(1) |> WindowIntent.from_window()
+    window = state.workspace.windows.map |> Map.fetch!(1) |> WindowIntent.from_window([])
     first = {self(), 2, {5, 0}}
     next = {self(), 2, {6, 0}}
     gutter = Authorship.new(10, first, [{0, 0}], [{:text, 1, {0, 0}, 0}], :resident)

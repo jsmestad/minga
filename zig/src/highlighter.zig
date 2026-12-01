@@ -850,6 +850,11 @@ pub const Highlighter = struct {
     /// Active text-object queries, copied so cache rehashing cannot invalidate them. The cache owns them.
     textobjects: ?TextobjectQueries = null,
     tags_query: ?*c.TSQuery = null,
+    // Indent, textobject and tags queries serve requests, not the parse that paints a buffer, so a language compiles
+    // them on the first request that needs them. Each is attempted once per language selection.
+    indent_attempted: bool = false,
+    textobjects_attempted: bool = false,
+    tags_attempted: bool = false,
     current_language: ?*const c.TSLanguage = null,
     current_language_name: ?[]const u8 = null,
     current_source: ?[]const u8 = null,
@@ -1052,138 +1057,151 @@ pub const Highlighter = struct {
             c.ts_tree_delete(t);
             self.tree = null;
         }
-        // Restore cached queries, or compile this language on first use.
+        // Restore cached queries, or compile this language's color queries on first use.
         {
-            // Highlight query
-            if (self.query_cache.get(name)) |cached| {
-                self.query = cached;
-            } else {
-                self.query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.query) |query_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, query_source.ptr, @intCast(query_source.len), &err_off, &err_type)) |compiled| {
-                                self.query = compiled;
-                                self.query_cache.put(self.allocator, entry.name, compiled) catch {};
-                                // Build predicate table alongside the query
-                                if (self.predicate_cache.get(entry.name) == null) {
-                                    const table = predicates_mod.PredicateTable.init(compiled, self.allocator);
-                                    self.predicate_cache.put(self.allocator, entry.name, table) catch {};
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Restore predicate table and hot capture metadata for current language
-            if (self.predicate_cache.get(name)) |cached| {
-                self.current_predicates = cached;
-            } else {
-                self.current_predicates = null;
-            }
+            self.cacheColorQueries(registered.key_ptr.*, lang);
+            self.query = self.query_cache.get(name);
+            self.current_predicates = self.predicate_cache.get(name);
             self.current_conceal_capture_id = findCaptureId(self.query, "conceal");
-
-            // Injection query
-            if (self.injection_query_cache.get(name)) |cached| {
-                self.injection_query = cached;
-            } else {
-                self.injection_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.injection_query) |inj_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, inj_source.ptr, @intCast(inj_source.len), &err_off, &err_type)) |compiled| {
-                                self.injection_query = compiled;
-                                self.injection_query_cache.put(self.allocator, entry.name, compiled) catch {};
-                                self.cacheInjectionPredicates(entry.name, compiled);
-                            }
-                        }
-                    }
-                }
-            }
+            self.injection_query = self.injection_query_cache.get(name);
             self.current_injection_predicates = self.injection_predicate_cache.get(name);
+            self.fold_query = self.fold_query_cache.get(name);
 
-            // Fold query
-            if (self.fold_query_cache.get(name)) |cached| {
-                self.fold_query = cached;
-            } else {
-                self.fold_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.fold_query) |fold_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, fold_source.ptr, @intCast(fold_source.len), &err_off, &err_type)) |compiled| {
-                                self.fold_query = compiled;
-                                self.fold_query_cache.put(self.allocator, entry.name, compiled) catch {};
+            // Request-only queries: restored when this program compiled them before, otherwise compiled on first use.
+            self.indent_query = self.indent_query_cache.get(name);
+            self.textobjects = self.textobject_query_cache.get(name);
+            self.tags_query = self.tags_query_cache.get(name);
+            self.indent_attempted = false;
+            self.textobjects_attempted = false;
+            self.tags_attempted = false;
+        }
+        return true;
+    }
+
+    /// Compiles a registered language's color queries, without taking the language.
+    ///
+    /// A parser program pays this compile the first time any buffer of the language reaches it. The BEAM sends
+    /// `prepare_language` to the programs a language's buffers have not reached yet, so the compile runs while they
+    /// are idle instead of in front of a buffer's first parse. The current language, its queries and its tree are left
+    /// as they are. Returns false for a language this program does not have.
+    pub fn prepareLanguage(self: *Highlighter, name: []const u8) bool {
+        const registered = self.languages.getEntry(name) orelse return false;
+        self.cacheColorQueries(registered.key_ptr.*, registered.value_ptr.*);
+        return true;
+    }
+
+    /// Compiles into the caches whichever of a builtin language's highlight, injection and fold queries are not there.
+    /// Those three run on every parse that paints a buffer. `name` must outlive the caches, as a registry key does.
+    fn cacheColorQueries(self: *Highlighter, name: []const u8, lang: *const c.TSLanguage) void {
+        inline for (builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) {
+                if (self.query_cache.get(entry.name) == null) {
+                    if (entry.query) |query_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, query_source.ptr, @intCast(query_source.len), &err_off, &err_type)) |compiled| {
+                            self.query_cache.put(self.allocator, entry.name, compiled) catch {};
+                            if (self.predicate_cache.get(entry.name) == null) {
+                                const table = predicates_mod.PredicateTable.init(compiled, self.allocator);
+                                self.predicate_cache.put(self.allocator, entry.name, table) catch {};
                             }
                         }
                     }
                 }
-            }
-
-            // Indent query
-            if (self.indent_query_cache.get(name)) |cached| {
-                self.indent_query = cached;
-            } else {
-                self.indent_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.indent_query) |indent_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, indent_source.ptr, @intCast(indent_source.len), &err_off, &err_type)) |compiled| {
-                                self.indent_query = compiled;
-                                self.indent_query_cache.put(self.allocator, entry.name, compiled) catch {};
-                            }
+                if (self.injection_query_cache.get(entry.name) == null) {
+                    if (entry.injection_query) |inj_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, inj_source.ptr, @intCast(inj_source.len), &err_off, &err_type)) |compiled| {
+                            self.injection_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                            self.cacheInjectionPredicates(entry.name, compiled);
                         }
                     }
                 }
-            }
-
-            // Textobject query
-            if (self.textobject_query_cache.get(name)) |cached| {
-                self.textobjects = cached;
-            } else {
-                self.textobjects = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.textobject_query) |textobj_source| {
-                            if (TextobjectQueries.compile(lang, textobj_source, self.allocator)) |compiled| {
-                                self.installTextobjectQueries(entry.name, compiled) catch |err| {
-                                    std.log.warn("Textobject queries for {s} not installed: {s}", .{ entry.name, @errorName(err) });
-                                };
-                            } else |err| {
-                                std.log.warn("Textobject queries for {s} not compiled: {s}", .{ entry.name, @errorName(err) });
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Tags query
-            if (self.tags_query_cache.get(name)) |cached| {
-                self.tags_query = cached;
-            } else {
-                self.tags_query = null;
-                inline for (builtin_grammars) |entry| {
-                    if (std.mem.eql(u8, entry.name, name)) {
-                        if (entry.tags_query) |tags_source| {
-                            var err_off: u32 = 0;
-                            var err_type: c.TSQueryError = c.TSQueryErrorNone;
-                            if (c.ts_query_new(lang, tags_source.ptr, @intCast(tags_source.len), &err_off, &err_type)) |compiled| {
-                                self.tags_query = compiled;
-                                self.tags_query_cache.put(self.allocator, entry.name, compiled) catch {};
-                            }
+                if (self.fold_query_cache.get(entry.name) == null) {
+                    if (entry.fold_query) |fold_source| {
+                        var err_off: u32 = 0;
+                        var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                        if (c.ts_query_new(lang, fold_source.ptr, @intCast(fold_source.len), &err_off, &err_type)) |compiled| {
+                            self.fold_query_cache.put(self.allocator, entry.name, compiled) catch {};
                         }
                     }
                 }
             }
         }
-        return true;
+    }
+
+    /// Compiles the current builtin language's indent query on its first use.
+    fn ensureIndentQuery(self: *Highlighter) void {
+        if (self.indent_query != null or self.indent_attempted) return;
+        self.indent_attempted = true;
+        const name = self.current_language_name orelse return;
+        const lang = self.current_language orelse return;
+        if (self.indent_query_cache.get(name)) |cached| {
+            self.indent_query = cached;
+            return;
+        }
+        inline for (builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) {
+                if (entry.indent_query) |indent_source| {
+                    var err_off: u32 = 0;
+                    var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                    if (c.ts_query_new(lang, indent_source.ptr, @intCast(indent_source.len), &err_off, &err_type)) |compiled| {
+                        self.indent_query = compiled;
+                        self.indent_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compiles the current builtin language's textobject queries on their first use.
+    pub fn ensureTextobjects(self: *Highlighter) void {
+        if (self.textobjects != null or self.textobjects_attempted) return;
+        self.textobjects_attempted = true;
+        const name = self.current_language_name orelse return;
+        const lang = self.current_language orelse return;
+        if (self.textobject_query_cache.get(name)) |cached| {
+            self.textobjects = cached;
+            return;
+        }
+        inline for (builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) {
+                if (entry.textobject_query) |textobj_source| {
+                    if (TextobjectQueries.compile(lang, textobj_source, self.allocator)) |compiled| {
+                        self.installTextobjectQueries(entry.name, compiled) catch |err| {
+                            std.log.warn("Textobject queries for {s} not installed: {s}", .{ entry.name, @errorName(err) });
+                        };
+                    } else |err| {
+                        std.log.warn("Textobject queries for {s} not compiled: {s}", .{ entry.name, @errorName(err) });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compiles the current builtin language's tags query on its first use.
+    fn ensureTagsQuery(self: *Highlighter) void {
+        if (self.tags_query != null or self.tags_attempted) return;
+        self.tags_attempted = true;
+        const name = self.current_language_name orelse return;
+        const lang = self.current_language orelse return;
+        if (self.tags_query_cache.get(name)) |cached| {
+            self.tags_query = cached;
+            return;
+        }
+        inline for (builtin_grammars) |entry| {
+            if (std.mem.eql(u8, entry.name, name)) {
+                if (entry.tags_query) |tags_source| {
+                    var err_off: u32 = 0;
+                    var err_type: c.TSQueryError = c.TSQueryErrorNone;
+                    if (c.ts_query_new(lang, tags_source.ptr, @intCast(tags_source.len), &err_off, &err_type)) |compiled| {
+                        self.tags_query = compiled;
+                        self.tags_query_cache.put(self.allocator, entry.name, compiled) catch {};
+                    }
+                }
+            }
+        }
     }
 
     /// Compile a highlight query (.scm source) for the current language.
@@ -1388,6 +1406,7 @@ pub const Highlighter = struct {
     /// 2. Walk up ancestors, checking which ones match @indent or @outdent captures
     /// 3. Net indent = count of @indent ancestors - count of @outdent on this line
     pub fn computeIndent(self: *Highlighter, line: u32) i32 {
+        self.ensureIndentQuery();
         const iq = self.indent_query orelse return 0;
         const tree = self.tree orelse return 0;
         const root = c.ts_tree_root_node(tree);
@@ -1538,6 +1557,7 @@ pub const Highlighter = struct {
     /// Each symbol is paired with the @name capture from the same query match. Only
     /// definition captures are emitted; reference captures are ignored.
     pub fn collectSymbols(self: *Highlighter, allocator: std.mem.Allocator) []DocumentSymbol {
+        self.ensureTagsQuery();
         const tq = self.tags_query orelse return &.{};
         const tree = self.tree orelse return &.{};
         const source = self.current_source orelse return &.{};
@@ -1620,6 +1640,7 @@ pub const Highlighter = struct {
     ///
     /// Returns null if no matching capture spans the cursor position.
     pub fn findTextobject(self: *Highlighter, row: u32, col: u32, capture_name: []const u8) ?TextobjectResult {
+        self.ensureTextobjects();
         const queries = self.textobjects orelse return null;
         const tq = queries.selection;
         const tree = self.tree orelse return null;
@@ -1774,6 +1795,7 @@ pub const Highlighter = struct {
     /// Matches that merely overlap the range, such as an enclosing definition, are filtered by their start like any other.
     pub fn findTextobjectTarget(self: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?TextobjectTarget {
         if (count == 0 or kind >= TEXTOBJ_TYPE_COUNT) return null;
+        self.ensureTextobjects();
         const queries = self.textobjects orelse return null;
         const point: c.TSPoint = .{ .row = row, .column = col };
         const range: PointRange = switch (direction) {
@@ -3379,7 +3401,7 @@ fn qlTags(comptime name: []const u8) ?[]const u8 {
     return comptime query_loader.resolve(name, .tags);
 }
 
-const builtin_grammars = [_]BuiltinGrammar{
+pub const builtin_grammars = [_]BuiltinGrammar{
     .{ .name = "elixir", .func = tree_sitter_elixir, .query = ql("elixir"), .injection_query = qlInj("elixir"), .fold_query = qlFold("elixir"), .indent_query = qlIndent("elixir"), .textobject_query = qlTextobj("elixir"), .tags_query = qlTags("elixir") },
     .{ .name = "heex", .func = tree_sitter_heex },
     .{ .name = "json", .func = tree_sitter_json, .query = ql("json"), .fold_query = qlFold("json"), .indent_query = qlIndent("json") },
@@ -3576,6 +3598,8 @@ test "highlighter: missing grammar languages parse and highlight" {
         try std.testing.expect(hl.query != null);
         if (sample.require_structural_queries) {
             try std.testing.expect(hl.fold_query != null);
+            hl.ensureIndentQuery();
+            hl.ensureTextobjects();
             try std.testing.expect(hl.indent_query != null);
             try std.testing.expect(hl.textobjects != null);
         }
@@ -4885,12 +4909,39 @@ test "highlighter: predicates filter #any-of? correctly in Elixir" {
     try std.testing.expect(found_defmodule_keyword);
 }
 
+test "highlighter: prepareLanguage compiles color queries without taking the language" {
+    var hl = try Highlighter.init(std.testing.allocator);
+    defer hl.deinit();
+
+    try std.testing.expect(hl.setLanguage("go"));
+    try hl.parse("package main\n");
+    const go_query = hl.query;
+    const go_tree = hl.tree;
+
+    try std.testing.expect(hl.prepareLanguage("elixir"));
+    try std.testing.expectEqualStrings("go", hl.current_language_name.?);
+    try std.testing.expectEqual(go_query, hl.query);
+    try std.testing.expectEqual(go_tree, hl.tree);
+    try std.testing.expect(hl.query_cache.get("elixir") != null);
+    try std.testing.expect(hl.injection_query_cache.get("elixir") != null);
+    try std.testing.expect(hl.fold_query_cache.get("elixir") != null);
+    try std.testing.expect(hl.tags_query_cache.get("elixir") == null);
+
+    // Taking the language afterwards uses the compiled queries.
+    const prepared = hl.query_cache.get("elixir").?;
+    try std.testing.expect(hl.setLanguage("elixir"));
+    try std.testing.expectEqual(@as(?*c.TSQuery, prepared), hl.query);
+
+    try std.testing.expect(!hl.prepareLanguage("no-such-language"));
+}
+
 test "highlighter: collectSymbols returns definitions from tags query" {
     var hl = try Highlighter.init(std.testing.allocator);
     defer hl.deinit();
 
     try std.testing.expect(hl.setLanguage("elixir"));
-    try std.testing.expect(hl.tags_query != null);
+    // The tags query serves requests, so taking the language does not compile it; the first request does.
+    try std.testing.expect(hl.tags_query == null);
 
     const source =
         \\defmodule Foo do
@@ -4903,6 +4954,7 @@ test "highlighter: collectSymbols returns definitions from tags query" {
 
     const symbols = hl.collectSymbols(std.testing.allocator);
     defer if (symbols.len > 0) std.testing.allocator.free(symbols);
+    try std.testing.expect(hl.tags_query != null);
 
     try std.testing.expectEqual(@as(usize, 2), symbols.len);
     try std.testing.expectEqual(protocol.SYMBOL_MODULE, symbols[0].kind);
@@ -4996,6 +5048,7 @@ fn expectTextobjectPositions(language: []const u8, source: []const u8, expected:
 
 /// The answer `findTextobjectTarget` would give from every target of the whole tree, with no point range.
 fn unrangedTextobjectTarget(hl: *Highlighter, kind: u8, direction: protocol.TextobjectDirection, row: u32, col: u32, count: u16) ?Highlighter.TextobjectTarget {
+    hl.ensureTextobjects();
     const queries = hl.textobjects orelse return null;
     const entries = hl.collectPositionsFrom(queries.positions, &queries.predicates, std.testing.allocator, null, kind, null);
     defer if (entries.len > 0) std.testing.allocator.free(entries);
@@ -5238,6 +5291,7 @@ fn textobjectPositionsWork(definition_count: usize, query_kind: enum { positions
     try std.testing.expect(hl.setLanguage("elixir"));
     try hl.parse(source);
 
+    hl.ensureTextobjects();
     const queries = hl.textobjects orelse return error.NoTextobjectQueries;
     const query = switch (query_kind) {
         .positions => queries.positions,
