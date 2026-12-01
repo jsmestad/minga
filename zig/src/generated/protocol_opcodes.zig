@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 67;
+pub const PROTOCOL_VERSION: u16 = 68;
 
 // Input
 
@@ -226,7 +226,6 @@ pub const GUI_ACTION_SEARCH_PREV: u8 = 0x53;
 pub const GUI_ACTION_SEARCH_REPLACE: u8 = 0x54;
 pub const GUI_ACTION_SEARCH_REPLACE_ALL: u8 = 0x55;
 pub const GUI_ACTION_SEARCH_DISMISS: u8 = 0x56;
-pub const GUI_ACTION_SIDEBAR_ACTION: u8 = 0x57;
 pub const GUI_ACTION_EXTENSION_ACTION: u8 = 0x58;
 pub const GUI_ACTION_FLOAT_POPUP_DISMISS: u8 = 0x59;
 pub const GUI_ACTION_SYSTEM_WILL_UNMOUNT: u8 = 0x5A;

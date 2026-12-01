@@ -12,7 +12,6 @@ import ViewInspector
 @MainActor
 struct AgentWorkspaceNarrowLayoutTests {
     private let narrowWindowWidth: CGFloat = 420
-    private let activityBarWidth: CGFloat = 32
 
     @Test("The Agent workspace shell fits a 420 point window")
     func shellFitsNarrowWindow() {
@@ -30,19 +29,18 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(minimumWidth(root) <= narrowWindowWidth)
     }
 
-    @Test("Each Agent pane element fits beside the activity bar in a 420 point window")
+    @Test("Each Agent pane element fits a 420 point window with the sidebar closed")
     func paneElementsFitNarrowWindow() {
         let gui = agentWorkspaceGUI()
-        let pane = narrowWindowWidth - activityBarWidth
         let chat = gui.agentChatState
 
-        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= pane)
+        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= narrowWindowWidth)
         chat.model = "Claude (subscription):claude-haiku-4-5"
-        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= pane)
-        #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
-        #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
-        #expect(minimumWidth(AgentContextBar(state: gui.agentContextBarState, onReview: { _ in })) <= pane)
-        #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= pane)
+        #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= narrowWindowWidth)
+        #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
+        #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= narrowWindowWidth)
+        #expect(minimumWidth(AgentContextBar(state: gui.agentContextBarState, onReview: { _ in })) <= narrowWindowWidth)
+        #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= narrowWindowWidth)
     }
 
     @Test("A wide workspace header keeps its ideal width up to 280 points")
@@ -76,15 +74,13 @@ struct AgentWorkspaceNarrowLayoutTests {
             id: kind, displayName: "Sidebar", semanticKind: kind, icon: "folder",
             order: 10, visible: true, focused: true, preferredWidth: 30, badgeCount: nil
         ))
-        let titleBarInset: CGFloat = 36
-        let resizeHandleWidth: CGFloat = 8
         let header = minimumWidth(NativeSidebarHeader(
             input: gui.shellInput, item: item, sendAction: nil,
-            projectName: "minga", gitBranch: "main", leadingPadding: titleBarInset
+            projectName: "minga", gitBranch: "main", leadingPadding: SidebarSizing.windowedHeaderLeadingInset
         ))
         let body = minimumWidth(NativeSidebarBody(input: gui.shellInput, item: item, sendAction: nil, frameProbe: nil))
 
-        #expect(header <= SidebarSizing.narrowMinWidth + resizeHandleWidth, "header minimum width \(header)")
+        #expect(header <= SidebarSizing.narrowMinWidth + SidebarSizing.resizeHandleWidth, "header minimum width \(header)")
         #expect(body <= SidebarSizing.narrowMinWidth, "body minimum width \(body)")
     }
 
@@ -93,7 +89,10 @@ struct AgentWorkspaceNarrowLayoutTests {
         let recorder = LocalActionRecorder<FileTreeHeaderView.Action>()
         let fileTree = FileTreeState()
         PreviewFixtures.populateFileTree(fileTree)
-        let header = FileTreeHeaderView(fileTreeState: fileTree, sendAction: recorder.handler, branchName: "main", leadingPadding: 36)
+        let header = FileTreeHeaderView(
+            fileTreeState: fileTree, sendAction: recorder.handler, branchName: "main",
+            leadingPadding: SidebarSizing.windowedHeaderLeadingInset
+        )
             .environment(\.themeColors, ThemeColors())
         let menus = try header.inspect().findAll(ViewType.Menu.self) { menu in
             (try? menu.accessibilityLabel().string()) == "More file tree actions"
@@ -126,27 +125,46 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(recorder.actions == [.executeCommand(name: command)])
     }
 
+    @Test("A registered but hidden sidebar leaves the whole width to the editor")
+    func hiddenSidebarLeavesEditorAtLeftEdge() throws {
+        let gui = agentWorkspaceGUI()
+        gui.sidebarHostState.update(activeId: "file_tree", sidebars: [
+            Wire.SidebarMetadata(
+                id: "file_tree", displayName: "File Tree", semanticKind: "file_tree", icon: "folder",
+                order: 10, visible: false, focused: false, preferredWidth: 30, badgeCount: nil
+            )
+        ])
+
+        let editor = try editorColumnFrame(gui, windowWidth: narrowWindowWidth)
+
+        #expect(editor.minX == 0)
+        #expect(editor.width == narrowWindowWidth)
+    }
+
     @Test("With the sidebar open in a 420 point window, the Agent pane keeps a readable width")
-    func agentPaneStaysReadableWithSidebar() {
+    func agentPaneStaysReadableWithSidebar() throws {
         let gui = agentWorkspaceGUI()
         showFileTreeSidebar(gui)
 
-        let pane = editorColumnWidth(gui, windowWidth: narrowWindowWidth)
+        let editor = try editorColumnFrame(gui, windowWidth: narrowWindowWidth)
 
-        #expect(pane >= SidebarSizing.contentMinWidth, "Agent pane width \(pane)")
-        // The BEAM said the sidebar is open, so it stays presented, only narrower.
-        #expect(pane <= narrowWindowWidth - activityBarWidth - SidebarSizing.narrowMinWidth, "Agent pane width \(pane)")
+        #expect(editor.width >= SidebarSizing.contentMinWidth, "Agent pane width \(editor.width)")
+        // The BEAM said the sidebar is open, so its body and resize handle still take space.
+        #expect(editor.minX >= SidebarSizing.narrowMinWidth + SidebarSizing.resizeHandleWidth)
+        #expect(editor.maxX == narrowWindowWidth)
     }
 
     @Test("With the sidebar open in a wide window, the sidebar keeps the user's width",
           arguments: [900, 1200] as [CGFloat])
-    func wideWindowKeepsSidebarWidth(windowWidth: CGFloat) {
+    func wideWindowKeepsSidebarWidth(windowWidth: CGFloat) throws {
         let gui = agentWorkspaceGUI()
         showFileTreeSidebar(gui)
-        let resizeHandleWidth: CGFloat = 8
-        let fullSidebar = activityBarWidth + SidebarSizing.defaultWidth + resizeHandleWidth
+        let fullSidebar = SidebarSizing.defaultWidth + SidebarSizing.resizeHandleWidth
 
-        #expect(editorColumnWidth(gui, windowWidth: windowWidth) == windowWidth - fullSidebar)
+        let editor = try editorColumnFrame(gui, windowWidth: windowWidth)
+
+        #expect(editor.minX == fullSidebar)
+        #expect(editor.width == windowWidth - fullSidebar)
     }
 
     @Test("The sidebar column yields width only below its ideal plus the content minimum")
@@ -231,20 +249,22 @@ struct AgentWorkspaceNarrowLayoutTests {
         ])
     }
 
-    /// Lays the shell out in a window of `windowWidth` and returns the width given to the editor column, which hosts the Agent pane.
-    private func editorColumnWidth(_ gui: GUIState, windowWidth: CGFloat) -> CGFloat {
-        let probe = WidthProbe()
-        let surface = Color.clear.onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            probe.width = width
+    /// Lays out the shell and returns the editor column's frame relative to the shell.
+    private func editorColumnFrame(_ gui: GUIState, windowWidth: CGFloat) throws -> CGRect {
+        let probe = EditorFrameProbe()
+        let surface = Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("shell"))
+        } action: { frame in
+            probe.frame = frame
         }
-        let root = contentView(gui, editorSurface: surface).environment(\.themeColors, PreviewFixtures.theme())
+        let root = contentView(gui, editorSurface: surface)
+            .environment(\.themeColors, PreviewFixtures.theme())
+            .coordinateSpace(name: "shell")
         let frame = NSRect(x: 0, y: 0, width: windowWidth, height: 700)
         let hostingView = NSHostingView(rootView: root)
         hostingView.frame = frame
         hostingView.layoutSubtreeIfNeeded()
-        return probe.width
+        return try #require(probe.frame)
     }
 
     private func minimumWidth<V: View>(_ view: V) -> CGFloat {
@@ -260,6 +280,6 @@ struct AgentWorkspaceNarrowLayoutTests {
 }
 
 @MainActor
-private final class WidthProbe {
-    var width: CGFloat = 0
+private final class EditorFrameProbe {
+    var frame: CGRect?
 }

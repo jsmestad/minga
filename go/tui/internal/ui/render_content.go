@@ -23,14 +23,15 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, [
 		} else {
 			agentLines = m.renderAgentChatBody(chat)
 		}
-		lines, hits := m.withFileTree(agentLines)
+		lines, hits := m.withSelectedSidebar(agentLines)
 		return strings.Join(lines, "\n"), hits, nil
 	}
 	// The launchpad (#2689) takes over the editor region when the workspace has
 	// zero buffers, exactly as the zero-windows path below takes over: its
 	// content replaces window content, not overlays it.
 	if state, ok := m.emptyState(); ok && state.Visible {
-		return strings.Join(m.renderEmptyState(state), "\n"), nil, nil
+		lines, hits := m.withSelectedSidebar(m.renderEmptyState(state))
+		return strings.Join(lines, "\n"), hits, nil
 	}
 	var lines []string
 	if len(m.windows) > 0 {
@@ -39,7 +40,7 @@ func (m Model) renderBody(gutterHits *[]gutterActHit) (string, *gitStatusHits, [
 		// Startup/teardown still composes chrome over the empty semantic canvas.
 		lines = m.withLegacyCursorline(nil)
 	}
-	lines, hits := m.withFileTree(m.withSplitSeparators(lines))
+	lines, hits := m.withSelectedSidebar(m.withSplitSeparators(lines))
 	filled := m.fillBody(lines)
 	return strings.Join(filled, "\n"), hits, filled
 }
@@ -62,11 +63,6 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 	fallback := make([]string, 0, len(m.windowOrder))
 	maxRow := 0
 	hasGeometry := false
-	left := m.layout.leftPane.Width
-	if tree, ok := m.fileTree(); ok && tree.Visible && tree.Width > 0 && m.width >= 50 {
-		// File tree rows include their separator in the rendered width.
-		left = fileTreeWidth(m.width, tree)
-	}
 	for _, id := range m.windowOrder {
 		window := m.windows[id]
 		placement, ok := m.semanticWindowPlacement(window)
@@ -75,7 +71,7 @@ func (m Model) composedSemanticLines(gutterHits *[]gutterActHit) ([]string, bool
 			continue
 		}
 		hasGeometry = true
-		rendered := m.renderWindowRowsWithHits(window, left+placement.col, m.layout.body.Y+placement.row, gutterHits)
+		rendered := m.renderWindowRowsWithHits(window, m.layout.body.X+placement.col, m.layout.body.Y+placement.row, gutterHits)
 		for rowOffset, line := range rendered {
 			row := placement.row + rowOffset
 			if row < 0 {
@@ -106,10 +102,11 @@ type semanticLineSegment struct {
 }
 
 type semanticWindowPlacement struct {
-	row    int
-	col    int
-	width  int
-	height int
+	row     int
+	col     int
+	wireCol int
+	width   int
+	height  int
 }
 
 func composeSemanticLine(segments []semanticLineSegment) string {
@@ -126,6 +123,8 @@ func composeSemanticLine(segments []semanticLineSegment) string {
 	return builder.String()
 }
 
+// Pane rectangles use primary-grid columns. Translate them before composing
+// their rows beside the local sidebar.
 func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticWindowPlacement, bool) {
 	if !window.GeometrySet {
 		return semanticWindowPlacement{}, false
@@ -137,33 +136,47 @@ func (m Model) semanticWindowPlacement(window protocol.WindowContent) (semanticW
 	if rect == (protocol.Rect{}) {
 		return semanticWindowPlacement{}, false
 	}
+	wireCol := int(rect.Col)
+	col, width := m.semanticBodyColumns(wireCol, int(rect.Width))
 	return semanticWindowPlacement{
-		row:    int(rect.Row),
-		col:    m.semanticBodyCol(int(rect.Col)),
-		width:  int(rect.Width),
-		height: int(rect.Height),
+		row:     int(rect.Row),
+		col:     col,
+		wireCol: wireCol,
+		width:   width,
+		height:  int(rect.Height),
 	}, true
 }
 
-// The body canvas is composed beside local left chrome. Keep the existing
-// horizontal normalization separate from the primary grid's row origin.
-func (m Model) semanticBodyCol(col int) int {
-	if left := m.layout.leftPane.Width; col >= left {
-		return col - left
+func (m Model) semanticBodyColumns(col, width int) (int, int) {
+	left := m.layout.body.X
+	if col >= left {
+		return col - left, width
 	}
-	return col
+	// Keep the local offset of a pane that starts behind the sidebar. Where
+	// it fits, stop at the authored edge so it cannot push the next pane.
+	if width > left {
+		width -= left
+	}
+	return col, width
 }
 
-func (m Model) leftChromeWidth() int {
-	if tree, ok := m.fileTree(); ok && tree.Visible && tree.Width > 0 && m.width >= 50 {
-		return fileTreeWidth(m.width, tree) + 1 // +1 for the │ border separator
+func (m Model) leftChromeWidth(sidebar *protocol.Sidebar, hasMetadata bool) int {
+	if !hasMetadata || (sidebar != nil && sidebar.SemanticKind == "file_tree") {
+		if tree, _ := m.fileTree(); tree.Visible && tree.Width > 0 && m.width >= 50 {
+			return fileTreeWidth(m.width, tree) // The separator occupies the last tree column.
+		}
+		return 0
 	}
-	if sidebars, ok := m.sidebars(); ok && len(sidebars.Items) > 0 && m.width >= 60 {
-		if width := semanticSidebarWidth(m.width, sidebars); width > 0 {
-			return width + 1 // +1 for │ separator column
+	if sidebar == nil || sidebar.SemanticKind == "observatory" || m.width < 60 {
+		return 0
+	}
+	if sidebar.SemanticKind == "git_status" {
+		if _, ok := m.gitStatus(); !ok {
+			return 0
 		}
 	}
-	return 0
+	width := min(max(int(sidebar.PreferredWidth), 18), max(m.width/4, 18))
+	return width + 1 // Git and extension panels draw a separate border column.
 }
 
 func fileTreeWidth(totalWidth int, tree protocol.FileTree) int {
@@ -173,24 +186,6 @@ func fileTreeWidth(totalWidth int, tree protocol.FileTree) int {
 	}
 	maxWidth := max(totalWidth-1, 1)
 	return min(max(desired, 1), maxWidth)
-}
-
-func semanticSidebarWidth(totalWidth int, sidebars protocol.Sidebars) int {
-	visible := visibleSidebars(sidebars)
-	if len(visible) == 0 {
-		return 0
-	}
-	return min(max(int(visible[0].PreferredWidth), 18), max(totalWidth/4, 18))
-}
-
-func visibleSidebars(sidebars protocol.Sidebars) []protocol.Sidebar {
-	visible := make([]protocol.Sidebar, 0, len(sidebars.Items))
-	for _, item := range sidebars.Items {
-		if item.Visible {
-			visible = append(visible, item)
-		}
-	}
-	return visible
 }
 
 // windowVisibleRowCount is the number of rows that show: every presentation bound, clamp and extent counts these.
@@ -284,6 +279,9 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	width, height := m.windowRenderDimensions(window, hasGutter, gutter)
 	sourceStart := m.presentationSourceStart(window, height)
 	width, margin, sb := m.windowRowComposition(window, width, height, sourceStart)
+	gutterWidth := gutterRenderWidth(gutter)
+	hasSidebar := m.layout.body.X > 0
+	clipGutter := hasSidebar && gutterWidth >= width
 	blankMargin, marginPrefix := "", ""
 	if margin > 0 && !sb.active {
 		blankMargin = lipgloss.NewStyle().Background(m.editorBackground()).Render(strings.Repeat(" ", margin))
@@ -299,6 +297,10 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 	// returned when it is byte-identical to a fresh compose (AC 4). The cache is
 	// a pointer field, so this value-receiver method still mutates its counters.
 	context := m.windowContextFingerprint(window, width, gutter, hasGutter)
+	if clipGutter {
+		// Do not reuse an unclipped row of the same width after the sidebar opens.
+		context = ^context
+	}
 	// The cache map is rebuilt fresh each frame: the builder reads hits from the
 	// prior map and writes every row it touches (hit or miss) into a new map,
 	// committed at the end. This keeps the window's map at the rendered row count
@@ -314,7 +316,6 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 		}
 	}
 	contentWidth := windowTextWidth(width, gutter)
-	gutterWidth := gutterRenderWidth(gutter)
 	trackFolds := gutterHits != nil && window.AccessibilityGeneration != 0
 	resident := m.windowResident(window)
 	// sourceStart and overscanBefore are visible ranks; each painted row also carries its store index.
@@ -343,20 +344,22 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			}
 			// During a fold reveal each target names the row painted here, so a press acts on the row the user saw.
 			if gutterHits != nil {
-				if twist.ink != 0 {
+				if twist.ink != 0 && (!hasSidebar || gutterWidth <= width) {
 					*gutterHits = append(*gutterHits, gutterActHit{
 						x: x + gutterWidth - 1, y: y + rowIndex, glyph: gutterTwistVariant(twist.ink).Token().Glyph,
 						window: window.ID, revision: gutter.Authorship.Revision, head: twist.head, authored: true,
 					})
 				}
-				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" {
+				foldCol := gutterFoldCell(gutter)
+				if hasEntry && gutter.SignColWidth > gutterSignCells && gutterFoldGlyph(entry) != "" &&
+					(!hasSidebar || foldCol < width) {
 					// An open fold off the cursor row keeps its click target on the blank cell its mark leaves.
 					glyph := gutterFoldMark(entry, cursor)
 					if glyph == "" {
 						glyph = " "
 					}
 					*gutterHits = append(*gutterHits, gutterActHit{
-						x: x + gutterFoldCell(gutter), y: y + rowIndex, glyph: glyph,
+						x: x + foldCol, y: y + rowIndex, glyph: glyph,
 						window: window.ID, revision: window.AccessibilityGeneration, foldLine: entry.BufferLine,
 					})
 				}
@@ -408,13 +411,18 @@ func (m Model) renderWindowRowsWithHits(window protocol.WindowContent, x, y int,
 			gutterText = m.renderGutterEntry(gutter, cursor, entry, hasEntry, twist.ink, cursorline, cursorlineBG)
 		}
 
-		var content string
-		if hasRow {
-			content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover, diagnostic)
+		var line string
+		if clipGutter {
+			line = fitStyled(gutterText, width)
 		} else {
-			content = m.renderTildeRow(contentWidth, cursorline, cursorlineBG)
+			var content string
+			if hasRow {
+				content = m.renderRowAt(window, row, sourceRowIndex, contentRowIndex, contentWidth, cursorline, cursorlineBG, hover, diagnostic)
+			} else {
+				content = m.renderTildeRow(contentWidth, cursorline, cursorlineBG)
+			}
+			line = lipgloss.JoinHorizontal(lipgloss.Top, gutterText, content)
 		}
-		line := lipgloss.JoinHorizontal(lipgloss.Top, gutterText, content)
 		if cacheable {
 			m.lineCache.misses++
 			m.renderWork.rowsComposed++
@@ -1079,7 +1087,7 @@ func (m Model) withSplitSeparators(lines []string) []string {
 	}
 	for _, vertical := range splits.Verticals {
 		startRow, endRow := int(vertical.StartRow), int(vertical.EndRow)
-		col := int(vertical.Col) - m.layout.leftPane.Width
+		col := int(vertical.Col) - m.layout.body.X
 		if col < 0 {
 			continue
 		}
@@ -1089,7 +1097,7 @@ func (m Model) withSplitSeparators(lines []string) []string {
 		}
 	}
 	for _, horizontal := range splits.Horizontals {
-		row, col := int(horizontal.Row), int(horizontal.Col)-m.layout.leftPane.Width
+		row, col := int(horizontal.Row), int(horizontal.Col)-m.layout.body.X
 		if row >= len(out) {
 			continue
 		}
@@ -1216,84 +1224,59 @@ func splitGraphemes(value string) []string {
 	return parts
 }
 
-func (m Model) withFileTree(mainLines []string) ([]string, *gitStatusHits) {
-	tree, ok := m.fileTree()
-	if !ok || !tree.Visible || tree.Width == 0 || m.width < 50 {
-		return m.withSemanticSidebars(mainLines)
-	}
-
-	sidebarWidth := fileTreeWidth(m.width, tree)
-	sidebar := m.renderFileTree(tree, sidebarWidth, max(len(mainLines), m.bodyHeight()), true)
-	sepColor := m.palette().TreeSeparator()
-	if tree.Focused {
-		sepColor = m.palette().FocusBorder(sepColor)
-	}
-	sepStyle := lipgloss.NewStyle().Foreground(sepColor).Background(m.palette().TreeSurface())
-	sep := sepStyle.Render("│")
-	sepCol := max(sidebarWidth-1, 0)
-	for i := range sidebar {
-		sidebar[i] = replaceVisibleCell(sidebar[i], sepCol, sep)
-	}
-	lines := make([]string, max(len(mainLines), len(sidebar)))
-	for i := range lines {
-		left := ""
-		right := ""
-		if i < len(sidebar) {
-			left = sidebar[i]
-		}
-		if i < len(mainLines) {
-			right = mainLines[i]
-		}
-		lines[i] = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
-	}
-	return lines, nil
-}
-
-func (m Model) withSemanticSidebars(mainLines []string) ([]string, *gitStatusHits) {
-	sidebars, ok := m.sidebars()
-	if !ok || len(sidebars.Items) == 0 || m.width < 60 {
+func (m Model) withSelectedSidebar(mainLines []string) ([]string, *gitStatusHits) {
+	totalWidth, height := m.layout.leftPane.Width, m.bodyHeight()
+	if totalWidth == 0 || height == 0 {
 		return mainLines, nil
 	}
-	visible := visibleSidebars(sidebars)
-	if len(visible) == 0 {
-		return mainLines, nil
-	}
-	width := semanticSidebarWidth(m.width, sidebars)
+	height = max(height, len(mainLines))
 	theme := m.palette()
+	if tree, ok := m.presentedFileTree(); ok {
+		panel := m.renderFileTree(tree, totalWidth, height, true)
+		sepColor := theme.TreeSeparator()
+		if tree.Focused {
+			sepColor = theme.FocusBorder(sepColor)
+		}
+		sep := lipgloss.NewStyle().Foreground(sepColor).Background(theme.TreeSurface()).Render("│")
+		for i := range panel {
+			panel[i] = replaceVisibleCell(panel[i], totalWidth-1, sep) + lineAt(mainLines, i)
+		}
+		return panel, nil
+	}
+
+	width := totalWidth - 1
 	style := lipgloss.NewStyle().Foreground(theme.Muted()).Background(theme.Surface()).Width(width)
-	activeStyle := style.Bold(true).Foreground(theme.Text()).Background(theme.Selection())
-	sepStyle := lipgloss.NewStyle().Foreground(theme.TreeSeparator()).Background(m.editorBackground())
-	sep := sepStyle.Render("│")
-	if sidebars.ActiveID == "git_status" {
-		if git, ok := m.gitStatus(); ok {
-			height := max(len(mainLines), m.bodyHeight())
-			hits := &gitStatusHits{
-				box:     uiRect{Y: m.layout.body.Y, Width: width + 1, Height: m.bodyHeight()},
-				panelID: git.PanelID,
-			}
-			panel := m.renderGitStatusPanel(git, style, activeStyle, width, height, hits)
-			for i := range panel {
-				panel[i] = lipgloss.JoinHorizontal(lipgloss.Top, panel[i], sep, lineAt(mainLines, i))
-			}
-			return panel, hits
+	sep := lipgloss.NewStyle().Foreground(theme.TreeSeparator()).Background(m.editorBackground()).Render("│")
+	item := m.layout.sidebar
+	if item.SemanticKind == "git_status" {
+		git, _ := m.gitStatus()
+		hits := &gitStatusHits{box: m.layout.leftPane, panelID: git.PanelID}
+		selected := style.Bold(true).Foreground(theme.Text()).Background(theme.Selection())
+		panel := m.renderGitStatusPanel(git, style, selected, width, height, hits)
+		for i := range panel {
+			panel[i] += sep + lineAt(mainLines, i)
 		}
+		return panel, hits
 	}
-	lines := make([]string, max(len(mainLines), len(visible)+1))
-	lines[0] = lipgloss.JoinHorizontal(lipgloss.Top, style.Bold(true).Render(fit("Sidebars", width)), sep, lineAt(mainLines, 0))
-	for i, item := range visible {
-		label := strings.TrimSpace(item.Icon + " " + item.DisplayName)
-		if item.BadgeCount != 0xFFFF && item.BadgeCount > 0 {
-			label += fmt.Sprintf(" %d", item.BadgeCount)
-		}
-		leftStyle := style
-		if item.ID == sidebars.ActiveID || item.Focused {
-			leftStyle = activeStyle
-		}
-		marked := m.zones.Mark(zoneIDSidebarItem(item.ID), leftStyle.Render(fit(label, width)))
-		lines[i+1] = lipgloss.JoinHorizontal(lipgloss.Top, marked, sep, lineAt(mainLines, i+1))
+
+	// Registration supplies a name and badge, but no terminal adapter or actions.
+	label := item.DisplayName
+	if item.BadgeCount != 0xFFFF && item.BadgeCount > 0 {
+		label += fmt.Sprintf(" %d", item.BadgeCount)
 	}
-	for i := len(visible) + 1; i < len(lines); i++ {
-		lines[i] = lipgloss.JoinHorizontal(lipgloss.Top, style.Render(strings.Repeat(" ", width)), sep, lineAt(mainLines, i))
+	title := style.Bold(true).Render(fit(label, width)) + sep
+	status := style.Render(fit("No terminal view", width)) + sep
+	blank := style.Render(strings.Repeat(" ", width)) + sep
+	lines := make([]string, height)
+	for i := range lines {
+		panel := blank
+		switch i {
+		case 0:
+			panel = title
+		case 1:
+			panel = status
+		}
+		lines[i] = panel + lineAt(mainLines, i)
 	}
 	return lines, nil
 }

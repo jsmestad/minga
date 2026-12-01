@@ -107,7 +107,8 @@ version = "2.0.0"
 # protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
 # protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
-protocol_version = 67
+# protocol_version 68 retires the activity rail's sidebar_action. The Sidebars picker uses normal picker activation.
+protocol_version = 68
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1546,9 +1547,7 @@ value = 0x55
 name = "search_dismiss"
 value = 0x56
 
-[[gui_actions]]
-name = "sidebar_action"
-value = 0x57
+# 0x57, formerly sidebar_action, is retired.
 
 [[gui_actions]]
 name = "extension_action"

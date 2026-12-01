@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/jsmestad/minga/go/tui/internal/generated"
+import (
+	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/jsmestad/minga/go/tui/internal/protocol"
+)
 
 // uiRect describes a rectangular region of the terminal in absolute screen
 // coordinates. A zero-value rect (Width == 0 || Height == 0) means the region
@@ -27,9 +30,10 @@ type uiLayout struct {
 	grid     uiRect
 	body     uiRect
 	footer   uiRect
-	timeline uiRect // persistent BEAM-authored chrome, never an overlay candidate
-	drawer   uiRect // the tasks drawer's BEAM-reserved rows, a real split above the timeline and footer
-	leftPane uiRect // file tree or sidebar; zero when neither is visible
+	timeline uiRect            // persistent BEAM-authored chrome, never an overlay candidate
+	drawer   uiRect            // the tasks drawer's BEAM-reserved rows, a real split above the timeline and footer
+	leftPane uiRect            // file tree or sidebar; zero when neither is visible
+	sidebar  *protocol.Sidebar // selected committed metadata; Observatory uses a separate placement
 }
 
 func (m Model) computeLayout() uiLayout {
@@ -69,16 +73,23 @@ func (m Model) computeLayout() uiLayout {
 	}
 	bodyHeight := max(bodyBottom-headerHeight, 0)
 
-	leftPaneWidth := m.leftChromeWidth()
+	sidebars, hasSidebarMetadata := m.chrome[generated.OPGuiSidebars]
+	sidebar := selectedSidebar(sidebars.Sidebars)
+	leftPaneWidth := m.leftChromeWidth(sidebar, hasSidebarMetadata)
+	headerLeft := 0
+	if leftPaneWidth > 0 && (sidebar == nil || sidebar.SemanticKind == "file_tree") {
+		headerLeft = leftPaneWidth
+	}
 
 	return uiLayout{
-		header:   uiRect{X: leftPaneWidth, Y: 0, Width: max(width-leftPaneWidth, 1), Height: headerHeight},
+		header:   uiRect{X: headerLeft, Y: 0, Width: width - headerLeft, Height: headerHeight},
 		grid:     grid,
 		body:     uiRect{X: leftPaneWidth, Y: headerHeight, Width: max(width-leftPaneWidth, 1), Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},
 		timeline: timeline,
 		drawer:   drawer,
-		leftPane: uiRect{X: 0, Y: 0, Width: leftPaneWidth, Height: headerHeight + bodyHeight},
+		leftPane: uiRect{Y: headerHeight, Width: leftPaneWidth, Height: bodyHeight},
+		sidebar:  sidebar,
 	}
 }
 

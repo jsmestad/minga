@@ -4,7 +4,7 @@ import SwiftUI
 import MingaProtocol
 
 /// Sidebar metadata adapted for SwiftUI rendering.
-public struct SidebarItem: Identifiable, Equatable {
+public struct SidebarItem: Equatable {
     public let id: String
     public let displayName: String
     public let semanticKind: NativeSidebarKind
@@ -13,7 +13,6 @@ public struct SidebarItem: Identifiable, Equatable {
     public let visible: Bool
     public let focused: Bool
     public let preferredWidth: UInt16
-    public let badgeCount: UInt16?
 
     public init(_ wire: Wire.SidebarMetadata) {
         id = wire.id
@@ -24,7 +23,6 @@ public struct SidebarItem: Identifiable, Equatable {
         visible = wire.visible
         focused = wire.focused
         preferredWidth = wire.preferredWidth
-        badgeCount = wire.badgeCount
     }
 }
 
@@ -40,14 +38,10 @@ public final class SidebarHostState {
         self.warnedUnknownKinds = warnedUnknownKinds
         self.warningSink = warningSink
     }
-    public private(set) var sidebars: [SidebarItem] = SidebarHostState.defaultSidebars
+    private var sidebars: [SidebarItem] = []
     public private(set) var activeId: String = "file_tree"
     @ObservationIgnored private var warnedUnknownKinds: Set<String> = []
     private let warningSink: (String) -> Void
-
-    public var visibleSidebars: [SidebarItem] {
-        sidebars.sorted { lhs, rhs in lhs.order < rhs.order }
-    }
 
     public var activeSidebar: SidebarItem? {
         if let active = sidebars.first(where: { $0.id == activeId && $0.visible }) {
@@ -64,14 +58,10 @@ public final class SidebarHostState {
             .first
     }
 
-    public var hasVisibleSidebar: Bool {
-        activeSidebar != nil
-    }
-
     /// Applies semantic sidebar metadata from the BEAM.
     public func update(activeId: String, sidebars wireSidebars: [Wire.SidebarMetadata]) {
         let items = wireSidebars.map(SidebarItem.init).sorted { lhs, rhs in lhs.order < rhs.order }
-        self.sidebars = items.isEmpty ? SidebarHostState.defaultSidebars : items
+        self.sidebars = items
         self.activeId = activeId
         warnForUnknownVisibleSidebars(items)
     }
@@ -84,40 +74,4 @@ public final class SidebarHostState {
             }
         }
     }
-
-    private static let defaultSidebars: [SidebarItem] = [
-        SidebarItem(Wire.SidebarMetadata(
-            id: "file_tree",
-            displayName: "File Tree",
-            semanticKind: "file_tree",
-            icon: "folder",
-            order: 10,
-            visible: false,
-            focused: false,
-            preferredWidth: 30,
-            badgeCount: nil
-        )),
-        SidebarItem(Wire.SidebarMetadata(
-            id: "git_status",
-            displayName: "Git Status",
-            semanticKind: "git_status",
-            icon: "point.3.filled.connected.trianglepath.dotted",
-            order: 20,
-            visible: false,
-            focused: false,
-            preferredWidth: 30,
-            badgeCount: nil
-        )),
-        SidebarItem(Wire.SidebarMetadata(
-            id: "observatory",
-            displayName: "BEAM Observatory",
-            semanticKind: "observatory",
-            icon: "network",
-            order: 30,
-            visible: false,
-            focused: false,
-            preferredWidth: 52,
-            badgeCount: nil
-        ))
-    ]
 }

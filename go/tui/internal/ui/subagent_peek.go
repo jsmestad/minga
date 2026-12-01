@@ -270,10 +270,11 @@ func (m Model) parentAgentBody() uiRect {
 }
 
 func (m Model) peekBodyRect(rect generated.Rect) uiRect {
-	col, row := m.semanticBodyCol(int(rect.Col)), int(rect.Row)
+	col, width := m.semanticBodyColumns(int(rect.Col), int(rect.Width))
+	row := int(rect.Row)
 	return uiRect{
 		X: col, Y: row,
-		Width:  max(min(int(rect.Width), m.layout.body.Width-col), 0),
+		Width:  max(min(width, m.layout.body.Width-col), 0),
 		Height: max(min(int(rect.Height), m.bodyHeight()-row), 0),
 	}
 }
@@ -453,8 +454,9 @@ func (m *Model) scrollSubagentPeek(msg tea.MouseMsg, rows int) bool {
 		return false
 	}
 	r := panes[0].PeekRect
-	mouse := msg.Mouse()
-	x, y := mouse.X-m.layout.leftPane.Width-m.semanticBodyCol(int(r.Col)), mouse.Y-m.layout.body.Y-int(r.Row)
+	col, _ := m.semanticBodyColumns(int(r.Col), int(r.Width))
+	x, y := m.layout.body.Translate(msg.Mouse().X, msg.Mouse().Y)
+	x, y = x-col, y-int(r.Row)
 	if x < 0 || x >= int(r.Width) || y < 0 || y >= int(r.Height) {
 		return false
 	}

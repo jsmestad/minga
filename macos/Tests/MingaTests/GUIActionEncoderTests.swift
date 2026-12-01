@@ -110,15 +110,6 @@ struct GUIActionEncoderTests {
         #expect(spy.actions == [.togglePanel(panel: 0), .togglePanel(panel: 1)])
     }
 
-    @Test("sendSidebarAction records semantic action")
-    func sidebarAction() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle"))
-
-        #expect(spy.actions == [.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle")])
-    }
-
     @Test("panel actions record correctly")
     func panelActions() {
         let spy = SpyEncoder()

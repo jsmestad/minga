@@ -5,39 +5,39 @@
     {
       "width": 1440,
       "height": 900,
-      "cols": 177,
+      "cols": 181,
       "rows": 43,
       "chrome_grid": {
         "file_tree": {
-          "cols": 145,
+          "cols": 149,
           "rows": 43
         },
         "git_status": {
-          "cols": 145,
+          "cols": 149,
           "rows": 43
         },
         "agent_chat": {
-          "cols": 179,
+          "cols": 183,
           "rows": 44,
-          "prompt": {"cols": 173, "rows": 8}
+          "prompt": {"cols": 177, "rows": 8}
         },
         "agent_chat+agent_activity": {
-          "cols": 179,
+          "cols": 183,
           "rows": 42,
-          "prompt": {"cols": 173, "rows": 8}
+          "prompt": {"cols": 177, "rows": 8}
         },
         "agent_chat+subagent_peek": {
-          "cols": 179,
+          "cols": 183,
           "rows": 43,
-          "prompt": {"cols": 82, "rows": 8}
+          "prompt": {"cols": 84, "rows": 8}
         },
         "agent_chat+subagent_peek+agent_activity": {
-          "cols": 179,
+          "cols": 183,
           "rows": 43,
-          "prompt": {"cols": 82, "rows": 8}
+          "prompt": {"cols": 84, "rows": 8}
         },
         "empty_state": {
-          "cols": 179,
+          "cols": 183,
           "rows": 45
         },
         "result_list": {
@@ -68,9 +68,9 @@
           "rows": 31
         },
         "tasks_drawer+agent_chat+agent_activity": {
-          "cols": 179,
+          "cols": 183,
           "rows": 30,
-          "prompt": {"cols": 173, "rows": 8}
+          "prompt": {"cols": 177, "rows": 8}
         },
         "tasks_drawer+minibuffer": {
           "rows": 26
@@ -80,7 +80,7 @@
     {
       "width": 480,
       "height": 800,
-      "cols": 54,
+      "cols": 58,
       "rows": 38
     }
   ]

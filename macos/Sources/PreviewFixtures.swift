@@ -228,7 +228,7 @@ public enum PreviewFixtures {
 
     /// The Agent workspace shell from the live narrow-window check (#3926):
     /// an active Agent workspace beside a manual one, no sidebar, the Agent
-    /// activity bar and the All Changes row. Callers populate the chat first.
+    /// context bar and the All Changes row. Callers populate the chat first.
     public static func populateAgentWorkspace(_ gui: GUIState) {
         gui.sidebarHostState.update(activeId: "", sidebars: [])
         let snapshot = WorkspacePresentationSnapshot(

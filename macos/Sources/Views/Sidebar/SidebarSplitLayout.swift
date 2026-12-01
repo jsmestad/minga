@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Places the sidebar column and the content beside it, and narrows the sidebar before the content becomes unreadable.
 ///
-/// The leading subview (activity bar, sidebar and resize handle, or their toolbar counterparts) takes its ideal width when the container has room.
+/// The leading subview (sidebar and resize handle, or their toolbar counterparts) takes its ideal width when the container has room. An empty leading subview takes no width.
 /// When the container is narrower than that ideal plus `contentMinimum`, the leading subview gives up width down to its own minimum, so the content keeps `contentMinimum`.
 /// The layout only changes the presented width. Whether the sidebar is visible stays a BEAM decision, and the user's chosen width is kept for when the window widens again.
 ///

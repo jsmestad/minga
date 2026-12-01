@@ -327,11 +327,6 @@ public final class GitStatusState {
     /// Local editing and section interaction state.
     public private(set) var session: GitStatusSession
 
-    /// Total number of entries across all sections.
-    public var totalCount: Int {
-        snapshot.totalCount
-    }
-
     /// Whether the working tree is clean (nothing to commit).
     public var isClean: Bool {
         snapshot.isClean

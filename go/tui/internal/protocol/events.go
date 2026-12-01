@@ -616,19 +616,6 @@ func EncodeGUIHoverOpenAction(offer uint64, action uint16) []byte {
 	return out
 }
 
-// EncodeGUISidebarAction encodes a sidebar_action. Wire format:
-// <gui_action, 0x57, sidebar_id_len:u16, sidebar_id, kind_len:u16, kind,
-// action_len:u16, action>. Mirrors NativeSidebarRegistry's primary action,
-// which sends "activate" for an inactive sidebar and "toggle" for the active
-// one (NativeSidebarRegistry.swift:64, ProtocolEncoder.swift:624).
-func EncodeGUISidebarAction(sidebarID, kind, action string) []byte {
-	out := []byte{generated.OPGuiAction, generated.GUIActionSidebarAction}
-	out = appendString16(out, sidebarID)
-	out = appendString16(out, kind)
-	out = appendString16(out, action)
-	return out
-}
-
 // EncodeGUINotificationDismiss encodes a notification_dismiss action. Wire
 // format: <gui_action, 0x45, id_len:u16, id>. Mirrors the macOS dismiss button
 // (ProtocolEncoder.swift:1085 sendNotificationDismiss).

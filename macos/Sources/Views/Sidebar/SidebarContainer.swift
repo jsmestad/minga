@@ -39,9 +39,12 @@ public enum SidebarSizing {
         return max(proposed, preference)
     }
 
-    /// The narrowest the sidebar is ever presented, below the 180 pt drag minimum.
-    /// It still shows file icons with short names and the header's project icon and actions.
-    public static let narrowMinWidth: CGFloat = 100
+    /// Common leading inset for toolbar content beside the macOS traffic lights.
+    static let windowedHeaderLeadingInset: CGFloat = 84
+    static let resizeHandleWidth: CGFloat = 8
+
+    /// The narrowest presented width, below the drag minimum. Its header still fits the traffic lights, project icon, and overflow actions.
+    public static let narrowMinWidth: CGFloat = 132
 
     /// The width the content beside the sidebar keeps before the sidebar narrows.
     /// 280 pt holds about 35 characters of 13 pt Agent transcript text after the card insets, which reads as prose rather than one word per line.
@@ -121,7 +124,7 @@ public struct SidebarContainer: View {
     @ViewBuilder
     private var resizeHandle: some View {
         Color.clear
-            .frame(width: 8)
+            .frame(width: SidebarSizing.resizeHandleWidth)
             .overlay(alignment: .leading) {
                 Rectangle()
                     .fill(isDraggingResize ? theme.treeActiveFg.opacity(0.3) : theme.treeSeparatorFg.opacity(0.4))

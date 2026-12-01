@@ -10,7 +10,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias Minga.Events
   alias Minga.Editing.Completion
   alias Minga.Editing.Completion.Item, as: CompletionItem
-  alias Minga.Extension.CodeLease
   alias Minga.RenderModel.UI.ExtensionPanel.Content.Text
   alias Minga.Test.FileTreeCopyFixture, as: CopyFixture
   alias MingaEditor.BottomPanel
@@ -19,17 +18,12 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias MingaEditor.Commands
   alias MingaEditor.Editing
   alias MingaEditor.Extension.Sidebar
-  alias MingaEditor.FileTree.Feature, as: FileTreeFeature
-  alias MingaEditor.Sidebar.BuiltinSurfaces
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Handlers.GuiActionHandler
-  alias MingaEditor.RenderModel.UI.SidebarsBuilder
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Shell.Entry
-  alias MingaEditor.Test.SidebarActionProbe
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Observatory
   alias MingaEditor.Shell.Traditional.ModalWorkflow
@@ -436,54 +430,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert TabBar.active_workspace_id(switched.shell_runtime.state.tab_bar) == 7
   end
 
-  test "activating visible sidebars updates focus and keyboard scope", %{sidebar_registry: table} do
-    file_tree_state = FileTreeState.loading(%FileTreeState{})
-    # Startup registers both built-in sidebars, so actions route through their owners.
-    assert :ok = FileTreeFeature.sync_sidebar(file_tree_state, table)
-    assert :ok = BuiltinSurfaces.register_contributions(table)
-
-    state = base_state(table)
-    state = %{state | workspace: SessionState.set_file_tree(state.workspace, file_tree_state)}
-
-    file_tree_active =
-      GuiActionHandler.dispatch(state, {:sidebar_action, "file_tree", "renamed_kind", "activate"})
-
-    assert file_tree_active.workspace.file_tree.visibility == :focused
-    assert file_tree_active.workspace.keymap_scope == :file_tree
-    assert SidebarWorkflow.active_id(file_tree_active) == "file_tree"
-
-    git_state = SidebarWorkflow.replace_git_status(state, GitStatusPanel.new(%{entries: []}))
-
-    assert %{visible?: true, focused?: false} = Sidebar.get(table, "git_status")
-
-    git_active =
-      GuiActionHandler.dispatch(
-        git_state,
-        {:sidebar_action, "git_status", "renamed_kind", "activate"}
-      )
-
-    assert git_active.workspace.keymap_scope == :git_status
-    assert SidebarWorkflow.active_id(git_active) == "git_status"
-    assert Sidebar.get(table, "git_status").focused?
-
-    observatory_state =
-      state
-      |> SidebarWorkflow.open_observatory(nil)
-      |> then(fn current ->
-        %{current | workspace: SessionState.set_keymap_scope(current.workspace, :file_tree)}
-      end)
-
-    observatory_active =
-      GuiActionHandler.dispatch(
-        observatory_state,
-        {:sidebar_action, "observatory", "observatory", "activate"}
-      )
-
-    refute FileTreeState.focused?(observatory_active.workspace.file_tree)
-    assert observatory_active.workspace.keymap_scope == :editor
-    assert SidebarWorkflow.active_id(observatory_active) == "observatory"
-  end
-
   @tag :tmp_dir
   test "TUI open closes Git status before switching tabs, but only for the exact row", %{
     sidebar_registry: table,
@@ -519,7 +465,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
       |> SidebarWorkflow.replace_git_status(
         GitStatusPanel.new(%{git_root: root, entries: [entry]})
       )
-      |> GuiActionHandler.dispatch({:sidebar_action, "git_status", "git_status", "activate"})
+      |> then(&Sidebar.dispatch_action(table, &1, "git_status", "activate", %{}))
 
     panel_id = SidebarWorkflow.git_status_panel(focused).id
     denied = GuiActionHandler.dispatch(focused, {:git_open_file, panel_id, entry.path, 0})
@@ -544,7 +490,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
       |> SidebarWorkflow.replace_git_status(
         GitStatusPanel.new(%{git_root: root, entries: [entry]})
       )
-      |> GuiActionHandler.dispatch({:sidebar_action, "git_status", "git_status", "activate"})
+      |> then(&Sidebar.dispatch_action(table, &1, "git_status", "activate", %{}))
 
     offered_id = SidebarWorkflow.git_status_panel(focused).id
     switched = GuiActionHandler.dispatch(focused, {:select_tab, target_tab_id})
@@ -554,60 +500,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     restored = GuiActionHandler.dispatch(closed, {:select_tab, previous_tab_id})
     assert Minga.Buffer.file_path(restored.workspace.buffers.active) == previous_path
     assert restored.workspace.keymap_scope == :editor
-  end
-
-  @tag :tmp_dir
-  test "native GUI file tree sidebar actions use the registered FileTree action handler", %{
-    sidebar_registry: table,
-    tmp_dir: tmp_dir
-  } do
-    assert :ok = FileTreeFeature.sync_sidebar(%FileTreeState{}, table)
-
-    state = base_state(table)
-
-    file_tree =
-      %FileTreeState{}
-      |> FileTreeState.open(ProjectFileTree.new(tmp_dir) |> ProjectFileTree.put_entries([]), nil)
-      |> FileTreeState.hide()
-
-    state = %{state | workspace: SessionState.set_file_tree(state.workspace, file_tree)}
-
-    opened =
-      GuiActionHandler.dispatch(state, {:sidebar_action, "file_tree", "file_tree", "toggle"})
-
-    assert FileTreeState.tree(opened.workspace.file_tree) != nil
-    assert FileTreeState.focused?(opened.workspace.file_tree)
-    assert SidebarWorkflow.active_id(opened) == "file_tree"
-    assert %{visible?: true, focused?: true} = Sidebar.get(table, "file_tree")
-
-    assert %{active_id: "file_tree", sidebars: [%{visible?: true, focused?: true}]} =
-             SidebarsBuilder.build(Context.from_editor_state(opened))
-
-    focused =
-      GuiActionHandler.dispatch(
-        %{opened | workspace: %{opened.workspace | keymap_scope: :editor}},
-        {:sidebar_action, "file_tree", "file_tree", "activate"}
-      )
-
-    assert FileTreeState.focused?(focused.workspace.file_tree)
-    assert focused.workspace.keymap_scope == :file_tree
-    assert SidebarWorkflow.active_id(focused) == "file_tree"
-
-    hidden =
-      GuiActionHandler.dispatch(focused, {:sidebar_action, "file_tree", "file_tree", "toggle"})
-
-    # Toggling off now hides the sidebar without tearing down the tree (#2626):
-    # the data stays loaded so re-showing is a pure layout change, but the
-    # sidebar is no longer visible/focused and its contribution is deregistered.
-    hidden_state = hidden.workspace.file_tree
-    assert FileTreeState.tree(hidden_state) != nil
-    refute FileTreeState.visible?(hidden_state)
-    refute FileTreeState.focused?(hidden_state)
-    assert SidebarWorkflow.active_id(hidden) == nil
-    assert %{visible?: false, focused?: false} = Sidebar.get(table, "file_tree")
-
-    assert %{active_id: "", sidebars: [%{visible?: false, focused?: false}]} =
-             SidebarsBuilder.build(Context.from_editor_state(hidden))
   end
 
   @tag :tmp_dir
@@ -688,17 +580,12 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert FileTreeState.tree(resolved.workspace.file_tree).cursor == 0
   end
 
-  test "stale Git sidebar actions cannot open an unavailable surface", %{sidebar_registry: table} do
+  test "the Git panel toggle cannot open an unavailable surface", %{sidebar_registry: table} do
     state = base_state(table)
 
     toggled = GuiActionHandler.dispatch(state, {:toggle_panel, 2})
 
     assert toggled == state
-
-    activated =
-      GuiActionHandler.dispatch(state, {:sidebar_action, "git_status", "git_status", "activate"})
-
-    assert activated == state
   end
 
   test "extension panel actions route semantic registry entries before legacy extensions", %{
@@ -777,49 +664,6 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert Enum.all?(Map.values(new_state.workspace.windows.map), fn %Window{} = window ->
              match?(%MingaEditor.Window.RenderCache{}, window.render_cache)
            end)
-  end
-
-  test "native GUI sidebar actions route to extension-owned sidebars", %{sidebar_registry: table} do
-    source = {:extension, :gui_action_test}
-    :ok = CodeLease.activate_source(source, [SidebarActionProbe])
-
-    on_exit(fn ->
-      {:ok, token} = CodeLease.quiesce_source(source)
-      CodeLease.complete_unload(token)
-    end)
-
-    assert :ok =
-             Sidebar.register(table, source, %{
-               id: "outline",
-               display_name: "Outline",
-               action_handler: {SidebarActionProbe, :publish_notice}
-             })
-
-    state = base_state(table)
-
-    new_state =
-      GuiActionHandler.dispatch(state, {:sidebar_action, "outline", "generic_tree", "activate"})
-
-    assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(new_state) ==
-             "activate:generic_tree"
-  end
-
-  test "unknown sidebar action is reported instead of silently ignored", %{
-    sidebar_registry: table
-  } do
-    state = base_state(table)
-
-    log =
-      capture_log(fn ->
-        new_state =
-          GuiActionHandler.dispatch(state, {:sidebar_action, "custom", "custom_kind", "toggle"})
-
-        assert MingaEditor.Shell.Traditional.NoticeWorkflow.message(new_state) ==
-                 "Unsupported sidebar action: custom_kind/toggle"
-      end)
-
-    assert log =~ "Ignored sidebar action"
-    assert log =~ "custom_kind"
   end
 
   test "command-opened observatory replaces stale active sidebar id", %{sidebar_registry: table} do

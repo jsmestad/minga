@@ -1884,7 +1884,7 @@ func TestSplitSeparatorsUseGridRowsBesideFileTree(t *testing.T) {
 		generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}},
 		generated.OPGuiSplitSeparators: {Splits: protocol.SplitSeparators{
 			Verticals:   []protocol.VerticalSeparator{{Col: 25, StartRow: 0, EndRow: 1}},
-			Horizontals: []protocol.HorizontalSeparator{{Row: 1, Col: 25, Width: 2}},
+			Horizontals: []protocol.HorizontalSeparator{{Row: 1, Col: 0, Width: 26}},
 		}},
 	}
 	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "body-0"}, {Text: "body-1"}, {Text: "body-2"}}})
@@ -1898,8 +1898,12 @@ func TestSplitSeparatorsUseGridRowsBesideFileTree(t *testing.T) {
 	if got := visibleIndex(lines[1], "│"); got != 23 {
 		t.Fatalf("tree border separator should land at visible column 23 (last tree column), got %d in %q", got, lines[1])
 	}
+	afterTree := lines[1][strings.Index(lines[1], "│")+len("│"):]
+	if got := visibleIndex(afterTree, "│"); got != 1 {
+		t.Fatalf("split separator should stay at primary-grid column 25, got %d cells after the tree in %q", got, lines[1])
+	}
 	if got := visibleIndex(lines[2], "─"); got != 24 {
-		t.Fatalf("horizontal separator should land at column 24 (tree width, separator embedded) after normalization, got %d in %q", got, lines[2])
+		t.Fatalf("horizontal separator should be clipped at the tree edge, got %d in %q", got, lines[2])
 	}
 }
 
@@ -2021,7 +2025,8 @@ func TestFileTreeReservesVisibleEmptyState(t *testing.T) {
 	model := New(80, 6, nil)
 	model.title = "Header"
 	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Status: 2, Width: 18, Root: "/repo"}}}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
+	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 80, Height: 1}}})
+	model.layout = model.computeLayout()
 	model.viewport.SetContent(model.content())
 
 	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
@@ -2040,7 +2045,8 @@ func TestSemanticWindowsRespectProtocolFileTreeWidth(t *testing.T) {
 	model := New(80, 6, nil)
 	model.title = "Header"
 	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 36, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}}}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
+	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 80, Height: 1}}})
+	model.layout = model.computeLayout()
 	model.viewport.SetContent(model.content())
 
 	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
@@ -2052,7 +2058,7 @@ func TestSemanticWindowsRespectProtocolFileTreeWidth(t *testing.T) {
 	}
 }
 
-func TestSemanticWindowsNormalizeTreeColumnButKeepPrimaryGridRow(t *testing.T) {
+func TestSemanticWindowsKeepPrimaryGridOffsetsWithFileTree(t *testing.T) {
 	model := New(90, 8, nil)
 	model.title = "Header"
 	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 36, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}}}
@@ -2064,8 +2070,8 @@ func TestSemanticWindowsNormalizeTreeColumnButKeepPrimaryGridRow(t *testing.T) {
 	if len(lines) < 3 {
 		t.Fatalf("semantic window should render with primary-grid placement: %+v", lines)
 	}
-	if got := visibleIndex(lines[2], "pane"); got != 36 {
-		t.Fatalf("grid row 1 should appear on screen row 2 at the file-tree edge, got pane at %d in %q", got, lines[2])
+	if got := visibleIndex(lines[2], "pane"); got != 37 {
+		t.Fatalf("grid row 1, column 37 should appear on screen row 2 at column 37, got %d in %q", got, lines[2])
 	}
 	if strings.Contains(lines[1], "pane") {
 		t.Fatalf("pane must not shift up into grid row 0: %+v", lines[:3])
@@ -2505,8 +2511,9 @@ func TestFileTreeSelectionUpdatesExistingTree(t *testing.T) {
 func TestFileTreeLocalNavigationPreviewMovesSelectionWhenEligible(t *testing.T) {
 	t.Run("j advances locally while still forwarding to BEAM", func(t *testing.T) {
 		out := make(chan []byte, 1)
-		model := New(30, 6, out)
-		model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}}}
+		model := New(60, 6, out)
+		model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 20, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}}}
+		model.layout = model.computeLayout()
 		model.applyMutation(focusOwnerCommand(0, 1))
 
 		updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: fileTreeLocalNavigationDownKey, Text: string(fileTreeLocalNavigationDownKey)}))
@@ -2523,8 +2530,9 @@ func TestFileTreeLocalNavigationPreviewMovesSelectionWhenEligible(t *testing.T) 
 
 	t.Run("up arrow retreats locally while still forwarding to BEAM", func(t *testing.T) {
 		out := make(chan []byte, 1)
-		model := New(30, 6, out)
-		model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "b", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a"}, {ID: "b", Name: "b", Selected: true, Focused: true}}}}}
+		model := New(60, 6, out)
+		model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 20, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "b", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a"}, {ID: "b", Name: "b", Selected: true, Focused: true}}}}}
+		model.layout = model.computeLayout()
 		model.applyMutation(focusOwnerCommand(0, 1))
 
 		updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
@@ -2542,8 +2550,9 @@ func TestFileTreeLocalNavigationPreviewMovesSelectionWhenEligible(t *testing.T) 
 
 func TestFileTreeLocalNavigationPreviewRequiresEligibilityFlag(t *testing.T) {
 	out := make(chan []byte, 1)
-	model := New(30, 6, out)
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}}}
+	model := New(60, 6, out)
+	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 20, Focused: true, Generation: 7, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}}}
+	model.layout = model.computeLayout()
 	model.applyMutation(focusOwnerCommand(0, 1))
 
 	updated, _ := model.Update(tea.KeyPressMsg(tea.Key{Code: fileTreeLocalNavigationDownKey, Text: string(fileTreeLocalNavigationDownKey)}))
@@ -2559,7 +2568,7 @@ func TestFileTreeLocalNavigationPreviewRequiresEligibilityFlag(t *testing.T) {
 }
 
 func TestCommittedOverlayOwnerSuppressesFileTreeNavigation(t *testing.T) {
-	eligibleTree := protocol.FileTree{Visible: true, Focused: true, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}
+	eligibleTree := protocol.FileTree{Visible: true, Width: 20, Focused: true, Flags: fileTreeVisibleFlag | fileTreeFocusedFlag | fileTreeLocalNavigationFlag, Status: fileTreeReadyStatus, Selected: "a", Rows: []protocol.FileTreeRow{{ID: "a", Name: "a", Selected: true, Focused: true}, {ID: "b", Name: "b"}}}
 	jKey := tea.KeyPressMsg(tea.Key{Code: fileTreeLocalNavigationDownKey, Text: string(fileTreeLocalNavigationDownKey)})
 
 	for _, tc := range []struct {
@@ -2573,8 +2582,9 @@ func TestCommittedOverlayOwnerSuppressesFileTreeNavigation(t *testing.T) {
 	} {
 		t.Run(tc.name+" suppresses local navigation", func(t *testing.T) {
 			out := make(chan []byte, 1)
-			model := New(30, 6, out)
+			model := New(60, 6, out)
 			model.chrome = tc.overlay
+			model.layout = model.computeLayout()
 			model.applyMutation(tc.owner)
 
 			updated, _ := model.Update(jKey)
@@ -2672,7 +2682,8 @@ func TestSemanticWindowsRespectFileTreeOffset(t *testing.T) {
 	model := New(80, 6, nil)
 	model.title = "Header"
 	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 24, Rows: []protocol.FileTreeRow{{ID: "row-0", Name: "row-0"}}}}}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
+	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 80, Height: 1}}})
+	model.layout = model.computeLayout()
 	model.viewport.SetContent(model.content())
 
 	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
@@ -2681,26 +2692,6 @@ func TestSemanticWindowsRespectFileTreeOffset(t *testing.T) {
 	}
 	if got := visibleIndex(lines[1], "pane"); got != 24 {
 		t.Fatalf("file tree offset should leave pane at column 24, got %d in %q", got, lines[1])
-	}
-}
-
-func TestSemanticWindowsRespectSidebarOffset(t *testing.T) {
-	model := New(80, 6, nil)
-	model.title = "Header"
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{Visible: true, Items: []protocol.Sidebar{{ID: "files", DisplayName: "Files", SemanticKind: "file_tree", PreferredWidth: 18, Visible: true}}}}}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
-	model.viewport.SetContent(model.content())
-
-	lines := strings.Split(ansi.Strip(model.View().Content), "\n")
-	if len(lines) < 2 {
-		t.Fatalf("semantic window should render with sidebar offset: %+v", lines)
-	}
-	if !strings.Contains(lines[1], "│") {
-		t.Fatalf("sidebar should have │ separator column: %q", lines[1])
-	}
-	// strings.Index returns byte offset: 18 ASCII sidebar chars + 3-byte │ = byte 21
-	if got := strings.Index(lines[1], "pane"); got != 21 {
-		t.Fatalf("sidebar + separator offset should place pane at byte 21 (18 sidebar + 3-byte separator), got %d in %q", got, lines[1])
 	}
 }
 
@@ -2782,7 +2773,8 @@ func TestSemanticDeltaClearsStaleOverlaysAndCursorline(t *testing.T) {
 }
 
 func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
-	model := New(60, 12, nil)
+	out := make(chan []byte, 16)
+	model := New(60, 12, out)
 	model.chrome = map[byte]protocol.ChromePayload{
 		generated.OPGuiStatusBar: {Status: protocol.StatusBar{Left: []protocol.StatusSegment{{Text: " save ", Command: "save"}}, Right: []protocol.StatusSegment{{Text: " quit", Command: "quit"}}}},
 		generated.OPGuiTabBar:    {Tabs: protocol.TabBar{Tabs: []protocol.Tab{{ID: 41, Icon: "󰈙", Label: "one.ex"}, {ID: 42, Icon: "󰈙", Label: "two.ex", Active: true}}}},
@@ -2791,7 +2783,7 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	model.layout = model.computeLayout()
 	model.viewport.SetHeight(model.layout.body.Height)
 	model.viewport.SetContent(model.content())
-	_ = model.View()
+	shown := model.View()
 
 	saveZone := waitForZone(t, model, zoneIDModelineSegment(0))
 	cmd, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: saveZone.StartX + 1, Y: saveZone.StartY}))
@@ -2809,10 +2801,8 @@ func TestSemanticMouseRoutesModelineAndFileTreeZones(t *testing.T) {
 	}
 
 	rowZone := waitForZone(t, model, zoneIDFileTreeRow(0))
-	cmd, ok = model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: rowZone.StartX + 1, Y: rowZone.StartY}))
-	if !ok || !bytes.Equal(cmd, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("row-0"))) {
-		t.Fatalf("file-tree click should route semantic activation, ok=%v packet=%v", ok, cmd)
-	}
+	_, _ = updateFromPublishedView(model, shown, clickAt(rowZone))
+	assertSidebarPointerPackets(t, out, protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("row-0")))
 	if _, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: rowZone.EndX + 10, Y: rowZone.EndY + 10})); ok {
 		t.Fatalf("out-of-bounds clicks should fall back")
 	}
@@ -3143,6 +3133,10 @@ func TestNotificationDismissZoneAbsentWhenNotDismissable(t *testing.T) {
 func TestSemanticMouseRoutesObservatoryNodeZones(t *testing.T) {
 	model := New(80, 24, nil)
 	model.chrome = map[byte]protocol.ChromePayload{
+		generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{ActiveID: "beam", Items: []protocol.Sidebar{
+			{ID: "custom", DisplayName: "Custom", Visible: true, Order: 30},
+			{ID: "beam", SemanticKind: "observatory", Visible: true, PreferredWidth: 52},
+		}}},
 		generated.OPGuiObservatory: {Observatory: protocol.Observatory{
 			Visible: true,
 			Count:   2,
@@ -3161,6 +3155,10 @@ func TestSemanticMouseRoutesObservatoryNodeZones(t *testing.T) {
 	// lesson).
 	model.surfacePlacements = []generated.SurfacePlacement{
 		{SurfaceID: surfaceIDObservatory, Rect: generated.Rect{Row: 19, Col: 0, Width: 80, Height: 4}, Z: 180, HitKind: 8},
+	}
+	model.layout = model.computeLayout()
+	if model.layout.body.X != 0 {
+		t.Fatalf("Observatory should not reserve a left column: %+v", model.layout.body)
 	}
 	model.viewport.SetContent(model.content())
 	_ = model.View()
@@ -3368,39 +3366,131 @@ func TestCompletionWithoutDocumentationRendersNoPreviewPane(t *testing.T) {
 	}
 }
 
-func TestSemanticMouseRoutesSidebarItemZones(t *testing.T) {
-	model := New(80, 6, nil)
+func TestSelectedSidebarRendersOnlyCommittedProvider(t *testing.T) {
+	tree := protocol.Sidebar{ID: "files", SemanticKind: "file_tree", DisplayName: "Files", Order: 10, Visible: true, PreferredWidth: 27}
+	git := protocol.Sidebar{ID: "changes", SemanticKind: "git_status", DisplayName: "Git Status", Order: 20, Visible: true, PreferredWidth: 36}
+	extension := protocol.Sidebar{ID: "deploy", SemanticKind: "deployments", DisplayName: "Deployments", Order: 30, Visible: true, PreferredWidth: 23, BadgeCount: 4}
+	hidden := protocol.Sidebar{ID: "hidden", DisplayName: "Hidden provider", Order: 99, Focused: true}
+	observatory := protocol.Sidebar{ID: "beam", SemanticKind: "observatory", Visible: true, Order: 40}
+	focusedTree, focusedGit := tree, git
+	focusedTree.Focused, focusedGit.Focused = true, true
+	const treeRow, gitRow, extensionTitle, extensionStatus, observatoryRow = "tracked.ex", "changed.ex", "Deployments 4", "No terminal view", "EditorProcess"
+
+	for _, tc := range []struct {
+		name    string
+		cols    uint16
+		active  string
+		items   []protocol.Sidebar
+		left    int
+		content string
+	}{
+		{"active beats focus", 160, tree.ID, []protocol.Sidebar{tree, focusedGit, extension, observatory}, 27, treeRow},
+		{"Git uses its own width", 160, git.ID, []protocol.Sidebar{tree, git, extension, observatory}, 37, gitRow},
+		{"hidden active falls back to highest focused", 160, hidden.ID, []protocol.Sidebar{focusedTree, extension, focusedGit, hidden}, 37, gitRow},
+		{"unknown active falls back to highest visible", 160, "unknown", []protocol.Sidebar{extension, tree, git, hidden}, 24, extensionTitle},
+		{"empty metadata overrides retained payloads", 160, "", nil, 0, ""},
+		{"all hidden", 160, hidden.ID, []protocol.Sidebar{hidden}, 0, ""},
+		{"narrow Git clamps to minimum panel width", 60, git.ID, []protocol.Sidebar{git}, 19, gitRow},
+		{"narrow extension leaves full editor", 59, extension.ID, []protocol.Sidebar{extension}, 0, ""},
+		{"narrow file tree leaves full editor", 49, tree.ID, []protocol.Sidebar{tree}, 0, ""},
+		{"Observatory uses its committed overlay", 80, observatory.ID, []protocol.Sidebar{tree, git, extension, observatory}, 0, observatoryRow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := make(chan []byte, 64)
+			model := New(tc.cols, 12, out)
+			model.chrome = map[byte]protocol.ChromePayload{
+				generated.OPGuiFileTree:    {Tree: protocol.FileTree{Visible: true, Width: tree.PreferredWidth, Generation: 9, Rows: []protocol.FileTreeRow{{ID: "tracked", Name: treeRow}}}},
+				generated.OPGuiGitStatus:   {Git: protocol.GitStatus{PanelID: 10, Entries: []protocol.GitStatusEntry{{Path: gitRow, Section: 1}}}},
+				generated.OPGuiObservatory: {Observatory: protocol.Observatory{Visible: true, Nodes: []protocol.ObservatoryNode{{PID: "<0.1.0>", Name: observatoryRow}}}},
+			}
+			model.surfacePlacements = []generated.SurfacePlacement{
+				{SurfaceID: surfaceIDObservatory, Rect: generated.Rect{Row: 7, Width: tc.cols, Height: 3}, Z: 180, HitKind: 8},
+			}
+			model = applyTo(t, model, frame(
+				protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
+					ID: 1, Rows: []protocol.WindowRow{{ID: 11, ContentHash: 19, SourceLines: 1, Text: "editor-body"}},
+					GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: tc.cols, Height: 1}},
+				}},
+				protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
+					Opcode: generated.OPGuiSidebars, Sidebars: protocol.Sidebars{ActiveID: tc.active, Items: tc.items},
+				}},
+			)...)
+			drainOutboundPackets(out)
+			model.textPresentations[1] = 101
+			shown := model.View()
+			view := ansi.Strip(shown.Content)
+			if strings.Contains(view, "Sidebars") || strings.Contains(view, hidden.DisplayName) {
+				t.Fatalf("selector or hidden provider remains:\n%s", view)
+			}
+			for _, label := range [...]string{treeRow, gitRow, extensionTitle, extensionStatus, observatoryRow} {
+				want := label == tc.content || (label == extensionStatus && tc.content == extensionTitle)
+				if got := strings.Contains(view, label); got != want {
+					t.Errorf("presence of %q = %v, want %v:\n%s", label, got, want, view)
+				}
+			}
+			y := model.layout.body.Y
+			line := strings.Split(view, "\n")[y]
+			x := visibleIndex(line, "editor-body")
+			if x != tc.left || model.layout.body.X != x || model.layout.body.Width != int(tc.cols)-x {
+				t.Fatalf("editor begins at %d, geometry %+v; want column %d in %q", x, model.layout.body, tc.left, line)
+			}
+			textClick := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: x, Y: y})
+			_, _ = updateFromPublishedView(model, shown, textClick)
+			packets := drainOutboundPackets(out)
+			wantText := protocol.EncodeEditorTextEvent(1, 101, 0, 11, 0, 0, 0, protocol.MousePress, 1, 0, 0, 0, 0, protocol.NoTerminalCaretRow)
+			if len(packets) != 1 || !bytes.Equal(packets[0], wantText) {
+				t.Fatalf("click at first visible editor cell sent %x, want only %x", packets, wantText)
+			}
+			if tc.content == treeRow {
+				row := waitForZone(t, model, zoneIDFileTreeRow(0))
+				click := tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: row.StartX + 1, Y: row.StartY})
+				_, _ = updateFromPublishedView(model, shown, click)
+				packets := drainOutboundPackets(out)
+				want := protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, 9, []byte("tracked"))
+				if len(packets) != 1 || !bytes.Equal(packets[0], want) {
+					t.Fatalf("File Tree click sent %x, want only %x", packets, want)
+				}
+			} else if model.zones.Get(zoneIDFileTreeRow(0)) != nil {
+				t.Fatal("unpainted File Tree left a row hit")
+			}
+			if tc.content == extensionTitle {
+				for _, button := range []tea.MouseButton{tea.MouseLeft, tea.MouseRight} {
+					click := tea.MouseClickMsg(tea.Mouse{Button: button, X: 2, Y: y})
+					_, _ = updateFromPublishedView(model, shown, click)
+					if packets := drainOutboundPackets(out); len(packets) > 0 {
+						t.Fatalf("extension metadata sent a fake action or editor click: %x", packets)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSelectedSidebarSharesBodyWithLaunchpad(t *testing.T) {
+	model := New(80, 12, nil)
 	model.chrome = map[byte]protocol.ChromePayload{
-		generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{Visible: true, ActiveID: "files", Items: []protocol.Sidebar{
-			{ID: "files", DisplayName: "Files", SemanticKind: "file_tree", PreferredWidth: 18, Visible: true},
-			{ID: "git", DisplayName: "Git", SemanticKind: "git_status", PreferredWidth: 18, Visible: true},
+		generated.OPGuiEmptyState: {EmptyState: protocol.EmptyState{Visible: true, Title: "Project home"}},
+		generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{ActiveID: "files", Items: []protocol.Sidebar{
+			{ID: "files", SemanticKind: "file_tree", Visible: true},
 		}}},
+		generated.OPGuiFileTree: {Tree: protocol.FileTree{Visible: true, Width: 24, Rows: []protocol.FileTreeRow{{Name: "tracked.ex"}}}},
 	}
-	model.putWindow(protocol.WindowContent{ID: 1, Rows: []protocol.WindowRow{{Text: "pane"}}, GeometrySet: true, Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Row: 0, Col: 0, Width: 8, Height: 1}}})
-	model.layout = model.computeLayout()
-	model.viewport.SetHeight(model.layout.body.Height)
-	model.viewport.SetContent(model.content())
-	_ = model.View()
-
-	// Active sidebar click sends "toggle".
-	activeZone := waitForZone(t, model, zoneIDSidebarItem("files"))
-	cmd, ok := model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: activeZone.StartX + 1, Y: activeZone.StartY}))
-	if !ok || !bytes.Equal(cmd, protocol.EncodeGUISidebarAction("files", "file_tree", "toggle")) {
-		t.Fatalf("active sidebar click should route sidebar_action toggle, ok=%v packet=%v", ok, cmd)
+	model = applyTo(t, model)
+	view := ansi.Strip(model.View().Content)
+	if !strings.Contains(view, "tracked.ex") || !strings.Contains(view, "Project home") {
+		t.Fatalf("open File Tree and launchpad should both render:\n%s", view)
 	}
-
-	// Inactive sidebar click sends "activate".
-	inactiveZone := waitForZone(t, model, zoneIDSidebarItem("git"))
-	cmd, ok = model.semanticMousePacket(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: inactiveZone.StartX + 1, Y: inactiveZone.StartY}))
-	if !ok || !bytes.Equal(cmd, protocol.EncodeGUISidebarAction("git", "git_status", "activate")) {
-		t.Fatalf("inactive sidebar click should route sidebar_action activate, ok=%v packet=%v", ok, cmd)
+	for _, line := range strings.Split(view, "\n") {
+		if displayWidth(line) > model.width {
+			t.Fatalf("launchpad and File Tree overflow terminal width: %q", line)
+		}
 	}
 }
 
 func gitSidebarChrome(git protocol.GitStatus) map[byte]protocol.ChromePayload {
 	return map[byte]protocol.ChromePayload{
-		generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{Visible: true, ActiveID: "git_status", Items: []protocol.Sidebar{
-			{ID: "git_status", DisplayName: "Git", SemanticKind: "git_status", PreferredWidth: 24, Visible: true},
+		generated.OPGuiSidebars: {Sidebars: protocol.Sidebars{Visible: true, ActiveID: "git-provider", Items: []protocol.Sidebar{
+			{ID: "git-provider", DisplayName: "Git", SemanticKind: "git_status", PreferredWidth: 24, Visible: true},
 		}}},
 		generated.OPGuiGitStatus: {Git: git},
 	}

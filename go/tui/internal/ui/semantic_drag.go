@@ -17,28 +17,24 @@ const (
 // chromeDrag is the in-progress press-drag state for a draggable chrome zone.
 // It is recorded on a left press over a tab or file-tree row and consumed on
 // the matching release. `moved` gates the action: a press-release without
-// intervening drag motion is a plain click (handled by semanticMousePacket),
-// not a reorder/drop.
+// intervening drag motion is a plain click, not a reorder/drop.
 type chromeDrag struct {
 	kind       chromeDragKind
-	index      int    // origin tab index or file-tree row index
+	index      int    // origin tab index (chromeDragTab only)
 	id         uint32 // origin tab id (chromeDragTab only)
 	moved      bool
 	generation uint32
+	sourceID   string
 	sourcePath string
 }
 
-// handleChromeDrag tracks press-drag-release over tabs and file-tree rows and
-// emits a tab_reorder or file_tree_drop gui_action when a drag lands on a
-// different valid target. It returns the (possibly updated) model, an optional
-// packet to send, and whether the event was fully consumed (so the caller skips
-// the single-click and raw-forward paths).
+// handleChromeDrag tracks tab presses and continuations of tab and tree drags.
+// The published File Tree press supplies its own exact drag origin.
+// It returns the updated model, an optional reorder/drop packet, and whether
+// the event was consumed.
 //
-// A plain press is recorded but NOT consumed, so the existing select_tab /
-// semantic file-tree activation path still fires on press (matching the macOS
-// tap-to-select plus drag-to-reorder split). Motion during an active drag is
-// consumed so it does not leak to the buffer as a selection drag. Release is
-// consumed when a drag was active; it emits the reorder/drop only if the
+// A tab press is recorded but not consumed, so select_tab still fires on
+// press. An active drag owns motion and emits a drop on release only if the
 // pointer moved onto a different valid target.
 func (m Model) handleChromeDrag(msg tea.MouseMsg) (Model, []byte, bool) {
 	switch msg.(type) {
@@ -88,8 +84,7 @@ func isChromeDragContinuation(msg tea.MouseMsg) bool {
 	return false
 }
 
-// chromeDragOrigin resolves a left press to a draggable chrome origin, or nil if
-// the press is not over a tab or file-tree row zone.
+// chromeDragOrigin resolves a left press to a draggable tab.
 func (m Model) chromeDragOrigin(msg tea.MouseMsg) *chromeDrag {
 	if tabs, ok := m.tabBar(); ok {
 		for index, tab := range tabs.Tabs {
@@ -99,15 +94,14 @@ func (m Model) chromeDragOrigin(msg tea.MouseMsg) *chromeDrag {
 			}
 		}
 	}
-	if tree, ok := m.fileTree(); ok && tree.Visible {
-		for index := range tree.Rows {
-			zone := m.zones.Get(zoneIDFileTreeRow(index))
-			if zone != nil && zone.InBounds(msg) {
-				return &chromeDrag{kind: chromeDragFileTreeRow, index: index, generation: tree.Generation, sourcePath: tree.Rows[index].Path}
-			}
-		}
-	}
 	return nil
+}
+
+func (hit fileTreeRowHit) dragOrigin() *chromeDrag {
+	return &chromeDrag{
+		kind: chromeDragFileTreeRow, generation: hit.generation,
+		sourceID: hit.id, sourcePath: hit.path,
+	}
 }
 
 // chromeDropPacket builds the gui_action for a completed drag landing on the
@@ -117,7 +111,7 @@ func (m Model) chromeDropPacket(drag *chromeDrag, msg tea.MouseMsg) []byte {
 	case chromeDragTab:
 		return m.tabReorderPacket(drag, msg)
 	case chromeDragFileTreeRow:
-		return m.fileTreeDropPacket(drag, msg)
+		return m.fileTreeDropPacket(drag)
 	}
 	return nil
 }
@@ -147,29 +141,17 @@ func (m Model) tabReorderPacket(drag *chromeDrag, msg tea.MouseMsg) []byte {
 // row. The BEAM resolves the actual destination directory (a file target drops
 // into its parent), so any distinct target row is a valid drop; the BEAM
 // validates the target against its own tree via the echoed path hash.
-func (m Model) fileTreeDropPacket(drag *chromeDrag, msg tea.MouseMsg) []byte {
-	tree, ok := m.fileTree()
+func (m Model) fileTreeDropPacket(drag *chromeDrag) []byte {
+	target := m.presentedClick.fileTreeRow
+	if target == nil || target.generation != drag.generation || target.id == drag.sourceID {
+		return nil
+	}
+	tree, ok := m.presentedFileTree()
 	if !ok || !tree.Visible || tree.Generation != drag.generation {
 		return nil
 	}
-	for index, row := range tree.Rows {
-		zone := m.zones.Get(zoneIDFileTreeRow(index))
-		if zone == nil || !zone.InBounds(msg) {
-			continue
-		}
-		if index == drag.index {
-			return nil
-		}
-		return protocol.EncodeGUIFileTreeDrop(
-			uint16(index),
-			row.PathHash,
-			row.Directory,
-			0,
-			row.ID,
-			row.Path,
-			[]string{drag.sourcePath},
-			tree.Generation,
-		)
-	}
-	return nil
+	return protocol.EncodeGUIFileTreeDrop(
+		uint16(target.index), target.pathHash, target.directory, 0, target.id, target.path,
+		[]string{drag.sourcePath}, target.generation,
+	)
 }

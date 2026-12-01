@@ -69,10 +69,10 @@ func (m Model) effectiveEmptyFocus(state protocol.EmptyState) string {
 
 // renderEmptyState draws the project home, *home* (#4056): the header that
 // says where you are, then recent files or projects, Minga's tasks and the
-// next actions. It returns exactly bodyHeight full-width lines; rows below the
-// bottom are clipped, so the header and first rows always fit first.
+// next actions. It returns exactly bodyHeight editor-column lines; rows below
+// the bottom are clipped, so the header and first rows always fit first.
 func (m Model) renderEmptyState(state protocol.EmptyState) []string {
-	width := max(m.width, 1)
+	width := m.layout.body.Width
 	height := max(m.bodyHeight(), 1)
 	focusID := m.effectiveEmptyFocus(state)
 	p := m.palette()

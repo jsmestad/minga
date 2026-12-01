@@ -203,7 +203,17 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 			return nil, false
 		}
 	}
+	if _, isPress := msg.(tea.MouseClickMsg); isPress &&
+		m.layout.leftPane.Contains(mouse.X, mouse.Y) && !m.floatingOverlayContains(mouse.X, mouse.Y) {
+		return nil, false // Unrouted panel presses are not editor-grid coordinates.
+	}
 	row, col := m.normalizePresentationMouse(max(row, 0), mouse.X)
+	return mouseGridPacket(msg, row, col), true
+}
+
+// Overlay fallbacks use the primary grid directly, without editor scroll offsets.
+func mouseGridPacket(msg tea.MouseMsg, row, col int) []byte {
+	mouse := msg.Mouse()
 	button := byte(3)
 	eventType := byte(0)
 	switch mouse.Button {
@@ -230,7 +240,7 @@ func (m Model) mousePacket(msg tea.MouseMsg) ([]byte, bool) {
 			eventType = protocol.MouseDrag
 		}
 	}
-	return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1), true
+	return protocol.EncodeMouseEvent(int16(row), int16(col), button, keyModToProtocol(mouse.Mod), eventType, 1)
 }
 
 func (m Model) normalizePresentationMouse(row int, col int) (int, int) {

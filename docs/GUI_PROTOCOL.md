@@ -114,7 +114,7 @@ Flag bits:
 
 `badge_count == 0xFFFF` means no badge. Known semantic kinds in the macOS frontend are `file_tree`, `git_status`, and `observatory`. Unknown kinds must not crash the frontend. A frontend may ignore them or show a generic fallback and should log one concise warning.
 
-User actions from the native sidebar host should use `sidebar_action` with the sidebar id, semantic kind, and action name. Existing rich payloads such as `gui_file_tree`, `gui_git_status`, and `gui_observatory` remain separately versioned and centrally encoded.
+Open a sidebar through the Sidebars picker. A click activates the selected picker item; the BEAM resolves its registered source and sidebar ID. File Tree, Git Status and Observatory keep their own content and input messages.
 
 ### 0x9A — gui_observatory
 
@@ -1475,7 +1475,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x4B | tab_move_left | tab_id(4) | Move a tab one visible slot left without selecting it first |
 | 0x4C | tab_move_right | tab_id(4) | Move a tab one visible slot right without selecting it first |
 | 0x4D | observatory_inspect | pid_len(2) + pid | Inspect a BEAM Observatory process PID |
-| 0x57 | sidebar_action | sidebar_id_len(2) + sidebar_id + kind_len(2) + kind + action_len(2) + action | Invoke a semantic sidebar host action tied to BEAM-owned sidebar identity |
 | 0x58 | extension_action | extension_id_len(2) + extension_id + action_len(2) + action + extension_payload | Invoke an extension-owned frontend action through the active shell; the trailing payload is opaque to shared GUI action decoding |
 | 0x59 | float_popup_dismiss | (empty) | Dismiss the active float popup |
 | 0x5A | system_will_unmount | path_len(2) + path | A volume is about to unmount; BEAM protects buffers under the mount path |

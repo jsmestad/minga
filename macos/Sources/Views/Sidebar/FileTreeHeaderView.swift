@@ -36,42 +36,24 @@ public struct FileTreeHeaderView: View {
     }
 
     public var body: some View {
-        // A narrow window presents the sidebar narrower (#3933). The row then drops the branch and moves New File into the overflow menu, and finally drops the project name, so every action stays reachable.
-        // The full row qualifies whenever its labels can truncate to fit; the name-only row qualifies only when the whole name fits, so a name is never cut to one glyph.
+        // Move New File into the menu before dropping context. Choose by ideal width so a secondary label is never reduced to an ellipsis.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.md) {
-                projectContext
-                    .layoutPriority(2)
+            headerRow(showSecondary: true, separateNewFile: true)
+            headerRow(showSecondary: true, separateNewFile: false)
+            headerRow(showSecondary: false, separateNewFile: false)
 
-                secondaryContext
-                    .layoutPriority(0)
-
-                Spacer(minLength: 4)
-
-                hoverDimmed(actionButtons)
-            }
-            .minimumAsIdealWidth()
-
-            HStack(spacing: Spacing.md) {
-                projectContext
-
-                Spacer(minLength: 4)
-
-                hoverDimmed(overflowMenu(includesNewFile: true))
-            }
-
-            HStack(spacing: Spacing.md) {
+            HStack(spacing: Spacing.xs) {
                 projectIcon
                     .accessibilityLabel(projectName)
 
-                Spacer(minLength: 4)
-
                 hoverDimmed(overflowMenu(includesNewFile: true))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .padding(.leading, leadingPadding)
         .padding(.trailing, Spacing.md)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabelText)
         .onHover { hovering in
             if reduceMotion {
@@ -81,6 +63,26 @@ public struct FileTreeHeaderView: View {
                     isHovered = hovering
                 }
             }
+        }
+    }
+
+    private func headerRow(showSecondary: Bool, separateNewFile: Bool) -> some View {
+        HStack(spacing: Spacing.md) {
+            projectContext
+            if showSecondary {
+                secondaryContext
+            }
+
+            hoverDimmed(
+                Group {
+                    if separateNewFile {
+                        actionButtons
+                    } else {
+                        overflowMenu(includesNewFile: true)
+                    }
+                }
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
@@ -94,6 +96,7 @@ public struct FileTreeHeaderView: View {
         Text("\u{F0256}")
             .font(.custom("Symbols Nerd Font Mono", size: Typography.Step.body.rawValue))
             .foregroundStyle(theme.treeDirFg)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder
@@ -105,7 +108,7 @@ public struct FileTreeHeaderView: View {
                 .font(Typography.font(.body, weight: .semibold))
                 .foregroundStyle(theme.tabActiveFg)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -120,15 +123,18 @@ public struct FileTreeHeaderView: View {
 
     private func secondaryLabel(icon: String, label: String) -> some View {
         HStack(spacing: Spacing.xs) {
-            Text(icon)
-                .font(.custom("Symbols Nerd Font Mono", size: Typography.Step.small.rawValue))
-                .foregroundStyle(theme.treeDirFg.opacity(0.48))
+            if !icon.isEmpty {
+                Text(icon)
+                    .font(.custom("Symbols Nerd Font Mono", size: Typography.Step.small.rawValue))
+                    .foregroundStyle(theme.treeDirFg.opacity(0.48))
+                    .fixedSize(horizontal: true, vertical: false)
+            }
 
             Text(label)
                 .font(Typography.font(.small, weight: .regular))
                 .foregroundStyle(theme.tabActiveFg.opacity(0.56))
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -185,10 +191,13 @@ public struct FileTreeHeaderView: View {
     }
 
     public var accessibilityLabelText: String {
-        if branchName.isEmpty {
-            return "File tree for \(projectName)"
+        if !branchName.isEmpty {
+            return "File tree for \(projectName), branch \(branchName)"
         }
-        return "File tree for \(projectName), branch \(branchName)"
+        if let treeStateLabel {
+            return "File tree for \(projectName), \(treeStateLabel)"
+        }
+        return "File tree for \(projectName)"
     }
 
     private var projectName: String {
