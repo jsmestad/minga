@@ -453,6 +453,17 @@ func modelineParts(status protocol.StatusBar, grid cellGrid) []storyboardPart {
 	for index, segment := range left {
 		text := strings.TrimSpace(segment.Text)
 		at := grid.find(y, x, len(grid[y]), text)
+		mark := modelineMarkWidth(segment)
+		// A segment with a compact form collapses to its mark and compact words instead of dropping; with no compact
+		// words the mark alone is the segment.
+		if at < 0 && segment.HasCompact {
+			if compact := strings.TrimSpace(segment.Compact); compact != "" {
+				text = compact
+			} else if state, ok := generated.SpineStateFromWire(segment.State); ok {
+				text, mark = state.Token().Glyph, 0
+			}
+			at = grid.find(y, x, len(grid[y]), text)
+		}
 		if at < 0 {
 			parts = append(parts, storyboardPart{Part: "modeline.segment", Text: segment.Name + ": " + text, Missing: true})
 			continue
@@ -469,7 +480,7 @@ func modelineParts(status protocol.StatusBar, grid cellGrid) []storyboardPart {
 			start, end = max(start-pad, 0), end+pad
 		}
 		// A segment's mark (a state glyph, or E and W before diagnostic counts) is part of the segment.
-		if mark := modelineMarkWidth(segment); mark > 0 && start-mark >= 0 {
+		if mark > 0 && start-mark >= 0 {
 			start -= mark
 		}
 		parts = append(parts, storyboardPart{Part: "modeline.segment", Frame: [4]int{start, y, end - start, 1}, Text: segment.Name + ": " + text})
@@ -522,6 +533,31 @@ func TestStoryboardPartsReportWhatTheyCannotFind(t *testing.T) {
 
 	if parts := modelineParts(protocol.StatusBar{Left: []protocol.StatusSegment{{Name: "mode", Text: "INSERT"}}}, grid); len(parts) != 1 || !parts[0].Missing {
 		t.Fatalf("a modeline whose first segment is not drawn is missing, got %+v", parts)
+	}
+}
+
+// A segment the TUI collapsed to its compact form is located by that form: its compact words, or its state mark alone.
+func TestStoryboardPartsLocateACollapsedModelineSegment(t *testing.T) {
+	glyph := generated.StateNeedsYou.Token().Glyph
+	grid := cellGrid{strings.Split(" NORMAL  "+glyph+" 2 a.ex", "")}
+	status := protocol.StatusBar{Left: []protocol.StatusSegment{
+		{Name: "mode", Text: "NORMAL"},
+		{Name: "minga", Text: "Minga here", State: 2, HasCompact: true},
+		{Name: "tasks", Text: "2 tasks", Compact: "2", HasCompact: true},
+		{Name: "file", Text: "a.ex"},
+	}}
+	frames := map[string][4]int{}
+	for _, part := range modelineParts(status, grid) {
+		if part.Missing {
+			t.Fatalf("a collapsed segment was reported missing: %+v", part)
+		}
+		frames[part.Text] = part.Frame
+	}
+	if frame := frames["minga: "+glyph]; frame != [4]int{9, 0, 1, 1} {
+		t.Fatalf("the mark-only segment should span its mark, got %+v", frames)
+	}
+	if frame := frames["tasks: 2"]; frame != [4]int{11, 0, 1, 1} {
+		t.Fatalf("the compact segment should span its compact words, got %+v", frames)
 	}
 }
 
