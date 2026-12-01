@@ -18,6 +18,10 @@ Each frontend has its own AGENTS.md with architecture, coding standards, and con
 - **Terminal (Go/Bubble Tea):** `docs/CHARM_TUI.md` — semantic Charm/Bubble Tea client, the only terminal frontend
 - **Parser (Zig + tree-sitter):** `zig/AGENTS.md` — the `minga-parser` Port, tree-sitter grammar registration, queries, highlighter
 
+## Agent skills
+
+Minga-specific agent skills live in `.agents/skills/`, one folder per skill with a `SKILL.md`. Change a skill in the same PR as the code or workflow it describes. pi, omp and Codex read `.agents/skills/` directly; Claude Code reads `.claude/skills/`, which is a committed symlink to `.agents/skills/`. Do not add harness-specific copies or agent files.
+
 ## Tech Stack
 
 - **Elixir 1.20 / OTP 29**: editor core (buffers, modes, commands, orchestration)
