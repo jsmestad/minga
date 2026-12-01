@@ -322,7 +322,7 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
     [
       struct: "MingaEditor.OutputDrawer",
       owners: ["MingaEditor.OutputDrawer"],
-      paths: [[:output]],
+      paths: [[:shell_runtime, :state, :output]],
       boundary: "MingaEditor.OutputDrawer transition API",
       workflow: "MingaEditor.Shell.Traditional.OutputDrawerWorkflow"
     ],
