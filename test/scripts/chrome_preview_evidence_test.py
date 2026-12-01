@@ -207,6 +207,37 @@ final class PreviewHostDelegate {{
                                                             prepared_fixtures, fixtures("", "shared"))
                     self.assertEqual(again[:2], (prepared, prepared_fixtures))
 
+    def test_shared_theme_fixture_uses_base_slot_names_and_keeps_retired_slots(self):
+        before_slots = {"GUI_COLOR_EDITOR_BG": 0x01, "GUI_COLOR_BREADCRUMB_BG": 0x27, "GUI_COLOR_BREADCRUMB_FG": 0x28}
+        after_slots = {"GUI_COLOR_EDITOR_BG": 0x01, "GUI_COLOR_SURFACE_ALT": 0x27}
+        original = (
+            "    static var themeSlots: [Int] {\n"
+            "        let colors: [UInt8: UInt32] = [\n"
+            "            GUI_COLOR_EDITOR_BG: 0x111111, GUI_COLOR_BREADCRUMB_BG: 0x222222,\n"
+            "            GUI_COLOR_BREADCRUMB_FG: 0x333333,\n"
+            "        ]\n"
+            "    }\n"
+        )
+        proposal = (
+            "    static var themeSlots: [Int] {\n"
+            "        let colors: [UInt8: UInt32] = [\n"
+            "            GUI_COLOR_EDITOR_BG: 0x282C34, GUI_COLOR_SURFACE_ALT: 0x23272E,\n"
+            "        ]\n"
+            "    }\n"
+        )
+        prepared = evidence.revision_local_color_slots(proposal, original, before_slots, after_slots)
+        self.assertEqual(prepared, (
+            "    static var themeSlots: [Int] {\n"
+            "        let colors: [UInt8: UInt32] = [\n"
+            "            GUI_COLOR_BREADCRUMB_FG: 0x333333,\n"
+            "            GUI_COLOR_EDITOR_BG: 0x282C34, GUI_COLOR_BREADCRUMB_BG: 0x23272E,\n"
+            "        ]\n"
+            "    }\n"
+        ))
+        self.assertEqual(evidence.revision_local_color_slots(proposal, original, after_slots, after_slots), proposal)
+        with self.assertRaises(ValueError):
+            evidence.revision_local_color_slots(proposal, original, {"GUI_COLOR_EDITOR_BG": 0x01}, after_slots)
+
     def test_capture_support_missing_fixture_fails_before_mutating_base(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -107,7 +107,46 @@ def shared_capture_transport(before_capture, after_capture):
     return before_capture, receipts
 
 
-def shared_capture_support(before_registry, after_registry, before_fixtures, after_fixtures):
+COLOR_SLOT = re.compile(r"public let (GUI_COLOR_\w+): UInt8 = (0x[0-9A-Fa-f]+)")
+COLOR_ENTRY = re.compile(r"(GUI_COLOR_\w+): (0x[0-9A-Fa-f]+),")
+
+
+def color_slots(source):
+    """Map each GUI colour slot constant to its wire byte."""
+    return {name: int(byte, 16) for name, byte in COLOR_SLOT.findall(source)}
+
+
+def revision_local_color_slots(replacement, original, before_slots, after_slots):
+    """Spell the shared theme fixture with the base's slot names, keeping slots only the base still draws.
+
+    A slot keeps its wire byte and colour across revisions; only its Swift name and existence are revision-local.
+    """
+    after_bytes = set()
+    for name in sorted(set(COLOR_ENTRY.findall(replacement)), reverse=True):
+        slot, _colour = name
+        byte = after_slots.get(slot)
+        if byte is None:
+            raise ValueError(f"proposal theme fixture names an undeclared colour slot: {slot}")
+        after_bytes.add(byte)
+        if slot in before_slots:
+            continue
+        names = [base for base, base_byte in before_slots.items() if base_byte == byte]
+        if len(names) != 1:
+            raise ValueError(f"base has no unique colour slot for {slot} ({byte:#04x})")
+        replacement = re.sub(rf"\b{slot}:", f"{names[0]}:", replacement)
+    retained = [f"{slot}: {colour}," for slot, colour in COLOR_ENTRY.findall(original)
+                if slot in before_slots and before_slots[slot] not in after_bytes]
+    if retained:
+        opening = "let colors: [UInt8: UInt32] = [\n"
+        if replacement.count(opening) != 1:
+            raise ValueError("expected one colour table in the proposal theme fixture")
+        indent = "            "
+        replacement = replacement.replace(opening, opening + indent + " ".join(retained) + "\n", 1)
+    return replacement
+
+
+def shared_capture_support(before_registry, after_registry, before_fixtures, after_fixtures,
+                           before_slots=None, after_slots=None):
     """Share only capture-owned fixture members, not the base's production views."""
     receipts = []
     property_line = "    private(set) static var captureAppState: AppState?"
@@ -150,6 +189,9 @@ def shared_capture_support(before_registry, after_registry, before_fixtures, aft
                         if replacement.count(next_argument) != 1:
                             raise ValueError("expected one insertion point for the base status bar diagnostic hint")
                         replacement = replacement.replace(next_argument, f"            {hint}\n{next_argument}", 1)
+                elif signature == "static var themeSlots:" and before_slots is not None:
+                    # The base builds against its own slot names; a retired slot it still draws keeps its colour.
+                    replacement = revision_local_color_slots(replacement, original, before_slots, after_slots)
                 current = current[:old_start] + replacement + current[old_end:]
             elif signature == "static var themeSlots:":
                 insertion = current.index("public enum PreviewFixtures {") + len("public enum PreviewFixtures {")
@@ -185,10 +227,14 @@ def prepare_base(args):
     if has_capture_support:
         fixture_path = sources / "PreviewFixtures.swift"
         # Validate every required member before mutating the baseline.
+        slots_path = sources / "Protocol/GUIColorSlots.swift"
+        slots = [color_slots((root / slots_path).read_text()) if (root / slots_path).is_file() else None
+                 for root in (args.before_root, args.after_root)]
         support = shared_capture_support(
             (args.before_root / registry_path).read_text(), after_registry,
             (args.before_root / fixture_path).read_text(),
-            (args.after_root / fixture_path).read_text())
+            (args.after_root / fixture_path).read_text(),
+            *(slots if None not in slots else (None, None)))
     capture = sources / "PreviewHostApp.swift"
     original_capture_hash = hashlib.sha256((args.before_root / capture).read_bytes()).hexdigest()
     capture_source, capture_receipts = shared_capture_transport(
