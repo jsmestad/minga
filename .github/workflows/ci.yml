@@ -366,7 +366,7 @@ jobs:
       - name: Run Elixir tests except the isolated compile-cache suite and the storyboard
         run: |
           status=0
-          mix test --formatter Minga.Test.LLMFormatter --warnings-as-errors --max-cases 4 --timeout 120000 \
+          mix test --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
             --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
             2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
           if [ "$status" -ne 0 ]; then
