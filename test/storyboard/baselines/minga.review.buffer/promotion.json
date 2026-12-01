@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
       "macos-astrodark-1440.json": "7abcb539d38d101945cc41f98a2b0e4ce1f41b7d5f0becdf3ebfeab78535d72c",
       "macos-catppuccin_frappe-1440.json": "554606752a68fa2c1214fb96cd34d5b48e3eb7d7380344b416b7890bce6163be",
       "macos-catppuccin_latte-1440.json": "9ce00e70334c96a6410fbb7d5c3b751fc515befc6612af06a0a95dfcc000fccd"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "3bc3ed81365bb4e47b8c89dff6036713100e7125a0a6817b8523ed6128e4612d",
-      "macos-catppuccin_frappe-1440.json": "9f27f2b4a0b6fa97061831868cebe5e6ac6859124c735576149cc3701ae3eacf",
-      "macos-catppuccin_latte-1440.json": "0c5f046e0f3537ae2ac5e0060ab6e85d19aaef0343c3b7e80ee27a1ef83d4db2"
+      "macos-astrodark-1440.json": "783d79dec6717c9c11e20fa25541bae648bc3cd8e5b2cf4af9bfd554b0a7ae95",
+      "macos-catppuccin_frappe-1440.json": "b00f1bb5dff88d541886ed477bd65ff25c0eb99ea9db714af36a8194798a3f96",
+      "macos-catppuccin_latte-1440.json": "0fe38715bb6eb244ac9572e38ef87c5f1c25688f729dee116219fc49872cd0d0"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
+    "reason": "Hosted macOS replay records native tab-label positions and text widths at the same window size. The TUI grids are unchanged."
   },
   "scenario": "minga.review.buffer",
   "tui": {

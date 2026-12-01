@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
       "macos-astrodark-1440.json": "d5f1fd03b5faa5bfb1f66c6abcd215c77804650d1f24f41342e293193fab1871",
       "macos-catppuccin_frappe-1440.json": "3735fa10cad1a7da7207bf4dd293a32bbe0a7c95893d5c93bd088d2d66964015",
       "macos-catppuccin_latte-1440.json": "8905b3cefa8c80cf225ec15df3c2e099e83361aaf468fb5b4de9ca2741f64d17"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "bf46b46350185f162648341a2868687f5eec5a2ca31dfe897d19728f28281247",
-      "macos-catppuccin_frappe-1440.json": "735cb8207ccc4e69de634b8071842a4082afdb5d4839009295dbfd4e1bc5bc74",
-      "macos-catppuccin_latte-1440.json": "6744b1cf39b222fab8a745276929d2e9eb596e5e4238c21a1d05ae4e252067eb"
+      "macos-astrodark-1440.json": "7bf764c0e061aed849fd12d4cfa3e0b858b665c8b1a02e08121abef81b7ff138",
+      "macos-catppuccin_frappe-1440.json": "84096400f480b31fccc22c0e9a2d60bd5c03f0364d9e8929bf30b6e3ed125f77",
+      "macos-catppuccin_latte-1440.json": "1b0e3772d059543f6fb385997cf15aa10885884020f23cc18e56dc6848566538"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "minga.conversation",
   "tui": {

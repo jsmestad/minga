@@ -1,6 +1,6 @@
 {
   "macos": {
-    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
       "macos-astrodark-1440.json": "2346927174881b8ea544a45041a67b11f734c59bfc6ae66d3a73a356cb5ba5cb",
       "macos-catppuccin_frappe-1440.json": "932652e274c05abe69a65f9d37d995b33df27f8ba54bc0f092f61659d921755c",
@@ -8,15 +8,15 @@
       "macos-catppuccin_latte-1440.json": "5387bdbd616d6cb6403d8621c6f359992da1d0918fdd6c5ceacc1c0372882473"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "1296893e98567815eac2f8227528807e16aea1ed84721f66c0c42113ea4b62bc",
-      "macos-catppuccin_frappe-1440.json": "f68f42a81fdb251c5254e179667ad7c5243e12abda29193a1e31fa755b791994",
-      "macos-catppuccin_frappe-480.json": "a635f83f621525dc6bb6cf7ae5ec127202234f837d73196ac7698b4ef064ae7b",
-      "macos-catppuccin_latte-1440.json": "312860dd84195f3af30a6bdd7c7df9cf4b4f8f776f0a90a63f2610d16804f506"
+      "macos-astrodark-1440.json": "72573144fd636b988332da78a33ced4fafd1b8dc8b9731f956bb04c605b3f16e",
+      "macos-catppuccin_frappe-1440.json": "be891ac2649880dda8c5f51ac6f5063a8a6c0ece26edd3d3e4a1f48d8d6bf766",
+      "macos-catppuccin_frappe-480.json": "ffe7a01e358aacaf2b66b534113f8619745ead14db760c82f1d7d467ee68240b",
+      "macos-catppuccin_latte-1440.json": "52c76995347ea0af0868fb704bf2784956678928877427dc65971bde092ed9ee"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "The sparse Storyboard matrix adds a 480-point macOS search capture and leaves the TUI sizes unchanged."
+    "reason": "The hosted macOS replay adds the 480-point search target and records the four-point window and modeline shift at 1440 points. The TUI targets and grids are unchanged."
   },
   "scenario": "search.buffer.no_results",
   "tui": {

@@ -5,7 +5,7 @@
     79,
     65,
     1338.5,
-    825.5
+    595
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -14,7 +14,7 @@
  ],
  "grid": {
   "cols": 177,
-  "rows": 43
+  "rows": 31
  },
  "parts": [
   {
@@ -106,21 +106,39 @@
    "text": "storyboard.ex"
   },
   {
-   "baseline": 60.5,
    "frame": [
-    876,
-    50,
-    132,
-    14
+    32,
+    668,
+    1408,
+    240
    ],
-   "part": "picker.hints",
-   "text": "move run close"
+   "part": "drawer"
   },
   {
-   "baseline": 112.5,
    "frame": [
-    448,
-    100,
+    32,
+    669,
+    1408,
+    24
+   ],
+   "part": "drawer.header"
+  },
+  {
+   "baseline": 685.5,
+   "frame": [
+    44,
+    673,
+    75,
+    16
+   ],
+   "part": "drawer.title",
+   "text": "Diagnostics"
+  },
+  {
+   "baseline": 735.5,
+   "frame": [
+    68,
+    723,
     150,
     16
    ],
@@ -128,10 +146,10 @@
    "text": "No problems in this file."
   },
   {
-   "baseline": 131.5,
+   "baseline": 754.5,
    "frame": [
-    448,
-    120,
+    68,
+    743,
     202,
     15
    ],
@@ -139,53 +157,53 @@
    "text": "No language server checks this file."
   },
   {
-   "baseline": 170.5,
+   "baseline": 794,
    "frame": [
-    448,
-    160,
-    170,
-    14
+    80,
+    782.5,
+    138,
+    15
    ],
-   "part": "picker.stepLabel",
+   "part": "emptyState.actionLabel",
    "text": "Install a language server"
   },
   {
-   "baseline": 170.5,
+   "baseline": 793.5,
    "frame": [
-    946,
-    160,
-    62,
+    68,
+    783,
+    12,
     14
    ],
-   "part": "picker.stepAnnotation",
-   "text": "SPC c l I"
+   "part": "emptyState.actionKey",
+   "text": ""
   },
   {
-   "baseline": 194.5,
+   "baseline": 818,
    "frame": [
-    448,
-    184,
-    89,
-    14
+    80,
+    806.5,
+    84,
+    15
    ],
-   "part": "picker.stepLabel",
+   "part": "emptyState.actionLabel",
    "text": "Show what ran"
   },
   {
-   "baseline": 194.5,
+   "baseline": 817.5,
    "frame": [
-    946,
-    184,
-    62,
+    68,
+    807,
+    12,
     14
    ],
-   "part": "picker.stepAnnotation",
-   "text": "SPC c l i"
+   "part": "emptyState.actionKey",
+   "text": ""
   },
   {
    "frame": [
     0,
-    904,
+    908,
     1440,
     24
    ],
@@ -194,7 +212,7 @@
   {
    "frame": [
     6,
-    904,
+    908,
     61,
     24
    ],
@@ -204,7 +222,7 @@
   {
    "frame": [
     75,
-    904,
+    908,
     73,
     24
    ],
@@ -214,7 +232,7 @@
   {
    "frame": [
     1386,
-    904,
+    908,
     26,
     24
    ],
@@ -224,7 +242,7 @@
   {
    "frame": [
     1420,
-    904,
+    908,
     14,
     24
    ],
@@ -234,7 +252,7 @@
   {
    "frame": [
     6,
-    907,
+    911,
     61,
     18
    ],
@@ -242,10 +260,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 919.5,
+   "baseline": 923.5,
    "frame": [
     12,
-    909,
+    913,
     49,
     14
    ],
@@ -257,7 +275,7 @@
  "size": "1440",
  "theme": "astrodark",
  "window": {
-  "height": 928,
+  "height": 932,
   "width": 1440
  }
 }
