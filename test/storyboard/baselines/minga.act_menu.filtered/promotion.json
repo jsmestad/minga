@@ -12,6 +12,10 @@
       "macos-catppuccin_latte-1440.json": "dc2b5f4d9a83bdf4be7d6494052707725a1f8bb6245e2a529a03f64d54eb13c7"
     }
   },
+  "platform_specific": {
+    "frontend": "tui",
+    "reason": "The TUI dims the backdrop behind the act menu in the text_muted role; macOS draws its own backdrop"
+  },
   "scenario": "minga.act_menu.filtered",
   "tui": {
     "commit": "f6b1f048e0ac02d29b123b55f9ff66d5374d0f89",
