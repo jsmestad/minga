@@ -1,4 +1,5 @@
-"""Tests for the storyboard render gate: stale baselines, missing baselines and the parity rule (#4036).
+"""Tests for the storyboard render gate (#4036, #4663): the comparison with main's renders, the pull request rules,
+main's baseline record and the baseline lookup.
 
 Run: python3 -m unittest discover -s test/scripts -p 'storyboard_renders_test.py'
 """
@@ -6,46 +7,62 @@ Run: python3 -m unittest discover -s test/scripts -p 'storyboard_renders_test.py
 import argparse
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "design/tools/storyboard"))
 SPEC = importlib.util.spec_from_file_location("renders", ROOT / "design/tools/storyboard/renders.py")
 renders = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(renders)
 
+UI_CHANGE = ["lib/minga_editor/render_model/ui/modeline_builder.ex"]
 
-def macos_export(text, scale=2):
-    return json.dumps({"scenario": "s", "theme": "t", "size": "1440", "window": {}, "grid": {}, "backing_scale": scale,
-                       "parts": [{"part": "modeline.segment", "text": text, "frame": [0, 0, 10, 10]}], "elements": []})
+
+def macos_export(text, scale=2, digest=None):
+    data = {"scenario": "s", "theme": "t", "size": "1440", "window": {}, "grid": {}, "backing_scale": scale,
+            "parts": [{"part": "modeline.segment", "text": text, "frame": [0, 0, 10, 10]}], "elements": []}
+    if digest:
+        data["transcript_digest"] = digest
+    return json.dumps(data)
 
 
 class RenderGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
+        self.root = root
         self.out = root / "out"
-        self.baselines = root / "baselines"
+        self.baseline = root / "baseline"
         (self.out / "renders" / "s").mkdir(parents=True)
-        (self.baselines / "s").mkdir(parents=True)
+        (self.baseline / "s").mkdir(parents=True)
+        (self.baseline / "baseline.json").write_text(json.dumps({"commit": "base", "source": "artifact"}))
         manifest = {"themes": ["a"], "targets": [{"frontend": "macos", "size": "1440"}, {"frontend": "tui", "size": "80x24"}],
-                    "scenarios": [{"id": "s", "status": "built", "frontends": ["macos", "tui"]},
-                                  {"id": "p", "status": "pending", "issue": 1, "reason": "later"}]}
+                    "scenarios": [{"id": "s", "title": "S", "status": "built", "frontends": ["macos", "tui"]},
+                                  {"id": "p", "title": "P", "status": "pending", "issue": 1, "reason": "later"}],
+                    "journeys": [], "strip_theme": "a"}
         (self.out / "manifest.json").write_text(json.dumps(manifest))
-        self.base = {}
-        self.saved = (renders.BASELINES, renders.git_show, renders.resolve_ref, renders.macos_required)
-        renders.BASELINES = self.baselines
-        renders.git_show = lambda ref, path: self.base.get(path.name)
+        self.paths = UI_CHANGE
+        self.saved = (renders.resolve_ref, renders.macos_required, renders.changed_paths, renders.paths_between)
         renders.resolve_ref = lambda ref: ref
-        renders.macos_required = lambda out, manifest, base: False
+        renders.macos_required = lambda out, manifest, baseline, base: False
+        renders.changed_paths = lambda base: self.paths
+        renders.paths_between = lambda older, newer: []
 
     def tearDown(self):
-        renders.BASELINES, renders.git_show, renders.resolve_ref, renders.macos_required = self.saved
+        renders.resolve_ref, renders.macos_required, renders.changed_paths, renders.paths_between = self.saved
         self.tmp.cleanup()
 
     def write(self, where, name, text):
         (where / "s" / name).write_text(text)
+
+    def both(self, tui, macos, base_tui="grid", base_macos="NORMAL"):
+        self.write(self.out / "renders", "tui-a-80x24.txt", tui)
+        self.write(self.out / "renders", "macos-a-1440.json", macos_export(macos))
+        self.write(self.baseline, "tui-a-80x24.txt", base_tui)
+        self.write(self.baseline, "macos-a-1440.json", macos_export(base_macos))
 
     def add_compact_target(self):
         path = self.out / "manifest.json"
@@ -53,22 +70,33 @@ class RenderGateTest(unittest.TestCase):
         manifest["scenarios"][0]["extra_targets"] = [{"frontend": "macos", "theme": "a", "size": "480"}]
         path.write_text(json.dumps(manifest))
 
-    def diff(self, frontends="tui,macos", assume_unchanged="", quarantine_native_tooltip=False):
-        args = argparse.Namespace(out=self.out, frontends=frontends, base="main", check=True, github_output=None,
-                                  assume_unchanged=assume_unchanged, quarantine_native_tooltip=quarantine_native_tooltip)
+    def diff(self, frontends="tui,macos", assume_unchanged="", quarantine_native_tooltip=False, description=None):
+        path = None
+        if description is not None:
+            path = self.root / "description.md"
+            path.write_text(description)
+        args = argparse.Namespace(out=self.out, baseline=self.baseline, frontends=frontends, base="main", check=True,
+                                  github_output=None, assume_unchanged=assume_unchanged, description=path,
+                                  quarantine_native_tooltip=quarantine_native_tooltip)
         status = renders.cmd_diff(args)
         return status, json.loads((self.out / "diff.json").read_text())
 
+    # -- the comparison
+
     def test_unchanged_renders_pass_and_pending_scenarios_are_listed_not_failed(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "grid")
-            self.write(where, "macos-a-1440.json", macos_export("NORMAL"))
-        self.base = {"tui-a-80x24.txt": "grid", "macos-a-1440.json": macos_export("NORMAL")}
-        status, report = self.diff()
+        self.both("grid", "NORMAL")
+        status, report = self.diff(description="")
         self.assertEqual(status, 0)
         self.assertEqual(report["changed"], [])
-        self.assertEqual(report["orphan_baseline"], [])
         self.assertEqual([p["scenario"] for p in report["pending"]], ["p"])
+
+    def test_without_a_description_a_change_is_reported_not_judged(self):
+        self.both("new grid", "NORMAL")
+        status, report = self.diff()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["changed"][0]["frontends"], {"tui": [{"file": "tui-a-80x24.txt", "kind": "changed"}]})
+        self.assertEqual(report["one_frontend"], [{"scenario": "s", "frontend": "tui"}])
+        self.assertEqual(report["parity_violations"], [])
 
     def test_quarantine_only_excuses_the_absent_native_tooltip(self):
         manifest = self.out / "manifest.json"
@@ -84,154 +112,180 @@ class RenderGateTest(unittest.TestCase):
         self.assertIn({"scenario": "chrome.tooltip", "frontend": "tui", "file": "tui-a-80x24.txt"}, scoped["missing_render"])
         self.assertEqual(len(scoped["quarantined"]), 1)
 
-    def test_a_render_that_differs_from_its_committed_baseline_fails(self):
-        self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")
-        self.write(self.baselines, "tui-a-80x24.txt", "old grid")
-        status, report = self.diff(frontends="tui")
-        self.assertEqual(status, 1)
-        self.assertEqual(report["stale"][0]["file"], "tui-a-80x24.txt")
-
-    def test_a_built_scenario_without_a_baseline_fails(self):
-        self.write(self.out / "renders", "tui-a-80x24.txt", "grid")
-        status, report = self.diff(frontends="tui")
-        self.assertEqual(status, 1)
-        self.assertEqual(report["missing_baseline"][0]["frontend"], "tui")
-
-    def test_a_change_on_one_frontend_only_fails_the_parity_rule(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "new grid")
-            self.write(where, "macos-a-1440.json", macos_export("NORMAL"))
-        self.base = {"tui-a-80x24.txt": "old grid", "macos-a-1440.json": macos_export("NORMAL")}
-        status, report = self.diff()
-        self.assertEqual(status, 1)
-        self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "tui"}])
-
-    def test_a_platform_specific_reason_accepts_a_one_sided_change(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "new grid")
-            self.write(where, "macos-a-1440.json", macos_export("NORMAL"))
-        self.write(self.baselines, "promotion.json", json.dumps({"platform_specific": {"frontend": "tui", "reason": "cells only"}}))
-        self.base = {"tui-a-80x24.txt": "old grid", "macos-a-1440.json": macos_export("NORMAL")}
-        status, report = self.diff()
-        self.assertEqual(status, 0)
-        self.assertEqual(report["platform_specific"][0]["reason"], "cells only")
-
-    def test_a_change_on_both_frontends_is_listed_and_passes(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "new grid")
-            self.write(where, "macos-a-1440.json", macos_export("INSERT"))
-        self.base = {"tui-a-80x24.txt": "old grid", "macos-a-1440.json": macos_export("NORMAL")}
-        status, report = self.diff()
-        self.assertEqual(status, 0)
-        self.assertEqual(sorted(report["changed"][0]["frontends"]), ["macos", "tui"])
-
-    def test_a_tui_only_change_fails_parity_when_macos_was_skipped_as_unchanged(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "new grid")
-        self.write(self.baselines, "macos-a-1440.json", macos_export("NORMAL"))
-        self.base = {"tui-a-80x24.txt": "old grid"}
-        status, report = self.diff(frontends="tui", assume_unchanged="macos")
-        self.assertEqual(status, 1)
-        self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "tui"}])
-
-    def test_a_baseline_without_a_render_fails(self):
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "tui-a-80x24.txt", "grid")
-        self.write(self.baselines, "tui-a-150x38.txt", "gone")
-        self.base = {"tui-a-80x24.txt": "grid"}
-        status, report = self.diff(frontends="tui")
-        self.assertEqual(status, 1)
-        self.assertEqual(report["orphan_baseline"][0]["file"], "tui-a-150x38.txt")
-
     def test_coverage_requires_compact_frame_and_rejects_a_retired_size(self):
         self.add_compact_target()
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "macos-a-1440.json", macos_export("wide"))
-            self.write(where, "macos-a-1280.json", macos_export("retired"))
-        self.base = {"macos-a-1440.json": macos_export("wide")}
+        self.write(self.out / "renders", "macos-a-1440.json", macos_export("wide"))
+        self.write(self.out / "renders", "macos-a-1280.json", macos_export("retired"))
+        self.write(self.baseline, "macos-a-1440.json", macos_export("wide"))
+        self.write(self.baseline, "macos-a-1280.json", macos_export("retired"))
         status, report = self.diff(frontends="macos")
         self.assertEqual(status, 1)
         self.assertEqual([entry["file"] for entry in report["missing_render"]], ["macos-a-480.json"])
         self.assertEqual([entry["file"] for entry in report["unexpected_render"]], ["macos-a-1280.json"])
-        self.assertEqual([entry["file"] for entry in report["orphan_baseline"]], ["macos-a-1280.json"])
+        self.assertEqual(report["changed"][0]["frontends"]["macos"], [{"file": "macos-a-1280.json", "kind": "removed"}])
 
-    def test_first_compact_frame_is_reviewed_but_only_changes_to_existing_frames_require_parity(self):
+    def test_first_compact_frame_is_a_change_but_only_changes_to_existing_frames_count_for_parity(self):
         self.add_compact_target()
-        for where in (self.out / "renders", self.baselines):
-            self.write(where, "macos-a-1440.json", macos_export("wide"))
-            self.write(where, "macos-a-480.json", macos_export("compact"))
-            self.write(where, "tui-a-80x24.txt", "grid")
-        self.base = {"macos-a-1440.json": macos_export("wide"), "tui-a-80x24.txt": "grid"}
-        status, report = self.diff()
+        self.both("grid", "wide", base_macos="wide")
+        self.write(self.out / "renders", "macos-a-480.json", macos_export("compact"))
+        status, report = self.diff(description="## Render changes\n\n- `s`: adds the compact window\n")
         self.assertEqual(status, 0)
         self.assertEqual(report["changed"][0]["frontends"], {"macos": [{"file": "macos-a-480.json", "kind": "new"}]})
-        self.base["macos-a-480.json"] = macos_export("previous compact")
-        status, report = self.diff()
+        self.assertEqual(report["one_frontend"], [])
+        self.write(self.baseline, "macos-a-480.json", macos_export("previous compact"))
+        status, report = self.diff(description="## Render changes\n\n- `s`: tightens the compact window\n")
         self.assertEqual(status, 1)
         self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "macos"}])
 
-    def test_macos_must_draw_when_a_transcript_differs_from_its_promotion(self):
-        transcripts = self.out / "transcripts" / "s"
-        transcripts.mkdir(parents=True)
-        (transcripts / "macos-a-1440.json").write_text(json.dumps({"digest": "new"}))
-        self.write(self.baselines, "promotion.json", json.dumps({"macos": {"transcripts": {"macos-a-1440.json": "old"}}}))
-        self.write(self.baselines, "macos-a-1440.json", macos_export("wide"))
-        manifest = json.loads((self.out / "manifest.json").read_text())
-        required = self.saved[3]
-        saved_run = renders.subprocess.run
-        renders.subprocess.run = lambda *a, **k: argparse.Namespace(returncode=0)
-        try:
-            self.assertTrue(required(self.out, manifest, "main"))
-            self.write(self.baselines, "promotion.json", json.dumps({"macos": {"transcripts": {"macos-a-1440.json": "new"}}}))
-            self.assertFalse(required(self.out, manifest, "main"))
-            self.assertTrue(required(self.out, manifest, None))
-            self.write(self.baselines, "macos-a-480.json", macos_export("retired compact"))
-            self.assertTrue(required(self.out, manifest, "main"))
-        finally:
-            renders.subprocess.run = saved_run
-
     def test_macos_baselines_ignore_facts_about_the_machine(self):
-        self.assertEqual(renders.comparable("macos", macos_export("x", scale=1)),
-                         renders.comparable("macos", macos_export("x", scale=2)))
+        self.assertEqual(renders.comparable("macos", macos_export("x", scale=1, digest="a")),
+                         renders.comparable("macos", macos_export("x", scale=2, digest="b")))
         self.assertNotEqual(renders.comparable("macos", macos_export("x")), renders.comparable("macos", macos_export("y")))
 
-    def test_promote_records_the_commit_and_clears_a_stale_platform_tag(self):
-        self.write(self.out / "renders", "tui-a-80x24.txt", "grid")
-        self.write(self.baselines, "promotion.json", json.dumps({"platform_specific": {"frontend": "tui", "reason": "old"}}))
-        saved = renders.commit_identity
-        renders.commit_identity = lambda: "abc123"
-        try:
-            args = argparse.Namespace(out=self.out, macos=None, scenario=None, no_render=True, platform_specific=None)
-            renders.cmd_promote(args)
-        finally:
-            renders.commit_identity = saved
-        promotion = json.loads((self.baselines / "s" / "promotion.json").read_text())
-        self.assertEqual(promotion["tui"]["commit"], "abc123")
-        self.assertNotIn("platform_specific", promotion)
-        self.assertEqual((self.baselines / "s" / "tui-a-80x24.txt").read_text(), "grid")
+    # -- the pull request rules
 
-    def test_incomplete_native_promotion_leaves_existing_baselines_untouched(self):
-        self.add_compact_target()
+    def test_a_change_on_both_frontends_listed_with_a_reason_passes(self):
+        self.both("new grid", "INSERT")
+        status, report = self.diff(description="Intro.\n\n## Render changes\n\n- `s`: the modeline shows the mode\n\n## Tests\n")
+        self.assertEqual(status, 0)
+        self.assertEqual(report["unlisted"], [])
+        self.assertEqual(report["changed"][0]["reason"], "the modeline shows the mode")
+        self.assertIn("the modeline shows the mode", (self.out / "diff.md").read_text())
+
+    def test_a_changed_scenario_that_is_not_listed_fails_and_suggests_the_section(self):
+        self.both("new grid", "INSERT")
+        status, report = self.diff(description="## Render changes\n\n- `other`: something else\n")
+        self.assertEqual(status, 1)
+        self.assertEqual([item["scenario"] for item in report["unlisted"]], ["s"])
+        self.assertEqual(report["listed_unchanged"], [{"scenario": "other", "frontend": "both"}])
+        self.assertIn("- `s`: why it changed", (self.out / "diff.md").read_text())
+
+    def test_a_missing_section_leaves_every_change_unlisted(self):
+        self.both("new grid", "INSERT")
+        status, report = self.diff(description="Fixes the modeline.\n")
+        self.assertEqual(status, 1)
+        self.assertEqual(len(report["unlisted"]), 1)
+
+    def test_a_pattern_lists_every_scenario_it_matches(self):
+        self.both("new grid", "INSERT")
+        status, _ = self.diff(description="## Render changes\n- *: the modeline is one cell shorter\n")
+        self.assertEqual(status, 0)
+
+    def test_a_one_frontend_change_needs_a_reason_for_that_frontend(self):
+        self.both("new grid", "NORMAL")
+        status, report = self.diff(description="## Render changes\n\n- `s`: tighter modeline\n")
+        self.assertEqual(status, 1)
+        self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "tui"}])
+        self.assertIn("- `s` (tui only): tighter modeline", (self.out / "diff.md").read_text())
+        status, report = self.diff(description="## Render changes\n\n- `s` (macos only): wrong frontend\n")
+        self.assertEqual(status, 1)
+        status, report = self.diff(description="## Render changes\n\n- `s` (TUI only): terminal cells round the gap\n")
+        self.assertEqual(status, 0)
+        self.assertEqual(report["platform_specific"], [{"scenario": "s", "frontend": "tui", "reason": "terminal cells round the gap"}])
+
+    def test_a_tui_only_change_needs_a_reason_when_macos_was_skipped_as_unchanged(self):
         self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")
-        self.write(self.out / "renders", "macos-a-1440.json", macos_export("wide"))
-        self.write(self.baselines, "tui-a-80x24.txt", "old grid")
-        self.write(self.baselines, "promotion.json", '{"scenario": "s"}')
-        args = argparse.Namespace(out=self.out, macos=str(self.out), scenario=["s"], no_render=True, platform_specific=None)
-        with self.assertRaisesRegex(renders.Failure, r"macos promotion targets: missing .*macos-a-480\.json"):
-            renders.cmd_promote(args)
-        self.assertEqual((self.baselines / "s" / "tui-a-80x24.txt").read_text(), "old grid")
-        self.assertEqual((self.baselines / "s" / "promotion.json").read_text(), '{"scenario": "s"}')
+        self.write(self.baseline, "tui-a-80x24.txt", "grid")
+        self.write(self.baseline, "macos-a-1440.json", macos_export("NORMAL"))
+        status, report = self.diff(frontends="tui", assume_unchanged="macos", description="## Render changes\n- `s`: x\n")
+        self.assertEqual(status, 1)
+        self.assertEqual(report["parity_violations"], [{"scenario": "s", "frontend": "tui"}])
 
-    def test_promote_refuses_a_render_with_an_open_audit_finding(self):
+    def test_renders_that_change_in_a_change_without_ui_paths_fail_even_when_listed(self):
+        self.paths = ["lib/minga/lsp/client.ex", "mix.lock"]
+        self.both("new grid", "INSERT")
+        status, report = self.diff(description="## Render changes\n\n- `s`: listed anyway\n")
+        self.assertEqual(status, 1)
+        self.assertEqual(report["no_ui_change"], ["s"])
+        self.both("grid", "NORMAL")
+        status, report = self.diff(description="")
+        self.assertEqual(status, 0)
+
+    def test_the_render_changes_section_ignores_comments_and_other_sections(self):
+        listing = renders.parse_render_changes(
+            "## Summary\n- `a.b`: not here\n### Render changes\n<!-- - `x`: template -->\n- `agent.chat` (macos only): sidebar\n"
+            "* agent.* : every agent surface\n- `broken`\n- None\n## Checks\n- `c.d`: no\n")
+        self.assertTrue(listing["present"])
+        self.assertEqual(listing["entries"], [
+            {"pattern": "agent.chat", "frontend": "macos", "reason": "sidebar"},
+            {"pattern": "agent.*", "frontend": None, "reason": "every agent surface"}])
+        self.assertEqual(listing["invalid"], ["- `broken`"])
+        self.assertFalse(renders.parse_render_changes("")["present"])
+
+    def test_the_ui_paths_cover_the_layers_that_draw_and_not_the_ones_that_do_not(self):
+        self.assertTrue(renders.touches_ui(["macos/Sources/Views/Modeline.swift"]))
+        self.assertTrue(renders.touches_ui(["go/tui/internal/ui/model.go"]))
+        self.assertTrue(renders.touches_ui(["docs/design_tokens.toml"]))
+        self.assertFalse(renders.touches_ui(["lib/minga/lsp/client.ex", "mix.lock", "docs/design/storyboard.md"]))
+
+    def test_an_open_layout_audit_finding_still_fails(self):
+        import audit  # noqa: PLC0415
+
         self.write(self.out / "renders", "tui-a-80x24.txt", "# size: 80x24\n## text\n\n## styles (row start-end fg bg attrs)\n")
         self.write(self.out / "renders", "tui-a-80x24.parts.json", json.dumps(
             {"frontend": "tui", "theme": "a", "size": "80x24", "parts": [{"part": "modeline", "text": "NORMAL", "missing": True}]}))
-        args = argparse.Namespace(out=self.out, macos=None, scenario=None, no_render=True, platform_specific=None)
-        with self.assertRaisesRegex(renders.Failure, "fail the layout audit"):
-            renders.cmd_promote(args)
-        self.assertFalse((self.baselines / "s" / "tui-a-80x24.txt").exists())
+        self.assertEqual(audit.main(["--out", str(self.out), "--frontends", "tui", "--check"]), 1)
 
-    def test_transcript_check_requires_every_declared_target_even_without_a_baseline(self):
+    # -- main's baseline
+
+    def test_macos_must_draw_when_a_transcript_differs_from_the_baseline(self):
+        transcripts = self.out / "transcripts" / "s"
+        transcripts.mkdir(parents=True)
+        (transcripts / "macos-a-1440.json").write_text(json.dumps({"digest": "new"}))
+        self.write(self.baseline, "macos-a-1440.json", macos_export("wide", digest="old"))
+        manifest = json.loads((self.out / "manifest.json").read_text())
+        required = self.saved[1]
+        saved_run = renders.subprocess.run
+        renders.subprocess.run = lambda *a, **k: argparse.Namespace(returncode=0)
+        try:
+            self.assertTrue(required(self.out, manifest, self.baseline, "base"))
+            self.write(self.baseline, "macos-a-1440.json", macos_export("wide", digest="new"))
+            self.assertFalse(required(self.out, manifest, self.baseline, "base"))
+            self.assertTrue(required(self.out, manifest, self.baseline, None))
+            renders.paths_between = lambda older, newer: UI_CHANGE
+            self.assertTrue(required(self.out, manifest, self.baseline, "later"))
+            renders.paths_between = lambda older, newer: []
+            self.write(self.baseline, "macos-a-480.json", macos_export("retired compact"))
+            self.assertTrue(required(self.out, manifest, self.baseline, "base"))
+        finally:
+            renders.subprocess.run = saved_run
+
+    def test_a_committed_baseline_from_before_main_records_keeps_its_digests_in_the_promotion(self):
+        self.write(self.baseline, "promotion.json", json.dumps({"macos": {"transcripts": {"macos-a-1440.json": "d"}}}))
+        self.write(self.baseline, "macos-a-1440.json", macos_export("wide"))
+        self.assertEqual(renders.baseline_digests(self.baseline, "s"), {"macos-a-1440.json": "d"})
+
+    def test_record_keeps_the_frames_of_a_frontend_this_run_did_not_draw(self):
+        self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")
+        self.write(self.baseline, "tui-a-80x24.txt", "grid")
+        self.write(self.baseline, "macos-a-1440.json", macos_export("wide", digest="d"))
+        self.write(self.baseline, "macos-a-1440.png", "png")
+        (self.baseline / "gone").mkdir()
+        (self.baseline / "gone" / "tui-a-80x24.txt").write_text("retired scenario")
+        dest = self.root / "next"
+        args = argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="abc123", frontends="tui")
+        renders.cmd_record(args)
+        self.assertEqual((dest / "s" / "tui-a-80x24.txt").read_text(), "new grid")
+        self.assertEqual((dest / "s" / "macos-a-1440.png").read_text(), "png")
+        self.assertFalse((dest / "gone").exists())
+        info = json.loads((dest / "baseline.json").read_text())
+        self.assertEqual((info["commit"], info["drawn"], info["carried"]), ("abc123", ["tui"], ["macos"]))
+
+    def test_record_keeps_a_quarantined_frame_when_its_frontend_drew(self):
+        manifest = self.out / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["scenarios"].append({"id": "chrome.tooltip", "status": "built"})
+        manifest.write_text(json.dumps(data))
+        self.write(self.out / "renders", "macos-a-1440.json", macos_export("new"))
+        (self.baseline / "chrome.tooltip").mkdir()
+        (self.baseline / "chrome.tooltip" / "macos-a-1440.json").write_text(macos_export("tip"))
+        self.write(self.baseline, "macos-a-1440.json", macos_export("old"))
+        dest = self.root / "next"
+        renders.cmd_record(argparse.Namespace(out=self.out, baseline=self.baseline, dest=dest, commit="c", frontends="tui,macos"))
+        self.assertEqual((dest / "chrome.tooltip" / "macos-a-1440.json").read_text(), macos_export("tip"))
+        self.assertEqual((dest / "s" / "macos-a-1440.json").read_text(), macos_export("new"))
+
+    def test_transcript_check_requires_every_declared_target(self):
         self.add_compact_target()
         directory = self.out / "transcripts" / "s"
         directory.mkdir(parents=True)
@@ -242,6 +296,92 @@ class RenderGateTest(unittest.TestCase):
         (directory / "tui-a-120x40.json").rename(directory / "tui-a-80x24.json")
         (directory / "macos-a-480.json").touch()
         renders.check_scenario_transcripts(self.out)
+
+    def test_the_page_shows_each_changed_frame_before_and_after(self):
+        self.both("# size: 80x24\n## text\nNEW\n", "INSERT", base_tui="# size: 80x24\n## text\nOLD\n")
+        self.write(self.out / "renders", "macos-a-1440.png", "after")
+        self.write(self.baseline, "macos-a-1440.png", "before")
+        self.diff(description="## Render changes\n- `s`: the mode word changes\n")
+        renders.cmd_page(argparse.Namespace(out=self.out, baseline=self.baseline))
+        page = (self.out / "page" / "index.html").read_text()
+        self.assertIn("Before and after (1 changed)", page)
+        self.assertIn("OLD", page)
+        self.assertIn("NEW", page)
+        self.assertEqual((self.out / "page" / "before" / "s" / "macos-a-1440.png").read_text(), "before")
+        self.assertEqual((self.out / "page" / "after" / "s" / "macos-a-1440.png").read_text(), "after")
+
+
+    def test_the_comment_links_the_page_and_gives_the_verdict(self):
+        self.both("new grid", "INSERT")
+        self.diff(description="")
+        report = json.loads((self.out / "diff.json").read_text())
+        body = renders.comment_body(report, "https://page", "https://run", "1", "0")
+        self.assertTrue(body.startswith(renders.COMMENT_MARKER))
+        self.assertIn("**1 changed scenario** against main at `base`; the render gate fails.", body)
+        self.assertIn("[Before-and-after page](https://page)", body)
+        self.assertIn("- `s`: why it changed", body)
+
+
+class BaselineLookupTest(unittest.TestCase):
+    def setUp(self):
+        self.saved = (renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines)
+        self.history = ["c3", "c2", "c1"]
+        self.recorded = {}
+        self.committed = set()
+        self.running = set()
+        renders.git = lambda *command: "\n".join(self.history) if command[0] == "rev-list" else None
+        renders.recorded_baselines = lambda repo: dict(self.recorded)
+        renders.ci_running = lambda repo, sha: sha in self.running
+        renders.has_committed_baselines = lambda sha: sha in self.committed
+
+    def tearDown(self):
+        renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines = self.saved
+
+    def artifact(self, sha):
+        return {"id": sha, "workflow_run": {"id": 1, "head_sha": sha}, "created_at": "2026-12-01T00:00:00Z"}
+
+    def test_a_base_from_before_main_recorded_renders_uses_its_committed_baselines(self):
+        self.committed = {"c3", "c2"}
+        self.assertEqual(renders.find_baseline("c3", "r"), {"commit": "c3", "source": "git"})
+
+    def test_the_base_commit_recording_wins_over_an_older_one(self):
+        self.recorded = {"c3": self.artifact("c3"), "c1": self.artifact("c1")}
+        self.assertEqual(renders.find_baseline("c3", "r")["commit"], "c3")
+
+    def test_waits_while_main_is_still_recording_the_base_commit(self):
+        self.recorded = {"c2": self.artifact("c2")}
+        self.running = {"c3"}
+        clock = iter(range(0, 10_000, 30))
+
+        def sleep(_seconds):
+            self.recorded["c3"] = self.artifact("c3")
+
+        found = renders.find_baseline("c3", "r", wait_seconds=600, sleep=sleep, clock=lambda: next(clock))
+        self.assertEqual(found["commit"], "c3")
+
+    def test_falls_back_to_the_newest_older_recording_when_the_base_will_not_record(self):
+        self.recorded = {"c2": self.artifact("c2")}
+        self.assertEqual(renders.find_baseline("c3", "r", wait_seconds=600)["commit"], "c2")
+        self.recorded = {}
+        self.committed = {"c1"}
+        self.assertEqual(renders.find_baseline("c3", "r"), {"commit": "c1", "source": "git"})
+        self.committed = set()
+        with self.assertRaisesRegex(renders.Failure, "no recorded storyboard baseline"):
+            renders.find_baseline("c3", "r")
+
+    def test_a_baseline_that_predates_ui_changes_on_main_is_flagged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory)
+            (baseline / "baseline.json").write_text(json.dumps({"commit": "c2"}))
+            saved = renders.paths_between
+            try:
+                renders.paths_between = lambda older, newer: ["docs/README.md"]
+                self.assertFalse(renders.baseline_lags(baseline, "c3"))
+                renders.paths_between = lambda older, newer: UI_CHANGE
+                self.assertTrue(renders.baseline_lags(baseline, "c3"))
+                self.assertFalse(renders.baseline_lags(baseline, "c2"))
+            finally:
+                renders.paths_between = saved
 
 
 if __name__ == "__main__":
