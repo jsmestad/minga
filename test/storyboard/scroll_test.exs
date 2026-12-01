@@ -54,6 +54,18 @@ defmodule Minga.Storyboard.ScrollTest do
       assert by_wheel.top == by_keys.top
     end
 
+    test "⌃u and a half-page wheel scroll back up commit the same top", %{session: session} do
+      by_keys = session |> Session.press("⌃d ⌃u") |> Session.presented()
+
+      by_wheel =
+        fresh() |> Session.wheel(@half_page) |> Session.wheel(-@half_page) |> Session.presented()
+
+      assert by_wheel.top == @start_top
+
+      assert by_keys.top == by_wheel.top,
+             "⌃d ⌃u left the view at line #{by_keys.top}; the wheel returned to #{by_wheel.top}"
+    end
+
     test "the wheel scrolls a wrapped window by visual rows, as ⌃e does", %{session: session} do
       session = wrap(session)
       before = Session.presented(session)
@@ -133,6 +145,19 @@ defmodule Minga.Storyboard.ScrollTest do
 
         assert cursor(session) == Session.default_cursor()
       end
+    end
+
+    # A frontend reports its grid again whenever its row fit or its chrome changes (ADR-0001), so a resize to the
+    # same grid is an ordinary event while you read a scrolled file.
+    test "a frontend's grid report keeps the scrolled view", %{session: session} do
+      session = Session.wheel(session, 100)
+      scrolled = Session.presented(session)
+      presented = session |> Session.resize(120, 36) |> Session.presented()
+
+      assert presented.top == scrolled.top,
+             "the grid report moved the view from line #{scrolled.top} to #{presented.top}"
+
+      assert cursor(session) == Session.default_cursor()
     end
 
     test "a wrapped window keeps its wheel view through frames that do not move the cursor", %{

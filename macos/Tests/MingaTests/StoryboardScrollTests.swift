@@ -54,6 +54,9 @@ struct StoryboardScrollTests {
         return text.components(separatedBy: "\n")
     }()
 
+    /// The BEAM's last scroll top for the file: the last line on the bottom row.
+    private static var beamBottom: UInt32 { UInt32(lines.count - Int(rows)) }
+
     private func makeEditor(dispatcher: CommandDispatcher, gui: GUIState, encoder: OutboundActionEncoding) throws -> EditorNSView {
         let fontManager = FontManager(name: "Menlo", size: 13, scale: 1)
         var factories = NativeRenderFactories.production
@@ -193,4 +196,16 @@ struct StoryboardScrollTests {
         #expect(abs(presentedTop(editor, dispatcher, snapshot: echoed) - shown) < 0.01)
     }
 
+    @Test("a trackpad scroll to the end stops where the BEAM stops, so the echo does not move the view")
+    func scrollStopsAtTheBeamBottom() throws {
+        let (dispatcher, editor, spy, initial) = try setUp()
+        scroll(editor, lines: 300)
+        let shown = presentedTop(editor, dispatcher, snapshot: initial)
+        #expect(shown <= Double(Self.beamBottom) + 0.01, "the editor shows line \(shown) at the top, past the BEAM's bottom window at line \(Self.beamBottom)")
+
+        let reported = Self.startTop + UInt32(max(scrolledLines(spy), 0))
+        let echoed = try commit(dispatcher, frame: 2, anchorTop: min(reported, Self.beamBottom), scrollSeq: 5)
+        let after = presentedTop(editor, dispatcher, snapshot: echoed)
+        #expect(abs(after - shown) < 0.01, "the editor reported \(scrolledLines(spy)) lines; the BEAM's echo at line \(Self.beamBottom) moved the view from line \(shown) to \(after)")
+    }
 }

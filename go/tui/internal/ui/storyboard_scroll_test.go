@@ -250,6 +250,26 @@ func TestStoryboardWheelViewSurvivesTheEcho(t *testing.T) {
 	assertStoryRows(t, model, window, scrolled)
 }
 
+// Bugs 2 and 3, at the end of the file: the BEAM stops the view with the last line on the bottom row. A TUI that
+// scrolls further paints blank rows past the end, and the BEAM's echo then moves the view the user is reading.
+func TestStoryboardWheelStopsWhereTheBeamStops(t *testing.T) {
+	lines := storyFileLines(t)
+	out := make(chan []byte, 512)
+	window := storyWindow(lines, 0, storyStartTop, 0, 5)
+	model, _ := storyWheel(t, storyModel(t, window, out), out, 400)
+	shown := storyTop(model)
+	bottom := len(lines) - storyRows
+	if shown != bottom {
+		t.Errorf("a long wheel scroll shows line %d at the top, past the BEAM's bottom window at line %d; rows below the last line are blank", shown, bottom)
+	}
+
+	// The BEAM's echo: the same scroll sequence, the view at the bottom window.
+	model = storyCommit(t, model, 2, storyWindow(lines, 0, uint32(bottom), 0, 5))
+	if storyTop(model) != shown {
+		t.Errorf("the BEAM's echo moved the view from line %d to %d without a key press", shown, storyTop(model))
+	}
+}
+
 // Bug 4: with wrap on, both the wheel and G reach the last visual row of the file.
 func TestStoryboardWrappedBottomIsReachable(t *testing.T) {
 	lines := storyFileLines(t)
