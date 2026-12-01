@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.Theme.Palette.Semantic do
   @moduledoc """
   Semantic palette colors for theme authoring.
 
-  These drive the non-syntax UI surfaces and contrast-aware values.
+  These drive the non-syntax UI surfaces.
   """
 
   alias MingaEditor.UI.Theme

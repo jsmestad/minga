@@ -80,7 +80,6 @@ You evaluate whether the app feels like a best-in-class Mac application. Your re
 - Color accuracy: sRGB correctness, dark mode adaptation, vibrancy and transparency
 - Pixel alignment: elements snapping to backing-scale pixels (no half-pixel blur on Retina)
 - Animation: appropriate use of Core Animation, spring physics, duration curves
-- Contrast: WCAG compliance, readability in all lighting conditions
 
 **Interaction Feel**
 - Scroll behavior: momentum, rubber-banding, gesture phase handling, trackpad vs mouse wheel

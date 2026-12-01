@@ -222,7 +222,7 @@ Each block header is a heading ("mix test, failed, exit 2, 41 seconds, 3 errors,
 
 ## 12. Tokens
 
-No literal colours. New or newly used roles: the muted selection (unfocused cursor row), the accent selection at 14% over surface_raised (focused cursor row; every text role on it meets 4.5:1), the list-row hover tint (segment and header buttons), you and minga for strands, failure for the Failed shape, word and severity sign (one failure role; text on a cursor row must still meet 4.5:1, which fixes the role's value, not a second red), link, text_muted, border at 3:1.
+No literal colours. New or newly used roles: the muted selection (unfocused cursor row), the accent selection at 14% over surface_raised (focused cursor row), the list-row hover tint (segment and header buttons), you and minga for strands, failure for the Failed shape, word and severity sign (one failure role, not a second red), link, text_muted, border.
 
 ## 13. Frames
 
