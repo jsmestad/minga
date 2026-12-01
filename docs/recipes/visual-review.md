@@ -1,12 +1,10 @@
 # Run the visual review
 
-A pull request that changes how a storyboard scenario looks gets a visual review before it is marked ready. The review is done by agents, not people, and it never blocks a merge: the hard gates decide that (see [Renders and baselines](../design/storyboard.md#renders-and-baselines)). It exists to catch what measurements miss, a surface that passes the layout audit and still reads badly, or that tells a different story on each frontend.
-
-CI does not run agents, so the Minga ticket runner runs this procedure as a required step for every UI pull request, after CI has rendered the storyboard. A later change may move it into a workflow; the inputs, outputs and records stay the same.
+Visual review is a look-back, not a step on every pull request. Per-PR review on slow, shared CI turned small UI changes into long polish loops. The scenarios have design boards to compare against, so the review runs later, on `main`, and compares what shipped with the boards. The review is done by agents and never blocks a merge: the hard gates decide that (see [Renders and baselines](../design/storyboard.md#renders-and-baselines)). It exists to catch what measurements miss, a surface that passes the layout audit and still reads badly, or that tells a different story on each frontend.
 
 ## When it runs
 
-Run it when the **Storyboard renders** job of the pull request's latest CI run lists changed scenarios in its summary, or when the pull request promotes a scenario's first baselines. When nothing changed, there is nothing to review; say so on the pull request and skip the rest.
+Run it when the owner asks, or when the last pull request of a major ticket or epic has merged, over the scenarios that ticket touched. Use the latest CI run on `main` as the input. Each finding is either fixed in a pull request that closes the ticket it belongs to, or dropped. Nothing is filed as a follow-up.
 
 ## 1. Gather the inputs
 
@@ -26,26 +24,22 @@ Start two reviewer agents in parallel, each in a fresh context, with no access t
 
 The reviewers check structure against the board and polish against anatomy, and nothing else. They do not see the pull request's discussion, so their verdicts are not anchored on the implementer's.
 
-## 3. The polish critic, at most three rounds
+## 3. The polish critic, one round
 
-Then start a critic agent, also fresh, without the reviewers' verdicts. Give it the same frames, anatomy.md, the rubric's quality bar (the surfaces and Human Interface Guidelines sections it names), and ask for `{"scenario", "part", "issue", "suggested"}` items.
-
-For each item, the implementer either fixes it in this pull request, re-renders and re-runs the hard gates, or declines it with a reason. A declined item is dropped: it is not filed anywhere. Run the critic again on the new renders. Stop after a round with no items, after a round in which every item was declined (there are no new renders to critique), or after round three, whichever comes first.
+Then start a critic agent, also fresh, without the reviewers' verdicts. Give it the same frames, anatomy.md, the rubric's quality bar (the surfaces and Human Interface Guidelines sections it names), and ask for `{"scenario", "part", "issue", "suggested"}` items. The critic runs once; there is no second round.
 
 ## 4. Record the verdicts
 
-Write the review record (the format is at the top of `review.py`), then post it:
+Write the review record (the format is at the top of `review.py`), then post it on the pull request that closed the ticket:
 
 ```bash
 python3 design/tools/storyboard/review.py comment --pr <number> --record record.json --review /tmp/visual-review/review.json
 ```
 
-The command refuses a record that misses a changed scenario or one of the two verdicts, or that has more than three critic rounds. Running the review again after a later push replaces the pull request's comment instead of adding a new one. When no macOS input changed, CI renders no macOS frames; `review.json` says so, and the reviewers judge the TUI frames alone.
+The command refuses a record that misses a reviewed scenario or one of the two verdicts, or that has more than one critic round. Running the review again replaces the comment instead of adding a new one. When the run has no macOS renders, `review.json` says so, and the reviewers judge the TUI frames alone.
 
-`comment` posts one "Visual review" comment with both reviewers' verdicts side by side, the critic's rounds and what happened to each item, and the number of changed scenarios reviewed.
+`comment` posts one "Visual review" comment with both reviewers' verdicts side by side, the critic's items, and the number of scenarios reviewed.
 
-**No follow-ups.** A reviewer concern, a disagreement or a critic item is fixed in the pull request that caused it, or dropped. Never file it as a follow-up, a tracker entry or a new issue. If a finding is a real defect that this pull request did not cause and cannot reasonably fix, say so in the comment; the owner decides whether it becomes work.
+## 5. Act on the findings
 
-## 5. Merge on the hard gates
-
-Visual review is done when its comment is posted. The pull request merges when the hard gates pass, whatever the reviewers or the critic said.
+Compare each finding with the scenario's design board. Fix the ones where the build is wrong against the board, in one pull request that closes the ticket the finding belongs to. Drop the rest. Never file a finding as a follow-up, a tracker entry or a new issue; if one needs a product decision, ask the owner.

@@ -207,6 +207,8 @@ You do NOT have the option to:
 - Re-run and hope it passes. If it failed once, understand why before re-running.
 - Treat a passing focused check as a substitute for a required hosted check.
 
+A failure your diff did not cause still gets fixed; it is never skipped. Prove it is pre-existing by reproducing it on `main`, then fix it as a separate commit in the same PR when the fix is small. CI is the scarce resource, so do not open another PR for it, and do not file a follow-up issue. If the fix is not small, stop and report the reproduction to the owner; do not grow the feature PR into a test-stability project.
+
 Read `docs/agents/validation.md` for `make lint`, `make done`, expected one-time build costs, Swift harness tests, the first-diff-before-advisors rule, bug hunting, the Elixir craftsmanship review, and the acceptance reviewer flow.
 
 ### Elixir Testing
@@ -333,4 +335,4 @@ When adding chrome data (diagnostic counts, indent info, selection size, etc.), 
 - **New or modified agent tool:** `docs/recipes/new-agent-tool.md`
 - **New render command:** `docs/recipes/new-render-command.md`
 - **New tree-sitter grammar:** `docs/recipes/new-grammar.md`
-- **A change that moves a storyboard render:** accept it with `design/tools/storyboard/renders.py promote` ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)), then run the visual review before marking the PR ready: `docs/recipes/visual-review.md`
+- **A change that moves a storyboard render:** accept it with `design/tools/storyboard/renders.py promote` ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`

@@ -1,6 +1,6 @@
 # Visual review rubric
 
-A pull request that changes how a scenario looks is checked twice. The hard gates decide whether it merges: the semantic checks of the storyboard factory, the conformance transcripts, the snapshots, the render baselines and the layout audit. Visual review catches what those cannot see: a surface that is measured correctly and still reads badly, or one that tells a different story on each frontend. It never blocks a merge. What it raises is fixed in that pull request or dropped.
+A change to how a scenario looks is checked twice. The hard gates decide whether it merges: the semantic checks of the storyboard factory, the conformance transcripts, the snapshots, the render baselines and the layout audit. Visual review catches what those cannot see: a surface that is measured correctly and still reads badly, or one that tells a different story on each frontend. It never blocks a merge. What it raises is fixed in that pull request or dropped.
 
 This page is the fixed rubric the reviewer agents and the polish critic apply. The procedure that runs them is in [Run the visual review](https://github.com/jsmestad/minga/blob/main/docs/recipes/visual-review.md).
 
@@ -56,13 +56,13 @@ Each reviewer returns one line per changed scenario:
 {"scenario": "edit.whichkey.leader", "reviewer": "structure-1", "verdict": "pass", "notes": "..."}
 ```
 
-`verdict` is `pass` or `concern`. `notes` names the frontend, theme, size and part, and the rubric question it fails ("Structure 3, words"). Each critic round returns a list:
+`verdict` is `pass` or `concern`. `notes` names the frontend, theme, size and part, and the rubric question it fails ("Structure 3, words"). The critic returns a list:
 
 ```json
 {"scenario": "edit.whichkey.leader", "part": "whichKey.entry", "issue": "...", "suggested": "row pitch 24 pt (anatomy: which-key entry pitch)"}
 ```
 
-The implementer fixes the items it accepts and records a reason for each it declines. The loop stops after a round with no items, after a round in which every item was declined (nothing changed, so there is nothing new to critique), or after three rounds.
+The critic runs once. Items where the build is wrong against the board get fixed; the rest are dropped.
 
 ## What happens to a concern
 

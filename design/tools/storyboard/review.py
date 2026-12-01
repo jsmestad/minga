@@ -14,7 +14,7 @@ the storyboard; see docs/recipes/visual-review.md. This script does the mechanic
 
 Findings are fixed in the pull request or dropped. Nothing is filed as a follow-up.
 
-It refuses a record that misses a changed scenario or a reviewer's verdict, or has more than three critic rounds.
+It refuses a record that misses a changed scenario or a reviewer's verdict, or has more than one critic round.
 When the run has no macOS renders (no macOS input changed), review.json says so and the inputs are TUI only.
 
 A review record is JSON ("note" is optional and heads the comment, for example items fixed before review):
@@ -200,8 +200,8 @@ def validate(record, review=None):
         problems += [f"{sid}: verdict {v.get('verdict')!r} is not pass or concern" for v in verdicts
                      if v.get("verdict") not in ("pass", "concern")]
     rounds = record.get("critic", [])
-    if len(rounds) > 3:
-        problems.append(f"{len(rounds)} critic rounds; the loop stops after three")
+    if len(rounds) > 1:
+        problems.append(f"{len(rounds)} critic rounds; the critic runs once")
     problems += [f"critic item status {i.get('status')!r} is not fixed, declined or open"
                  for r in rounds for i in r.get("items", []) if i.get("status") not in ("fixed", "declined", "open")]
     if problems:

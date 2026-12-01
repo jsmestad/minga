@@ -52,8 +52,8 @@ class ReviewRecordTest(unittest.TestCase):
             review.validate(missing)
         with self.assertRaisesRegex(review.Failure, "differ from review.json"):
             review.validate(RECORD, {"scenarios": [{"id": "edit.plain"}]})
-        too_many = {**RECORD, "critic": [{"round": n, "items": []} for n in (1, 2, 3, 4)]}
-        with self.assertRaisesRegex(review.Failure, "stops after three"):
+        too_many = {**RECORD, "critic": [{"round": n, "items": []} for n in (1, 2)]}
+        with self.assertRaisesRegex(review.Failure, "the critic runs once"):
             review.validate(too_many)
 
 
