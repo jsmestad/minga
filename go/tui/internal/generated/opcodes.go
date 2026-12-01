@@ -4,7 +4,7 @@ package generated
 
 // ProtocolVersion is the wire-contract version the frontend exchanges with
 // the BEAM in the ready handshake. A mismatch yields an explicit protocol_error.
-const ProtocolVersion uint16 = 67
+const ProtocolVersion uint16 = 68
 
 const (
 	// Input
@@ -125,7 +125,6 @@ const (
 	OPGuiGitStatus              byte = 0x85
 	OPGuiAgentTranscript        byte = 0x86
 	OPGuiRequest                byte = 0x87
-	OPGuiAgentContext           byte = 0x88
 	OPGuiHoverAction            byte = 0x96
 	OPGuiConfigState            byte = 0x97
 	OPGuiMenuBar                byte = 0xAD
@@ -179,9 +178,6 @@ const (
 	GUIActionSpaceLeaderChord           byte = 0x22
 	GUIActionSpaceLeaderRetract         byte = 0x23
 	GUIActionFindPasteboardSearch       byte = 0x24
-	GUIActionAgentApprove               byte = 0x29
-	GUIActionAgentRequestChanges        byte = 0x2A
-	GUIActionAgentDismiss               byte = 0x2B
 	GUIActionFileTreeEditConfirm        byte = 0x2D
 	GUIActionFileTreeEditCancel         byte = 0x2E
 	GUIActionScrollToLine               byte = 0x2F

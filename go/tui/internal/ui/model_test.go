@@ -1841,18 +1841,15 @@ func TestAgentChatVisibleRendersAsMainBody(t *testing.T) {
 	}
 }
 
-func TestOverlayLinesRenderRemainingSemanticSurfaces(t *testing.T) {
-	// Every overlay surface is registry-placed now (#2281): a surface renders only
-	// when the BEAM emits its placement, so each case provides one.
-	model := New(60, 12, nil)
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiAgentContext: {AgentContext: protocol.AgentContext{Visible: true, Task: "Review diff", Status: 3, CanApprove: true, Progress: protocol.AgentProgress{ActiveAction: "Running shell", ToolCount: 2, FileCount: 1, ReviewHint: "Review: approve or reject changes"}, Todos: []protocol.AgentTodo{{Status: 1, Description: "Inspect files"}}}}}
-	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDAgentContext, Z: 260, HitKind: 8},
+func TestAgentChatLeavesWorkingStatusToModeline(t *testing.T) {
+	for _, width := range []int{80, 120} {
+		model := New(uint16(width), 24, nil)
+		chat := protocol.AgentChat{Visible: true, Status: 1, ModelName: "test:model", ThinkingLevel: "medium"}
+		body := ansi.Strip(strings.Join(model.renderAgentChatPanelWithLimit(chat, width, 20), "\n"))
+		if strings.Contains(body, "Working") || !strings.Contains(body, "History") || !strings.Contains(body, "thinking medium") {
+			t.Fatalf("%d columns: keep conversation controls and settings, without duplicating the modeline state: %q", width, body)
+		}
 	}
-	if got := strings.Join(model.overlayLines(), "\n"); !strings.Contains(got, generated.StateNeedsYou.Token().Word) || !strings.Contains(got, "Review diff") {
-		t.Fatalf("agent context overlay missing content: %q", got)
-	}
-
 }
 
 func TestSplitSeparatorsRenderOnContent(t *testing.T) {

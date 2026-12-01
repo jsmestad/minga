@@ -836,14 +836,7 @@ public struct ContentView<EditorSurface: View>: View {
         metrics: GUIFramePresentationMetrics
     ) -> some View {
         VStack(spacing: 0) {
-            if input.agentContextBarState.visible {
-                AgentContextBar(
-                    state: input.agentContextBarState,
-                    onReview: { action in
-                        sendAction?(FrontendActionComposition.outbound(action))
-                    }
-                )
-            } else {
+            if !input.agentChatState.visible {
                 BreadcrumbBar(
                     state: input.breadcrumbState,
                     sendAction: translatedAction(FrontendActionComposition.outbound)

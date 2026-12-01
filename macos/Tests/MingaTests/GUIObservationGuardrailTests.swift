@@ -27,7 +27,6 @@ struct GUIObservationGuardrailTests {
         "Sources/AppState.swift#AppState": "application-owned observable state",
         "Sources/Extensions/FrontendExtensionRuntime.swift#FrontendExtensionRuntimeRegistry": "extension registry observable state",
         "Sources/Views/Agent/AgentChatState.swift#AgentChatState": "protocol presentation owner",
-        "Sources/Views/Agent/AgentContextBarState.swift#AgentContextBarState": "protocol presentation owner",
         "Sources/Views/Agent/AgentHelpState.swift#AgentHelpState": "protocol presentation owner",
         "Sources/Views/Agent/AgentQueueState.swift#AgentQueueState": "protocol presentation owner",
         "Sources/Views/Agent/SubagentPeekView.swift#SubagentPeekState": "protocol presentation owner",

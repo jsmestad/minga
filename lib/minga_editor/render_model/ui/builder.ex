@@ -4,7 +4,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias Minga.Buffer
   alias MingaEditor.Frontend.Emit.Context
   alias MingaEditor.RenderModel.UI.AgentChatBuilder
-  alias MingaEditor.RenderModel.UI.AgentContextBuilder
   alias MingaEditor.RenderModel.UI.QueueBuilder
   alias MingaEditor.RenderModel.UI.AgentHelpBuilder
   alias MingaEditor.RenderModel.UI.BottomPanelBuilder
@@ -62,7 +61,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
       notifications: NotificationsBuilder.build(ctx.intent.frame.notifications),
       search_state: SearchStateBuilder.build(ctx.workspace.search),
       git_status: build_git_status(ctx),
-      agent_context: AgentContextBuilder.build(ctx),
       status_bar: build_status_bar(sb_data, ctx),
       observatory: ObservatoryBuilder.build(ctx.intent.frame.shell_state),
       tab_bar: TabBarBuilder.build(ctx),

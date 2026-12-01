@@ -119,7 +119,6 @@ type ChromePayload struct {
 	Extensions          ExtensionPanel
 	Sidebars            Sidebars
 	Observatory         Observatory
-	AgentContext        AgentContext
 	AgentChat           AgentChat
 	AgentHelp           AgentHelp
 	AgentQueue          generated.GuiAgentQueueFields

@@ -32,7 +32,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiSplitSeparators:        "gui_split_separators",
 	OPGuiGitStatus:              "gui_git_status",
 	OPGuiAgentTranscript:        "gui_agent_transcript",
-	OPGuiAgentContext:           "gui_agent_context",
 	OPClipboardWrite:            "clipboard_write",
 	OPGuiIndentGuides:           "gui_indent_guides",
 	OPGuiFileTree:               "gui_file_tree",

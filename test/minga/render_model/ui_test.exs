@@ -13,7 +13,6 @@ defmodule Minga.RenderModel.UITest do
       assert ui.notifications == nil
       assert ui.search_state == nil
       assert ui.git_status == nil
-      assert ui.agent_context == nil
       assert ui.status_bar == nil
       assert ui.observatory == nil
       assert ui.tab_bar == nil

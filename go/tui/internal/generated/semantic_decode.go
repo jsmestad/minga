@@ -1086,23 +1086,6 @@ func DecodeWhichKeyEntry(data []byte, offset int, windowEnd int) (WhichKeyEntry,
 	}, pos, nil
 }
 
-func DecodeAgentTodo(data []byte, offset int, windowEnd int) (AgentTodo, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "status"); err != nil {
-		return AgentTodo{}, offset, err
-	}
-	status := data[pos]
-	pos++
-	description, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return AgentTodo{}, offset, err
-	}
-	return AgentTodo{
-		Status:      status,
-		Description: description,
-	}, pos, nil
-}
-
 func DecodeTasksDrawerCount(data []byte, offset int, windowEnd int) (TasksDrawerCount, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "state"); err != nil {
@@ -3824,89 +3807,6 @@ func DecodeGuiBottomPanelFields(data []byte, offset int, windowEnd int) (GuiBott
 	pos++
 	return GuiBottomPanelFields{
 		Visible: visible,
-	}, pos, nil
-}
-
-// Command field decoder for gui_agent_context
-
-func DecodeGuiAgentContextFields(data []byte, offset int, windowEnd int) (GuiAgentContextFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+2, "payload_len"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	payloadLen := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+1, "visible"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	visible := data[pos]
-	pos++
-	task, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	if err := decodeRequireWindow(windowEnd, pos+8, "dispatch_timestamp"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	dispatchTimestamp := decodeU64(data, pos)
-	pos += 8
-	if err := decodeRequireWindow(windowEnd, pos+1, "status"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	status := data[pos]
-	pos++
-	if err := decodeRequireWindow(windowEnd, pos+1, "can_approve"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	canApprove := data[pos]
-	pos++
-	activeAction, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	if err := decodeRequireWindow(windowEnd, pos+2, "tool_count"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	toolCount := decodeU16(data, pos)
-	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+2, "file_count"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	fileCount := decodeU16(data, pos)
-	pos += 2
-	reviewHint, pos, err := decodeString16Window(data, pos, windowEnd)
-	if err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	if err := decodeRequireWindow(windowEnd, pos+1, "todos count"); err != nil {
-		return GuiAgentContextFields{}, offset, err
-	}
-	todosCount := int(data[pos])
-	pos += 1
-	if todosCount < 0 || todosCount > (windowEnd-pos)/3 {
-		return GuiAgentContextFields{}, offset, fmt.Errorf("todos count exceeds decode window")
-	}
-	todos := make([]AgentTodo, 0, todosCount)
-	for i := 0; i < todosCount; i++ {
-		item, nextPos, err := DecodeAgentTodo(data, pos, windowEnd)
-		if err != nil {
-			return GuiAgentContextFields{}, offset, err
-		}
-		pos = nextPos
-		todos = append(todos, item)
-	}
-	return GuiAgentContextFields{
-		PayloadLen:        payloadLen,
-		Visible:           visible,
-		Task:              task,
-		DispatchTimestamp: dispatchTimestamp,
-		Status:            status,
-		CanApprove:        canApprove,
-		ActiveAction:      activeAction,
-		ToolCount:         toolCount,
-		FileCount:         fileCount,
-		ReviewHint:        reviewHint,
-		Todos:             todos,
 	}, pos, nil
 }
 

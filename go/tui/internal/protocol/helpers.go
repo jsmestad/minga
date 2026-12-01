@@ -141,8 +141,6 @@ func opcodeName(opcode byte) string {
 		return "extension overlay"
 	case generated.OPGuiObservatory:
 		return "observatory"
-	case generated.OPGuiAgentContext:
-		return "agent context"
 	case generated.OPGuiAgentChat:
 		return "agent chat"
 	case generated.OPGuiAgentHelp:

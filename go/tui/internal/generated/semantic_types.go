@@ -464,11 +464,6 @@ type WhichKeyEntry struct {
 	PlatformKey string
 }
 
-type AgentTodo struct {
-	Status      uint8
-	Description string
-}
-
 type TasksDrawerCount struct {
 	State uint8
 	Count uint16
@@ -990,20 +985,6 @@ type GuiGitStatusFields struct {
 
 type GuiBottomPanelFields struct {
 	Visible uint8
-}
-
-type GuiAgentContextFields struct {
-	PayloadLen        uint16
-	Visible           uint8
-	Task              string
-	DispatchTimestamp uint64
-	Status            uint8
-	CanApprove        uint8
-	ActiveAction      string
-	ToolCount         uint16
-	FileCount         uint16
-	ReviewHint        string
-	Todos             []AgentTodo
 }
 
 type GuiGutterSepFields struct {

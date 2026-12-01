@@ -343,13 +343,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     route_panel_action_to_extension(state, ext_name, action_name, context)
   end
 
-  defp dispatch_action(state, :agent_approve), do: dispatch_to_active_shell(state, :agent_approve)
-
-  defp dispatch_action(state, :agent_request_changes),
-    do: dispatch_to_active_shell(state, :agent_request_changes)
-
-  defp dispatch_action(state, :agent_dismiss), do: dispatch_to_active_shell(state, :agent_dismiss)
-
   # Agent-chat pin intents (#2654 slice 2). A frontend that owns its transcript
   # scroll locally reports crossing the bottom threshold; the BEAM tracks the
   # pin flag as the authority without moving the offset, so a round-trip

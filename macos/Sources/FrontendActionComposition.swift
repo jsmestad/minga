@@ -69,14 +69,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: AgentContextBar.ReviewAction) -> OutboundAction {
-        switch action {
-        case .approve: .agentApprove
-        case .requestChanges: .agentRequestChanges
-        case .dismiss: .agentDismiss
-        }
-    }
-
     public static func outbound(_ action: WorkspaceHeaderView.Action) -> OutboundAction {
         switch action {
         case .executeCommand(let name): .executeCommand(name: name)

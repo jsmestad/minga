@@ -53,7 +53,7 @@ opcode(1) + payload_length(2, big-endian) + payload(payload_length)
 
 This allows old frontends to skip unknown opcodes without crashing. When a frontend encounters an unrecognized opcode >= 0x90, it reads the 2-byte length, advances past the payload, and continues decoding the rest of the batch.
 
-Opcodes below 0x90 generally do NOT include a length prefix and retain their existing positional wire format. The explicit exceptions are `0x86 gui_agent_transcript`, which carries a 32-bit length-prefixed payload (`len32`) because the resident transcript can exceed 64KB, `0x87 gui_request`, which carries a 16-bit length-prefixed native request, and `0x88 gui_agent_context`, which carries a 16-bit length-prefixed payload for compatibility with its expanded activity fields. These opcodes occupy legacy slots but self-describe their length so a frontend that recognizes the opcode can size and skip them; the schema's generated `command_size` sizes them from their declared framing. If a frontend encounters an *unknown* opcode below 0x90, it cannot determine the message size and must abort decoding. Known 0x90+ opcodes may document a wider envelope when the payload can exceed 64KB, as `clipboard_write` and `gui_file_tree` do.
+For known opcodes, the generated `command_size` uses the framing declared in the schema. For example, `0x80 gui_window_content` and `0x86 gui_agent_transcript` use 32-bit lengths, while `0x87 gui_request` uses a 16-bit length. An unknown opcode below 0x90 has no reliable size; stop decoding the batch. Known opcodes at or above 0x90 may also declare a wider envelope for payloads larger than 64 KB, as `clipboard_write` and `gui_file_tree` do.
 
 The BEAM-side encoder must use a documented length-prefixed envelope for all new opcodes (0x90+). Currently defined 0x90+ opcodes:
 
@@ -406,7 +406,7 @@ Parser status: 0=available, 1=unavailable, 2=restarting
 
 Agent status: 0=idle, 1=thinking, 2=tool_executing, 3=error, 4=plan, 5=approval_waiting, 6=needs_you, 7=stopped, 8=needs_review, 9=done
 
-The `[[agent_statuses]]` table in `docs/design_tokens.toml` owns these bytes and the state each one speaks as (thinking and tool_executing are Working; approval_waiting, needs_you and needs_review are Needs you; error is Failed; stopped is Stopped; done is Done; idle and plan show no state, because plan mode is reported whether or not a turn runs). Frontends name a status through the generated `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go), never with their own words, so the modeline, the workspace pill, the chat header and the activity card agree.
+The `[[agent_statuses]]` table in `docs/design_tokens.toml` maps these bytes to display states: thinking and tool_executing mean Working; approval_waiting, needs_you and needs_review mean Needs you; error means Failed; stopped means Stopped; done means Done. Idle and plan show no state because plan mode is reported independently of a running turn. Frontends use `SpineState(agentStatus:)` (Swift) and `generated.SpineStateForAgentStatus` (Go) so the workspace pill and modeline agree.
 
 Workspace kind: 0=manual, 1=agent. Workspace status uses the same values as agent status. Workspace flags: bit 0=attention, bit 1=closeable.
 
@@ -1309,29 +1309,6 @@ opcode(1) + payload_len(2) + request_id(4) + request_type(1) + suggested_path_le
 
 This command is an out-of-band lifecycle command. It is not retained or coalesced with render frames. The native frontend must suspend editor focus reclamation while the panel is open and restore the editor as first responder after acceptance or cancellation.
 
-### 0x88 — gui_agent_context
-
-Agent activity chrome for the native agent context bar. The BEAM owns the visible task, elapsed timestamp, approval state, progress summary, and the current todo plan snapshot.
-
-```
-opcode(1) + payload_len(2) + payload(payload_len)
-
-Payload:
-  visible(1) + task_len(2) + task(task_len) + dispatch_timestamp(8) + status(1) + can_approve(1)
-  + active_action_len(2) + active_action(active_action_len)
-  + tool_count(2) + file_count(2)
-  + review_hint_len(2) + review_hint(review_hint_len)
-  + todo_count(1) + todos...
-
-Per todo:
-  status(1) + description_len(2) + description(description_len)
-```
-
-`status`: 0 = idle, 1 = working, 2 = iterating, 3 = needs_you, 4 = done, 5 = errored, 6 = stopped (the user stopped the turn; drawn with the stopped state's word, glyph and role).
-`can_approve` is currently false. Tool decisions belong to request-bound `approval_tool_call` cards, not the context bar. A pending approval projects `status = needs_you` and names the waiting tool in `active_action`.
-`dispatch_timestamp` is Unix seconds, or zero when no dispatch timestamp is available. Do not display elapsed time for zero. `review_hint` is currently empty; Review and tool approval have separate controls.
-`todo_count` is the number of visible items in the Session-owned checklist snapshot. Each item status is 0 = pending, 1 = in progress, 2 = done, or 3 = blocked. A hidden context may omit the progress and checklist tail after `can_approve`; frontends must treat missing tail fields as empty progress and no checklist items for legacy compatibility.
-
 ### 0x98 — gui_workspaces
 
 Canonical workspace state for native frontends. This is the source of truth for workspace headers, active-workspace file tabs, badges, and workspace view mode. The old agent-group payload is gone; frontends should not infer workspace state from tab order or legacy agent-only lists.
@@ -1456,9 +1433,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x22 | space_leader_chord | codepoint(4) + modifiers(1) | Enter leader mode from a clean Space chord |
 | 0x23 | space_leader_retract | codepoint(4) + modifiers(1) | Retract a literal Space and enter leader mode |
 | 0x24 | find_pasteboard_search | direction(1) + text_len(2) + text(text_len) | Search from the macOS find pasteboard |
-| 0x29 | agent_approve | (empty) | Approve an agent change request |
-| 0x2A | agent_request_changes | (empty) | Request agent changes |
-| 0x2B | agent_dismiss | (empty) | Dismiss agent review UI |
 | 0x2D | file_tree_edit_confirm | edit_token(4) + text_len(2) + text(text_len) | Confirm the matching admitted file tree inline edit |
 | 0x2E | file_tree_edit_cancel | (empty) | Cancel file tree inline edit |
 | 0x2F | scroll_to_line | window_id(2) + generation(8) + line(4) | Scroll the named window without changing focus |

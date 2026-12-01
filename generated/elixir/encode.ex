@@ -595,17 +595,6 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
-  @spec encode_agent_todo(map()) :: iodata()
-  def encode_agent_todo(model), do: encode_agent_todo(model, :agent_todo, [])
-
-  @spec encode_agent_todo(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_agent_todo(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:status | path], value, 255); <<value::8>> end).(Map.fetch!(model, :status)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:description | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :description)),
-    ]
-  end
-
   @spec encode_tasks_drawer_count(map()) :: iodata()
   def encode_tasks_drawer_count(model), do: encode_tasks_drawer_count(model, :tasks_drawer_count, [])
 
@@ -1739,26 +1728,6 @@ defmodule Minga.Protocol.Encode do
   defp encode_gui_bottom_panel(model, command, path) do
     [
       (fn value -> validate_uint!(command, [:visible | path], value, 255); <<value::8>> end).(Map.fetch!(model, :visible)),
-    ]
-  end
-
-  @spec encode_gui_agent_context(map()) :: iodata()
-  def encode_gui_agent_context(model), do: encode_gui_agent_context(model, :gui_agent_context, [])
-
-  @spec encode_gui_agent_context(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_agent_context(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:payload_len | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :payload_len)),
-      (fn value -> validate_uint!(command, [:visible | path], value, 255); <<value::8>> end).(Map.fetch!(model, :visible)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:task | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :task)),
-      (fn value -> validate_uint!(command, [:dispatch_timestamp | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :dispatch_timestamp)),
-      (fn value -> validate_uint!(command, [:status | path], value, 255); <<value::8>> end).(Map.fetch!(model, :status)),
-      (fn value -> validate_uint!(command, [:can_approve | path], value, 255); <<value::8>> end).(Map.fetch!(model, :can_approve)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:active_action | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :active_action)),
-      (fn value -> validate_uint!(command, [:tool_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :tool_count)),
-      (fn value -> validate_uint!(command, [:file_count | path], value, 65535); <<value::16>> end).(Map.fetch!(model, :file_count)),
-      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:review_hint | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :review_hint)),
-      (fn items -> count = Enum.count(items); validate_uint!(command, [:todos | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_agent_todo(value, command, [index | [:todos | path]]) end)] end).(Map.fetch!(model, :todos)),
     ]
   end
 

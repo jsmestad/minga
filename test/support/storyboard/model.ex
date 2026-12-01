@@ -25,7 +25,6 @@ defmodule Minga.Test.Storyboard.Model do
           | :agent_chat
           | :agent_queue
           | :subagent_peek
-          | :agent_activity
           | :empty_state
           | :bottom_panel
           | :edit_timeline
@@ -261,8 +260,6 @@ defmodule Minga.Test.Storyboard.Model do
       agent_chat: visible?(ui.agent_chat),
       agent_queue: visible?(ui.agent_queue),
       subagent_peek: match?(%{pane: pane} when not is_nil(pane), ui.subagent_peek),
-      # The Agent activity strip above the conversation: it shows while a task has something to report.
-      agent_activity: match?(%{visible: true}, ui.agent_context),
       empty_state: visible?(ui.empty_state),
       bottom_panel: visible?(ui.bottom_panel),
       edit_timeline: visible?(ui.edit_timeline),

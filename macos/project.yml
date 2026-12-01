@@ -50,8 +50,6 @@ targets:
         type: file
       - path: Sources/Renderer/ResidentRenderPreparation.swift
         type: file
-      - path: Sources/Protocol/AgentSurfaceTypes.swift
-        type: file
       - path: Sources/Protocol/DesignTokens.generated.swift
         type: file
       - path: Sources/Protocol/LatencyRecorder.swift
@@ -169,7 +167,6 @@ targets:
           - "Renderer/WindowContent.swift"
           - "Renderer/ResidentRowStore.swift"
           - "Renderer/ResidentRenderPreparation.swift"
-          - "Protocol/AgentSurfaceTypes.swift"
           - "Protocol/DesignTokens.generated.swift"
           - "Protocol/LatencyRecorder.swift"
           - "Protocol/RenderPerformanceGate.swift"
@@ -353,7 +350,6 @@ targets:
           - "Renderer/WindowContent.swift"
           - "Renderer/ResidentRowStore.swift"
           - "Renderer/ResidentRenderPreparation.swift"
-          - "Protocol/AgentSurfaceTypes.swift"
           - "Protocol/DesignTokens.generated.swift"
           - "Protocol/LatencyRecorder.swift"
           - "Protocol/RenderPerformanceGate.swift"
@@ -485,7 +481,6 @@ targets:
           - "Renderer/WindowContent.swift"
           - "Renderer/ResidentRowStore.swift"
           - "Renderer/ResidentRenderPreparation.swift"
-          - "Protocol/AgentSurfaceTypes.swift"
           - "Protocol/DesignTokens.generated.swift"
           - "Protocol/LatencyRecorder.swift"
           - "Protocol/RenderPerformanceGate.swift"
@@ -571,7 +566,6 @@ targets:
           - "Renderer/WindowContent.swift"
           - "Renderer/ResidentRowStore.swift"
           - "Renderer/ResidentRenderPreparation.swift"
-          - "Protocol/AgentSurfaceTypes.swift"
           - "Protocol/DesignTokens.generated.swift"
           - "Protocol/LatencyRecorder.swift"
           - "Protocol/RenderPerformanceGate.swift"

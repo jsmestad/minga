@@ -945,9 +945,10 @@ defmodule MingaEditor.Frontend.ProtocolTest do
                Protocol.decode_event(<<0x07, 0x40, 8::16, 0::32, 1::8, 0::8, 1::16, 0xFF>>)
     end
 
-    test "unknown action type returns malformed" do
-      payload = <<0x07, 0xFF, 0, 0>>
-      assert {:error, :malformed} = Protocol.decode_event(payload)
+    test "unknown and retired action types return malformed" do
+      for payload <- [<<0x07, 0xFF, 0, 0>>, <<0x07, 0x29>>, <<0x07, 0x2A>>, <<0x07, 0x2B>>] do
+        assert {:error, :malformed} = Protocol.decode_event(payload)
+      end
     end
   end
 

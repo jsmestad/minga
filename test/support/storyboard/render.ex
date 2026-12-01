@@ -303,12 +303,9 @@ defmodule Minga.Test.Storyboard.Render do
     :minibuffer,
     :agent_chat,
     :subagent_peek,
-    :agent_activity,
     :task_review
   ]
 
-  # On macOS the activity strip replaces the breadcrumb. The row count can change
-  # when the strip is combined with other chrome, including a drawer without chat.
   @native_below %{
     macos: [
       :file_tree,

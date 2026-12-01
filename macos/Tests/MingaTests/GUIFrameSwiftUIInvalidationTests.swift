@@ -247,7 +247,7 @@ private struct ObservationOwnerProbeMatrix: View {
     let sidebar: SidebarHostState
     let completion: CompletionState
     let picker: PickerState
-    let agentContext: AgentContextBarState
+    let agentChat: AgentChatState
     let extensionOverlay: ExtensionOverlayState
     let extensionRuntime: FrontendExtensionRuntimeRegistry
     let gitStatus: GitStatusState
@@ -262,7 +262,7 @@ private struct ObservationOwnerProbeMatrix: View {
             ObservationOwnerProbe(point: .sidebar, owner: sidebar, materialize: { $0.activeId }, recorder: recorder)
             ObservationOwnerProbe(point: .editorOverlay, owner: completion, materialize: { $0.content?.items.first?.label ?? "" }, recorder: recorder)
             ObservationOwnerProbe(point: .windowOverlay, owner: picker, materialize: { $0.items.first?.label ?? "" }, recorder: recorder)
-            ObservationOwnerProbe(point: .agent, owner: agentContext, materialize: { $0.task }, recorder: recorder)
+            ObservationOwnerProbe(point: .agent, owner: agentChat, materialize: { $0.model }, recorder: recorder)
             ObservationOwnerProbe(point: .extensionOverlay, owner: extensionOverlay, materialize: { $0.entries.first?.content ?? "" }, recorder: recorder)
             ObservationOwnerProbe(point: .extensionRuntime, owner: extensionRuntime, materialize: { $0.activeExtensionIDs.joined(separator: ",") }, recorder: recorder)
             ObservationOwnerProbe(point: .gitStatus, owner: gitStatus, materialize: { "\($0.snapshot.branchName)|\($0.totalCount)" }, recorder: recorder)
@@ -675,7 +675,7 @@ struct GUIFrameSwiftUIInvalidationTests {
         let sidebar = SidebarHostState()
         let completion = CompletionState()
         let picker = PickerState()
-        let agentContext = AgentContextBarState()
+        let agentChat = AgentChatState()
         let extensionOverlay = ExtensionOverlayState()
         let extensionRuntime = FrontendExtensionRuntimeRegistry()
         let gitStatus = GitStatusState()
@@ -690,7 +690,7 @@ struct GUIFrameSwiftUIInvalidationTests {
             sidebar: sidebar,
             completion: completion,
             picker: picker,
-            agentContext: agentContext,
+            agentChat: agentChat,
             extensionOverlay: extensionOverlay,
             extensionRuntime: extensionRuntime,
             gitStatus: gitStatus,
@@ -752,16 +752,8 @@ struct GUIFrameSwiftUIInvalidationTests {
                 rawItems: [Self.pickerItem(label: "pick-me")]
             )
         }
-        await expectOnlyOwnerProbeUpdate(.agent, value: "review the diff", recorder: recorder) {
-            agentContext.update(
-                visible: true,
-                task: "review the diff",
-                dispatchTimestamp: Date(),
-                status: .idle,
-                canApprove: false,
-                progress: .init(activeAction: "", toolCount: 0, fileCount: 0, reviewHint: ""),
-                todos: []
-            )
+        await expectOnlyOwnerProbeUpdate(.agent, value: "preview-model", recorder: recorder) {
+            agentChat.model = "preview-model"
         }
         await expectOnlyOwnerProbeUpdate(.extensionOverlay, value: "extension-content", recorder: recorder) {
             extensionOverlay.update([Self.extensionOverlay(content: "extension-content")])
@@ -930,7 +922,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             .deletingLastPathComponent()
         let owners: [(name: String, path: String, ignored: Set<String>)] = [
             ("AgentChatState", "Sources/Views/Agent/AgentChatState.swift", []),
-            ("AgentContextBarState", "Sources/Views/Agent/AgentContextBarState.swift", []),
             ("BottomPanelState", "Sources/Views/EditorChrome/BottomPanelState.swift", []),
             ("EmptyStateState", "Sources/Views/EditorChrome/EmptyStateState.swift", []),
             ("SearchState", "Sources/Views/EditorChrome/SearchState.swift", []),
@@ -997,7 +988,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             "@ObservationIgnored public var announce: @MainActor (String) -> Void = { message in": "callback",
         ]
         let allowedIgnoredReasons: Set<String> = ["task", "callback", "clock", "cache", "decoder", "builder", "dependency"]
-        #expect(owners.count == 30)
         #expect(Set(owners.flatMap(\.ignored)) == Set(ignoredReasons.keys))
         #expect(Set(ignoredReasons.values).isSubset(of: allowedIgnoredReasons))
 

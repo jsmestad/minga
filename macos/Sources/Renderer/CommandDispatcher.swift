@@ -1222,11 +1222,6 @@ final class CommandDispatcher {
             guiState.workspaceState.install(snapshot)
             guiState.tabBarState.install(snapshot)
 
-
-        case .guiAgentContext(let visible, let task, let dispatchTimestamp, let status, let canApprove, let progress, let todos):
-            guiState.agentContextBarState.update(visible: visible, task: task, dispatchTimestamp: dispatchTimestamp,
-                                                  status: status, canApprove: canApprove, progress: progress, todos: todos)
-
         case .guiIndentGuides:
             // Indent guides are owned by the committed snapshot's surfaces; the
             // freeze builds them from staged state and publication never mirrors

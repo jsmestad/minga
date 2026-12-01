@@ -486,72 +486,15 @@ struct ProtocolDecoderTests {
         #expect(generation == 9)
     }
 
-    @Test("Decode framed gui_agent_context payload")
-    func decodeFramedGuiAgentContext() throws {
-        let dispatchTimestamp = Date(timeIntervalSince1970: 1_705_314_000)
-        var body = Data([1])
-        appendWireString16(&body, "Review diff")
-        appendWireU64(&body, UInt64(dispatchTimestamp.timeIntervalSince1970))
-        body.append(3)
-        body.append(1)
-        appendWireString16(&body, "Running shell")
-        appendWireU16(&body, 2)
-        appendWireU16(&body, 1)
-        appendWireString16(&body, "Review: approve or reject changes")
-        body.append(1)
-        body.append(1)
-        appendWireString16(&body, "Inspect files")
-
-        var payload = Data()
-        appendWireU16(&payload, UInt16(body.count))
-        payload.append(body)
-
-        var data = Data([OP_GUI_AGENT_CONTEXT])
-        data.append(payload)
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-        guard case .guiAgentContext(let visible, let task, let decodedTimestamp, let status, let canApprove, let progress, let todos) = cmd else {
-            Issue.record("Expected .guiAgentContext, got \(String(describing: cmd))")
-            return
+    @Test("The retired agent context opcode fails closed")
+    func retiredAgentContextOpcodeIsRejected() throws {
+        let retiredOpcode: UInt8 = 0x88
+        do {
+            _ = try decodeCommand(data: Data([retiredOpcode, 0, 0]), offset: 0)
+            Issue.record("Retired agent context opcode decoded instead of failing closed")
+        } catch ProtocolDecodeError.unknownOpcode(let opcode) {
+            #expect(opcode == retiredOpcode)
         }
-
-        #expect(visible)
-        #expect(task == "Review diff")
-        #expect(decodedTimestamp == dispatchTimestamp)
-        #expect(status == .needsYou)
-        #expect(canApprove)
-        #expect(progress.activeAction == "Running shell")
-        #expect(progress.toolCount == 2)
-        #expect(progress.fileCount == 1)
-        #expect(progress.reviewHint == "Review: approve or reject changes")
-        #expect(todos.count == 1)
-        #expect(todos[0].status == 1)
-        #expect(todos[0].description == "Inspect files")
-    }
-
-    @Test("Decode legacy gui_agent_context payload")
-    func decodeLegacyGuiAgentContext() throws {
-        let dispatchTimestamp = Date(timeIntervalSince1970: 1_705_314_100)
-        var data = Data([OP_GUI_AGENT_CONTEXT, 1])
-        appendWireString16(&data, "Legacy diff")
-        appendWireU64(&data, UInt64(dispatchTimestamp.timeIntervalSince1970))
-        data.append(4)
-        data.append(1)
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-        guard case .guiAgentContext(let visible, let task, let decodedTimestamp, let status, let canApprove, _, let todos) = cmd else {
-            Issue.record("Expected .guiAgentContext, got \(String(describing: cmd))")
-            return
-        }
-
-        #expect(visible)
-        #expect(task == "Legacy diff")
-        #expect(decodedTimestamp == dispatchTimestamp)
-        #expect(status == .done)
-        #expect(canApprove)
-        #expect(todos.isEmpty)
     }
 
     @Test("Decode visible gui_empty_state project home frame")
@@ -1223,13 +1166,6 @@ struct ProtocolEncoderTests {
 
 @Suite("Frontend Action Composition")
 struct FrontendActionCompositionTests {
-    @Test("agent review actions map exhaustively")
-    func agentReviewActionsMapExhaustively() {
-        #expect(FrontendActionComposition.outbound(AgentContextBar.ReviewAction.approve) == .agentApprove)
-        #expect(FrontendActionComposition.outbound(AgentContextBar.ReviewAction.requestChanges) == .agentRequestChanges)
-        #expect(FrontendActionComposition.outbound(AgentContextBar.ReviewAction.dismiss) == .agentDismiss)
-    }
-
     @Test("consumer actions map semantic values at composition")
     func consumerActionsMapAtComposition() {
         #expect(FrontendActionComposition.outbound(AgentChatView.Action.agentToolToggle(messageID: 9)) == .agentToolToggle(messageID: 9))

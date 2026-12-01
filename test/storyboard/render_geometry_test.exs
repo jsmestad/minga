@@ -35,11 +35,10 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {target(:tui, "80x24"), [:empty_state], {80, 23}},
       {mac, [:minibuffer], {177, 39}},
       {mac, [:tasks_drawer], {177, 31}},
-      {mac, [:tasks_drawer, :agent_activity], {177, 31}},
+      {mac, [:tasks_drawer, :agent_chat], {179, 31}},
       {mac, [:tasks_drawer, :minibuffer], {177, 26}},
       {mac, [:task_review], {177, 45}},
-      {mac, [:agent_activity, :task_review], {177, 43}},
-      {mac, [:minibuffer, :agent_activity, :task_review], {177, 39}},
+      {mac, [:minibuffer, :task_review], {177, 40}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}
     ]
 
@@ -54,16 +53,15 @@ defmodule Minga.Storyboard.RenderGeometryTest do
   end
 
   test "the conversation carries the composer's fit on macOS, and only there" do
-    for surfaces <- [[:agent_chat], [:agent_chat, :agent_activity]] do
-      fitted = Render.fitted_target(target(:macos, "1440"), %Model{ui: nil, surfaces: surfaces})
+    fitted =
+      Render.fitted_target(target(:macos, "1440"), %Model{ui: nil, surfaces: [:agent_chat]})
 
-      assert fitted.prompt_fit == {173, 8}
+    assert fitted.prompt_fit == {173, 8}
 
-      assert Render.transcript("s", Map.put(fitted, :theme, :astrodark), [])["prompt"] == %{
-               "cols" => 173,
-               "rows" => 8
-             }
-    end
+    assert Render.transcript("s", Map.put(fitted, :theme, :astrodark), [])["prompt"] == %{
+             "cols" => 173,
+             "rows" => 8
+           }
 
     tui = target(:tui, "120x40")
     assert Render.fitted_target(tui, %Model{ui: nil, surfaces: [:agent_chat]}).prompt_fit == nil

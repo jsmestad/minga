@@ -483,28 +483,6 @@ type ObservatoryNode struct {
 	Reductions      uint32
 }
 
-type AgentContext struct {
-	Visible    bool
-	Task       string
-	Timestamp  uint64
-	Status     byte
-	CanApprove bool
-	Progress   AgentProgress
-	Todos      []AgentTodo
-}
-
-type AgentProgress struct {
-	ActiveAction string
-	ToolCount    uint16
-	FileCount    uint16
-	ReviewHint   string
-}
-
-type AgentTodo struct {
-	Status      byte
-	Description string
-}
-
 type ReviewFreshness byte
 
 const (

@@ -177,9 +177,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_which_key_back Opcodes.gui_action_which_key_back()
   @gui_action_space_leader_retract Opcodes.gui_action_space_leader_retract()
   @gui_action_find_pasteboard_search Opcodes.gui_action_find_pasteboard_search()
-  @gui_action_agent_approve Opcodes.gui_action_agent_approve()
-  @gui_action_agent_request_changes Opcodes.gui_action_agent_request_changes()
-  @gui_action_agent_dismiss Opcodes.gui_action_agent_dismiss()
   @gui_action_file_tree_edit_confirm Opcodes.gui_action_file_tree_edit_confirm()
   @gui_action_file_tree_edit_cancel Opcodes.gui_action_file_tree_edit_cancel()
   @gui_action_scroll_to_line Opcodes.gui_action_scroll_to_line()
@@ -330,9 +327,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:space_leader_retract, codepoint :: non_neg_integer(),
              modifiers :: non_neg_integer()}
           | {:find_pasteboard_search, text :: String.t(), direction :: non_neg_integer()}
-          | :agent_approve
-          | :agent_request_changes
-          | :agent_dismiss
           | {:file_tree_drop, DropIntent.t()}
           | {:fold_toggle_at_line, window_id :: non_neg_integer(),
              generation :: non_neg_integer(), buffer_line :: non_neg_integer()}
@@ -1058,15 +1052,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
         <<direction::8, text_len::16, text::binary-size(text_len)>>
       ),
       do: {:ok, {:find_pasteboard_search, text, direction}}
-
-  def decode_gui_action(@gui_action_agent_approve, <<>>),
-    do: {:ok, :agent_approve}
-
-  def decode_gui_action(@gui_action_agent_request_changes, <<>>),
-    do: {:ok, :agent_request_changes}
-
-  def decode_gui_action(@gui_action_agent_dismiss, <<>>),
-    do: {:ok, :agent_dismiss}
 
   def decode_gui_action(
         @gui_action_scroll_to_line,

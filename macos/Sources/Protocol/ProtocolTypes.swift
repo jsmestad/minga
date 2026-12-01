@@ -2033,32 +2033,6 @@ public enum Wire {
 
     // MARK: - Edit timeline
 
-    public struct AgentProgress: Sendable, Equatable {
-        public let activeAction: String
-        public let toolCount: UInt16
-        public let fileCount: UInt16
-        public let reviewHint: String
-
-        public init(activeAction: String, toolCount: UInt16, fileCount: UInt16, reviewHint: String) {
-            self.activeAction = activeAction
-            self.toolCount = toolCount
-            self.fileCount = fileCount
-            self.reviewHint = reviewHint
-        }
-    }
-
-    public struct AgentTodo: Sendable, Identifiable, Equatable {
-        public let status: UInt8
-        public let description: String
-
-        public var id: String { "\(status):\(description)" }
-
-        public init(status: UInt8, description: String) {
-            self.status = status
-            self.description = description
-        }
-    }
-
     public struct TimelineEntry: Sendable, Identifiable {
         public var entryID: String
         public let index: UInt8

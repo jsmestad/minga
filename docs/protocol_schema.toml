@@ -107,7 +107,8 @@ version = "2.0.0"
 # protocol_version 65 removes the marking count from the gui_picker header, retires item flag bit 1, and adds picker key preview kind 3 for query completion.
 # protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
-protocol_version = 67
+# protocol_version 68 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
+protocol_version = 68
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -988,14 +989,6 @@ framing = "len16"
 
 [[opcodes]]
 category = "gui_semantic"
-name = "gui_agent_context"
-value = 0x88
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
-
-[[opcodes]]
-category = "gui_semantic"
 # Payload: valid(u8); when set, offer_id(u64) + actions(u8) + open_label(string16).
 name = "gui_hover_action"
 value = 0x96
@@ -1376,18 +1369,6 @@ value = 0x23
 [[gui_actions]]
 name = "find_pasteboard_search"
 value = 0x24
-
-[[gui_actions]]
-name = "agent_approve"
-value = 0x29
-
-[[gui_actions]]
-name = "agent_request_changes"
-value = 0x2A
-
-[[gui_actions]]
-name = "agent_dismiss"
-value = 0x2B
 
 [[gui_actions]]
 # Payload: edit_token(u32) + text(string16). The BEAM rejects a token that does
@@ -2378,13 +2359,6 @@ fields = [
 
 
 [[structures]]
-name = "agent_todo"
-fields = [
-  { name = "status", type = "u8" },
-  { name = "description", type = "string16" },
-]
-
-[[structures]]
 name = "tasks_drawer_count"
 fields = [
   { name = "state", type = "u8" },
@@ -3367,22 +3341,6 @@ fields = [
 opcode = "gui_bottom_panel"
 fields = [{ name = "visible", type = "u8" }]
 
-
-[[command_fields]]
-opcode = "gui_agent_context"
-fields = [
-  { name = "payload_len", type = "u16" },
-  { name = "visible", type = "u8" },
-  { name = "task", type = "string16" },
-  { name = "dispatch_timestamp", type = "u64" },
-  { name = "status", type = "u8" },
-  { name = "can_approve", type = "u8" },
-  { name = "active_action", type = "string16" },
-  { name = "tool_count", type = "u16" },
-  { name = "file_count", type = "u16" },
-  { name = "review_hint", type = "string16" },
-  { name = "todos", type = "counted_array", count_type = "u8", element = "agent_todo" },
-]
 
 [[command_fields]]
 opcode = "gui_gutter_sep"

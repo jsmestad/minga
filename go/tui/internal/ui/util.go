@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
 )
 
 func lineAt(lines []string, index int) string {
@@ -33,43 +32,6 @@ func agentMessagePrefix(kind byte) string {
 	default:
 		return "message"
 	}
-}
-
-// cardSpineState returns the design token state an agent context-card status shows, matching macOS CardStatus.spineState.
-// Idle and unknown statuses show no state; iterating shows the working state.
-func cardSpineState(status byte) (generated.SpineState, bool) {
-	switch status {
-	case 1, 2:
-		return generated.StateWorking, true
-	case 3:
-		return generated.StateNeedsYou, true
-	case 4:
-		return generated.StateDone, true
-	case 5:
-		return generated.StateFailed, true
-	case 6:
-		return generated.StateStopped, true
-	default:
-		return 0, false
-	}
-}
-
-// cardStatusLabel returns the word an agent context-card status is shown with, matching macOS CardStatus.label.
-// Every status that shows a state uses the state's design token word, so the card names it the way the modeline does; the rest read Idle.
-func cardStatusLabel(status byte) string {
-	if state, ok := cardSpineState(status); ok {
-		return state.Token().Word
-	}
-	return "Idle"
-}
-
-// cardStatusRole returns the colour role an agent context-card status is drawn in, matching macOS CardStatus.role.
-// Idle and unknown statuses use the waiting role.
-func cardStatusRole(status byte) generated.ColorRole {
-	if state, ok := cardSpineState(status); ok {
-		return state.Token().Role
-	}
-	return generated.ColorRoleWaiting
 }
 
 func levelName(level byte) string {

@@ -1303,9 +1303,7 @@ struct AgentChatViewTests {
         let texts = body.findAll(ViewInspectorQuery.text)
         let strings = texts.compactMap { try? $0.string() }
 
-        // Header shows model name and status
         #expect(strings.contains("claude-sonnet-4"))
-        #expect(strings.contains("Idle"))
         // NORMAL mode indicator shown in prompt border
         #expect(strings.contains("NORMAL"))
     }
@@ -2010,27 +2008,6 @@ struct PickerOverlayActivationTests {
 
 // MARK: - ViewInspector query helper
 
-@Suite("Agent Context Bar")
-struct AgentContextBarTests {
-    @Test("review buttons emit consumer-local actions")
-    @MainActor func reviewButtonsEmitLocalActions() throws {
-        let state = AgentContextBarState(visible: true, task: "Review", status: .done, canApprove: true)
-        let recorder = LocalActionRecorder<AgentContextBar.ReviewAction>()
-        let sut = AgentContextBar(state: state, onReview: recorder.handler)
-            .environment(\.themeColors, ThemeColors())
-        let buttons = try sut.inspect().findAll(ViewType.Button.self)
-        let approve = try #require(buttons.first { (try? $0.accessibilityLabel().string()) == "Approve" })
-        let requestChanges = try #require(buttons.first { (try? $0.accessibilityLabel().string()) == "Reject Changes" })
-        let dismiss = try #require(buttons.first { (try? $0.accessibilityLabel().string()) == "Dismiss" })
-
-        try approve.tap()
-        try requestChanges.tap()
-        try dismiss.tap()
-
-        #expect(recorder.actions == [.approve, .requestChanges, .dismiss])
-    }
-}
-
 /// Namespace for ViewInspector query types.
 enum ViewInspectorQuery {
     /// Finds all Text views in the hierarchy.
@@ -2086,13 +2063,15 @@ struct AgentToolOutcomeViewTests {
         #expect(size.height <= 24, "the step is \(size.height) pt tall")
     }
 
-    @Test("Waiting header announces approval instead of executing and has no progress spinner")
-    func waitingHeader() throws {
-        let state = AgentChatState(status: .approvalWaiting, model: "test")
+    @Test("A conversation keeps the model selector and leaves the state mark to the modeline",
+          arguments: [AgentStatus.approvalWaiting, .thinking])
+    func headerLeavesStatusToModeline(status: AgentStatus) throws {
+        let state = AgentChatState(status: status, model: "test")
         let header = AgentChatHeaderView(state: state, sendAction: nil)
             .environment(\.themeColors, ThemeColors())
         let body = try header.inspect()
-        #expect(body.findAll(ViewType.Text.self).contains { (try? $0.string()) == SpineState.needsYou.word })
+        #expect(body.findAll(ViewType.Text.self).contains { (try? $0.string()) == "test" })
+        #expect(body.findAll(StateMark.self).isEmpty)
         #expect(body.findAll(ViewType.ProgressView.self).isEmpty)
     }
 
@@ -2110,15 +2089,5 @@ struct AgentToolOutcomeViewTests {
             if text.contains(".environment(\\.motionPaused") { setters.insert(file.lastPathComponent) }
         }
         #expect(setters == captureHosts)
-    }
-
-    @Test("A working header draws the working mark of the state vocabulary, not a system spinner that ignores Reduce Motion and never lets a captured frame settle")
-    func workingHeaderDrawsTheWorkingMark() throws {
-        let state = AgentChatState(status: .thinking, model: "test")
-        let header = AgentChatHeaderView(state: state, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try header.inspect()
-        #expect(body.findAll(ViewType.ProgressView.self).isEmpty)
-        #expect(!body.findAll(StateMark.self).isEmpty)
     }
 }

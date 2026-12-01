@@ -177,8 +177,6 @@ enum PreviewRegistry {
         case "LatencyHUDEmpty":
             latencyHUDEmptyPreview()
         // BEGIN chrome migration preview cases
-        case "AgentContextBar":
-            migrationContextBarPreview()
         case "WorkspaceIconPicker":
             migrationWorkspaceIconPickerPreview()
         case "WorkspaceHeaderView":

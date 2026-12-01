@@ -227,8 +227,8 @@ public enum PreviewFixtures {
     }
 
     /// The Agent workspace shell from the live narrow-window check (#3926):
-    /// an active Agent workspace beside a manual one, no sidebar, the Agent
-    /// activity bar and the All Changes row. Callers populate the chat first.
+    /// an active Agent workspace beside a manual one, no sidebar, and the
+    /// All Changes row. Callers populate the chat first.
     public static func populateAgentWorkspace(_ gui: GUIState) {
         gui.sidebarHostState.update(activeId: "", sidebars: [])
         let snapshot = WorkspacePresentationSnapshot(
@@ -243,12 +243,6 @@ public enum PreviewFixtures {
         )
         gui.workspaceState.install(snapshot)
         gui.tabBarState.install(snapshot)
-        gui.agentContextBarState.update(
-            visible: true, task: "Agent activity", dispatchTimestamp: Date(timeIntervalSince1970: 0),
-            status: .idle, canApprove: false,
-            progress: Wire.AgentProgress(activeAction: "", toolCount: 0, fileCount: 4, reviewHint: ""),
-            todos: []
-        )
         let files: [Wire.TimelineFile] = ["lib/minga/editor.ex", "macos/Sources/Views/NotificationCenterView.swift"].map { path in
             Wire.TimelineFile(path: path, entryCount: 1, linesAdded: 12, linesRemoved: 3, reviewStatus: 0)
         }

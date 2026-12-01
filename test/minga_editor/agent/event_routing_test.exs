@@ -776,7 +776,6 @@ defmodule MingaEditor.Agent.EventRoutingTest do
       assert BufferProcess.content(state.workspace.buffers.active) ==
                String.duplicate("x", 100) <> "hello world"
 
-      assert Activity.file_count(state.workspace.agent_ui.view.activity) == 100
       timeline = state.workspace.agent_ui.view.edit_timeline
       assert length(EditTimeline.file_summaries(timeline)) == 100
 

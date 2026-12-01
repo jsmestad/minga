@@ -3,7 +3,6 @@ defmodule Minga.Frontend.Adapter.GUI do
 
   alias Minga.Frontend.Adapter.GUI.ActMenuEncoder
   alias Minga.Frontend.Adapter.GUI.AgentChatEncoder
-  alias Minga.Frontend.Adapter.GUI.AgentContextEncoder
   alias Minga.Frontend.Adapter.GUI.AgentHelpEncoder
   alias Minga.Frontend.Adapter.GUI.AgentQueueEncoder
   alias Minga.Frontend.Adapter.GUI.AgentTranscriptEncoder
@@ -57,7 +56,6 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:notifications, NotificationsEncoder},
     {:search_state, SearchStateEncoder},
     {:git_status, GitStatusEncoder},
-    {:agent_context, AgentContextEncoder},
     {:status_bar, StatusBarEncoder},
     {:observatory, ObservatoryEncoder},
     {:tab_bar, TabBarEncoder},

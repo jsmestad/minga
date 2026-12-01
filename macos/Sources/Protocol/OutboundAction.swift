@@ -176,9 +176,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case whichKeyBack(path: String)
     case spaceLeaderRetract(codepoint: UInt32, modifiers: UInt8)
     case findPasteboardSearch(text: String, direction: UInt8)
-    case agentApprove
-    case agentRequestChanges
-    case agentDismiss
     case chatScrolledAwayFromBottom
     case chatReturnedToBottom
     case scrollToLine(windowID: UInt16, generation: UInt64, line: UInt32)

@@ -44,7 +44,7 @@ public final class GUIState {
         observatoryState: observatoryState, breadcrumbState: breadcrumbState,
         statusBarState: statusBarState, feedbackState: feedbackState,
         agentChatState: agentChatState, bottomPanelState: bottomPanelState,
-        minibufferState: minibufferState, agentContextBarState: agentContextBarState,
+        minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
         diagnosticsDrawerState: diagnosticsDrawerState
@@ -115,7 +115,6 @@ public final class GUIState {
         hoverPopupState.hide()
         signatureHelpState.hide()
         floatPopupState.hide()
-        agentContextBarState.hide()
         editTimelineState.update(visible: false, viewingIndex: 0xFFFF, wireEntries: [], wireFiles: [], generation: 0)
         tasksDrawerState.hide()
         diagnosticsDrawerState.hide()
@@ -204,9 +203,6 @@ public final class GUIState {
     /// Float popup state (0x83).
     public let floatPopupState = FloatPopupState()
 
-    /// Agent context bar state (0x88).
-    public let agentContextBarState = AgentContextBarState()
-
     /// Edit timeline scrubber state.
     public let editTimelineState = EditTimelineState()
 
@@ -270,7 +266,6 @@ public final class ShellHostInput {
     public let agentChatState: AgentChatState
     public let bottomPanelState: BottomPanelState
     public let minibufferState: MinibufferState
-    public let agentContextBarState: AgentContextBarState
     public let editTimelineState: EditTimelineState
     public let extensionPanelState: ExtensionPanelState
     public let searchState: SearchState
@@ -287,7 +282,7 @@ public final class ShellHostInput {
         observatoryState: ObservatoryState, breadcrumbState: BreadcrumbState,
         statusBarState: StatusBarState, feedbackState: FeedbackState,
         agentChatState: AgentChatState, bottomPanelState: BottomPanelState,
-        minibufferState: MinibufferState, agentContextBarState: AgentContextBarState,
+        minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
         diagnosticsDrawerState: DiagnosticsDrawerState
@@ -306,7 +301,6 @@ public final class ShellHostInput {
         self.agentChatState = agentChatState
         self.bottomPanelState = bottomPanelState
         self.minibufferState = minibufferState
-        self.agentContextBarState = agentContextBarState
         self.editTimelineState = editTimelineState
         self.extensionPanelState = extensionPanelState
         self.searchState = searchState

@@ -79,8 +79,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 		chrome.Sidebars, chrome.Summary, chrome.Bytes = decodeSidebars(payload)
 	case generated.OPGuiObservatory:
 		chrome.Observatory, chrome.Summary, chrome.Bytes = decodeObservatory(payload)
-	case generated.OPGuiAgentContext:
-		chrome.AgentContext, chrome.Summary, chrome.Bytes = decodeAgentContext(payload)
 	case generated.OPGuiAgentChat:
 		chrome.AgentChat, chrome.Summary, chrome.Bytes = decodeAgentChat(payload)
 	case generated.OPGuiAgentHelp:

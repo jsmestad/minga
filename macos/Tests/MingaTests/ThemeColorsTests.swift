@@ -314,19 +314,6 @@ struct ThemeColorsSlotMappingTests {
         #expect(theme.stateColor(SpineState.needsYou) != theme.stateColor(SpineState.working))
     }
 
-    @Test("Context-card statuses show design token state words and roles")
-    func cardStatusTokens() {
-        #expect(CardStatus.needsYou.label == SpineState.needsYou.word)
-        #expect(CardStatus.errored.label == SpineState.failed.word)
-        #expect(CardStatus.stopped.label == SpineState.stopped.word)
-        #expect(CardStatus.stopped.role == SpineState.stopped.role)
-        #expect(CardStatus.done.role == SpineState.done.role)
-        #expect(CardStatus.iterating.spineState == .working)
-        #expect(CardStatus.iterating.label == SpineState.working.word)
-        #expect(CardStatus.idle.spineState == nil)
-        #expect(CardStatus.idle.role == .waiting)
-    }
-
     // MARK: - Batch application
 
     @Test("Multiple slots applied in one call all take effect")

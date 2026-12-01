@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 67
+  def protocol_version, do: 68
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -232,8 +232,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_agent_transcript, do: 0x86
   @spec gui_request() :: non_neg_integer()
   def gui_request, do: 0x87
-  @spec gui_agent_context() :: non_neg_integer()
-  def gui_agent_context, do: 0x88
   @spec gui_hover_action() :: non_neg_integer()
   def gui_hover_action, do: 0x96
   @spec gui_config_state() :: non_neg_integer()
@@ -341,12 +339,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_space_leader_retract, do: 0x23
   @spec gui_action_find_pasteboard_search() :: non_neg_integer()
   def gui_action_find_pasteboard_search, do: 0x24
-  @spec gui_action_agent_approve() :: non_neg_integer()
-  def gui_action_agent_approve, do: 0x29
-  @spec gui_action_agent_request_changes() :: non_neg_integer()
-  def gui_action_agent_request_changes, do: 0x2A
-  @spec gui_action_agent_dismiss() :: non_neg_integer()
-  def gui_action_agent_dismiss, do: 0x2B
   @spec gui_action_file_tree_edit_confirm() :: non_neg_integer()
   def gui_action_file_tree_edit_confirm, do: 0x2D
   @spec gui_action_file_tree_edit_cancel() :: non_neg_integer()

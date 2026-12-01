@@ -297,10 +297,7 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 					seq := model.lastCommittedSeq + 1
 					commands := []protocol.Command{beginFrame(seq, model.lastCommittedSeq)}
 					commands = append(commands, timelineChromeCommands(t, offered, rect)...)
-					commands = append(commands, mini, protocol.Command{Kind: protocol.CommandChrome, Chrome: protocol.ChromePayload{
-						Opcode:       generated.OPGuiAgentContext,
-						AgentContext: protocol.AgentContext{Visible: true, Status: 4, Task: "Activity belongs to native chrome", Progress: protocol.AgentProgress{FileCount: uint16(len(offered))}},
-					}})
+					commands = append(commands, mini)
 					if mode == "review" {
 						chat.Visible = false
 						commands = append(commands, reviewStatusCommand(t, &review),
@@ -325,9 +322,6 @@ func TestTimelineCommittedChromeKeepsComposedPromptAndReviewStationary(t *testin
 					model = updated.(Model)
 					if model.lastCommittedSeq != seq {
 						t.Fatalf("composed chrome frame %d rejected", seq)
-					}
-					if strings.Contains(model.View().Content, "Agent context") {
-						t.Fatal("unplaced compact context covers Agent workspace controls")
 					}
 				}
 				click := func(x, y int, want []byte) {

@@ -1,7 +1,7 @@
 {
   "baseline": "base checkout source line numbers, before token migration",
   "changedFiles": [
-    "Agent/AgentApprovalCard.swift", "Agent/AgentChatHeaderView.swift", "Agent/AgentChatView.swift", "Agent/AgentContextBar.swift", "Agent/AgentPromptView.swift", "Agent/AgentToolCallCard.swift",
+    "Agent/AgentApprovalCard.swift", "Agent/AgentChatHeaderView.swift", "Agent/AgentChatView.swift", "Agent/AgentPromptView.swift", "Agent/AgentToolCallCard.swift",
     "EditorChrome/BottomPanelView.swift", "EditorChrome/BreadcrumbBar.swift", "EditorChrome/EmptyStateView.swift", "EditorChrome/SearchQueryField.swift", "EditorChrome/SearchToolbar.swift", "EditorChrome/StatusBarView.swift", "EditorChrome/TabBarView.swift", "EditorChrome/WorkspaceHeaderView.swift", "EditorChrome/WorkspaceIconPicker.swift", "EditorChrome/WorkspaceIndicatorView.swift",
     "Extensions/ExtensionOverlayView.swift", "Extensions/ExtensionPanelView.swift",
     "Overlays/CompletionOverlay.swift", "Overlays/FloatPopupOverlay.swift", "Overlays/HoverPopupOverlay.swift", "Overlays/LatencyHUDOverlay.swift", "Overlays/MessagesContentView.swift", "Overlays/MinibufferView.swift", "Overlays/NotificationCenterView.swift", "Overlays/PickerOverlay.swift", "Overlays/PickerQueryField.swift", "Overlays/ProtocolErrorOverlay.swift", "Overlays/ResyncOverlay.swift", "Overlays/SignatureHelpOverlay.swift", "Overlays/WhichKeyOverlay.swift",
@@ -16,7 +16,6 @@
     "Sidebar/ActivityBar.swift", "Sidebar/FileTreeHeaderView.swift", "Sidebar/FileTreeRowView.swift", "Sidebar/GitStatusHeaderView.swift", "Sidebar/NativeSidebarKind.swift", "Sidebar/SidebarHeaderButton.swift"
   ],
   "supplementalPreviews": {
-    "AgentContextBar": {"file":"Agent/AgentContextBar.swift","state":"Visible working agent with progress, active todo, elapsed label, status badge, and all review actions."},
     "WorkspaceIconPicker": {"file":"EditorChrome/WorkspaceIconPicker.swift","state":"Open curated symbol picker with folder selected and the default search field."},
     "WorkspaceHeaderView": {"file":"EditorChrome/WorkspaceHeaderView.swift","state":"Visible version-one canonical agent workspace header with two workspaces, switcher, close action, active status, and active/background draft, conflict, running, attention, and error badges."},
     "WorkspaceIndicatorView": {"file":"EditorChrome/WorkspaceIndicatorView.swift","state":"Installed active manual workspace with icon, label, and menu affordance."},
@@ -92,7 +91,6 @@
     {"file":"Agent/AgentChatView.swift","lines":[155],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the default omitted-history capsule inset."},
     {"file":"Agent/AgentChatView.swift","lines":[156],"from":"padding 5","to":"Spacing.xs (4)","reason":"Use tight capsule padding."},
     {"file":"Agent/AgentChatView.swift","lines":[461],"from":"padding 14","to":"Spacing.lg (12)","reason":"Align expanded thinking text with comfortable content insets."},
-    {"file":"Agent/AgentContextBar.swift","lines":[110],"from":"padding 3","to":"Spacing.xs (4)","reason":"Use tight status-badge padding."},
     {"file":"Agent/AgentPromptView.swift","lines":[125],"from":"padding 10 in the no-mode-label branch","to":"Spacing.md (8)","reason":"Use the default input inset; the 6pt labeled branch remains Spacing.sm."},
     {"file":"Agent/AgentToolCallCard.swift","lines":[90,123,131],"from":"padding 10","to":"Spacing.md (8)","reason":"Align tool headers and both result representations on the default inset."},
     {"file":"Extensions/ExtensionOverlayView.swift","lines":[73,88],"from":"radius 3","to":"Radius.sm (4)","reason":"Keep extension cursor labels and badges on the compact radius."},

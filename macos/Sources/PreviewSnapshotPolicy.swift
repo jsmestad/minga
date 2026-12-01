@@ -70,7 +70,6 @@ enum PreviewSnapshotPolicy {
         case "NotificationOverflow": CGSize(width: 800, height: 600)
         case "FileTreeRename": CGSize(width: 280, height: 600)
         // BEGIN chrome migration preview sizes
-        case "AgentContextBar": CGSize(width: 1200, height: 64)
         case "WorkspaceIconPicker": CGSize(width: 240, height: 360)
         case "WorkspaceHeaderView": CGSize(width: 1100, height: 64)
         case "WorkspaceIndicatorView": CGSize(width: 500, height: 64)

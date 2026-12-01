@@ -468,8 +468,7 @@ defmodule MingaEditor.StatusBar.Data do
 
   defp apply_queue_modeline_name(common, false), do: common
 
-  # The status bar shows the same Agent status as the workspace pill and the
-  # activity strip, named through the same token table.
+  # The status bar shows the same Agent status as the workspace pill.
   @spec agent_session_status(EditorState.t() | map()) :: WorkspaceStatus.t()
   defp agent_session_status(state) do
     state

@@ -81,12 +81,7 @@ func TestToolStepsDrawTheBEAMSentenceInTheStateRole(t *testing.T) {
 
 func TestApprovalWaitingStatusIsStaticAndStoppable(t *testing.T) {
 	model := New(100, 30, nil)
-	working := generated.StateWorking.Token().Word
-	labels := []string{"Idle", working, working, generated.StateFailed.Token().Word, "Idle", generated.StateNeedsYou.Token().Word}
-	for status, label := range labels {
-		if got := agentChatStatusLabel(byte(status)); got != label {
-			t.Fatalf("status %d label = %q, want %q", status, got, label)
-		}
+	for status := range 6 {
 		wantActive := status == 1 || status == 2 || status == 5
 		if agentHasActiveTurn(byte(status)) != wantActive {
 			t.Fatalf("status %d active-turn mismatch", status)

@@ -7,7 +7,6 @@ import (
 
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
 
@@ -24,11 +23,8 @@ func (m Model) overlayLayer() *lipgloss.Layer {
 		return nil
 	}
 	lines := winner.render()
-	// Trim trailing blank lines so a short overlay (a 1-2 line notification, a
-	// 2-line float popup) carries only its real content. The charm list/table
-	// renderers pad their output to the requested height with blank rows at the
-	// BOTTOM; the string-built renderers emit no padding. Trimming here makes the
-	// compositing uniform: every footer overlay is exactly its content tall (#2281).
+	// Trim padding so a short overlay carries only its real content and hugs
+	// the bottom of its placement band (#2281).
 	if winner.surfaceID != surfaceIDAgentHelp && winner.surfaceID != surfaceIDHoverPopup {
 		lines = trimTrailingBlankLines(lines)
 	}
@@ -59,10 +55,8 @@ func (m Model) overlayLayer() *lipgloss.Layer {
 }
 
 // trimTrailingBlankLines drops trailing lines whose visible content (ANSI escapes
-// stripped) is empty or whitespace. The charm list/table overlay renderers pad to
-// a fixed height with blank rows at the bottom; trimming them lets overlayLayer
-// bottom-align only the real content so a short overlay hugs the screen bottom
-// (#2281). A fully blank slice trims to empty (the caller drops the layer).
+// stripped) is empty or whitespace, leaving only the real content for
+// bottom-alignment. A fully blank slice trims to empty (the caller drops the layer).
 func trimTrailingBlankLines(lines []string) []string {
 	end := len(lines)
 	for end > 0 && strings.TrimSpace(xansi.Strip(lines[end-1])) == "" {
@@ -86,7 +80,7 @@ func panelSeparatorLine(theme palette, width int, bg color.Color) string {
 }
 
 // Registry surface ids (mirror MingaEditor.Layout.SurfaceRegistry.surface_id_u16/1).
-// Every overlay surface is now BEAM registry-placed: #2281 promoted the seven remaining footer-band secondary overlays (float popup through extension overlay) so the BEAM owns their geometry and z, alongside the earlier cursor-anchored popups (hover, signature help) and the completion/bottom-panel surfaces.
+// The BEAM registry supplies the geometry and z for footer bands and cursor-anchored popups.
 // There is no transitional fallback table any more; ordering and positioning are placement data end to end (see overlayCandidates / overlayLayer).
 const (
 	surfaceIDBottomPanel      uint16 = 12
@@ -94,7 +88,6 @@ const (
 	surfaceIDHoverPopup       uint16 = 17
 	surfaceIDSignatureHelp    uint16 = 18
 	surfaceIDFloatPopup       uint16 = 19
-	surfaceIDAgentContext     uint16 = 20
 	surfaceIDExtensionPanel   uint16 = 22
 	surfaceIDObservatory      uint16 = 23
 	surfaceIDEditTimeline     uint16 = 24
@@ -163,7 +156,6 @@ func (m Model) overlayCandidates() []overlayCandidate {
 	hover, hoverOK := m.hoverPopup()
 	sig, sigOK := m.signatureHelp()
 	float, floatOK := m.floatPopup()
-	context, contextOK := m.agentContext()
 	bottom, bottomOK := m.bottomPanel()
 	ext, extOK := m.extensionPanel()
 	obs, obsOK := m.observatory()
@@ -188,7 +180,6 @@ func (m Model) overlayCandidates() []overlayCandidate {
 			return m.renderSignature(sig, rect.Width, rect.Height)
 		}),
 		m.candidate(surfaceIDFloatPopup, floatOK && float.Visible, func() []string { return m.renderFloat(float) }),
-		m.candidate(surfaceIDAgentContext, contextOK && context.Visible, func() []string { return m.renderAgentContext(context) }),
 		m.candidate(surfaceIDBottomPanel, bottomOK && bottom.Visible, func() []string { return m.renderBottomPanel(bottom) }),
 		m.candidate(surfaceIDExtensionPanel, extOK && visiblePanelCount(ext) > 0, func() []string { return m.renderExtensionPanels(ext) }),
 		m.candidate(surfaceIDObservatory, obsOK && obs.Visible, func() []string { return m.renderObservatory(obs) }),
@@ -449,52 +440,6 @@ func (m Model) renderFloat(float protocol.FloatPopup) []string {
 		lines = append(lines, style.Render(fit(line, m.width)))
 	}
 	return lines
-}
-
-func (m Model) renderAgentContext(context protocol.AgentContext) []string {
-	items := []componentItem{{
-		title:       cardStatusLabel(context.Status),
-		description: context.Task,
-		titleColor:  m.palette().Role(cardStatusRole(context.Status)),
-	}}
-	if context.Progress.ToolCount > 0 || context.Progress.FileCount > 0 || context.Progress.ActiveAction != "" {
-		items = append(items, componentItem{
-			title:       "progress",
-			description: agentProgressSummary(context.Progress),
-		})
-	}
-	for _, todo := range context.Todos {
-		items = append(items, componentItem{title: todoStatusName(todo.Status), description: todo.Description})
-	}
-	if context.CanApprove {
-		items = append(items, componentItem{title: "review", description: context.Progress.ReviewHint})
-	}
-	return takeLines(m.charmList("Agent context", items, 0, m.maxOverlayHeight(), true), m.maxOverlayHeight())
-}
-
-// agentProgressSummary joins the progress counts and, when one is running, the active action, so an idle agent never
-// ends the line with a dangling separator.
-func agentProgressSummary(progress protocol.AgentProgress) string {
-	parts := []string{pluralCount(progress.ToolCount, "tool"), pluralCount(progress.FileCount, "file")}
-	if progress.ActiveAction != "" {
-		parts = append(parts, progress.ActiveAction)
-	}
-	return strings.Join(parts, " / ")
-}
-
-// todoStatusName names a checklist item's status the way macOS does ("Now", "Done", "Blocked", "Next"), with Done taken
-// from the state tokens, so both frontends read the same words.
-func todoStatusName(status byte) string {
-	switch status {
-	case 1:
-		return "Now"
-	case 2:
-		return generated.StateDone.Token().Word
-	case 3:
-		return "Blocked"
-	default:
-		return "Next"
-	}
 }
 
 func (m Model) renderBottomPanel(panel protocol.BottomPanel) []string {

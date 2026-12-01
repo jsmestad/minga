@@ -155,7 +155,6 @@ enum RenderCommand: Sendable {
     case guiSplitSeparators(borderColor: UInt32, verticals: [Wire.VerticalSeparator], horizontals: [Wire.HorizontalSeparator])
     case guiGitStatus(repoState: UInt8, syncing: Bool, ahead: UInt16, behind: UInt16, branchName: String, entries: [Wire.GitStatusEntry], toast: (message: String, level: UInt8, action: UInt8)?, entryBasePath: String, lastCommitMessage: String, stashCount: UInt16, toastID: UInt64 = 0, panelID: UInt64, commitTargetID: UInt64, empty: Wire.EmptyList? = nil)
     case guiWorkspaces(version: UInt8, activeWorkspaceId: UInt16, mode: WorkspaceViewMode, flags: WorkspaceFlags, workspaces: [Wire.WorkspaceEntry], visibleTabs: [Wire.WorkspaceTabEntry])
-    case guiAgentContext(visible: Bool, task: String, dispatchTimestamp: Date, status: CardStatus, canApprove: Bool, progress: Wire.AgentProgress, todos: [Wire.AgentTodo])
     case guiConfigState(Wire.ConfigState)
     case guiMenuBar([Wire.MenuBarItem])
     case guiNotifications([Wire.EditorNotification])
@@ -3001,85 +3000,6 @@ private func decodeCommandForRendering(data: Data, offset: Int) throws -> (Rende
         return (.guiWorkspaces(version: version, activeWorkspaceId: activeGId, mode: WorkspaceViewMode(rawValue: mode), flags: WorkspaceFlags(rawValue: workspaceFlags), workspaces: workspaces, visibleTabs: visibleTabs),
                 payloadEnd - offset)
 
-    case .guiAgentContext:
-        var payloadStart = rest
-        var payloadEnd: Int? = nil
-        var framedSize: Int? = nil
-
-        if data.count >= rest + 2 {
-            let payloadLen = Int(try readU16(data, rest))
-            let end = rest + 2 + payloadLen
-            if payloadLen >= 12 && data.count >= end {
-                payloadStart = rest + 2
-                payloadEnd = end
-                framedSize = 1 + 2 + payloadLen
-            }
-        }
-
-        // Payload: visible(1) + task_len(2) + task + dispatch_timestamp(8) + status(1) + can_approve(1)
-        guard data.count >= payloadStart + 3 else { throw ProtocolDecodeError.malformed }
-        let contextVisible = data[payloadStart] != 0
-        let taskLen = Int(try readU16(data, payloadStart + 1))
-        guard data.count >= payloadStart + 3 + taskLen + 10 else { throw ProtocolDecodeError.malformed }
-        let taskData = data[(payloadStart + 3)..<(payloadStart + 3 + taskLen)]
-        let task = try decodeUTF8(taskData) ?? ""
-        let timestampPos = payloadStart + 3 + taskLen
-        let timestampSeconds = try readU64(data, timestampPos)
-        let dispatchTimestamp = Date(timeIntervalSince1970: TimeInterval(timestampSeconds))
-        let statusRaw = data[timestampPos + 8]
-        let canApprove = data[timestampPos + 9] != 0
-        var progress = Wire.AgentProgress(activeAction: "", toolCount: 0, fileCount: 0, reviewHint: "")
-        var todos: [Wire.AgentTodo] = []
-        var contextPos = timestampPos + 10
-
-        if let payloadEnd {
-            if contextPos + 2 <= payloadEnd {
-                let actionLen = Int(try readU16(data, contextPos))
-                if contextPos + 2 + actionLen + 4 <= payloadEnd {
-                    let actionStart = contextPos + 2
-                    let activeAction = try decodeUTF8(data[actionStart..<(actionStart + actionLen)]) ?? ""
-                    contextPos = actionStart + actionLen
-                    let toolCount = try readU16(data, contextPos)
-                    let fileCount = try readU16(data, contextPos + 2)
-                    contextPos += 4
-
-                    if contextPos + 2 <= payloadEnd {
-                        let hintLen = Int(try readU16(data, contextPos))
-                        if contextPos + 2 + hintLen <= payloadEnd {
-                            let hintStart = contextPos + 2
-                            let reviewHint = try decodeUTF8(data[hintStart..<(hintStart + hintLen)]) ?? ""
-                            contextPos = hintStart + hintLen
-                            progress = Wire.AgentProgress(activeAction: activeAction, toolCount: toolCount, fileCount: fileCount, reviewHint: reviewHint)
-                        }
-                    }
-                }
-            }
-
-            if contextPos < payloadEnd {
-                let todoCount = Int(data[contextPos])
-                contextPos += 1
-                try FrameDecodeAccounting.reserve(.arrayEntries, todoCount)
-                todos.reserveCapacity(todoCount)
-
-                for _ in 0..<todoCount {
-                    guard contextPos + 3 <= payloadEnd else { break }
-                    let status = data[contextPos]
-                    let descriptionLen = Int(try readU16(data, contextPos + 1))
-                    guard contextPos + 3 + descriptionLen <= payloadEnd else { break }
-                    let descriptionStart = contextPos + 3
-                    let description = try decodeUTF8(data[descriptionStart..<(descriptionStart + descriptionLen)]) ?? ""
-                    try FrameDecodeAccounting.reserve(.arrayEntries, 1)
-                    todos.append(Wire.AgentTodo(status: status, description: description))
-                    contextPos = descriptionStart + descriptionLen
-                }
-            }
-        }
-
-        let consumed = framedSize ?? (timestampPos + 10 - offset)
-        return (.guiAgentContext(visible: contextVisible, task: task, dispatchTimestamp: dispatchTimestamp,
-                                 status: CardStatus(rawValue: statusRaw), canApprove: canApprove,
-                                 progress: progress, todos: todos),
-                consumed)
     case .guiIndentGuides:
         // Forward-compatible format: opcode(1) + payload_length(2) + payload
         // Payload: window_id(2) + tab_width(1) + active_guide_col(2) + guide_count(1) + guide_cols(2 each)

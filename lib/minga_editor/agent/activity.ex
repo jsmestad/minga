@@ -3,8 +3,8 @@ defmodule MingaEditor.Agent.Activity do
   Turn-scoped activity projection for the agent UI.
 
   The provider owns the underlying tool and todo state. This struct is the editor's
-  render projection: it records the current turn start time, latest visible todo
-  plan, active action, tool count, and touched file set.
+  render projection: it records the visible plan, active tool and action, and the
+  ordered files edited by the task.
   """
 
   alias Minga.RenderModel.UI.AgentChat.ToolStep
@@ -17,22 +17,18 @@ defmodule MingaEditor.Agent.Activity do
 
   @type t :: %__MODULE__{
           todos: [TodoItem.t()],
-          started_at: DateTime.t() | nil,
           active_action: String.t(),
           tool_count: non_neg_integer(),
           running_tools: %{String.t() => running_tool()},
           active_tool_id: String.t() | nil,
-          file_paths: MapSet.t(String.t()),
           task_files: TaskFiles.t()
         }
 
   defstruct todos: [],
-            started_at: nil,
             active_action: "",
             tool_count: 0,
             running_tools: %{},
             active_tool_id: nil,
-            file_paths: MapSet.new(),
             task_files: TaskFiles.new()
 
   @doc "Creates an empty activity projection."
@@ -41,28 +37,15 @@ defmodule MingaEditor.Agent.Activity do
 
   @doc "Marks the beginning of a turn, preserving the visible plan."
   @spec start_turn(t()) :: t()
-  def start_turn(%__MODULE__{} = activity) do
-    start_turn(activity, DateTime.utc_now())
-  end
+  def start_turn(%__MODULE__{active_action: ""} = activity),
+    do: %{activity | active_action: "Thinking", tool_count: 0}
 
-  @doc "Marks the beginning of a turn with a caller-provided timestamp."
-  @spec start_turn(t(), DateTime.t()) :: t()
-  def start_turn(%__MODULE__{started_at: nil} = activity, %DateTime{} = now) do
-    %{
-      activity
-      | started_at: now,
-        active_action: "Thinking",
-        tool_count: 0,
-        file_paths: MapSet.new()
-    }
-  end
+  def start_turn(%__MODULE__{} = activity), do: activity
 
-  def start_turn(%__MODULE__{} = activity, %DateTime{}), do: activity
-
-  @doc "Marks the turn idle while preserving the last visible summary."
+  @doc "Marks the turn idle while preserving the plan and the task's files."
   @spec finish_turn(t()) :: t()
   def finish_turn(%__MODULE__{} = activity) do
-    %{activity | active_action: "", started_at: nil, running_tools: %{}, active_tool_id: nil}
+    %{activity | active_action: "", running_tools: %{}, active_tool_id: nil}
   end
 
   @doc "Applies a Session status to the turn: a working status starts it, idle finishes it, and an error or plan finishes it unless a tool still runs."
@@ -79,14 +62,6 @@ defmodule MingaEditor.Agent.Activity do
 
   def apply_status(%__MODULE__{} = activity, _status), do: activity
 
-  @doc "Seeds the first visible timestamp without resetting the turn state."
-  @spec ensure_started_at(t()) :: t()
-  def ensure_started_at(%__MODULE__{started_at: nil} = activity) do
-    %{activity | started_at: DateTime.utc_now()}
-  end
-
-  def ensure_started_at(%__MODULE__{} = activity), do: activity
-
   @doc "Replaces the visible todo plan."
   @spec set_todos(t(), [TodoItem.t()]) :: t()
   def set_todos(%__MODULE__{} = activity, todos) when is_list(todos) do
@@ -96,7 +71,7 @@ defmodule MingaEditor.Agent.Activity do
   @doc """
   Records the identity and start order of a running tool.
 
-  The active action becomes the sentence the conversation shows for the same step (`ToolStep.sentence/3`), so the activity card and the transcript say one thing and no raw tool name reaches the user.
+  The active action uses the same sentence in Tasks as in the transcript (`ToolStep.sentence/3`).
   """
   @spec start_tool(t(), String.t(), String.t(), map()) :: t()
   def start_tool(%__MODULE__{running_tools: tools} = activity, id, name, args) do
@@ -152,7 +127,6 @@ defmodule MingaEditor.Agent.Activity do
         {Map.put(running_tools, id, {index, name, ToolStep.sentence(name, %{}, :running)}), index}
       end)
 
-    activity = ensure_started_at(activity)
     project_tools(%{activity | tool_count: max(count, activity.tool_count)}, running_tools)
   end
 
@@ -166,18 +140,14 @@ defmodule MingaEditor.Agent.Activity do
   end
 
   @doc """
-  Records a file the task's tools changed: once for the current turn's file count, and in the task's ordered files.
+  Records a file the task's tools changed in the task's ordered files.
 
   `author` names the task (`Minga.Buffer.Author.minga/1`), or nil when it is not known yet. `identity` is the file's `Minga.Buffer.file_identity/1`. The task's files outlive the turn, so the modeline can say which file Minga is editing between turns.
   """
   @spec record_file(t(), Minga.Buffer.Author.t() | nil, String.t(), String.t()) :: t()
   def record_file(%__MODULE__{} = activity, author, path, identity)
       when is_binary(path) and is_binary(identity) do
-    %{
-      activity
-      | file_paths: MapSet.put(activity.file_paths, path),
-        task_files: TaskFiles.record(activity.task_files, author, path, identity)
-    }
+    %{activity | task_files: TaskFiles.record(activity.task_files, author, path, identity)}
   end
 
   @doc "The file `author`'s task edited last, as `{identity, path}`, or nil before its first edit."
@@ -200,10 +170,6 @@ defmodule MingaEditor.Agent.Activity do
   def progress(%__MODULE__{todos: todos}) do
     {Enum.count(todos, &(&1.status != :pending)), Enum.count(todos)}
   end
-
-  @doc "Returns the number of touched files in the current projection."
-  @spec file_count(t()) :: non_neg_integer()
-  def file_count(%__MODULE__{} = activity), do: MapSet.size(activity.file_paths)
 
   @spec project_tools(t(), %{String.t() => running_tool()}) :: t()
   defp project_tools(activity, running_tools) do

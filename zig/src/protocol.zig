@@ -143,7 +143,6 @@ pub const OP_GUI_SPLIT_SEPARATORS = opcodes.OP_GUI_SPLIT_SEPARATORS;
 pub const OP_GUI_GIT_STATUS = opcodes.OP_GUI_GIT_STATUS;
 pub const OP_GUI_AGENT_TRANSCRIPT = opcodes.OP_GUI_AGENT_TRANSCRIPT;
 pub const OP_GUI_REQUEST = opcodes.OP_GUI_REQUEST;
-pub const OP_GUI_AGENT_CONTEXT = opcodes.OP_GUI_AGENT_CONTEXT;
 pub const OP_GUI_HOVER_ACTION = opcodes.OP_GUI_HOVER_ACTION;
 pub const OP_GUI_CONFIG_STATE = opcodes.OP_GUI_CONFIG_STATE;
 pub const OP_GUI_MENU_BAR = opcodes.OP_GUI_MENU_BAR;
@@ -197,9 +196,6 @@ pub const GUI_ACTION_WORKSPACE_CLOSE = opcodes.GUI_ACTION_WORKSPACE_CLOSE;
 pub const GUI_ACTION_SPACE_LEADER_CHORD = opcodes.GUI_ACTION_SPACE_LEADER_CHORD;
 pub const GUI_ACTION_SPACE_LEADER_RETRACT = opcodes.GUI_ACTION_SPACE_LEADER_RETRACT;
 pub const GUI_ACTION_FIND_PASTEBOARD_SEARCH = opcodes.GUI_ACTION_FIND_PASTEBOARD_SEARCH;
-pub const GUI_ACTION_AGENT_APPROVE = opcodes.GUI_ACTION_AGENT_APPROVE;
-pub const GUI_ACTION_AGENT_REQUEST_CHANGES = opcodes.GUI_ACTION_AGENT_REQUEST_CHANGES;
-pub const GUI_ACTION_AGENT_DISMISS = opcodes.GUI_ACTION_AGENT_DISMISS;
 pub const GUI_ACTION_FILE_TREE_EDIT_CONFIRM = opcodes.GUI_ACTION_FILE_TREE_EDIT_CONFIRM;
 pub const GUI_ACTION_FILE_TREE_EDIT_CANCEL = opcodes.GUI_ACTION_FILE_TREE_EDIT_CANCEL;
 pub const GUI_ACTION_SCROLL_TO_LINE = opcodes.GUI_ACTION_SCROLL_TO_LINE;
@@ -1469,7 +1465,6 @@ fn customCommandSize(payload: []const u8) usize {
         OP_GUI_EXTENSION_PANEL => len16CommandSize(payload),
         OP_GUI_OBSERVATORY => len32CommandSize(payload),
         OP_GUI_SIDEBARS => len32CommandSize(payload),
-        OP_GUI_AGENT_CONTEXT => guiAgentContextSize(payload),
         OP_GUI_CURSORLINE => fixedCommandSize(payload, 6),
         OP_GUI_GUTTER_SEP => fixedCommandSize(payload, 6),
         OP_GUI_LINE_SPACING => len16CommandSize(payload),
@@ -1558,12 +1553,6 @@ fn guiCompletionSize(payload: []const u8) usize {
 fn guiThemeSize(payload: []const u8) usize {
     if (payload.len < 2) return payload.len;
     return @min(2 + @as(usize, payload[1]) * 4, payload.len);
-}
-
-fn guiAgentContextSize(payload: []const u8) usize {
-    if (payload.len < 4) return payload.len;
-    const task_len: usize = std.mem.readInt(u16, payload[2..][0..2], .big);
-    return @min(4 + task_len + 10, payload.len);
 }
 
 fn guiBreadcrumbSize(payload: []const u8) usize {
@@ -2343,7 +2332,6 @@ test "all generated GUI render opcodes are accounted for by TUI semantic noops" 
         &[_]u8{ OP_GUI_FLOAT_POPUP, 0 },
         &[_]u8{ OP_GUI_SPLIT_SEPARATORS, 0, 0, 0, 0 },
         &([_]u8{OP_GUI_GIT_STATUS} ++ @as([38]u8, @splat(0))),
-        &[_]u8{ OP_GUI_AGENT_CONTEXT, 0, 0 },
         &[_]u8{ OP_GUI_HOVER_ACTION, 0, 1, 0 },
         &[_]u8{ OP_GUI_CONFIG_STATE, 0, 0 },
         &[_]u8{ OP_GUI_WORKSPACES, 0, 6, 2, 0, 0, 0, 0, 0 },
@@ -3141,33 +3129,6 @@ test "commandSize: extension footer summary packets" {
     try std.testing.expectEqual(overlay.len - 1, commandSize(&overlay));
     try std.testing.expectEqual(panel.len - 1, commandSize(&panel));
     try std.testing.expectEqual(observatory.len - 1, commandSize(&observatory));
-}
-
-test "commandSize: agent context custom packet" {
-    const context = [_]u8{
-        OP_GUI_AGENT_CONTEXT,
-        1,
-        0,
-        6,
-        'R',
-        'e',
-        'v',
-        'i',
-        'e',
-        'w',
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        42,
-        1,
-        1,
-        OP_COMMIT_FRAME,
-    };
-    try std.testing.expectEqual(context.len - 1, commandSize(&context));
 }
 
 test "commandSize: small retained semantic state packets" {

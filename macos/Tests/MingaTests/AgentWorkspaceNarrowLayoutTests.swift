@@ -41,8 +41,24 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(minimumWidth(AgentChatHeaderView(state: chat, sendAction: nil)) <= pane)
         #expect(minimumWidth(AgentPromptView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
         #expect(minimumWidth(AgentChatView(state: chat, isInsertMode: true, sendAction: nil)) <= pane)
-        #expect(minimumWidth(AgentContextBar(state: gui.agentContextBarState, onReview: { _ in })) <= pane)
         #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= pane)
+    }
+
+    @Test("Only the file editor reserves space for breadcrumbs")
+    func breadcrumbsDoNotConsumeChatHeight() {
+        let gui = agentWorkspaceGUI()
+        let windowWidth: CGFloat = 900
+        gui.breadcrumbState.update(segments: ["lib", "editor.ex"])
+        let chatHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+
+        gui.agentChatState.hide()
+        let editorWithPath = editorColumnSize(gui, windowWidth: windowWidth).height
+        gui.breadcrumbState.hide()
+        let editorWithoutPath = editorColumnSize(gui, windowWidth: windowWidth).height
+
+        #expect(editorWithPath > 0)
+        #expect(editorWithPath < editorWithoutPath)
+        #expect(chatHeight == editorWithoutPath)
     }
 
     @Test("A wide workspace header keeps its ideal width up to 280 points")
@@ -131,7 +147,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         let gui = agentWorkspaceGUI()
         showFileTreeSidebar(gui)
 
-        let pane = editorColumnWidth(gui, windowWidth: narrowWindowWidth)
+        let pane = editorColumnSize(gui, windowWidth: narrowWindowWidth).width
 
         #expect(pane >= SidebarSizing.contentMinWidth, "Agent pane width \(pane)")
         // The BEAM said the sidebar is open, so it stays presented, only narrower.
@@ -146,7 +162,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         let resizeHandleWidth: CGFloat = 8
         let fullSidebar = activityBarWidth + SidebarSizing.defaultWidth + resizeHandleWidth
 
-        #expect(editorColumnWidth(gui, windowWidth: windowWidth) == windowWidth - fullSidebar)
+        #expect(editorColumnSize(gui, windowWidth: windowWidth).width == windowWidth - fullSidebar)
     }
 
     @Test("The sidebar column yields width only below its ideal plus the content minimum")
@@ -231,20 +247,20 @@ struct AgentWorkspaceNarrowLayoutTests {
         ])
     }
 
-    /// Lays the shell out in a window of `windowWidth` and returns the width given to the editor column, which hosts the Agent pane.
-    private func editorColumnWidth(_ gui: GUIState, windowWidth: CGFloat) -> CGFloat {
-        let probe = WidthProbe()
-        let surface = Color.clear.onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            probe.width = width
+    /// Measures the editor surface in the production shell at a fixed window size.
+    private func editorColumnSize(_ gui: GUIState, windowWidth: CGFloat) -> CGSize {
+        let probe = EditorColumnSizeProbe()
+        let surface = Color.clear.onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            probe.size = size
         }
         let root = contentView(gui, editorSurface: surface).environment(\.themeColors, PreviewFixtures.theme())
         let frame = NSRect(x: 0, y: 0, width: windowWidth, height: 700)
         let hostingView = NSHostingView(rootView: root)
         hostingView.frame = frame
         hostingView.layoutSubtreeIfNeeded()
-        return probe.width
+        return probe.size
     }
 
     private func minimumWidth<V: View>(_ view: V) -> CGFloat {
@@ -260,6 +276,6 @@ struct AgentWorkspaceNarrowLayoutTests {
 }
 
 @MainActor
-private final class WidthProbe {
-    var width: CGFloat = 0
+private final class EditorColumnSizeProbe {
+    var size: CGSize = .zero
 }
