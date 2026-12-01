@@ -71,7 +71,9 @@ macos/Tests/Snapshots/
 
 # Agent / experiment scratch files
 .expert/
-.pi/npm/
+.pi/
+.omp/
+.pi-lens/
 .standup/
 CLAUDE.md
 autoresearch.*

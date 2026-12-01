@@ -215,6 +215,13 @@ Tag each part a surface's anatomy names, with the anatomy's words (`whichKey.ent
 3. Update `CoreTextShaders.metal` if shader changes are needed
 4. Verify alignment: Swift `SIMD3<Float>` is 16-byte aligned to match MSL `float3`
 
+Watch for these Metal and CoreText traps:
+
+- `CGBitmapContext` has its origin at the bottom left (y up), while Metal textures start at the top left (y down). Bitmap row 0 in memory is the top of the image.
+- `.bgra8Unorm_srgb` textures linearize on read and re-encode on write. Already-linear source data in an sRGB format gets gamma applied twice.
+- CoreText renders premultiplied alpha in sRGB space and Metal blends in linear space. Linearizing premultiplied values darkens the edges of semi-transparent content.
+- `setVertexBytes` silently fails above 4 KB. Use an `MTLBuffer` for larger arrays.
+
 ## Protocol Sync
 
 Opcode constants are generated from `docs/protocol_schema.toml`.
