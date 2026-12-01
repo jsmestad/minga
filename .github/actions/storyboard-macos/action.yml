@@ -10,9 +10,18 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Download the Swift sources verified by Test (Elixir)
+      if: github.event_name == 'pull_request'
+      uses: actions/download-artifact@v4
+      with:
+        name: swift-protocol-${{ github.sha }}
+        path: macos/.generated/protocol
+
     - uses: ./.github/actions/setup-macos-beam
+      if: github.event_name != 'pull_request'
 
     - run: mix deps.get
+      if: github.event_name != 'pull_request'
       shell: bash
 
     - name: Install pinned XcodeGen
@@ -36,11 +45,13 @@ runs:
 
     - name: Draw the macOS frames
       env:
+        MINGA_APP_PROTOCOL_PREGENERATED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         STORYBOARD_DERIVED_DATA: ${{ runner.temp }}/storyboard-derived
       shell: bash
       run: |
         runner_temp=$(cd "$RUNNER_TEMP" && pwd -P)
         cat > "$runner_temp/previewhost-cache.xcconfig" <<EOF
+        MINGA_APP_PROTOCOL_PREGENERATED = $MINGA_APP_PROTOCOL_PREGENERATED
         COMPILATION_CACHE_ENABLE_CACHING = YES
         COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
         COMPILATION_CACHE_CAS_PATH = $runner_temp/previewhost-compiler-cas

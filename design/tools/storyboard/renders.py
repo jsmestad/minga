@@ -146,7 +146,8 @@ def cmd_render_macos(args):
     jobs_path.write_text(json.dumps(passive_jobs, indent=2) + "\n")
     derived = Path(os.environ.get("STORYBOARD_DERIVED_DATA", out / "DerivedData"))
     if not args.skip_build:
-        run(["mix", "protocol.gen"])
+        if os.environ.get("MINGA_APP_PROTOCOL_PREGENERATED") != "1":
+            run(["mix", "protocol.gen"])
         run(["xcodegen", "generate", "--quiet"], cwd=ROOT / "macos")
         run(["xcodebuild", "build", "-project", "macos/Minga.xcodeproj", "-scheme", "PreviewHost",
              "-configuration", "Debug", "-derivedDataPath", str(derived), "CODE_SIGNING_ALLOWED=NO", "-quiet"])
