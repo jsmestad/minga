@@ -31,7 +31,7 @@ When the outcome works and focused checks pass, get one review from a fresh cont
 - It is real but outside the outcome: drop it, with a line in the PR.
 - It is a recurring pattern worth cleaning up: note it in the PR.
 
-A user-visible bug you confirm on `main`, whether the reviewer found it or your own work turned it up, is not a finding to drop. Don't fix it in this PR unless it is the ticket's outcome, and don't file it yourself: report it with how to reproduce it, so the owner decides whether to fix it now, file it or leave it. Another review is worth it only when a fix changed the design.
+A user-visible bug you confirm on `main`, whether the reviewer found it or your own work turned it up, is not a finding to drop. Don't fix it in this PR unless it is the ticket's outcome. File it as a GitHub issue labelled `triage`, after searching open issues for a duplicate: the bug and how to reproduce it, with no epic or tracker link. Name the issue in the PR and in your report. No runner picks up a `triage` issue; it becomes work only when the owner removes the label, or the owner closes it. Another review is worth it only when a fix changed the design.
 
 ## Failures your diff did not cause
 
@@ -45,4 +45,4 @@ If the diff changes a Storyboard render, promote the baselines as `AGENTS.md` de
 
 Watch CI on the PR head. When a job fails, read its log, fix the cause, and push. Merge only when the request includes merging; green CI alone is not permission.
 
-Report the PR, each user-visible bug you confirmed on `main` with how to reproduce it, and anything else that needs a decision.
+Report the PR, the `triage` issues you filed, and anything else that needs a decision.
