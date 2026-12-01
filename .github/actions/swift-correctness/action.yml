@@ -4,6 +4,9 @@ inputs:
   xcode-build:
     description: Verified Xcode build version for the compiler cache key
     required: true
+  recovery:
+    description: Run the recovery mutation and timing proof after ordinary native correctness
+    required: true
 runs:
   using: composite
   steps:
@@ -12,8 +15,6 @@ runs:
     - run: mix deps.get
       shell: bash
     - run: mix protocol.gen
-      shell: bash
-    - run: mix conformance.gen
       shell: bash
 
     - name: Install pinned XcodeGen
@@ -119,14 +120,14 @@ runs:
         if-no-files-found: error
 
     - name: Prove recovery generation policy reaches native commits
-      if: ${{ success() && !cancelled() }}
+      if: inputs.recovery == 'true'
       env:
         XCODE_XCCONFIG_FILE: ${{ runner.temp }}/swift-cache.xcconfig
       shell: bash
       run: scripts/check_conformance_recovery
 
     - name: Upload recovery generation evidence
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && inputs.recovery == 'true' }}
       uses: actions/upload-artifact@v4
       with:
         name: conformance-recovery-evidence
