@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "7b439357bc6347267a58a1ba41081a740948b129eaec83158e9c9c9aada1ffac",
-      "macos-catppuccin_frappe-1440.json": "28c2c0edb6f600de8f8737c29eca022c630e20f51589fa36d2771df8212cd1e8",
-      "macos-catppuccin_latte-1440.json": "4e6e5410a66f241006558e9582f6f6b9ad5754b8ec8488cc8e21a6dea7fd2fc5"
+      "macos-astrodark-1440.json": "1248b79738db2387e62f1096cca1d0e3aff32d37e8ac3796be2fe6d27ddd0a32",
+      "macos-catppuccin_frappe-1440.json": "ece1d4687faa1c5029e26c081faaf462d428119529228558e7ea97038f263561",
+      "macos-catppuccin_latte-1440.json": "e26210e2f3be7b1a58211c899eb7cb0b838893743ac5bba96b52782cfc48d8ce"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "132f58b404ac04b396a0ec9dad7eebe9d8037ad330a3c3a77220339797c4b258",
-      "macos-catppuccin_frappe-1440.json": "0e555e6273c08c4545f02796a896a553c3ff8402adef4d269bb8280e1d3a8dc6",
-      "macos-catppuccin_latte-1440.json": "9bdd52c8dc61307c3581fa6b570db001ebcc17f751106e8c5f7d24bdb97f8145"
+      "macos-astrodark-1440.json": "2e3abf6f0aad619abd982cba4d23f42f68ddc590bf556cd15702d9b45133d004",
+      "macos-catppuccin_frappe-1440.json": "16825a99f44834fbbbe0cc5248bc928034682b3fc3dc8cc6cc0b27f8adfafd40",
+      "macos-catppuccin_latte-1440.json": "22363dcc055108d9b9cead23076d50459c132546445bf753a8055deea440ebca"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
+    "reason": "Native Tasks drawer count labels use semibold text and the hosted replay records the resulting header metrics. The TUI grids are unchanged."
   },
   "scenario": "minga.tasks.child_selected",
   "tui": {

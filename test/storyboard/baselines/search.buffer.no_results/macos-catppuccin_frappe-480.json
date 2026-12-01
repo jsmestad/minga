@@ -1,0 +1,188 @@
+{
+ "elements": [
+  {
+   "frame": [
+    79,
+    65,
+    375.5,
+    729.5
+   ],
+   "label": "storyboard.ex, pane 1",
+   "role": "AXTextArea",
+   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scen\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
+  }
+ ],
+ "grid": {
+  "cols": 54,
+  "rows": 38
+ },
+ "parts": [
+  {
+   "baseline": 21,
+   "frame": [
+    324,
+    9.5,
+    78,
+    15
+   ],
+   "part": "tabBar.tabLabel",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    40,
+    43.5,
+    4,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "/"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    58,
+    43.5,
+    23,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "tmp"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    95,
+    43.5,
+    61,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "minga-storyboard"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    170,
+    43.5,
+    66,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "macos-480"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    250,
+    43.5,
+    71,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "search.buffer.no_results"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    335,
+    43.5,
+    14,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "lib"
+  },
+  {
+   "baseline": 55,
+   "frame": [
+    363,
+    43.5,
+    64,
+    15
+   ],
+   "part": "breadcrumb.segment",
+   "text": "storyboard.ex"
+  },
+  {
+   "frame": [
+    0,
+    808,
+    480,
+    24
+   ],
+   "part": "modeline"
+  },
+  {
+   "frame": [
+    6,
+    808,
+    61,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "mode: NORMAL"
+  },
+  {
+   "frame": [
+    75,
+    808,
+    73,
+    24
+   ],
+   "part": "modeline.segment",
+   "text": "filename: storyboard.ex"
+  },
+  {
+   "frame": [
+    6,
+    811,
+    61,
+    18
+   ],
+   "part": "modeline.modePill",
+   "text": "NORMAL"
+  },
+  {
+   "baseline": 823.5,
+   "frame": [
+    12,
+    813,
+    49,
+    14
+   ],
+   "part": "modeline.modeText",
+   "text": "NORMAL"
+  },
+  {
+   "baseline": 823.5,
+   "frame": [
+    168,
+    813,
+    218,
+    14
+   ],
+   "part": "notice.message",
+   "text": "No matches for \u201climit_lable\u201d in this buffer"
+  },
+  {
+   "baseline": 823.5,
+   "frame": [
+    406,
+    813,
+    48,
+    14
+   ],
+   "part": "notice.action",
+   "text": "SPC s p"
+  }
+ ],
+ "scenario": "search.buffer.no_results",
+ "size": "480",
+ "theme": "catppuccin_frappe",
+ "window": {
+  "height": 832,
+  "width": 480
+ }
+}
