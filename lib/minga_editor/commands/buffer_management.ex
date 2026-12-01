@@ -20,7 +20,6 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   alias MingaEditor.Agent.DraftWorkflow
   alias MingaEditor.Agent.EditPublication
-  alias MingaEditor.BottomPanel
   alias MingaEditor.Commands
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.ConfigReloadEffect
@@ -42,6 +41,7 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.State.Workspace.Agent, as: WorkspaceAgent
   alias MingaEditor.State.TabBar
   alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.Workflow, as: TraditionalWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State.Workspace, as: WorkspaceModel
@@ -390,8 +390,8 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  def execute(state, :view_messages), do: view_messages(state)
-  def execute(state, :view_warnings), do: view_warnings(state)
+  def execute(state, :view_messages), do: open_output(state, :messages)
+  def execute(state, :view_warnings), do: open_output(state, :warnings)
 
   def execute(state, {:open_special_buffer, buffer_name, buffer_pid})
       when is_binary(buffer_name) and is_pid(buffer_pid) do
@@ -3756,8 +3756,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:buffer_prev, "Previous buffer", requires_buffer: true)
   command(:kill_buffer, "Kill current buffer", requires_buffer: true)
   command(:force_kill_buffer, "Force kill current buffer", requires_buffer: true)
-  command(:view_messages, "Show messages in bottom panel", requires_buffer: false)
-  command(:view_warnings, "Show warnings in bottom panel", requires_buffer: false)
+  command(:view_messages, "Show messages", requires_buffer: false)
+  command(:view_warnings, "Show warnings and errors", requires_buffer: false)
   command(:open_config, "Open config file", requires_buffer: false)
   command(:tab_next, "Next tab", requires_buffer: true)
   command(:tab_prev, "Previous tab", requires_buffer: true)
@@ -3800,40 +3800,10 @@ defmodule MingaEditor.Commands.BufferManagement do
     option_toggle: :show_invisible
   )
 
-  # ── Message panel commands ────────────────────────────────────────────────
-
-  @spec view_messages(state()) :: state()
-  defp view_messages(state) do
-    new_panel = state.shell_runtime.state.bottom_panel |> BottomPanel.show()
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        new_panel
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  @spec view_warnings(state()) :: state()
-  defp view_warnings(state) do
-    new_panel = state.shell_runtime.state.bottom_panel |> BottomPanel.show(:warnings)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        new_panel
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
+  @spec open_output(state(), :messages | :warnings) :: state()
+  defp open_output(state, view) do
+    shell = state.shell_runtime |> Runtime.state() |> TraditionalState.open_output(view)
+    %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end
 
   # In headless mode, apply highlight setup synchronously; otherwise defer.

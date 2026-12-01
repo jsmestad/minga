@@ -347,6 +347,15 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec bottom_panel(t()) :: BottomPanel.t()
   def bottom_panel(%__MODULE__{bottom_panel: panel}), do: panel
 
+  @doc "Shows the requested output with keyboard focus, preserving the drawer underneath it."
+  @spec open_output(t(), :messages | :warnings) :: t()
+  def open_output(%__MODULE__{} = state, view) when view in [:messages, :warnings] do
+    filter = if view == :warnings, do: :warnings
+    panel = state.bottom_panel |> BottomPanel.show(filter) |> BottomPanel.focus()
+    {drawers, _covered} = Drawers.open(state.drawers, :messages)
+    %{state | bottom_panel: panel, drawers: drawers}
+  end
+
   @doc "Blurs the shell-owned bottom panel and the drawer: the keyboard went back to a window."
   @spec blur_bottom_panel(t()) :: t()
   def blur_bottom_panel(%__MODULE__{} = state) do
