@@ -239,6 +239,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :cmd_hover_link,
                :document_highlights,
                :editing,
+               :file_identities,
                :file_tree,
                :keymap_scope,
                :last_search_pattern,

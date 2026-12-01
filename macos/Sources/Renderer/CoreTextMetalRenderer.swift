@@ -1902,7 +1902,7 @@ final class CoreTextMetalRenderer {
         // The label belongs to the pane, not the divider or the scrolled document.
         if !renderingPrompt {
             let primary = themeColors?.roleColorRGB(.text) ?? candidateWindowRenderer.defaultFgRGB
-            let secondary = themeColors?.roleColorRGB(.textMuted) ?? 0x999999
+            let secondary = themeColors?.roleColorRGB(.textMuted) ?? primary
             for surface in surfaces {
                 guard let label = surface.fileLabel else { continue }
                 let rect = label.rect(cellWidth: CGFloat(cellW * scale), rowPitch: CGFloat(displayCellH * scale))

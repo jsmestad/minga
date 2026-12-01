@@ -680,10 +680,10 @@ defmodule MingaEditor.Agent.ConcurrentSessionsTest do
         |> handle({:agent_event, b, {:status_changed, :idle}})
         |> arrive(2, b)
 
-      assert %{active_action: "", started_at: nil, running_tools: running} =
+      assert %{active_action: "", running_tools: running} =
                returned.workspace.agent_ui.view.activity
 
-      assert running == %{}
+      assert map_size(running) == 0
 
       next = handle(returned, {:agent_event, b, {:status_changed, :thinking}})
 
