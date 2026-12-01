@@ -154,13 +154,33 @@ defmodule MingaEditor.Frontend.Manager.OutputPressure do
 
   def expired?(%__MODULE__{}, _now, _failure_ms), do: false
 
-  @doc "Classifies an expired shared interval, giving retained controls terminal precedence."
-  @spec classify_timeout(t(), integer(), non_neg_integer()) :: timeout_disposition()
-  def classify_timeout(%__MODULE__{} = pressure, now, failure_ms) do
-    if expired?(pressure, now, failure_ms),
-      do: classify_expired_output(pressure),
-      else: :continue
+  @doc """
+  Classifies the shared unwritable interval against its two budgets.
+
+  A full pipe is back-pressure from a frontend that is busy, not a failure. Retained frames can be replaced, so a frame-only interval longer than `frame_recovery_ms` drops them and asks for a keyframe. Retained controls are one-shot effects that cannot be dropped, so they wait, with frames coalescing behind them, and only an interval longer than `unresponsive_ms` ends the transport.
+  """
+  @spec classify_timeout(t(), integer(), non_neg_integer(), non_neg_integer()) ::
+          timeout_disposition()
+  def classify_timeout(
+        %__MODULE__{controls: controls} = pressure,
+        now,
+        _frame_recovery_ms,
+        unresponsive_ms
+      )
+      when map_size(controls) > 0 do
+    if expired?(pressure, now, unresponsive_ms), do: :transport_failure, else: :continue
   end
+
+  def classify_timeout(
+        %__MODULE__{current: %PendingFrame{} = current} = pressure,
+        now,
+        frame_recovery_ms,
+        _unresponsive_ms
+      ) do
+    if expired?(pressure, now, frame_recovery_ms), do: {:recover_frame, current}, else: :continue
+  end
+
+  def classify_timeout(%__MODULE__{}, _now, _frame_recovery_ms, _unresponsive_ms), do: :continue
 
   @doc "Advances after the current frame is admitted and returns the admitted frame."
   @spec admitted(t()) :: {PendingFrame.t(), t()}
@@ -275,15 +295,6 @@ defmodule MingaEditor.Frontend.Manager.OutputPressure do
 
   defp admission_watermark(pressure, %PendingFrame{}),
     do: {pressure.last_admitted_generation, pressure.last_admitted_frame_seq}
-
-  @spec classify_expired_output(t()) :: timeout_disposition()
-  defp classify_expired_output(%__MODULE__{controls: controls}) when map_size(controls) > 0,
-    do: :transport_failure
-
-  defp classify_expired_output(%__MODULE__{current: %PendingFrame{} = current}),
-    do: {:recover_frame, current}
-
-  defp classify_expired_output(%__MODULE__{}), do: :continue
 
   @spec put_control(t(), control_key(), binary()) :: t()
   defp put_control(pressure, key, batch),

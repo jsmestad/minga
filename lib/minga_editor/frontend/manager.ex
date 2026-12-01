@@ -17,7 +17,7 @@ defmodule MingaEditor.Frontend.Manager do
 
   In spawn mode the manager owns the renderer process. When the manager stops, including during `System.stop/1`, it sends `renderer_shutdown` and waits, bounded by `:renderer_exit_timeout_ms`, for the renderer to restore the terminal and exit. The VM therefore never exits while the renderer is still leaving the alternate screen. If the renderer does not exit in time, the manager closes the Port; the renderer also restores the terminal on stdin EOF.
 
-  Output admission always uses `Port.command/3` with `:nosuspend`. If the transport is unwritable, the manager retains one current frame and one latest coalesced replacement and retries within a short budget. An expired frame-only interval requests correlated keyframe recovery. An expired interval with retained controls terminates the failed transport instead of discarding one-shot effects. Synchronous admission calls keep frame binaries out of the manager mailbox while leaving the process free to receive frontend input between attempts.
+  Output admission always uses `Port.command/3` with `:nosuspend`. An unwritable transport is back-pressure: the macOS frontend hands one packet at a time to its main thread and stops reading while that thread is busy, so a full pipe means the frontend is behind, not gone. The manager retains one current frame, one latest coalesced replacement, and the latest control batch per resource, and retries. A frame-only interval longer than `:output_failure_ms` (50 ms) drops the retained frames and requests correlated keyframe recovery. Retained controls are one-shot effects that cannot be dropped, so they keep waiting, with frames coalescing behind them, and only an interval longer than `:output_unresponsive_ms` (10 s) ends the transport. A pipe that is actually closed reaches the manager as `:exit_status`, `:eof`, or a Port exit, not as an unwritable write. Synchronous admission calls keep frame binaries out of the manager mailbox while leaving the process free to receive frontend input between attempts.
 
   Subscribers register via `subscribe/1` and receive messages as:
 
@@ -52,6 +52,10 @@ defmodule MingaEditor.Frontend.Manager do
 
   @transport_failure_reason :frontend_output_transport_failure
 
+  # How long retained control messages may stay unwritable before the frontend counts as unresponsive. A busy main
+  # thread on a loaded machine stalls reading for tens or hundreds of milliseconds; this is far beyond any such hitch.
+  @output_unresponsive_ms 10_000
+
   # Bounded wait for a spawned renderer to restore the terminal and exit. It stays
   # below the default worker shutdown timeout (5 s) so the supervisor never kills
   # the manager while it waits.
@@ -68,6 +72,7 @@ defmodule MingaEditor.Frontend.Manager do
           | {:command_observer, ([binary()] -> term())}
           | {:output_retry_ms, pos_integer()}
           | {:output_failure_ms, non_neg_integer()}
+          | {:output_unresponsive_ms, non_neg_integer()}
           | {:tty_path, String.t() | nil}
           | {:renderer_env, (-> [{charlist(), charlist()}])}
           | {:renderer_exit_timeout_ms, non_neg_integer()}
@@ -192,6 +197,7 @@ defmodule MingaEditor.Frontend.Manager do
       command_observer: Keyword.get(opts, :command_observer),
       output_retry_ms: Keyword.get(opts, :output_retry_ms, 2),
       output_failure_ms: Keyword.get(opts, :output_failure_ms, 50),
+      output_unresponsive_ms: Keyword.get(opts, :output_unresponsive_ms, @output_unresponsive_ms),
       renderer_exit_timeout_ms:
         Keyword.get(opts, :renderer_exit_timeout_ms, @renderer_exit_timeout_ms),
       renderer_env: Keyword.get(opts, :renderer_env, &TerminalOverrides.launch_env/0)
@@ -624,7 +630,8 @@ defmodule MingaEditor.Frontend.Manager do
   defp report_transport_failure(state) do
     Minga.Log.error(
       :port,
-      "Frontend output transport remained unwritable with retained control messages"
+      "Frontend output transport remained unwritable with retained control messages " <>
+        "for #{state.output_unresponsive_ms} ms; treating the frontend as unresponsive"
     )
 
     OutputHandler.disconnect(state)

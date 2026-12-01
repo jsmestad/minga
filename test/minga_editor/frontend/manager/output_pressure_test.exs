@@ -171,28 +171,39 @@ defmodule MingaEditor.Frontend.Manager.OutputPressureTest do
     assert pressure.retry_token == token
   end
 
-  test "expired retained controls take terminal precedence over frame recovery" do
+  test "a frame-only interval past the frame budget recovers the frame" do
+    frame = frame(7, 6, 1)
+    {:attempt, frame_only} = OutputPressure.enqueue(OutputPressure.new(), frame)
+    frame_only = OutputPressure.mark_unwritable(frame_only, 100, make_ref())
+
+    assert OutputPressure.classify_timeout(frame_only, 149, 50, 10_000) == :continue
+    assert OutputPressure.classify_timeout(frame_only, 150, 50, 10_000) == {:recover_frame, frame}
+  end
+
+  test "retained controls wait out the frame budget and fail only past the unresponsive budget" do
     frame = frame(7, 6, 1)
     control = Protocol.encode_set_title("Minga")
     token = make_ref()
 
-    {:attempt, frame_only} = OutputPressure.enqueue(OutputPressure.new(), frame)
-    frame_only = OutputPressure.mark_unwritable(frame_only, 100, token)
-    assert OutputPressure.classify_timeout(frame_only, 150, 50) == {:recover_frame, frame}
+    {:attempt, with_frame} = OutputPressure.enqueue(OutputPressure.new(), frame)
 
     with_control =
-      frame_only
+      with_frame
+      |> OutputPressure.mark_unwritable(100, token)
       |> OutputPressure.retain_control(Opcodes.set_title(), control)
 
-    assert OutputPressure.classify_timeout(with_control, 150, 50) == :transport_failure
+    assert OutputPressure.classify_timeout(with_control, 150, 50, 10_000) == :continue
+    assert OutputPressure.classify_timeout(with_control, 10_099, 50, 10_000) == :continue
+    assert OutputPressure.classify_timeout(with_control, 10_100, 50, 10_000) == :transport_failure
 
     control_only =
       OutputPressure.new()
       |> OutputPressure.retain_control(Opcodes.set_title(), control)
       |> OutputPressure.mark_unwritable(100, token)
 
-    assert OutputPressure.classify_timeout(control_only, 149, 50) == :continue
-    assert OutputPressure.classify_timeout(control_only, 150, 50) == :transport_failure
+    assert OutputPressure.classify_timeout(control_only, 150, 50, 10_000) == :continue
+    assert OutputPressure.classify_timeout(control_only, 149, 50, 50) == :continue
+    assert OutputPressure.classify_timeout(control_only, 150, 50, 50) == :transport_failure
   end
 
   test "terminal transport failure clears retained output and invalidates retry correlation" do
@@ -209,7 +220,7 @@ defmodule MingaEditor.Frontend.Manager.OutputPressureTest do
       |> OutputPressure.fail_transport()
 
     assert OutputPressure.consume_retry(pressure, token) == :stale
-    assert OutputPressure.classify_timeout(pressure, 200, 50) == :continue
+    assert OutputPressure.classify_timeout(pressure, 200, 50, 50) == :continue
     assert OutputPressure.stats(pressure).total_retained_bytes == 0
   end
 

@@ -133,7 +133,8 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
     case OutputPressure.classify_timeout(
            state.output_pressure,
            now,
-           state.output_failure_ms
+           state.output_failure_ms,
+           state.output_unresponsive_ms
          ) do
       :continue ->
         attempt_next_output(state)
@@ -201,7 +202,8 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
     case OutputPressure.classify_timeout(
            state.output_pressure,
            now,
-           state.output_failure_ms
+           state.output_failure_ms,
+           state.output_unresponsive_ms
          ) do
       :continue ->
         {:continue, :unwritable, ensure_retry(state, now)}
