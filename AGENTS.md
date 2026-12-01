@@ -44,6 +44,7 @@ Use the directory and entry-point tables in `docs/agents/code-organization.md` t
 - **Never switch branches if another agent session is active on a branch.** Multiple LLM agents may be working in this repo concurrently. If you see uncommitted changes or a branch that isn't yours, leave it alone. Create a new branch from `main` instead.
 - **Check your current branch** before starting work: `git branch --show-current`. If you're on `main`, create a branch. If you're on someone else's feature branch, switch to `main` and branch from there.
 - **Push your branch and open a PR** when the work is ready. An agent that pushes a PR owns its required CI checks until they pass on the current PR head, even when merging is out of scope. Stop earlier only if the user explicitly requests push-only delivery or a concrete blocker prevents progress. Report the blocker and the affected check. Green CI does not authorize merging.
+- **A PR closes its ticket.** Its body says `Closes #N` and it delivers every acceptance criterion. Do not open "Part of" PRs that leave the ticket open. If the work is too big for one PR, split the ticket into smaller tickets first, each closed by its own PR. Do not file follow-up issues or tracker entries for leftovers: fix them in the PR, or tell the owner and let them decide.
 
 ### Git Worktrees
 
@@ -206,6 +207,8 @@ You do NOT have the option to:
 - Re-run and hope it passes. If it failed once, understand why before re-running.
 - Treat a passing focused check as a substitute for a required hosted check.
 
+A failure your diff did not cause still gets fixed; it is never skipped. Prove it is pre-existing by reproducing it on `main`, then fix it as a separate commit in the same PR when the fix is small. CI is the scarce resource, so do not open another PR for it, and do not file a follow-up issue. If the fix is not small, stop and report the reproduction to the owner; do not grow the feature PR into a test-stability project.
+
 Read `docs/agents/validation.md` for `make lint`, `make done`, expected one-time build costs, Swift harness tests, the first-diff-before-advisors rule, bug hunting, the Elixir craftsmanship review, and the acceptance reviewer flow.
 
 ### Elixir Testing
@@ -332,4 +335,4 @@ When adding chrome data (diagnostic counts, indent info, selection size, etc.), 
 - **New or modified agent tool:** `docs/recipes/new-agent-tool.md`
 - **New render command:** `docs/recipes/new-render-command.md`
 - **New tree-sitter grammar:** `docs/recipes/new-grammar.md`
-- **A change that moves a storyboard render:** accept it with `design/tools/storyboard/renders.py promote` ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)), then run the visual review before marking the PR ready: `docs/recipes/visual-review.md`
+- **A change that moves a storyboard render:** accept it with `design/tools/storyboard/renders.py promote` ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`
