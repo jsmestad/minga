@@ -344,4 +344,5 @@ When adding chrome data (diagnostic counts, indent info, selection size, etc.), 
 - **New or modified agent tool:** `docs/recipes/new-agent-tool.md`
 - **New render command:** `docs/recipes/new-render-command.md`
 - **New tree-sitter grammar:** `docs/recipes/new-grammar.md`
+- **A live macOS check or a reproduced macOS bug:** drive debug instances with `scripts/minga-drive` (see the `minga-snapshot` skill), not computer use.
 - **A change that moves a storyboard render:** accept it with `design/tools/storyboard/renders.py promote` ([Renders and baselines](docs/design/storyboard.md#renders-and-baselines)). Visual review is not a per-PR step; it is a look-back against the design boards: `docs/recipes/visual-review.md`

@@ -918,9 +918,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Requests the editor window on a later main-queue turn, after AppKit has had its chance to open the launch window.
-    ///
-    /// If this runs before AppKit handles the open-application event, AppKit finds the open editor window and does not open another.
 #if DEBUG
     /// Opens the debug control socket when `MINGA_DRIVER_SOCKET` names one (#4656). The window then presents while covered, so `minga-drive` can run many instances side by side without any of them on top.
     private func startDriverSocketIfRequested(editor: EditorNSView) {
@@ -936,6 +933,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 #endif
 
+    /// Requests the editor window on a later main-queue turn, after AppKit has had its chance to open the launch window.
+    ///
+    /// If this runs before AppKit handles the open-application event, AppKit finds the open editor window and does not open another.
     private func scheduleEditorWindowLaunchFallback() {
         DispatchQueue.main.async { [weak self] in
             self?.openEditorWindowIfLaunchSkippedIt()

@@ -135,10 +135,51 @@ def field(state, path):
 
 
 def compare(left, op, right):
-    return {
-        "==": left == right, "!=": left != right, "<": left < right,
-        "<=": left <= right, ">": left > right, ">=": left >= right,
-    }[op]
+    operations = {
+        "==": lambda: left == right, "!=": lambda: left != right, "<": lambda: left < right,
+        "<=": lambda: left <= right, ">": lambda: left > right, ">=": lambda: left >= right,
+    }
+    return operations[op]()
+
+
+def rows_match_file(rows, file_lines):
+    """None when every visible row shows the file's text for the line it names, otherwise the first mismatch.
+
+    A line that does not wrap is one normal row, which must equal the line exactly, so a blank row matches only a blank line. A wrapped line is a normal row followed by continuation rows; together they must spell the line, except that the first group may start mid-line and the last may be cut off by the viewport. A closed fold's header may carry a summary after the line's text, so it only has to contain a non-empty part of it."""
+    groups = []
+    for index, row in enumerate(rows):
+        if row.get("kind") in ("virtualLine", "block"):
+            continue
+        if groups and groups[-1][1][0]["line"] == row["line"] and row.get("kind") == "wrapContinuation":
+            groups[-1][1].append(row)
+        else:
+            groups.append((index, [row]))
+    for position, (index, group) in enumerate(groups):
+        line = group[0]["line"]
+        if line >= len(file_lines):
+            return f"row {index} names line {line}, past the file's {len(file_lines)} lines"
+        shown = "".join(row["text"] for row in group)
+        expected = file_lines[line]
+        first, last = position == 0, position == len(groups) - 1
+        head = group[0].get("kind", "normal")
+        if head == "foldStart":
+            squashed = "".join(shown.split())
+            whole = "".join(expected.split())
+            ok = (bool(squashed) and squashed in whole) or (whole in squashed)
+        elif head == "normal" and len(group) == 1 and not last:
+            ok = " ".join(shown.split()) == " ".join(expected.split())
+        else:
+            # Wrap points may fall on spaces, so a wrapped line is compared without its whitespace.
+            squashed, whole = "".join(shown.split()), "".join(expected.split())
+            if head == "wrapContinuation" and first:
+                ok = whole.endswith(squashed) if not last else squashed in whole
+            elif last:
+                ok = whole.startswith(squashed) and (bool(squashed) or not whole) if head == "normal" else squashed in whole
+            else:
+                ok = squashed == whole
+        if not ok:
+            return f"row {index} shows {shown!r} for line {line}, which is {expected!r}"
+    return None
 
 
 def check(action, captures, file_lines):
@@ -152,18 +193,7 @@ def check(action, captures, file_lines):
     that = action.get("that")
     rows = pane.get("rows", [])
     if that == "rowsMatchFile":
-        for index, row in enumerate(rows):
-            if row.get("kind") in ("virtualLine", "block"):
-                continue
-            line = row["line"]
-            if line >= len(file_lines):
-                return f"row {index} names line {line}, past the file's {len(file_lines)} lines"
-            text = " ".join(row["text"].split())
-            expected = " ".join(file_lines[line].split())
-            if row.get("kind") in ("wrapContinuation", "foldStart") or text != expected:
-                if text not in expected:
-                    return f"row {index} shows {row['text']!r} for line {line}, which is {file_lines[line]!r}"
-        return None
+        return rows_match_file(rows, file_lines)
     if that == "fillsViewport":
         wanted = pane["viewport"]["rows"]
         return None if len(rows) == wanted else f"the pane shows {len(rows)} rows of its {wanted}"
@@ -175,6 +205,8 @@ def check(action, captures, file_lines):
         bottom = pane.get("bottomRank")
         total = pane["viewport"]["totalVisualRows"]
         return None if bottom == total - 1 else f"the bottom row is visual row {bottom}, the last is {total - 1}"
+    if not isinstance(that, str) or not that:
+        return f"\"that\" names a field path or a check, not {that!r}"
     try:
         actual = field(pane, that)
         expected = action["value"]
@@ -183,11 +215,20 @@ def check(action, captures, file_lines):
             if other not in captures or captures[other].get("active") is None:
                 return f"no capture named {other!r} with an active pane"
             expected = field(captures[other]["active"], path)
-        expected = expected + action.get("plus", 0)
+        if "plus" in action:
+            expected = expected + action["plus"]
     except KeyError as error:
         return f"no field {error.args[0]!r}"
+    except TypeError:
+        return f"{that}: cannot add plus {action.get('plus')!r} to {expected!r}"
     op = action.get("op", "==")
-    if compare(actual, op, expected):
+    if op not in ("==", "!=", "<", "<=", ">", ">="):
+        return f"unknown op {op!r}; use ==, !=, <, <=, > or >="
+    try:
+        holds = compare(actual, op, expected)
+    except TypeError:
+        return f"{that} is {actual!r}, which cannot be compared with {op} {expected!r}"
+    if holds:
         return None
     return f"{that} is {actual}, expected {op} {expected}"
 
