@@ -7,7 +7,7 @@ defmodule Mix.Tasks.Zig.Lint do
       zig fmt --check zig/src/
       zig build test
 
-  Exits non-zero if formatting is off or tests fail.
+  Exits non-zero if formatting is off or tests fail. `zig build test` uses the shared local cache from `Mix.Tasks.Compile.MingaZig.zig_env/0`.
   """
 
   use Mix.Task
@@ -45,7 +45,11 @@ defmodule Mix.Tasks.Zig.Lint do
   defp run_step(label, cwd, args) do
     Mix.shell().info([:cyan, "Running #{label}...", :reset])
 
-    case System.cmd("zig", args, cd: cwd, stderr_to_stdout: true) do
+    case System.cmd("zig", args,
+           cd: cwd,
+           env: Mix.Tasks.Compile.MingaZig.zig_env(),
+           stderr_to_stdout: true
+         ) do
       {_output, 0} ->
         :ok
 

@@ -5,7 +5,11 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/create_worktree <branch-name> [base-ref]
 
-Creates a worktree under ../minga-worktrees/ relative to the primary checkout and copies local development caches into it so the first Mix and Expert commands do not start cold.
+Creates a worktree under ../minga-worktrees/ relative to the primary checkout and clones local development caches into it so the first Mix and Expert commands do not start cold.
+
+Caches are cloned copy-on-write where the filesystem supports it (APFS on macOS; Btrfs, XFS with reflinks, bcachefs and OpenZFS 2.2+ on Linux), so a new worktree costs little disk until its builds diverge. Only _build/dev and _build/test are cloned.
+
+Before creating the worktree, the script runs scripts/prune_worktrees to remove worktrees whose pull requests are merged or closed and that hold no unsaved work. A pruning failure does not stop the new worktree. Set MINGA_SKIP_PRUNE=1 to skip pruning.
 
 Run this from any Minga checkout when no Mix or Expert command is active in the source or primary checkout.
 USAGE
@@ -53,6 +57,18 @@ fi
 
 mkdir -p "$worktree_parent"
 
+prune_script="$repo_root/scripts/prune_worktrees"
+if [[ -z ${MINGA_SKIP_PRUNE:-} && -x "$prune_script" ]]; then
+  if prune_output=$("$prune_script" --yes --quiet 2>&1); then
+    if [[ -n "$prune_output" ]]; then
+      printf '%s\n' "$prune_output"
+    fi
+  else
+    echo "Worktree pruning failed; creating the worktree anyway." >&2
+    printf '%s\n' "$prune_output" >&2
+  fi
+fi
+
 echo "Creating worktree: $worktree_path"
 git -C "$repo_root" worktree add "$worktree_path" -b "$branch" "$base_ref"
 
@@ -64,45 +80,69 @@ if [[ -f "$source_lock" && -f "$target_lock" ]] && ! cmp -s "$source_lock" "$tar
   exit 0
 fi
 
-copy_dir() {
+# Copies a directory tree without sharing storage between worktrees. Builds rewrite files in place, so hard links
+# would let one worktree corrupt another; copy-on-write clones and plain copies are both independent.
+clone_tree() {
+  local source=$1
+  local target=$2
+  mkdir -p "$(dirname "$target")"
+  rm -rf "$target"
+
+  case "$(uname -s)" in
+    Darwin)
+      cp -cR "$source" "$target" 2>/dev/null && return 0
+      ;;
+    Linux)
+      cp -R --reflink=auto "$source" "$target" 2>/dev/null && return 0
+      ;;
+  esac
+
+  rm -rf "$target"
+  rsync -a "$source/" "$target/"
+}
+
+clone_dir() {
   local name=$1
   if [[ -d "$repo_root/$name" ]]; then
-    echo "Copying $name/"
-    rsync -a "$repo_root/$name/" "$worktree_path/$name/"
+    echo "Cloning $name/"
+    clone_tree "$repo_root/$name" "$worktree_path/$name"
   fi
 }
 
-copy_build_cache() {
-  if [[ -d "$repo_root/_build" ]]; then
-    echo "Copying _build/"
-    rsync -a --exclude='/dev/dialyzer_incremental/' --exclude='/dev/.dialyzer_incremental.lock' "$repo_root/_build/" "$worktree_path/_build/"
-  fi
+# Only dev and test builds are cloned; prod and benchmark builds are rarely needed in a feature worktree.
+clone_build_cache() {
+  local env
+  for env in dev test; do
+    if [[ -d "$repo_root/_build/$env" ]]; then
+      echo "Cloning _build/$env/"
+      clone_tree "$repo_root/_build/$env" "$worktree_path/_build/$env"
+    fi
+  done
+
+  # Incremental Dialyzer caches are seeded only from the primary checkout below.
+  rm -rf "${worktree_path:?}/$incremental_cache_relative" "${worktree_path:?}/_build/dev/.dialyzer_incremental.lock"
 }
 
-copy_incremental_dialyzer_caches() {
+clone_incremental_dialyzer_caches() {
   if [[ -d "$primary_incremental_cache" ]]; then
-    echo "Copying primary incremental Dialyzer caches/"
-    mkdir -p "$worktree_path/$incremental_cache_relative"
-    rsync -a "$primary_incremental_cache/" "$worktree_path/$incremental_cache_relative/"
+    echo "Cloning primary incremental Dialyzer caches/"
+    clone_tree "$primary_incremental_cache" "$worktree_path/$incremental_cache_relative"
   fi
 }
 
-copy_expert_builds() {
+# Only Expert's build output is cloned; its project indexes are large and worktree-specific.
+clone_expert_builds() {
   local source_dir="$repo_root/.expert/build"
-  local target_dir="$worktree_path/.expert/build"
-  if [[ ! -d "$source_dir" ]]; then
-    return 0
+  if [[ -d "$source_dir" ]]; then
+    echo "Cloning .expert/build/"
+    clone_tree "$source_dir" "$worktree_path/.expert/build"
   fi
-
-  echo "Copying .expert/build/"
-  mkdir -p "$(dirname "$target_dir")"
-  rsync -a "$source_dir/" "$target_dir/"
 }
 
-copy_dir deps
-copy_build_cache
-copy_incremental_dialyzer_caches
-copy_expert_builds
+clone_dir deps
+clone_build_cache
+clone_incremental_dialyzer_caches
+clone_expert_builds
 
 echo "Worktree ready: $worktree_path"
 echo "Next: cd $worktree_path && mix deps.get"

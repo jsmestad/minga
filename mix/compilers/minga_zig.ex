@@ -9,6 +9,8 @@ defmodule Mix.Tasks.Compile.MingaZig do
   This task is intentionally not registered in the project's compiler list. Native binaries are built by explicit Makefile and CI steps, not by every `mix compile`.
 
   Production builds use ReleaseSafe, which keeps runtime safety checks without Debug's allocator overhead. Each invocation passes its requested optimization mode to Zig's build cache instead of reusing output based only on modification times.
+
+  Every Zig build that Minga runs shares one local cache outside the checkout (see `zig_env/0`), so worktrees do not each hold their own `zig/.zig-cache`.
   """
 
   use Mix.Task.Compiler
@@ -37,7 +39,7 @@ defmodule Mix.Tasks.Compile.MingaZig do
 
     args = ["build", "-Doptimize=#{@optimize}"] ++ zig_target_args()
 
-    case System.cmd("zig", args, cd: @zig_dir, stderr_to_stdout: true) do
+    case System.cmd("zig", args, cd: @zig_dir, env: zig_env(), stderr_to_stdout: true) do
       {_output, 0} ->
         Mix.shell().info("Zig parser binaries compiled successfully")
         Enum.each(@native_names, &copy_to_priv/1)
@@ -46,6 +48,34 @@ defmodule Mix.Tasks.Compile.MingaZig do
       {output, _code} ->
         Mix.shell().error("Zig compilation failed:\n#{output}")
         {:error, []}
+    end
+  end
+
+  @doc """
+  Returns the environment for a `zig build` run from this project.
+
+  Zig's local cache is content-addressed and guarded by file locks, so concurrent builds from different worktrees can share it. The cache lives at `ZIG_LOCAL_CACHE_DIR` when that variable is set (CI sets it to a directory that it caches), and otherwise at `${XDG_CACHE_HOME:-$HOME/.cache}/minga/zig-local`.
+  """
+  @spec zig_env() :: [{String.t(), String.t()}]
+  def zig_env do
+    dir = local_cache_dir()
+    File.mkdir_p!(dir)
+    [{"ZIG_LOCAL_CACHE_DIR", dir}]
+  end
+
+  @spec local_cache_dir() :: String.t()
+  defp local_cache_dir do
+    case System.get_env("ZIG_LOCAL_CACHE_DIR") do
+      dir when dir in [nil, ""] -> Path.join([cache_home(), "minga", "zig-local"])
+      dir -> Path.expand(dir)
+    end
+  end
+
+  @spec cache_home() :: String.t()
+  defp cache_home do
+    case System.get_env("XDG_CACHE_HOME") do
+      dir when dir in [nil, ""] -> Path.join(System.user_home!(), ".cache")
+      dir -> Path.expand(dir)
     end
   end
 
@@ -107,7 +137,11 @@ defmodule Mix.Tasks.Compile.MingaZig do
   @spec clean() :: :ok
   def clean do
     if File.dir?(@zig_dir) do
-      System.cmd("zig", ["build", "--clean"], cd: @zig_dir, stderr_to_stdout: true)
+      System.cmd("zig", ["build", "--clean"],
+        cd: @zig_dir,
+        env: zig_env(),
+        stderr_to_stdout: true
+      )
     end
 
     Enum.each(@native_names, &File.rm(Path.join(@priv_dir, &1)))

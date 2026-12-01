@@ -571,6 +571,7 @@ defmodule Minga.MixProject do
           language ++ ~w(mix/tasks/language_aliases.gen.ex)
         ),
       "compile.minga_zig": build_task(Mix.Tasks.Compile.MingaZig, zig),
+      "zig.lint": build_task(Mix.Tasks.Zig.Lint, zig ++ ~w(mix/tasks/zig.lint.ex)),
       "compile.minga_go_tui": build_task(Mix.Tasks.Compile.MingaGoTui, go),
       "native.build.apple": build_task(Mix.Tasks.Native.Build.Apple, apple),
       "native.build.support":
