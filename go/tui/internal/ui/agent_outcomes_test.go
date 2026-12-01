@@ -109,11 +109,6 @@ func TestApprovalWaitingStatusIsStaticAndStoppable(t *testing.T) {
 	if model.agentAnimating(chat) {
 		t.Fatal("approval waiting animates executing work")
 	}
-	first := model.renderAgentStatusBadge(5)
-	model.agent.animationFrame++
-	if second := model.renderAgentStatusBadge(5); second != first || !strings.Contains(ansi.Strip(second), generated.StateNeedsYou.Token().Word) {
-		t.Fatalf("approval badge is not static and truthful: %q", ansi.Strip(second))
-	}
 }
 
 func TestStartingAgentKeepsDraftButDisablesSend(t *testing.T) {

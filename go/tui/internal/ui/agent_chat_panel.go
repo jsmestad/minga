@@ -26,9 +26,6 @@ func (m Model) agentAnimating(chat protocol.AgentChat) bool {
 	if chat.Status == 5 {
 		return false
 	}
-	if chat.Status == 1 || chat.Status == 2 || chat.Pending != "" {
-		return true
-	}
 	return m.transcript != nil && m.transcript.hasAnimatedMessages()
 }
 
@@ -401,9 +398,9 @@ func (m Model) renderAgentHeader(chat protocol.AgentChat, width int) string {
 		title = icon
 	}
 
-	right := m.renderAgentStatusBadge(agentPresentationStatus(chat))
+	right := ""
 	if chat.ThinkingLevel != "" && width >= 56 {
-		right += muted.Render(gap(spaceXL) + "◌ " + chat.ThinkingLevel)
+		right = muted.Render("◌ " + chat.ThinkingLevel)
 	}
 	helpLabel := "[Help]"
 	if width < 24 {
@@ -608,26 +605,6 @@ func nonEmpty(value string, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-// renderAgentStatusBadge draws the status's word on its state's colour role, both from the shared token table, so the colour never contradicts the word.
-// The word is cut out of the fill in the header's own colour: a role is chosen to stand out from the header, so the header's colour stands out from the role.
-// The theme's text colours are picked against the surfaces, not against a role, and can match a role's lightness.
-func (m Model) renderAgentStatusBadge(status byte) string {
-	p := m.palette()
-	label := agentChatStatusLabel(status)
-	style := lipgloss.NewStyle().Bold(true).Padding(padding(spaceHairline, spaceSM))
-	state, ok := generated.SpineStateForAgentStatus(status)
-	if status == agentStatusQuestionWaiting {
-		state, ok = generated.StateNeedsYou, true
-	}
-	if !ok {
-		return style.Foreground(p.AgentStatusIdle()).Background(p.SurfaceAlt()).Render(label)
-	}
-	if state == generated.StateWorking {
-		label = m.agentSpinner() + " " + label
-	}
-	return style.Foreground(p.AgentHeader()).Background(p.Role(state.Token().Role)).Render(label)
 }
 
 func (m Model) agentSpinner() string {

@@ -1789,19 +1789,15 @@ func TestAgentChatShortcutTogglesLatestToolBlockIgnoresZeroID(t *testing.T) {
 	}
 }
 
-func TestAgentAnimationCueChangesAcrossFrames(t *testing.T) {
+func TestAgentAnimationRequiresAnimatedTranscriptContent(t *testing.T) {
 	model := animatedModel(80, 24)
-	model.agent.animationFrame = 0
-	first := ansi.Strip(model.renderAgentStatusBadge(1))
-	model.agent.animationFrame = 1
-	second := ansi.Strip(model.renderAgentStatusBadge(1))
-	if first == second {
-		t.Fatalf("thinking status badge should animate across frames: %q", first)
-	}
 	chat := protocol.AgentChat{Visible: true, Status: 1}
-	model.chrome = map[byte]protocol.ChromePayload{generated.OPGuiAgentChat: {AgentChat: chat}}
+	if model.agentAnimating(chat) {
+		t.Fatal("a working status with no animated transcript content should not schedule redraws")
+	}
+	model.transcript = testTranscriptWithMessages([]protocol.AgentChatMessage{{ID: 1, Kind: agentKindThinking, Text: "working"}})
 	if !model.agentAnimating(chat) {
-		t.Fatalf("visible thinking agent should animate")
+		t.Fatal("a live thinking entry should still animate")
 	}
 }
 
@@ -1825,6 +1821,9 @@ func TestAgentChatVisibleRendersAsMainBody(t *testing.T) {
 	body := strings.Join(bodyLines, "\n")
 	if !strings.Contains(body, "󰚩 Agent") || !strings.Contains(body, "Session") || !strings.Contains(body, "Ask Minga") || !strings.Contains(body, "Minga is ready") || !strings.Contains(body, "/explain") || !strings.Contains(body, "Explain this file") {
 		t.Fatalf("agent chat should render in main body: %q", body)
+	}
+	if strings.Contains(bodyLines[0], "Idle") || !strings.Contains(bodyLines[0], "History") {
+		t.Fatalf("conversation header should keep its controls without repeating status: %q", bodyLines[0])
 	}
 	if strings.Contains(body, "~") {
 		t.Fatalf("agent chat body should not show editor tilde filler: %q", body)

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jsmestad/minga/go/tui/internal/protocol"
 )
@@ -103,14 +102,9 @@ func TestLifecycleNoticeRendersOnlyTheBEAMCopy(t *testing.T) {
 	}
 }
 
-func TestNeedsYouStatusIsAmberStaticAndNotAnActiveTurn(t *testing.T) {
-	model := New(80, 24, make(chan []byte, 1))
+func TestFailedStartIsNotAnActiveTurn(t *testing.T) {
 	if agentHasActiveTurn(agentStatusNeedsYou) {
 		t.Fatal("a failed start must not offer Stop")
-	}
-	badge := model.renderAgentStatusBadge(agentStatusNeedsYou)
-	if !strings.Contains(ansi.Strip(badge), "Needs you") {
-		t.Fatalf("needs-you badge reads %q", ansi.Strip(badge))
 	}
 	if agentComposerTitle(protocol.AgentChat{Status: agentStatusNeedsYou}) == "Error" {
 		t.Fatal("a failed start titles the composer Error")

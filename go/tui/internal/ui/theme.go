@@ -604,10 +604,6 @@ func (p palette) GitDeleted() color.Color {
 
 // --- Agent status badges ---
 
-func (p palette) AgentStatusIdle() color.Color {
-	return p.slotOr(themeAgentStatusIdle, themeTabInactiveFG)
-}
-
 func (p palette) AgentStatusWorking() color.Color {
 	return p.slotOr(themeAgentStatusWorking, themeAccent)
 }
