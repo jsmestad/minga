@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "37d686d86a358af4b89e1a8b2a220e138822a400941c7e85147914044006e9a2",
-      "macos-catppuccin_frappe-1440.json": "21b4ce2ed44d33e577125a3c111a1ee0575990aef313d0a90af63de0658589c3",
-      "macos-catppuccin_latte-1440.json": "52b5986943f59363b108391d0ff82cc4c1131d637a66a876b5d7e27cf6496d07"
+      "macos-astrodark-1440.json": "10646809876bf97c618d4425c639d76f1de5f6be73b02f7947d6b77c05499ada",
+      "macos-catppuccin_frappe-1440.json": "0c484c6c359433635012af6f48d916b066f1fba60ffc55d9992ed244719acd7c",
+      "macos-catppuccin_latte-1440.json": "66e272233f15742c4685cc696bc61ba5ba496992e42bf415eb94aaf561afe7ad"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6cbb35718b0030cf45cce704eaf9c9519a4ebb757961fbf2bb4e36bec918f660",
-      "macos-catppuccin_frappe-1440.json": "758215abec5f037f62488f25992ff34b170c3632dac01adb473aeca82805a512",
-      "macos-catppuccin_latte-1440.json": "d09348ce79d334c9cd7e0edbf551a0b5103881ea208ed41cadd859ea22815de4"
+      "macos-astrodark-1440.json": "56262662e19799afdd1903ccbe0b8e85423f30515558ce6f69abe114de4f6531",
+      "macos-catppuccin_frappe-1440.json": "c07a9f4403d1e9ac78f58172c8bbedb372def1ed8723065c30562d5324f90a66",
+      "macos-catppuccin_latte-1440.json": "a40461246045140d8d18b90aa59edb210e9568c5532e06356055d6aa160a4c4d"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "edit.whichkey.leader",
   "tui": {

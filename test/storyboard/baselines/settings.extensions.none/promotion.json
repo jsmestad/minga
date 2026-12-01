@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "7192ede94c4356845960b8ba37750a6fbf93b30dec40a70221ddbd5e177d0190",
-      "macos-catppuccin_frappe-1440.json": "ebfbe407fc7d5505292cce1075cd1ed4c04feda566abcaaeadbc4f4bf241c0f3",
-      "macos-catppuccin_latte-1440.json": "0beea3c011b7a6103cb2d644769a06af48686917c69cc251b36b13b02df1534b"
+      "macos-astrodark-1440.json": "7aebb62e91ac2c684d7fe1cb6606ab14faddd60e1403edb191a8b242b85fe8b6",
+      "macos-catppuccin_frappe-1440.json": "91a9930c443599b458d9afe18af07ef6e796fee1cbe947ce18f36175e1ad2f2c",
+      "macos-catppuccin_latte-1440.json": "d5c70ec4219e69ecbc6d1a65a5d41d7ea54e55adb71113425d3619ee46ffd998"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "52b1e370b8ee55b43d949270c4b56faa64f248f1184ec62f017379564cd16ddd",
-      "macos-catppuccin_frappe-1440.json": "20c6ddb3d3aed81dff6dc8d013113269308b2cca67effb9153a7c1467413cc67",
-      "macos-catppuccin_latte-1440.json": "d6fe56832f33c6b9899ffdd1f0af68fa21ece4ed8e39bce52f621b97e27341dc"
+      "macos-astrodark-1440.json": "044a7db9a92c83536c27a81898aea35f1ed3a9ddd2bf363eb7afed8d39b44f22",
+      "macos-catppuccin_frappe-1440.json": "c2d5d9bdd7a9308648930333b378de884533b559f09abb377222d20f86be2b5a",
+      "macos-catppuccin_latte-1440.json": "97acfe403ea59cc72e819652911ab2783b4a35e6100461b3977c10982b5d72a3"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "settings.extensions.none",
   "tui": {

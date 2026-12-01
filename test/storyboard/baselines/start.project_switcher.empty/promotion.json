@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "57c9cebdcd94882812912928646d45bcc44a1b978c35f5ddaf1fb04087d8f91a",
-      "macos-catppuccin_frappe-1440.json": "25e20f0ed1c31b63b2903c017c08c48312e5b1cda34ba4fa9a9a4b0e42ac70b1",
-      "macos-catppuccin_latte-1440.json": "7e0e3659064080ea77bc5385adc58cf25306b7aa8e19c92e2888201cd511dcc8"
+      "macos-astrodark-1440.json": "60bc2324ce684e63aec3590b9847c71889b1d35a328f9480d69203ad86b38ba8",
+      "macos-catppuccin_frappe-1440.json": "40c5835c3cf14734acc2bb3e6ca1fa02fd3f6218930d8e63dbd79b370b2cb27a",
+      "macos-catppuccin_latte-1440.json": "fef94acbf742b557620512a97059c21b6483db5e8f0605d9a6b385f78a950a44"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "426e1bbeba249229fa812a55435ffc2f0a1ab889a3f218c39b0bda33425c9bc1",
-      "macos-catppuccin_frappe-1440.json": "f4688a0aa5fb2c08aace977d2e075a0ee3c8d45c53eca3fbee175ab2b4f2ceea",
-      "macos-catppuccin_latte-1440.json": "5d5fdfb621722884a825ac16afb43cedcc927577ac269d57bfad642ec5cedd64"
+      "macos-astrodark-1440.json": "e60ed3314bc873a45de3f6cbf662fbf2446112fb64a7ae240fccd9e1740591ec",
+      "macos-catppuccin_frappe-1440.json": "0d0abd4c8b9f41172aab76f5ec63f2d96d7a95237809988485931a61acd067d8",
+      "macos-catppuccin_latte-1440.json": "73d9207592b950257eb26cb9c3dfea645eb71ba3e8792ebbafe86ecf0e00040b"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
+    "reason": "Hosted macOS replay records picker text widths at the same window size. The TUI grid is unchanged."
   },
   "scenario": "start.project_switcher.empty",
   "tui": {

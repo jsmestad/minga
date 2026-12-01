@@ -8,9 +8,9 @@
   {
    "baseline": 60.5,
    "frame": [
-    876.5,
+    876,
     50,
-    131.5,
+    132,
     14
    ],
    "part": "picker.hints",
@@ -21,7 +21,7 @@
    "frame": [
     448,
     100,
-    100.5,
+    101,
     16
    ],
    "part": "emptyState.title",
@@ -32,7 +32,7 @@
    "frame": [
     448,
     120,
-    203.5,
+    204,
     15
    ],
    "part": "emptyState.why",

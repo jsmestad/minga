@@ -3,7 +3,7 @@
   {
    "frame": [
     56,
-    817,
+    821,
     1354,
     19
    ],
@@ -13,70 +13,70 @@
   },
   {
    "frame": [
-    662,
-    297,
-    166,
-    16
+    663,
+    302,
+    164,
+    14
    ],
    "role": "AXStaticText",
    "value": "Session started \u00b7 09:41:00 UTC"
   },
   {
    "frame": [
-    59,
-    356,
-    381,
-    18
+    60,
+    361,
+    379,
+    16
    ],
    "role": "AXStaticText",
    "value": "Show the plan limit and when it resets instead of \"rate limited\"."
   },
   {
    "frame": [
-    59,
-    414,
-    619,
-    18
+    60,
+    419,
+    617,
+    16
    ],
    "role": "AXStaticText",
    "value": "A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset time on the error."
   },
   {
    "frame": [
-    448,
-    529,
-    595,
-    16
+    449,
+    534,
+    593,
+    14
    ],
    "role": "AXStaticText",
    "value": "Saved the retry notes to lib/native/usage_limit/notes.md; open that file to review the plan, window and reset time."
   },
   {
    "frame": [
-    59,
-    588,
-    251,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Also show the reset time in the modeline."
-  },
-  {
-   "frame": [
-    59,
-    646,
-    251,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Also show the reset time in the modeline."
-  },
-  {
-   "frame": [
-    682,
-    680,
-    126,
+    60,
+    593,
+    249,
     16
+   ],
+   "role": "AXStaticText",
+   "value": "Also show the reset time in the modeline."
+  },
+  {
+   "frame": [
+    60,
+    651,
+    249,
+    16
+   ],
+   "role": "AXStaticText",
+   "value": "Also show the reset time in the modeline."
+  },
+  {
+   "frame": [
+    683,
+    685,
+    124,
+    14
    ],
    "role": "AXStaticText",
    "value": "Agent UI registry online"
@@ -88,10 +88,10 @@
  },
  "parts": [
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     52,
-    717,
+    721,
     89,
     14
    ],
@@ -99,10 +99,10 @@
    "text": "*minga-queue*"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     149,
-    717,
+    721,
     55,
     14
    ],
@@ -110,10 +110,10 @@
    "text": "2 queued"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1276,
-    717,
+    721,
     14,
     14
    ],
@@ -121,10 +121,10 @@
    "text": "dd"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1294,
-    717,
+    721,
     39,
     14
    ],
@@ -132,10 +132,10 @@
    "text": "remove"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1341,
-    717,
+    721,
     7,
     14
    ],
@@ -143,10 +143,10 @@
    "text": "\u21a9"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1352,
-    717,
+    721,
     21,
     14
    ],
@@ -154,10 +154,10 @@
    "text": "edit"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1381,
-    717,
+    721,
     7,
     14
    ],
@@ -165,10 +165,10 @@
    "text": "q"
   },
   {
-   "baseline": 727.5,
+   "baseline": 731.5,
    "frame": [
     1392,
-    717,
+    721,
     28,
     14
    ],
@@ -176,10 +176,10 @@
    "text": "close"
   },
   {
-   "baseline": 752.5,
+   "baseline": 756.5,
    "frame": [
     56,
-    742,
+    746,
     18,
     14
    ],
@@ -187,10 +187,10 @@
    "text": "1"
   },
   {
-   "baseline": 752.5,
+   "baseline": 756.5,
    "frame": [
     80,
-    742,
+    746,
     313,
     14
    ],
@@ -198,10 +198,10 @@
    "text": "Then run the session tests and fix what fails."
   },
   {
-   "baseline": 774.5,
+   "baseline": 778.5,
    "frame": [
     56,
-    764,
+    768,
     18,
     14
    ],
@@ -209,10 +209,10 @@
    "text": "2"
   },
   {
-   "baseline": 774.5,
+   "baseline": 778.5,
    "frame": [
     80,
-    764,
+    768,
     381,
     14
    ],
@@ -222,7 +222,7 @@
   {
    "frame": [
     0,
-    904,
+    908,
     1440,
     24
    ],
@@ -231,7 +231,7 @@
   {
    "frame": [
     6,
-    904,
+    908,
     61,
     24
    ],
@@ -241,7 +241,7 @@
   {
    "frame": [
     75,
-    904,
+    908,
     80,
     24
    ],
@@ -251,7 +251,7 @@
   {
    "frame": [
     163,
-    904,
+    908,
     90,
     24
    ],
@@ -261,7 +261,7 @@
   {
    "frame": [
     1390,
-    904,
+    908,
     22,
     24
    ],
@@ -271,7 +271,7 @@
   {
    "frame": [
     1420,
-    904,
+    908,
     14,
     24
    ],
@@ -281,7 +281,7 @@
   {
    "frame": [
     6,
-    907,
+    911,
     61,
     18
    ],
@@ -289,10 +289,10 @@
    "text": "NORMAL"
   },
   {
-   "baseline": 919.5,
+   "baseline": 923.5,
    "frame": [
     12,
-    909,
+    913,
     49,
     14
    ],
@@ -304,7 +304,7 @@
  "size": "1440",
  "theme": "astrodark",
  "window": {
-  "height": 928,
+  "height": 932,
   "width": 1440
  }
 }

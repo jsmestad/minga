@@ -1,34 +1,30 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "bf7a9ff29b2208730f994827b6186de1abf3115854300b3881b28bc1c8469cae",
-      "macos-catppuccin_frappe-1440.json": "34931b467629ebce647d3e15de9e6092678984a2e06606b4da8a734eb5a56e1a",
-      "macos-catppuccin_latte-1440.json": "ca8aaaf0d9a74dcedca7066c51014dbceeb5a44773e172ec21bf53c4bb4a8702"
+      "macos-astrodark-1440.json": "53045e9b1768b1bd633ee3a1b5ae0ca0975c6d7afc4a79b84eafe7512176ec3d",
+      "macos-catppuccin_frappe-1440.json": "47dc4a3aecd363d23e0a7807c9be18d9c18fe2dd983a20daacf5d697fe428b49",
+      "macos-catppuccin_latte-1440.json": "48c112d429ab9ebc14d106037ad12d25477449f286dcf0b5765a274f5ab8b059"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "259e54233ddf78ba61f120d1de92802d83b1f470774d3de8a3f119be6ed65d4e",
-      "macos-catppuccin_frappe-1440.json": "249706ab9bc2f1526f3b867c6a7f93fada2999c3f36046856ff88b99a44af708",
-      "macos-catppuccin_latte-1440.json": "2721cac1cc98992b5cba8542766ba607b08212b206050a4beb2c8a980d149901"
+      "macos-astrodark-1440.json": "1b17ae0e9713dfe882fe583e8d0f0e5c15f29449ee8fddedc205ef726dfc9065",
+      "macos-catppuccin_frappe-1440.json": "6e0d48114c4b8d7a6ef0380fd975e27b3e979fa322fe27b03751a1c3489eee37",
+      "macos-catppuccin_latte-1440.json": "0f711df35b926e010e86d7e42338fa9d9ad53f2ab4402a9530d7202ebce92505"
     }
-  },
-  "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "code.diagnostics.none",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "tui-astrodark-120x40.txt": "edcb528637b8fbf3abf04dd5d45de81593c10bef2f04e180a1f22022d65ce4b5",
-      "tui-astrodark-150x38.txt": "95747f8bc45113235af3c172233ebbfa6c0c26ced825910632ed5889248837a9",
-      "tui-astrodark-80x24.txt": "9222548babc9aa645df7b69bc5199e08206f838a184fa25516f9fa062c99ca23",
-      "tui-catppuccin_frappe-120x40.txt": "5c30dec51e63fb4f9c65a5ac7509bfd04096183b8120673b4042a94a3af1fdad",
-      "tui-catppuccin_frappe-150x38.txt": "591d8aee25a10fb6f4da657af28be38bbaf9bb804e5f942801226fac42c02c8e",
-      "tui-catppuccin_frappe-80x24.txt": "fc0581fdbef4b92bd0b1bdc96e0cda7bff709af330317e5544600ed5b18d9342",
-      "tui-catppuccin_latte-120x40.txt": "25daabe701ca1c22545d7932062c9741db4912f307b81f02b81a76029e3d47af",
-      "tui-catppuccin_latte-150x38.txt": "4cf6c848418fb8bdd8e8ffaaa9b0e7cceed6a3f9e22c3b0ace4f005a77e0d51f",
-      "tui-catppuccin_latte-80x24.txt": "34ecc3c55f6aca716404e35085c78e1a8a49096f1eb834950c279f4c40efd438"
+      "tui-astrodark-120x40.txt": "fc12ecebbeeb418c00322d479cb1be86a43f1ff03eef9e7967f66cd6a2da08aa",
+      "tui-astrodark-150x38.txt": "c1efd226c05de9d3b2c806d98b4ecf09fb663cf389319daa83bd4bd600db56e2",
+      "tui-astrodark-80x24.txt": "024a8a823c2582b1fedce38d705859d5cbc608d8feb63f0f24cdc259c802834a",
+      "tui-catppuccin_frappe-120x40.txt": "725adafa6a5551a2034ec49eea201422bce309900f8b010a83d4f5e2d2411687",
+      "tui-catppuccin_frappe-150x38.txt": "6d476353e783496b81cc4196b7c6801e0bedc86f1a309c2f60f85542ebbc427e",
+      "tui-catppuccin_frappe-80x24.txt": "e766a7b6880bce355bf875eebd770c077da01fb6c5aa5283f939edff0ae5f7f3",
+      "tui-catppuccin_latte-120x40.txt": "0655c93fa31ef5c21ef235e6a542c908c5f45c4415f727efeeb94bf6fb22b545",
+      "tui-catppuccin_latte-150x38.txt": "0f8880819a0b27e0782d9fb6733ef1cb8a7eb4a47e77f2c121500b9eac49f09b",
+      "tui-catppuccin_latte-80x24.txt": "0a08887daad1b4dbc8306d9a76a55b74f99e18665ae5de8713614eb4a7d09bf0"
     }
   }
 }
