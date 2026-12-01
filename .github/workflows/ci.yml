@@ -297,8 +297,8 @@ jobs:
       - run: mix ex_dna --max-clones 0
       - run: mix reach.check --arch
 
-  test:
-    name: Test (Elixir)
+  elixir-conformance:
+    name: Elixir conformance and render gates
     runs-on: ubuntu-latest
     env:
       # The Elixir suite does not exercise the Go renderer binary; the
@@ -315,10 +315,6 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
 
       - *linux-deps-platform
       - *restore-linux-test-deps
@@ -362,11 +358,83 @@ jobs:
             test/perf/production_gate_test.exs
       - name: Check cross-language golden manifest is committed
         run: MIX_ENV="test" mix protocol.golden --check
+
+  elixir-native-support:
+    name: Build Linux Elixir test helpers
+    runs-on: ubuntu-latest
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: elixir-native-support
+      - *linux-deps-platform
+      - *restore-linux-test-deps
+      - run: mix deps.get
       - run: mix native.build.support
+        env:
+          # setup-zig caches the workspace root, but Mix runs zig build inside zig/.
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+      - name: Archive native test helpers
+        run: |
+          tar -cf "$RUNNER_TEMP/elixir-native-support.tar" \
+            priv/minga-{parser,hook-runner,shell-output-reader,clone-tree,lsp-guard} \
+            zig/zig-out/bin/minga-parser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elixir-native-support
+          path: ${{ runner.temp }}/elixir-native-support.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  elixir-suite:
+    name: Elixir suite (${{ matrix.lane }})
+    needs: elixir-native-support
+    runs-on: ubuntu-latest
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [1, 2, 3, 4, isolated]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      # The suite runs the Zig CLI preflight test; the isolated lane builds the highlight benchmark.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          use-cache: ${{ matrix.lane == 'isolated' }}
+          cache-key: elixir-highlight
+      - *linux-deps-platform
+      - *restore-linux-test-deps
+      - run: mix deps.get
+      - uses: actions/download-artifact@v4
+        with:
+          name: elixir-native-support
+          path: ${{ runner.temp }}
+      - name: Install native test helpers
+        run: tar -xf "$RUNNER_TEMP/elixir-native-support.tar"
       - name: Run Elixir tests except the isolated compile-cache suite and the storyboard
+        if: matrix.lane != 'isolated'
+        env:
+          MIX_TEST_PARTITION: ${{ matrix.lane }}
         run: |
           status=0
-          mix test --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
+          mix test --partitions 4 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
             --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
             2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
           if [ "$status" -ne 0 ]; then
@@ -374,28 +442,32 @@ jobs:
           fi
           exit "$status"
       - name: Retain Elixir test stderr
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane != 'isolated' }}
         uses: actions/upload-artifact@v4
         with:
-          name: elixir-test-stderr
+          name: elixir-test-stderr-${{ matrix.lane }}
           path: ${{ runner.temp }}/elixir-test-stderr.log
           if-no-files-found: ignore
       - name: Verify language server cleanup on quit and SIGKILL
+        if: matrix.lane == 'isolated'
         run: python3 test/scripts/lsp_process_cleanup_test.py
       - name: Run extension compile-cache tests in an isolated BEAM
+        if: matrix.lane == 'isolated'
         run: mix test --warnings-as-errors test/minga/extension/compile_cache_test.exs
 
       # Counts gate; wall-clock measurements are informational on a shared runner.
       - name: Highlight pipeline counts (gated) and times (reported)
+        if: matrix.lane == 'isolated'
         env:
           MIX_ENV: test
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
         run: |
           set -o pipefail
           mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
           mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
 
       - name: Upload highlight pipeline results
-        if: always()
+        if: ${{ !cancelled() && matrix.lane == 'isolated' }}
         uses: actions/upload-artifact@v4
         with:
           name: highlight-pipeline
@@ -403,6 +475,27 @@ jobs:
             highlight_pipeline.json
             highlight_pipeline_metrics.txt
           if-no-files-found: warn
+
+  test:
+    # Keep the protected status check and its consumers independent of matrix names.
+    name: Test (Elixir)
+    needs: [elixir-conformance, elixir-native-support, elixir-suite]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      conformance_sha: ${{ needs.elixir-conformance.outputs.conformance_sha }}
+    steps:
+      - name: Require conformance, native helpers, and every test lane to pass
+        env:
+          CONFORMANCE_RESULT: ${{ needs.elixir-conformance.result }}
+          NATIVE_SUPPORT_RESULT: ${{ needs.elixir-native-support.result }}
+          SUITE_RESULT: ${{ needs.elixir-suite.result }}
+        run: |
+          if [[ "$CONFORMANCE_RESULT" != success || "$NATIVE_SUPPORT_RESULT" != success || "$SUITE_RESULT" != success ]]; then
+            printf 'Elixir checks: conformance=%s native=%s suite=%s\n' \
+              "$CONFORMANCE_RESULT" "$NATIVE_SUPPORT_RESULT" "$SUITE_RESULT" >&2
+            exit 1
+          fi
 
   storyboard:
     # The storyboard factory (#4035): every designed scenario is reachable,
