@@ -26,11 +26,11 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-      # The suite runs the Zig CLI preflight test; the isolated lane builds the highlight benchmark.
+      # Only the highlight benchmark builds Zig code here.
       - uses: mlugg/setup-zig@v2
+        if: inputs.partition == 0
         with:
           version: 0.17.1
-          use-cache: ${{ inputs.partition == 0 }}
           cache-key: elixir-highlight
       - name: Identify Linux dependency cache platform
         id: linux-deps-platform
