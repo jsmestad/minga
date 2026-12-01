@@ -12,6 +12,8 @@ defmodule MingaEditor.Extension.Sidebar do
   alias Minga.Extension.InvocationContext
   alias MingaEditor.Extension.Sidebar.Entry
   alias MingaEditor.Extension.Sidebar.Snapshot
+  alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.SidebarWorkflow
 
   @table __MODULE__
   @git_status_id Entry.git_status_id()
@@ -32,6 +34,9 @@ defmodule MingaEditor.Extension.Sidebar do
 
   @typedoc "Registered sidebar entry."
   @type entry :: Entry.t()
+
+  @typedoc "Outcome of selecting a registered sidebar."
+  @type selection :: {:ok, MingaEditor.State.t()} | :unavailable | :no_action_handler
 
   @typedoc "Registration attributes."
   @type register_attrs :: %{
@@ -192,46 +197,85 @@ defmodule MingaEditor.Extension.Sidebar do
   def visible, do: visible(@table)
   def visible(table), do: all(table) |> Enum.filter(& &1.visible?)
 
-  @doc "Returns the first visible left sidebar, if any."
+  @doc "Returns the active visible left sidebar from a registry or its already-read entries."
   @spec active_left() :: entry() | nil
-  @spec active_left(table()) :: entry() | nil
+  @spec active_left(table() | [entry()]) :: entry() | nil
   def active_left, do: active_left(@table)
 
-  def active_left(table) do
-    table
-    |> visible()
-    |> Enum.filter(&(&1.placement == :left))
-    |> Enum.sort_by(&{not &1.focused?, &1.priority, &1.id})
-    |> List.first()
+  def active_left(table) when is_atom(table), do: table |> all() |> active_left()
+
+  def active_left(entries) when is_list(entries) do
+    Enum.reduce(entries, nil, &prefer_active_sidebar/2)
   end
+
+  @spec prefer_active_sidebar(entry(), entry() | nil) :: entry() | nil
+  defp prefer_active_sidebar(%Entry{visible?: true, placement: :left} = entry, nil), do: entry
+
+  defp prefer_active_sidebar(%Entry{visible?: true, placement: :left} = entry, active) do
+    if {not entry.focused?, entry.priority, entry.id} <
+         {not active.focused?, active.priority, active.id},
+       do: entry,
+       else: active
+  end
+
+  defp prefer_active_sidebar(%Entry{}, active), do: active
 
   @doc "Dispatches a semantic action through the registered action handler."
   @spec dispatch_action(table(), MingaEditor.State.t(), String.t(), String.t(), map()) ::
           MingaEditor.State.t()
   def dispatch_action(table, state, sidebar_id, action, context) do
     case get(table, sidebar_id) do
-      %{id: @git_status_id, source: source} ->
-        MingaEditor.Shell.Traditional.SidebarWorkflow.handle_git_status_action(
-          state,
-          action,
-          source
-        )
+      %Entry{id: @git_status_id, source: source} ->
+        SidebarWorkflow.handle_git_status_action(state, action, source)
 
-      %{source: source, action_handler: nil} ->
-        run_action_handler(nil, source, state, action, Map.put(context, :sidebar_id, sidebar_id))
-
-      %{source: source, action_handler: handler} ->
-        run_action_handler(
-          handler,
-          source,
-          state,
-          action,
-          Map.put(context, :sidebar_id, sidebar_id)
-        )
+      %Entry{} = entry ->
+        case dispatch_entry_action(entry, state, action, context) do
+          {:ok, new_state} -> new_state
+          :unavailable -> state
+          :no_action_handler -> report_missing_handler(state, sidebar_id, action)
+        end
 
       nil ->
         state
     end
+  end
+
+  @doc "Activates the selected sidebar, or closes it if already active, only for the selected source."
+  @spec select(MingaEditor.State.t(), source(), String.t()) :: selection()
+  def select(state, source, id) do
+    table = table_for(state)
+
+    case get(table, id) do
+      %Entry{source: ^source} = entry ->
+        active? = match?(%Entry{id: ^id, source: ^source}, active_left(table))
+        select_entry(entry, state, active?)
+
+      _ ->
+        :unavailable
+    end
+  end
+
+  @spec select_entry(entry(), MingaEditor.State.t(), boolean()) :: selection()
+  defp select_entry(%Entry{id: @git_status_id, source: source}, state, active?),
+    do: SidebarWorkflow.select_git_status(state, source, active?)
+
+  defp select_entry(%Entry{} = entry, state, active?) do
+    action = if active?, do: "toggle", else: "activate"
+    dispatch_entry_action(entry, state, action, %{kind: entry.semantic_kind})
+  end
+
+  @spec dispatch_entry_action(entry(), MingaEditor.State.t(), String.t(), map()) :: selection()
+  defp dispatch_entry_action(%Entry{action_handler: nil}, _state, _action, _context),
+    do: :no_action_handler
+
+  defp dispatch_entry_action(%Entry{} = entry, state, action, context) do
+    run_action_handler(
+      entry.action_handler,
+      entry.source,
+      state,
+      action,
+      Map.put(context, :sidebar_id, entry.id)
+    )
   end
 
   @impl true
@@ -583,25 +627,22 @@ defmodule MingaEditor.Extension.Sidebar do
     end
   end
 
-  @spec run_action_handler(action_handler(), source(), MingaEditor.State.t(), String.t(), map()) ::
+  @spec report_missing_handler(MingaEditor.State.t(), String.t(), String.t()) ::
           MingaEditor.State.t()
-  defp run_action_handler(nil, _source, state, action, context) do
-    sidebar_id = Map.get(context, :sidebar_id, "unknown")
-
+  defp report_missing_handler(state, sidebar_id, action) do
     Minga.Log.warning(
       :editor,
       "Ignored sidebar action #{inspect(action)} for #{inspect(sidebar_id)}: no action handler"
     )
 
-    MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
-      state,
-      "Sidebar #{sidebar_id} has no action handler"
-    )
+    NoticeWorkflow.publish(state, "Sidebar #{sidebar_id} has no action handler")
   end
 
+  @spec run_action_handler(action_handler(), source(), MingaEditor.State.t(), String.t(), map()) ::
+          {:ok, MingaEditor.State.t()} | :unavailable
   defp run_action_handler(fun, source, state, action, context) when is_function(fun, 3) do
     returned = InvocationContext.with_source(source, fn -> fun.(state, action, context) end)
-    validate_core_action_result(returned)
+    {:ok, validate_core_action_result(returned)}
   end
 
   defp run_action_handler({module, function}, source, state, action, context) do
@@ -613,25 +654,27 @@ defmodule MingaEditor.Extension.Sidebar do
   end
 
   @spec invoke_action_mfa(source(), module(), atom(), [term()], MingaEditor.State.t()) ::
-          MingaEditor.State.t()
+          {:ok, MingaEditor.State.t()} | :unavailable
   defp invoke_action_mfa({:extension, _name} = source, module, function, args, original_state) do
     case CallbackInvoker.invoke(source, module, function, args, :sidebar_action) do
       {:ok, %MingaEditor.State{} = updated_state} ->
-        updated_state
+        {:ok, updated_state}
 
       {:ok, returned} ->
         _failure = CallbackInvoker.invalid_return(source, module, function, returned)
-        original_state
+        {:ok, original_state}
+
+      {:error, {:source_unavailable, _source, _module, _function, _reason}} ->
+        :unavailable
 
       {:error, _failure} ->
-        original_state
+        {:ok, original_state}
     end
   end
 
   defp invoke_action_mfa(source, module, function, args, _original_state) do
-    source
-    |> InvocationContext.with_source(fn -> apply(module, function, args) end)
-    |> validate_core_action_result()
+    result = InvocationContext.with_source(source, fn -> apply(module, function, args) end)
+    {:ok, validate_core_action_result(result)}
   end
 
   @spec validate_core_action_result(term()) :: MingaEditor.State.t()

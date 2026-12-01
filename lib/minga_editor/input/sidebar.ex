@@ -7,6 +7,7 @@ defmodule MingaEditor.Input.Sidebar do
 
   @behaviour MingaEditor.Input.Handler
 
+  alias Minga.Editing
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.FocusTree.Node
   alias MingaEditor.State, as: EditorState
@@ -20,22 +21,29 @@ defmodule MingaEditor.Input.Sidebar do
         {:passthrough, state}
 
       %{id: sidebar_id} ->
-        {:handled,
-         Sidebar.dispatch_action(
-           state.extension_surfaces.sidebar_registry,
-           state,
-           sidebar_id,
-           "key",
-           %{
-             codepoint: codepoint,
-             modifiers: modifiers
-           }
-         )}
+        if leader_key?(state, codepoint, modifiers) do
+          {:passthrough, state}
+        else
+          {:handled,
+           Sidebar.dispatch_action(
+             Sidebar.table_for(state),
+             state,
+             sidebar_id,
+             "key",
+             %{codepoint: codepoint, modifiers: modifiers}
+           )}
+        end
 
       nil ->
         {:passthrough, state}
     end
   end
+
+  @spec leader_key?(EditorState.t(), non_neg_integer(), non_neg_integer()) :: boolean()
+  defp leader_key?(state, ?\s, 0),
+    do: Editing.in_leader?(state) or Editing.binding_state(state) == :normal
+
+  defp leader_key?(state, _codepoint, _modifiers), do: Editing.in_leader?(state)
 
   @impl true
   @spec handle_paste(EditorState.t(), String.t()) :: MingaEditor.Input.Handler.result()

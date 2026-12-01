@@ -140,6 +140,7 @@ defmodule Minga.Keymap.Defaults do
     {~k(o b), :toggle_beam_observatory, "BEAM observatory"},
     {~k(o p), :toggle_file_tree, "Toggle file tree"},
     {~k(o r), :tree_reveal_active, "Reveal file in tree"},
+    {~k(o s), :sidebar_picker, "Sidebars"},
 
     # ── Minga (SPC a): everyday keys at the top, the rest in three groups ────
     {~k(a a), :agent_tasks, "Tasks"},
