@@ -12,7 +12,10 @@ defmodule MingaEditor.BufferActivationTest do
 
   setup do
     name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
-    manager = start_supervised!({Manager, name: name, parser_path: "/missing/minga-parser"})
+
+    manager =
+      start_supervised!({Minga.Parser.Pool, name: name, parser_path: "/missing/minga-parser"})
+
     %{manager: manager}
   end
 

@@ -85,7 +85,17 @@ defmodule Minga.Buffer do
   @spec ensure_for_path(String.t(), Minga.Events.registry()) :: {:ok, pid()} | {:error, term()}
   @spec ensure_for_path(String.t(), Minga.Events.registry(), keyword()) ::
           {:ok, pid()} | {:error, term()}
-  def ensure_for_path(path, events_registry \\ Minga.Events.default_registry(), opts \\ [])
+  def ensure_for_path(path, events_registry \\ Minga.Events.default_registry(), opts \\ []) do
+    case acquire_file(path, events_registry, opts) do
+      {:ok, pid, _origin} -> {:ok, pid}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  @doc "Acquires a file buffer and tells the caller whether it started that exact process."
+  @spec acquire_file(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :existing | :started} | {:error, term()}
+  def acquire_file(path, events_registry, opts)
       when is_binary(path) do
     abs_path = Path.expand(path)
     options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
@@ -95,7 +105,7 @@ defmodule Minga.Buffer do
 
     case pid_for_path(abs_path) do
       {:ok, pid} ->
-        {:ok, pid}
+        {:ok, pid, :existing}
 
       :not_found ->
         if File.exists?(abs_path) or Keyword.get(opts, :allow_missing, false) do
@@ -118,7 +128,7 @@ defmodule Minga.Buffer do
           Minga.Config.Options.server(),
           Minga.Events.BufferEvent.history_attribution(),
           keyword()
-        ) :: {:ok, pid()} | {:error, term()}
+        ) :: {:ok, pid(), :started} | {:error, term()}
   defp start_buffer_for_path(
          abs_path,
          events_registry,
@@ -146,7 +156,7 @@ defmodule Minga.Buffer do
           events_registry
         )
 
-        {:ok, pid}
+        {:ok, pid, :started}
 
       {:error, reason} ->
         {:error, reason}
@@ -162,6 +172,15 @@ defmodule Minga.Buffer do
   @doc "Content and mutation version captured atomically in one call."
   @spec content_with_version(t()) :: {String.t(), non_neg_integer()}
   defdelegate content_with_version(server), to: BufferProcess
+
+  @doc "The whole text with its content version and change sequence, captured atomically in one call."
+  @spec text_snapshot(t()) :: Minga.Buffer.TextSnapshot.t()
+  defdelegate text_snapshot(server), to: BufferProcess
+
+  @doc "Finds the version of the exact observed bytes, using the original version when available."
+  @spec version_for_content(t(), binary(), non_neg_integer() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :stale}
+  defdelegate version_for_content(server, fingerprint, observed_version), to: BufferProcess
 
   @doc false
   @spec file_observation(t()) :: {String.t() | nil, String.t(), position(), non_neg_integer()}
@@ -269,6 +288,10 @@ defmodule Minga.Buffer do
   @doc "Byte offset of the start of a line (for tree-sitter integration)."
   @spec byte_offset_for_line(t(), non_neg_integer()) :: non_neg_integer()
   defdelegate byte_offset_for_line(server, line), to: BufferProcess
+
+  @doc "Innermost embedded language at the start of a line of the current text; see `Minga.Buffer.Process.language_at_line/2`."
+  @spec language_at_line(t(), non_neg_integer()) :: String.t() | nil
+  defdelegate language_at_line(server, line), to: BufferProcess
 
   # ── Cursor ─────────────────────────────────────────────────────────
 
@@ -445,6 +468,13 @@ defmodule Minga.Buffer do
   @doc "Preserves the saved review and releases the swap before a deliberate buffer close."
   @spec prepare_close(t()) :: :ok | {:error, term()}
   defdelegate prepare_close(server), to: BufferProcess
+
+  @doc "Closes a clean, nonpersistent buffer without racing a queued edit."
+  @spec close_if_clean(t()) :: {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  @spec close_if_clean(t(), GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  defdelegate close_if_clean(server, wait_tracker \\ Minga.Frontend.WaitRequests),
+    to: BufferProcess
 
   @doc """
   Asks every file buffer that writes into `swap_dir` to discard unsaved text, retain any saved review, and stop further swap writes because the editor is quitting.
@@ -914,9 +944,24 @@ defmodule Minga.Buffer do
   @spec sync_revision(t()) :: {non_neg_integer(), ChangeLog.sequence()}
   defdelegate sync_revision(server), to: BufferProcess
 
+  @doc """
+  Runs `fun` in the buffer process on the text at change sequence `sequence` without waiting for it: it receives the line count and a line reader, and only its result crosses back, as `{:buffer_lines, tag, {:ok, result} | :stale}` to `reply_to`. `:stale` means the buffer is at another sequence.
+  """
+  @spec request_lines(t(), ChangeLog.sequence(), BufferProcess.lines_reader(), pid(), term()) ::
+          :ok
+  defdelegate request_lines(server, sequence, fun, reply_to, tag), to: BufferProcess
+
   @doc "Requests an atomic asynchronous parser synchronization snapshot."
   @spec request_sync_snapshot(t(), :full | ChangeLog.sequence(), pid(), reference()) :: :ok
   defdelegate request_sync_snapshot(server, cursor, reply_to, token), to: BufferProcess
+
+  @doc "Delivers parser output for the buffer's syntax; see `Minga.Buffer.Process.deliver_syntax/2`."
+  @spec deliver_syntax(t(), BufferProcess.syntax_delivery()) :: :ok
+  defdelegate deliver_syntax(server, delivery), to: BufferProcess
+
+  @doc "Returns the buffer's accepted syntax."
+  @spec syntax(t()) :: Minga.Buffer.Syntax.t()
+  defdelegate syntax(server), to: BufferProcess
 
   # ── Edit deltas (for LSP incremental sync) ─────────────────────────
 
@@ -943,19 +988,6 @@ defmodule Minga.Buffer do
   @spec batch_decorations(t(), (Minga.Core.Decorations.t() -> Minga.Core.Decorations.t())) ::
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
-
-  @doc """
-  Apply a batch of decoration changes atomically, placing them by document byte offsets.
-
-  The function also receives a resolver from a byte offset to `{line, grapheme_column}`, evaluated against the
-  buffer's own document, so the caller never reads the content.
-  """
-  @spec batch_decorations_by_byte(
-          t(),
-          (Minga.Core.Decorations.t(), BufferProcess.byte_position_resolver() ->
-             Minga.Core.Decorations.t())
-        ) :: :ok
-  defdelegate batch_decorations_by_byte(server, fun), to: BufferProcess
 
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok

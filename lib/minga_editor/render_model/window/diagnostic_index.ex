@@ -83,7 +83,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
       |> Enum.reduce(MapSet.new(), fn line, ranks ->
         case fetch(root, line) do
           nil -> ranks
-          entries -> put_start_ranks(entries, ResidentStore.visual_rank(store, line), ranks)
+          entries -> put_start_ranks(entries, line_rank(store, line), ranks)
         end
       end)
       |> Enum.sort()
@@ -95,14 +95,15 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
   def ranges_at(%__MODULE__{root: root, store: store}, starts) do
     starts
     |> Enum.reduce(%{}, fn rank, groups ->
-      {line, offset} = ResidentStore.anchor_at(store, rank)
+      {line, _offset} = ResidentStore.anchor_at(store, rank)
 
       case groups do
         %{^line => {base_rank, offsets}} ->
-          Map.put(groups, line, {base_rank, MapSet.put(offsets, offset)})
+          Map.put(groups, line, {base_rank, MapSet.put(offsets, rank - base_rank)})
 
         %{} ->
-          Map.put(groups, line, {rank - offset, MapSet.new([offset])})
+          base_rank = line_rank(store, line)
+          Map.put(groups, line, {base_rank, MapSet.new([rank - base_rank])})
       end
     end)
     |> Enum.sort()
@@ -210,25 +211,43 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
 
   defp project_diagnostic(diagnostic, store, wrapped?) do
     %{range: range, encoding: encoding, severity: severity} = diagnostic
-    start_line = range.start_line
-    end_line = range.end_line
-    {:ok, start_entry} = ResidentStore.source_row(store, start_line)
-    {:ok, end_entry} = ResidentStore.source_row(store, end_line)
-    {_, start_byte} = Diagnostic.start_position(diagnostic, start_entry.source_text)
-    {_, end_byte} = Diagnostic.end_position(diagnostic, end_entry.source_text)
-    start_pos = project_endpoint(store, start_line, start_byte, :start, wrapped?)
-    end_pos = project_endpoint(store, end_line, end_byte, :end, wrapped?)
-    end_pos = if start_line == end_line, do: max(start_pos, end_pos), else: end_pos
 
-    {end_line - start_line, range.start_col, range.end_col, encoding, severity, start_pos,
-     end_pos}
+    {start_pos, end_pos} =
+      case ResidentStore.source_row(store, range.start_line) do
+        {:ok, start_entry} -> project_positions(diagnostic, start_entry, store, wrapped?)
+        # The line has no row: it is past the store's last line. The diagnostic keeps its place in the index and
+        # is drawn when a splice gives the line a row. A line a closed fold hides keeps its row, so it is projected.
+        :error -> {:hidden, :hidden}
+      end
+
+    {range.end_line - range.start_line, range.start_col, range.end_col, encoding, severity,
+     start_pos, end_pos}
+  end
+
+  defp project_positions(diagnostic, start_entry, store, wrapped?) do
+    %{start_line: start_line, end_line: end_line} = diagnostic.range
+    {_, start_byte} = Diagnostic.start_position(diagnostic, start_entry.source_text)
+    start_pos = project_endpoint(store, start_line, start_byte, :start, wrapped?)
+
+    end_pos =
+      case ResidentStore.source_row(store, end_line) do
+        {:ok, end_entry} ->
+          {_, end_byte} = Diagnostic.end_position(diagnostic, end_entry.source_text)
+          project_endpoint(store, end_line, end_byte, :end, wrapped?)
+
+        # The range ends on a line with no row, past the store's last line, so its end is that line's first row.
+        :error ->
+          {0, 0}
+      end
+
+    {start_pos, if(start_line == end_line, do: max(start_pos, end_pos), else: end_pos)}
   end
 
   defp project_endpoint(_store, _line, byte, _affinity, false), do: {0, byte}
 
   defp project_endpoint(store, line, byte, affinity, true) do
     {rank, col} = ResidentStore.source_position(store, line, byte, affinity)
-    {rank - ResidentStore.visual_rank(store, line), col}
+    {rank - line_rank(store, line), col}
   end
 
   defp reproject_group(line, entries, store, wrapped?) do
@@ -327,20 +346,33 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     end
   end
 
+  # A diagnostic's rows are counted from the row that carries its line's count: the line's own row, which a line a
+  # closed fold hides also has (frontends do not draw it). Rows above the line, in the group of the line before it,
+  # come before that row. At the end of the document that is the row count.
+  defp line_rank(store, line),
+    do: ResidentStore.count_row_rank(store, line) || ResidentStore.visual_rank(store, line)
+
   defp put_start_ranks(entries, base_rank, ranks) do
     Enum.reduce(0..(tuple_size(entries) - 1)//1, ranks, fn index, ranks ->
-      MapSet.put(ranks, base_rank + start_offset(elem(entries, index)))
+      case start_offset(elem(entries, index)) do
+        nil -> ranks
+        offset -> MapSet.put(ranks, base_rank + offset)
+      end
     end)
   end
 
+  # A diagnostic on a line past the store's last line has no row to start on.
+  defp start_offset({_, _, _, _, _, :hidden, _}), do: nil
   defp start_offset({_, _, _, _, _, {offset, _}, _}), do: offset
 
   defp compact_ranges(entries, start_line, store) do
-    base_rank = ResidentStore.visual_rank(store, start_line)
+    base_rank = line_rank(store, start_line)
 
     ranges =
-      for index <- 0..(tuple_size(entries) - 1)//1 do
-        compact_range(elem(entries, index), start_line, base_rank, store)
+      for index <- 0..(tuple_size(entries) - 1)//1,
+          entry = elem(entries, index),
+          start_offset(entry) != nil do
+        compact_range(entry, start_line, base_rank, store)
       end
 
     Enum.sort_by(ranges, & &1.start_row)
@@ -355,7 +387,7 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndex do
     %DiagnosticRange{
       start_row: base_rank + start_offset,
       start_col: start_col,
-      end_row: ResidentStore.visual_rank(store, start_line + end_line_offset) + end_offset,
+      end_row: line_rank(store, start_line + end_line_offset) + end_offset,
       end_col: end_col,
       severity: severity
     }

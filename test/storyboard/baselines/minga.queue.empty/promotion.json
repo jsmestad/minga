@@ -1,30 +1,24 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1280.json": "f368f2b7e335d8c8dba87d7ae3fb43a2dbdc73d9285ecf5b60cc6c7612f27a1b",
-      "macos-astrodark-1440.json": "b024e65d28c11b1a8d242eca7902a86e663633d0cdeee73908658d9e8a0f94f1",
-      "macos-catppuccin_frappe-1280.json": "9960f5821a5433e95133b643189e680253f10f69c20c0a45557f1995c5d18afe",
-      "macos-catppuccin_frappe-1440.json": "79181b3a4853ed1da96da50f4b5325596d6b883715f9d97210b9006167de7b4a",
-      "macos-catppuccin_latte-1280.json": "18d6258bad4db852a51418b9036c238309bd9eb5cf946a3f885cd81f005084b3",
-      "macos-catppuccin_latte-1440.json": "a3d1809cbf85bfa310969f9f5e5114b5de68ecacedf4ecc87ffc22188304c544"
+      "macos-astrodark-1440.json": "1a911d49b6540d4ca14bc9a9dc3d3393d26f81d9bbd244937104af77beac593a",
+      "macos-catppuccin_frappe-1440.json": "6f42c91efb70d00c5f49ccbdbc5ff6eece57b22cb655740a53f7f1e240e288fe",
+      "macos-catppuccin_latte-1440.json": "0a2d0a736e5baefd8c97b608a17617c14b22072d2e91a6bc469bb9cbb6567388"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "1e356b31d3feb0a9c6498acb6932ab60237ef1c53da7ad2c96a52d9db5d20709",
-      "macos-astrodark-1440.json": "dfd64c7853890dfa14c4462d998b849f52ffdf39ecc8f6a3aed2baa6f0f6b5c6",
-      "macos-catppuccin_frappe-1280.json": "bb228868fa27a80203bc321ab2309286015c553c17e33817dc98a5433b251e1e",
-      "macos-catppuccin_frappe-1440.json": "116a2d57059edcb360db80c2b5ba7c7c788fbfa362ad3c75e1849536dab12b91",
-      "macos-catppuccin_latte-1280.json": "2488436f88e030835517f27dc9e5f70d373268f43ed177a31b14b91eed387077",
-      "macos-catppuccin_latte-1440.json": "6ae4da5a5327868529732da63c50edf12b53d75f94a1bf6fba2b0c3f3f3170bc"
+      "macos-astrodark-1440.json": "22466c9e3b059156cd56940179055774ee0cbff9123f413dff3b621dadc8fb1e",
+      "macos-catppuccin_frappe-1440.json": "7ef96b646a4ada12bcaa3467bcd3ed46700a93d61f6bb76d9ca6b94561fa8c5d",
+      "macos-catppuccin_latte-1440.json": "7e97583bd3334ed95289650e9521f0777c2dc076b44a5248fc479f2368b51d28"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "minga.queue.empty",
   "tui": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
     "files": {
       "tui-astrodark-120x40.txt": "49ea171662c4cc94a2bc42cf4e083f5f09349be71da79bfa6553e664ab61ed12",
       "tui-astrodark-150x38.txt": "6f609024d0d08cc34a5b32b9a78c3187b92fa45011c4afdd40fc6e4ab2618e4d",
@@ -32,9 +26,9 @@
       "tui-catppuccin_frappe-120x40.txt": "b24d5a80d42ffce4b664460491ef211323a27ebc1eea9c5e3d299df7802c62cc",
       "tui-catppuccin_frappe-150x38.txt": "da5508287685be511c60cc8056aa5b1aa026709b6a39ea84d871178ebc49da5e",
       "tui-catppuccin_frappe-80x24.txt": "47009d54833502ab788af0722e037a01f3e75fef928e5573bbbfe9833c7d46f3",
-      "tui-catppuccin_latte-120x40.txt": "8f4fbbebe8ddfe8e65907240f391ce09d5c10e402de0e17dc3d26e7b8eccab1c",
-      "tui-catppuccin_latte-150x38.txt": "ebe2591a02c8e1fa47e4ac818d26e592fc8380dd3dd512ff0df176adc87a23b8",
-      "tui-catppuccin_latte-80x24.txt": "0432fa079da9f4118fc0d36d85cba0ce6809b2111daf4f67b366082665b03425"
+      "tui-catppuccin_latte-120x40.txt": "36452925b01aaf717425cfac0e3314d8b8f37a654e90fa69aec68d47361f0c51",
+      "tui-catppuccin_latte-150x38.txt": "a5a8e4cc6d7df7c931e9f2b04a3eae119880519b1418b55881a81b948298071a",
+      "tui-catppuccin_latte-80x24.txt": "c858ee73422e4f25cbb36227063a79d4237acd9d1b9ff023ac660427d8de0835"
     }
   }
 }

@@ -19,7 +19,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.TabWorkflow
   alias MingaEditor.State.Buffers
-  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
@@ -78,8 +77,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @doc "Retains a review source without changing focus, even if its originating tab has closed."
   @spec retain_review_file(state(), Tab.id(), pid()) :: state()
   def retain_review_file(state, tab_id, buffer) when is_pid(buffer) do
-    lifecycle = BufferLifecycle.retain_review_source(state.buffer_lifecycle, buffer)
-    state = monitor_buffer(%{state | buffer_lifecycle: lifecycle}, buffer)
+    state = retain_unplaced_file(state, buffer)
 
     case Runtime.traditional_tab_bar(state.shell_runtime) do
       %TabBar{active_id: ^tab_id} ->
@@ -93,6 +91,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
+  @doc "Tracks a file for the Editor lifetime without changing focus or a tab snapshot."
+  @spec retain_unplaced_file(state(), pid()) :: state()
+  def retain_unplaced_file(%EditorState{} = state, buffer) when is_pid(buffer) do
+    state |> EditorState.retain_unplaced_file(buffer) |> monitor_buffer(buffer)
+  end
+
   @spec adopt_in_live_workspace(state(), pid()) :: state()
   defp adopt_in_live_workspace(state, buffer) do
     if buffer in state.workspace.buffers.list do
@@ -102,6 +106,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       workspace = SessionState.set_buffers(state.workspace, buffers)
       %{state | workspace: workspace}
     end
+  end
+
+  @doc "Tracks an already opened file in the active workspace without changing focus."
+  @spec retain_open_file(state(), pid()) :: state()
+  def retain_open_file(%EditorState{} = state, buffer) when is_pid(buffer) do
+    state |> adopt_in_live_workspace(buffer) |> monitor_buffer(buffer)
   end
 
   @spec adopt_in_tab_snapshot(state(), TabBar.t(), Tab.id(), pid()) :: state()
@@ -135,6 +145,39 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   defp record_jump_unless_preview(state, _context, old_buffer),
     do: MingaEditor.Editing.record_buffer_leave(state, old_buffer)
+
+  @doc "Closes only this exact buffer if its owner confirms it is clean and closable."
+  @spec close_if_clean(state(), pid()) :: {:ok, state()} | {:error, term()}
+  def close_if_clean(%EditorState{} = state, buffer) when is_pid(buffer) do
+    case Buffer.close_if_clean(buffer) do
+      {:ok, path} ->
+        Minga.Events.broadcast(
+          :buffer_closed,
+          %Minga.Events.BufferClosedEvent{buffer: buffer, path: path},
+          state.extension_surfaces.events_registry
+        )
+
+        {:ok, finish_clean_close(state, buffer)}
+
+      :already_closed ->
+        {:ok, finish_clean_close(state, buffer)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  @spec finish_clean_close(state(), pid()) :: state()
+  defp finish_clean_close(state, buffer) do
+    retired = retire_dead_buffer(state, buffer)
+
+    if state.workspace.buffers.active == buffer and retired.workspace.buffers.active == nil and
+         Runtime.active_tab_kind(retired.shell_runtime) != :agent do
+      MingaEditor.Commands.BufferManagement.restore_after_last_buffer(retired)
+    else
+      retired
+    end
+  end
 
   @doc "Runs external cleanup around the pure retired-buffer root transition."
   @spec retire_dead_buffer(state(), pid()) :: state()
@@ -175,7 +218,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
       :error ->
         pending = FileTree.prepare_reveal(tree, path)
-        FileTreeFreshness.scan_loading(new_state, pending, selection_path: path)
+        FileTreeFreshness.apply_topology(new_state, pending, selection_path: path)
     end
   end
 
@@ -190,13 +233,15 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     end
   end
 
-  @spec open_file_by_path_result(state(), String.t()) :: {:ok, state()} | {:error, term()}
-  def open_file_by_path_result(state, abs_path) do
+  @doc "Opens a path in the active workspace. Explicit user file requests can pass `allow_missing: true`."
+  @spec open_file_by_path_result(state(), String.t(), allow_missing: boolean()) ::
+          {:ok, state()} | {:error, term()}
+  def open_file_by_path_result(state, abs_path, opts \\ []) do
     state = ShellWorkflow.ensure_available(state)
 
     case file_tab_for_path_in_active_workspace(state, abs_path) do
       %Tab{id: id} -> {:ok, TabWorkflow.switch(state, id)}
-      nil -> start_and_register_file(state, abs_path)
+      nil -> start_and_register_file(state, abs_path, opts)
     end
   end
 
@@ -226,11 +271,12 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   def open_or_activate_path(%EditorState{}, abs_path, _opts) when is_binary(abs_path),
     do: {:error, {:invalid_options, :not_a_keyword_list}}
 
-  @spec start_and_register_file(state(), String.t()) :: {:ok, state()} | {:error, term()}
-  def start_and_register_file(state, abs_path) do
-    case Commands.start_buffer(abs_path, state.interaction.options_server,
-           events_registry: state.extension_surfaces.events_registry
-         ) do
+  @spec start_and_register_file(state(), String.t(), keyword()) ::
+          {:ok, state()} | {:error, term()}
+  defp start_and_register_file(state, abs_path, opts) do
+    opts = Keyword.put(opts, :events_registry, state.extension_surfaces.events_registry)
+
+    case Commands.start_buffer(abs_path, state.interaction.options_server, opts) do
       {:ok, pid} ->
         new_state = register_buffer(state, pid, abs_path)
         {:ok, AgentLifecycle.maybe_set_auto_context(new_state, abs_path, pid)}
@@ -297,7 +343,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     inactive_pids = inactive_file_tab_buffer_pids(state, active_tab_id(state))
 
     Enum.uniq(
-      active_pids ++ inactive_pids ++ MapSet.to_list(state.buffer_lifecycle.review_sources)
+      active_pids ++ inactive_pids ++ MapSet.to_list(state.buffer_lifecycle.retained_files)
     )
   end
 

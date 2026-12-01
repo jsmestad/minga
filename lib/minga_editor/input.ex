@@ -34,12 +34,14 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.Popup
   alias MingaEditor.Input.Prompt
   alias MingaEditor.Input.Queue
+  alias MingaEditor.Input.ResultList
   alias MingaEditor.Input.Scoped
   alias MingaEditor.Input.Sidebar
   alias MingaEditor.Input.SignatureHelp
   alias MingaEditor.Input.SubagentPeek
   alias MingaEditor.Input.TaskReview
   alias MingaEditor.Input.TasksDrawer
+  alias MingaEditor.Input.DiagnosticsDrawer
   alias MingaEditor.Input.ToolApproval
   alias MingaEditor.Input.WhichKey
 
@@ -62,8 +64,10 @@ defmodule MingaEditor.Input do
     {MentionCompletion, 10},
     # The drawer answers the task it selects, so it runs ahead of the conversation's approval keys.
     {TasksDrawer, 15},
+    {DiagnosticsDrawer, 15},
     {SubagentPeek, 16},
     {TaskReview, 17},
+    {ResultList, 18},
     {ToolApproval, 20},
     {Queue, 35},
     {AgentPanel, 40},

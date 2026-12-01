@@ -158,6 +158,20 @@ defmodule MingaEditor.DisplayMap do
 
   # ── Public live API ─────────────────────────────────────────────────────
 
+  @doc """
+  Returns the last line a window fold's header entry, `{line, {:fold_start, hidden}}`, hides in a document of
+  `line_count` lines, or nil when it hides none of them.
+
+  A fold range older than an edit can run past the last line, so its closing line is the document's last. The header
+  shows that line's closing word (`MingaEditor.RenderModel.Window.FoldSummary.closer/2`).
+  """
+  @spec closing_line(non_neg_integer(), pos_integer(), non_neg_integer()) ::
+          non_neg_integer() | nil
+  def closing_line(line, hidden, line_count) do
+    closing = min(line + hidden, line_count - 1)
+    if closing > line, do: closing
+  end
+
   @doc "Returns the entry list for the content renderer."
   @spec to_visible_line_map(t()) :: [entry()]
   def to_visible_line_map(%__MODULE__{entries: entries}), do: entries
@@ -239,6 +253,38 @@ defmodule MingaEditor.DisplayMap do
   @doc "Prepares fold visibility and decoration order without reading any source text."
   @spec project(FoldMap.t(), Decorations.t(), pos_integer(), pos_integer()) :: projection()
   def project(fold_map, decorations, total_lines, text_width) do
+    folds = fold_map |> merged_folds(decorations) |> List.to_tuple()
+    %{folds: folds, decorations: decorations, total: total_lines, width: text_width}
+  end
+
+  @doc """
+  Returns the closed folds a display shows, as `{first_line, last_line}`, ascending and disjoint.
+
+  These are the window's outermost closed folds merged with the buffer's closed decoration folds, exactly as
+  `project/4` lays them out: a window fold that overlaps an earlier fold and extends past it widens that fold, and
+  any other fold that starts inside an earlier fold is dropped.
+  """
+  @spec closed_folds(FoldMap.t(), Decorations.t()) :: [{non_neg_integer(), non_neg_integer()}]
+  def closed_folds(fold_map, decorations) do
+    for {first, last, _kind} <- merged_folds(fold_map, decorations), do: {first, last}
+  end
+
+  @doc """
+  Returns the closed folds a display shows, as `closed_folds/2` does, with the kind of header each one draws: a
+  window fold's header shows its first line with a summary, a decoration fold's header shows only the summary.
+  """
+  @spec closed_fold_headers(FoldMap.t(), Decorations.t()) ::
+          [{non_neg_integer(), non_neg_integer(), :window | :decoration}]
+  def closed_fold_headers(fold_map, decorations) do
+    for {first, last, kind} <- merged_folds(fold_map, decorations),
+        do: {first, last, header(kind)}
+  end
+
+  defp header({:fold_start, _hidden}), do: :window
+  defp header({:decoration_fold, _fold}), do: :decoration
+
+  @spec merged_folds(FoldMap.t(), Decorations.t()) :: [fold()]
+  defp merged_folds(fold_map, decorations) do
     window_folds =
       Enum.map(FoldMap.visible_folds(fold_map), fn %FoldRange{start_line: start, end_line: last} ->
         {start, last, {:fold_start, last - start}}
@@ -249,14 +295,10 @@ defmodule MingaEditor.DisplayMap do
         {fold.start_line, fold.end_line, {:decoration_fold, fold}}
       end)
 
-    folds =
-      (window_folds ++ decoration_folds)
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.reduce([], &insert_fold/2)
-      |> Enum.reverse()
-      |> List.to_tuple()
-
-    %{folds: folds, decorations: decorations, total: total_lines, width: text_width}
+    (window_folds ++ decoration_folds)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.reduce([], &insert_fold/2)
+    |> Enum.reverse()
   end
 
   @spec insert_fold(fold(), [fold()]) :: [fold()]

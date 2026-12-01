@@ -6,10 +6,10 @@
 # cursor: 1,6
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
-                             │ 1▾   defmodule Storyboard do
+                             │ 1  ▾ defmodule Storyboard do
    notes/ is empty.          │ 1      @moduledoc "A small file every storyboard
    Make the first file or    │ 2
-   folder here.              │ 3▾     def greet(name) do
+   folder here.              │ 3      def greet(name) do
                              │ 4      │ "Hello, " <> name
    a New file                │ 5      end
    A New folder              │ 6    end
@@ -36,9 +36,8 @@
 0 32-79 #4c4f69 #eff1f5 -
 1 0-28 #4c4f69 #ccd0da -
 1 29-29 #1e66f5 #ccd0da -
-1 30-31 #1650c0 #ccd0da bold
-1 32-32 #8c8fa1 #ccd0da bold
-1 33-34 #1650c0 #ccd0da bold
+1 30-33 #1650c0 #ccd0da bold
+1 34-34 #5c5f77 #ccd0da bold
 1 35-35 #4c4f69 #eff1f5 -
 1 36-44 #8839ef #eff1f5 bold
 1 45-45 #4c4f69 #ccd0da -
@@ -65,9 +64,7 @@
 4 3-14 #8c8fa1 #ccd0da -
 4 15-28 #4c4f69 #ccd0da -
 4 29-29 #1e66f5 #ccd0da -
-4 30-31 #5c5f77 #eff1f5 -
-4 32-32 #8c8fa1 #eff1f5 -
-4 33-34 #5c5f77 #eff1f5 -
+4 30-34 #5c5f77 #eff1f5 -
 4 35-37 #4c4f69 #eff1f5 -
 4 38-40 #8839ef #eff1f5 bold
 4 41-41 #4c4f69 #eff1f5 -
@@ -110,62 +107,48 @@
 8 35-79 #4c4f69 #eff1f5 -
 9 0-28 #4c4f69 #ccd0da -
 9 29-29 #1e66f5 #ccd0da -
-9 30-35 #5c5f77 #eff1f5 -
-9 36-79 #8c8fa1 #eff1f5 -
+9 30-79 #5c5f77 #eff1f5 -
 10 0-28 #4c4f69 #ccd0da -
 10 29-29 #1e66f5 #ccd0da -
-10 30-35 #5c5f77 #eff1f5 -
-10 36-79 #8c8fa1 #eff1f5 -
+10 30-79 #5c5f77 #eff1f5 -
 11 0-28 #4c4f69 #ccd0da -
 11 29-29 #1e66f5 #ccd0da -
-11 30-35 #5c5f77 #eff1f5 -
-11 36-79 #8c8fa1 #eff1f5 -
+11 30-79 #5c5f77 #eff1f5 -
 12 0-28 #4c4f69 #ccd0da -
 12 29-29 #1e66f5 #ccd0da -
-12 30-35 #5c5f77 #eff1f5 -
-12 36-79 #8c8fa1 #eff1f5 -
+12 30-79 #5c5f77 #eff1f5 -
 13 0-28 #4c4f69 #ccd0da -
 13 29-29 #1e66f5 #ccd0da -
-13 30-35 #5c5f77 #eff1f5 -
-13 36-79 #8c8fa1 #eff1f5 -
+13 30-79 #5c5f77 #eff1f5 -
 14 0-28 #4c4f69 #ccd0da -
 14 29-29 #1e66f5 #ccd0da -
-14 30-35 #5c5f77 #eff1f5 -
-14 36-79 #8c8fa1 #eff1f5 -
+14 30-79 #5c5f77 #eff1f5 -
 15 0-28 #4c4f69 #ccd0da -
 15 29-29 #1e66f5 #ccd0da -
-15 30-35 #5c5f77 #eff1f5 -
-15 36-79 #8c8fa1 #eff1f5 -
+15 30-79 #5c5f77 #eff1f5 -
 16 0-28 #4c4f69 #ccd0da -
 16 29-29 #1e66f5 #ccd0da -
-16 30-35 #5c5f77 #eff1f5 -
-16 36-79 #8c8fa1 #eff1f5 -
+16 30-79 #5c5f77 #eff1f5 -
 17 0-28 #4c4f69 #ccd0da -
 17 29-29 #1e66f5 #ccd0da -
-17 30-35 #5c5f77 #eff1f5 -
-17 36-79 #8c8fa1 #eff1f5 -
+17 30-79 #5c5f77 #eff1f5 -
 18 0-28 #4c4f69 #ccd0da -
 18 29-29 #1e66f5 #ccd0da -
-18 30-35 #5c5f77 #eff1f5 -
-18 36-79 #8c8fa1 #eff1f5 -
+18 30-79 #5c5f77 #eff1f5 -
 19 0-28 #4c4f69 #ccd0da -
 19 29-29 #1e66f5 #ccd0da -
-19 30-35 #5c5f77 #eff1f5 -
-19 36-79 #8c8fa1 #eff1f5 -
+19 30-79 #5c5f77 #eff1f5 -
 20 0-28 #4c4f69 #ccd0da -
 20 29-29 #1e66f5 #ccd0da -
-20 30-35 #5c5f77 #eff1f5 -
-20 36-79 #8c8fa1 #eff1f5 -
+20 30-79 #5c5f77 #eff1f5 -
 21 0-28 #4c4f69 #ccd0da -
 21 29-29 #1e66f5 #ccd0da -
-21 30-35 #5c5f77 #eff1f5 -
-21 36-79 #8c8fa1 #eff1f5 -
+21 30-79 #5c5f77 #eff1f5 -
 22 0-28 #4c4f69 #ccd0da -
 22 29-29 #1e66f5 #ccd0da -
-22 30-35 #5c5f77 #eff1f5 -
-22 36-79 #8c8fa1 #eff1f5 -
+22 30-79 #5c5f77 #eff1f5 -
 23 0-0 #8c8fa1 #e6e9ef -
-23 1-1 #4c4f69 #1e66f5 -
-23 2-7 #eff1f5 #1e66f5 bold
-23 8-8 #4c4f69 #1e66f5 -
+23 1-1 #4c4f69 #1650c0 -
+23 2-7 #eff1f5 #1650c0 bold
+23 8-8 #4c4f69 #1650c0 -
 23 9-79 #4c4f69 #e6e9ef -

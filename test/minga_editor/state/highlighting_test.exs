@@ -1,6 +1,8 @@
 defmodule MingaEditor.State.HighlightingTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Language.Highlight.Span
+  alias Minga.Test.HighlightFixture
   alias MingaEditor.State.Highlighting
   alias MingaEditor.UI.Face.Registry
   alias MingaEditor.UI.Highlight
@@ -36,15 +38,25 @@ defmodule MingaEditor.State.HighlightingTest do
 
   test "source revisions preserve no-op and stale updates, and follow removals" do
     buffer = self()
-    highlight = Highlight.new() |> Highlight.put_names(["keyword"]) |> Highlight.put_spans(2, [])
+
+    highlight =
+      Highlight.new()
+      |> Highlight.put_names(["keyword"])
+      |> HighlightFixture.with_spans([Span.new(0, 1, 0)], "x", 2)
+
     source = Highlighting.put_highlight(%Highlighting{}, buffer, highlight)
     assert Highlighting.put_highlight(source, buffer, highlight).revisions == source.revisions
 
-    assert Highlighting.put_highlight(source, buffer, Highlight.put_spans(highlight, 1, [])).revisions ==
-             source.revisions
+    # A result the copy cannot carry to its sequence is not adopted.
+    stale = HighlightFixture.with_spans(highlight, [Span.new(0, 1, 0)], "x", 1)
+    assert Highlighting.put_highlight(source, buffer, stale).revisions == source.revisions
 
     replacement =
-      Highlighting.put_highlight(source, buffer, Highlight.put_spans(highlight, 2, []))
+      Highlighting.put_highlight(
+        source,
+        buffer,
+        HighlightFixture.with_spans(highlight, [Span.new(0, 1, 0)], "x", 2)
+      )
 
     refute replacement.revisions == source.revisions
     assert Highlighting.set_highlights(source, source.highlights).revisions == source.revisions
@@ -71,8 +83,8 @@ defmodule MingaEditor.State.HighlightingTest do
   test "semantic revisions follow accepted responses, clears, and buffer retirement" do
     alias MingaEditor.State.LSP
     buffer = self()
-    source = LSP.accept_semantic_tokens(%LSP{}, buffer, 1, ["@lsp.type.variable"], [])
-    replaced = LSP.accept_semantic_tokens(source, buffer, 1, ["@lsp.type.variable"], [])
+    source = LSP.accept_semantic_tokens(%LSP{}, buffer, {"@lsp.type.variable"}, {<<>>}, 0)
+    replaced = LSP.accept_semantic_tokens(source, buffer, {"@lsp.type.variable"}, {<<>>}, 0)
     refute source.semantic_token_revisions[buffer] == replaced.semantic_token_revisions[buffer]
     assert Map.keys(replaced.semantic_token_revisions) == Map.keys(replaced.semantic_tokens)
     assert LSP.clear_semantic_tokens(replaced, buffer).semantic_token_revisions == %{}

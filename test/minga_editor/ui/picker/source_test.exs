@@ -104,39 +104,6 @@ defmodule MingaEditor.UI.Picker.SourceTest do
     def on_action(_action, _item, state), do: state
   end
 
-  defmodule WithBulkSource do
-    @behaviour MingaEditor.UI.Picker.Source
-
-    @impl true
-    def title, do: "With bulk"
-
-    @impl true
-    def candidates(_ctx), do: [{:a, "item", "desc"}]
-
-    @impl true
-    def on_select(_item, state), do: state
-
-    @impl true
-    def on_cancel(state), do: state
-
-    @impl true
-    def on_bulk_select(items, state) do
-      send(self(), {:bulk_selected, items})
-      state
-    end
-
-    @impl true
-    def bulk_actions(_items), do: [{"Apply all", :apply_all}]
-
-    @impl true
-    def on_bulk_action(:apply_all, items, state) do
-      send(self(), {:bulk_action_items, items})
-      state
-    end
-
-    def on_bulk_action(_action, _items, state), do: state
-  end
-
   describe "has_actions?/1" do
     test "returns false for source without actions callback" do
       refute Source.has_actions?(NoActionsSource)
@@ -163,40 +130,6 @@ defmodule MingaEditor.UI.Picker.SourceTest do
     test "returns actions list for source with actions callback" do
       actions = Source.actions(WithActionsSource, {:a, "item", "desc"})
       assert actions == [{"Open", :open}, {"Delete", :delete}]
-    end
-  end
-
-  describe "bulk select helpers" do
-    test "bulk_select returns unchanged state for source without bulk callback" do
-      state = base_state()
-      assert Source.bulk_select(NoActionsSource, [:a], state) == state
-    end
-
-    test "bulk_select delegates to source with bulk callback" do
-      state = base_state()
-      assert Source.bulk_select(WithBulkSource, [:a, :b], state) == state
-      assert_receive {:bulk_selected, [:a, :b]}
-    end
-  end
-
-  describe "bulk action helpers" do
-    test "bulk_actions returns empty list for source without bulk callbacks" do
-      assert Source.bulk_actions(NoActionsSource, [:a]) == []
-    end
-
-    test "bulk_actions delegates to source with bulk callbacks" do
-      assert Source.bulk_actions(WithBulkSource, [:a]) == [{"Apply all", :apply_all}]
-    end
-
-    test "on_bulk_action returns unchanged state for source without bulk callbacks" do
-      state = base_state()
-      assert Source.on_bulk_action(NoActionsSource, :apply_all, [:a], state) == state
-    end
-
-    test "on_bulk_action delegates to source with bulk callbacks" do
-      state = base_state()
-      assert Source.on_bulk_action(WithBulkSource, :apply_all, [:a, :b], state) == state
-      assert_receive {:bulk_action_items, [:a, :b]}
     end
   end
 
@@ -263,11 +196,6 @@ defmodule MingaEditor.UI.Picker.SourceTest do
         {:actions, fn -> Source.actions(CallbackProbe, item, source) end, []},
         {:on_action, fn -> Source.on_action(CallbackProbe, :open, item, state, source) end,
          state},
-        {:on_bulk_select, fn -> Source.bulk_select(CallbackProbe, items, state, source) end,
-         state},
-        {:bulk_actions, fn -> Source.bulk_actions(CallbackProbe, items, source) end, []},
-        {:on_bulk_action,
-         fn -> Source.on_bulk_action(CallbackProbe, :open, items, state, source) end, state},
         {:layout, fn -> Source.layout(CallbackProbe, source) end, :bottom},
         {:keep_open_on_select?, fn -> Source.keep_open_on_select?(CallbackProbe, source) end,
          false},
@@ -301,9 +229,6 @@ defmodule MingaEditor.UI.Picker.SourceTest do
         {:preview, fn -> Source.preview(CallbackProbe, item, %{}) end},
         {:actions, fn -> Source.actions(CallbackProbe, item) end},
         {:on_action, fn -> Source.on_action(CallbackProbe, :open, item, state) end},
-        {:on_bulk_select, fn -> Source.bulk_select(CallbackProbe, items, state) end},
-        {:bulk_actions, fn -> Source.bulk_actions(CallbackProbe, items) end},
-        {:on_bulk_action, fn -> Source.on_bulk_action(CallbackProbe, :open, items, state) end},
         {:layout, fn -> Source.layout(CallbackProbe) end},
         {:keep_open_on_select?, fn -> Source.keep_open_on_select?(CallbackProbe) end},
         {:async?, fn -> Source.async?(CallbackProbe) end},

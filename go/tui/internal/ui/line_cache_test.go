@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -409,5 +410,33 @@ func TestComposeMetricRecordedAndVisibleInHUD(t *testing.T) {
 	}
 	if !strings.Contains(hud, "cache") {
 		t.Fatalf("HUD missing cache section: %q", hud)
+	}
+}
+
+// Filled body lines and the window background are reused across frames only while the width and editor background
+// they were painted for stay the same; output always equals painting from scratch.
+func TestFilledLinesAndBackgroundMatchAFreshPaint(t *testing.T) {
+	model := New(40, 10, nil)
+	lines := []string{"alpha", "", "a line longer than forty columns, which fillBody has to cut off"}
+
+	fresh := func(m Model) Model {
+		m.lineCache = newLineCache()
+		return m
+	}
+	for _, step := range []func(Model) Model{
+		func(m Model) Model { return m },
+		func(m Model) Model { m.bg = 0x102030; return m },
+		func(m Model) Model { m.width = 30; return m },
+		func(m Model) Model { m.bg = 0; return m },
+	} {
+		model = step(model)
+		for range 2 {
+			if got, want := model.fillBody(lines), fresh(model).fillBody(lines); !slices.Equal(got, want) {
+				t.Fatalf("fillBody from the cache = %q, want %q", got, want)
+			}
+			if got, want := model.windowBackground(), fresh(model).windowBackground(); got != want {
+				t.Fatalf("windowBackground from the cache differs from a fresh paint")
+			}
+		}
 	}
 }

@@ -4,6 +4,8 @@ defmodule Minga.LSP.ClientTest do
 
   @moduletag :heavy
 
+  alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Diagnostics
   alias Minga.LSP.Client
   alias Minga.Test.MockLSPServer
@@ -197,6 +199,64 @@ defmodule Minga.LSP.ClientTest do
       assert [_diag] = Diagnostics.for_uri(diag_server, uri)
     end
 
+    test "a buffer's open queued during startup is sent with its newest text once ready", %{
+      diag_server: diag_server
+    } do
+      uri = "file:///tmp/queued_buffer_open.ex"
+      buffer = self()
+
+      root_path =
+        Path.join(System.tmp_dir!(), "queued_buffer_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(root_path)
+
+      client =
+        start_supervised!(
+          Supervisor.child_spec(
+            {Client,
+             server_config: MockLSPServer.server_config(),
+             root_path: root_path,
+             diagnostics: diag_server},
+            id: :queued_buffer_open_lsp_client
+          )
+        )
+
+      Client.did_open(client, uri, "elixir", buffer, snapshot("one", 1, 1))
+      Client.did_change(client, uri, buffer, snapshot("three", 3, 3))
+      Client.did_change(client, uri, buffer, snapshot("two", 2, 2))
+      wait_until_ready(client)
+
+      assert transcript(client)["documents"][uri]["text"] == "three"
+    end
+
+    # A client that is not ready has no capabilities yet, so it asks for whole texts.
+    # It never receives an incremental change it would have to discard.
+    # The server here never answers `initialize`.
+    test "a client that is not ready asks for full sync and keeps its queued open", %{
+      diag_server: diag_server
+    } do
+      config = %Minga.LSP.ServerConfig{name: :silent_lsp, command: "sleep", args: ["30"]}
+
+      client =
+        start_supervised!(
+          Supervisor.child_spec(
+            {Client,
+             server_config: config, root_path: System.tmp_dir!(), diagnostics: diag_server},
+            id: :silent_lsp_client
+          )
+        )
+
+      Client.did_open(client, @uri, "elixir", self(), snapshot("one", 1, 1))
+      Client.did_change_incremental(client, @uri, [{2, {0, 0, 0, 0, "x"}}], self(), 2)
+      Client.did_change(client, @uri, self(), snapshot("three", 3, 3))
+
+      assert Client.sync_kind(client) == :full
+      assert Client.status(client) == :initializing
+
+      assert %{@uri => %{text: "three", snapshot: %TextSnapshot{sequence: 3}}} =
+               :sys.get_state(client).pending_document_opens
+    end
+
     test "didChange, didSave, and unknown-uri didChange are safe no-ops", %{client: client} do
       Client.did_open(client, @uri, "elixir", "original")
       assert Client.status(client) == :ready
@@ -283,46 +343,134 @@ defmodule Minga.LSP.ClientTest do
     test "binds independent wire versions to exact buffer revisions", %{client: client} do
       buffer = self()
 
-      Client.did_open(client, @uri, "elixir", "original", buffer, 42)
-      assert Client.validate_document_version(client, @uri, 1, buffer, 42) == :ok
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("original", 42, 10))
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 10) == :ok
 
-      assert Client.validate_document_version(client, @uri, 42, buffer, 42) ==
+      assert Client.validate_document_version(client, @uri, 42, buffer, 42, 10) ==
                {:error, :version_mismatch}
 
-      Client.did_change(client, @uri, "changed", buffer, 45)
-      assert Client.validate_document_version(client, @uri, 2, buffer, 45) == :ok
-
-      assert Client.validate_document_version(client, @uri, 1, buffer, 42) ==
+      # The revision names the text only together with its change sequence.
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 11) ==
                {:error, :version_mismatch}
 
-      Client.did_change(client, @uri, "stale", buffer, 44)
-      assert Client.validate_document_version(client, @uri, 2, buffer, 45) == :ok
+      Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
+      assert Client.validate_document_version(client, @uri, 2, buffer, 45, 11) == :ok
+
+      assert Client.validate_document_version(client, @uri, 1, buffer, 42, 10) ==
+               {:error, :version_mismatch}
+    end
+
+    test "a change is ordered by change sequence, so an undo to an earlier revision is sent", %{
+      client: client
+    } do
+      buffer = self()
+
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("original", 42, 10))
+      Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
+
+      # The undo returns the buffer to revision 42, at a later change sequence.
+      Client.did_change(client, @uri, buffer, snapshot("original", 42, 12))
+      assert Client.validate_document_version(client, @uri, 3, buffer, 42, 12) == :ok
+
+      # Text read before the text the server holds is not sent again.
+      Client.did_change(client, @uri, buffer, snapshot("changed", 45, 11))
+      Client.did_change(client, @uri, buffer, snapshot("original", 42, 12))
+      assert Client.validate_document_version(client, @uri, 3, buffer, 42, 12) == :ok
+
+      transcript = transcript(client)
+      assert transcript["documents"][@uri]["text"] == "original"
+
+      assert document_events(transcript, @uri) == [
+               {"textDocument/didOpen", 1},
+               {"textDocument/didChange", 2},
+               {"textDocument/didChange", 3}
+             ]
+    end
+
+    @tag :capture_log
+    test "a missing change makes the client send the buffer's whole text", %{client: client} do
+      events = :"client_gap_events_#{System.unique_integer([:positive])}"
+      start_supervised!(Minga.Events.child_spec(name: events))
+      buffer = start_supervised!({BufferProcess, content: "hello", events_registry: events})
+
+      Client.did_open(client, @uri, "elixir", buffer, BufferProcess.text_snapshot(buffer))
+      :ok = BufferProcess.insert_text(buffer, "ab")
+      %TextSnapshot{version: revision, sequence: sequence} = BufferProcess.text_snapshot(buffer)
+
+      # The change at `sequence` never arrives, so the next one cannot be applied to the server's text.
+      Client.did_change_incremental(
+        client,
+        @uri,
+        [{sequence + 1, {0, 0, 0, 0, "zz"}}],
+        buffer,
+        revision
+      )
+
+      transcript = transcript(client)
+      assert transcript["documents"][@uri]["text"] == "abhello"
+      assert Client.validate_document_version(client, @uri, 2, buffer, revision, sequence) == :ok
     end
 
     test "document request admission synchronizes and registers one exact context", %{
       client: client
     } do
       buffer = self()
-      Client.did_open(client, @uri, "elixir", "one", buffer, 7)
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("one", 7, 3))
 
       assert {:ok, ref, context} =
                Client.request_document(
                  client,
                  @uri,
                  buffer,
-                 11,
+                 snapshot("eleven", 11, 5),
                  "textDocument/hover",
-                 %{"textDocument" => %{"uri" => @uri}},
-                 "eleven"
+                 %{"textDocument" => %{"uri" => @uri}}
                )
 
       assert context.client == client
       assert context.buffer == buffer
       assert context.buffer_revision == 11
+      assert context.buffer_sequence == 5
       assert context.lsp_version == 2
       assert context.encoding == :utf8
       assert Client.context_current?(context)
       assert_receive {:lsp_response, ^ref, {:ok, nil}}, @event_timeout
+      assert transcript(client)["documents"][@uri]["text"] == "eleven"
+    end
+
+    test "a request for the held text is admitted under the buffer's current revision", %{
+      client: client
+    } do
+      buffer = self()
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("one", 7, 3))
+
+      # A later version can name the same text, for example after a save.
+      assert {:ok, ref, context} =
+               Client.request_document(
+                 client,
+                 @uri,
+                 buffer,
+                 snapshot("one", 8, 3),
+                 "textDocument/hover",
+                 %{"textDocument" => %{"uri" => @uri}}
+               )
+
+      assert {context.buffer_revision, context.buffer_sequence, context.lsp_version} == {8, 3, 1}
+      assert_receive {:lsp_response, ^ref, {:ok, nil}}, @event_timeout
+    end
+
+    test "a request for text older than the server holds is refused", %{client: client} do
+      buffer = self()
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("newer", 7, 5))
+
+      assert Client.request_document(
+               client,
+               @uri,
+               buffer,
+               snapshot("older", 6, 4),
+               "textDocument/hover",
+               %{"textDocument" => %{"uri" => @uri}}
+             ) == {:error, :stale_document}
     end
 
     test "reopen replaces document identity and resets the wire mapping", %{client: client} do
@@ -334,15 +482,15 @@ defmodule Minga.LSP.ClientTest do
         send(second_buffer, :stop)
       end)
 
-      Client.did_open(client, @uri, "elixir", "first", first_buffer, 9)
-      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9) == :ok
+      Client.did_open(client, @uri, "elixir", first_buffer, snapshot("first", 9, 9))
+      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9, 9) == :ok
 
       Client.did_close(client, @uri)
-      Client.did_open(client, @uri, "elixir", "second", second_buffer, 3)
+      Client.did_open(client, @uri, "elixir", second_buffer, snapshot("second", 3, 3))
 
-      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3) == :ok
+      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3, 3) == :ok
 
-      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9) ==
+      assert Client.validate_document_version(client, @uri, 1, first_buffer, 9, 9) ==
                {:error, :version_mismatch}
     end
 
@@ -351,12 +499,12 @@ defmodule Minga.LSP.ClientTest do
     } do
       buffer = self()
 
-      Client.did_open(client, @uri, "elixir", "first", buffer, 3)
-      Client.did_open(client, @uri, "elixir", "first", buffer, 3)
-      Client.did_open(client, @uri, "elixir", "second", buffer, 5)
-      Client.did_open(client, @uri, "elixir", "stale", buffer, 4)
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("first", 3, 3))
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("first", 3, 3))
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("second", 5, 5))
+      Client.did_open(client, @uri, "elixir", buffer, snapshot("stale", 4, 4))
 
-      assert Client.validate_document_version(client, @uri, 2, buffer, 5) == :ok
+      assert Client.validate_document_version(client, @uri, 2, buffer, 5, 5) == :ok
       transcript = transcript(client)
 
       assert document_events(transcript, @uri) == [
@@ -378,10 +526,10 @@ defmodule Minga.LSP.ClientTest do
         send(second_buffer, :stop)
       end)
 
-      Client.did_open(client, @uri, "elixir", "first", first_buffer, 9)
-      Client.did_open(client, @uri, "elixir", "second", second_buffer, 3)
+      Client.did_open(client, @uri, "elixir", first_buffer, snapshot("first", 9, 9))
+      Client.did_open(client, @uri, "elixir", second_buffer, snapshot("second", 3, 3))
 
-      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3) == :ok
+      assert Client.validate_document_version(client, @uri, 1, second_buffer, 3, 3) == :ok
       transcript = transcript(client)
 
       assert document_events(transcript, @uri) == [
@@ -607,6 +755,9 @@ defmodule Minga.LSP.ClientTest do
     assert [%{code: "CANCEL"}] =
              Diagnostics.for_uri(diag_server, "file:///tmp/cancel-request-test.ex")
   end
+
+  defp snapshot(content, version, sequence),
+    do: %TextSnapshot{content: content, version: version, sequence: sequence}
 
   defp transcript(client) do
     ref = Client.request(client, "mock/transcript", %{})

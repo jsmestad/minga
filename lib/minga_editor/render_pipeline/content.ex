@@ -156,13 +156,10 @@ defmodule MingaEditor.RenderPipeline.Content do
     prepare_resident_range(state, scroll, plan)
   end
 
-  defp prepare_planned_source(
-         state,
-         %WindowScroll{wrap_on: true} = scroll,
-         _ctx,
-         {:splices, _} = plan
-       ) do
-    prepare_resident_range(state, scroll, plan)
+  defp prepare_planned_source(state, %WindowScroll{} = scroll, ctx, {:splices, _} = plan) do
+    if BufferPrefetch.splice_source_from_plan?(scroll),
+      do: prepare_resident_range(state, scroll, plan),
+      else: {scroll, ctx, state, plan}
   end
 
   defp prepare_planned_source(state, scroll, ctx, plan), do: {scroll, ctx, state, plan}
@@ -184,6 +181,7 @@ defmodule MingaEditor.RenderPipeline.Content do
       lines: scroll.lines,
       first_line: scroll.first_line,
       extra_sources: for({first, _offset, lines} <- scroll.extra_sources, do: {first, lines}),
+      fold_closers: scroll.fold_closers,
       preview_matches: scroll.preview_matches,
       gutter_w: scroll.gutter_w,
       content_w: scroll.content_w,

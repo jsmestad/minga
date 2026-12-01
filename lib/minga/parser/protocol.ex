@@ -13,7 +13,6 @@ defmodule Minga.Parser.Protocol do
 
   alias Minga.Language.Highlight.InjectionRange
   alias Minga.Language.Highlight.LineSpans
-  alias Minga.Language.Highlight.Span
   alias Minga.Language.Symbol
   alias Minga.Parser.StructuralNavResult
 
@@ -38,9 +37,7 @@ defmodule Minga.Parser.Protocol do
   @op_set_tags_query Opcodes.set_tags_query()
   @op_request_textobject_target Opcodes.request_textobject_target()
   @op_request_document_symbols Opcodes.request_document_symbols()
-  @op_highlight_spans Opcodes.highlight_spans()
   @op_highlight_line_spans Opcodes.highlight_line_spans()
-  @line_span_record_size LineSpans.record_size()
   @op_highlight_names Opcodes.highlight_names()
   @op_grammar_loaded Opcodes.grammar_loaded()
   @op_language_at_response Opcodes.language_at_response()
@@ -55,6 +52,9 @@ defmodule Minga.Parser.Protocol do
   @op_node_info Opcodes.node_info()
   @op_document_symbols_result Opcodes.document_symbols_result()
   @op_parse_complete Opcodes.parse_complete()
+  @op_set_budget Opcodes.set_budget()
+  @op_prepare_language Opcodes.prepare_language()
+  @op_budget_exceeded Opcodes.budget_exceeded()
 
   # Text-object kind ids: the TEXTOBJ_* constants in zig/src/highlighter.zig.
   @textobject_kind_ids %{function: 0, class: 1, parameter: 2, block: 3, comment: 4, test: 5}
@@ -287,6 +287,28 @@ defmodule Minga.Parser.Protocol do
     <<@op_query_language_at, buffer_id::32, request_id::32, byte_offset::32>>
   end
 
+  @doc """
+  Encodes a set_budget command: milliseconds(4).
+
+  The parser stops a parse or a query that runs past the budget and answers `budget_exceeded` instead of the results of the command. The budget covers every command after it in the same frame; a frame without one runs with no limit, and 0 means no limit (#4476).
+  """
+  @spec encode_set_budget(non_neg_integer()) :: binary()
+  def encode_set_budget(milliseconds)
+      when is_integer(milliseconds) and milliseconds >= 0 and milliseconds <= 0xFFFFFFFF do
+    <<@op_set_budget, milliseconds::32>>
+  end
+
+  @doc """
+  Encodes a prepare_language command: name_len(2), name.
+
+  The parser compiles the language's highlight, injection and fold queries without taking the language, so a buffer of
+  it that arrives later starts parsing at once. It sends no answer.
+  """
+  @spec encode_prepare_language(String.t()) :: binary()
+  def encode_prepare_language(name) when is_binary(name) and byte_size(name) <= 0xFFFF do
+    <<@op_prepare_language, byte_size(name)::16, name::binary>>
+  end
+
   @doc "Encodes a close_buffer command: buffer_id(4)."
   @spec encode_close_buffer(non_neg_integer()) :: binary()
   def encode_close_buffer(buffer_id)
@@ -306,19 +328,12 @@ defmodule Minga.Parser.Protocol do
   """
   @spec decode_event(binary()) :: {:ok, term()} | :unknown | {:error, :malformed}
 
-  def decode_event(<<@op_highlight_spans, buffer_id::32, version::32, count::32, rest::binary>>) do
-    case decode_spans(rest, count, []) do
-      {:ok, spans} -> {:ok, {:highlight_spans, buffer_id, version, spans}}
-      :error -> {:error, :malformed}
-    end
-  end
-
-  # The spans of the highlight_spans before it, grouped by line (#4475). Only the framing is checked here: each line
-  # becomes a sub-binary of the payload, and `Minga.Language.Highlight.LineSpans` owns its records.
+  # A highlight result's spans, grouped by line (#4475). Only the framing is checked here: each line becomes a
+  # sub-binary of the payload, and `Minga.Language.Highlight.LineSpans` owns its records.
   def decode_event(
         <<@op_highlight_line_spans, buffer_id::32, version::32, line_count::32, rest::binary>>
       ) do
-    case slice_lines(rest, line_count, []) do
+    case LineSpans.slice(rest, line_count) do
       {:ok, lines} -> {:ok, {:highlight_line_spans, buffer_id, version, lines}}
       :error -> {:error, :malformed}
     end
@@ -341,8 +356,11 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:language_at_response, request_id, name}}
   end
 
-  def decode_event(<<@op_injection_ranges, buffer_id::32, count::16, rest::binary>>) do
-    {:ok, {:injection_ranges, buffer_id, decode_injection_ranges(rest, count, [])}}
+  def decode_event(<<@op_injection_ranges, buffer_id::32, count::32, rest::binary>>) do
+    case decode_injection_ranges(rest, count, []) do
+      {:ok, ranges} -> {:ok, {:injection_ranges, buffer_id, ranges}}
+      :error -> {:error, :malformed}
+    end
   end
 
   def decode_event(<<@op_fold_ranges, buffer_id::32, version::32, count::32, rest::binary>>) do
@@ -411,6 +429,14 @@ defmodule Minga.Parser.Protocol do
     {:ok, {:parse_complete, buffer_id, version}}
   end
 
+  # A parse or request its budget stopped (#4476): nothing else of that work is sent. A parse names its version, a
+  # request its request ID.
+  def decode_event(<<@op_budget_exceeded, 0, buffer_id::32, version::32>>),
+    do: {:ok, {:budget_exceeded, :parse, buffer_id, version}}
+
+  def decode_event(<<@op_budget_exceeded, 1, buffer_id::32, request_id::32>>),
+    do: {:ok, {:budget_exceeded, :request, buffer_id, request_id}}
+
   def decode_event(<<@op_document_symbols_result, request_id::32, count::32, rest::binary>>) do
     case decode_document_symbols(rest, count, []) do
       {:ok, symbols} -> {:ok, {:document_symbols_result, request_id, symbols}}
@@ -428,43 +454,6 @@ defmodule Minga.Parser.Protocol do
   end
 
   # ── Private decode helpers ──
-
-  @spec decode_spans(binary(), non_neg_integer(), [Span.t()]) :: {:ok, [Span.t()]} | :error
-  defp decode_spans(_rest, 0, acc), do: {:ok, Enum.reverse(acc)}
-
-  defp decode_spans(
-         <<start_byte::32, end_byte::32, capture_id::16, pattern_index::16, layer::16,
-           rest::binary>>,
-         remaining,
-         acc
-       ) do
-    span = %Span{
-      start_byte: start_byte,
-      end_byte: end_byte,
-      capture_id: capture_id,
-      pattern_index: pattern_index,
-      layer: layer
-    }
-
-    decode_spans(rest, remaining - 1, [span | acc])
-  end
-
-  defp decode_spans(_rest, _remaining, _acc), do: :error
-
-  # O(lines). A line of more than 64 bytes shares the payload; the BEAM copies a shorter one, which costs no more.
-  @spec slice_lines(binary(), non_neg_integer(), [LineSpans.line()]) ::
-          {:ok, LineSpans.lines()} | :error
-  defp slice_lines(<<>>, 0, acc), do: {:ok, acc |> Enum.reverse() |> List.to_tuple()}
-
-  defp slice_lines(
-         <<count::32, line::binary-size(count * @line_span_record_size), rest::binary>>,
-         remaining,
-         acc
-       )
-       when remaining > 0,
-       do: slice_lines(rest, remaining - 1, [line | acc])
-
-  defp slice_lines(_rest, _remaining, _acc), do: :error
 
   @spec decode_fold_ranges(binary(), non_neg_integer(), [
           {non_neg_integer(), non_neg_integer()}
@@ -536,8 +525,8 @@ defmodule Minga.Parser.Protocol do
   defp decode_document_symbols(_data, _remaining, _acc), do: :error
 
   @spec decode_injection_ranges(binary(), non_neg_integer(), [InjectionRange.t()]) ::
-          [InjectionRange.t()]
-  defp decode_injection_ranges(_rest, 0, acc), do: Enum.reverse(acc)
+          {:ok, [InjectionRange.t()]} | :error
+  defp decode_injection_ranges(<<>>, 0, acc), do: {:ok, Enum.reverse(acc)}
 
   defp decode_injection_ranges(
          <<start_byte::32, end_byte::32, name_len::16, name::binary-size(name_len),
@@ -553,6 +542,8 @@ defmodule Minga.Parser.Protocol do
 
     decode_injection_ranges(rest, remaining - 1, [range | acc])
   end
+
+  defp decode_injection_ranges(_data, _remaining, _acc), do: :error
 
   @spec symbol_kind_to_atom(non_neg_integer()) :: Symbol.kind()
   defp symbol_kind_to_atom(@symbol_function), do: :function

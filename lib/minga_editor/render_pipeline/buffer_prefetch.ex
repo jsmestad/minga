@@ -28,6 +28,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   alias MingaEditor.BufferDecorations
   alias MingaEditor.RenderModel.Window.ResidentBuild
   alias MingaEditor.RenderModel.Window.ResidentStore
+  alias MingaEditor.RenderModel.Window.RowLayout
   alias MingaEditor.RenderModel.Window.WindowDiagnostics
   alias MingaEditor.Renderer.Caches
   alias MingaEditor.Renderer.Gutter
@@ -48,7 +49,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   # Fixed overscan for the surviving non-wrapped windowed fetch (the brief
   # pre-promotion arming frame, and residence-disabled configs). Matches the
   # former idle-tier value so the first-paint arming frame is byte-for-byte
-  # unchanged; wrapped/folded windows ignore it entirely (see resolve_fetch_range).
+  # unchanged. A wrapped window ignores it, and so does a window that reads a display map (virtual lines, block
+  # rows, decoration folds, or closed folds on the frame before promotion): see resolve_fetch_range.
   # Replaces the deleted velocity-scaled tiers (50/100/300) and prefetch boost (#2680).
   @windowed_overscan_rows 50
 
@@ -122,7 +124,50 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     |> with_extra_sources(state, rest)
   end
 
+  # A fold that opens needs the text of the lines it hid, and a line whose virtual lines changed needs its own text;
+  # the frame's own fetch read neither. A closed fold's header also reads its closing line.
+  def ensure_resident_source(
+        state,
+        %WindowScroll{wrap_on: false} = scroll,
+        {:splices, [_ | _] = source_splices}
+      ) do
+    if resident_layout_in_play?(scroll) do
+      [{first, last} | rest] = ranges = EditDelta.inserted_line_ranges(source_splices)
+
+      state
+      |> replace_resident_source(scroll, first, last - first + 1)
+      |> with_extra_sources(state, rest)
+      |> with_fold_closers(resident_closing_lines(scroll.row_layout, ranges))
+    else
+      scroll
+    end
+  end
+
   def ensure_resident_source(_state, scroll, _plan), do: scroll
+
+  @doc """
+  Returns true when a splice plan's lines must be fetched from the plan, not from the frame's edits.
+
+  That holds for a wrapped window, and for an unwrapped one whose store has or had a closed fold or a virtual line:
+  its splices can cover lines that no edit touched.
+  """
+  @spec splice_source_from_plan?(WindowScroll.t()) :: boolean()
+  def splice_source_from_plan?(%WindowScroll{wrap_on: true}), do: true
+  def splice_source_from_plan?(%WindowScroll{} = scroll), do: resident_layout_in_play?(scroll)
+
+  @spec resident_layout_in_play?(WindowScroll.t()) :: boolean()
+  defp resident_layout_in_play?(%WindowScroll{window: window, row_layout: layout}) do
+    stored? =
+      case Window.resident_build(window) do
+        %ResidentBuild{layout: stored} -> not RowLayout.uniform?(stored)
+        nil -> false
+      end
+
+    stored? or shaped?(layout)
+  end
+
+  defp shaped?(%RowLayout{} = layout), do: not RowLayout.uniform?(layout)
+  defp shaped?(nil), do: false
 
   @spec replace_resident_source(state(), WindowScroll.t(), non_neg_integer(), pos_integer()) ::
           WindowScroll.t()
@@ -147,8 +192,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         lines: lines,
         extra_sources: [],
         preview_matches: preview_matches,
-        first_line: first,
-        visible_row_start_index: scroll.viewport.top
+        first_line: first
     }
   end
 
@@ -182,6 +226,65 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     report_line_fetch(scroll.window.id, buffer_pid(scroll.window), extra_lines, true)
     %{scroll | extra_sources: sources, preview_matches: preview_matches}
   end
+
+  # A closed window fold's header shows the word its last line closes it with (`FoldSummary.closer/2`). Reads the
+  # closing line of every header the frame composes that its own source does not hold, one line each, so a header
+  # costs one more line however many lines its fold hides.
+  @spec with_fold_closers(WindowScroll.t(), [non_neg_integer()]) :: WindowScroll.t()
+  defp with_fold_closers(%WindowScroll{} = scroll, closing_lines) do
+    case closing_lines |> Enum.reject(&held_line?(scroll, &1)) |> Enum.uniq() do
+      [] ->
+        %{scroll | fold_closers: %{}}
+
+      wanted ->
+        buffer = buffer_pid(scroll.window)
+
+        texts =
+          for line <- wanted,
+              %RenderSnapshot{lines: [text | _]} <- [
+                fetch_at_version!(buffer, scroll.snapshot.version, line, 1)
+              ],
+              into: %{},
+              do: {line, text}
+
+        report_line_fetch(scroll.window.id, buffer, map_size(texts), scroll.full_residence)
+        %{scroll | fold_closers: texts}
+    end
+  end
+
+  @spec held_line?(WindowScroll.t(), non_neg_integer()) :: boolean()
+  defp held_line?(%WindowScroll{first_line: first, lines: lines, extra_sources: extras}, line) do
+    (line >= first and line < first + length(lines)) or
+      Enum.any?(extras, fn {extra_first, _offset, extra_lines} ->
+        line >= extra_first and line < extra_first + length(extra_lines)
+      end)
+  end
+
+  # The closing lines of the closed window folds whose headers lie in the ranges a resident frame composes.
+  @spec resident_closing_lines(RowLayout.t() | nil, [EditDelta.line_range()]) :: [
+          non_neg_integer()
+        ]
+  defp resident_closing_lines(%RowLayout{} = layout, ranges) do
+    headers = for {first, last} <- ranges, line <- first..last//1, do: line
+    layout |> RowLayout.closing_lines(headers) |> Map.values()
+  end
+
+  defp resident_closing_lines(nil, _ranges), do: []
+
+  # The closing lines of the closed window folds a windowed frame shows.
+  @spec visible_closing_lines([DisplayMap.entry()] | DisplayMap.t() | nil, non_neg_integer()) ::
+          [non_neg_integer()]
+  defp visible_closing_lines(%DisplayMap{entries: entries}, line_count),
+    do: visible_closing_lines(entries, line_count)
+
+  defp visible_closing_lines(entries, line_count) when is_list(entries) do
+    for {line, {:fold_start, hidden}} <- entries,
+        closing = DisplayMap.closing_line(line, hidden, line_count),
+        closing != nil,
+        do: closing
+  end
+
+  defp visible_closing_lines(nil, _line_count), do: []
 
   @spec extra_range(WindowScroll.t(), RenderSnapshot.t(), non_neg_integer(), non_neg_integer()) ::
           RenderSnapshot.extra_range()
@@ -304,7 +407,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     scroll_margin = scroll_margin(buffer_pid(window))
     fold_map = window.fold_map
     %Viewport{} = win_vp = window.viewport
-    viewport = Viewport.fit_content(win_vp, content_width, content_height)
+    fitted_viewport = Viewport.fit_content(win_vp, content_width, content_height)
+    viewport = fitted_viewport
 
     # When folds are active, scroll in visible-line coordinates.
     # The cursor's buffer line must be mapped to visible-line space
@@ -404,8 +508,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         scroll,
         decorations,
         {expected_version, changed_snapshot},
-        follow_cursor,
-        scroll_margin
+        {fitted_viewport, follow_cursor, scroll_margin}
       )
     end
   end
@@ -439,6 +542,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
             visible_line_map: page,
             preview_matches: matches
         }
+        |> with_fold_closers(visible_closing_lines(page, scroll.snapshot.line_count))
 
       :stale ->
         raise MingaEditor.Renderer.StaleBufferError,
@@ -460,8 +564,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
          %WindowScroll{} = scroll,
          decorations,
          {expected_version, changed_snapshot},
-         follow_cursor,
-         scroll_margin
+         {fitted_viewport, follow_cursor, scroll_margin}
        ) do
     %WindowScroll{
       window: window,
@@ -480,26 +583,12 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     line_count = base_snapshot.line_count
     visible_rows = Viewport.content_rows(viewport)
 
-    # Two-pass scroll: compute DisplayMap, then verify cursor is visible.
-    # If decorations push the cursor off-screen, adjust first_line and recompute.
-    {first_line, visible_line_map} =
-      if not wrap_on and DisplayMap.required?(fold_map, decorations) do
-        compute_display_map_with_cursor_check(
-          fold_map,
-          decorations,
-          first_line,
-          visible_rows,
-          line_count,
-          content_w,
-          cursor_line
-        )
-      else
-        {first_line, nil}
-      end
-
-    # Mixed wrapped panes took the separate, windowed path above.
-    {viewport, first_line} =
-      layout_anchor(viewport, first_line, visible_line_map, wrap_on, line_count)
+    # An unwrapped window lays its rows out from one row layout per frame: its closed folds, the closed decoration
+    # folds and the virtual lines. Residence is admitted, the top anchored and the cursor followed in its rows, and
+    # the builder lays the store out from the same value. A block decoration has no place in that layout, so a
+    # window that shows one reads a display map, windowed. The layout groups virtual texts by line only when one of
+    # them is a virtual line; a windowed frame that reads a display map builds that cache for it.
+    layout = frame_row_layout(wrap_on, fold_map, decorations, line_count)
 
     {total_visual_rows, window, full_residence?} =
       admit_residence(
@@ -507,10 +596,26 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         window,
         base_snapshot,
         {content_w, width_oracle, cursor_line},
-        wrap_on,
-        is_nil(visible_line_map),
+        {wrap_on, layout},
         is_active
       )
+
+    # Mixed wrapped panes took the separate, windowed path above.
+    {viewport, first_line, visible_line_map, visible_start} =
+      if full_residence? and not wrap_on do
+        resident_row_anchor(
+          fitted_viewport,
+          {layout, fold_map},
+          {cursor_line, is_active and follow_cursor},
+          scroll_margin
+        )
+      else
+        windowed_layout(
+          {viewport, first_line, visible_rows, line_count},
+          {fold_map, decorations, content_w, cursor_line},
+          wrap_on
+        )
+      end
 
     {fetch_first, fetch_count, visible_row_start_index} =
       resolve_fetch_range(%{
@@ -519,6 +624,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         full_residence?: full_residence? and not wrap_on,
         keyframe?: state.intent.frame.force_keyframe?,
         first_line: first_line,
+        visible_start: visible_start,
         visible_rows: visible_rows,
         line_count: line_count,
         wrap_on: wrap_on
@@ -562,6 +668,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     cursor_col =
       snapshot
       |> cursor_source_text(cursor_line, wrap_on)
+      |> folded_cursor_text(snapshot, window, shaped?(layout) and full_residence?, cursor_line)
       |> Unicode.display_col(cursor_byte_col)
 
     # Horizontal scroll (disabled when wrapping).
@@ -590,12 +697,14 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         visible_line_map: visible_line_map,
         total_visual_rows: total_visual_rows,
         visible_row_start_index: visible_row_start_index,
-        full_residence: full_residence?
+        full_residence: full_residence?,
+        row_layout: layout
     }
     |> with_extra_sources(
       state,
       extra_delta_ranges(window, full_residence? and not wrap_on, line_count)
     )
+    |> with_fold_closers(visible_closing_lines(visible_line_map, line_count))
   end
 
   # The changed ranges after the first one, for a resident window that reads its edits from the frame's own
@@ -610,11 +719,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     end
   end
 
-  defp admit_residence(state, window, snapshot, basis, wrap_on, direct_layout?, active?) do
+  # A wrapped window is admitted by its visual rows once measured; an unwrapped one by the rows of its layout, which
+  # is the store it would hold. A window with no layout shows a block decoration and stays windowed.
+  defp admit_residence(state, window, snapshot, basis, {wrap_on, layout}, active?) do
     limit =
-      if direct_layout? and
+      if (wrap_on or rows_within_limit?(layout)) and
            not (wrap_on and active? and SearchHighlight.substitute_preview?(state)),
-         do: resident_source_limit(window, snapshot.line_count)
+         do: resident_source_limit(buffer_pid(window), snapshot.line_count)
 
     {extent, window} = wrapped_resident_extent(window, snapshot, basis, wrap_on, limit)
     eligible? = not is_nil(limit)
@@ -703,9 +814,10 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   end
 
   # Resolves the buffer line range to fetch and the visible viewport's offset
-  # within it. Three cases: full-document residence (whole doc from line 0),
-  # folded/decorated windows (the visible_line_map's exact buffer span), and the
-  # default viewport-plus-fixed-overscan window (wrapped/folded/arming remnant).
+  # within it. Three cases: full-document residence (the whole document, or only what a splice needs; an unwrapped
+  # window with closed folds or virtual lines is resident too), a window that reads a display map (the map's exact
+  # buffer span), and the default viewport-plus-fixed-overscan window. A resident unwrapped window's offset is the
+  # rank of its top row.
   @spec resolve_fetch_range(map()) ::
           {non_neg_integer(), non_neg_integer(), non_neg_integer()}
   defp resolve_fetch_range(
@@ -725,13 +837,13 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     case {resident_delta_fetch_range(window, params.line_count), resident_build} do
       {nil, %ResidentBuild{}} ->
         count = min(params.visible_rows, max(params.line_count - params.first_line, 1))
-        {params.first_line, count, params.first_line}
+        {params.first_line, count, params.visible_start}
 
       {nil, nil} ->
-        {0, params.line_count, params.first_line}
+        {0, params.line_count, params.visible_start}
 
       {{fetch_first, fetch_count}, _resident_build} ->
-        {fetch_first, fetch_count, params.first_line}
+        {fetch_first, fetch_count, params.visible_start}
     end
   end
 
@@ -741,14 +853,14 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
     case {resident_delta_fetch_range(params.window, params.line_count),
           Window.resident_build(params.window)} do
       {{fetch_first, fetch_count}, _resident_build} ->
-        {fetch_first, fetch_count, params.first_line}
+        {fetch_first, fetch_count, params.visible_start}
 
       {nil, %ResidentBuild{}} ->
         count = min(params.visible_rows, max(params.line_count - params.first_line, 1))
-        {params.first_line, count, params.first_line}
+        {params.first_line, count, params.visible_start}
 
       {nil, nil} ->
-        {0, params.line_count, params.first_line}
+        {0, params.line_count, params.visible_start}
     end
   end
 
@@ -759,7 +871,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
          line_count: line_count,
          wrap_on: wrap_on
        }) do
-    # Fixed, evenly-split overscan. Wrapped/folded windows ignore these counts
+    # Fixed, evenly-split overscan. Wrapped windows ignore these counts
     # (the wrap_on clauses of scroll_overscan_before/after fetch a fixed span);
     # the non-wrapped arming frame renders once at idle before promoting, so
     # velocity scaling bought nothing (#2680).
@@ -815,12 +927,12 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   # Source limits bound the admission scan. Wrapped panes must also fit the
   # visual row limit after layout.
-  @spec resident_source_limit(Window.t(), non_neg_integer()) :: pos_integer() | nil
-  defp resident_source_limit(window, line_count) do
+  @spec resident_source_limit(pid(), non_neg_integer()) :: pos_integer() | nil
+  defp resident_source_limit(buffer, line_count) do
     case resident_store_max_lines() do
       max_lines when is_integer(max_lines) and max_lines > 0 ->
         limit = min(max_lines, @resident_store_max_lines)
-        if line_count <= limit and buffer_bytes_within_limit?(buffer_pid(window)), do: limit
+        if line_count <= limit and buffer_bytes_within_limit?(buffer), do: limit
 
       _disabled ->
         nil
@@ -1034,7 +1146,8 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
       scroll.line_number_style,
       scroll.viewport.rows,
       scroll.viewport.cols,
-      scroll.window.fold_map,
+      # A resident window follows its folds with row splices. A windowed one lays its rows out again.
+      if(scroll.full_residence, do: nil, else: scroll.window.fold_map),
       # A residence toggle mid-session swaps the row set between viewport-sized
       # and full-document; force a full re-emit so no :patch frame diffs across
       # differently-sized stores.
@@ -1098,6 +1211,152 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   defp layout_anchor(viewport, first, _display_map, false, _line_count),
     do: {Viewport.put_top(viewport, viewport.top), first}
+
+  # The frame's row layout of an unwrapped window. A block decoration has no rows in it, and a wrapped window lays
+  # its rows out by measuring them, so neither has one.
+  @spec frame_row_layout(boolean(), FoldMap.t(), Decorations.t(), non_neg_integer()) ::
+          RowLayout.t() | nil
+  defp frame_row_layout(true, _fold_map, _decorations, _line_count), do: nil
+
+  defp frame_row_layout(false, fold_map, decorations, line_count) do
+    if Decorations.has_block_decorations?(decorations),
+      do: nil,
+      else: RowLayout.new(fold_map, decorations, line_count)
+  end
+
+  # A windowed frame: its rows, its top, and the top's index in the rows it fetches.
+  @spec windowed_layout(
+          {Viewport.t(), non_neg_integer(), pos_integer(), pos_integer()},
+          {FoldMap.t(), Decorations.t(), pos_integer(), non_neg_integer()},
+          boolean()
+        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil, non_neg_integer()}
+  defp windowed_layout(page, {fold_map, decorations, content_w, cursor_line}, wrap_on) do
+    decorated? = not wrap_on and DisplayMap.required?(FoldMap.new(), decorations)
+    folded? = not wrap_on and not FoldMap.empty?(fold_map)
+
+    # The display map reads each shown line's virtual lines; group them by line once, and only when there are some.
+    # A window that is not `decorated?` has none, so only a decorated one pays the check.
+    decorations =
+      if decorated? and virtual_lines?(decorations),
+        do: Decorations.build_vt_line_cache(decorations),
+        else: decorations
+
+    {viewport, first_line, visible_line_map} =
+      unwrapped_layout(
+        {decorated?, folded?},
+        page,
+        {fold_map, decorations, content_w, cursor_line},
+        wrap_on
+      )
+
+    {viewport, first_line, visible_line_map, viewport.top}
+  end
+
+  @spec virtual_lines?(Decorations.t()) :: boolean()
+  defp virtual_lines?(%Decorations{virtual_texts: virtual_texts}),
+    do: Enum.any?(virtual_texts, &(&1.placement in [:above, :below]))
+
+  # Chooses how a windowed frame lays out its rows and where its top is.
+  #
+  # A window with decorations or closed folds reads a display map; that takes two passes, because a decoration can
+  # push the cursor off screen and move the first line. A resident unwrapped window reads its row layout instead
+  # (`resident_row_anchor/4`).
+  @spec unwrapped_layout(
+          {boolean(), boolean()},
+          {Viewport.t(), non_neg_integer(), pos_integer(), pos_integer()},
+          {FoldMap.t(), Decorations.t(), pos_integer(), non_neg_integer()},
+          boolean()
+        ) :: {Viewport.t(), non_neg_integer(), [DisplayMap.entry()] | nil}
+  defp unwrapped_layout(
+         {decorated?, folded?},
+         {viewport, first_line, visible_rows, line_count},
+         {fold_map, decorations, content_w, cursor_line},
+         wrap_on
+       ) do
+    {first_line, visible_line_map} =
+      if decorated? or folded? do
+        compute_display_map_with_cursor_check(
+          fold_map,
+          decorations,
+          first_line,
+          visible_rows,
+          line_count,
+          content_w,
+          cursor_line
+        )
+      else
+        {first_line, nil}
+      end
+
+    {viewport, first_line} =
+      layout_anchor(viewport, first_line, visible_line_map, wrap_on, line_count)
+
+    {viewport, first_line, visible_line_map}
+  end
+
+  # A resident unwrapped window. Its stored top names a visible line and a row of that line's display group; the
+  # frame's layout turns it into the rank of the top row. The cursor is followed and the end of the file clamped in
+  # rows, because virtual rows and closed folds make rows and lines differ, and the result is stored back as a line
+  # and a row in its group. Ranks are never stored. With one row per line every step is the line arithmetic a plain
+  # window has always had, and a frame that moves nothing stores the same top again.
+  #
+  # Returns the viewport, the line of the top row's group, no display map, and the top row's rank.
+  @spec resident_row_anchor(
+          Viewport.t(),
+          {RowLayout.t(), FoldMap.t()},
+          {non_neg_integer(), boolean()},
+          non_neg_integer()
+        ) :: {Viewport.t(), non_neg_integer(), nil, non_neg_integer()}
+  defp resident_row_anchor(viewport, {layout, fold_map}, {cursor_line, follow?}, scroll_margin) do
+    rank = RowLayout.top_rank(layout, viewport, fold_map)
+
+    rank =
+      if follow?,
+        do: follow_rank(viewport, rank, RowLayout.line_rank(layout, cursor_line), scroll_margin),
+        else: rank
+
+    rank = min(rank, max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0))
+    viewport = RowLayout.put_top_rank(layout, viewport, fold_map, rank)
+
+    first_line =
+      case RowLayout.row_at(layout, rank) do
+        {line, _group_row} -> line
+        nil -> 0
+      end
+
+    {viewport, first_line, nil, rank}
+  end
+
+  # The top rank that keeps the cursor's row inside the scroll margin: the rule `Viewport.scroll_to_cursor/3` applies
+  # to lines, applied to ranks.
+  @spec follow_rank(Viewport.t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          non_neg_integer()
+  defp follow_rank(viewport, rank, cursor_rank, scroll_margin) do
+    viewport
+    |> Viewport.put_top(rank)
+    |> Viewport.scroll_to_cursor({cursor_rank, 0}, scroll_margin)
+    |> Map.fetch!(:top)
+  end
+
+  @doc """
+  Returns true when an unwrapped pane laid out as `layout` is within the limits full residence is admitted by: the
+  buffer's lines and bytes, and the layout's rows.
+
+  Input that moves a pane's top must agree with the scroll stage on this. A resident pane can be anchored on any row
+  of a line's display group; a windowed one draws from the first row of a group, so its top moves by lines.
+  """
+  @spec unwrapped_residence?(pid(), RowLayout.t()) :: boolean()
+  def unwrapped_residence?(buffer, %RowLayout{} = layout) when is_pid(buffer),
+    do:
+      rows_within_limit?(layout) and
+        resident_source_limit(buffer, RowLayout.line_count(layout)) != nil
+
+  # A resident store holds a row for every line, hidden or not, so the limit counts the store's rows.
+  @spec rows_within_limit?(RowLayout.t() | nil) :: boolean()
+  defp rows_within_limit?(%RowLayout{} = layout),
+    do: RowLayout.store_rows(layout) <= @resident_store_max_lines
+
+  defp rows_within_limit?(nil), do: false
 
   # Validate a detached anchor against the current composition, not the old wheel
   # echo. A reflow can move the last full page behind the fetched logical line.
@@ -1542,6 +1801,46 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
          _wrap
        ),
        do: cursor_line_text(lines, cursor_line, first_line)
+
+  # A frame with no edit fetches as many lines as the pane has rows, from its first line. With a closed fold on
+  # screen the cursor's line can be past that range though its row is in view. Its text is then read from the
+  # store's row for the line. The store is current only on a frame with no edit, so a frame with edits never reads
+  # it; its snapshot carries the cursor's text itself.
+  @spec folded_cursor_text(
+          String.t(),
+          RenderSnapshot.t(),
+          Window.t(),
+          boolean(),
+          non_neg_integer()
+        ) ::
+          String.t()
+  defp folded_cursor_text(text, _snapshot, _window, false, _cursor_line), do: text
+
+  defp folded_cursor_text(
+         text,
+         %RenderSnapshot{first_line: first, lines: lines},
+         window,
+         true,
+         cursor_line
+       ) do
+    in_slice? = cursor_line >= first and cursor_line < first + length(lines)
+
+    if in_slice? or text != "" or Window.pending_edit_deltas(window) != [] do
+      text
+    else
+      stored_line_text(Window.resident_build(window), cursor_line, text)
+    end
+  end
+
+  @spec stored_line_text(ResidentBuild.t() | nil, non_neg_integer(), String.t()) :: String.t()
+  defp stored_line_text(%ResidentBuild{store: store}, line, default) do
+    case ResidentStore.source_row(store, line) do
+      {:ok, row} -> row.source_text
+      :error -> default
+    end
+  end
+
+  defp stored_line_text(nil, _line, default), do: default
 
   @spec cursor_line_text([String.t()], non_neg_integer(), non_neg_integer()) :: String.t()
   defp cursor_line_text(lines, cursor_line, first_line) do

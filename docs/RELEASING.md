@@ -203,7 +203,7 @@ Use the archive that matches your OS and CPU. The launcher maps `--cookie-file`,
 
 `minga_sdk` is the compile-time package extension authors depend on. It is versioned and published separately from Minga, from the `sdk/` directory, and only a maintainer publishes it from their own Hex account. Publish a new SDK version before any extension that depends on it, so that extension can resolve its dependency.
 
-1. Start from a green `main`. The `Test (Extension SDK)` CI job must pass for the commit you release, including its docs and package build.
+1. Start from a green `main`. The `Test (Extension SDK and GitExtended)` CI job must pass for the commit you release, including the SDK docs and package build.
 2. Bump `@version` in `sdk/mix.exs` and add the matching entry to `sdk/CHANGELOG.md`. If the release needs a newer Minga, update the compatibility table in both `sdk/CHANGELOG.md` and `sdk/README.md`. Merge that change through a pull request.
 3. Build the package and review exactly what will ship:
 

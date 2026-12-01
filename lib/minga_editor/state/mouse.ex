@@ -43,10 +43,17 @@ defmodule MingaEditor.State.Mouse do
              }}
   @type resize ::
           :idle | {:active, {WindowTree.direction() | :agent_separator, non_neg_integer()}}
+  @typedoc """
+  Where a press landed. A text press names the presented row and offset. A fold capsule press names only the header's
+  window, buffer and line: opening the fold replaces the row that the series' next press lands on.
+  """
   @type click_position ::
           {integer(), integer()}
           | {:text, MingaEditor.Window.id(), pid(), non_neg_integer(), non_neg_integer(),
              non_neg_integer()}
+          | {:fold_capsule, MingaEditor.Window.id(), pid(), non_neg_integer()}
+  @typedoc "Whether a press starts a click series or continues one."
+  @type series_press :: :first | :repeat
   @type clicks ::
           :idle
           | {:pressed,
@@ -219,6 +226,79 @@ defmodule MingaEditor.State.Mouse do
       now
     )
   end
+
+  @doc """
+  Records a plain press on a closed fold's capsule and says whether it starts a click series.
+
+  Only the first press of a series acts. A press with a native click count above 1, or one that repeats a capsule press
+  on the same header line within the double-click interval, is a repeat. Every capsule press restarts the interval, so the
+  whole series acts once.
+  """
+  @spec press_fold_capsule(
+          t(),
+          MingaEditor.Window.id(),
+          pid(),
+          non_neg_integer(),
+          pos_integer(),
+          integer()
+        ) :: {series_press(), t()}
+  def press_fold_capsule(%__MODULE__{} = mouse, window_id, buffer, line, native_click_count, now)
+      when is_integer(now) do
+    position = {:fold_capsule, window_id, buffer, line}
+
+    press =
+      if native_click_count == 1 and not fold_capsule_repeat?(mouse, position, 1, now),
+        do: :first,
+        else: :repeat
+
+    {press, record_fold_capsule_press(mouse, position, now)}
+  end
+
+  @doc """
+  Absorbs a text press that continues a click series begun on a fold capsule.
+
+  Opening the fold replaces the capsule row, so the series' next press lands on the header's own text. It is a repeat
+  when it is on the capsule's line and either carries a native click count above 1 or falls within the double-click
+  interval. A repeat restarts the interval; any other press is `:new_press` and leaves the state alone.
+  """
+  @spec continue_fold_capsule_series(
+          t(),
+          MingaEditor.Window.id(),
+          pid(),
+          non_neg_integer(),
+          pos_integer(),
+          integer()
+        ) :: {:repeat, t()} | :new_press
+  def continue_fold_capsule_series(
+        %__MODULE__{} = mouse,
+        window_id,
+        buffer,
+        line,
+        native_click_count,
+        now
+      )
+      when is_integer(now) do
+    position = {:fold_capsule, window_id, buffer, line}
+
+    if fold_capsule_repeat?(mouse, position, native_click_count, now),
+      do: {:repeat, record_fold_capsule_press(mouse, position, now)},
+      else: :new_press
+  end
+
+  @spec fold_capsule_repeat?(t(), click_position(), pos_integer(), integer()) :: boolean()
+  defp fold_capsule_repeat?(
+         %__MODULE__{clicks: {:pressed, %{time: previous_time, pos: position}}},
+         {:fold_capsule, _window_id, _buffer, _line} = position,
+         native_click_count,
+         now
+       ),
+       do: native_click_count > 1 or now - previous_time <= @double_click_ms
+
+  defp fold_capsule_repeat?(%__MODULE__{}, _position, _native_click_count, _now), do: false
+
+  @spec record_fold_capsule_press(t(), click_position(), integer()) :: t()
+  defp record_fold_capsule_press(mouse, position, now),
+    do: %{mouse | clicks: {:pressed, %{time: now, pos: position, count: 1}}}
 
   @spec record_press_identity(t(), click_position(), pos_integer(), integer()) :: t()
   defp record_press_identity(mouse, position, native_click_count, now) do

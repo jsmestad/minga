@@ -204,6 +204,24 @@ defmodule Minga.Buffer.ConditionalMutationTest do
     refute Buffer.dirty?(server)
   end
 
+  @tag :tmp_dir
+  test "the saved fingerprint does not describe the initial revision after undo", %{tmp_dir: dir} do
+    path = Path.join(dir, "versions.txt")
+    File.write!(path, "original")
+    buffer = start_supervised!({Buffer, file_path: path})
+    original = :crypto.hash(:sha256, "original")
+    saved = :crypto.hash(:sha256, "updated")
+
+    assert :ok = Buffer.replace_content(buffer, "updated")
+    assert :ok = Buffer.save(buffer)
+    assert {:ok, 1} = Buffer.version_for_content(buffer, saved, nil)
+
+    assert :ok = Buffer.undo(buffer)
+    assert File.read!(path) == "updated"
+    assert {:error, :stale} = Buffer.version_for_content(buffer, saved, nil)
+    assert {:ok, 0} = Buffer.version_for_content(buffer, original, nil)
+  end
+
   test "fork publication merges current human edits rather than an earlier preview" do
     parent = start_supervised!({Buffer, content: "one\ntwo\nthree"})
     fork = start_supervised!({Fork, parent: parent, content: Buffer.content(parent)})

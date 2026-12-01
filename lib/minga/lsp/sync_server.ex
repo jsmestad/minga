@@ -36,6 +36,9 @@ defmodule Minga.LSP.SyncServer do
   use GenServer
 
   alias Minga.Buffer
+  alias Minga.Buffer.ChangeLog
+  alias Minga.Buffer.EditDelta
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Config.Options
   alias Minga.Events
   alias Minga.Events.ToolMissingEvent
@@ -48,8 +51,12 @@ defmodule Minga.LSP.SyncServer do
   @registry_table __MODULE__.Registry
   @debounce_ms 150
 
-  @typedoc "Accumulated deltas per buffer. :full_sync means a bulk op invalidated deltas."
-  @type delta_accumulator :: [Minga.Buffer.EditDelta.t()] | :full_sync
+  @typedoc """
+  Accumulated deltas per buffer, newest first, each with the change sequence it advances the buffer to.
+
+  `:full_sync` means a change without a delta invalidated them, so the next flush sends the buffer's whole text.
+  """
+  @type delta_accumulator :: [{ChangeLog.sequence(), EditDelta.t()}] | :full_sync
   @typep pending_change :: {non_neg_integer(), delta_accumulator()}
 
   @typedoc "The server name and project root that identify a client across replacements."
@@ -63,7 +70,7 @@ defmodule Minga.LSP.SyncServer do
           },
           pending_tool_buffers: %{String.t() => [pid()]},
           pending_changes: %{pid() => pending_change()},
-          pending_sequences: %{pid() => Minga.Buffer.ChangeLog.sequence()},
+          pending_sequences: %{pid() => ChangeLog.sequence()},
           events_registry: Events.registry(),
           table: atom(),
           buffer_registry: atom(),
@@ -129,6 +136,8 @@ defmodule Minga.LSP.SyncServer do
 
   @doc """
   Flushes one document's pending synchronization and asks its producing Client to admit an asynchronous request against `expected_revision`.
+
+  The buffer's text is read together with its change sequence. Change events the buffer published before that read can still be queued here; they are flushed to the client after the request, and the client skips them because the text it was sent already contains them.
   """
   @spec request_document(
           pid(),
@@ -223,22 +232,13 @@ defmodule Minga.LSP.SyncServer do
       with :ok <- require_attached_client(state, buffer, client),
            path when is_binary(path) <- safe_file_path(buffer),
            uri = path_to_uri(path),
-           {content, ^expected_revision} <- safe_content_with_version(buffer) do
-        Client.request_document(
-          client,
-          uri,
-          buffer,
-          expected_revision,
-          method,
-          params,
-          content,
-          response_to
-        )
+           %TextSnapshot{version: ^expected_revision} = snapshot <- safe_text_snapshot(buffer) do
+        Client.request_document(client, uri, buffer, snapshot, method, params, response_to)
       else
         {:error, :client_replaced} = error -> error
         nil -> {:error, :unknown_document}
         :stale -> {:error, :stale_document}
-        {_content, _revision} -> {:error, :stale_document}
+        %TextSnapshot{} -> {:error, :stale_document}
       end
 
     {:reply, reply, state}
@@ -400,33 +400,37 @@ defmodule Minga.LSP.SyncServer do
 
   defp open_configured_buffer(state, buffer_pid, path, filetype, configs) do
     uri = path_to_uri(path)
-    {content, revision} = Buffer.content_with_version(buffer_pid)
+    snapshot = Buffer.text_snapshot(buffer_pid)
     language_id = to_string(filetype)
+
+    client_opts = [events_registry: state.events_registry]
 
     results =
       Enum.map(configs, fn config ->
         root = RootDetector.find_root(path, config.root_markers)
-        {config, root, LSPSupervisor.ensure_client(state.lsp_supervisor, config, root)}
+
+        {config, root,
+         LSPSupervisor.ensure_client(state.lsp_supervisor, config, root, client_opts)}
       end)
 
     state = track_missing_tools(state, results, buffer_pid)
 
     clients =
-      Enum.flat_map(results, fn
-        {config, root, {:ok, pid}} ->
-          Client.did_open(pid, uri, language_id, content, buffer_pid, revision)
-          [{pid, {config.name, root}}]
-
-        _ ->
-          []
-      end)
+      for {config, root, {:ok, pid}} <- results, do: {pid, {config.name, root}}
 
     case clients do
       [] ->
         state
 
       [_ | _] ->
+        # The clients are registered before they open the document.
+        # A client publishes each synced document.
+        # A subscriber looks up the buffer's clients when that event arrives.
         :ets.insert(state.table, {buffer_pid, Enum.map(clients, &elem(&1, 0))})
+
+        Enum.each(clients, fn {pid, _key} ->
+          Client.did_open(pid, uri, language_id, buffer_pid, snapshot)
+        end)
 
         state
         |> demonitor_clients_for_buffer(buffer_pid)
@@ -622,10 +626,11 @@ defmodule Minga.LSP.SyncServer do
         # Flushing first still delivers them to surviving clients and leaves an empty queue.
         state = state |> cancel_debounce(buffer_pid) |> flush_did_change(buffer_pid)
         language_id = buffer_pid |> Buffer.filetype() |> to_string()
-        {content, revision} = Buffer.content_with_version(buffer_pid)
+        snapshot = Buffer.text_snapshot(buffer_pid)
         uri = path_to_uri(path)
-        Client.did_open(replacement, uri, language_id, content, buffer_pid, revision)
+        # Registered before the open, which the replacement publishes as a synced document.
         :ets.insert(state.table, {buffer_pid, clients ++ [replacement]})
+        Client.did_open(replacement, uri, language_id, buffer_pid, snapshot)
         monitor_clients(state, buffer_pid, [{replacement, client_key}])
     end
   end
@@ -706,17 +711,19 @@ defmodule Minga.LSP.SyncServer do
 
   # ── Private: delta accumulation ──────────────────────────────────────
 
-  # Accumulates a delta for a buffer. When delta is nil (bulk operation),
-  # marks the buffer as needing full sync by setting the value to :full_sync.
+  # Accumulates a delta for a buffer with the change sequence it advances the buffer to.
+  # A nil delta (a bulk operation) marks the buffer as needing full sync by setting the value to :full_sync.
   #
   # A change is stale when its change sequence is not newer than the last one accumulated. The sequence only
   # grows. The revision does not: an undo can return the buffer to an earlier version, and its change is as new as
   # any other.
+  # The client compares each delta's sequence with the text it already holds.
+  # So a delta flushed here after a request sent the whole text is skipped there.
   @spec accumulate_delta(
           state(),
           pid(),
-          Minga.Buffer.EditDelta.t() | nil,
-          {Minga.Buffer.ChangeLog.sequence(), non_neg_integer()}
+          EditDelta.t() | nil,
+          {ChangeLog.sequence(), non_neg_integer()}
         ) :: state()
   defp accumulate_delta(state, buffer_pid, delta, {sequence, revision}) do
     pending = Map.get(state.pending_changes, buffer_pid)
@@ -726,7 +733,7 @@ defmodule Minga.LSP.SyncServer do
         state
 
       sequences ->
-        change = {revision, accumulate_deltas(pending, delta)}
+        change = {revision, accumulate_deltas(pending, delta, sequence)}
 
         %{
           state
@@ -736,14 +743,14 @@ defmodule Minga.LSP.SyncServer do
     end
   end
 
-  @spec accumulate_deltas(pending_change() | nil, Minga.Buffer.EditDelta.t() | nil) ::
+  @spec accumulate_deltas(pending_change() | nil, EditDelta.t() | nil, ChangeLog.sequence()) ::
           delta_accumulator()
-  defp accumulate_deltas(_previous, nil), do: :full_sync
-  defp accumulate_deltas({_revision, :full_sync}, _delta), do: :full_sync
-  defp accumulate_deltas({_revision, deltas}, delta), do: [delta | deltas]
-  defp accumulate_deltas(nil, delta), do: [delta]
+  defp accumulate_deltas(_previous, nil, _sequence), do: :full_sync
+  defp accumulate_deltas({_revision, :full_sync}, _delta, _sequence), do: :full_sync
+  defp accumulate_deltas({_revision, deltas}, delta, sequence), do: [{sequence, delta} | deltas]
+  defp accumulate_deltas(nil, delta, sequence), do: [{sequence, delta}]
 
-  @spec ordered_deltas(delta_accumulator()) :: [Minga.Buffer.EditDelta.t()]
+  @spec ordered_deltas(delta_accumulator()) :: [{ChangeLog.sequence(), EditDelta.t()}]
   defp ordered_deltas(:full_sync), do: []
   defp ordered_deltas(deltas), do: Enum.reverse(deltas)
 
@@ -779,18 +786,22 @@ defmodule Minga.LSP.SyncServer do
     :ok
   end
 
-  # Full-sync clients share the first successful content/revision snapshot per buffer flush.
+  # Full-sync clients share the first successful text snapshot per buffer flush.
   # Failed reads remain uncached so later clients can retry.
   @typep change_notification :: %{
            uri: String.t(),
            buffer: pid(),
-           deltas: [Minga.Buffer.EditDelta.t()],
+           deltas: [{ChangeLog.sequence(), EditDelta.t()}],
            revision: non_neg_integer(),
-           snapshot: {String.t(), non_neg_integer()} | nil
+           snapshot: TextSnapshot.t() | nil
          }
 
-  @spec notify_clients_change([pid()], pid(), [Minga.Buffer.EditDelta.t()], non_neg_integer()) ::
-          :ok
+  @spec notify_clients_change(
+          [pid()],
+          pid(),
+          [{ChangeLog.sequence(), EditDelta.t()}],
+          non_neg_integer()
+        ) :: :ok
   defp notify_clients_change([], _buffer_pid, _deltas, _revision), do: :ok
 
   defp notify_clients_change(clients, buffer_pid, deltas, revision) do
@@ -831,7 +842,8 @@ defmodule Minga.LSP.SyncServer do
 
     case {sync_kind, encoding, notification.deltas} do
       {:incremental, :utf8, [_ | _] = deltas} ->
-        changes = Enum.map(deltas, &delta_to_lsp_change/1)
+        changes =
+          Enum.map(deltas, fn {sequence, delta} -> {sequence, delta_to_lsp_change(delta)} end)
 
         Client.did_change_incremental(
           client,
@@ -845,16 +857,7 @@ defmodule Minga.LSP.SyncServer do
 
       _ ->
         notification = acquire_change_snapshot(notification)
-        {content, current_revision} = notification.snapshot
-
-        Client.did_change(
-          client,
-          notification.uri,
-          content,
-          notification.buffer,
-          current_revision
-        )
-
+        Client.did_change(client, notification.uri, notification.buffer, notification.snapshot)
         notification
     end
   catch
@@ -864,12 +867,12 @@ defmodule Minga.LSP.SyncServer do
   # A read that exits leaves the snapshot unset, so the next full-sync client retries the read.
   @spec acquire_change_snapshot(change_notification()) :: change_notification()
   defp acquire_change_snapshot(%{snapshot: nil} = notification) do
-    %{notification | snapshot: Buffer.content_with_version(notification.buffer)}
+    %{notification | snapshot: Buffer.text_snapshot(notification.buffer)}
   end
 
   defp acquire_change_snapshot(notification), do: notification
 
-  @spec delta_to_lsp_change(Minga.Buffer.EditDelta.t()) ::
+  @spec delta_to_lsp_change(EditDelta.t()) ::
           {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), String.t()}
   defp delta_to_lsp_change(delta) do
     {sl, sc} = delta.start_position
@@ -901,9 +904,9 @@ defmodule Minga.LSP.SyncServer do
     :exit, _ -> nil
   end
 
-  @spec safe_content_with_version(pid()) :: {String.t(), non_neg_integer()} | :stale
-  defp safe_content_with_version(buffer) do
-    Buffer.content_with_version(buffer)
+  @spec safe_text_snapshot(pid()) :: TextSnapshot.t() | :stale
+  defp safe_text_snapshot(buffer) do
+    Buffer.text_snapshot(buffer)
   catch
     :exit, _ -> :stale
   end

@@ -364,7 +364,6 @@ defmodule MingaEditor.Commands.Movement do
   # ── Bracket matching ──────────────────────────────────────────────────────
 
   def execute(%{workspace: %{buffers: %{active: buf}}} = state, :match_bracket) do
-    state = Helpers.setup_for_motion(state, :match_bracket)
     {row, col} = Buffer.cursor(buf)
 
     # A successful bracket jump marks the authoritative-scroll marker (#2652) so
@@ -426,14 +425,17 @@ defmodule MingaEditor.Commands.Movement do
     vp = active_viewport(state)
     {first_line, _last_line} = Viewport.visible_range(vp)
     visible_rows = Viewport.content_rows(vp)
-    total_lines = Buffer.line_count(buf)
+    folds = viewport_folds(state)
+    last = max(FoldMap.visible_line_count(folds, Buffer.line_count(buf)) - 1, 0)
 
-    target_line =
+    target =
       case position do
         :top -> first_line
-        :middle -> min(first_line + div(visible_rows, 2), total_lines - 1)
-        :bottom -> min(first_line + visible_rows - 1, total_lines - 1)
+        :middle -> min(first_line + div(visible_rows, 2), last)
+        :bottom -> min(first_line + visible_rows - 1, last)
       end
+
+    target_line = FoldMap.visible_to_buffer(folds, target)
 
     Buffer.move_to(buf, {target_line, 0})
     reset_desired_col(state)
@@ -480,8 +482,13 @@ defmodule MingaEditor.Commands.Movement do
       if effective_wrap_enabled?(state, buf) do
         wrapped_scroll_down_line(state, buf, vp, {cursor_line, cursor_col}, total_lines)
       else
-        {viewport, new_cursor_line} = Viewport.scroll_line_down(vp, cursor_line, total_lines)
-        {viewport, {new_cursor_line, cursor_col}}
+        scroll_line(
+          state,
+          vp,
+          {cursor_line, cursor_col},
+          total_lines,
+          &Viewport.scroll_line_down/3
+        )
       end
 
     if new_cursor != {cursor_line, cursor_col} do
@@ -500,8 +507,7 @@ defmodule MingaEditor.Commands.Movement do
       if effective_wrap_enabled?(state, buf) do
         wrapped_scroll_up_line(state, buf, vp, {cursor_line, cursor_col}, total_lines)
       else
-        {viewport, new_cursor_line} = Viewport.scroll_line_up(vp, cursor_line, total_lines)
-        {viewport, {new_cursor_line, cursor_col}}
+        scroll_line(state, vp, {cursor_line, cursor_col}, total_lines, &Viewport.scroll_line_up/3)
       end
 
     if new_cursor != {cursor_line, cursor_col} do
@@ -529,7 +535,8 @@ defmodule MingaEditor.Commands.Movement do
           width_oracle(state)
         )
       else
-        Viewport.center_on(vp, cursor_line, total_lines)
+        {row, rows} = viewport_rows(state, cursor_line, total_lines)
+        Viewport.center_on(vp, row, rows)
       end
 
     put_active_viewport(state, new_vp)
@@ -554,7 +561,8 @@ defmodule MingaEditor.Commands.Movement do
           width_oracle(state)
         )
       else
-        Viewport.top_on(vp, cursor_line, total_lines, margin)
+        {row, rows} = viewport_rows(state, cursor_line, total_lines)
+        Viewport.top_on(vp, row, rows, margin)
       end
 
     put_active_viewport(state, new_vp)
@@ -579,7 +587,8 @@ defmodule MingaEditor.Commands.Movement do
           width_oracle(state)
         )
       else
-        Viewport.bottom_on(vp, cursor_line, total_lines, margin)
+        {row, rows} = viewport_rows(state, cursor_line, total_lines)
+        Viewport.bottom_on(vp, row, rows, margin)
       end
 
     put_active_viewport(state, new_vp)
@@ -837,8 +846,6 @@ defmodule MingaEditor.Commands.Movement do
   @spec structural_nav(state(), structural_nav_action()) :: state()
   defp structural_nav(%{workspace: %{buffers: %{active: buf}}} = state, action)
        when is_pid(buf) do
-    command = structural_nav_command(action)
-    state = Helpers.setup_for_motion(state, command)
     {row, col} = Buffer.cursor(buf)
 
     case ParserManager.request_structural_nav(
@@ -858,12 +865,6 @@ defmodule MingaEditor.Commands.Movement do
   end
 
   defp structural_nav(state, _action), do: state
-
-  @spec structural_nav_command(structural_nav_action()) :: atom()
-  defp structural_nav_command(:parent), do: :nav_parent
-  defp structural_nav_command(:first_child), do: :nav_first_child
-  defp structural_nav_command(:next_sibling), do: :nav_next_sibling
-  defp structural_nav_command(:prev_sibling), do: :nav_prev_sibling
 
   @spec structural_nav_action_code(structural_nav_action()) :: 0..3
   defp structural_nav_action_code(:parent), do: 0
@@ -1220,6 +1221,41 @@ defmodule MingaEditor.Commands.Movement do
     case active_fold_map(state) do
       nil -> state
       fm -> maybe_skip_fold(fm, buf, direction, state)
+    end
+  end
+
+  # An unwrapped viewport's top counts visible lines: a closed fold is one, and the lines it hides are none. These
+  # convert a buffer line and the line total to that unit before viewport arithmetic. Without folds both are unchanged.
+  @spec viewport_folds(state()) :: FoldMap.t()
+  defp viewport_folds(state), do: active_fold_map(state) || FoldMap.new()
+
+  @spec viewport_rows(state(), non_neg_integer(), non_neg_integer()) ::
+          {row :: non_neg_integer(), rows :: non_neg_integer()}
+  defp viewport_rows(state, line, total_lines) do
+    folds = viewport_folds(state)
+    {FoldMap.buffer_to_visible(folds, line), FoldMap.visible_line_count(folds, total_lines)}
+  end
+
+  # Scrolls one visible line and returns the cursor the scroll leaves. The cursor moves only when the scroll pushes
+  # it, and then to the line its new row shows.
+  @spec scroll_line(
+          state(),
+          Viewport.t(),
+          Buffer.position(),
+          non_neg_integer(),
+          (Viewport.t(), non_neg_integer(), non_neg_integer() ->
+             {Viewport.t(), non_neg_integer()})
+        ) :: {Viewport.t(), Buffer.position()}
+  defp scroll_line(state, viewport, {line, col} = cursor, total_lines, scroll) do
+    folds = viewport_folds(state)
+    {row, rows} = viewport_rows(state, line, total_lines)
+
+    case scroll.(viewport, row, rows) do
+      {scrolled, ^row} ->
+        {scrolled, cursor}
+
+      {scrolled, pushed} ->
+        {scrolled, {FoldMap.visible_to_buffer(folds, min(pushed, max(rows - 1, 0))), col}}
     end
   end
 

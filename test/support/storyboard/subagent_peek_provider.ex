@@ -1,6 +1,7 @@
 defmodule Minga.Test.Storyboard.SubagentPeekProvider do
   @moduledoc false
 
+  alias MingaAgent.Event.ToolStart
   alias MingaAgent.Test.ModelSelectionFixture
   alias ReqLLM.StreamChunk
   alias ReqLLM.StreamResponse.MetadataHandle
@@ -14,6 +15,16 @@ defmodule Minga.Test.Storyboard.SubagentPeekProvider do
   @sources ["index.html", "guide.html", "compare.html"]
   @brief "Review the site as a skeptical reader. Find unclear jargon and comparisons without evidence."
   @report "Lead with what the editor does for the reader. Replace unsupported comparisons with measured startup numbers."
+
+  @spec task_clock(integer(), non_neg_integer()) :: MingaEditor.State.AgentConnection.task_clock()
+  def task_clock(started_at \\ System.os_time(:millisecond), elapsed_ms \\ 250) do
+    ended_at = started_at + elapsed_ms
+
+    fn
+      {:tool_started, %ToolStart{name: "subagent"}} -> started_at
+      _sample -> ended_at
+    end
+  end
 
   @spec opts() :: keyword()
   def opts do

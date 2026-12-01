@@ -260,7 +260,8 @@ Every picker (find file, project search, the switcher) and every minibuffer prom
 | `⌃D` | (delete moves into the act menu) | retired |
 | `⌃A` `⌃E` `⌃H` `⌃W` `⌃U` | Line start, line end, delete a character, delete a word, delete to the start | shipped; text editing, never bindings |
 | `⌃K` | Move up where there is a list; delete to the end of the line in a prompt without one | shipped |
-| `⌃T`, `⌃Q` | Pin, send to quickfix (below) | new; arrive with pins and quickfix |
+| `⌃T` | Pin the selection (below) | planned |
+| `⌃Q` | Send file or location matches to Quickfix | shipped |
 
 When nothing matches, the picker says so and offers its next steps as rows in the list (see [surfaces.md](surfaces.md#empty-states-and-notices-with-actions)): move to one with `⌃J` / `⌃K` and run it with `↩`, or click it. Typing keeps editing the query. A picker with nothing to filter at all (no projects yet, no extensions installed) takes no text, so it is a list like a special buffer: `j` / `k` move, `↩` runs, `q` or `esc` closes.
 
@@ -277,7 +278,7 @@ When nothing matches, the picker says so and offers its next steps as rows in th
 | `⌃.` | Act menu on the highlighted row: open all matches, export to a buffer, and more |
 | `esc` | Close |
 
-`Tab` only completes. There is no marking; bulk work uses "Open all N matches" or "Export to a buffer" from the act menu, then Vim selection in that buffer.
+`Tab` only completes. There is no marking; bulk work uses "Open all N matches" or "Export to a buffer" from the act menu, then Vim selection in that buffer. `q` or `esc` closes the result list.
 
 ## Project search (`SPC s p`)
 

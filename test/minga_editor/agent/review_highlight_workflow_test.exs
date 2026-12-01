@@ -2,6 +2,7 @@ defmodule MingaEditor.Agent.ReviewHighlightWorkflowTest do
   use ExUnit.Case, async: true
 
   alias Minga.Language.Highlight.Span
+  alias Minga.Test.LineSpansEncoder
   alias MingaEditor.Agent.DiffReview
   alias MingaEditor.Agent.ReviewHighlights
   alias MingaEditor.Agent.ReviewHighlightWorkflow
@@ -26,7 +27,7 @@ defmodule MingaEditor.Agent.ReviewHighlightWorkflowTest do
       send(test, {:parse_started, self(), language, source})
 
       receive do
-        :release -> {:ok, ["keyword"], [Span.new(0, 3, 0)]}
+        :release -> {:ok, ["keyword"], LineSpansEncoder.encode([Span.new(0, 3, 0)], source)}
       end
     end
 
@@ -58,7 +59,7 @@ defmodule MingaEditor.Agent.ReviewHighlightWorkflowTest do
   end
 
   test "a result for text the review replaced is stale", %{supervisor: supervisor} do
-    highlighter = fn _language, _source, _opts -> {:ok, [], []} end
+    highlighter = fn _language, _source, _opts -> {:ok, [], {""}} end
     state = review_state(DiffReview.new("lib/a.ex", "def old", "def new"))
 
     state =
@@ -105,7 +106,9 @@ defmodule MingaEditor.Agent.ReviewHighlightWorkflowTest do
 
     highlighter = fn _language, source, _opts ->
       send(test, {:parse_started, self(), source})
-      receive do: (:release -> {:ok, ["keyword"], [Span.new(0, 3, 0)]})
+
+      receive do: (:release ->
+                     {:ok, ["keyword"], LineSpansEncoder.encode([Span.new(0, 3, 0)], source)})
     end
 
     opts = [highlighter: highlighter, supervisor: supervisor]

@@ -20,7 +20,7 @@ defmodule MingaEditor.Agent.ReviewHighlightParserTest do
 
   test "the real Elixir grammar colors removed, added, and context lines in the review" do
     server = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
-    start_supervised!({Manager, name: server})
+    start_supervised!({Minga.Parser.Pool, name: server})
 
     review = DiffReview.new("lib/demo.ex", @before, @after_content)
     {:planned, store, requests} = ReviewHighlights.plan(ReviewHighlights.new(), review)

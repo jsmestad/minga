@@ -4,7 +4,7 @@ defmodule Minga.Storyboard.RenderTest do
 
   The text-grid snapshots here are the existing snapshot system's view of each scenario at every terminal size (`docs/SNAPSHOT_TESTING.md`). A theme changes colours, never the grid, so each size has one snapshot and every theme must match it.
 
-  The export test writes the packet transcripts the Go TUI and the macOS frontend replay. It runs only when `MINGA_STORYBOARD_OUT` names a directory (`scripts/storyboard render` sets it); see `docs/design/storyboard.md`, "Renders and baselines".
+  The export tests write the packet transcripts the Go TUI and the macOS frontend replay. When `renders.py render --check` runs the suite, the text-grid tests export the TUI transcripts from the sessions they already drove.
   """
 
   use Minga.Test.EditorCase, async: true
@@ -29,22 +29,29 @@ defmodule Minga.Storyboard.RenderTest do
     test "#{id} draws the same text grid in every theme at #{cols}x#{rows}" do
       [first | _] = themes = Render.themes()
       target = Enum.find(Render.targets(), &(&1.frontend == :tui and &1.size == @size))
+      transcripts = grid_transcripts_dir()
 
       grids =
         for theme <- themes do
-          session = Render.drive(@id, %{target | theme: theme})
-          grid = Session.screen_text(session)
+          target = %{target | theme: theme}
+          session = Render.drive(@id, target)
 
-          # The project home shows no code, so it has nothing to highlight.
-          assert Session.highlight_span_count(session) > 0 or not Session.file_open?(session),
-                 "#{@id} renders without syntax highlighting; storyboard frames must show real tree-sitter colours"
+          try do
+            grid = Session.screen_text(session)
 
-          if theme == first do
-            assert_screen_snapshot(session.ctx, "#{@id}_#{@size}")
+            assert Session.highlight_span_count(session) > 0 or
+                     not Session.highlight_expected?(session),
+                   "#{@id} renders without syntax highlighting for a supported file type"
+
+            if theme == first do
+              assert_screen_snapshot(session.ctx, "#{@id}_#{@size}")
+            end
+
+            if transcripts, do: Render.export_capture!(transcripts, @id, session, target)
+            {theme, grid}
+          after
+            Session.stop(session)
           end
-
-          Session.stop(session)
-          {theme, grid}
         end
 
       {^first, reference} = hd(grids)
@@ -64,7 +71,7 @@ defmodule Minga.Storyboard.RenderTest do
       Render.drive("minga.conversation", target, ["esc esc SPC a v"], "conversation-header")
 
     refute Minga.Test.Storyboard.Model.open?(Session.model(session), :agent_chat)
-    assert length(Session.screen_text(session)) == 22
+    assert Enum.count(Session.screen_text(session)) == 22
     Session.stop(session)
   end
 
@@ -158,8 +165,22 @@ defmodule Minga.Storyboard.RenderTest do
     @tag scenario: id
     test "exports the transcripts of #{id} when MINGA_STORYBOARD_OUT is set" do
       with dir when is_binary(dir) <- System.get_env("MINGA_STORYBOARD_OUT") do
-        :ok = Render.export_scenario!(dir, Registry.fetch!(@id))
-        assert length(File.ls!(Path.join([dir, "transcripts", @id]))) == length(Render.targets())
+        shared_grid_capture? = @id in @built and not is_nil(grid_transcripts_dir())
+        scenario_targets = Render.targets(@id)
+
+        targets =
+          if shared_grid_capture? do
+            Enum.filter(scenario_targets, &(&1.frontend == :macos))
+          else
+            scenario_targets
+          end
+
+        :ok = Render.export_scenario!(dir, Registry.fetch!(@id), targets)
+
+        # Shared captures are checked after both producers finish, not in ExUnit's execution order.
+        unless shared_grid_capture? do
+          assert length(File.ls!(Path.join([dir, "transcripts", @id]))) == length(targets)
+        end
       end
     end
   end
@@ -180,5 +201,11 @@ defmodule Minga.Storyboard.RenderTest do
       # The journey starts with three units and keeps one. Y then opens a prompt, reducing native row fit.
       assert %{"grid_rows" => 39} = frame |> File.read!() |> JSON.decode!()
     end
+  end
+
+  @spec grid_transcripts_dir() :: Path.t() | nil
+  defp grid_transcripts_dir do
+    if System.get_env("MINGA_STORYBOARD_REUSE_TUI") == "1",
+      do: Path.join(System.fetch_env!("MINGA_STORYBOARD_OUT"), "transcripts")
   end
 end

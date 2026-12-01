@@ -3,6 +3,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
 
   alias Minga.Buffer
   alias Minga.Buffer.RenderSnapshot
+  alias Minga.Core.Decorations
   alias Minga.Core.WidthOracle
   alias MingaEditor.BufferDecorations
   alias MingaEditor.DisplayMap
@@ -13,6 +14,8 @@ defmodule MingaEditor.Mouse.BufferScroll do
   alias MingaEditor.Renderer.SearchHighlight
   alias MingaEditor.Renderer.TextInteractionIndex.Reader
   alias MingaEditor.Renderer.WrapLayout
+  alias MingaEditor.RenderModel.Window.RowLayout
+  alias MingaEditor.RenderPipeline.BufferPrefetch
   alias MingaEditor.State
   alias MingaEditor.Viewport
   alias MingaEditor.Window
@@ -21,7 +24,7 @@ defmodule MingaEditor.Mouse.BufferScroll do
   def advance(state, window, buffer, delta) do
     case Buffer.get_option(buffer, :wrap) do
       true -> advance_wrapped(state, window, buffer, delta)
-      _ -> advance_logical(window, buffer, delta)
+      _ -> advance_unwrapped(state, window, buffer, delta)
     end
   end
 
@@ -91,9 +94,60 @@ defmodule MingaEditor.Mouse.BufferScroll do
     end
   end
 
-  @spec advance_logical(Window.t(), pid(), integer()) :: {Window.t(), Buffer.position()}
-  defp advance_logical(window, buffer, delta) do
-    {Window.scroll_viewport(window, delta, Buffer.line_count(buffer)), Buffer.cursor(buffer)}
+  # A frontend scrolls an unwrapped pane locally in rows and echoes the distance. Virtual lines and closed decoration
+  # folds make rows and visible lines differ, so with either a resident pane's top moves by rows through the same
+  # row layout the scroll stage lays it out with, and lands on a visible line and a row of its display group. A pane
+  # with neither, or one the scroll stage keeps windowed (a block decoration, or past the residence limits), moves by
+  # visible lines: a windowed frame draws from the first row of a line's group, so a row inside one would not move it.
+  @spec advance_unwrapped(State.t(), Window.t(), pid(), integer()) ::
+          {Window.t(), Buffer.position()}
+  defp advance_unwrapped(_state, window, buffer, 0), do: {window, Buffer.cursor(buffer)}
+
+  defp advance_unwrapped(state, window, buffer, delta) do
+    source = Buffer.render_snapshot(buffer, 0, 0)
+    decorations = BufferDecorations.compose(state, buffer, source.decorations)
+
+    case resident_layout(window, buffer, decorations, source) do
+      %RowLayout{} = layout -> advance_rows(window, layout, source, delta)
+      nil -> advance_logical(window, source, delta)
+    end
+  end
+
+  # The row layout of a resident pane whose rows and visible lines differ beyond its own folds, or nil.
+  @spec resident_layout(Window.t(), pid(), Decorations.t(), RenderSnapshot.t()) ::
+          RowLayout.t() | nil
+  defp resident_layout(window, buffer, decorations, source) do
+    if row_layout?(decorations) do
+      layout = RowLayout.new(window.fold_map, decorations, source.line_count)
+      if BufferPrefetch.unwrapped_residence?(buffer, layout), do: layout
+    end
+  end
+
+  @spec advance_logical(Window.t(), RenderSnapshot.t(), integer()) ::
+          {Window.t(), Buffer.position()}
+  defp advance_logical(window, source, delta) do
+    # A closed fold shows one row for all the lines it covers.
+    rows = MingaEditor.FoldMap.visible_line_count(window.fold_map, source.line_count)
+    {Window.scroll_viewport(window, delta, rows), source.cursor}
+  end
+
+  @spec advance_rows(Window.t(), RowLayout.t(), RenderSnapshot.t(), integer()) ::
+          {Window.t(), Buffer.position()}
+  defp advance_rows(window, layout, source, delta) do
+    viewport = window.viewport
+    bottom = max(RowLayout.total_rows(layout) - Viewport.content_rows(viewport), 0)
+    rank = RowLayout.top_rank(layout, viewport, window.fold_map)
+    target = (rank + delta) |> max(0) |> min(bottom)
+    viewport = RowLayout.put_top_rank(layout, viewport, window.fold_map, target)
+    {install_viewport(window, viewport, delta, target >= bottom), source.cursor}
+  end
+
+  # True when rows and visible lines differ beyond the window's own folds, and the pane is not windowed by a block.
+  @spec row_layout?(Decorations.t()) :: boolean()
+  defp row_layout?(decorations) do
+    not Decorations.has_block_decorations?(decorations) and
+      (Decorations.closed_fold_regions(decorations) != [] or
+         Enum.any?(decorations.virtual_texts, &(&1.placement in [:above, :below])))
   end
 
   @spec advance_wrapped(State.t(), Window.t(), pid(), integer()) ::

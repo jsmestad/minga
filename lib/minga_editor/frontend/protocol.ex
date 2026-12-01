@@ -216,8 +216,6 @@ defmodule MingaEditor.Frontend.Protocol do
           | {:editor_text_event, TextEvent.t()}
           | {:text_presentation_state, window_id :: non_neg_integer(),
              presentation_id :: non_neg_integer(), text_presentation_state()}
-          | {:highlight_spans, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
-             [highlight_span()]}
           | {:highlight_line_spans, buffer_id :: non_neg_integer(), version :: non_neg_integer(),
              Minga.Language.Highlight.LineSpans.lines()}
           | {:highlight_names, buffer_id :: non_neg_integer(), [String.t()]}
@@ -265,9 +263,6 @@ defmodule MingaEditor.Frontend.Protocol do
 
   @typedoc "Cursor shape."
   @type cursor_shape :: :block | :beam | :underline
-
-  @typedoc "A highlight span from tree-sitter."
-  @type highlight_span :: Minga.Language.Highlight.Span.t()
 
   # ── Modifier helpers ──
 

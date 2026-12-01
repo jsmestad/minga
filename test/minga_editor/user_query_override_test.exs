@@ -19,9 +19,7 @@ defmodule MingaEditor.UserQueryOverrideTest do
       manager_name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
       manager =
-        start_supervised!(
-          {Minga.Parser.Manager, name: manager_name, parser_path: "/missing/parser"}
-        )
+        start_supervised!({Minga.Parser.Pool, name: manager_name, parser_path: "/missing/parser"})
 
       state =
         TestHelpers.base_state(
@@ -34,15 +32,14 @@ defmodule MingaEditor.UserQueryOverrideTest do
         state
         |> HighlightSync.get_active_highlight()
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(0, 9, 0)])
+        |> Minga.Test.HighlightFixture.with_spans([Span.new(0, 9, 0)], "defmodule Foo do\nend\n")
         |> then(&HighlightSync.put_highlight(state, state.workspace.buffers.active, &1))
 
-      refute HighlightSync.get_active_highlight(state).spans == {}
+      assert Highlight.has_line_spans?(HighlightSync.get_active_highlight(state))
 
       state = BufferManagement.execute(state, {:execute_ex_command, {:reload_highlights, []}})
 
-      assert HighlightSync.get_active_highlight(state).spans == {}
-      assert HighlightSync.get_active_highlight(state).version == 0
+      refute Highlight.has_line_spans?(HighlightSync.get_active_highlight(state))
 
       assert is_integer(Minga.Parser.Manager.buffer_id(state.workspace.buffers.active, manager))
     end

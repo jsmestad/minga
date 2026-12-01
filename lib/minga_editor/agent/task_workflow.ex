@@ -39,14 +39,14 @@ defmodule MingaEditor.Agent.TaskWorkflow do
     before = state.agent_connection.tasks
 
     state
-    |> EditorState.observe_agent_task_event(session, event, now())
+    |> EditorState.observe_agent_task_event(session, event, task_time(state, event))
     |> alert(before, session)
   end
 
   @doc "Follows a session the editor started or attached to, named by its goal when known."
   @spec follow(EditorState.t(), pid(), keyword()) :: EditorState.t()
   def follow(%EditorState{} = state, session, opts \\ []) when is_pid(session),
-    do: EditorState.follow_agent_task(state, session, now(), opts)
+    do: EditorState.follow_agent_task(state, session, task_time(state), opts)
 
   @doc "Follows a background subagent beneath the task that started it."
   @spec follow_subagent(EditorState.t(), Handle.t()) :: EditorState.t()
@@ -58,14 +58,14 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   @doc "Shows a task started from the drawer at once, before its session binds. Returns the state and the task's row id."
   @spec start(EditorState.t(), reference(), String.t()) :: {EditorState.t(), String.t()}
   def start(%EditorState{} = state, id, goal) when is_reference(id) and is_binary(goal) do
-    {state, seq} = EditorState.start_agent_task(state, id, goal, now())
+    {state, seq} = EditorState.start_agent_task(state, id, goal, task_time(state))
     {state, "t#{seq}"}
   end
 
   @doc "Turns a starting task into the task of the session that bound for it."
   @spec bound(EditorState.t(), reference(), pid()) :: EditorState.t()
   def bound(%EditorState{} = state, id, session) when is_pid(session),
-    do: EditorState.bind_agent_task(state, id, session, now())
+    do: EditorState.bind_agent_task(state, id, session, task_time(state))
 
   @doc "Shows that a drawer-started task could not start, for a start whose follow-up was that task's goal."
   @spec start_failed(EditorState.t(), term(), String.t()) :: EditorState.t()
@@ -77,7 +77,7 @@ defmodule MingaEditor.Agent.TaskWorkflow do
   @doc "Carries a task over to the session that replaced its crashed one."
   @spec restarted(EditorState.t(), pid(), pid()) :: EditorState.t()
   def restarted(%EditorState{} = state, old, new) when is_pid(old) and is_pid(new),
-    do: EditorState.replace_agent_task_session(state, old, new, now())
+    do: EditorState.replace_agent_task_session(state, old, new, task_time(state))
 
   @doc "Stops following a session that ended or was detached, withdrawing its alert first: a detached session lives on."
   @spec stopped(EditorState.t(), pid()) :: EditorState.t()
@@ -206,6 +206,13 @@ defmodule MingaEditor.Agent.TaskWorkflow do
     ]
   end
 
-  @spec now() :: integer()
-  defp now, do: System.os_time(:millisecond)
+  @doc "Samples the editor's task clock for an observation or a current elapsed-time read."
+  @spec task_time(EditorState.t(), term()) :: integer()
+  def task_time(state, sample \\ :current)
+
+  def task_time(%EditorState{agent_connection: %{task_clock: nil}}, _sample),
+    do: System.os_time(:millisecond)
+
+  def task_time(%EditorState{agent_connection: %{task_clock: clock}}, sample),
+    do: clock.(sample)
 end

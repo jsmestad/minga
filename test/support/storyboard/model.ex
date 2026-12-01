@@ -30,6 +30,7 @@ defmodule Minga.Test.Storyboard.Model do
           | :bottom_panel
           | :edit_timeline
           | :tasks_drawer
+          | :diagnostics_drawer
           | :task_review
           | :observatory
           | :extension_overlay
@@ -104,7 +105,8 @@ defmodule Minga.Test.Storyboard.Model do
     :hover_popup,
     :float_popup,
     :extension_overlay,
-    :tasks_drawer
+    :tasks_drawer,
+    :diagnostics_drawer
   ]
 
   @doc """
@@ -220,9 +222,10 @@ defmodule Minga.Test.Storyboard.Model do
     parts |> Enum.filter(&is_binary/1) |> Enum.join(" ")
   end
 
-  @spec status_data(UI.t()) :: Minga.RenderModel.UI.StatusBar.Data.t() | nil
+  @spec status_data(UI.t() | nil) :: Minga.RenderModel.UI.StatusBar.Data.t() | nil
   defp status_data(%UI{status_bar: %{data: data}}), do: data
   defp status_data(%UI{}), do: nil
+  defp status_data(nil), do: nil
 
   @doc "The modeline segments, left to right, as the BEAM sends them."
   @spec modeline_segments(t()) :: [Segment.t()]
@@ -264,6 +267,7 @@ defmodule Minga.Test.Storyboard.Model do
       bottom_panel: visible?(ui.bottom_panel),
       edit_timeline: visible?(ui.edit_timeline),
       tasks_drawer: visible?(ui.tasks_drawer),
+      diagnostics_drawer: match?(%{offer: offer} when offer > 0, ui.diagnostics_drawer),
       observatory: visible?(ui.observatory),
       extension_overlay: visible?(ui.extension_overlay)
     ]

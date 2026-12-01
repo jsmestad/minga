@@ -1,5 +1,5 @@
 defmodule Mix.Tasks.Codegen do
-  @moduledoc "Refreshes protocol, language-alias and design token sources and checks the Elixir output directory."
+  @moduledoc "Refreshes protocol, language-alias and design token sources and checks generated output inventories."
   @shortdoc "Refreshes generated sources from their schemas"
 
   use Mix.Task
@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Codegen do
   alias Minga.Mix.LanguageAliasGenerator
   alias Minga.Mix.ProtocolGenerator
 
-  @elixir_dir "generated/elixir"
+  @checked_output_dirs ~w(generated/elixir zig/src/generated)
 
   @impl Mix.Task
   @spec run([String.t()]) :: :ok
@@ -16,24 +16,22 @@ defmodule Mix.Tasks.Codegen do
     ProtocolGenerator.run([])
     LanguageAliasGenerator.run([])
     DesignTokenGenerator.run([])
-    check_elixir_inventory!()
+    check_output_inventories!()
   end
 
   def run(_args), do: Mix.raise("Usage: mix codegen")
 
-  defp check_elixir_inventory! do
+  defp check_output_inventories! do
     expected =
       (ProtocolGenerator.generated_paths() ++
          LanguageAliasGenerator.generated_paths() ++ DesignTokenGenerator.generated_paths())
-      |> Enum.filter(&(Path.dirname(&1) == @elixir_dir))
-      |> Enum.map(&Path.basename/1)
+      |> Enum.group_by(&Path.dirname/1, &Path.basename/1)
 
-    case Enum.sort(File.ls!(@elixir_dir) -- expected) do
-      [] ->
-        :ok
-
-      obsolete ->
-        Mix.raise("Remove obsolete files from #{@elixir_dir}: #{Enum.join(obsolete, ", ")}")
-    end
+    Enum.each(@checked_output_dirs, fn dir ->
+      case Enum.sort(File.ls!(dir) -- Map.fetch!(expected, dir)) do
+        [] -> :ok
+        obsolete -> Mix.raise("Remove obsolete files from #{dir}: #{Enum.join(obsolete, ", ")}")
+      end
+    end)
   end
 end

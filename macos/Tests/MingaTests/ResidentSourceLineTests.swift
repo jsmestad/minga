@@ -14,13 +14,14 @@ struct ResidentSourceLineTests {
         var testDescription: String { name }
     }
 
+    // A fold header standing for several lines is a wrapped resident shape: an unwrapped store holds a row for every hidden line, so its header stands for one (protocol version 66).
     static let shapes: [Shape] = [
         Shape(name: "fold at start", kinds: [.foldStart(sourceLines: 3), .normal, .normal],
-              lines: [0, 3, 4], modes: [.resident, .residentWrapped]),
+              lines: [0, 3, 4], modes: [.residentWrapped]),
         Shape(name: "fold at end", kinds: [.normal, .normal, .foldStart(sourceLines: 3)],
-              lines: [0, 1, 2], modes: [.resident, .residentWrapped]),
+              lines: [0, 1, 2], modes: [.residentWrapped]),
         Shape(name: "adjacent folds", kinds: [.normal, .foldStart(sourceLines: 2), .foldStart(sourceLines: 3), .normal],
-              lines: [0, 1, 3, 6], modes: [.resident, .residentWrapped]),
+              lines: [0, 1, 3, 6], modes: [.residentWrapped]),
         Shape(name: "fold of one line", kinds: [.normal, .foldStart(sourceLines: 1), .normal],
               lines: [0, 1, 2], modes: [.resident, .residentWrapped]),
         Shape(name: "leading virtual and block rows", kinds: [.virtualLine, .block, .normal, .virtualLine, .normal],
@@ -73,7 +74,8 @@ struct ResidentSourceLineTests {
         kinds[98] = .foldStart(sourceLines: 4)
         kinds[150] = .foldStart(sourceLines: 2)
         var oracle = Self.rows(kinds)
-        var store = try ResidentRowStore(rows: oracle, mode: .resident)
+        // Multi-line fold headers are a wrapped resident shape since protocol version 66.
+        var store = try ResidentRowStore(rows: oracle, mode: .residentWrapped)
         var nextID: UInt64 = 10_000
 
         func fresh(_ kind: GUIVisualRow.Kind) -> GUIVisualRow {

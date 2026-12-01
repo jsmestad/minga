@@ -4,12 +4,19 @@ defmodule Minga.Parser.EventRouter do
 
   The manager supplies synchronization work and installs the returned values.
   Parser buffer IDs never escape to editor presentation.
+
+  A buffer's syntax output (capture names, line spans, injection ranges, conceals, fold ranges and parse completion) goes to the buffer process itself through `Minga.Buffer.deliver_syntax/2`, which decides what is current and publishes it. Subscribers hear only events that belong to no buffer's parse: grammar loads, parser logs and the like.
   """
 
+  alias Minga.Buffer
+  alias Minga.Editing.Fold.Range, as: FoldRange
   alias Minga.Language.Grammar
+  alias Minga.Log
+  alias Minga.Parser.Budgets
   alias Minga.Parser.BufferRegistration
   alias Minga.Parser.BufferRegistry
   alias Minga.Parser.EventCorrelation
+  alias Minga.Parser.InFlight
   alias Minga.Parser.ParseSync
   alias Minga.Parser.PortLifecycle
   alias Minga.Parser.Protocol
@@ -18,38 +25,60 @@ defmodule Minga.Parser.EventRouter do
 
   @snippet_buffer_id_start 4_000_000_000
 
-  @type route_result :: {ParseSync.t(), SnippetState.t()}
+  @typedoc """
+  The work and snippet state to install.
+
+  `{:parsed, ...}` says a buffer's parse completed, which resets the parser's restart backoff. `{:held, ...}` carries a registration whose syntax was turned off without a parser restart, which the manager announces.
+  """
+  @type route_result ::
+          {ParseSync.t(), SnippetState.t()}
+          | {:parsed, ParseSync.t(), SnippetState.t()}
+          | {:held, ParseSync.contained(), ParseSync.t(), SnippetState.t()}
   @type highlight_start_result ::
-          {:noreply, SnippetState.t()} | {:reply, :unsupported, SnippetState.t()}
+          {:noreply, SnippetState.t(), ParseSync.t()}
+          | {:reply, :unsupported | :unavailable, SnippetState.t(), ParseSync.t()}
   @type highlight_source_event ::
           {:highlight_names, non_neg_integer(), [String.t()]}
-          | {:highlight_spans, non_neg_integer(), non_neg_integer(),
-             [Minga.Language.Highlight.Span.t()]}
+          | {:highlight_line_spans, non_neg_integer(), non_neg_integer(),
+             Minga.Language.Highlight.LineSpans.lines()}
 
-  @doc "Starts a synchronous snippet highlight request or reports an unsupported grammar."
+  @doc """
+  Starts a synchronous snippet highlight request or reports an unsupported grammar.
+
+  Every request reaches the parser, including one for a snippet the parser died on or stopped before.
+  """
   @spec start_highlight(
           String.t(),
           String.t(),
           non_neg_integer(),
           GenServer.from(),
           port() | nil,
-          SnippetState.t()
+          SnippetState.t(),
+          ParseSync.t()
         ) :: highlight_start_result()
-  def start_highlight(language, source, timeout, from, port, snippets) do
+  def start_highlight(language, source, timeout, from, port, snippets, work) do
     case Grammar.read_query(language) do
       {:ok, query} ->
-        start_highlight_request(language, query, source, timeout, from, port, snippets)
+        key = SnippetState.key(language, source)
+        buffer_id = SnippetState.next_buffer_id(snippets)
+        commands = snippet_commands(buffer_id, language, query, source, work.budgets.snippet_ms)
+        write_snippet(buffer_id, commands, key, timeout, from, port, snippets, work)
 
       {:error, _reason} ->
-        {:reply, :unsupported, snippets}
+        {:reply, :unsupported, snippets, work}
     end
   end
 
-  @doc "Routes one encoded parser frame to a synchronous requester or subscriber."
-  @spec route(binary(), port() | nil, ParseSync.t(), SnippetState.t(), %{pid() => reference()}) ::
-          route_result()
-  def route(data, port, work, snippets, subscribers) do
-    case Protocol.decode_event(data) do
+  @doc "Routes one decoded parser frame (`Minga.Parser.Protocol.decode_event/1`) to a synchronous requester or subscriber."
+  @spec route(
+          {:ok, term()} | :unknown | {:error, :malformed},
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t(),
+          %{pid() => reference()}
+        ) :: route_result()
+  def route(decoded, port, work, snippets, subscribers) do
+    case decoded do
       {:ok, {:indent_result, request_id, _line, indent_level}} ->
         {reply_request(work, request_id, indent_level), snippets}
 
@@ -66,70 +95,198 @@ defmodule Minga.Parser.EventRouter do
       {:ok, {:highlight_names, _buffer_id, _names} = event} ->
         handle_highlight_or_broadcast(event, port, work, snippets, subscribers)
 
-      {:ok, {:highlight_spans, _buffer_id, _version, _spans} = event} ->
+      {:ok, {:highlight_line_spans, _buffer_id, _version, _lines} = event} ->
         handle_highlight_or_broadcast(event, port, work, snippets, subscribers)
+
+      {:ok, {:language_at_response, _barrier_id, _language} = event} ->
+        complete_unit_or_broadcast(event, port, work, snippets, subscribers)
 
       {:ok, {:request_reparse, buffer_id}} ->
         {recover_parser_buffer(work, port, buffer_id), snippets}
 
       {:ok, {:parse_complete, buffer_id, version}} ->
-        {complete_parse(work, port, buffer_id, version, subscribers), snippets}
+        complete_parse(work, port, buffer_id, version, snippets)
 
-      {:ok, {:log_message, _level, _text} = event} ->
-        broadcast(subscribers, {:minga_highlight, event})
-        {work, snippets}
+      {:ok, {:budget_exceeded, subject, buffer_id, id}} ->
+        exceed_budget(subject, buffer_id, id, port, work, snippets)
 
       {:ok, event} ->
         broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers)
 
       :unknown ->
-        Minga.Log.warning(:port, "Parser: received unknown opcode")
+        Log.warning(:port, "Parser: received unknown opcode")
         {work, snippets}
 
       {:error, reason} ->
-        Minga.Log.warning(:port, "Parser: failed to decode event: #{inspect(reason)}")
+        Log.warning(:port, "Parser: failed to decode event: #{inspect(reason)}")
         {work, snippets}
     end
   end
 
   @doc "Times out and closes one synchronous snippet buffer."
-  @spec timeout_highlight(non_neg_integer(), port() | nil, SnippetState.t()) ::
-          {:noreply, SnippetState.t()}
-  def timeout_highlight(buffer_id, port, snippets) do
+  @spec timeout_highlight(non_neg_integer(), port() | nil, SnippetState.t(), ParseSync.t()) ::
+          {SnippetState.t(), ParseSync.t()}
+  def timeout_highlight(buffer_id, port, snippets, work) do
     case SnippetState.pop(snippets, buffer_id) do
       {nil, _snippets} ->
-        {:noreply, snippets}
+        {snippets, work}
 
       {pending, snippets} ->
         GenServer.reply(pending.from, :timeout)
-        PortLifecycle.close_buffer(port, buffer_id)
-        {:noreply, snippets}
+        {snippets, close_snippet_buffer(work, port, buffer_id)}
     end
   end
 
-  @spec start_highlight_request(
+  @spec snippet_commands(
+          non_neg_integer(),
           String.t(),
           String.t(),
           String.t(),
+          Budgets.milliseconds()
+        ) :: [binary()]
+  defp snippet_commands(buffer_id, language, query, source, budget_ms) do
+    [
+      Protocol.encode_set_language(buffer_id, language),
+      Protocol.encode_set_highlight_query(buffer_id, query)
+      | Budgets.limit(budget_ms, Protocol.encode_parse_buffer(buffer_id, 1, source))
+    ]
+  end
+
+  @spec write_snippet(
+          non_neg_integer(),
+          [binary()],
+          SnippetState.key(),
           non_neg_integer(),
           GenServer.from(),
           port() | nil,
+          SnippetState.t(),
+          ParseSync.t()
+        ) :: highlight_start_result()
+  defp write_snippet(buffer_id, commands, key, timeout, from, port, snippets, work) do
+    case PortLifecycle.write_unit(
+           port,
+           work.in_flight,
+           {:snippet, key},
+           commands,
+           work.budgets.snippet_ms
+         ) do
+      {:ok, in_flight} ->
+        timer_ref = Process.send_after(self(), {:highlight_source_timeout, buffer_id}, timeout)
+        pending = %{from: from, names: nil, lines: nil, timer_ref: timer_ref}
+        {^buffer_id, snippets} = SnippetState.allocate(snippets, pending)
+        {:noreply, snippets, ParseSync.put_in_flight(work, in_flight)}
+
+      :closed ->
+        {:reply, :unavailable, snippets, work}
+    end
+  end
+
+  # A barrier answer ends one unit of parser work. Any other language answer is an ordinary parser event.
+  @spec complete_unit_or_broadcast(
+          {:language_at_response, non_neg_integer(), String.t()},
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t(),
+          %{pid() => reference()}
+        ) :: route_result()
+  defp complete_unit_or_broadcast({_, barrier_id, _} = event, port, work, snippets, subscribers) do
+    case ParseSync.complete_unit(work, port, barrier_id) do
+      {:ok, work} -> {work, snippets}
+      {:held, contained, work} -> {:held, contained, work, snippets}
+      :unknown -> broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers)
+    end
+  end
+
+  # Work the parser stopped for running past its budget is the unit at the head of the record, as a death is. The
+  # head is used, not the event's IDs alone: a request or snippet whose caller timed out has no pending entry left, but
+  # its unit is still the one the parser was working on. The unit is marked reported first, so a failure before its
+  # barrier answer is a plain restart: the stop was already handled.
+  @spec exceed_budget(
+          :parse | :request,
+          non_neg_integer(),
+          non_neg_integer(),
+          port() | nil,
+          ParseSync.t(),
           SnippetState.t()
-        ) :: {:noreply, SnippetState.t()}
-  defp start_highlight_request(language, query, source, timeout, from, port, snippets) do
-    buffer_id = SnippetState.next_buffer_id(snippets)
-    timer_ref = Process.send_after(self(), {:highlight_source_timeout, buffer_id}, timeout)
-    pending = %{from: from, names: nil, spans: nil, timer_ref: timer_ref}
-    {^buffer_id, snippets} = SnippetState.allocate(snippets, pending)
+        ) :: route_result()
+  defp exceed_budget(subject, buffer_id, id, port, work, snippets) do
+    case {subject, InFlight.head(work.in_flight)} do
+      {:parse, {_barrier, {:parse, _buffer, _generation, ^id, _sequence} = owner}} ->
+        work = ParseSync.report_stop(work)
 
-    commands = [
-      Protocol.encode_set_language(buffer_id, language),
-      Protocol.encode_set_highlight_query(buffer_id, query),
-      Protocol.encode_parse_buffer(buffer_id, 1, source)
-    ]
+        case ParseSync.exceed_parse_budget(work, port, owner) do
+          {:held, contained, work} -> {:held, contained, work, snippets}
+          :not_registered -> {work, snippets}
+        end
 
-    _sent? = PortLifecycle.send_batch(port, commands)
-    {:noreply, snippets}
+      {:parse, {_barrier, {:snippet, {language, _hash}}}} ->
+        work = ParseSync.report_stop(work)
+
+        Log.warning(
+          :port,
+          "Parser took longer than #{Budgets.describe(work.budgets.snippet_ms)} to highlight a #{language} snippet; " <>
+            "it is shown without colors"
+        )
+
+        stop_snippet(buffer_id, port, work, snippets)
+
+      {:request, {_barrier, {:request, buffer_pid, _generation, _sequence}}} ->
+        work = work |> ParseSync.report_stop() |> reply_request(id, nil)
+
+        Log.warning(
+          :port,
+          "Parser: a request for #{inspect(buffer_pid)} took longer than #{Budgets.describe(work.budgets.request_ms)}"
+        )
+
+        {work, snippets}
+
+      {_subject, head} ->
+        Log.warning(
+          :port,
+          "Parser: budget_exceeded for #{subject} #{id} does not match #{inspect(head)}"
+        )
+
+        {work, snippets}
+    end
+  end
+
+  # The caller, if still waiting, gets :unavailable; the next request for the same text is tried again. A caller that
+  # timed out already closed the snippet's buffer.
+  @spec stop_snippet(
+          non_neg_integer(),
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t()
+        ) :: route_result()
+  defp stop_snippet(buffer_id, port, work, snippets) do
+    case SnippetState.pop(snippets, buffer_id) do
+      {nil, snippets} ->
+        {work, snippets}
+
+      {pending, snippets} ->
+        Process.cancel_timer(pending.timer_ref)
+        GenServer.reply(pending.from, :unavailable)
+        {close_snippet_buffer(work, port, buffer_id), snippets}
+    end
+  end
+
+  # A grammar that a restarted parser loads again was announced when it was first loaded. A failed load is announced
+  # either way. A pool worker other than worker 0 mirrors worker 0's load, which announces it, so neither outcome of a
+  # mirrored load is announced.
+  @spec replayed_grammar?(term(), ParseSync.t()) :: boolean()
+  defp replayed_grammar?({:grammar_loaded, loaded?, name}, work) do
+    case InFlight.head(work.in_flight) do
+      {_barrier, {:mirror, {:grammar, ^name}}} -> true
+      {_barrier, {:replay, {:grammar, ^name}}} -> loaded?
+      _other -> false
+    end
+  end
+
+  defp replayed_grammar?(_event, _work), do: false
+
+  @spec close_snippet_buffer(ParseSync.t(), port() | nil, non_neg_integer()) :: ParseSync.t()
+  defp close_snippet_buffer(work, port, buffer_id) do
+    ParseSync.put_in_flight(work, PortLifecycle.close_buffer(port, work.in_flight, buffer_id))
   end
 
   @spec handle_highlight_or_broadcast(
@@ -140,8 +297,8 @@ defmodule Minga.Parser.EventRouter do
           %{pid() => reference()}
         ) :: route_result()
   defp handle_highlight_or_broadcast(event, port, work, snippets, subscribers) do
-    case handle_highlight_event(event, port, snippets) do
-      {:handled, snippets} ->
+    case handle_highlight_event(event, port, work, snippets) do
+      {:handled, work, snippets} ->
         {work, snippets}
 
       :miss ->
@@ -149,13 +306,22 @@ defmodule Minga.Parser.EventRouter do
     end
   end
 
-  @spec handle_highlight_event(highlight_source_event(), port() | nil, SnippetState.t()) ::
-          {:handled, SnippetState.t()} | :miss
-  defp handle_highlight_event({:highlight_names, buffer_id, names}, port, snippets),
-    do: update_highlight_pending(buffer_id, :names, names, port, snippets)
+  @spec handle_highlight_event(
+          highlight_source_event(),
+          port() | nil,
+          ParseSync.t(),
+          SnippetState.t()
+        ) :: {:handled, ParseSync.t(), SnippetState.t()} | :miss
+  defp handle_highlight_event({:highlight_names, buffer_id, names}, port, work, snippets),
+    do: update_highlight_pending(buffer_id, :names, names, port, work, snippets)
 
-  defp handle_highlight_event({:highlight_spans, buffer_id, _version, spans}, port, snippets),
-    do: update_highlight_pending(buffer_id, :spans, spans, port, snippets)
+  defp handle_highlight_event(
+         {:highlight_line_spans, buffer_id, _version, lines},
+         port,
+         work,
+         snippets
+       ),
+       do: update_highlight_pending(buffer_id, :lines, lines, port, work, snippets)
 
   @spec broadcast_or_drop_snippet_event(
           term(),
@@ -165,14 +331,21 @@ defmodule Minga.Parser.EventRouter do
           %{pid() => reference()}
         ) :: route_result()
   defp broadcast_or_drop_snippet_event(event, port, work, snippets, subscribers) do
-    if snippet_buffer_event?(event) do
-      Minga.Log.debug(:port, "Parser: dropping late snippet event #{inspect(event_name(event))}")
-      {work, snippets}
-    else
-      {broadcast_editor_event(event, work, port, subscribers), snippets}
+    cond do
+      snippet_buffer_event?(event) ->
+        Log.debug(:port, "Parser: dropping late snippet event #{inspect(event_name(event))}")
+        {work, snippets}
+
+      replayed_grammar?(event, work) ->
+        Log.debug(:port, "Parser: #{inspect(event)} is a grammar loaded again after a restart")
+        {work, snippets}
+
+      true ->
+        {broadcast_editor_event(event, work, port, subscribers), snippets}
     end
   end
 
+  # A buffer's parse output goes to the buffer; anything else is the subscribers'.
   @spec broadcast_editor_event(
           term(),
           ParseSync.t(),
@@ -180,84 +353,74 @@ defmodule Minga.Parser.EventRouter do
           %{pid() => reference()}
         ) :: ParseSync.t()
   defp broadcast_editor_event(event, work, _port, subscribers) do
-    case editor_event_identity(event) do
-      {buffer_id, version} ->
-        broadcast_registered(work.buffers, buffer_id, version, event, subscribers)
-
-      :global ->
-        broadcast(subscribers, {:minga_highlight, event})
+    case buffer_event_identity(event) do
+      {buffer_id, version} -> deliver_registered(work.buffers, buffer_id, version, event)
+      :global -> broadcast(subscribers, {:minga_highlight, event})
     end
 
     work
   end
 
-  @spec editor_event_identity(term()) ::
+  @spec buffer_event_identity(term()) ::
           {non_neg_integer(), pos_integer() | :unversioned}
           | :global
-  defp editor_event_identity({:highlight_spans, id, version, _}), do: {id, version}
-  defp editor_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
-  defp editor_event_identity({:conceal_spans, id, version, _}), do: {id, version}
-  defp editor_event_identity({:fold_ranges, id, version, _}), do: {id, version}
-  defp editor_event_identity({:highlight_names, id, _}), do: {id, :unversioned}
-  defp editor_event_identity({:injection_ranges, id, _}), do: {id, :unversioned}
-  defp editor_event_identity(_event), do: :global
+  defp buffer_event_identity({:highlight_line_spans, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:conceal_spans, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:fold_ranges, id, version, _}), do: {id, version}
+  defp buffer_event_identity({:highlight_names, id, _}), do: {id, :unversioned}
+  defp buffer_event_identity({:injection_ranges, id, _}), do: {id, :unversioned}
+  defp buffer_event_identity(_event), do: :global
 
-  @spec broadcast_registered(
+  @spec deliver_registered(
           BufferRegistry.t(),
           non_neg_integer(),
           pos_integer() | :unversioned,
-          term(),
-          %{pid() => reference()}
-        ) :: :ok
-  defp broadcast_registered(buffers, buffer_id, version, event, subscribers) do
+          term()
+        ) ::
+          :ok
+  defp deliver_registered(buffers, buffer_id, version, event) do
     with buffer_pid when is_pid(buffer_pid) <- BufferRegistry.resolve(buffers, buffer_id),
          {:ok, registration} <- BufferRegistry.fetch(buffers, buffer_pid),
          {:ok, correlation} <- BufferRegistration.correlation_for(registration, version) do
-      broadcast_buffer_event(subscribers, event, buffer_pid, correlation)
+      Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), syntax_output(event)})
     end
 
     :ok
   end
 
-  @spec broadcast_buffer_event(%{pid() => reference()}, term(), pid(), EventCorrelation.t()) ::
-          :ok
-  defp broadcast_buffer_event(subscribers, event, buffer_pid, correlation) do
-    broadcast(
-      subscribers,
-      {:minga_highlight, {:buffer_event, buffer_pid, correlation, strip_editor_identity(event)}}
-    )
+  @spec syntax_output(term()) :: term()
+  defp syntax_output({:highlight_names, _id, names}), do: {:names, names}
+  defp syntax_output({:highlight_line_spans, _id, _version, lines}), do: {:line_spans, lines}
+  defp syntax_output({:injection_ranges, _id, ranges}), do: {:injections, ranges}
+  defp syntax_output({:conceal_spans, _id, _version, spans}), do: {:conceals, spans}
+  defp syntax_output({:fold_ranges, _id, _version, ranges}), do: {:folds, fold_ranges(ranges)}
+
+  # A range that does not span two lines folds nothing, so it is dropped rather than raised on.
+  @spec fold_ranges([{non_neg_integer(), non_neg_integer()}]) :: [FoldRange.t()]
+  defp fold_ranges(ranges) do
+    for {first, last} <- ranges, {:ok, range} <- [FoldRange.new(first, last)], do: range
   end
 
-  @spec strip_editor_identity(term()) :: term()
-  defp strip_editor_identity({:highlight_names, _id, value}), do: {:highlight_names, value}
-
-  defp strip_editor_identity({:highlight_spans, _id, _version, value}),
-    do: {:highlight_spans, value}
-
-  defp strip_editor_identity({:highlight_line_spans, _id, _version, value}),
-    do: {:highlight_line_spans, value}
-
-  defp strip_editor_identity({:injection_ranges, _id, value}), do: {:injection_ranges, value}
-  defp strip_editor_identity({:conceal_spans, _id, _version, value}), do: {:conceal_spans, value}
-  defp strip_editor_identity({:fold_ranges, _id, _version, value}), do: {:fold_ranges, value}
-
-  defp strip_editor_identity(event), do: event
+  @spec parse(EventCorrelation.t()) :: Minga.Buffer.Syntax.parse()
+  defp parse(%EventCorrelation{generation: generation, version: version, sequence: sequence}),
+    do: {generation, version, sequence}
 
   @spec update_highlight_pending(
           non_neg_integer(),
-          :names | :spans,
-          [term()],
+          :names | :lines,
+          [String.t()] | Minga.Language.Highlight.LineSpans.lines(),
           port() | nil,
+          ParseSync.t(),
           SnippetState.t()
         ) ::
-          {:handled, SnippetState.t()} | :miss
-  defp update_highlight_pending(buffer_id, field, value, port, snippets) do
+          {:handled, ParseSync.t(), SnippetState.t()} | :miss
+  defp update_highlight_pending(buffer_id, field, value, port, work, snippets) do
     case SnippetState.fetch(snippets, buffer_id) do
       :error ->
         :miss
 
       {:ok, pending} ->
-        maybe_complete_highlight(buffer_id, Map.put(pending, field, value), port, snippets)
+        maybe_complete_highlight(buffer_id, Map.put(pending, field, value), port, work, snippets)
     end
   end
 
@@ -265,48 +428,50 @@ defmodule Minga.Parser.EventRouter do
           non_neg_integer(),
           SnippetState.pending_highlight(),
           port() | nil,
+          ParseSync.t(),
           SnippetState.t()
         ) ::
-          {:handled, SnippetState.t()}
+          {:handled, ParseSync.t(), SnippetState.t()}
   defp maybe_complete_highlight(
          buffer_id,
-         %{names: names, spans: spans} = pending,
+         %{names: names, lines: lines} = pending,
          port,
+         work,
          snippets
        )
-       when is_list(names) and is_list(spans) do
+       when is_list(names) and is_tuple(lines) do
     Process.cancel_timer(pending.timer_ref)
-    GenServer.reply(pending.from, {:ok, names, spans})
+    GenServer.reply(pending.from, {:ok, names, lines})
     {_pending, snippets} = SnippetState.pop(snippets, buffer_id)
-    PortLifecycle.close_buffer(port, buffer_id)
-    {:handled, snippets}
+    {:handled, close_snippet_buffer(work, port, buffer_id), snippets}
   end
 
-  defp maybe_complete_highlight(buffer_id, pending, _port, snippets),
-    do: {:handled, SnippetState.put(snippets, buffer_id, pending)}
+  defp maybe_complete_highlight(buffer_id, pending, _port, work, snippets),
+    do: {:handled, work, SnippetState.put(snippets, buffer_id, pending)}
 
-  # Parse completion is its own message, the last of every parse, so the editor has every result of the parse (fold
-  # ranges, conceals, symbols) when it learns the parse is done (#4314). A snippet parse already finished with its
-  # spans; its completion is dropped.
+  # Parse completion is its own message, the last of every parse, so the buffer has every result of the parse (line
+  # spans, injection ranges, conceals, fold ranges) when it learns the parse is done, and publishes them (#4314). A
+  # parse that sent no injection ranges, conceals or fold ranges has none. A snippet parse already finished with its
+  # line spans; its completion is dropped, and only a buffer's completed parse is reported as `{:parsed, ...}`.
   @spec complete_parse(
           ParseSync.t(),
           port() | nil,
           non_neg_integer(),
           pos_integer(),
-          %{pid() => reference()}
-        ) :: ParseSync.t()
-  defp complete_parse(work, port, buffer_id, version, subscribers) do
+          SnippetState.t()
+        ) :: route_result()
+  defp complete_parse(work, port, buffer_id, version, snippets) do
     if snippet_buffer_id?(buffer_id) do
-      work
+      {work, snippets}
     else
       with buffer_pid when is_pid(buffer_pid) <- BufferRegistry.resolve(work.buffers, buffer_id),
            {:ok, next_work, completed} <-
              ParseSync.complete_parse(work, port, buffer_pid, version) do
         correlation = BufferRegistration.completed_correlation(completed)
-        broadcast_buffer_event(subscribers, :parse_complete, buffer_pid, correlation)
-        next_work
+        Buffer.deliver_syntax(buffer_pid, {:result, parse(correlation), :parse_complete})
+        {:parsed, next_work, snippets}
       else
-        _stale_or_missing -> work
+        _stale_or_missing -> {work, snippets}
       end
     end
   end
@@ -324,9 +489,6 @@ defmodule Minga.Parser.EventRouter do
 
   @spec event_buffer_id(term()) :: non_neg_integer() | nil
   defp event_buffer_id({:highlight_names, id, _}), do: id
-  defp event_buffer_id({:highlight_spans, id, _, _}), do: id
-
-  # A snippet's line spans arrive after its names and spans completed it, so they take the late-snippet drop.
   defp event_buffer_id({:highlight_line_spans, id, _, _}), do: id
   defp event_buffer_id({:injection_ranges, id, _}), do: id
   defp event_buffer_id({:fold_ranges, id, _, _}), do: id

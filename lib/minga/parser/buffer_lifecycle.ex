@@ -12,12 +12,16 @@ defmodule Minga.Parser.BufferLifecycle do
   alias Minga.Parser.PortLifecycle
   alias Minga.Parser.RequestHandler
 
-  @doc "Registers or refreshes an editor buffer and its process monitor."
-  @spec register(ParseSync.t(), port() | nil, pid(), BufferConfig.t()) ::
+  @doc """
+  Registers an editor buffer and its process monitor; `label` names it in messages.
+
+  Every registration starts the buffer's parser state over and schedules a full parse, including one with the configuration the buffer already has. The caller installs an empty presentation for each registration, and the reparse is what fills it, so a reset never goes without the parse that refills it. A registration turns syntax back on for a buffer the parser could not handle, so that buffer is parsed again too.
+  """
+  @spec register(ParseSync.t(), port() | nil, pid(), BufferConfig.t(), String.t() | nil) ::
           {pos_integer(), ParseSync.t()}
-  def register(work, port, buffer_pid, %BufferConfig{} = config) do
+  def register(work, port, buffer_pid, %BufferConfig{} = config, label \\ nil) do
     {buffer_id, status, buffers} =
-      BufferRegistry.register(work.buffers, buffer_pid, config, monotonic_ms())
+      BufferRegistry.register(work.buffers, buffer_pid, config, monotonic_ms(), label)
 
     work = finish_registration(ParseSync.put_buffers(work, buffers), port, buffer_pid, status)
     {buffer_id, work}
@@ -29,9 +33,10 @@ defmodule Minga.Parser.BufferLifecycle do
     work = fail_requests(work, buffer_pid)
     {buffer_id, monitor_ref, buffers} = BufferRegistry.unregister(work.buffers, buffer_pid)
     maybe_demonitor(monitor_ref, demonitor?)
-    PortLifecycle.close_buffer(port, buffer_id)
+    in_flight = PortLifecycle.close_buffer(port, work.in_flight, buffer_id)
 
     work
+    |> ParseSync.put_in_flight(in_flight)
     |> ParseSync.put_buffers(buffers)
     |> ParseSync.release_buffer(buffer_pid)
     |> ParseSync.dispatch_next(port)
@@ -58,15 +63,17 @@ defmodule Minga.Parser.BufferLifecycle do
     {evicted, buffers} =
       BufferRegistry.evict_inactive(work.buffers, protected_pids, ttl_ms, monotonic_ms())
 
-    Enum.each(evicted, fn {_buffer_pid, buffer_id, monitor_ref} ->
-      maybe_demonitor(monitor_ref, true)
-      PortLifecycle.close_buffer(port, buffer_id)
-    end)
+    in_flight =
+      Enum.reduce(evicted, work.in_flight, fn {_buffer_pid, buffer_id, monitor_ref}, in_flight ->
+        maybe_demonitor(monitor_ref, true)
+        PortLifecycle.close_buffer(port, in_flight, buffer_id)
+      end)
 
     evicted_pids = Enum.map(evicted, &elem(&1, 0))
+    work = work |> ParseSync.put_buffers(buffers) |> ParseSync.put_in_flight(in_flight)
 
     work =
-      Enum.reduce(evicted_pids, ParseSync.put_buffers(work, buffers), fn buffer_pid, work ->
+      Enum.reduce(evicted_pids, work, fn buffer_pid, work ->
         work
         |> ParseSync.release_buffer(buffer_pid)
         |> fail_requests(buffer_pid)
@@ -82,12 +89,14 @@ defmodule Minga.Parser.BufferLifecycle do
     ParseSync.put_buffers(work, buffers)
   end
 
-  defp finish_registration(work, _port, _buffer_pid, :existing), do: work
+  defp finish_registration(work, port, buffer_pid, :existing),
+    do: ParseSync.force_parse(work, port, buffer_pid)
 
   defp finish_registration(work, port, buffer_pid, {:replaced, old_id}) do
-    PortLifecycle.close_buffer(port, old_id)
+    in_flight = PortLifecycle.close_buffer(port, work.in_flight, old_id)
 
     work
+    |> ParseSync.put_in_flight(in_flight)
     |> ParseSync.release_buffer(buffer_pid)
     |> fail_requests(buffer_pid)
   end

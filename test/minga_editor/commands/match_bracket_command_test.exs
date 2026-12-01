@@ -12,7 +12,6 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
 
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Parser.EventCorrelation
-  alias Minga.Parser.Manager, as: ParserManager
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.Commands.Movement
   alias MingaEditor.HighlightSync
@@ -23,10 +22,9 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
 
   setup do
     if Process.whereis(Minga.Parser.Manager) == nil do
-      start_supervised!({ParserManager, []})
+      start_supervised!({Minga.Parser.Pool, []})
     end
 
-    :ok = ParserManager.subscribe()
     :ok
   end
 
@@ -85,20 +83,29 @@ defmodule MingaEditor.Commands.MatchBracketCommandTest do
   end
 
   defp prepared_state(content, filetype) do
-    state = TestHelpers.base_state(content: content, filetype: filetype)
+    events = :"match_bracket_events_#{System.unique_integer([:positive])}"
+    start_supervised!({Minga.Events, name: events})
+    :ok = Minga.Events.subscribe(:buffer_syntax_changed, registry: events)
+
+    state = TestHelpers.base_state(content: content, filetype: filetype, events_registry: events)
     buffer = state.workspace.buffers.active
     state = HighlightSync.setup_for_buffer(state)
+    await_settled(buffer)
+    {state, buffer}
+  end
 
-    assert_receive {:minga_highlight,
-                    {:buffer_event, ^buffer, _correlation, {:highlight_spans, _spans}}},
+  # The parser sends the buffer every result of its parse and then its completion, which the buffer publishes.
+  defp await_settled(buffer) do
+    assert_receive {:minga_event, :buffer_syntax_changed,
+                    %Minga.Events.BufferSyntaxEvent{buffer: ^buffer, syntax: syntax}},
                    @sync_timeout
 
-    {state, buffer}
+    unless Minga.Buffer.Syntax.parse_settled?(syntax), do: await_settled(buffer)
   end
 
   defp parser_manager_loop(test_pid, generation) do
     receive do
-      {:"$gen_call", from, {:register_buffer_correlated, _buffer, _config}} ->
+      {:"$gen_call", from, {:register_buffer_correlated, _buffer, _config, _label}} ->
         GenServer.reply(from, EventCorrelation.new(generation, 0))
         parser_manager_loop(test_pid, generation)
 

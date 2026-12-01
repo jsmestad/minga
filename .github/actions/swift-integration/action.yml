@@ -1,0 +1,30 @@
+name: Swift protocol integration
+description: Build a fresh Swift harness and test the BEAM-to-Swift protocol
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-macos-beam
+
+    - name: Install pinned XcodeGen
+      shell: bash
+      run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
+
+    - run: mix deps.get
+      shell: bash
+
+    - name: Build and require a fresh Swift test harness
+      shell: bash
+      run: |
+        rm -f _build/test/lib/minga/priv/minga-test-harness
+        swiftc=$(xcrun --find swiftc)
+        sdk=$(xcrun --sdk macosx --show-sdk-path)
+        SDKROOT="$sdk" PATH="$(dirname "$swiftc"):$PATH" mix swift.harness
+        mix run --no-start -e '
+          path = Path.join(:code.priv_dir(:minga), "minga-test-harness")
+          unless Mix.Tasks.Swift.Harness.status(path) == :ready,
+            do: Mix.raise("Fresh Swift protocol harness required at #{path}")
+        '
+
+    - name: Run BEAM-to-Swift protocol integration tests
+      shell: bash
+      run: mix test test/minga_editor/integration/gui_protocol_test.exs --include swift_harness

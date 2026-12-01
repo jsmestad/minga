@@ -64,11 +64,13 @@ defmodule MingaEditor.UI.Picker.Context do
     :keymap_server,
     :options_server,
     :theme,
+    retained_files: MapSet.new(),
     project_server: Minga.Project
   ]
 
   @type t :: %__MODULE__{
           buffers: Buffers.t(),
+          retained_files: MapSet.t(pid()),
           editing: VimState.t(),
           file_tree: FileTree.t() | nil,
           search: Search.t(),
@@ -110,6 +112,7 @@ defmodule MingaEditor.UI.Picker.Context do
 
     %__MODULE__{
       buffers: listed_buffers(state),
+      retained_files: state.buffer_lifecycle.retained_files,
       editing: state.workspace.editing,
       file_tree: state.workspace.file_tree,
       search: state.workspace.search,

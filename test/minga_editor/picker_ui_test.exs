@@ -39,17 +39,14 @@ defmodule MingaEditor.PickerUITest do
   alias MingaEditor.WindowTree
   alias MingaEditor.Session.State, as: SessionState
 
-  defp marked_buffer_picker(buffers) do
+  defp matching_buffer_picker(buffers) do
     Enum.map(buffers, &%Item{id: {:buffer, &1}, label: Minga.Buffer.content(&1)})
     |> Picker.new(title: "Switch buffer", max_visible: 10)
-    |> Picker.move_down()
-    |> Picker.toggle_mark()
-    |> Picker.move_down()
-    |> Picker.toggle_mark()
+    |> Picker.filter("be")
   end
 
   defp picker_state_with_buffers([first_content | rest]) do
-    state = TestHelpers.base_state(content: first_content)
+    state = state_with_scheduler(first_content)
 
     buffers =
       Enum.reduce(rest, state.workspace.buffers, fn content, acc ->
@@ -61,7 +58,7 @@ defmodule MingaEditor.PickerUITest do
 
     picker_state =
       %PickerState{
-        picker: marked_buffer_picker(buffers.list),
+        picker: matching_buffer_picker(buffers.list),
         source: MingaEditor.UI.Picker.BufferSource,
         restore: 0
       }
@@ -246,7 +243,7 @@ defmodule MingaEditor.PickerUITest do
     def on_select(_item, state), do: state
   end
 
-  defp state_with_scheduler do
+  defp state_with_scheduler(content \\ "") do
     task_supervisor =
       start_supervised!(Supervisor.child_spec({Task.Supervisor, []}, id: make_ref()))
 
@@ -259,7 +256,11 @@ defmodule MingaEditor.PickerUITest do
       )
 
     :ok = EffectScheduler.attach(scheduler, self())
-    %{TestHelpers.base_state(rendering: :disabled) | effect_scheduler: scheduler}
+
+    %{
+      TestHelpers.base_state(rendering: :disabled, content: content)
+      | effect_scheduler: scheduler
+    }
   end
 
   defp with_project_query(state, query) do
@@ -268,7 +269,7 @@ defmodule MingaEditor.PickerUITest do
   end
 
   defp picker_state_for_source(state, source, items) do
-    picker = items |> Picker.new(title: "Test", max_visible: 10) |> mark_all_picker()
+    picker = Picker.new(items, title: "Test", max_visible: 10)
 
     picker_state =
       %PickerState{picker: picker, source: source, restore: state.workspace.buffers.active_index}
@@ -289,14 +290,6 @@ defmodule MingaEditor.PickerUITest do
       |> PickerState.begin_query_session()
 
     ModalWorkflow.open(state, {:picker, PickerPayload.new(picker_state)})
-  end
-
-  defp mark_all_picker(%Picker{items: []} = picker), do: picker
-
-  defp mark_all_picker(%Picker{} = picker) do
-    Enum.reduce(1..length(picker.items), picker, fn _, acc ->
-      Picker.toggle_mark(acc) |> Picker.move_down()
-    end)
   end
 
   @spec file_picker_state(String.t()) :: {EditorState.t(), String.t(), binary()}
@@ -549,47 +542,94 @@ defmodule MingaEditor.PickerUITest do
     end
   end
 
-  describe "bulk picker actions" do
-    test "⌃. shows source bulk actions when items are marked" do
-      state = picker_state_with_buffers(["alpha", "beta", "gamma"])
+  describe "matching buffer actions" do
+    test "closes only the buffers that match, after an explicit action" do
+      state = picker_state_with_buffers(["alpha", "beta", "berry"])
 
       new_state = PickerUI.handle_key(state, ?., MingaEditor.Input.mod_ctrl())
 
       menu = new_state |> ActMenuWorkflow.current() |> ActMenu.model()
-      assert menu.lead == []
-      assert menu.selected == nil
-      assert [%{label: "Kill all marked", destructive?: true}] = menu.rows
+      assert [%{label: "Switch"}] = menu.lead
+      choice = Enum.find(menu.rows, &(&1.label == "Close 2 matching buffers"))
+      assert choice.destructive?
 
-      {:handled, untouched} = ActMenuInput.handle_key(new_state, 13, 0)
-      assert untouched.workspace.buffers.list == state.workspace.buffers.list
+      pending = GuiActionHandler.dispatch(new_state, {:act_menu_action, menu.id, choice.id})
+
+      assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, _}} = outcome},
+                     1_000
+
+      assert :ok = EffectScheduler.claim(scheduler, outcome)
+      {new_state, terminal} = MingaEditor.UI.Picker.MatchEffect.apply(pending, outcome)
+      :ok = EffectScheduler.finalize(scheduler, terminal)
+
+      assert [remaining] = new_state.workspace.buffers.list
+      assert Minga.Buffer.content(remaining) == "alpha"
     end
 
-    test "Enter applies source bulk select when items are marked" do
-      state = picker_state_with_buffers(["alpha", "beta", "gamma"])
+    test "closing matches keeps edits made after the menu offer and still closes the clean match" do
+      state = picker_state_with_buffers(["alpha", "beta", "berry"])
+      [alpha, beta, berry] = state.workspace.buffers.list
+      exiting = Process.monitor(berry)
+      offered = PickerUI.handle_key(state, ?., MingaEditor.Input.mod_ctrl())
+      menu = offered |> ActMenuWorkflow.current() |> ActMenu.model()
+      choice = Enum.find(menu.rows, &(&1.label == "Close 2 matching buffers"))
+      waiting = GuiActionHandler.dispatch(offered, {:act_menu_action, menu.id, choice.id})
+
+      assert_receive {:effect_result, scheduler, %Outcome{value: {:completed, _}} = outcome},
+                     1_000
+
+      :ok = Minga.Buffer.insert_text(beta, "unsaved ")
+      assert :ok = EffectScheduler.claim(scheduler, outcome)
+      {next, terminal} = MingaEditor.UI.Picker.MatchEffect.apply(waiting, outcome)
+      :ok = EffectScheduler.finalize(scheduler, terminal)
+
+      assert_receive {:DOWN, ^exiting, :process, ^berry, :normal}
+
+      assert %Outcome{
+               value: {:failed, "Could not close 1 matching buffer: save unsaved changes first"}
+             } = terminal
+
+      assert next.workspace.buffers.list == [alpha, beta]
+      assert Minga.Buffer.content(beta) == "unsaved beta"
+    end
+
+    test "Enter selects one matching buffer and does not close any" do
+      state = picker_state_with_buffers(["alpha", "beta", "berry"])
 
       new_state = PickerUI.handle_key(state, 13, 0)
 
       assert new_state.shell_runtime.state.modal == :none
-      assert Enum.count(new_state.workspace.buffers.list) == 1
-      assert Minga.Buffer.content(new_state.workspace.buffers.active) == "alpha"
+      assert new_state.workspace.buffers.list == state.workspace.buffers.list
+      assert Minga.Buffer.content(new_state.workspace.buffers.active) == "beta"
     end
   end
 
   describe "Tab" do
-    test "marks the highlighted entry and moves down in a source that confirms marked items" do
+    test "completes a file query without activating or advancing the selected item" do
       state = tab_picker_state(FileSource)
 
       tabbed = PickerUI.handle_key(state, 9, 0)
 
       {:picker, %{picker_ui: %{picker: picker}}} = tabbed.shell_runtime.state.modal
-      assert Enum.map(Picker.marked_items(picker), & &1.id) == [:first]
-      assert Picker.selected_item(picker).id == :second
+      assert picker.query == "first"
+      assert Picker.selected_item(picker).id == :first
     end
 
-    test "does nothing in a source that neither completes nor confirms marked items" do
+    test "completes an ordinary item and accepts the next edit in a fresh query generation" do
       state = tab_picker_state(NoBulkActionsSource)
+      {:picker, %{picker_ui: previous}} = state.shell_runtime.state.modal
 
-      assert PickerUI.handle_key(state, 9, 0) == state
+      tabbed = PickerUI.handle_key(state, 9, 0)
+      {:picker, %{picker_ui: completed}} = tabbed.shell_runtime.state.modal
+      assert completed.picker.query == "first"
+      refute Map.has_key?(tabbed, :selected_item_id)
+
+      stale = PickerUI.replace_query(tabbed, previous.query_generation, 1, "second")
+      assert stale == tabbed
+
+      updated = PickerUI.replace_query(tabbed, completed.query_generation, 1, "second")
+      {:picker, %{picker_ui: next}} = updated.shell_runtime.state.modal
+      assert Picker.selected_id(next.picker) == :second
     end
   end
 
@@ -859,9 +899,10 @@ defmodule MingaEditor.PickerUITest do
     end
 
     @tag :tmp_dir
-    test "Actions offers only Open and dispatches it without changing disk bytes", %{
-      tmp_dir: tmp_dir
-    } do
+    test "Actions offers the exact current file and the full match set without changing disk bytes",
+         %{
+           tmp_dir: tmp_dir
+         } do
       {state, path, bytes} = file_picker_state(tmp_dir)
 
       assert {:handled, menu_state} =
@@ -869,7 +910,13 @@ defmodule MingaEditor.PickerUITest do
 
       model = menu_state |> ActMenuWorkflow.current() |> ActMenu.model()
       assert [%{label: "Open"}] = model.lead
-      assert model.rows == []
+
+      assert Enum.map(model.rows, & &1.label) == [
+               "Open all 1 matches",
+               "Export 1 to a buffer",
+               "Send matches to Quickfix"
+             ]
+
       assert File.read!(path) == bytes
 
       assert {:handled, opened_state} = ActMenuInput.handle_key(menu_state, 13, 0)
@@ -881,8 +928,8 @@ defmodule MingaEditor.PickerUITest do
     end
   end
 
-  describe "bulk action fallback for sources without bulk support" do
-    test "Enter still performs normal single select when marks exist" do
+  describe "per-item actions" do
+    test "Enter in a normal picker uses its single selected item" do
       state = TestHelpers.base_state(content: "initial")
 
       picker_state =
@@ -895,10 +942,9 @@ defmodule MingaEditor.PickerUITest do
 
       assert new_state.shell_runtime.state.modal == :none
       assert Map.get(new_state, :selected_item_id) == :first
-      refute Map.has_key?(new_state, :bulk_selected)
     end
 
-    test "⌃. falls back to normal per-item actions and Enter dispatches on_action" do
+    test "⌃. offers ordinary per-item actions and Enter dispatches on_action" do
       state = TestHelpers.base_state(content: "initial")
 
       picker_state =
@@ -917,7 +963,6 @@ defmodule MingaEditor.PickerUITest do
 
       assert new_state.shell_runtime.state.modal == :none
       assert Map.get(new_state, :action_item_id) == :first
-      refute Map.has_key?(new_state, :bulk_selected)
     end
 
     test "rebuilds candidates, preserves query, and clamps selection" do

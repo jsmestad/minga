@@ -7,7 +7,7 @@ defmodule MingaEditor.Integration.MatchItemTest do
 
   setup do
     if Process.whereis(Minga.Parser.Manager) == nil do
-      start_supervised!({Minga.Parser.Manager, []})
+      start_supervised!({Minga.Parser.Pool, []})
     end
 
     :ok
@@ -114,8 +114,9 @@ defmodule MingaEditor.Integration.MatchItemTest do
     wait_until(
       ctx,
       fn state ->
-        highlight = MingaEditor.HighlightSync.get_active_highlight(state)
-        is_tuple(highlight.spans) and tuple_size(highlight.spans) > 0
+        state
+        |> MingaEditor.HighlightSync.get_active_highlight()
+        |> MingaEditor.UI.Highlight.has_line_spans?()
       end,
       max_attempts: 100,
       interval_ms: 20

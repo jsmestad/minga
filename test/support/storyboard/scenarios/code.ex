@@ -95,19 +95,43 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
           )
         ]
       ),
+      Entry.built("code.diagnostics.list",
+        start: [
+          content: @diagnostic_content,
+          diagnostics: [
+            diagnostic(:error, 2, {11, 16}, @diagnostic_error),
+            diagnostic(:warning, 3, {4, 8}, @diagnostic_warning)
+          ]
+        ],
+        reach: "SPC c x",
+        recognize: &diagnostics_listing?/1,
+        checks: [
+          Check.new("both source diagnostics appear in the focused drawer", fn model ->
+            drawer = model.ui.diagnostics_drawer
+            assert drawer.focused?
+
+            assert {
+                     {selected, {2, 11}, :error, @diagnostic_error, _},
+                     {_, {3, 4}, :warning, @diagnostic_warning, _}
+                   } = drawer.rows
+
+            assert drawer.selected == selected
+          end)
+        ]
+      ),
       Entry.built("code.diagnostics.none",
         reach: "1 SPC c x",
-        recognize: &Model.empty_picker?(&1, ~r/diagnostics/i, ~r/^No problem/),
+        recognize: &empty_diagnostics_drawer?/1,
         checks: [
           Check.new("an empty list says so and points somewhere", fn model ->
-            assert_empty_state(model,
-              title: "No problems in this file.",
-              description: "No language server checks this file.",
-              actions: [
-                {"SPC c l I", "Install a language server"},
-                {"SPC c l i", "Show what ran"}
-              ]
-            )
+            empty = model.ui.diagnostics_drawer.empty
+            assert empty.title == "No problems in this file."
+            assert empty.why == "No language server checks this file."
+
+            assert Enum.map(empty.actions, &{&1.key, &1.label}) == [
+                     {"", "Install a language server"},
+                     {"", "Show what ran"}
+                   ]
           end)
         ]
       ),
@@ -156,6 +180,20 @@ defmodule Minga.Test.Storyboard.Scenarios.Code do
       )
     ]
   end
+
+  @spec diagnostics_listing?(Model.t()) :: boolean()
+  defp diagnostics_listing?(%Model{ui: %{diagnostics_drawer: %{offer: offer, rows: rows}}}),
+    do: offer > 0 and tuple_size(rows) > 0
+
+  defp diagnostics_listing?(_model), do: false
+
+  @spec empty_diagnostics_drawer?(Model.t()) :: boolean()
+  defp empty_diagnostics_drawer?(%Model{
+         ui: %{diagnostics_drawer: %{offer: offer, empty: empty}}
+       }),
+       do: offer > 0 and empty != nil
+
+  defp empty_diagnostics_drawer?(_model), do: false
 
   @spec diagnostic(
           Diagnostic.severity(),

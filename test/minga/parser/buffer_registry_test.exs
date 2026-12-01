@@ -38,4 +38,60 @@ defmodule Minga.Parser.BufferRegistryTest do
     assert {^new_id, ^monitor, registry} = BufferRegistry.unregister(registry, buffer)
     assert BufferRegistry.resolve(registry, new_id) == nil
   end
+
+  test "eviction drops a registration with syntax off like any other" do
+    config = %BufferConfig{language: "elixir"}
+    [off, idle, protected] = for _ <- 1..3, do: spawn(fn -> :ok end)
+
+    registry =
+      Enum.reduce([off, idle, protected], BufferRegistry.new(), fn pid, registry ->
+        {_id, :new, registry} = BufferRegistry.register(registry, pid, config, 0)
+        registry
+      end)
+
+    {:ok, registration} = BufferRegistry.fetch(registry, off)
+    registry = BufferRegistry.put(registry, off, BufferRegistration.turn_syntax_off(registration))
+
+    {evicted, registry} = BufferRegistry.evict_inactive(registry, [protected], 10, 1_000)
+
+    assert evicted |> Enum.map(&elem(&1, 0)) |> Enum.sort() == Enum.sort([off, idle])
+    assert BufferRegistry.fetch(registry, off) == :error
+    assert {:ok, _kept} = BufferRegistry.fetch(registry, protected)
+  end
+
+  test "registering again with the same configuration turns syntax back on and keeps the identity" do
+    config = %BufferConfig{language: "elixir"}
+    buffer = spawn(fn -> :ok end)
+    {id, :new, registry} = BufferRegistry.register(BufferRegistry.new(), buffer, config, 0)
+    {:ok, registration} = BufferRegistry.fetch(registry, buffer)
+
+    registry =
+      BufferRegistry.put(registry, buffer, BufferRegistration.turn_syntax_off(registration))
+
+    assert [{^buffer, _off}] = BufferRegistry.syntax_off(registry)
+
+    {^id, :existing, registry} = BufferRegistry.register(registry, buffer, config, 1, "lib/a.ex")
+
+    assert {:ok, %BufferRegistration{generation: generation, label: "lib/a.ex"} = again} =
+             BufferRegistry.fetch(registry, buffer)
+
+    assert generation == registration.generation
+    refute BufferRegistration.syntax_off?(again)
+    assert BufferRegistry.syntax_off(registry) == []
+  end
+
+  test "turning syntax on for a manual restart clears it for every registration" do
+    config = %BufferConfig{language: "elixir"}
+    buffers = for _ <- 1..2, do: spawn(fn -> :ok end)
+
+    registry =
+      Enum.reduce(buffers, BufferRegistry.new(), fn pid, registry ->
+        {_id, :new, registry} = BufferRegistry.register(registry, pid, config, 0)
+        {:ok, registration} = BufferRegistry.fetch(registry, pid)
+        BufferRegistry.put(registry, pid, BufferRegistration.turn_syntax_off(registration))
+      end)
+
+    assert [_, _] = BufferRegistry.syntax_off(registry)
+    assert registry |> BufferRegistry.turn_syntax_on() |> BufferRegistry.syntax_off() == []
+  end
 end

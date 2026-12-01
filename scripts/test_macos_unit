@@ -32,6 +32,7 @@ POLICY_FUNCTIONS = {
     "lifecycleAppliesOnlyDecodedOwner", "inlineStemSelectionPrecedesTyping",
     "productionInlineRebuildDoesNotCommit", "productionFieldsRegisterAfterLateInjection",
     "actMenuReclaimsAndReturnsQueryFocus", "hoverSelectionHandsOffToFind",
+    "pendingPasteWaitsAcrossFocus",
 }
 GEOMETRY_WIDTHS = (220, 320, 760)
 GEOMETRY_LABELS = {"Approve (y)", "Trust for session (a)", "Trust for this turn (t)", "Deny (n)"}

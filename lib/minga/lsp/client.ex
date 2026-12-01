@@ -23,16 +23,37 @@ defmodule Minga.LSP.Client do
   converts the positions and publishes them via `Minga.Diagnostics.publish/3`,
   making the Client just another diagnostic producer in the source-agnostic
   framework.
+
+  ## Document synchronization
+
+  The client keeps one `Minga.LSP.Client.OpenDocument` per document the server holds. For a document bound to a buffer, the record holds the wire `version` of the last notification sent, the buffer change sequence (`buffer_sequence`) the server's text corresponds to, and the buffer version (`buffer_revision`) reported with that text. The wire version grows by one with every `didChange` and is the only number the server sees. The change sequence only grows, and it is the only number that orders changes. The buffer version is kept for request validation and orders nothing, because an undo can return the buffer to an earlier version.
+
+  Every send and every request admission compares change sequences:
+
+  * A whole text (a reopen, a full-sync `didChange`) carries the sequence it was read at. It is sent only when that sequence is higher than `buffer_sequence`.
+  * An incremental change carries the sequence of each delta. Deltas at or below `buffer_sequence` are already in the server's text and are skipped. The rest are sent when the first one directly follows `buffer_sequence`. If one is missing, the client reads the buffer's whole text and sends that instead.
+  * A request admission (`request_document/7`) carries the text, version and sequence `Minga.LSP.SyncServer` read for it. At an equal sequence the request is admitted under that version. When the server's text is older, the read text is sent first. When it is newer, the request is refused with `:stale_document`.
+
+  The invariant: `buffer_sequence` is always the sequence of the text the server holds, and it changes only when that text does. Each published buffer change advances the sequence by exactly one, and `Minga.LSP.SyncServer` forwards every change of an attached buffer in sequence order. So a change at or below `buffer_sequence` is already applied and is never applied twice, for example when a request sent the whole text while the change events were still queued for the sync server. A change above it is sent, or is contained in a whole text that is sent, and is never dropped, for example when an undo returns the buffer to an earlier version.
+
+  A client that is not ready queues the open with its text, version and sequence, and a later whole text replaces the queued one only when its sequence is higher. It never receives an incremental change: until it is ready, `sync_kind/1` reports `:full`, so the sync server sends it whole texts.
+
+  ## Synced documents
+
+  After each notification that changes the server's copy of a document bound to a buffer (a `didOpen`, including the flush of an open queued until the server was ready, and every `didChange`), the client publishes `:lsp_document_synced` through its events registry (the `:events_registry` start option). The payload, `Minga.LSP.DocumentSyncedEvent`, carries the `Minga.LSP.DocumentContext` of the text the server now holds and the server's semantic token legend, so a subscriber needs no call to the client to act on it. `announce_document/2` publishes the event again, without sending anything, for a subscriber that started after the server received the text. `request_semantic_tokens/1` takes that context and sends the request only while the server still holds that text (`Minga.LSP.Client.OpenDocument.holds?/3`); otherwise it answers `{:error, :stale_document}` without sending anything.
   """
 
   use GenServer, restart: :transient
 
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Config
   alias Minga.Diagnostics
   alias Minga.Diagnostics.Diagnostic
+  alias Minga.LSP.Client.OpenDocument
   alias Minga.LSP.Client.RequestRegistry
   alias Minga.LSP.Client.State
   alias Minga.LSP.DocumentContext
+  alias Minga.LSP.DocumentSyncedEvent
   alias Minga.LSP.GlobMatcher
   alias Minga.LSP.JsonRpc
   alias Minga.LSP.PositionEncoding
@@ -50,6 +71,7 @@ defmodule Minga.LSP.Client do
           {:server_config, Minga.LSP.ServerRegistry.server_config()}
           | {:root_path, String.t()}
           | {:diagnostics, GenServer.server()}
+          | {:events_registry, Minga.Events.registry()}
           | {:name, GenServer.name()}
 
   @doc "Starts an LSP client for a specific server and project root."
@@ -108,26 +130,18 @@ defmodule Minga.LSP.Client do
   @spec did_open(GenServer.server(), String.t(), String.t(), String.t()) :: :ok
   def did_open(server, uri, language_id, text)
       when is_binary(uri) and is_binary(language_id) and is_binary(text) do
-    GenServer.cast(server, {:did_open, uri, language_id, text, nil, nil})
+    GenServer.cast(server, {:did_open, uri, language_id, text})
   end
 
   @doc """
-  Attaches a buffer revision to the server's view of a document.
+  Attaches a buffer's text to the server's view of a document.
 
-  A document the server does not hold yet is opened as wire version 1. A document already open for the same buffer is not opened again: a newer revision is sent as a full change at the next wire version, and an equal or older revision is ignored. A document open for a different buffer is closed before the new buffer opens it.
+  A document the server does not hold yet is opened as wire version 1. A document already open for the same buffer is not opened again: text at a later change sequence is sent as a full change at the next wire version, and text at an equal or earlier sequence is ignored. A document open for a different buffer is closed before the new buffer opens it.
   """
-  @spec did_open(
-          GenServer.server(),
-          String.t(),
-          String.t(),
-          String.t(),
-          pid(),
-          non_neg_integer()
-        ) :: :ok
-  def did_open(server, uri, language_id, text, buffer, buffer_revision)
-      when is_binary(uri) and is_binary(language_id) and is_binary(text) and is_pid(buffer) and
-             is_integer(buffer_revision) and buffer_revision >= 0 do
-    GenServer.cast(server, {:did_open, uri, language_id, text, buffer, buffer_revision})
+  @spec did_open(GenServer.server(), String.t(), String.t(), pid(), TextSnapshot.t()) :: :ok
+  def did_open(server, uri, language_id, buffer, %TextSnapshot{} = snapshot)
+      when is_binary(uri) and is_binary(language_id) and is_pid(buffer) do
+    GenServer.cast(server, {:did_open, uri, language_id, buffer, snapshot})
   end
 
   @doc """
@@ -137,15 +151,24 @@ defmodule Minga.LSP.Client do
   """
   @spec did_change(GenServer.server(), String.t(), String.t()) :: :ok
   def did_change(server, uri, text) when is_binary(uri) and is_binary(text) do
-    GenServer.cast(server, {:did_change, uri, text, nil, nil})
+    GenServer.cast(server, {:did_change, uri, text})
   end
 
-  @doc "Sends a full-content change and binds its wire version to a buffer revision."
-  @spec did_change(GenServer.server(), String.t(), String.t(), pid(), non_neg_integer()) :: :ok
-  def did_change(server, uri, text, buffer, buffer_revision)
-      when is_binary(uri) and is_binary(text) and is_pid(buffer) and is_integer(buffer_revision) and
-             buffer_revision >= 0 do
-    GenServer.cast(server, {:did_change, uri, text, buffer, buffer_revision})
+  @doc "Sends a buffer's whole text when it is newer than the text the server holds, at the next wire version."
+  @spec did_change(GenServer.server(), String.t(), pid(), TextSnapshot.t()) :: :ok
+  def did_change(server, uri, buffer, %TextSnapshot{} = snapshot)
+      when is_binary(uri) and is_pid(buffer) do
+    GenServer.cast(server, {:did_change, uri, buffer, snapshot})
+  end
+
+  @doc """
+  Publishes `:lsp_document_synced` again for the document the server holds for `buffer`, without sending anything to the server.
+
+  A subscriber that started after the server received the text, such as a restarted Editor, learns of that text this way. Nothing is published when the server holds no document for `buffer` or the client is not ready; a document queued until the server is ready is published when the client opens it.
+  """
+  @spec announce_document(GenServer.server(), pid()) :: :ok
+  def announce_document(server, buffer) when is_pid(buffer) do
+    GenServer.cast(server, {:announce_document, buffer})
   end
 
   @doc "Notifies the server that a document was saved."
@@ -191,23 +214,21 @@ defmodule Minga.LSP.Client do
   end
 
   @doc """
-  Admits and registers a document request against one exact synchronized snapshot.
+  Admits and registers a document request against one exact buffer state.
 
-  `content` is used only when the client must advance a lagging full-document sync before sending the request. The didChange and request are emitted from the same Client callback, which gives them one mailbox ordering authority.
+  `snapshot` is the buffer's text with the version and change sequence it was read at. The request is admitted when the server holds the text at that sequence. When the server holds older text, the snapshot's text is sent as a full change first; the didChange and the request are emitted from the same Client callback, which gives them one mailbox ordering authority. When the server already holds newer text, the request is refused with `:stale_document`.
   """
   @spec request_document(
           GenServer.server(),
           String.t(),
           pid(),
-          non_neg_integer(),
+          TextSnapshot.t(),
           String.t(),
-          map(),
-          String.t()
+          map()
         ) :: {:ok, reference(), DocumentContext.t()} | {:error, atom()}
-  def request_document(server, uri, buffer, buffer_revision, method, params, content)
-      when is_binary(uri) and is_pid(buffer) and is_integer(buffer_revision) and
-             buffer_revision >= 0 and is_binary(method) and is_map(params) and is_binary(content) do
-    request_document(server, uri, buffer, buffer_revision, method, params, content, self())
+  def request_document(server, uri, buffer, %TextSnapshot{} = snapshot, method, params)
+      when is_binary(uri) and is_pid(buffer) and is_binary(method) and is_map(params) do
+    request_document(server, uri, buffer, snapshot, method, params, self())
   end
 
   @doc "Admits a document request and delivers its eventual response to `response_to`."
@@ -215,38 +236,50 @@ defmodule Minga.LSP.Client do
           GenServer.server(),
           String.t(),
           pid(),
-          non_neg_integer(),
+          TextSnapshot.t(),
           String.t(),
           map(),
-          String.t(),
           pid()
         ) :: {:ok, reference(), DocumentContext.t()} | {:error, atom()}
-  def request_document(server, uri, buffer, buffer_revision, method, params, content, response_to)
-      when is_binary(uri) and is_pid(buffer) and is_integer(buffer_revision) and
-             buffer_revision >= 0 and is_binary(method) and is_map(params) and is_binary(content) and
+  def request_document(
+        server,
+        uri,
+        buffer,
+        %TextSnapshot{} = snapshot,
+        method,
+        params,
+        response_to
+      )
+      when is_binary(uri) and is_pid(buffer) and is_binary(method) and is_map(params) and
              is_pid(response_to) do
     ref = make_ref()
 
     GenServer.call(
       server,
-      {:request_document, uri, buffer, buffer_revision, method, params, content, response_to, ref}
+      {:request_document, uri, buffer, snapshot, method, params, response_to, ref}
     )
   end
 
-  @doc "Returns whether a numeric wire version represents the exact target buffer snapshot."
+  @doc """
+  Returns whether a numeric wire version represents the exact target buffer snapshot: the buffer's text at `buffer_revision` and change sequence `buffer_sequence`.
+
+  Read the revision and the sequence together (`Minga.Buffer.text_snapshot/1`). The sequence is the proof: one operation can publish several changes at the same final revision, and between them the server holds a text that the revision alone would also name.
+  """
   @spec validate_document_version(
           GenServer.server(),
           String.t(),
           non_neg_integer(),
           pid(),
-          non_neg_integer()
+          non_neg_integer(),
+          Minga.Buffer.ChangeLog.sequence()
         ) :: :ok | {:error, atom()}
-  def validate_document_version(server, uri, wire_version, buffer, buffer_revision)
+  def validate_document_version(server, uri, wire_version, buffer, buffer_revision, sequence)
       when is_binary(uri) and is_integer(wire_version) and wire_version >= 0 and is_pid(buffer) and
-             is_integer(buffer_revision) and buffer_revision >= 0 do
+             is_integer(buffer_revision) and buffer_revision >= 0 and is_integer(sequence) and
+             sequence >= 0 do
     GenServer.call(
       server,
-      {:validate_document_version, uri, wire_version, buffer, buffer_revision}
+      {:validate_document_version, uri, wire_version, buffer, buffer_revision, sequence}
     )
   end
 
@@ -258,7 +291,8 @@ defmodule Minga.LSP.Client do
       context.uri,
       context.lsp_version,
       context.buffer,
-      context.buffer_revision
+      context.buffer_revision,
+      context.buffer_sequence
     ) == :ok
   catch
     :exit, _ -> false
@@ -298,14 +332,18 @@ defmodule Minga.LSP.Client do
         ) :: :ok
   def did_change_incremental(server, uri, changes)
       when is_binary(uri) and is_list(changes) do
-    GenServer.cast(server, {:did_change_incremental, uri, changes, nil, nil})
+    GenServer.cast(server, {:did_change_incremental, uri, changes})
   end
 
-  @doc "Sends incremental changes and binds their wire version to a buffer revision."
+  @doc """
+  Sends a buffer's incremental changes that the server's text does not contain yet.
+
+  Each change is paired with the buffer change sequence it advances to, in sequence order. `buffer_revision` is the buffer version after the last change.
+  """
   @spec did_change_incremental(
           GenServer.server(),
           String.t(),
-          list(),
+          [OpenDocument.sequenced_change()],
           pid(),
           non_neg_integer()
         ) :: :ok
@@ -350,17 +388,15 @@ defmodule Minga.LSP.Client do
   end
 
   @doc """
-  Requests full semantic tokens for a document.
+  Requests full semantic tokens for exactly the document text `context` names, usually from a `Minga.LSP.DocumentSyncedEvent`.
 
-  Returns a reference. The response will be delivered as
-  `{:lsp_response, ref, {:ok, %{"data" => [...]}}}` with the
-  delta-encoded token array.
+  Asynchronous: returns a reference, and the answer arrives as `{:lsp_response, ref, result}` in every case. The client sends `textDocument/semanticTokens/full` only while the server still holds the buffer's text at `context.buffer_sequence`, so the answer is `{:ok, %{"data" => [...]}}` for that text. Otherwise nothing is sent and the answer is `{:error, :stale_document}` (the server holds other text or no longer holds the document), `{:error, :unsupported}` (the server offers no semantic tokens) or `{:error, :client_not_ready}`. The check runs when the client handles the request, so it does not depend on how the request is ordered with changes sent by other processes.
   """
-  @spec request_semantic_tokens(GenServer.server(), String.t()) :: reference()
-  def request_semantic_tokens(server, uri) when is_binary(uri) do
-    request(server, "textDocument/semanticTokens/full", %{
-      "textDocument" => %{"uri" => uri}
-    })
+  @spec request_semantic_tokens(DocumentContext.t()) :: reference()
+  def request_semantic_tokens(%DocumentContext{client: client} = context) do
+    ref = make_ref()
+    GenServer.cast(client, {:semantic_tokens_request, context, self(), ref})
+    ref
   end
 
   @doc """
@@ -438,6 +474,7 @@ defmodule Minga.LSP.Client do
     server_config = Keyword.fetch!(opts, :server_config)
     root_path = Keyword.fetch!(opts, :root_path)
     diagnostics = Keyword.get(opts, :diagnostics, Diagnostics)
+    events_registry = Keyword.get(opts, :events_registry, Minga.Events.default_registry())
 
     case find_executable(server_config) do
       {:ok, executable} ->
@@ -449,6 +486,7 @@ defmodule Minga.LSP.Client do
           port: port,
           encoding: :utf16,
           diagnostics: diagnostics,
+          events_registry: events_registry,
           started_at: System.monotonic_time(:second)
         }
 
@@ -513,25 +551,16 @@ defmodule Minga.LSP.Client do
   end
 
   def handle_call(
-        {:request_document, uri, buffer, buffer_revision, method, params, content, caller, ref},
+        {:request_document, uri, buffer, snapshot, method, params, caller, ref},
         _from,
         %{status: :ready} = state
       ) do
-    case synchronize_document(state, uri, buffer, buffer_revision, content) do
+    case synchronize_document(state, uri, buffer, snapshot) do
       {:ok, state, doc} ->
         {id, state} = send_request(state, method, params)
         state = put_pending(state, id, method, {:async, caller, ref})
 
-        context = %DocumentContext{
-          client: self(),
-          buffer: buffer,
-          uri: uri,
-          buffer_revision: buffer_revision,
-          lsp_version: doc.version,
-          encoding: state.encoding
-        }
-
-        {:reply, {:ok, ref, context}, state}
+        {:reply, {:ok, ref, document_context(state, doc)}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -539,7 +568,7 @@ defmodule Minga.LSP.Client do
   end
 
   def handle_call(
-        {:request_document, _uri, _buffer, _revision, _method, _params, _content, _caller, _ref},
+        {:request_document, _uri, _buffer, _snapshot, _method, _params, _caller, _ref},
         _from,
         state
       ) do
@@ -547,41 +576,54 @@ defmodule Minga.LSP.Client do
   end
 
   def handle_call(
-        {:validate_document_version, uri, wire_version, buffer, buffer_revision},
+        {:validate_document_version, uri, wire_version, buffer, buffer_revision, sequence},
         _from,
         state
       ) do
     reply =
-      case Map.get(state.open_documents, uri) do
-        %{version: ^wire_version, buffer: ^buffer, buffer_revision: ^buffer_revision} -> :ok
-        nil -> {:error, :unknown_document}
-        _doc -> {:error, :version_mismatch}
+      case Map.fetch(state.open_documents, uri) do
+        {:ok, doc} -> OpenDocument.validate(doc, wire_version, buffer, buffer_revision, sequence)
+        :error -> {:error, :unknown_document}
       end
 
     {:reply, reply, state}
   end
 
   @impl true
-  def handle_cast(
-        {:did_open, uri, language_id, text, buffer, buffer_revision},
-        %{status: :ready} = state
-      ) do
-    {:noreply, open_document(state, uri, language_id, text, buffer, buffer_revision)}
+  def handle_cast({:did_open, uri, language_id, text}, %{status: :ready} = state) do
+    {:noreply, open_document(state, uri, language_id, text, nil, nil)}
   end
 
-  def handle_cast({:did_open, uri, language_id, text, buffer, buffer_revision}, state) do
-    {:noreply, queue_document_open(state, uri, language_id, text, buffer, buffer_revision)}
+  def handle_cast({:did_open, uri, language_id, buffer, snapshot}, %{status: :ready} = state) do
+    {:noreply, open_document(state, uri, language_id, snapshot.content, buffer, snapshot)}
   end
 
-  def handle_cast(
-        {:did_change, uri, text, buffer, buffer_revision},
-        %{status: :ready} = state
-      ) do
-    {:noreply, maybe_send_full_change(state, uri, text, buffer, buffer_revision)}
+  def handle_cast({:did_open, uri, language_id, text}, state) do
+    {:noreply, queue_document_open(state, uri, language_id, text, nil, nil)}
   end
 
-  def handle_cast({:did_change, uri, text, buffer, buffer_revision}, state) do
-    {:noreply, update_queued_document_text(state, uri, text, buffer, buffer_revision)}
+  def handle_cast({:did_open, uri, language_id, buffer, snapshot}, state) do
+    {:noreply, queue_document_open(state, uri, language_id, snapshot.content, buffer, snapshot)}
+  end
+
+  def handle_cast({:did_change, uri, text}, %{status: :ready} = state) do
+    {:noreply, maybe_send_full_change(state, uri, text, nil, nil)}
+  end
+
+  def handle_cast({:did_change, uri, buffer, snapshot}, %{status: :ready} = state) do
+    {:noreply, maybe_send_full_change(state, uri, snapshot.content, buffer, snapshot)}
+  end
+
+  def handle_cast({:did_change, uri, text}, state) do
+    {:noreply, update_queued_document_text(state, uri, text, nil, nil)}
+  end
+
+  def handle_cast({:did_change, uri, buffer, snapshot}, state) do
+    {:noreply, update_queued_document_text(state, uri, snapshot.content, buffer, snapshot)}
+  end
+
+  def handle_cast({:did_change_incremental, uri, changes}, %{status: :ready} = state) do
+    {:noreply, maybe_send_incremental_change(state, uri, changes, nil, nil)}
   end
 
   def handle_cast(
@@ -589,6 +631,35 @@ defmodule Minga.LSP.Client do
         %{status: :ready} = state
       ) do
     {:noreply, maybe_send_incremental_change(state, uri, changes, buffer, buffer_revision)}
+  end
+
+  def handle_cast({:semantic_tokens_request, context, caller, ref}, %{status: :ready} = state) do
+    case admit_semantic_tokens(state, context) do
+      :ok ->
+        params = %{"textDocument" => %{"uri" => context.uri}}
+        {id, state} = send_request(state, "textDocument/semanticTokens/full", params)
+
+        {:noreply,
+         put_pending(state, id, "textDocument/semanticTokens/full", {:async, caller, ref})}
+
+      {:error, _reason} = refused ->
+        send(caller, {:lsp_response, ref, refused})
+        {:noreply, state}
+    end
+  end
+
+  def handle_cast({:semantic_tokens_request, _context, caller, ref}, state) do
+    send(caller, {:lsp_response, ref, {:error, :client_not_ready}})
+    {:noreply, state}
+  end
+
+  def handle_cast({:announce_document, buffer}, %{status: :ready} = state) do
+    state.open_documents
+    |> Map.values()
+    |> Enum.filter(&match?(%OpenDocument{buffer: ^buffer}, &1))
+    |> Enum.each(&broadcast_document_synced(state, &1))
+
+    {:noreply, state}
   end
 
   def handle_cast({:did_save, uri}, %{status: :ready} = state) do
@@ -1184,7 +1255,7 @@ defmodule Minga.LSP.Client do
 
   # An attachment owner can reopen a document the server already holds, for example after SyncServer restarts.
   # LSP forbids a second didOpen for an open document.
-  # The same buffer advances to a newer revision with a full change and ignores an equal or older revision.
+  # The same buffer advances to later text with a full change and ignores text at an equal or earlier sequence.
   # A different buffer replaces the document, so the server sees didClose before the new didOpen.
   @spec open_document(
           State.t(),
@@ -1192,20 +1263,20 @@ defmodule Minga.LSP.Client do
           String.t(),
           String.t(),
           pid() | nil,
-          non_neg_integer() | nil
+          TextSnapshot.t() | nil
         ) :: State.t()
-  defp open_document(state, uri, language_id, text, buffer, buffer_revision) do
+  defp open_document(state, uri, language_id, text, buffer, snapshot) do
     case Map.get(state.open_documents, uri) do
       nil ->
-        send_did_open(state, uri, language_id, text, buffer, buffer_revision)
+        send_did_open(state, uri, language_id, text, buffer, snapshot)
 
-      %{buffer: ^buffer} ->
-        maybe_send_full_change(state, uri, text, buffer, buffer_revision)
+      %OpenDocument{buffer: ^buffer} ->
+        maybe_send_full_change(state, uri, text, buffer, snapshot)
 
       _replaced ->
         state
         |> close_document(uri)
-        |> send_did_open(uri, language_id, text, buffer, buffer_revision)
+        |> send_did_open(uri, language_id, text, buffer, snapshot)
     end
   end
 
@@ -1222,22 +1293,32 @@ defmodule Minga.LSP.Client do
           String.t(),
           String.t(),
           pid() | nil,
-          non_neg_integer() | nil
+          TextSnapshot.t() | nil
         ) :: State.t()
-  defp send_did_open(state, uri, language_id, text, buffer, buffer_revision) do
-    doc = %{uri: uri, version: 1, buffer: buffer, buffer_revision: buffer_revision}
-    state = %{state | open_documents: Map.put(state.open_documents, uri, doc)}
+  defp send_did_open(state, uri, language_id, text, buffer, snapshot) do
+    doc = new_open_document(uri, buffer, snapshot)
+    state = put_open_document(state, doc)
 
     send_notification(state, "textDocument/didOpen", %{
       "textDocument" => %{
         "uri" => uri,
         "languageId" => language_id,
-        "version" => 1,
+        "version" => doc.version,
         "text" => text
       }
     })
 
+    broadcast_document_synced(state, doc)
     state
+  end
+
+  @spec new_open_document(String.t(), pid() | nil, TextSnapshot.t() | nil) :: OpenDocument.t()
+  defp new_open_document(uri, nil, nil), do: OpenDocument.open(uri)
+  defp new_open_document(uri, buffer, snapshot), do: OpenDocument.open(uri, buffer, snapshot)
+
+  @spec put_open_document(State.t(), OpenDocument.t()) :: State.t()
+  defp put_open_document(state, %OpenDocument{uri: uri} = doc) do
+    %{state | open_documents: Map.put(state.open_documents, uri, doc)}
   end
 
   @spec queue_document_open(
@@ -1246,37 +1327,34 @@ defmodule Minga.LSP.Client do
           String.t(),
           String.t(),
           pid() | nil,
-          non_neg_integer() | nil
+          TextSnapshot.t() | nil
         ) :: State.t()
-  defp queue_document_open(state, uri, language_id, text, buffer, buffer_revision) do
+  defp queue_document_open(state, uri, language_id, text, buffer, snapshot) do
     pending_open = %{
       uri: uri,
       language_id: language_id,
       text: text,
       buffer: buffer,
-      buffer_revision: buffer_revision
+      snapshot: snapshot
     }
 
     pending = Map.put(state.pending_document_opens, uri, pending_open)
     %{state | pending_document_opens: pending}
   end
 
+  # A queued open moves forward only: a buffer's text replaces the queued text when its sequence is higher.
+  # An unbound queued open takes every text, as an open unbound document does.
   @spec update_queued_document_text(
           State.t(),
           String.t(),
           String.t(),
           pid() | nil,
-          non_neg_integer() | nil
+          TextSnapshot.t() | nil
         ) :: State.t()
-  defp update_queued_document_text(state, uri, text, buffer, buffer_revision) do
+  defp update_queued_document_text(state, uri, text, buffer, snapshot) do
     case Map.fetch(state.pending_document_opens, uri) do
       {:ok, pending_open} ->
-        updated =
-          pending_open
-          |> Map.put(:text, text)
-          |> Map.put(:buffer, buffer || pending_open.buffer)
-          |> Map.put(:buffer_revision, buffer_revision || pending_open.buffer_revision)
-
+        updated = requeue_document_text(pending_open, text, buffer, snapshot)
         pending = Map.put(state.pending_document_opens, uri, updated)
         %{state | pending_document_opens: pending}
 
@@ -1284,6 +1362,26 @@ defmodule Minga.LSP.Client do
         state
     end
   end
+
+  @spec requeue_document_text(
+          State.pending_document_open(),
+          String.t(),
+          pid() | nil,
+          TextSnapshot.t() | nil
+        ) :: State.pending_document_open()
+  defp requeue_document_text(%{buffer: nil} = pending_open, text, _buffer, _snapshot),
+    do: %{pending_open | text: text}
+
+  defp requeue_document_text(
+         %{buffer: buffer, snapshot: %TextSnapshot{sequence: queued}} = pending_open,
+         text,
+         buffer,
+         %TextSnapshot{sequence: sequence} = snapshot
+       )
+       when sequence > queued,
+       do: %{pending_open | text: text, snapshot: snapshot}
+
+  defp requeue_document_text(pending_open, _text, _buffer, _snapshot), do: pending_open
 
   @spec flush_queued_document_opens(State.t()) :: State.t()
   defp flush_queued_document_opens(state) do
@@ -1297,31 +1395,36 @@ defmodule Minga.LSP.Client do
         pending.language_id,
         pending.text,
         pending.buffer,
-        pending.buffer_revision
+        pending.snapshot
       )
     end)
   end
 
-  @spec synchronize_document(State.t(), String.t(), pid(), non_neg_integer(), String.t()) ::
-          {:ok, State.t(), State.open_doc()} | {:error, atom()}
-  defp synchronize_document(state, uri, buffer, buffer_revision, content) do
-    case Map.get(state.open_documents, uri) do
-      nil ->
-        {:error, :unknown_document}
+  # Admits a request for the buffer state in `snapshot`, sending the snapshot's text first when the server is behind.
+  @spec synchronize_document(State.t(), String.t(), pid(), TextSnapshot.t()) ::
+          {:ok, State.t(), OpenDocument.t()} | {:error, atom()}
+  defp synchronize_document(state, uri, buffer, snapshot) do
+    with {:ok, doc} <- fetch_open_document(state, uri) do
+      case OpenDocument.admit(doc, buffer, snapshot) do
+        {:held, doc} ->
+          {:ok, put_open_document(state, doc), doc}
 
-      %{buffer: ^buffer, buffer_revision: ^buffer_revision} = doc ->
-        {:ok, state, doc}
+        :behind ->
+          state = maybe_send_full_change(state, uri, snapshot.content, buffer, snapshot)
+          {:ok, state, Map.fetch!(state.open_documents, uri)}
 
-      %{buffer: ^buffer, buffer_revision: revision}
-      when is_integer(revision) and revision < buffer_revision ->
-        state = send_full_change(state, uri, content, buffer, buffer_revision)
-        {:ok, state, Map.fetch!(state.open_documents, uri)}
+        {:error, _reason} = error ->
+          error
+      end
+    end
+  end
 
-      %{buffer: ^buffer} ->
-        {:error, :stale_document}
-
-      _other ->
-        {:error, :document_replaced}
+  @spec fetch_open_document(State.t(), String.t()) ::
+          {:ok, OpenDocument.t()} | {:error, :unknown_document}
+  defp fetch_open_document(state, uri) do
+    case Map.fetch(state.open_documents, uri) do
+      {:ok, doc} -> {:ok, doc}
+      :error -> {:error, :unknown_document}
     end
   end
 
@@ -1330,82 +1433,79 @@ defmodule Minga.LSP.Client do
           String.t(),
           String.t(),
           pid() | nil,
-          non_neg_integer() | nil
+          TextSnapshot.t() | nil
         ) :: State.t()
-  defp maybe_send_full_change(state, uri, text, buffer, buffer_revision) do
-    case Map.get(state.open_documents, uri) do
-      nil ->
-        state
-
-      %{buffer: nil} ->
-        send_full_change(state, uri, text, nil, nil)
-
-      %{buffer: ^buffer, buffer_revision: revision}
-      when is_integer(buffer_revision) and (is_nil(revision) or buffer_revision > revision) ->
-        send_full_change(state, uri, text, buffer, buffer_revision)
-
-      _doc ->
-        state
+  defp maybe_send_full_change(state, uri, text, buffer, snapshot) do
+    with {:ok, doc} <- Map.fetch(state.open_documents, uri),
+         {:send, doc} <- OpenDocument.full_change(doc, buffer, snapshot) do
+      send_full_change(state, doc, text)
+    else
+      _not_sent -> state
     end
   end
 
-  @spec send_full_change(
-          State.t(),
-          String.t(),
-          String.t(),
-          pid() | nil,
-          non_neg_integer() | nil
-        ) :: State.t()
-  defp send_full_change(state, uri, text, buffer, buffer_revision) do
-    %{version: version} = Map.fetch!(state.open_documents, uri)
-    new_version = version + 1
-    doc = %{uri: uri, version: new_version, buffer: buffer, buffer_revision: buffer_revision}
-    state = %{state | open_documents: Map.put(state.open_documents, uri, doc)}
+  @spec send_full_change(State.t(), OpenDocument.t(), String.t()) :: State.t()
+  defp send_full_change(state, %OpenDocument{} = doc, text) do
+    state = put_open_document(state, doc)
 
     send_notification(state, "textDocument/didChange", %{
-      "textDocument" => %{"uri" => uri, "version" => new_version},
+      "textDocument" => %{"uri" => doc.uri, "version" => doc.version},
       "contentChanges" => [%{"text" => text}]
     })
 
+    broadcast_document_synced(state, doc)
     state
   end
 
   @spec maybe_send_incremental_change(
           State.t(),
           String.t(),
-          list(),
+          [OpenDocument.sequenced_change()] | [OpenDocument.change()],
           pid() | nil,
           non_neg_integer() | nil
         ) :: State.t()
   defp maybe_send_incremental_change(state, uri, changes, buffer, buffer_revision) do
-    case Map.get(state.open_documents, uri) do
-      nil ->
-        state
+    case Map.fetch(state.open_documents, uri) do
+      {:ok, doc} ->
+        outcome = OpenDocument.incremental_change(doc, buffer, changes, buffer_revision)
+        apply_incremental_outcome(state, doc, outcome)
 
-      %{buffer: nil} ->
-        send_incremental_change(state, uri, changes, nil, nil)
-
-      %{buffer: ^buffer, buffer_revision: revision}
-      when is_integer(buffer_revision) and (is_nil(revision) or buffer_revision > revision) ->
-        send_incremental_change(state, uri, changes, buffer, buffer_revision)
-
-      _doc ->
+      :error ->
         state
     end
   end
 
-  @spec send_incremental_change(
+  @spec apply_incremental_outcome(
           State.t(),
-          String.t(),
-          list(),
-          pid() | nil,
-          non_neg_integer() | nil
+          OpenDocument.t(),
+          {:send, OpenDocument.t(), [OpenDocument.change()]} | :ignore | :gap
         ) :: State.t()
-  defp send_incremental_change(state, uri, changes, buffer, buffer_revision) do
-    %{version: version} = Map.fetch!(state.open_documents, uri)
-    new_version = version + 1
-    doc = %{uri: uri, version: new_version, buffer: buffer, buffer_revision: buffer_revision}
-    state = %{state | open_documents: Map.put(state.open_documents, uri, doc)}
+  defp apply_incremental_outcome(state, _held, {:send, doc, changes}),
+    do: send_incremental_change(state, doc, changes)
+
+  defp apply_incremental_outcome(state, _held, :ignore), do: state
+  defp apply_incremental_outcome(state, held, :gap), do: resynchronize_document(state, held)
+
+  # A change the server's text needs is missing, so the remaining changes cannot be applied to that text.
+  # The buffer's whole text contains every change, so sending it repairs the document instead of dropping changes.
+  @spec resynchronize_document(State.t(), OpenDocument.t()) :: State.t()
+  defp resynchronize_document(state, %OpenDocument{buffer: buffer} = doc) do
+    Log.warning(
+      :lsp,
+      "LSP #{state.server_config.name}: #{doc.uri} missed a change after sequence #{doc.buffer_sequence}; " <>
+        "sending the whole text"
+    )
+
+    snapshot = Minga.Buffer.text_snapshot(buffer)
+    maybe_send_full_change(state, doc.uri, snapshot.content, buffer, snapshot)
+  catch
+    :exit, _reason -> state
+  end
+
+  @spec send_incremental_change(State.t(), OpenDocument.t(), [OpenDocument.change()]) ::
+          State.t()
+  defp send_incremental_change(state, %OpenDocument{} = doc, changes) do
+    state = put_open_document(state, doc)
 
     content_changes =
       Enum.map(changes, fn {sl, sc, el, ec, text} ->
@@ -1419,11 +1519,59 @@ defmodule Minga.LSP.Client do
       end)
 
     send_notification(state, "textDocument/didChange", %{
-      "textDocument" => %{"uri" => uri, "version" => new_version},
+      "textDocument" => %{"uri" => doc.uri, "version" => doc.version},
       "contentChanges" => content_changes
     })
 
+    broadcast_document_synced(state, doc)
     state
+  end
+
+  # Every notification that advances the server's copy of a buffer's document is published after the write.
+  # The event names exactly the text the server now holds.
+  # A document opened without a buffer has no change sequence to name, so it is not published.
+  @spec broadcast_document_synced(State.t(), OpenDocument.t()) :: :ok
+  defp broadcast_document_synced(_state, %OpenDocument{buffer: nil}), do: :ok
+
+  defp broadcast_document_synced(state, %OpenDocument{} = doc) do
+    Minga.Events.broadcast(
+      :lsp_document_synced,
+      %DocumentSyncedEvent{
+        context: document_context(state, doc),
+        semantic_token_legend: state.semantic_token_legend
+      },
+      state.events_registry
+    )
+  end
+
+  @spec document_context(State.t(), OpenDocument.t()) :: DocumentContext.t()
+  defp document_context(state, %OpenDocument{} = doc) do
+    %DocumentContext{
+      client: self(),
+      buffer: doc.buffer,
+      uri: doc.uri,
+      buffer_revision: doc.buffer_revision,
+      buffer_sequence: doc.buffer_sequence,
+      lsp_version: doc.version,
+      encoding: state.encoding
+    }
+  end
+
+  # A semantic token request is sent only for the text the server holds now, and only to a server that offers tokens.
+  @spec admit_semantic_tokens(State.t(), DocumentContext.t()) ::
+          :ok | {:error, :unsupported | :stale_document}
+  defp admit_semantic_tokens(%{semantic_token_legend: nil}, _context), do: {:error, :unsupported}
+
+  defp admit_semantic_tokens(state, %DocumentContext{} = context) do
+    case Map.fetch(state.open_documents, context.uri) do
+      {:ok, doc} ->
+        if OpenDocument.holds?(doc, context.buffer, context.buffer_sequence),
+          do: :ok,
+          else: {:error, :stale_document}
+
+      :error ->
+        {:error, :stale_document}
+    end
   end
 
   # ── Port & Protocol Helpers ────────────────────────────────────────────────

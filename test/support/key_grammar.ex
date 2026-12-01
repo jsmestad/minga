@@ -137,10 +137,14 @@ defmodule Minga.Test.KeyGrammar do
     {:prompt, :insert} => :picker,
     {:queue, :normal} => :special,
     {:queue, :cua} => :special_cua,
+    {:result_list, :normal} => :special,
+    {:result_list, :cua} => :special_cua,
     {:subagent_peek, :normal} => :special,
     {:subagent_peek, :cua} => :special_cua,
     {:task_review, :normal} => :special,
     {:task_review, :cua} => :special_cua,
+    {:diagnostics, :normal} => :special,
+    {:diagnostics, :cua} => :special_cua,
     {:tasks, :normal} => :special,
     {:tasks, :cua} => :special_cua
   }
@@ -187,7 +191,7 @@ defmodule Minga.Test.KeyGrammar do
   # ── Rule 4: established modifier conventions ───────────────────────────────
   #
   # {key, contexts it may appear in, allowed commands (or :any), why}.
-  # ⌃T and ⌃Q document picker conventions whose features have not shipped (pins #4056, quickfix #4059); ⌃\ ⌃N waits for the terminal (#4060).
+  # ⌃T documents the planned picker pins (#4056); ⌃\ ⌃N waits for the terminal (#4060).
   @list_movement [:move_down, :move_up, :picker_next, :picker_prev, :prompt_next, :prompt_prev]
 
   @modifier_conventions [
@@ -197,7 +201,7 @@ defmodule Minga.Test.KeyGrammar do
      @list_movement, "⌃K moves up a list (Telescope, Vertico)"},
     {{?v, @ctrl}, [:picker], :any, "⌃V opens the selection in a vertical split (Telescope)"},
     {{?t, @ctrl}, [:picker], :any, "⌃T opens or pins the selection (Telescope)"},
-    {{?q, @ctrl}, [:picker], :any, "⌃Q sends the results to quickfix (Telescope)"},
+    {{?q, @ctrl}, [:picker], [:picker_quickfix], "⌃Q sends the results to quickfix (Telescope)"},
     {{@enter, @alt}, [:typing], [:agent_queue_follow_up],
      "⌥↩ queues the next message in the composer"},
     {{?\\, @ctrl}, [:terminal], :any, "⌃\\ ⌃N leaves TERMINAL mode (Vim, Neovim)"},

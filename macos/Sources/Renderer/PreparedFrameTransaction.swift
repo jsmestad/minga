@@ -39,7 +39,8 @@ extension GUIFrameImpact {
 
         case .guiTabBar, .guiFileTree, .guiFileTreeSelection, .guiObservatory,
              .guiBreadcrumb, .guiGitStatus, .guiWorkspaces, .guiAgentContext,
-             .guiEditTimeline, .guiTasksDrawer, .guiMinibuffer, .guiSearchState, .guiSidebars:
+             .guiEditTimeline, .guiTasksDrawer, .guiDiagnosticsDrawer,
+             .guiMinibuffer, .guiSearchState, .guiSidebars:
             return .shell
 
         case .guiStatusBar, .guiAgentChat, .guiEmptyState:
@@ -623,8 +624,8 @@ struct PreparedFrameTransactionBuilder {
                 trimFront: Int(trimFront), baseCount: Int(baseCount), messages: messages, child: true
             )
 
-        case .guiBottomPanel, .guiExtensionRuntime:
-            // These carry append/upsert semantics; every payload is meaningful.
+        case .guiBottomPanel, .guiExtensionRuntime, .guiDiagnosticsDrawer:
+            // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
         case .guiTabBar, .guiFileTree, .guiObservatory, .guiBreadcrumb,
@@ -841,35 +842,9 @@ struct PreparedFrameTransactionBuilder {
         return metadata
     }
 
-    /// Checks a final resident store against its viewport. Every check reads cached totals or makes one tree descent, so no rows are scanned.
-    ///
-    /// The source-line counts must sum to the document's lines and the rows must match its visual rows. A store with lines therefore has a count-bearing row. Every wrap continuation must follow its line, which also limits a leading run that stands for no line to virtual and block rows.
+    /// Checks a final resident store against its viewport; `GUIWindowContent.residentGeometryIsValid` owns the rules.
     private func validResidentGeometry(_ content: GUIWindowContent) -> Bool {
-        let store = content.rowStore
-        guard let viewport = content.paneGeometry?.viewport,
-              store.count == Int(viewport.totalVisualRows),
-              store.sourceLineCount == Int(viewport.totalLines),
-              store.continuationsFollowTheirLines else {
-            return false
-        }
-        switch store.mode {
-        case .windowed:
-            return true
-        case .resident:
-            guard content.scrollPresentation?.isWrapped != true else { return false }
-            guard !store.isEmpty else { return true }
-            let line = content.scrollPresentation?.anchorTop ?? viewport.top
-            let offset = content.scrollPresentation.map { Int($0.anchorVisualRowOffset) } ?? Int(viewport.visualRowOffset)
-            return store.anchorRank(sourceLine: Int(line), visualRowOffset: offset) != nil
-        case .residentWrapped:
-            guard let scroll = content.scrollPresentation,
-                  scroll.belongsTo(windowId: content.windowId, contentEpoch: content.contentEpoch),
-                  viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
-                  let anchor = content.wrappedResidentAnchor, let maxTop = content.wrappedResidentMaxTop else {
-                return false
-            }
-            return anchor <= maxTop
-        }
+        content.residentGeometryIsValid
     }
 
     private func residentGutterFailure() -> PreparedFrameRejection? {
@@ -1197,6 +1172,7 @@ private extension RenderCommand {
         case .guiSubagentPeekTranscript: 71
         case .guiActMenu: 72
         case .guiFileLocationAction: 73
+        case .guiDiagnosticsDrawer: 74
         }
     }
 }

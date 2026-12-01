@@ -136,7 +136,6 @@ type Picker struct {
 	SelectedID   uint32
 	Filtered     uint16
 	Total        uint16
-	Marked       uint16
 	HasPreview   bool
 	Title        string
 	Query        string
@@ -163,7 +162,6 @@ type PickerItem struct {
 	Label        string
 	Description  string
 	Annotation   string
-	Marked       bool
 	// Active marks the current value, such as the current model (flags bit 3).
 	Active bool
 	// Status is the BEAM-authored chip text, rendered verbatim; empty means no chip.

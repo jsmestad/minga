@@ -72,7 +72,7 @@ defmodule MingaEditor.Commands.AgentCodeBlockTest do
     test "supported language initializes active parser presentation", %{test: test} do
       manager =
         start_supervised!(
-          {Manager,
+          {Minga.Parser.Pool,
            name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
         )
 
@@ -92,7 +92,7 @@ defmodule MingaEditor.Commands.AgentCodeBlockTest do
     test "handles unknown language tags without parser registration", %{test: test} do
       manager =
         start_supervised!(
-          {Manager,
+          {Minga.Parser.Pool,
            name: Module.concat(__MODULE__, "Parser#{test}"), parser_path: "/missing/minga-parser"}
         )
 

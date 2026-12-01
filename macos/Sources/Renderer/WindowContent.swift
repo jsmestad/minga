@@ -172,7 +172,7 @@ public struct GUIVisualRow: Sendable, Equatable {
     /// What a row shows. Only a fold header's source-line count varies, so only it is stored; every other kind implies its count.
     public enum Kind: Sendable, Equatable {
         case normal
-        /// A closed fold's header row, standing for its own line plus the lines the fold hides.
+        /// A closed fold's header row. In a windowed store it stands for its own line plus the lines the fold hides; an unwrapped resident store holds the hidden lines' rows, so there it stands for its own line only.
         case foldStart(sourceLines: UInt32)
         case virtualLine
         case block
@@ -231,6 +231,23 @@ public struct GUIVisualRow: Sendable, Equatable {
         case .normal: 1
         case .foldStart(let sourceLines): Int(sourceLines)
         case .virtualLine, .block, .wrapContinuation: 0
+        }
+    }
+
+    /// Whether the row shows source text: a normal row, a fold header or a wrap continuation. Virtual and block rows show none.
+    public var showsSourceText: Bool {
+        switch kind {
+        case .normal, .foldStart, .wrapContinuation: true
+        case .virtualLine, .block: false
+        }
+    }
+
+    /// Whether the row shows source line `line`. A fold header shows every line it stands for: in a windowed store a line hidden in the fold resolves to the header, while a resident header stands for its own line only.
+    public func showsSource(line: UInt32) -> Bool {
+        switch kind {
+        case .normal, .wrapContinuation: line == bufLine
+        case .foldStart(let sourceLines): line >= bufLine && line - bufLine < sourceLines
+        case .virtualLine, .block: false
         }
     }
 
@@ -615,6 +632,8 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
     public let accessibilityGeneration: UInt64
     public let accessibilityCursor: GUIAccessibilityCursor?
     public let accessibilitySelectionRanges: [GUIAccessibilityRange]
+    /// Section `0x0D`: the hidden store-row ranges of the resulting unwrapped resident store, or nil when the frame omits the section, which means no hidden rows.
+    public let hiddenRows: HiddenRowRanges?
 
     public init(windowId: UInt16, contentEpoch: UInt32, cursorVisible: Bool, cursorRow: UInt16,
          cursorCol: UInt16, cursorShape: CursorShape, scrollLeft: UInt16,
@@ -626,7 +645,9 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityLabel: String = "",
          accessibilityGeneration: UInt64 = 0,
          accessibilityCursor: GUIAccessibilityCursor? = nil,
-         accessibilitySelectionRanges: [GUIAccessibilityRange] = []) {
+         accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
+         hiddenRows: HiddenRowRanges? = nil) {
+        self.hiddenRows = hiddenRows
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -664,7 +685,9 @@ public struct GUIWindowRowsDelta: Sendable, Equatable {
          accessibilityLabel: String = "",
          accessibilityGeneration: UInt64 = 0,
          accessibilityCursor: GUIAccessibilityCursor? = nil,
-         accessibilitySelectionRanges: [GUIAccessibilityRange] = []) {
+         accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
+         hiddenRows: HiddenRowRanges? = nil) {
+        self.hiddenRows = hiddenRows
         self.windowId = windowId
         self.contentEpoch = contentEpoch
         self.cursorVisible = cursorVisible
@@ -730,6 +753,177 @@ public struct GUIRetainedRowKey: Hashable, Sendable {
     }
 }
 
+// MARK: - Hidden rows
+
+/// The rows of an unwrapped resident store that closed folds hide, and the projection between the store's two coordinate spaces.
+///
+/// An unwrapped resident store holds a row for every source line, including the lines a closed fold hides. The BEAM sends the hidden store-row ranges with each frame (section `0x0D`); the frontend never decides what a fold hides, it applies this list.
+///
+/// A *store index* is a row's position in the retained store. Wire row references (A2 splices, A9 semantics) use it, and so do row lookups. A *visible rank* is `store index - hidden rows before it`, defined only for a row that is not hidden. Every presentation quantity counts visible ranks: the committed anchor's position, a local scroll offset, scroll bounds, the scrollbar, the rows drawn for a viewport, a row's y position and the row a pointer hits.
+///
+/// Every query is a binary search over the ranges, so a change to the list costs nothing per row, whatever the size of the fold.
+public struct HiddenRowRanges: Sendable, Equatable {
+    /// First hidden store index of each range, ascending.
+    private let starts: [Int]
+    /// One past the last hidden store index of each range.
+    private let ends: [Int]
+    /// `hiddenBefore[i]` is the number of hidden rows in the ranges before range `i`; the last entry is the total.
+    private let hiddenBefore: [Int]
+    /// `visibleStarts[i]` is the visible rank of the first visible row after range `i`, equal to the number of visible rows before it.
+    private let visibleStarts: [Int]
+
+    /// A store with no hidden rows, where store index and visible rank are the same number.
+    public static let empty = HiddenRowRanges(starts: [], ends: [])
+
+    private init(starts: [Int], ends: [Int]) {
+        var hiddenBefore = [0]
+        hiddenBefore.reserveCapacity(starts.count + 1)
+        var visibleStarts: [Int] = []
+        visibleStarts.reserveCapacity(starts.count)
+        for (start, end) in zip(starts, ends) {
+            let hidden = hiddenBefore[hiddenBefore.count - 1]
+            visibleStarts.append(start - hidden)
+            hiddenBefore.append(hidden + end - start)
+        }
+        self.starts = starts
+        self.ends = ends
+        self.hiddenBefore = hiddenBefore
+        self.visibleStarts = visibleStarts
+    }
+
+    /// The list a frame carries, or nil when the list alone breaks the wire rules: ranges must be strictly ascending with at least one visible row between two ranges, each range must hold a row, and the first row of the store is never hidden.
+    ///
+    /// The store-size bound and the anchor check need the final store, so the frame transaction checks them (`fits(storeRowCount:)`).
+    public init?(ranges: [(startRow: UInt32, rowCount: UInt32)]) {
+        var starts: [Int] = []
+        var ends: [Int] = []
+        starts.reserveCapacity(ranges.count)
+        ends.reserveCapacity(ranges.count)
+        var previousEnd = 0
+        for range in ranges {
+            let start = Int(range.startRow)
+            let end = start + Int(range.rowCount)
+            guard range.rowCount >= 1, start >= 1, start > previousEnd else { return nil }
+            starts.append(start)
+            ends.append(end)
+            previousEnd = end
+        }
+        self.init(starts: starts, ends: ends)
+    }
+
+    /// Whether no row is hidden.
+    public var isEmpty: Bool { starts.isEmpty }
+
+    /// Total number of hidden rows.
+    public var hiddenRowCount: Int { hiddenBefore[hiddenBefore.count - 1] }
+
+    /// The hidden ranges as half-open store-index ranges, ascending.
+    public var storeRanges: [Range<Int>] { zip(starts, ends).map { $0..<$1 } }
+
+    /// Whether every range lies inside a store of `storeRowCount` rows.
+    public func fits(storeRowCount: Int) -> Bool {
+        (ends.last ?? 0) <= storeRowCount
+    }
+
+    /// Rows a store of `storeRowCount` rows shows: the store size less the hidden rows.
+    public func visibleRowCount(storeRowCount: Int) -> Int {
+        max(storeRowCount - hiddenRowCount, 0)
+    }
+
+    /// This list without the range `removed`, if it holds it, and with `added` hidden as well, if it is not empty. Both must keep the list's spacing: `added` may not touch another range or the store's first row.
+    public func replacing(_ removed: Range<Int>, with added: Range<Int>) -> HiddenRowRanges {
+        var ranges = storeRanges.filter { $0 != removed }
+        if !added.isEmpty {
+            ranges.append(added)
+            ranges.sort { $0.lowerBound < $1.lowerBound }
+        }
+        return HiddenRowRanges(starts: ranges.map(\.lowerBound), ends: ranges.map(\.upperBound))
+    }
+
+    /// Whether the row at `storeIndex` is hidden.
+    public func isHidden(storeIndex: Int) -> Bool {
+        let range = rangesStarting(atOrBefore: storeIndex)
+        return range > 0 && storeIndex < ends[range - 1]
+    }
+
+    /// The visible rank of the row at `storeIndex`, or nil when a fold hides it.
+    public func visibleRank(ofStoreIndex storeIndex: Int) -> Int? {
+        let range = rangesStarting(atOrBefore: storeIndex)
+        if range > 0 && storeIndex < ends[range - 1] { return nil }
+        return storeIndex - hiddenBefore[range]
+    }
+
+    /// The store index of the row shown at visible rank `rank`. A rank past the last visible row maps past the store's end by the same distance.
+    public func storeIndex(ofVisibleRank rank: Int) -> Int {
+        rank + hiddenBefore[rangesShowing(beforeOrAt: rank)]
+    }
+
+    /// The first row at or after `storeIndex` that is not hidden.
+    public func firstVisibleStoreIndex(atOrAfter storeIndex: Int) -> Int {
+        let range = rangesStarting(atOrBefore: storeIndex)
+        return range > 0 && storeIndex < ends[range - 1] ? ends[range - 1] : storeIndex
+    }
+
+    /// The last row at or before `storeIndex` that is not hidden. The first row is never hidden, so this is total for a non-negative index.
+    public func lastVisibleStoreIndex(atOrBefore storeIndex: Int) -> Int {
+        let range = rangesStarting(atOrBefore: storeIndex)
+        return range > 0 && storeIndex < ends[range - 1] ? starts[range - 1] - 1 : storeIndex
+    }
+
+    /// The runs of store indices that show the visible ranks `ranks`, in order. Hidden rows between the runs are skipped without being visited.
+    public func storeRuns(showingVisibleRanks ranks: Range<Int>) -> [Range<Int>] {
+        guard !ranks.isEmpty else { return [] }
+        var runs: [Range<Int>] = []
+        var remaining = ranks.count
+        var start = storeIndex(ofVisibleRank: ranks.lowerBound)
+        var next = rangesStarting(atOrBefore: start)
+        while remaining > 0 {
+            let end = next < starts.count ? min(starts[next], start + remaining) : start + remaining
+            runs.append(start..<end)
+            remaining -= end - start
+            guard next < starts.count else { break }
+            start = ends[next]
+            next += 1
+        }
+        return runs
+    }
+
+    /// Number of ranges that start at or before `storeIndex`.
+    private func rangesStarting(atOrBefore storeIndex: Int) -> Int {
+        Self.count(in: starts, atOrBelow: storeIndex)
+    }
+
+    /// Number of ranges whose following visible row has a rank at or before `rank`, which is the number of ranges a row at `rank` follows.
+    private func rangesShowing(beforeOrAt rank: Int) -> Int {
+        Self.count(in: visibleStarts, atOrBelow: rank)
+    }
+
+    /// Number of entries in ascending `values` that are at or below `value`.
+    private static func count(in values: [Int], atOrBelow value: Int) -> Int {
+        var low = 0
+        var high = values.count
+        while low < high {
+            let mid = (low + high) / 2
+            if values[mid] <= value { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+}
+
+/// Rows a window presents for a run of visible ranks, read by `GUIWindowContent.presentedRows(visibleRanks:)`.
+///
+/// Row `i` shows visible rank `visibleRanks.lowerBound + i` and lives at store index `storeIndices[i]`. The store indices skip the rows closed folds hide.
+public struct PresentedRows: Sendable {
+    /// Visible ranks the rows show, clamped to the store.
+    public let visibleRanks: Range<Int>
+    /// The rows in visible order, each carrying its current source line.
+    public let rows: [GUIVisualRow]
+    /// Store index of each row.
+    public let storeIndices: [Int]
+    /// Store work spent reading the rows.
+    public let counters: ResidentRowStoreCounters
+}
+
 // MARK: - Window content
 
 /// Complete semantic content for one editor window.
@@ -772,30 +966,180 @@ public final class GUIWindowContent: Sendable {
     public let paneGeometry: GUIPaneGeometry?
     public let cursorline: GUICursorline?
     public let scrollPresentation: GUIScrollPresentation?
-    /// Absolute visual anchor for wrapped residence. Nil for other modes or an invalid anchor.
-    public let wrappedResidentAnchor: Int?
+    /// Hidden store-row ranges of an unwrapped resident store. `.empty` for every other store, where store index and visible rank coincide.
+    public let hiddenRows: HiddenRowRanges
 
-    /// Row-store origin shared by rendering, pointer hits, and accessibility.
+    /// The kind of frame that last wrote this window's rows. It never reaches the wire; the frontend reads it to tell a row splice from a replacement.
+    public enum RowsUpdate: Sendable, Equatable {
+        /// A complete 0x80 window content.
+        case keyframe
+        /// An A1 or legacy A2 complete row snapshot.
+        case snapshot
+        /// An A2 row splice against the previous store.
+        case splices
+    }
+
+    /// The frame that last wrote this window's rows. An A0 cursor delta keeps the rows, so it keeps this value.
+    public let rowsUpdate: RowsUpdate
+
+    /// Rows the store presents: its size less the rows closed folds hide. Scroll bounds, the scrollbar and the rows drawn for a viewport count these.
+    public var presentationRowCount: Int { hiddenRows.visibleRowCount(storeRowCount: rowStore.count) }
+
+    /// Visible rank of the committed anchor in a resident store of either mode. Nil for a windowed store, an invalid anchor or an anchor a fold hides.
+    ///
+    /// Local scrolling in a resident store works in visible ranks, so this is the origin of every local top.
+    public let residentAnchorRank: Int?
+
+    /// The committed anchor's rank in a wrapped resident store. Paths that only wrapped residence takes gate on it. A wrapped store hides no rows, so its ranks are store indices too.
+    public var wrappedResidentAnchor: Int? {
+        rowStore.mode == .residentWrapped ? residentAnchorRank : nil
+    }
+
+    /// Visible rank of the committed origin, shared by rendering, pointer hits, and accessibility. Presentation row 0 is the row at this rank.
     public var presentationRowOrigin: Int {
         if rowStore.mode == .residentWrapped { return wrappedResidentAnchor ?? 0 }
         guard let presentation = scrollPresentation else { return 0 }
         let anchored = rowStore.lowerBound(bufferLine: presentation.anchorTop) + Int(presentation.anchorVisualRowOffset)
-        return anchored < rowStore.count ? anchored : rowStore.lowerBound(bufferLine: presentation.visibleStartLine)
+        let origin = anchored < rowStore.count ? anchored : rowStore.lowerBound(bufferLine: presentation.visibleStartLine)
+        // A committed anchor is never hidden; a fallback line may be, and then it presents from the row that shows before the fold, normally its header.
+        let shown = origin < rowStore.count ? hiddenRows.lastVisibleStoreIndex(atOrBefore: origin) : origin
+        return hiddenRows.visibleRank(ofStoreIndex: shown) ?? 0
     }
 
-    /// Last valid top when the complete wrapped document is resident.
-    public var wrappedResidentMaxTop: Int? {
-        guard rowStore.mode == .residentWrapped, let viewport = paneGeometry?.viewport else { return nil }
-        return max(Int(viewport.totalVisualRows) - Int(viewport.rows), 0)
+    /// Last visible rank a local scroll may bring to the top in a resident store.
+    ///
+    /// An unwrapped store may scroll past its end until its last visible row is at the top. A wrapped store stops when its last row reaches the bottom.
+    public var residentMaxTop: Int? {
+        guard let viewport = paneGeometry?.viewport else { return nil }
+        switch rowStore.mode {
+        case .windowed: return nil
+        case .resident: return max(presentationRowCount - 1, 0)
+        case .residentWrapped: return max(Int(viewport.totalVisualRows) - Int(viewport.rows), 0)
+        }
     }
 
-    private static func wrappedAnchor(in store: ResidentRowStore, presentation: GUIScrollPresentation?) -> Int? {
-        guard store.mode == .residentWrapped, let presentation, presentation.isWrapped else { return nil }
-        let line = presentation.anchorTop
-        let offset = Int(presentation.anchorVisualRowOffset)
+    /// Store index of a source anchor in this content's resident store, or nil for a windowed store or an anchor the store cannot place. The row at the index may be hidden.
+    public func residentStoreIndex(anchorLine line: UInt32, visualRowOffset offset: Int) -> Int? {
+        Self.residentStoreIndex(in: rowStore, line: line, offset: offset)
+    }
+
+    /// Visible rank of a source anchor in this content's resident store, or nil for a windowed store, an anchor the store cannot place, or an anchor a fold hides.
+    ///
+    /// Wheel reconciliation resolves both the previous and the new anchor in the new store, so a fold that opens or closes above the viewport is not read as scroll movement.
+    public func residentRank(anchorLine line: UInt32, visualRowOffset offset: Int) -> Int? {
+        residentStoreIndex(anchorLine: line, visualRowOffset: offset).flatMap { hiddenRows.visibleRank(ofStoreIndex: $0) }
+    }
+
+    /// The rows shown at the visible ranks `ranks`, clamped to the rows the store presents. It reads one bounded store range per visible run and never visits a hidden row.
+    public func presentedRows(visibleRanks ranks: Range<Int>) -> PresentedRows {
+        let count = presentationRowCount
+        let lower = min(max(ranks.lowerBound, 0), count)
+        let upper = min(max(ranks.upperBound, lower), count)
+        var rows: [GUIVisualRow] = []
+        var storeIndices: [Int] = []
+        rows.reserveCapacity(upper - lower)
+        storeIndices.reserveCapacity(upper - lower)
+        var counters = ResidentRowStoreCounters()
+        for run in hiddenRows.storeRuns(showingVisibleRanks: lower..<upper) {
+            let read = rowStore.rows(in: run)
+            rows.append(contentsOf: read.rows)
+            storeIndices.append(contentsOf: run)
+            counters = counters + read.counters
+        }
+        return PresentedRows(visibleRanks: lower..<upper, rows: rows, storeIndices: storeIndices, counters: counters)
+    }
+
+    /// The row shown at a presentation row, with its store index. `presentationRow` counts visible rows from the committed origin and includes any local scroll, so it may leave the committed viewport.
+    ///
+    /// The row's buffer line is its projected source line.
+    public func row(atPresentationRow presentationRow: Int) -> (storeIndex: Int, row: GUIVisualRow)? {
+        let storeIndex = hiddenRows.storeIndex(ofVisibleRank: presentationRowOrigin + presentationRow)
+        return rowStore.row(at: storeIndex).map { (storeIndex, $0) }
+    }
+
+    /// Where a scroll to a source line lands for a visible top rank in an unwrapped resident store: the visible rank of the first row of the rank's group and that group's line.
+    ///
+    /// The BEAM scrolls an unwrapped buffer by line, so a top on a group's later row snaps to the group's first row, which a scroll to its line commits exactly. A row whose line a closed fold hides, such as a row above the first line after the fold, snaps to the line that shows the fold, normally its header.
+    public func residentLineScrollTarget(nearRank rank: Int) -> (rank: Int, line: UInt32)? {
+        guard rowStore.mode == .resident, let row = rowStore.row(at: hiddenRows.storeIndex(ofVisibleRank: rank)),
+              let shown = shownCountRow(ofSourceLine: Int(row.bufLine)) else { return nil }
+        let groupStart = rowStore.lowerBound(bufferLine: shown.row.bufLine)
+        guard let groupRank = hiddenRows.visibleRank(ofStoreIndex: hiddenRows.firstVisibleStoreIndex(atOrAfter: groupStart)) else { return nil }
+        return (groupRank, shown.row.bufLine)
+    }
+
+    /// The source line whose drawn row shows `line`: the line itself, or when a closed fold hides its row, the line of the fold header. The cursor line's gutter highlight and its cursor diagnostic follow this line.
+    public func shownSourceLine(_ line: UInt32) -> UInt32 {
+        shownCountRow(ofSourceLine: Int(line))?.row.bufLine ?? line
+    }
+
+    /// The count-bearing row that shows source line `line`: the line's own row, or when a closed fold hides it, the count row of the row that shows just before the hidden range, normally the fold header. Nil for a line the store does not hold.
+    ///
+    /// It reads only the hidden-row list, so the frontend learns nothing about folds beyond the rows the BEAM hid.
+    public func shownCountRow(ofSourceLine line: Int) -> (storeIndex: Int, row: GUIVisualRow)? {
+        guard var group = rowStore.group(containingSourceLine: line) else { return nil }
+        if hiddenRows.isHidden(storeIndex: group.countRowRank) {
+            let before = hiddenRows.lastVisibleStoreIndex(atOrBefore: group.countRowRank)
+            guard let row = rowStore.row(at: before), let shown = rowStore.group(containingSourceLine: Int(row.bufLine)) else { return nil }
+            group = shown
+        }
+        return rowStore.row(at: group.countRowRank).map { (group.countRowRank, $0) }
+    }
+
+    private static func residentAnchor(in store: ResidentRowStore, hiddenRows: HiddenRowRanges, presentation: GUIScrollPresentation?) -> Int? {
+        guard let presentation else { return nil }
+        switch store.mode {
+        case .windowed:
+            return nil
+        case .resident:
+            guard !presentation.isWrapped else { return nil }
+        case .residentWrapped:
+            guard presentation.isWrapped else { return nil }
+        }
+        return residentStoreIndex(in: store, line: presentation.anchorTop, offset: Int(presentation.anchorVisualRowOffset))
+            .flatMap { hiddenRows.visibleRank(ofStoreIndex: $0) }
+    }
+
+    private static func residentStoreIndex(in store: ResidentRowStore, line: UInt32, offset: Int) -> Int? {
+        guard store.mode.isResident else { return nil }
         if store.isEmpty { return line == 0 && offset == 0 ? 0 : nil }
         return store.anchorRank(sourceLine: Int(line), visualRowOffset: offset)
     }
+    /// Whether this content is a valid final store, the check a frame transaction makes before it publishes a window. Every check reads cached totals or makes one tree descent, so no rows are scanned.
+    ///
+    /// The source-line counts must sum to the document's lines and the rows must match its visual rows, which counts every store row, hidden or not. A store with lines therefore has a count-bearing row. Every wrap continuation must follow its line, which also limits a leading run that stands for no line to virtual and block rows.
+    ///
+    /// The hidden-row ranges of an unwrapped store must lie inside the store and must not hide the committed anchor's row. The decoder already checked the list's own order and spacing.
+    public var residentGeometryIsValid: Bool {
+        let store = rowStore
+        guard let viewport = paneGeometry?.viewport,
+              store.count == Int(viewport.totalVisualRows),
+              store.sourceLineCount == Int(viewport.totalLines),
+              store.continuationsFollowTheirLines,
+              hiddenRows.fits(storeRowCount: store.count) else {
+            return false
+        }
+        switch store.mode {
+        case .windowed:
+            return hiddenRows.isEmpty
+        case .resident:
+            guard scrollPresentation?.isWrapped != true else { return false }
+            guard !store.isEmpty else { return true }
+            let line = scrollPresentation?.anchorTop ?? viewport.top
+            let offset = scrollPresentation.map { Int($0.anchorVisualRowOffset) } ?? Int(viewport.visualRowOffset)
+            guard let anchor = store.anchorRank(sourceLine: Int(line), visualRowOffset: offset) else { return false }
+            return !hiddenRows.isHidden(storeIndex: anchor)
+        case .residentWrapped:
+            guard hiddenRows.isEmpty, let scroll = scrollPresentation,
+                  scroll.belongsTo(windowId: windowId, contentEpoch: contentEpoch),
+                  viewport.top == scroll.anchorTop, viewport.visualRowOffset == UInt32(scroll.anchorVisualRowOffset),
+                  let anchor = wrappedResidentAnchor, let maxTop = residentMaxTop else {
+                return false
+            }
+            return anchor <= maxTop
+        }
+    }
+
     /// User-facing buffer identity for the pane's accessibility text area.
     public let accessibilityLabel: String
     /// BEAM-owned identity for the lifetime of the content presented by this pane ID.
@@ -823,6 +1167,7 @@ public final class GUIWindowContent: Sendable {
          accessibilityGeneration: UInt64 = 0,
          accessibilityCursor: GUIAccessibilityCursor? = nil,
          accessibilitySelectionRanges: [GUIAccessibilityRange] = [],
+         hiddenRows: HiddenRowRanges = .empty,
          residentLimit: FrameResourceWeight = FrameResourcePolicy.default.resident.weightPerWindow) throws {
         let rowWeight = try ResidentRowStore.weight(of: rows)
         let completeWeight = try Self.resourceWeight(
@@ -856,7 +1201,9 @@ public final class GUIWindowContent: Sendable {
         self.paneGeometry = paneGeometry
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
-        self.wrappedResidentAnchor = Self.wrappedAnchor(in: store, presentation: scrollPresentation)
+        self.hiddenRows = hiddenRows
+        self.rowsUpdate = .keyframe
+        self.residentAnchorRank = Self.residentAnchor(in: store, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
@@ -875,6 +1222,8 @@ public final class GUIWindowContent: Sendable {
          accessibilityLabel: String, accessibilityGeneration: UInt64,
          accessibilityCursor: GUIAccessibilityCursor?,
          accessibilitySelectionRanges: [GUIAccessibilityRange],
+         hiddenRows: HiddenRowRanges,
+         rowsUpdate: RowsUpdate,
          resourceWeight: FrameResourceWeight) {
         self.renderIdentity = renderIdentity
         self.windowId = windowId
@@ -895,7 +1244,9 @@ public final class GUIWindowContent: Sendable {
         self.paneGeometry = paneGeometry
         self.cursorline = cursorline
         self.scrollPresentation = scrollPresentation
-        self.wrappedResidentAnchor = Self.wrappedAnchor(in: rowStore, presentation: scrollPresentation)
+        self.hiddenRows = hiddenRows
+        self.rowsUpdate = rowsUpdate
+        self.residentAnchorRank = Self.residentAnchor(in: rowStore, hiddenRows: hiddenRows, presentation: scrollPresentation)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityGeneration = accessibilityGeneration
         self.accessibilityCursor = accessibilityCursor
@@ -919,10 +1270,33 @@ public final class GUIWindowContent: Sendable {
             accessibilityGeneration: accessibilityGeneration,
             accessibilityCursor: accessibilityCursor,
             accessibilitySelectionRanges: accessibilitySelectionRanges,
+            hiddenRows: hiddenRows,
+            rowsUpdate: rowsUpdate,
             resourceWeight: resourceWeight
         )
     }
 
+    /// The same rows and overlays with another hidden-row list, for a frontend-local presentation such as a fold that is still opening or closing. Nothing reads it as editor state.
+    public func presenting(hiddenRows presentedRows: HiddenRowRanges) -> GUIWindowContent {
+        GUIWindowContent(
+            windowId: windowId, fullRefresh: fullRefresh, contentEpoch: contentEpoch,
+            cursorVisible: cursorVisible, cursorRow: cursorRow, cursorCol: cursorCol,
+            cursorShape: cursorShape, scrollLeft: scrollLeft, rowStore: rowStore,
+            rowStoreOperationCounters: .init(), selection: selection,
+            searchMatches: searchMatches, diagnosticUnderlines: diagnosticUnderlines,
+            documentHighlights: documentHighlights, lineAnnotations: lineAnnotations,
+            paneGeometry: paneGeometry, cursorline: cursorline,
+            scrollPresentation: scrollPresentation, accessibilityLabel: accessibilityLabel,
+            accessibilityGeneration: accessibilityGeneration,
+            accessibilityCursor: accessibilityCursor,
+            accessibilitySelectionRanges: accessibilitySelectionRanges,
+            hiddenRows: presentedRows,
+            rowsUpdate: rowsUpdate,
+            resourceWeight: resourceWeight
+        )
+    }
+
+    /// Applies an A0 cursor delta. A0 carries no hidden-row section, so the retained list stays.
     public func applyingOverlayDelta(_ delta: GUIWindowOverlayDelta) -> GUIWindowContent? {
         guard delta.windowId == windowId, delta.contentEpoch == contentEpoch else {
             return nil
@@ -966,6 +1340,8 @@ public final class GUIWindowContent: Sendable {
                 GUIAccessibilityCursor(row: delta.cursorRow, utf16: $0)
             },
             accessibilitySelectionRanges: accessibilitySelectionRanges,
+            hiddenRows: hiddenRows,
+            rowsUpdate: rowsUpdate,
             resourceWeight: nextWeight
         )
     }
@@ -988,6 +1364,10 @@ public final class GUIWindowContent: Sendable {
         let effectiveStagingLimit = stagingLimit ?? FrameResourcePolicy.default.staging.weight
         guard delta.windowId == windowId, delta.contentEpoch == contentEpoch else {
             return .failure(.invalidRange(index: 0, removeCount: 0, rowCount: rowStore.count))
+        }
+        // Only an unwrapped resident store hides rows. A1 and A2 inherit the committed mode, so the section is checked here.
+        guard delta.hiddenRows == nil || rowStore.mode == .resident else {
+            return .failure(.hiddenRowsOutsideUnwrappedResidentStore)
         }
         if delta.rowSplices != nil {
             return applyingRowSplices(
@@ -1212,6 +1592,9 @@ public final class GUIWindowContent: Sendable {
             accessibilityGeneration: delta.accessibilityGeneration,
             accessibilityCursor: delta.accessibilityCursor,
             accessibilitySelectionRanges: delta.accessibilitySelectionRanges,
+            // An A1 or A2 frame names the complete list; an absent section means no hidden rows.
+            hiddenRows: delta.hiddenRows ?? .empty,
+            rowsUpdate: delta.rowSplices == nil ? .snapshot : .splices,
             resourceWeight: resultingWeight
         )
     }

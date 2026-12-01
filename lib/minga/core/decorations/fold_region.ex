@@ -25,7 +25,7 @@ defmodule Minga.Core.Decorations.FoldRegion do
   Placeholder render callback for a closed fold region.
 
   Receives (start_line, end_line, width) and returns styled segments.
-  When nil, the default placeholder "··· N lines" is used.
+  When nil, the header shows the default capsule and hidden-line count, " ⋯  N lines".
   """
   @type placeholder_fn ::
           (non_neg_integer(), non_neg_integer(), pos_integer() ->

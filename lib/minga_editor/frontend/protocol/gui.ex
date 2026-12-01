@@ -151,6 +151,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_agent_composer_queue Opcodes.gui_action_agent_composer_queue()
   @gui_action_agent_start_remedy Opcodes.gui_action_agent_start_remedy()
   @gui_action_tasks_drawer_action Opcodes.gui_action_tasks_drawer_action()
+  @gui_action_diagnostics_drawer_action Opcodes.gui_action_diagnostics_drawer_action()
   @gui_action_agent_notification_open Opcodes.gui_action_agent_notification_open()
   @gui_action_agent_open_question Opcodes.gui_action_agent_open_question()
   @gui_action_agent_stop_turn Opcodes.gui_action_agent_stop_turn()
@@ -289,6 +290,8 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
           | {:agent_open_question, pos_integer()}
           | {:agent_start_remedy, :retry | :set_up_provider}
           | {:tasks_drawer_action, row_id :: String.t(), action :: String.t()}
+          | {:diagnostics_drawer_action, pos_integer(),
+             MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow.action()}
           | {:agent_notification_open, alert :: <<_::128>>}
           | {:agent_stop_turn, {String.t(), String.t()}}
           | {:agent_continue_turn, {String.t(), String.t()}}
@@ -826,6 +829,20 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
       )
       when action_length > 0,
       do: {:ok, {:tasks_drawer_action, row_id, action}}
+
+  def decode_gui_action(@gui_action_diagnostics_drawer_action, <<offer::64, 0, 0::64>>)
+      when offer > 0,
+      do: {:ok, {:diagnostics_drawer_action, offer, :close}}
+
+  def decode_gui_action(@gui_action_diagnostics_drawer_action, <<offer::64, 1, row::64>>)
+      when offer > 0 and row > 0,
+      do: {:ok, {:diagnostics_drawer_action, offer, {:visit, row}}}
+
+  def decode_gui_action(@gui_action_diagnostics_drawer_action, <<offer::64, kind, 0::64>>)
+      when offer > 0 and kind in 2..4 do
+    command = elem({:lsp_restart, :tool_manage, :lsp_info}, kind - 2)
+    {:ok, {:diagnostics_drawer_action, offer, {:remedy, command}}}
+  end
 
   def decode_gui_action(@gui_action_agent_notification_open, <<alert::binary-size(16)>>),
     do: {:ok, {:agent_notification_open, alert}}

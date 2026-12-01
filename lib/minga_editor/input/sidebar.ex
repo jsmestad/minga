@@ -2,7 +2,7 @@ defmodule MingaEditor.Input.Sidebar do
   @moduledoc """
   Generic input handler for sidebars that do not provide a specialized input handler.
 
-  The focus tree routes mouse events with the sidebar id in the node ref. Keyboard and mouse actions then flow through `MingaEditor.Extension.Sidebar.dispatch_action/4`, which returns a new editor state synchronously and participates in the normal editor action pipeline.
+  The focus tree routes mouse events with the sidebar id in the node ref. Keyboard and mouse actions then flow through `MingaEditor.Extension.Sidebar.dispatch_action/5`, which returns a new editor state synchronously and participates in the normal editor action pipeline.
   """
 
   @behaviour MingaEditor.Input.Handler

@@ -54,6 +54,8 @@ Copy identity, ids, revisions, and opaque target tokens from one inspection resp
 
 Successful navigation prints the terminal receipt as JSON. Native editor targets normally finish as `ready`; picker activation finishes as `applied` because the BEAM-owned picker workflow is the terminal boundary.
 
+For actions over a match set, the receipt stays admitted while Minga resolves the captured results. It reports `applied` only after the action succeeds. A replaced picker reports `superseded`; a result that cannot be applied reports `rejected`.
+
 ```json
 {"type":"completed","receipt":{"kind":"focus_pane","outcome":"ready","result_code":"ready","target":{"requested_token":"761","token":"928","tab_id":2,"window_id":4},"evidence":{"boundary":"metal_drawable_completed","focus_ready":true}}}
 ```

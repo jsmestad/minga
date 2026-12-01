@@ -132,8 +132,8 @@ defmodule MingaEditor.ProjectHomeTest do
     assert notice_message(editor) =~ ~r/^Could not open .*lib: /
   end
 
-  test "a file argument that does not exist says so", ctx do
-    path = Path.join(ctx.root, "lib/new.ex")
+  test "a missing file argument opens an empty buffer and :w creates the file", ctx do
+    path = Path.join(ctx.root, "new.txt")
 
     editor =
       start_editor("",
@@ -143,7 +143,39 @@ defmodule MingaEditor.ProjectHomeTest do
         rendering: :disabled
       )
 
-    assert notice_message(editor) == "Could not open #{path}: no such file or directory"
+    buffer = active_window_buffer(editor)
+    assert Minga.Buffer.file_path(buffer) == path
+    assert Minga.Buffer.content(buffer) == ""
+    refute File.exists?(path)
+
+    send_keys_sync(editor, ":w<CR>")
+    assert File.read!(path) == ""
+  end
+
+  test ":e opens a missing path without creating it, then :w writes the edits", ctx do
+    path = Path.join(ctx.root, "new.txt")
+    editor = open_home(ctx)
+    send_keys_sync(editor, "1")
+
+    send_keys_sync(editor, ":e #{path}<CR>")
+    buffer = active_window_buffer(editor)
+    assert Minga.Buffer.file_path(buffer) == path
+    assert Minga.Buffer.content(buffer) == ""
+    refute File.exists?(path)
+
+    send_keys_sync(editor, "inew content<Esc>:w<CR>")
+    assert File.read!(path) == "new content"
+  end
+
+  test ":e reports a real open error without replacing the active buffer", ctx do
+    path = Path.join(ctx.root, "lib/a.ex/new.txt")
+    editor = open_home(ctx)
+    send_keys_sync(editor, "1")
+    buffer = active_window_buffer(editor)
+
+    send_keys_sync(editor, ":e #{path}<CR>")
+    assert active_window_buffer(editor) == buffer
+    assert notice_message(editor) =~ "Could not open #{path}"
   end
 
   for command <-

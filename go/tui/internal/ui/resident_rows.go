@@ -14,6 +14,9 @@ type residentRows struct {
 	root    *rowRope
 	locator *rowLocator
 	mode    rowStoreMode
+	// hidden is the BEAM's list of hidden store rows; only an unwrapped resident store has one.
+	// Every 0x80, A1 and A2 frame replaces it, and A0 leaves the store and its list alone.
+	hidden hiddenRows
 }
 
 type rowStoreMode byte
@@ -94,7 +97,43 @@ func checkStoreRow(row protocol.WindowRow, mode rowStoreMode) error {
 	if mode == residentMode && row.Kind == protocol.WindowRowWrapContinuation {
 		return fmt.Errorf("wrap continuation in an unwrapped resident store")
 	}
+	// An unwrapped resident store keeps a row for every line, so a fold header stands for its own line only.
+	if mode == residentMode && row.Kind == protocol.WindowRowFoldStart && row.SourceLines != 1 {
+		return fmt.Errorf("resident fold header standing for more than its own line")
+	}
 	return nil
+}
+
+// withHiddenRows installs the hidden list of a 0x80, A1 or A2 frame; an absent section installs an empty list.
+// The section is legal only on an unwrapped resident store, which a delta header cannot say, so the retained mode decides.
+func (s residentRows) withHiddenRows(window protocol.WindowContent) (residentRows, error) {
+	if window.HiddenRowsSet && s.mode != residentMode {
+		return s, fmt.Errorf("hidden rows outside an unwrapped resident store")
+	}
+	s.hidden = newHiddenRows(window.HiddenRows)
+	return s, nil
+}
+
+// visibleCount is the number of rows that show: the store rows less the hidden ones.
+func (s residentRows) visibleCount() int { return s.count() - s.hidden.hiddenCount() }
+
+// visibleRows returns up to count rows that show from a visible rank, with the store index of each.
+// It fetches each run of consecutive visible rows with one descent, so a hidden range costs nothing however long it is.
+func (s residentRows) visibleRows(rank, count int) ([]protocol.WindowRow, []int) {
+	rank = max(rank, 0)
+	count = min(count, s.visibleCount()-rank)
+	if count <= 0 {
+		return nil, nil
+	}
+	rows := make([]protocol.WindowRow, 0, count)
+	indices := make([]int, 0, count)
+	for _, run := range s.hidden.runs(rank, count) {
+		rows = append(rows, s.rangeRows(run.start, run.count)...)
+		for index := run.start; index < run.start+run.count; index++ {
+			indices = append(indices, index)
+		}
+	}
+	return rows, indices
 }
 
 func buildRope(nodes []*rowRope) *rowRope {
@@ -272,7 +311,7 @@ func (s residentRows) lineCount() int {
 	return s.root.lines
 }
 
-// locate returns the row at a rank of a complete store with its current source line, and the line the next group starts at.
+// locate returns the row at a store index of a complete store with its current source line, and the line the next group starts at.
 func (s residentRows) locate(index int) (protocol.WindowRow, int, int) {
 	node, lines, tail := s.root, 0, 0
 	for node.rows == nil {
@@ -298,7 +337,7 @@ func (s residentRows) locate(index int) (protocol.WindowRow, int, int) {
 }
 
 // lineRow finds the count-bearing row of the group that holds a source line below lineCount.
-// It returns the row's rank, the group's first source line and the group's count.
+// It returns the row's store index, the group's first source line and the group's count.
 func (s residentRows) lineRow(line int) (rank, first, count int) {
 	node := s.root
 	for node.rows == nil {
@@ -321,7 +360,7 @@ func (s residentRows) lineRow(line int) (rank, first, count int) {
 	panic("inconsistent resident source-line count")
 }
 
-// lineCountRank returns the rank of the count-bearing row of a source line's group.
+// lineCountRank returns the store index of the count-bearing row of a source line's group.
 // A line at or past lineCount returns the end sentinel count().
 func (s residentRows) lineCountRank(line int) int {
 	if line < 0 || line >= s.lineCount() {
@@ -331,7 +370,7 @@ func (s residentRows) lineCountRank(line int) int {
 	return rank
 }
 
-// lineGroupStart returns the first rank of a source line's group.
+// lineGroupStart returns the first store index of a source line's group.
 // Line 0's group also owns a leading run of rows that stand for no line.
 // A line at or past lineCount returns the end sentinel count().
 func (s residentRows) lineGroupStart(line int) int {
@@ -345,7 +384,25 @@ func (s residentRows) lineGroupStart(line int) int {
 	return rank
 }
 
-// anchorRank translates the committed logical top and its visual-row offset to an absolute rank without borrowing rows from the next group.
+// shownLine returns the source line whose row presents a line.
+// A line shows on its group's count-bearing row, so a line inside a wrapped store's fold shows on the fold header.
+// A line whose row is in the hidden list shows on the last row that shows before its range, the way an unwrapped closed fold shows on its header.
+// A windowed store, or a line outside the store, returns the line unchanged.
+func (s residentRows) shownLine(line int) int {
+	if !s.complete() || line < 0 || line >= s.lineCount() {
+		return line
+	}
+	index, first, _ := s.lineRow(line)
+	start, hidden := s.hidden.rangeStart(index)
+	if !hidden {
+		return first
+	}
+	row, _ := s.get(start - 1)
+	return int(row.BufferLine)
+}
+
+// anchorRank translates the committed logical top and its visual-row offset to a store index without borrowing rows from the next group.
+// Only a wrapped store, which hides no rows, uses it as a presentation rank.
 func (s residentRows) anchorRank(scroll protocol.ScrollPresentation) (int, bool) {
 	line, offset := int(scroll.AnchorTop), int(scroll.AnchorVisualRowOffset)
 	if s.count() == 0 {
@@ -383,9 +440,16 @@ func (s residentRows) validateComplete(window protocol.WindowContent) error {
 	if s.root != nil && (s.root.firstKind == protocol.WindowRowWrapContinuation || s.root.orphans > 0) {
 		return fmt.Errorf("wrap continuation without a source row")
 	}
+	if err := s.hidden.validate(s.count()); err != nil {
+		return err
+	}
 	if s.mode == residentMode {
-		if _, ok := s.anchorRank(window.Scroll); !ok {
+		anchor, ok := s.anchorRank(window.Scroll)
+		if !ok {
 			return fmt.Errorf("resident anchor outside the store")
+		}
+		if s.hidden.hidden(anchor) {
+			return fmt.Errorf("resident anchor on a hidden row")
 		}
 	}
 	return nil
@@ -408,7 +472,7 @@ func (s residentRows) lowerBoundBufferLine(line uint32) int {
 	return low
 }
 
-// get returns the row at a rank.
+// get returns the row at a store index.
 // A complete store projects its current source line; its retained BufferLine may predate a structural splice.
 func (s residentRows) get(index int) (protocol.WindowRow, bool) {
 	if !s.complete() {

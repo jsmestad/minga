@@ -77,6 +77,7 @@ defmodule MingaEditor.UI.PickerTest do
       assert Picker.count(picker) == @result_limit
       assert Picker.total(picker) == 5_000
       assert Picker.selected_item(picker) != nil
+      assert Picker.match_count(picker) == 5_000
     end
 
     test "empty query on a huge set is also bounded" do
@@ -85,6 +86,7 @@ defmodule MingaEditor.UI.PickerTest do
 
       assert Picker.count(picker) == @result_limit
       assert Picker.total(picker) == 5_000
+      assert Picker.match_count(picker) == 5_000
     end
 
     test "small sets are unaffected (full list shown)" do
@@ -92,6 +94,18 @@ defmodule MingaEditor.UI.PickerTest do
       picker = Picker.new(items) |> Picker.filter("thing")
 
       assert Picker.count(picker) == 10
+    end
+
+    test "an explicit batch reaches matching items outside the bounded list, but never nonmatches" do
+      matching = for i <- 1..220, do: %Item{id: i, label: "file_#{i}.ex"}
+      other = %Item{id: :unrelated, label: "readme.md"}
+      picker = Picker.new([other | matching]) |> Picker.filter("file_")
+      full = Picker.new([other | matching], results: :all) |> Picker.filter("file_")
+
+      assert Picker.count(picker) == @result_limit
+      assert Picker.match_count(picker) == 220
+      assert Enum.map(Picker.all_matches(picker), & &1.id) == Enum.map(full.filtered, & &1.id)
+      refute Enum.any?(Picker.all_matches(picker), &(&1.id == :unrelated))
     end
 
     test "match positions are attached to filtered winners only" do

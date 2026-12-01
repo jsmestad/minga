@@ -26,40 +26,6 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
     :ok
   end
 
-  test "on_bulk_select opens all marked project-relative files", %{tmp_dir: tmp_dir} do
-    project = Path.join(tmp_dir, "bulk_project_#{:erlang.unique_integer([:positive])}")
-    lib = Path.join(project, "lib")
-    File.mkdir_p!(lib)
-    File.write!(Path.join(lib, "one.ex"), "one")
-    File.write!(Path.join(lib, "two.ex"), "two")
-
-    {:ok, root} = Root.directory(project)
-    activation_id = activate_project!(root).activation_id
-
-    state =
-      TestHelpers.base_state(content: "initial")
-      |> set_file_tree(%FileTree{project_root: project})
-
-    initial_pids = state.workspace.buffers.list
-
-    state =
-      FileSource.on_bulk_select(
-        [
-          %Item{id: candidate!(root, "lib/one.ex", activation_id), label: "one.ex"},
-          %Item{id: candidate!(root, "lib/two.ex", activation_id), label: "two.ex"}
-        ],
-        state
-      )
-
-    paths = Enum.map(state.workspace.buffers.list, &Minga.Buffer.file_path/1)
-    new_pids = Enum.reject(state.workspace.buffers.list, &Enum.member?(initial_pids, &1))
-    on_exit(fn -> Enum.each(new_pids, &stop_pid/1) end)
-
-    assert Path.join(lib, "one.ex") in paths
-    assert Path.join(lib, "two.ex") in paths
-    assert Minga.Buffer.file_path(state.workspace.buffers.active) == Path.join(lib, "two.ex")
-  end
-
   test "no-workspace picker returns no candidates without a cwd fallback" do
     context =
       TestHelpers.base_state(content: "loose file")
@@ -238,15 +204,6 @@ defmodule MingaEditor.UI.Picker.FileSourceAsyncTest do
     assert FileSource.actions(item) == [{"Open", :open}]
     assert FileSource.on_action(:delete, item, state) == state
     assert File.read!(path) == bytes
-  end
-
-  test "bulk actions expose open all marked", %{tmp_dir: tmp_dir} do
-    File.mkdir_p!(tmp_dir)
-    {:ok, root} = Root.directory(tmp_dir)
-
-    assert FileSource.bulk_actions([
-             %Item{id: candidate!(root, "lib/one.ex"), label: "one.ex"}
-           ]) == [{"Open all marked", :open_marked}]
   end
 
   describe "enrich/1" do

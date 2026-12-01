@@ -12,6 +12,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   alias Minga.Distribution.Events.NodeDisconnectedEvent
   alias Minga.Events
   alias Minga.FileWatcher.ReadyEvent
+  alias Minga.LSP.DocumentSyncedEvent
   alias Minga.Mode.ExtensionConfirmState
   alias MingaAgent.InferenceRoute.StatusChangedEvent
   alias MingaAgent.Session.ConnectionSnapshot
@@ -29,6 +30,7 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   alias MingaEditor.Remote.EventReplay
   alias MingaEditor.Remote.SessionClient
   alias MingaEditor.Renderer
+  alias MingaEditor.SemanticTokenSync
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
@@ -75,6 +77,12 @@ defmodule MingaEditor.Handlers.EventDispatcher do
   def dispatch(state, event, _payload, msg) when event in @file_events,
     do: FileEventHandler.dispatch(state, msg)
 
+  def dispatch(state, :buffer_syntax_changed, %Events.BufferSyntaxEvent{}, msg),
+    do: MingaEditor.Handlers.HighlightHandler.dispatch(state, msg)
+
+  def dispatch(state, :buffer_conceals_changed, %Events.BufferConcealsChangedEvent{}, msg),
+    do: MingaEditor.Handlers.HighlightHandler.dispatch(state, msg)
+
   def dispatch(state, :file_watcher_ready, %ReadyEvent{watcher: watcher}, _msg),
     do: FileWatcherHelpers.restore_authority(state, watcher)
 
@@ -111,6 +119,16 @@ defmodule MingaEditor.Handlers.EventDispatcher do
     new_lsp = LSPState.update_server_status(state.lsp, name, status)
     state = %{state | lsp: new_lsp}
     if new_lsp.status != old_status, do: MingaEditor.schedule_render(state, 16), else: state
+  end
+
+  # A language server's copy of a buffer's document advanced: its semantic tokens can be requested for that text.
+  # Dropped tokens need a frame; a request does not.
+  def dispatch(state, :lsp_document_synced, %DocumentSyncedEvent{} = event, _msg) do
+    next = SemanticTokenSync.document_synced(state, event)
+
+    if next.lsp.semantic_token_revisions == state.lsp.semantic_token_revisions,
+      do: next,
+      else: MingaEditor.schedule_render(next, 16)
   end
 
   def dispatch(

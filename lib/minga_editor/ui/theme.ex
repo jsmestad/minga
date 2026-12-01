@@ -685,6 +685,25 @@ defmodule MingaEditor.UI.Theme do
     end
   end
 
+  @typedoc "The colours a closed fold's header draws its capsule and hidden-line count in."
+  @type fold_summary_colors :: %{capsule_fg: color(), capsule_bg: color(), count_fg: color()}
+
+  @doc """
+  Returns the colours of a closed fold's capsule and count.
+
+  The capsule's ellipsis is primary text on muted text mixed over the editor background at 30%, a tint derived like `:minga_shade`, so every theme gets one without a slot of its own. The count is muted text.
+  """
+  @spec fold_summary_colors(t()) :: fold_summary_colors()
+  def fold_summary_colors(%__MODULE__{} = theme) do
+    muted = role_color(theme, :text_muted)
+
+    %{
+      capsule_fg: role_color(theme, :text),
+      capsule_bg: mix_color(muted, role_color(theme, :surface), 30),
+      count_fg: muted
+    }
+  end
+
   @doc "Returns the colour a theme gives a design-token state, through the state's colour role."
   @spec state_color(t(), Tokens.state_id()) :: color()
   def state_color(%__MODULE__{} = theme, state) do

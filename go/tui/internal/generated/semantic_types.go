@@ -136,9 +136,10 @@ const (
 type PickerKeyPreview uint8
 
 const (
-	PickerKeyPreviewNone     PickerKeyPreview = 0
-	PickerKeyPreviewNext     PickerKeyPreview = 1
-	PickerKeyPreviewPrevious PickerKeyPreview = 2
+	PickerKeyPreviewNone       PickerKeyPreview = 0
+	PickerKeyPreviewNext       PickerKeyPreview = 1
+	PickerKeyPreviewPrevious   PickerKeyPreview = 2
+	PickerKeyPreviewCompletion PickerKeyPreview = 3
 )
 
 // PickerStatusTone is a generated enum (repr u8).
@@ -281,6 +282,11 @@ type DiagnosticRange struct {
 	EndRow   uint16
 	EndCol   uint16
 	Severity uint8
+}
+
+type HiddenRowRange struct {
+	StartRow uint32
+	RowCount uint32
 }
 
 type AccessibilityRange struct {
@@ -473,6 +479,14 @@ type TasksDrawerHint struct {
 	Label string
 }
 
+type DiagnosticsDrawerRow struct {
+	ID       uint64
+	Severity uint8
+	Message  string
+	Location string
+	Producer string
+}
+
 type TasksDrawerLine struct {
 	Text string
 }
@@ -571,6 +585,7 @@ const (
 	SpanSize                 = 13
 	SearchMatchSize          = 7
 	DiagnosticRangeSize      = 9
+	HiddenRowRangeSize       = 8
 	AccessibilityRangeSize   = 10
 	DocumentHighlightSize    = 9
 	HitRegionSize            = 11
@@ -822,7 +837,6 @@ type GuiPickerHeader struct {
 	TotalCount           uint16
 	HasPreview           uint8
 	Title                string
-	MarkedCount          uint16
 	ActivationGeneration uint32
 	ListRevision         uint32
 }
@@ -1029,6 +1043,17 @@ type GuiTasksDrawerFields struct {
 	Prompt     string
 	HasEmpty   uint8
 	Empty      EmptyList
+}
+
+type GuiDiagnosticsDrawerFields struct {
+	Offer       uint64
+	Focused     uint8
+	SelectedID  uint64
+	Title       string
+	Hints       []TasksDrawerHint
+	Empty       EmptyList
+	ReplaceRows uint8
+	Rows        []DiagnosticsDrawerRow
 }
 
 type GuiAgentQueueFields struct {

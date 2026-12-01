@@ -1,6 +1,7 @@
 defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Buffer
   alias Minga.Frontend.Adapter.GUI.PickerEncoder
   alias Minga.Language.Highlight.Span
@@ -41,7 +42,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
 
     assert {:ok, [earlier | retained] = items, _meta} = AgentHistorySource.async_fetch(context)
     assert earlier.label == "Earlier retained messages"
-    assert length(retained) == 24
+    assert Enum.count(retained) == 24
 
     picker =
       items
@@ -54,7 +55,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       |> build_context()
       |> PickerBuilder.build()
 
-    assert length(model.items) == 25
+    assert Enum.count(model.items) == 25
     assert [[{preview, _, false}], [{notice, _, false}]] = model.preview_lines
     assert String.valid?(preview)
     assert String.starts_with?(text, preview)
@@ -81,7 +82,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
     model =
       picker |> picker_modal(source, "", :ready) |> build_context() |> PickerBuilder.build()
 
-    assert length(model.items) == 100
+    assert Enum.count(model.items) == 100
     assert is_binary(PickerEncoder.encode_command(model))
 
     searched = PickerState.filter(picker, path)
@@ -141,8 +142,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
         filtered: [item],
         title: "Find",
         query: "o",
-        selected: 0,
-        marked: %{"one" => true}
+        selected: 0
       }
 
       modal =
@@ -163,18 +163,17 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       assert model.selected_index == 0
       assert model.filtered_count == 1
       assert model.total_count == 2
-      assert model.marked_count == 1
       assert model.has_preview?
       assert model.mode_prefix == ">"
       assert model.load_status == :loading
 
-      # The builder emits wire-shaped item maps: flags packs marked (bit 1) and active (bit 3), the
+      # The builder emits wire-shaped item maps: bit 3 marks the current value, the
       # status chip flattens into text and tone, description/annotation default to "", icon_color
       # defaults to 0, and match_positions are preserved exactly.
       assert [
                %{
                  icon_color: 0x123456,
-                 flags: 0b1010,
+                 flags: 0b1000,
                  label: "One",
                  description: "First result",
                  annotation: "enter",
@@ -257,7 +256,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
 
     test "disk preview preserves CRLF text and the empty 50th row" do
       rows = ["é\r" | List.duplicate("middle", 48)] ++ [""]
-      path = temp_file!(Enum.join(rows ++ ["not previewed"], "\n"))
+      path = temp_file!(Enum.join([rows, ["not previewed"]] |> List.flatten(), "\n"))
 
       model = path |> file_picker_modal() |> build_context() |> PickerBuilder.build()
 
@@ -284,7 +283,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       highlight =
         Highlight.new(%{"keyword" => [fg: 0x123456, bold: true]})
         |> Highlight.put_names(["keyword"])
-        |> Highlight.put_spans(1, [Span.new(4, 5, 0)])
+        |> HighlightFixture.with_spans([Span.new(4, 5, 0)], Enum.join(lines, "\n"))
 
       state = TestHelpers.base_state(port_manager: nil)
       buffers = Buffers.add_background(state.workspace.buffers, buffer)
@@ -298,12 +297,11 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
 
       model = path |> file_picker_modal() |> build_context(state) |> PickerBuilder.build()
 
-      assert length(model.preview_lines) == 50
-
-      assert [[{"é\r", 0xCCCCCC, false}], [{"x", 0x123456, true}], [{^long_line, _, false}] | _] =
-               model.preview_lines
-
-      assert List.last(model.preview_lines) == [{"", 0xCCCCCC, false}]
+      assert model.preview_lines ==
+               Enum.map(Enum.take(lines, 50), fn
+                 "x" -> [{"x", 0x123456, true}]
+                 text -> [{text, 0xCCCCCC, false}]
+               end)
     end
 
     test "an empty source preview does not fall back to disk" do
@@ -398,7 +396,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
                {0xF700, 0} => :previous,
                {13, 0} => :none,
                {27, 0} => :none,
-               {9, 0} => :none,
+               {9, 0} => :completion,
                {57_362, 0} => :none,
                {57_363, 0} => :none,
                {?., @ctrl} => :none
@@ -438,7 +436,7 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
       refute movement_model(state).enter_selects?
     end
 
-    test "every projected move resolves to that move and all other commands have no preview" do
+    test "key previews and the completion fence follow the resolved commands" do
       keymap = start_supervised!({Minga.Keymap.Active, name: nil})
       Minga.Keymap.Active.bind(keymap, {:picker, :insert}, "C-n", :picker_next, "Next")
       model = movement_model(state_with_keymap(keymap))
@@ -455,7 +453,8 @@ defmodule MingaEditor.RenderModel.UI.PickerBuilderTest do
         case key.preview do
           :next -> assert command == :picker_next
           :previous -> assert command == :picker_prev
-          :none -> refute command in [:picker_next, :picker_prev]
+          :completion -> assert command == :picker_complete
+          :none -> refute command in [:picker_next, :picker_prev, :picker_complete]
         end
       end
     end

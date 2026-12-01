@@ -298,7 +298,7 @@ exits = [
   { key = "]h", click = "twist head", to = "minga.review.in_file" },
   { key = "]h K", click = "rest the pointer on a Minga line", to = "minga.hover.attribution" },
   { key = "SPC ,", click = "title bar file name", to = "files.switcher" },
-  { key = "SPC c x", click = "modeline diagnostics segment", to = "code.diagnostics.list" },
+  { key = "SPC c x", click = "mode pill › Code › List diagnostics (macOS: also the menu bar)", to = "code.diagnostics.none" },
   { key = "SPC o t", click = "mode pill › Open › Terminal (macOS: also the menu bar)", to = "terminal.drawer" },
 ]
 notes = "Same resting view as edit.plain with Minga's twist, cursor tag and modeline segments. Which-key is clickable on both frontends: the mode pill opens it, every row presses its key and the breadcrumb goes back up, so every leader action is a few clicks away (the macOS menu bar mirrors the same groups)."
@@ -336,7 +336,7 @@ exits = [
   { key = "SPC c r", click = "mode pill › Code › Rename symbol (macOS: also the menu bar)", to = "code.rename" },
   { key = "SPC c D", click = "mode pill › Code › References (macOS: also the menu bar)", to = "code.references" },
   { key = "SPC c h", click = "mode pill › Code › Call hierarchy (macOS: also the menu bar)", to = "code.call_hierarchy" },
-  { key = "SPC c x", click = "modeline diagnostics segment", to = "code.diagnostics.list" },
+  { key = "SPC c x", click = "mode pill › Code › List diagnostics (macOS: also the menu bar)", to = "code.diagnostics.none" },
   { key = "SPC g g", click = "modeline git segment", to = "git.status" },
   { key = "SPC g B", click = "mode pill › Git › Blame for the current line or file (macOS: also the menu bar)", to = "git.blame" },
   { key = "SPC s u", click = "mode pill › Search › Edit timeline (macOS: also the menu bar)", to = "edit.timeline" },
@@ -706,7 +706,7 @@ transient = true
 list = true
 empty_state = "code.diagnostics.none"
 exits = [
-  { key = "↩", click = "row", to = "edit.plain" },
+  { key = "↩", click = "row", to = "code.diagnostics.in_file" },
   { key = "q", click = "close", to = "edit.plain" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
@@ -1536,10 +1536,9 @@ boards = { macos = "V3NeedsYou.dc.html", tui = "V41TuiTerminalPowers.dc.html" }
 reached_by = "Minga needs you while the app is in the background"
 outside_app = true
 exits = [
-  { key = "", click = "Approve", to = "minga.tasks.working" },
   { key = "", click = "notification body", to = "minga.tasks.needs_you" },
 ]
-notes = "Not an in-app screen; reachability comes from Minga's state, not a key. macOS board predates V4.1."
+notes = "A task that starts needing an answer can raise a notification while Minga is in the background. The macOS notification opens the associated task without answering it. Approve and Deny stay inside Minga. Terminal notifications depend on the terminal's capabilities."
 
 [[scenario]]
 id = "minga.context_bar"
@@ -1773,6 +1772,7 @@ list = true
 empty_state = "files.switcher.no_match"
 exits = [
   { key = "↩", click = "row", to = "edit.plain" },
+  { key = "⌃. E", click = "right-click a row, then Export to a buffer", to = "files.file_list", note = "export the current matches" },
   { key = "esc", click = "click outside", to = "edit.plain" },
 ]
 
@@ -2271,7 +2271,6 @@ exits = [
   { key = "n", click = "Reject", to = "edit.plain", note = "the last pending change is decided; Reject is never preselected" },
   { key = "l", click = "Copy file:line link", to = "minga.review.in_file" },
   { key = "a", click = "Ask Minga about this", to = "minga.inline_ask" },
-  { key = "E", click = "Export to a buffer", to = "files.file_list", note = "in pickers: export the matches" },
   { key = "typing", click = "click the filter field, then type", to = "minga.act_menu.filtered" },
   { key = "esc", click = "click outside", to = "minga.review.in_file" },
 ]
@@ -2338,4 +2337,5 @@ exits = [
   { key = "g.", click = "right-click", to = "minga.act_menu", note = "acts on the row or the selection" },
   { key = "↩", click = "a row", to = "edit.plain" },
   { key = "q", click = "close", to = "edit.plain" },
+  { key = "esc", click = "close", to = "edit.plain" },
 ]

@@ -2,7 +2,7 @@ defmodule Minga.Parser.BufferConfig do
   @moduledoc """
   Inert parser configuration resolved before a buffer is registered.
 
-  Query text is data rather than callbacks so `Minga.Parser.Manager` can own parser setup, restart, and resynchronization without depending on editor code.
+  Query text is data rather than callbacks so `Minga.Parser.Worker` can own parser setup, restart, and resynchronization without depending on editor code.
   """
 
   @enforce_keys [:language]

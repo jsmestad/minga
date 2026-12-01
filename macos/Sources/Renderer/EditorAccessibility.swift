@@ -135,15 +135,13 @@ struct EditorAccessibilityProjection: Sendable {
             height: CGFloat(geometry.textRect.height) * cellHeight
         )
         let offset = localTransform?.windowId == surface.windowId ? localTransform?.offset ?? .zero : .zero
-        let baseRange = surface.visibleRowRange
+        // Rows are chosen and placed by visible rank; each keeps its store index as its absolute row.
+        let baseRange = surface.visibleRanks
         let paneFrame = promptTransform.map { $0.rect(sourceFrame) } ?? sourceFrame
         let rowOffset = offset.y / max(cellHeight, 1)
         let localLower = Int(floor(CGFloat(baseRange.lowerBound) + rowOffset))
         let localUpper = Int(ceil(CGFloat(baseRange.upperBound) + rowOffset))
-        let candidateLower = min(max(0, localLower - 1), content.rowStore.count)
-        let candidateUpper = min(max(localUpper + 1, candidateLower), content.rowStore.count)
-        let candidateRange = candidateLower..<candidateUpper
-        let resident = content.rowStore.rows(in: candidateRange)
+        let resident = content.presentedRows(visibleRanks: (localLower - 1)..<max(localUpper + 1, localLower - 1))
         let textOriginX = sourceFrame.minX + (promptTransform?.offset.x ?? 0) - CGFloat(content.scrollLeft) * cellWidth - offset.x
         let clipStart = Int(floor((paneFrame.minX - textOriginX) / max(cellWidth, 1)))
         let clipEnd = Int(ceil((paneFrame.maxX - textOriginX) / max(cellWidth, 1)))
@@ -162,8 +160,8 @@ struct EditorAccessibilityProjection: Sendable {
         var pending: [PendingRow] = []
         pending.reserveCapacity(Int(geometry.viewport.rows))
         for (offsetIndex, row) in resident.rows.enumerated() {
-            let residentIndex = candidateRange.lowerBound + offsetIndex
-            let viewportRow = residentIndex - baseRange.lowerBound
+            let residentIndex = resident.storeIndices[offsetIndex]
+            let viewportRow = resident.visibleRanks.lowerBound + offsetIndex - baseRange.lowerBound
             let y = sourceFrame.minY + (promptTransform?.offset.y ?? 0) + CGFloat(viewportRow) * cellHeight - offset.y
             guard y < paneFrame.maxY, y + cellHeight > paneFrame.minY else { continue }
             let map = GUIDisplayColumnMap(row.text, limitedTo: max(clipStart, 0)..<max(clipEnd, 0))
@@ -179,7 +177,7 @@ struct EditorAccessibilityProjection: Sendable {
                 viewportRow: viewportRow,
                 text: text,
                 bufferLine: row.bufLine,
-                isSourceText: row.rowType == .normal || row.rowType == .wrapContinuation,
+                isSourceText: row.showsSourceText,
                 sourceDisplayRange: sourceStart..<sourceEnd,
                 sourceMap: map,
                 exposedUTF16Range: exposedUTF16,

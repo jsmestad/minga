@@ -1188,6 +1188,9 @@ final class CommandDispatcher {
         case .guiTasksDrawer(let drawer):
             guiState.tasksDrawerState.update(drawer)
 
+        case .guiDiagnosticsDrawer(let drawer):
+            guiState.diagnosticsDrawerState.update(drawer)
+
         case .guiTheme(let slots):
             guiState.replaceTheme(slots: slots)
             let tc = guiState.themeColors
@@ -1297,9 +1300,9 @@ final class CommandDispatcher {
                 effects.append(.application(.needsYouCountChanged(update.needsYouCount)))
             }
 
-        case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
+        case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
             if visible {
-                guiState.pickerState.update(visible: true, selectedIndex: selectedIndex, filteredCount: filteredCount, totalCount: totalCount, markedCount: markedCount, title: title, query: query, hasPreview: hasPreview, rawItems: items, modePrefix: modePrefix, loadStatus: loadStatus, queryGeneration: queryGeneration, acknowledgedQueryEditSeq: acknowledgedQueryEditSeq, activationGeneration: activationGeneration, listRevision: listRevision, empty: empty, listKeys: listKeys, keys: keys, enterSelects: enterSelects, hints: hints)
+                guiState.pickerState.update(visible: true, selectedIndex: selectedIndex, filteredCount: filteredCount, totalCount: totalCount, title: title, query: query, hasPreview: hasPreview, rawItems: items, modePrefix: modePrefix, loadStatus: loadStatus, queryGeneration: queryGeneration, acknowledgedQueryEditSeq: acknowledgedQueryEditSeq, activationGeneration: activationGeneration, listRevision: listRevision, empty: empty, listKeys: listKeys, keys: keys, enterSelects: enterSelects, hints: hints)
             } else {
                 guiState.pickerState.hide()
             }

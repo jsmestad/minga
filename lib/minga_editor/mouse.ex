@@ -35,6 +35,7 @@ defmodule MingaEditor.Mouse do
   alias Minga.Editing.Scroll
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.View.Preview
+  alias MingaEditor.BufferDecorations
   alias MingaEditor.FocusTree.Node, as: FocusNode
   alias MingaEditor.Layout
   alias MingaEditor.Layout.SurfaceRegistry
@@ -42,6 +43,7 @@ defmodule MingaEditor.Mouse do
   alias MingaEditor.Mouse.HitTest
   alias MingaEditor.Mouse.Target.Buffer, as: BufferTarget
   alias MingaEditor.Mouse.Target.Text, as: TextTarget
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Mouse.TextEvent
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
@@ -88,8 +90,24 @@ defmodule MingaEditor.Mouse do
           MingaEditor.Renderer.TextPresentation.target() | nil
         ) ::
           state()
-  def handle_text_event(state, %TextEvent{button: :left, event_type: :release}, _target) do
-    handle(state, 0, 0, :left, 0, :release, 1)
+  def handle_text_event(
+        state,
+        %TextEvent{button: :left, event_type: :press, mods: 0} = event,
+        {:fold_capsule, %TextTarget{} = target}
+      ),
+      do: press_fold_capsule(state, event, target)
+
+  # Every other pointer event on the capsule acts on the end of the header's line, as it did before the capsule.
+  def handle_text_event(state, %TextEvent{} = event, {:fold_capsule, %TextTarget{} = target}),
+    do: handle_text_event(state, event, target)
+
+  def handle_text_event(
+        state,
+        %TextEvent{button: :left, event_type: :release, mods: mods},
+        target
+      ) do
+    released = handle(state, 0, 0, :left, 0, :release, 1)
+    visit_clicked_result(state, released, target, mods)
   end
 
   def handle_text_event(state, %TextEvent{event_type: :motion, anchor: {_, _}}, nil),
@@ -123,8 +141,110 @@ defmodule MingaEditor.Mouse do
       else: state
   end
 
+  def handle_text_event(state, %TextEvent{event_type: :press} = event, %TextTarget{} = target) do
+    if hidden_line?(state, target), do: state, else: apply_text_event(state, event, target)
+  end
+
   def handle_text_event(state, %TextEvent{} = event, %TextTarget{} = target),
     do: apply_text_event(state, event, target)
+
+  # A frontend sliding a fold shut still draws its lines, so a press can name a line the window has just hidden.
+  # Such a press is stale: acting on it would put the cursor on a line with no row.
+  @spec hidden_line?(state(), TextTarget.t()) :: boolean()
+  defp hidden_line?(state, %TextTarget{window_id: window_id, buffer: buffer, line: line}) do
+    case Map.get(state.workspace.windows.map, window_id) do
+      %Window{fold_map: fold_map} ->
+        fold_map
+        |> MingaEditor.DisplayMap.closed_folds(BufferDecorations.compose(state, buffer))
+        |> Enum.any?(fn {first, last} -> line > first and line <= last end)
+
+      _no_window ->
+        false
+    end
+  catch
+    :exit, _reason -> false
+  end
+
+  # A click on a closed fold's capsule opens the fold whose header it is: the window's closed fold on that line, else
+  # the closed decoration region that starts there. The header line is checked against the buffer's current version,
+  # so a stale presentation never toggles a moved line. Only the first press of a click series opens the fold; the
+  # rest of a double or triple click on the capsule, or on the header the opened fold leaves there, does nothing.
+  @spec press_fold_capsule(state(), TextEvent.t(), TextTarget.t()) :: state()
+  defp press_fold_capsule(
+         state,
+         %TextEvent{click_count: click_count},
+         %TextTarget{window_id: window_id, buffer: buffer, line: line} = target
+       ) do
+    with {:ok, _position} <- validate_target(target),
+         %Window{fold_map: fold_map} <- Map.get(state.workspace.windows.map, window_id) do
+      {press, mouse} =
+        MouseState.press_fold_capsule(
+          state.workspace.mouse,
+          window_id,
+          buffer,
+          line,
+          click_count,
+          System.monotonic_time(:millisecond)
+        )
+
+      state = %{state | workspace: MingaEditor.Session.State.set_mouse(state.workspace, mouse)}
+
+      case press do
+        :first ->
+          open_capsule_fold(state, target, MingaEditor.FoldMap.fold_start?(fold_map, line))
+
+        :repeat ->
+          state
+      end
+    else
+      _stale_or_closed_window -> state
+    end
+  catch
+    :exit, _reason -> state
+  end
+
+  @spec open_capsule_fold(state(), TextTarget.t(), boolean()) :: state()
+  defp open_capsule_fold(state, %TextTarget{window_id: window_id, line: line}, true),
+    do: MingaEditor.Commands.Folding.execute_at_line(state, window_id, line)
+
+  defp open_capsule_fold(state, %TextTarget{buffer: buffer, line: line}, false) do
+    state
+    |> BufferDecorations.compose(buffer)
+    |> Decorations.closed_fold_regions()
+    |> Enum.find(&(&1.start_line == line))
+    |> case do
+      nil -> :ok
+      region -> toggle_decoration_fold(buffer, region.id)
+    end
+
+    state
+  end
+
+  @spec visit_clicked_result(
+          state(),
+          state(),
+          MingaEditor.Renderer.TextPresentation.target() | nil,
+          non_neg_integer()
+        ) ::
+          state()
+  defp visit_clicked_result(pressed, released, %TextTarget{} = target, 0) do
+    %TextTarget{window_id: window, buffer: buffer, source_version: version} = target
+
+    with {^window, ^buffer, ^version, _list} <- ResultListWorkflow.focused(released),
+         {:active, {row, _}, ^window, ^buffer, ^version, 1} <-
+           MouseState.active_text_drag(pressed.workspace.mouse),
+         {:ok, {^row, _}} <- validate_target(target) do
+      if Minga.Editing.selecting?(released),
+        do: released,
+        else: ResultListWorkflow.visit_row(released, window, buffer, row)
+    else
+      _not_a_click -> released
+    end
+  catch
+    :exit, _reason -> released
+  end
+
+  defp visit_clicked_result(_pressed, released, _target, _mods), do: released
 
   @spec apply_text_event(state(), TextEvent.t(), TextTarget.t()) :: state()
 
@@ -148,12 +268,35 @@ defmodule MingaEditor.Mouse do
   @spec handle_text_left_press(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp handle_text_left_press(original, event, target) do
     case validate_target(target) do
-      {:ok, _position} -> record_and_apply_text_press(original, event, target)
+      {:ok, _position} -> continue_or_apply_text_press(original, event, target)
       {:error, _reason} -> original
     end
   catch
     :exit, _reason -> original
   end
+
+  # Opening a fold from its capsule replaces the row under the pointer, so the rest of that click series lands on the
+  # header's own text. It belongs to the capsule click and must not select a word or the line.
+  @spec continue_or_apply_text_press(state(), TextEvent.t(), TextTarget.t()) :: state()
+  defp continue_or_apply_text_press(original, %TextEvent{mods: 0} = event, target) do
+    case MouseState.continue_fold_capsule_series(
+           original.workspace.mouse,
+           target.window_id,
+           target.buffer,
+           target.line,
+           event.click_count,
+           System.monotonic_time(:millisecond)
+         ) do
+      {:repeat, mouse} ->
+        %{original | workspace: MingaEditor.Session.State.set_mouse(original.workspace, mouse)}
+
+      :new_press ->
+        record_and_apply_text_press(original, event, target)
+    end
+  end
+
+  defp continue_or_apply_text_press(original, event, target),
+    do: record_and_apply_text_press(original, event, target)
 
   @spec record_and_apply_text_press(state(), TextEvent.t(), TextTarget.t()) :: state()
   defp record_and_apply_text_press(original, event, target) do
@@ -1084,19 +1227,16 @@ defmodule MingaEditor.Mouse do
 
   # True when the tree-sitter scope at the position is code (not a comment or
   # string). When no highlight data exists yet (parser still loading, or a plain
-  # buffer) the scope degrades to `:code`, matching `Highlight.scope_at/2`.
+  # buffer) the scope degrades to `:code`, as `Highlight.scope_at/3` does.
   @spec navigable_scope?(state(), pid(), non_neg_integer(), non_neg_integer()) :: boolean()
   defp navigable_scope?(state, buf, line, col) do
     case Map.fetch(state.parser.highlighting.highlights, buf) do
       {:ok, %Highlight{} = hl} ->
-        offset = Buffer.byte_offset_for_line(buf, line) + col
-        Highlight.scope_at(hl, offset) == :code
+        Highlight.scope_at(hl, {line, col}, nil) == :code
 
       :error ->
         true
     end
-  catch
-    :exit, _ -> true
   end
 
   # Free pointer motion drives hover tracking. When a hover popup is open and the
@@ -1345,9 +1485,18 @@ defmodule MingaEditor.Mouse do
         apply_scroll_intent(state, win_id, delta_lines, direction)
 
       :error ->
-        total_lines = Buffer.line_count(buf)
+        # The viewport's top counts visible lines, so the bound does too.
+        visible_lines =
+          case MingaEditor.Session.State.active_window_struct(state.workspace) do
+            %Window{fold_map: folds} ->
+              MingaEditor.FoldMap.visible_line_count(folds, Buffer.line_count(buf))
+
+            nil ->
+              Buffer.line_count(buf)
+          end
+
         vp = current_viewport(state)
-        new_vp = scroll_viewport(vp, delta_lines, total_lines)
+        new_vp = scroll_viewport(vp, delta_lines, visible_lines)
         update_current_viewport(state, new_vp)
     end
   end
@@ -1775,8 +1924,7 @@ defmodule MingaEditor.Mouse do
         MingaEditor.dispatch_command(state, command)
 
       {:window_fold, win_id, line} ->
-        windows = Windows.toggle_fold(state.workspace.windows, win_id, line)
-        %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
+        MingaEditor.Commands.Folding.execute_at_line(state, win_id, line)
 
       {:decoration_fold, buf, fold_id} ->
         toggle_decoration_fold(buf, fold_id)

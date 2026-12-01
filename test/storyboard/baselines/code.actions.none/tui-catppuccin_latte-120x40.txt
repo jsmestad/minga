@@ -7,10 +7,10 @@
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ code.actions.none ❯ lib ❯ storyboard.ex
- 1▾   defmodule Storyboard do
+ 1  ▾ defmodule Storyboard do
  1      @moduledoc "A small file every storyboard scenario starts in."
  2
- 3▾     def greet(name) do
+ 3      def greet(name) do
  4      │ "Hello, " <> name
  5      end
  6    end
@@ -62,9 +62,8 @@
 1 64-66 #4c4f69 #eff1f5 -
 1 67-69 #8c8fa1 #eff1f5 -
 1 70-119 #4c4f69 #eff1f5 -
-2 0-1 #1650c0 #ccd0da bold
-2 2-2 #8c8fa1 #ccd0da bold
-2 3-4 #1650c0 #ccd0da bold
+2 0-3 #1650c0 #ccd0da bold
+2 4-4 #5c5f77 #ccd0da bold
 2 5-5 #4c4f69 #eff1f5 -
 2 6-14 #8839ef #eff1f5 bold
 2 15-15 #4c4f69 #ccd0da -
@@ -80,9 +79,7 @@
 3 70-119 #4c4f69 #eff1f5 -
 4 0-4 #5c5f77 #eff1f5 -
 4 5-119 #4c4f69 #eff1f5 -
-5 0-1 #5c5f77 #eff1f5 -
-5 2-2 #8c8fa1 #eff1f5 -
-5 3-4 #5c5f77 #eff1f5 -
+5 0-4 #5c5f77 #eff1f5 -
 5 5-7 #4c4f69 #eff1f5 -
 5 8-10 #8839ef #eff1f5 bold
 5 11-11 #4c4f69 #eff1f5 -
@@ -111,68 +108,39 @@
 8 9-119 #4c4f69 #eff1f5 -
 9 0-4 #5c5f77 #eff1f5 -
 9 5-119 #4c4f69 #eff1f5 -
-10 0-5 #5c5f77 #eff1f5 -
-10 6-119 #8c8fa1 #eff1f5 -
-11 0-5 #5c5f77 #eff1f5 -
-11 6-119 #8c8fa1 #eff1f5 -
-12 0-5 #5c5f77 #eff1f5 -
-12 6-119 #8c8fa1 #eff1f5 -
-13 0-5 #5c5f77 #eff1f5 -
-13 6-119 #8c8fa1 #eff1f5 -
-14 0-5 #5c5f77 #eff1f5 -
-14 6-119 #8c8fa1 #eff1f5 -
-15 0-5 #5c5f77 #eff1f5 -
-15 6-119 #8c8fa1 #eff1f5 -
-16 0-5 #5c5f77 #eff1f5 -
-16 6-119 #8c8fa1 #eff1f5 -
-17 0-5 #5c5f77 #eff1f5 -
-17 6-119 #8c8fa1 #eff1f5 -
-18 0-5 #5c5f77 #eff1f5 -
-18 6-119 #8c8fa1 #eff1f5 -
-19 0-5 #5c5f77 #eff1f5 -
-19 6-119 #8c8fa1 #eff1f5 -
-20 0-5 #5c5f77 #eff1f5 -
-20 6-119 #8c8fa1 #eff1f5 -
-21 0-5 #5c5f77 #eff1f5 -
-21 6-119 #8c8fa1 #eff1f5 -
-22 0-5 #5c5f77 #eff1f5 -
-22 6-119 #8c8fa1 #eff1f5 -
-23 0-5 #5c5f77 #eff1f5 -
-23 6-119 #8c8fa1 #eff1f5 -
-24 0-5 #5c5f77 #eff1f5 -
-24 6-119 #8c8fa1 #eff1f5 -
-25 0-5 #5c5f77 #eff1f5 -
-25 6-119 #8c8fa1 #eff1f5 -
-26 0-5 #5c5f77 #eff1f5 -
-26 6-119 #8c8fa1 #eff1f5 -
-27 0-5 #5c5f77 #eff1f5 -
-27 6-119 #8c8fa1 #eff1f5 -
-28 0-5 #5c5f77 #eff1f5 -
-28 6-119 #8c8fa1 #eff1f5 -
-29 0-5 #5c5f77 #eff1f5 -
-29 6-119 #8c8fa1 #eff1f5 -
-30 0-5 #5c5f77 #eff1f5 -
-30 6-119 #8c8fa1 #eff1f5 -
-31 0-5 #5c5f77 #eff1f5 -
-31 6-119 #8c8fa1 #eff1f5 -
-32 0-5 #5c5f77 #eff1f5 -
-32 6-119 #8c8fa1 #eff1f5 -
-33 0-5 #5c5f77 #eff1f5 -
-33 6-119 #8c8fa1 #eff1f5 -
-34 0-5 #5c5f77 #eff1f5 -
-34 6-119 #8c8fa1 #eff1f5 -
-35 0-5 #5c5f77 #eff1f5 -
-35 6-119 #8c8fa1 #eff1f5 -
-36 0-5 #5c5f77 #eff1f5 -
-36 6-119 #8c8fa1 #eff1f5 -
-37 0-5 #5c5f77 #eff1f5 -
-37 6-119 #8c8fa1 #eff1f5 -
-38 0-5 #5c5f77 #eff1f5 -
-38 6-119 #8c8fa1 #eff1f5 -
+10 0-119 #5c5f77 #eff1f5 -
+11 0-119 #5c5f77 #eff1f5 -
+12 0-119 #5c5f77 #eff1f5 -
+13 0-119 #5c5f77 #eff1f5 -
+14 0-119 #5c5f77 #eff1f5 -
+15 0-119 #5c5f77 #eff1f5 -
+16 0-119 #5c5f77 #eff1f5 -
+17 0-119 #5c5f77 #eff1f5 -
+18 0-119 #5c5f77 #eff1f5 -
+19 0-119 #5c5f77 #eff1f5 -
+20 0-119 #5c5f77 #eff1f5 -
+21 0-119 #5c5f77 #eff1f5 -
+22 0-119 #5c5f77 #eff1f5 -
+23 0-119 #5c5f77 #eff1f5 -
+24 0-119 #5c5f77 #eff1f5 -
+25 0-119 #5c5f77 #eff1f5 -
+26 0-119 #5c5f77 #eff1f5 -
+27 0-119 #5c5f77 #eff1f5 -
+28 0-119 #5c5f77 #eff1f5 -
+29 0-119 #5c5f77 #eff1f5 -
+30 0-119 #5c5f77 #eff1f5 -
+31 0-119 #5c5f77 #eff1f5 -
+32 0-119 #5c5f77 #eff1f5 -
+33 0-119 #5c5f77 #eff1f5 -
+34 0-119 #5c5f77 #eff1f5 -
+35 0-119 #5c5f77 #eff1f5 -
+36 0-119 #5c5f77 #eff1f5 -
+37 0-119 #5c5f77 #eff1f5 -
+38 0-119 #5c5f77 #eff1f5 -
 39 0-0 #8c8fa1 #e6e9ef -
-39 1-1 #4c4f69 #1e66f5 -
-39 2-7 #eff1f5 #1e66f5 bold
-39 8-8 #4c4f69 #1e66f5 -
+39 1-1 #4c4f69 #1650c0 -
+39 2-7 #eff1f5 #1650c0 bold
+39 8-8 #4c4f69 #1650c0 -
 39 9-76 #4c4f69 #e6e9ef -
 39 77-79 #8c8fa1 #e6e9ef -
 39 80-86 #1e66f5 #e6e9ef -

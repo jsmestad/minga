@@ -17,10 +17,11 @@ const (
 	kW = protocol.WindowRowWrapContinuation
 )
 
-// shapeRow is one row of a test store: a kind and, for a fold, its count.
+// shapeRow is one row of a test store: a kind, for a fold its count, and whether the BEAM lists the row as hidden.
 type shapeRow struct {
-	kind  byte
-	lines uint32
+	kind   byte
+	lines  uint32
+	hidden bool
 }
 
 func n() shapeRow             { return shapeRow{kind: kN, lines: 1} }
@@ -28,6 +29,58 @@ func v() shapeRow             { return shapeRow{kind: kV} }
 func b() shapeRow             { return shapeRow{kind: kB} }
 func w() shapeRow             { return shapeRow{kind: kW} }
 func f(lines uint32) shapeRow { return shapeRow{kind: kF, lines: lines} }
+
+// h is a line hidden by a closed fold, and hv a virtual row anchored on such a line.
+func h() shapeRow  { return shapeRow{kind: kN, lines: 1, hidden: true} }
+func hv() shapeRow { return shapeRow{kind: kV, hidden: true} }
+
+// hiddenRanges is the 0x0D list the BEAM sends for a shape: one range per run of hidden rows.
+func hiddenRanges(shape []shapeRow) []protocol.HiddenRowRange {
+	var ranges []protocol.HiddenRowRange
+	for index, row := range shape {
+		if !row.hidden {
+			continue
+		}
+		if last := len(ranges) - 1; last >= 0 && int(ranges[last].StartRow+ranges[last].RowCount) == index {
+			ranges[last].RowCount++
+			continue
+		}
+		ranges = append(ranges, protocol.HiddenRowRange{StartRow: uint32(index), RowCount: 1})
+	}
+	return ranges
+}
+
+// referenceVisible walks a shape and returns, for each visible rank, its store index and source line.
+// It is the oracle the projection and the presentation must agree with.
+func referenceVisible(shape []shapeRow) (storeOf []int, lineOf []int) {
+	storeLines, _, _ := referenceLines(shapeRows(1, shape...))
+	for index, row := range shape {
+		if !row.hidden {
+			storeOf = append(storeOf, index)
+			lineOf = append(lineOf, storeLines[index])
+		}
+	}
+	return storeOf, lineOf
+}
+
+// plainShape is count visible lines.
+func plainShape(count int) []shapeRow {
+	shape := make([]shapeRow, count)
+	for i := range shape {
+		shape[i] = n()
+	}
+	return shape
+}
+
+// foldShape closes a fold over lines first to last of a plain shape: the first line becomes the header and the rest hide.
+func foldShape(shape []shapeRow, first, last int) []shapeRow {
+	out := append([]shapeRow(nil), shape...)
+	out[first] = f(1)
+	for line := first + 1; line <= last; line++ {
+		out[line] = h()
+	}
+	return out
+}
 
 // shapeRows builds rows with unique ids from firstID.
 // BufferLine is set to a stale value on purpose: a complete store must never read it.
@@ -104,13 +157,14 @@ func TestResidentSourceLinesFollowCounts(t *testing.T) {
 		groupFirst []int
 		countRow   []int
 	}{
-		{"fold at start", residentMode, []shapeRow{f(3), n(), n()}, []int{0, 3, 4}, []int{0, 0, 0, 1, 2}, []int{0, 0, 0, 1, 2}},
-		{"fold at end", residentMode, []shapeRow{n(), n(), f(4)}, []int{0, 1, 2}, []int{0, 1, 2, 2, 2, 2}, []int{0, 1, 2, 2, 2, 2}},
-		{"adjacent folds", residentMode, []shapeRow{n(), f(2), f(3), n()}, []int{0, 1, 3, 6}, []int{0, 1, 1, 2, 2, 2, 3}, []int{0, 1, 1, 2, 2, 2, 3}},
+		{"fold at start", residentWrappedMode, []shapeRow{f(3), n(), n()}, []int{0, 3, 4}, []int{0, 0, 0, 1, 2}, []int{0, 0, 0, 1, 2}},
+		{"fold at end", residentWrappedMode, []shapeRow{n(), n(), f(4)}, []int{0, 1, 2}, []int{0, 1, 2, 2, 2, 2}, []int{0, 1, 2, 2, 2, 2}},
+		{"adjacent folds", residentWrappedMode, []shapeRow{n(), f(2), f(3), n()}, []int{0, 1, 3, 6}, []int{0, 1, 1, 2, 2, 2, 3}, []int{0, 1, 1, 2, 2, 2, 3}},
 		{"fold of one line", residentMode, []shapeRow{n(), f(1), n()}, []int{0, 1, 2}, []int{0, 1, 2}, []int{0, 1, 2}},
+		{"unwrapped fold keeps a row per hidden line", residentMode, []shapeRow{n(), f(1), h(), hv(), h(), n()}, []int{0, 1, 2, 2, 3, 4}, []int{0, 1, 2, 4, 5}, []int{0, 1, 2, 4, 5}},
 		{"leading virtual rows", residentMode, []shapeRow{v(), b(), n(), n()}, []int{0, 0, 0, 1}, []int{0, 3}, []int{2, 3}},
 		{"virtual row after a line", residentMode, []shapeRow{n(), v(), n()}, []int{0, 0, 1}, []int{0, 2}, []int{0, 2}},
-		{"virtual row after a fold", residentMode, []shapeRow{n(), f(3), v(), n()}, []int{0, 1, 1, 4}, []int{0, 1, 1, 1, 3}, []int{0, 1, 1, 1, 3}},
+		{"virtual row after a fold", residentWrappedMode, []shapeRow{n(), f(3), v(), n()}, []int{0, 1, 1, 4}, []int{0, 1, 1, 1, 3}, []int{0, 1, 1, 1, 3}},
 		{"wrapped fold with continuations", residentWrappedMode, []shapeRow{n(), w(), f(3), w(), w(), n(), w()}, []int{0, 0, 1, 1, 1, 4, 4}, []int{0, 2, 2, 2, 5}, []int{0, 2, 2, 2, 5}},
 		{"wrapped leading virtual", residentWrappedMode, []shapeRow{v(), n(), w(), b(), n()}, []int{0, 0, 0, 0, 1}, []int{0, 4}, []int{1, 4}},
 	}
@@ -213,7 +267,7 @@ func TestResidentSplicesChangeFoldCounts(t *testing.T) {
 
 func TestResidentCountChangeThroughFullRowMovesLaterLines(t *testing.T) {
 	rows := shapeRows(1, n(), f(4), n(), n())
-	store, err := newResidentRows(rows, residentMode)
+	store, err := newResidentRows(rows, residentWrappedMode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +301,7 @@ func TestResidentFinalStoreValidation(t *testing.T) {
 		shape []shapeRow
 		lines int
 	}{
-		{"fold", residentMode, []shapeRow{n(), f(3), n()}, 5},
+		{"fold", residentMode, []shapeRow{n(), f(1), h(), h(), n()}, 5},
 		{"leading virtual and block", residentMode, []shapeRow{v(), b(), n()}, 1},
 		{"wrapped fold continuation", residentWrappedMode, []shapeRow{v(), n(), w(), f(2), w(), b()}, 3},
 		{"empty", residentMode, nil, 0},
@@ -268,8 +322,8 @@ func TestResidentFinalStoreValidation(t *testing.T) {
 		shape  []shapeRow
 		window func(protocol.WindowContent) protocol.WindowContent
 	}{
-		{"sum of counts differs from total lines", residentMode, []shapeRow{n(), f(3)}, func(w protocol.WindowContent) protocol.WindowContent {
-			w.Geometry.TotalLines = 2
+		{"sum of counts differs from total lines", residentMode, []shapeRow{n(), f(1)}, func(w protocol.WindowContent) protocol.WindowContent {
+			w.Geometry.TotalLines = 4
 			return w
 		}},
 		{"row count differs from total visual rows", residentMode, []shapeRow{n(), n()}, func(w protocol.WindowContent) protocol.WindowContent {
@@ -288,7 +342,7 @@ func TestResidentFinalStoreValidation(t *testing.T) {
 			w.Geometry.TotalLines = 1
 			return w
 		}},
-		{"unwrapped anchor past the last line", residentMode, []shapeRow{n(), f(2)}, func(w protocol.WindowContent) protocol.WindowContent {
+		{"unwrapped anchor past the last line", residentMode, []shapeRow{n(), f(1), h()}, func(w protocol.WindowContent) protocol.WindowContent {
 			w.Scroll.AnchorTop = 3
 			return w
 		}},
@@ -321,10 +375,11 @@ func TestResidentRowsRejectRowsTheModeCannotHold(t *testing.T) {
 		mode  rowStoreMode
 		shape []shapeRow
 	}{
-		"continuation under the unwrapped mode": {residentMode, []shapeRow{n(), w()}},
-		"fold without a count":                  {residentMode, []shapeRow{f(0)}},
-		"fold count too large":                  {residentWrappedMode, []shapeRow{f(protocol.MaxFoldSourceLines + 1)}},
-		"unknown kind":                          {residentMode, []shapeRow{{kind: 5}}},
+		"continuation under the unwrapped mode":  {residentMode, []shapeRow{n(), w()}},
+		"fold without a count":                   {residentMode, []shapeRow{f(0)}},
+		"unwrapped fold over more than its line": {residentMode, []shapeRow{f(2)}},
+		"fold count too large":                   {residentWrappedMode, []shapeRow{f(protocol.MaxFoldSourceLines + 1)}},
+		"unknown kind":                           {residentMode, []shapeRow{{kind: 5}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newResidentRows(shapeRows(1, tc.shape...), tc.mode); err == nil {
@@ -366,25 +421,35 @@ func TestResidentSplicesNeedNotAlignToGroups(t *testing.T) {
 
 func TestResidentFrameRejectsCountMismatch(t *testing.T) {
 	content := residentWindowCommand(7, 1, 3, protocol.CommandWindowContent)
-	content.Window.Rows[1].Kind, content.Window.Rows[1].SourceLines = protocol.WindowRowFoldStart, 3
+	content.Window.Rows[1].Kind = protocol.WindowRowFoldStart
+	content.Window.Geometry.TotalLines = 5
 	model := applyTo(t, New(30, 8, nil), beginFrame(1, 0), testThemeCommand(), content, commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeRejected {
-		t.Fatal("a store whose counts sum past total_lines was published")
+		t.Fatal("a store whose counts sum short of total_lines was published")
 	}
-	content.Window.Geometry.TotalLines = 5
+	content.Window.Geometry.TotalLines = 3
 	model = applyTo(t, New(30, 8, nil), beginFrame(1, 0), testThemeCommand(), content, commitFrame(1))
 	if model.lastFrameOutcome != frameOutcomeApplied {
 		t.Fatal("a store whose counts sum to total_lines was rejected")
+	}
+	// An unwrapped fold header that stands for its hidden lines is the version 65 shape, and version 66 rejects it.
+	content.Window.Rows[1].SourceLines, content.Window.Geometry.TotalLines = 3, 5
+	model = applyTo(t, New(30, 8, nil), beginFrame(1, 0), testThemeCommand(), content, commitFrame(1))
+	if model.lastFrameOutcome != frameOutcomeRejected {
+		t.Fatal("an unwrapped fold header standing for more than its own line was published")
 	}
 }
 
 // The gutter entry and the line number sit on a group's count-bearing row: a fold header gets its own line, and virtual rows get none.
 func TestResidentGutterUsesCountBearingRows(t *testing.T) {
 	const windowID, epoch = 7, 1
-	rows := shapeRows(1, v(), n(), f(3), v(), n())
+	// A fold over lines 1 to 3 keeps the row below its header and hides lines 2 and 3.
+	shape := []shapeRow{v(), n(), f(1), v(), h(), h(), n()}
+	rows := shapeRows(1, shape...)
 	content := protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
 		ID: windowID, ContentEpoch: epoch, Rows: rows, ResidentRows: true, GeometrySet: true,
-		Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 24, Height: 5}, ViewportRows: 5, TotalLines: 5, TotalVisualRows: 5},
+		HiddenRows: hiddenRanges(shape), HiddenRowsSet: true,
+		Geometry: protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 24, Height: 5}, ViewportRows: 5, TotalLines: 5, TotalVisualRows: 7},
 	}}
 	gutter := residentGutterCommand(windowID, epoch, 5, false, nil)
 	gutter.Chrome.WindowGutter.ContentHeight = 5
@@ -409,13 +474,16 @@ func TestResidentGutterUsesCountBearingRows(t *testing.T) {
 }
 
 // Two folds trade a line, so the total and the retained gutter stay the same.
-// The row between them keeps its id, hash and rank but moves to the next line, and its painted number must follow.
+// Every line keeps its row; the second fold's header moves down one row and the hidden list changes, and the painted numbers must follow the list.
 func TestResidentRowBetweenFoldsRepaintsItsMovedLine(t *testing.T) {
 	const windowID, epoch = 7, 1
-	rows := shapeRows(1, n(), f(4), n(), f(3), n())
-	geometry := protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 24, Height: 5}, ViewportRows: 5, TotalLines: 10, TotalVisualRows: 5}
+	before := foldShape(foldShape(plainShape(10), 1, 4), 6, 8)
+	after := foldShape(foldShape(plainShape(10), 1, 5), 7, 8)
+	rows := shapeRows(1, before...)
+	geometry := protocol.PaneGeometry{ContentRect: protocol.Rect{Width: 24, Height: 5}, ViewportRows: 5, TotalLines: 10, TotalVisualRows: 10}
 	content := protocol.Command{Kind: protocol.CommandWindowContent, Window: protocol.WindowContent{
 		ID: windowID, ContentEpoch: epoch, Rows: rows, ResidentRows: true, GeometrySet: true, Geometry: geometry,
+		HiddenRows: hiddenRanges(before), HiddenRowsSet: true,
 	}}
 	gutter := residentGutterCommand(windowID, epoch, 10, false, nil)
 	gutter.Chrome.WindowGutter.ContentHeight = 5
@@ -431,14 +499,17 @@ func TestResidentRowBetweenFoldsRepaintsItsMovedLine(t *testing.T) {
 	if got := fmt.Sprint(numbers()); got != "[1 2 6 7 10]" {
 		t.Fatalf("first frame numbers = %s", got)
 	}
-	grown, shrunk := rows[1], rows[3]
-	grown.SourceLines, grown.ContentHash = 5, 500
-	shrunk.SourceLines, shrunk.ContentHash = 2, 300
+	// The first header keeps its text and gets a new hash; line 6 opens and line 7 becomes the second header.
+	grown, opened, header := rows[1], rows[6], rows[7]
+	grown.ContentHash = 500
+	opened.Kind, opened.ContentHash, opened.ID = kN, 600, 600
+	header.Kind, header.ContentHash, header.ID = kF, 700, 700
 	delta := protocol.Command{Kind: protocol.CommandWindowDelta, Window: protocol.WindowContent{
 		ID: windowID, ContentEpoch: epoch, GeometrySet: true, Geometry: geometry,
-		RowSplicesSet: true, BaseRowCount: 5, ResultRowCount: 5, RowSplices: []protocol.WindowRowSplice{
+		HiddenRows: hiddenRanges(after), HiddenRowsSet: true,
+		RowSplicesSet: true, BaseRowCount: 10, ResultRowCount: 10, RowSplices: []protocol.WindowRowSplice{
 			{StartIndex: 1, DeleteCount: 1, InsertRows: []protocol.WindowRow{grown}},
-			{StartIndex: 3, DeleteCount: 1, InsertRows: []protocol.WindowRow{shrunk}},
+			{StartIndex: 6, DeleteCount: 2, InsertRows: []protocol.WindowRow{opened, header}},
 		},
 	}}
 	retained := residentGutterCommand(windowID, epoch, 10, true, nil)

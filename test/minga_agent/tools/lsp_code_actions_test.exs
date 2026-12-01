@@ -350,7 +350,8 @@ defmodule MingaAgent.Tools.LspCodeActionsTest do
         GenServer.reply(from, :utf16)
         fake_client_loop(responses, owner)
 
-      {:"$gen_call", from, {:validate_document_version, _uri, _wire_version, _buffer, _revision}} ->
+      {:"$gen_call", from,
+       {:validate_document_version, _uri, _wire_version, _buffer, _revision, _sequence}} ->
         GenServer.reply(from, {:error, :version_mismatch})
         fake_client_loop(responses, owner)
 

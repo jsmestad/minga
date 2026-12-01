@@ -1,30 +1,24 @@
 {
   "macos": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
     "files": {
-      "macos-astrodark-1280.json": "ddddf0df9b9fae5d2ad858c441423340b35d1a534d331c7a5c6db71030f1cf05",
       "macos-astrodark-1440.json": "2cc94e0c0f4976f811cef20dee3971eb0448fd2c8668e8d25b885e8a3eef4ff9",
-      "macos-catppuccin_frappe-1280.json": "38faf0409a75c34427a1352422570ace6ac224ea3ff963906a464b5b856ce9f7",
       "macos-catppuccin_frappe-1440.json": "dfaa4268147bcbb9ed7091768b4312bb0898edd36be70bd3fadf6c53175e6fa2",
-      "macos-catppuccin_latte-1280.json": "97642794f3a990d5f8b8c71361e851c4ce11dbc3afbb71a175b8afafd4cbc152",
       "macos-catppuccin_latte-1440.json": "79bd54aa90eb401b720803e6daf163ec91c9ec9d87c571c686588b5476b1db18"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "99372daa486e6748fcaae14a3c3396dbe5e17adf297c76715aa70a8ac47f4bb8",
-      "macos-astrodark-1440.json": "5e73d56b15f0174925ed27fc37fce2b4f099abc18c8967659143887f97260260",
-      "macos-catppuccin_frappe-1280.json": "de57083ab483a8ead732b71c629070dd0a8536867997f62de80644022d5d06f8",
-      "macos-catppuccin_frappe-1440.json": "d010099689f33cd7bf7b50e4d35f07519225fdcd9f1fd0a2833fcbaa62b560f6",
-      "macos-catppuccin_latte-1280.json": "b06d32c881f5daf197e25f6ca9548de7b0ae00e262ddc517f0bb3173520e2637",
-      "macos-catppuccin_latte-1440.json": "95a386a846ca0f0f84a8210424a53fb6f2bb0fbfa50897e7571309ff8b9848e9"
+      "macos-astrodark-1440.json": "6895fb5bdd44768fed7386a292fc62c0f70cbf145a9201c271767dfdd3f5948c",
+      "macos-catppuccin_frappe-1440.json": "76785a235098e7cbaa0fa7571071748cef9ca32a6eb02de9f07a5d80731a1056",
+      "macos-catppuccin_latte-1440.json": "6735cb927b16d4b584c1bf9a44f2937f02e12fd590ebe38b124f4d9ef0b688be"
     }
   },
   "platform_specific": {
     "frontend": "tui",
-    "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
+    "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
   },
   "scenario": "minga.queue",
   "tui": {
-    "commit": "f3cb935d085b5a74d6c587c92d43689ccfea3fa4-dirty",
+    "commit": "908c9ea7bf4bf58025cba44189295b88bad8de56",
     "files": {
       "tui-astrodark-120x40.txt": "0befc6579b7d5fd1a52111a37b657593a3827122ab2ba584f0dcf64d08472b0c",
       "tui-astrodark-150x38.txt": "94dcde30db1cf645650de1dd9e6e84a80ead2defb9cdba86ebca3d61693e5834",
@@ -32,9 +26,9 @@
       "tui-catppuccin_frappe-120x40.txt": "c07bed6e57ff052910ef9e1cc5b5d5ca7accacb76e9a2ddb4904cd0aa4f49fc7",
       "tui-catppuccin_frappe-150x38.txt": "4b8fd13ec644f6c2c3c14b2c5c4d972c4ce19eefd02a329dcdebfe1c83cd57e2",
       "tui-catppuccin_frappe-80x24.txt": "3999ffc913529fb79b4c4450c6b3b6f8ebe33071e116efeb3192bae72a646b00",
-      "tui-catppuccin_latte-120x40.txt": "379be3a6e389092244229976fdfa20317d720c8b067b04ece19f6cbf1edb4b3e",
-      "tui-catppuccin_latte-150x38.txt": "c9b884c2da4f201b8e7a7e6cfc27eab67d50029294b65422bd2bdf9344e0a06d",
-      "tui-catppuccin_latte-80x24.txt": "714be67985311386ea6bbc7d816eba5d6234b121c90518524297c730cbeb1682"
+      "tui-catppuccin_latte-120x40.txt": "8c5ea2eb4949fde8df5a5e5057ba1d9fbea1185cd6fbe4c52d7178abaca9de28",
+      "tui-catppuccin_latte-150x38.txt": "85f70d15894d8ae07e28f64089cbee5599dc3a33dfaa2c913574070e91518aa3",
+      "tui-catppuccin_latte-80x24.txt": "50fcd4064966247639bbc52b29295d91f9e0abbfd033fb5bcbe0d90db3673658"
     }
   }
 }

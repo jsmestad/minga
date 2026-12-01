@@ -87,6 +87,11 @@ func visualRowJSON(_ row: GUIVisualRow) -> [String: Any] {
     return result
 }
 
+/// Section 0x0D as `[{"start_row", "row_count"}]`, store indices in ascending order.
+func hiddenRowsJSON(_ hiddenRows: HiddenRowRanges) -> [[String: Any]] {
+    hiddenRows.storeRanges.map { ["start_row": $0.lowerBound, "row_count": $0.count] }
+}
+
 func windowRowsDeltaResult(type: String, delta: GUIWindowRowsDelta) -> [String: Any] {
     func entryJSON(_ entry: GUIWindowRowDeltaEntry) -> [String: Any] {
         switch entry {
@@ -115,6 +120,10 @@ func windowRowsDeltaResult(type: String, delta: GUIWindowRowsDelta) -> [String: 
              "delete_count": Int(splice.deleteCount),
              "insert_entries": splice.insertEntries.map(entryJSON)] as [String: Any]
         }
+    }
+    // Present only when the delta carried section 0x0D; an absent section means no hidden rows.
+    if let hiddenRows = delta.hiddenRows {
+        result["hidden_rows"] = hiddenRowsJSON(hiddenRows)
     }
     return result
 }
@@ -234,7 +243,7 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         }
         return result
 
-    case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let markedCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
+    case .guiPicker(let visible, let selectedIndex, let filteredCount, let totalCount, let title, let query, let hasPreview, let items, let modePrefix, let loadStatus, let queryGeneration, let acknowledgedQueryEditSeq, let activationGeneration, let listRevision, let empty, let listKeys, let keys, let enterSelects, let hints):
         let itemArray = items.map { i -> [String: Any] in
             ["label": i.label, "description": i.description, "icon_color": Int(i.iconColor), "annotation": i.annotation, "flags": Int(i.flags), "match_positions": i.matchPositions.map { Int($0) }, "activation_id": Int(i.activationID), "status": i.status, "status_tone": Int(i.statusTone.rawValue), "group": i.group]
         }
@@ -242,7 +251,6 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
         result["selected_index"] = Int(selectedIndex)
         result["filtered_count"] = Int(filteredCount)
         result["total_count"] = Int(totalCount)
-        result["marked_count"] = Int(markedCount)
         result["title"] = title
         result["query"] = query
         result["query_generation"] = Int(queryGeneration)
@@ -510,7 +518,9 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
             "cursor_shape": Int(data.cursorShape.rawValue),
             "rows": rows,
             "search_match_count": data.searchMatches.count,
-            "diagnostic_count": data.diagnosticUnderlines.count
+            "diagnostic_count": data.diagnosticUnderlines.count,
+            // An absent section and an empty one both mean no hidden rows, so a full snapshot always reports the list.
+            "hidden_rows": hiddenRowsJSON(data.hiddenRows)
         ]
         if let sel = data.selection {
             result["selection"] = ["type": Int(sel.type.rawValue),

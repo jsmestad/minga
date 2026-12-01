@@ -47,20 +47,19 @@ defmodule MingaEditor.UI.PrettifySymbolsEffect do
     )
   end
 
-  @doc "Snapshots and schedules prettification, or synchronously clears disabled prettify conceals."
+  @doc """
+  Snapshots and schedules prettification. When prettify-symbols is disabled, or the buffer's highlight has no span to prettify from (a buffer held out of parsing, or a result with no records), it cancels any pending run and synchronously clears the buffer's prettify conceals.
+  """
   @spec schedule(EditorState.t(), pid()) :: EditorState.t()
   def schedule(%EditorState{} = state, buffer) when is_pid(buffer) do
-    if PrettifySymbols.enabled?() do
-      highlight = HighlightSync.get_highlight(state, buffer)
+    highlight = HighlightSync.get_highlight(state, buffer)
 
-      if highlight.capture_names != {} and tuple_size(highlight.spans) > 0 do
-        filetype = buffer |> Buffer.file_path() |> Language.detect_filetype()
-        schedule_request(state, request(buffer, highlight, filetype))
-      else
-        state
-      end
+    if PrettifySymbols.enabled?() and Highlight.capture_names(highlight) != {} and
+         Highlight.has_line_spans?(highlight) do
+      filetype = buffer |> Buffer.file_path() |> Language.detect_filetype()
+      schedule_request(state, request(buffer, highlight, filetype))
     else
-      clear_disabled(state, buffer)
+      clear_conceals(state, buffer)
     end
   end
 
@@ -108,8 +107,8 @@ defmodule MingaEditor.UI.PrettifySymbolsEffect do
   @spec render?(Outcome.t()) :: boolean()
   def render?(%Outcome{}), do: false
 
-  @spec clear_disabled(EditorState.t(), pid()) :: EditorState.t()
-  defp clear_disabled(%EditorState{} = state, buffer) when is_pid(buffer) do
+  @spec clear_conceals(EditorState.t(), pid()) :: EditorState.t()
+  defp clear_conceals(%EditorState{} = state, buffer) when is_pid(buffer) do
     _cancel_result =
       EffectScheduler.cancel_resource(state.effect_scheduler, {:prettify_symbols, buffer})
 

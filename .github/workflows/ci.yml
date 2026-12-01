@@ -4,28 +4,40 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '41 7 * * *'
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
   MIX_ENV: test
+  # Remove when #4614 restores native tooltip OCR. Never quarantine its repair PR.
+  STORYBOARD_TOOLTIP_ARG: ${{ github.event.pull_request.number != 4614 && '--quarantine-native-tooltip' || '' }}
 
 jobs:
-  # macOS runners are the scarce pool: GitHub runs only a few macOS jobs at once per account, so every PR that holds them queues the rest. Decide on a Linux runner which macOS-bound jobs this change can affect. Pushes to main run everything; main is the backstop for a gap in these lists.
+  # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
   changes:
     name: Detect affected jobs
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
+      native_detection: ${{ steps.classify.outcome }}
       swift: ${{ steps.classify.outputs.swift }}
       swift_performance: ${{ steps.classify.outputs.swift_performance }}
+      macos_render: ${{ steps.classify.outputs.macos_render }}
+      recovery: ${{ steps.classify.outputs.recovery }}
       release: ${{ steps.classify.outputs.release }}
+      capture_required: ${{ steps.classify.outputs.capture_required }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -33,8 +45,6 @@ jobs:
         id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           python3 - <<'PY'
@@ -43,10 +53,16 @@ jobs:
           import subprocess
 
           # fnmatch's "*" also matches "/", so "dir/**" covers every file below dir.
-          ALWAYS = [".github/workflows/ci.yml", ".tool-versions", "mix.exs", "mix.lock"]
+          ALWAYS = [".github/workflows/ci.yml", ".github/workflows/elixir-suite.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
 
           # Swift correctness and protocol integration: native sources plus every BEAM input they build or replay (protocol codegen, GUI encoders, render model, native IPC, renderer recovery, conformance corpus).
           SWIFT = ALWAYS + [
+              ".github/actions/setup-macos-beam/**",
+              ".github/actions/swift-correctness/**",
+              ".github/actions/swift-integration/**",
+              "zig/src/lsp_guard.c",
+              "lib/minga/lsp/**",
+              "test/scripts/lsp_process_cleanup_test.py",
               "macos/**",
               "docs/protocol_schema.toml",
               "generated/**",
@@ -74,8 +90,50 @@ jobs:
               "test/minga_agent/changeset/overlay_clone_test.exs",
           ]
 
+          NATIVE_REPLAY = ALWAYS + [
+              "macos/Sources/**",
+              "macos/Resources/Assets.xcassets/**",
+              "macos/Resources/Fonts/**",
+              "macos/project.yml",
+              "docs/protocol_schema.toml",
+              "docs/design_tokens.toml",
+              "mix/protocol_generator.ex",
+              "mix/tasks/protocol.gen.ex",
+              "scripts/install_xcodegen",
+              ".github/actions/setup-macos-beam/**",
+          ]
+          STORYBOARD = NATIVE_REPLAY + [".github/actions/storyboard-macos/**"]
+          CHROME = NATIVE_REPLAY + [
+              ".github/actions/chrome-preview-evidence/**",
+              ".github/workflows/chrome-previews.yml",
+              "scripts/preview.sh",
+              "scripts/preview_capture.py",
+              "scripts/chrome_preview_evidence.py",
+              "scripts/chrome_token_migration.json",
+              "test/scripts/*preview*_test.py",
+          ]
+          RECOVERY = ALWAYS + [
+              "scripts/check_conformance_recovery",
+              ".github/actions/swift-correctness/**",
+              "lib/minga_editor/renderer/**",
+              "lib/minga_editor/frontend/**",
+              "lib/minga/frontend/**",
+              "lib/minga/render_model/**",
+              "lib/minga_editor/render_model/**",
+              "lib/mix/tasks/conformance.gen.ex",
+              "lib/mix/tasks/conformance/recovery_*.ex",
+              "test/minga_editor/renderer/**",
+              "test/conformance/**",
+              "docs/protocol_schema.toml",
+              "macos/Sources/Renderer/**",
+              "macos/Sources/Protocol/**",
+              "macos/Tests/MingaTests/ConformanceTranscriptTests.swift",
+          ]
+
           # The render benchmarks measure the native render path, so only its inputs select them (#4136): the dispatcher, Metal renderer and shader, protocol decode, fonts, the signposts and scroll-track geometry the renderer calls, the state stores and snapshots the dispatcher commits into (the State+View naming rule), the generated protocol sources, and the benchmark harness, scripts and gate. SwiftUI views, AppKit hosts, app lifecycle, previews and unit tests are compiled into the benchmark tool but never run by it; Swift correctness still builds and tests them on every macOS change.
           SWIFT_PERFORMANCE = ALWAYS + [
+              ".github/actions/setup-macos-beam/**",
+              ".github/actions/swift-performance/**",
               "macos/project.yml",
               "macos/Sources/Instrumentation.swift",
               "macos/Sources/Renderer/**",
@@ -100,6 +158,7 @@ jobs:
 
           # Native release producer and consumer boundaries.
           RELEASE = ALWAYS + [
+              ".github/actions/native-release-prerequisites/**",
               ".github/workflows/release.yml",
               ".github/workflows/verify-release-candidate.yml",
               ".github/release-targets.json",
@@ -139,9 +198,10 @@ jobs:
               "test/scripts/package_repos_e2e.sh",
           ]
 
-          def changed_paths(revision_range):
-              output = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision_range])
-              paths = [path for path in output.decode().split("\0") if path]
+          def changed_paths(base):
+              revision_range = f"{base}..HEAD"
+              output = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision_range, "--"])
+              paths = [os.fsdecode(path) for path in output.split(b"\0") if path]
               print(f"{len(paths)} changed paths in {revision_range}")
               return paths
 
@@ -151,18 +211,34 @@ jobs:
           def commit_exists(sha):
               return bool(sha) and subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
 
-          if os.environ["EVENT_NAME"] == "pull_request":
-              changed = changed_paths(f'{os.environ["BASE_SHA"]}...{os.environ["HEAD_SHA"]}')
-              decisions = {
-                  "swift": affected(changed, SWIFT),
-                  "swift_performance": affected(changed, SWIFT_PERFORMANCE),
-                  "release": affected(changed, RELEASE),
-              }
-          else:
-              # Main runs every Swift job. Release prerequisites keep their pushed-range check; an unknown range runs them.
+          event = os.environ["EVENT_NAME"]
+          if event == "pull_request":
+              parents = subprocess.check_output(["git", "show", "-s", "--format=%P", "HEAD"], text=True).split()
+              if len(parents) != 2:
+                  raise SystemExit("Expected the tested PR merge commit to have two parents")
+              # Chrome builds this same first parent as its baseline.
+              changed = changed_paths(parents[0])
+          elif event == "push":
               before = os.environ["BEFORE_SHA"]
-              release = not commit_exists(before) or affected(changed_paths(f"{before}..HEAD"), RELEASE)
-              decisions = {"swift": True, "swift_performance": True, "release": release}
+              changed = changed_paths(before) if commit_exists(before) else None
+          elif event == "schedule":
+              changed = None
+          else:
+              raise SystemExit(f"Unsupported CI event: {event}")
+
+          def required(patterns):
+              return changed is None or affected(changed, patterns)
+
+          recovery = required(RECOVERY)
+          decisions = {
+              # Keep native correctness on every main push; only the expensive proofs are selective there.
+              "swift": event == "push" or recovery or required(SWIFT),
+              "swift_performance": required(SWIFT_PERFORMANCE),
+              "macos_render": required(STORYBOARD),
+              "recovery": recovery,
+              "release": event != "schedule" and required(RELEASE),
+              "capture_required": event == "pull_request" and required(CHROME),
+          }
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as github_output:
               for name, required in decisions.items():
@@ -186,14 +262,22 @@ jobs:
           version-file: .tool-versions
           version-type: strict
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
+      - &linux-deps-platform
+        name: Identify Linux dependency cache platform
+        id: linux-deps-platform
+        run: |
+          . /etc/os-release
+          printf 'image=%s-%s\n' "$ID" "$VERSION_ID" >> "$GITHUB_OUTPUT"
+
+      - &restore-linux-test-deps
+        name: Restore compiled Linux test dependencies
+        id: linux-test-deps
+        uses: actions/cache/restore@v4
+        with: &linux-test-deps-cache
           path: |
             deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+            _build/test/lib
+          key: beam-test-deps-v1-${{ steps.linux-deps-platform.outputs.image }}-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'mix.exs', 'mix.lock', 'config/**/*.exs') }}
 
       - name: Check real-session evidence integrity
         run: python3 -m unittest discover -s test/scripts -p collect_rejection_sessions_test.py
@@ -215,13 +299,15 @@ jobs:
       - run: mix ex_dna --max-clones 0
       - run: mix reach.check --arch
 
-  test:
-    name: Test (Elixir)
+  elixir-conformance:
+    name: Elixir conformance and render gates
     runs-on: ubuntu-latest
     env:
       # The Elixir suite does not exercise the Go renderer binary; the
       # dedicated go-tui jobs build it with a pinned toolchain.
       MINGA_SKIP_GO_TUI_BUILD: "1"
+    outputs:
+      conformance_sha: ${{ steps.conformance.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -232,36 +318,45 @@ jobs:
           version-file: .tool-versions
           version-type: strict
 
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
-      - run: mix deps.compile
+      - name: Load or compile test dependencies
+        run: mix deps.loadpaths
+
+      # Only the main-branch test job writes this cache, before any Minga code is compiled.
+      - name: Save compiled Linux test dependencies
+        if: github.event_name == 'push' && steps.linux-test-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with: *linux-test-deps-cache
+
       - name: Reject stale or uncommitted generated sources
         run: |
           mix codegen
-          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
+          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
           if [ -n "$changes" ]; then
             printf 'Run mix codegen and commit the generated source changes:\n%s\n' "$changes"
             exit 1
           fi
-      - name: Check generated protocol artifacts stay out of source
+      - name: Reject ignored and legacy generated protocol paths
         if: github.event_name == 'pull_request'
         run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha }}"
       - name: Check generated production conformance corpus
+        id: conformance
         run: |
-          mix conformance.gen
-          git diff --exit-code -- test/conformance/corpus
+          mix conformance.gen --check
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # The corpus is committed and verified above. Only the ignored Swift sources need transport.
+      - name: Publish Swift protocol inputs for this checkout
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-protocol-${{ github.sha }}
+          path: macos/.generated/protocol/*.generated.swift
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: ${{ github.run_attempt != '1' }}
+          retention-days: 30
       - name: Run BEAM production render gates
         run: |
           mix test --include perf test/conformance/production_render_corpus_test.exs \
@@ -269,42 +364,128 @@ jobs:
             test/perf/production_gate_test.exs
       - name: Check cross-language golden manifest is committed
         run: MIX_ENV="test" mix protocol.golden --check
-      - run: mix native.build.support
-      - name: Run Elixir tests except the isolated compile-cache suite and the storyboard
-        run: |
-          status=0
-          mix test --formatter Minga.Test.LLMFormatter --warnings-as-errors --max-cases 4 --timeout 120000 \
-            --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
-            2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
-          if [ "$status" -ne 0 ]; then
-            tail -40 "$RUNNER_TEMP/elixir-test-stderr.log" >&2
-          fi
-          exit "$status"
-      - name: Retain Elixir test stderr
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+
+  elixir-native-support:
+    name: Build Linux Elixir test artifacts
+    runs-on: ubuntu-latest
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
         with:
-          name: elixir-test-stderr
-          path: ${{ runner.temp }}/elixir-test-stderr.log
-          if-no-files-found: ignore
-      - name: Verify language server cleanup on quit and SIGKILL
-        run: python3 test/scripts/lsp_process_cleanup_test.py
-      - name: Run extension compile-cache tests in an isolated BEAM
-        run: mix test --warnings-as-errors test/minga/extension/compile_cache_test.exs
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: elixir-native-support
+      - *linux-deps-platform
+      - *restore-linux-test-deps
+      - run: mix deps.get
+      - run: mix native.build.support
+        env:
+          # setup-zig caches the workspace root, but Mix runs zig build inside zig/.
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+      - name: Compile Minga for the test lanes
+        run: mix compile --warnings-as-errors
+      - name: Archive the test build
+        run: |
+          tar -cf "$RUNNER_TEMP/elixir-test-build.tar" \
+            _build/test/lib/minga \
+            priv/minga-{parser,hook-runner,shell-output-reader,clone-tree,lsp-guard} \
+            zig/zig-out/bin/minga-parser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elixir-test-build
+          path: ${{ runner.temp }}/elixir-test-build.tar
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # Give every lane a separate result: selectively rerunning a matrix job can
+  # report success for the matrix even when another lane is still failed.
+  elixir-partition-1:
+    name: Elixir partition 1
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 1
+
+  elixir-partition-2:
+    name: Elixir partition 2
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 2
+
+  elixir-partition-3:
+    name: Elixir partition 3
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 3
+
+  elixir-partition-4:
+    name: Elixir partition 4
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 4
+
+  elixir-isolated:
+    name: Isolated Elixir checks
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 0
+
+  test:
+    # Keep the protected check and conformance revision contract for downstream jobs.
+    name: Test (Elixir)
+    needs: [elixir-conformance, elixir-native-support, elixir-partition-1, elixir-partition-2, elixir-partition-3, elixir-partition-4, elixir-isolated]
+    # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    outputs:
+      conformance_sha: ${{ needs.elixir-conformance.outputs.conformance_sha }}
+    steps:
+      - name: Require conformance, native helpers, and every test lane to pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          CONFORMANCE_SHA: ${{ needs.elixir-conformance.outputs.conformance_sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = {job: data["result"] for job, data in needs.items() if data["result"] != "success"}
+          if failed:
+              sys.exit(f"Elixir checks did not pass: {failed}")
+          if os.environ["CONFORMANCE_SHA"] != os.environ["GITHUB_SHA"]:
+              sys.exit("Elixir conformance was not verified for this revision")
+          PY
 
   storyboard:
     # The storyboard factory (#4035): every designed scenario is reachable,
     # checkable and escapable in the real editor. Runs on its own so it is a
     # separately required check; the main Elixir job excludes the tag.
-    # It also records every built scenario's packets and draws the TUI frames with the Go renderer (#4036);
-    # the storyboard-macos job draws the same packets on macOS and storyboard-renders judges both.
+    # It also records every built scenario's packets and draws the TUI frames with the Go renderer (#4036).
+    # The native replay job draws the same packets on macOS when needed; storyboard-renders judges both.
     name: Storyboard (Elixir)
     runs-on: ubuntu-latest
+    needs: [changes]
     timeout-minutes: 15
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     outputs:
-      macos_required: ${{ steps.tui-diff.outputs.macos_required }}
+      macos_selected: ${{ steps.macos-selection.outputs.required }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -320,28 +501,18 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
-      - run: mix deps.compile
       - run: mix native.build.support
-      - name: Run the storyboard suite
-        run: mix test --warnings-as-errors --only storyboard test/storyboard
-
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/tui/go.mod
           cache-dependency-path: go/tui/go.sum
 
-      - name: Record transcripts and draw the TUI frames
-        run: python3 design/tools/storyboard/renders.py render --out "$RUNNER_TEMP/storyboard"
+      - name: Run the storyboard suite, record transcripts, and draw the TUI frames
+        run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
 
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
       # a macOS transcript differs from the one its baseline was promoted from, or a macOS-only input changed.
@@ -349,7 +520,21 @@ jobs:
         id: tui-diff
         run: |
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends tui \
-            --base "${{ github.event.pull_request.base.sha || github.event.before }}" --github-output "$GITHUB_OUTPUT"
+            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" --github-output "$GITHUB_OUTPUT"
+
+      - name: Select native replay from source and transcript changes
+        id: macos-selection
+        env:
+          DETECTOR: ${{ needs.changes.outputs.native_detection }}
+          NATIVE: ${{ needs.changes.outputs.macos_render }}
+          PACKETS: ${{ steps.tui-diff.outputs.macos_required }}
+        run: |
+          [[ "$DETECTOR" == success && ( "$NATIVE" == true || "$NATIVE" == false ) && ( "$PACKETS" == true || "$PACKETS" == false ) ]]
+          if [[ "$NATIVE" == true || "$PACKETS" == true ]]; then
+            echo 'required=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload transcripts and TUI frames
         uses: actions/upload-artifact@v4
@@ -360,60 +545,76 @@ jobs:
           retention-days: 14
 
   storyboard-macos:
-    # Draws every macOS transcript through the production decoder, ContentView and Metal editor in PreviewHost (#4036).
-    # It runs when a change can move a macOS frame: native sources, or different packets for a macOS frame.
     name: Storyboard renders (macOS)
-    needs: [changes, storyboard]
-    if: ${{ !cancelled() && needs.storyboard.result == 'success' && (github.event_name == 'push' || needs.changes.outputs.swift == 'true' || needs.storyboard.outputs.macos_required == 'true') }}
-    runs-on: macos-15
+    needs: [storyboard, test]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+        needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_selected == 'true' }}
+    runs-on: xcode-27
     timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      MINGA_REQUIRE_METAL: "1"
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
+      - &macos-checkout
+        uses: actions/checkout@v4
         with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Restore Swift deps
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            deps
-            _build
-          key: swift-deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: swift-deps-${{ runner.os }}-
-
-      - run: mix deps.get
-
-      - name: Install pinned XcodeGen
-        run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
-
-      - name: Download transcripts
-        uses: actions/download-artifact@v4
-        with:
-          name: storyboard-tui
-          path: ${{ runner.temp }}/storyboard
-
-      - name: Draw the macOS frames
+          persist-credentials: false
+      - name: Fingerprint PreviewHost inputs
+        id: previewhost-inputs
         env:
-          STORYBOARD_DERIVED_DATA: ${{ runner.temp }}/storyboard-derived
-        run: python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard" --interactive-tooltip
-
-      - name: Upload macOS frames
-        if: always()
-        uses: actions/upload-artifact@v4
+          SOURCE_HASH: ${{ hashFiles('macos/**', '.tool-versions', 'docs/protocol_schema.toml', 'mix/protocol_generator.ex', 'mix/tasks/protocol.gen.ex', 'scripts/install_xcodegen', '.xcodegen-version') }}
+        run: |
+          test -n "$SOURCE_HASH"
+          printf 'hash=%s\n' "$SOURCE_HASH" >> "$GITHUB_OUTPUT"
+      - &verify-xcode-27
+        name: Verify the active Xcode 27 toolchain
+        id: xcode
+        shell: bash
+        run: |
+          version=$(xcodebuild -version)
+          printf '%s\n' "$version"
+          grep -Eq '^Xcode 27([.]|[[:space:]]|$)' <<< "$version"
+          build=$(awk '/^Build version / {print $3}' <<< "$version")
+          test -n "$build"
+          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
+      - name: Storyboard macOS replay
+        uses: ./.github/actions/storyboard-macos
         with:
-          name: storyboard-macos
-          path: |
-            ${{ runner.temp }}/storyboard/renders/**/macos-*
-          if-no-files-found: error
-          retention-days: 14
+          xcode-build: ${{ steps.xcode.outputs.build }}
+          source-hash: ${{ steps.previewhost-inputs.outputs.hash }}
+
+  evidence:
+    name: Same-runner before and after captures
+    needs: [changes, test]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - &macos-history-checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *verify-xcode-27
+      - name: Chrome preview capture
+        uses: ./.github/actions/chrome-preview-evidence
+
+  chrome-preview-gate:
+    name: Chrome preview gate
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    needs: [changes, evidence]
+    steps:
+      - name: Require captures or an explicit no-capture decision
+        env:
+          DETECTOR: ${{ needs.changes.outputs.native_detection }}
+          REQUIRED: ${{ needs.changes.outputs.capture_required }}
+          EVIDENCE: ${{ needs.evidence.result }}
+        run: |
+          printf 'Detector: %s; preview capture required: %s; evidence: %s\n' "$DETECTOR" "$REQUIRED" "$EVIDENCE"
+          [[ "$DETECTOR" == success && ( ( "$REQUIRED" == true && "$EVIDENCE" == success ) ||
+                                        ( "$REQUIRED" == false && "$EVIDENCE" == skipped ) ) ]]
 
   storyboard-renders:
     # The hard render gate (#4036): every frame matches its committed baseline, every built scenario has one, and a
@@ -441,12 +642,13 @@ jobs:
         env:
           RENDER: ${{ needs.storyboard.result }}
           MACOS: ${{ needs.storyboard-macos.result }}
-          MACOS_REQUIRED: ${{ github.event_name == 'push' || needs.changes.outputs.swift == 'true' || needs.storyboard.outputs.macos_required == 'true' }}
+          MACOS_SELECTED: ${{ needs.storyboard.outputs.macos_selected }}
         run: |
-          printf 'TUI renders: %s; macOS renders: %s (required: %s)\n' "$RENDER" "$MACOS" "$MACOS_REQUIRED"
+          printf 'TUI renders: %s; macOS renders: %s (selected: %s)\n' "$RENDER" "$MACOS" "$MACOS_SELECTED"
           [[ "$RENDER" == success ]] || exit 1
-          [[ "$MACOS" == success || ( "$MACOS_REQUIRED" == false && "$MACOS" == skipped ) ]] || exit 1
-          # A skipped macOS job means none of its inputs changed, so its frames equal their baselines.
+          [[ ( "$MACOS_SELECTED" == true && "$MACOS" == success ) ||
+             ( "$MACOS_SELECTED" == false && "$MACOS" == skipped ) ]] || exit 1
+          # Only an explicit no-render decision permits assuming the macOS baselines are unchanged.
           if [[ "$MACOS" == success ]]; then
             echo "FRONTENDS=tui,macos" >> "$GITHUB_ENV"; echo "UNCHANGED=" >> "$GITHUB_ENV"
           else
@@ -471,8 +673,8 @@ jobs:
         run: |
           set +e
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check \
-            --assume-unchanged "$UNCHANGED" \
-            --base "${{ github.event.pull_request.base.sha || github.event.before }}"
+            ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"} --assume-unchanged "$UNCHANGED" \
+            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
           status=$?
           cat "$RUNNER_TEMP/storyboard/diff.md" >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -482,7 +684,7 @@ jobs:
         id: audit
         run: |
           set +e
-          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check
+          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"}
           status=$?
           cat "$RUNNER_TEMP/storyboard/audit.md" >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -494,6 +696,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-page
+          overwrite: ${{ github.run_attempt != '1' }}
           path: |
             ${{ runner.temp }}/storyboard/page
             ${{ runner.temp }}/storyboard/diff.json
@@ -510,8 +713,8 @@ jobs:
           echo "Fix layout violations, or list them in test/storyboard/audit_exceptions.toml with a reason and an issue."
           exit 1
 
-  test-sdk:
-    name: Test (Extension SDK)
+  test-extensions:
+    name: Test (Extension SDK and GitExtended)
     runs-on: ubuntu-latest
     steps:
       # Keep the workspace root free of mix.exs while setup-beam installs Hex.
@@ -542,22 +745,16 @@ jobs:
         working-directory: sdk-checkout/sdk
         run: mix hex.build
 
-  test-git-extended:
-    name: Test (GitExtended extension)
-    runs-on: ubuntu-latest
-    # Run the standalone extension's integration suite against the candidate host.
-    steps:
+      # Keep the isolated SDK checkout and test GitExtended against the full candidate host.
       - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
         with:
-          version-file: .tool-versions
-          version-type: strict
+          path: candidate-host
+          persist-credentials: false
 
       - uses: actions/checkout@v4
         with:
           repository: jsmestad/minga-git-extended
-          ref: 5abf5009f6018b88b7cb301d1e29f2c7836b04bc
+          ref: 763b979504be60726ae09a01a519025cd08a6504
           path: git-extended-checkout
           persist-credentials: false
 
@@ -565,7 +762,7 @@ jobs:
         working-directory: git-extended-checkout
         env:
           MIX_ENV: test
-          MINGA_HOST_SOURCE: ${{ github.workspace }}
+          MINGA_HOST_SOURCE: ${{ github.workspace }}/candidate-host
         run: |
           mix deps.get
           mix test
@@ -646,14 +843,8 @@ jobs:
           tar xzf nvim-linux-x86_64.tar.gz
           echo "$PWD/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
 
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
       - run: nvim --version
@@ -663,32 +854,12 @@ jobs:
   test-zig:
     name: Test (Zig)
     runs-on: ubuntu-latest
-    env:
-      MIX_ENV: test
     steps:
       - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
 
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: zig-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: zig-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
-
-      - run: mix deps.get
-      - run: mix language_aliases.gen
-      - run: mix protocol.gen
 
       - name: Run Zig tests
         run: cd zig && zig build test
@@ -696,26 +867,10 @@ jobs:
       - name: Check tree-sitter queries compile against grammars
         run: cd zig && zig build query-check
 
-      # Highlighting cost (#4472). Counts are deterministic and gated against bench/latency_budgets.json; the
-      # wall-clock METRIC lines are reported only, from this one HEAD run on a shared runner.
-      - name: Highlight pipeline counts (gated) and times (reported)
-        run: |
-          set -o pipefail
-          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
-          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
-
-      - name: Upload highlight pipeline results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: highlight-pipeline
-          path: |
-            highlight_pipeline.json
-            highlight_pipeline_metrics.txt
-          if-no-files-found: warn
-
   test-go-tui:
     name: Test (Go TUI)
+    needs: test
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.test.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -739,30 +894,13 @@ jobs:
       - name: Run Go tests
         run: cd go/tui && go test ./...
 
-  go-tui-boot-smoke:
-    name: Go TUI Boot Smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
       - uses: erlef/setup-beam@v1
         with:
           version-file: .tool-versions
           version-type: strict
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/tui/go.mod
-          cache-dependency-path: go/tui/go.sum
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
+      - *linux-deps-platform
+      - *restore-linux-test-deps
 
       - run: mix deps.get
 
@@ -776,210 +914,48 @@ jobs:
 
   swift-tests:
     name: Swift (macOS correctness)
-    needs: changes
-    if: needs.changes.outputs.swift == 'true'
-    runs-on: macos-15
-    permissions:
-      contents: read
+    needs: [changes, test]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+        needs.test.outputs.conformance_sha != '' &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 45
     env:
-      # ViewInspector's glass-effect inspectors require the macOS 26 SDK.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      # Pixel conformance must fail, not silently skip, without a real GPU.
       MINGA_REQUIRE_METAL: "1"
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: swift-deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: swift-deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
-
-      - run: mix deps.get
-      - run: mix protocol.gen
-      - run: mix conformance.gen
-
-      - name: Install pinned XcodeGen
-        run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
-
-      - name: Configure Xcode compiler cache
-        id: compiler-cache
+      - *macos-checkout
+      - name: Require Linux corpus verification for this checkout
+        env:
+          CHECKED_SHA: ${{ needs.test.outputs.conformance_sha }}
         run: |
-          xcodebuild -version
-          xcode_build=$(xcodebuild -version | awk '/^Build version / {print $3}')
-          test -n "$xcode_build"
-          echo "xcode-build=$xcode_build" >> "$GITHUB_OUTPUT"
-          cat > "$RUNNER_TEMP/compiler-cache.xcconfig" <<EOF
-          COMPILATION_CACHE_ENABLE_CACHING = YES
-          COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES
-          COMPILATION_CACHE_CAS_PATH = $RUNNER_TEMP/xcode-compiler-cas
-          COMPILATION_CACHE_KEEP_CAS_DIRECTORY = YES
-          COMPILATION_CACHE_LIMIT_SIZE = 1G
-          EOF
-          echo "XCODE_XCCONFIG_FILE=$RUNNER_TEMP/compiler-cache.xcconfig" >> "$GITHUB_ENV"
-
-      # Restore compiler results only. Xcode builds and links fresh apps, bundles, and test plans on every runner.
-      - name: Cache Xcode compiler results
-        uses: actions/cache@v4
+          if [[ "$CHECKED_SHA" != "$(git rev-parse HEAD)" ]]; then
+            echo '::error::Linux did not verify the committed conformance corpus for this revision'
+            exit 1
+          fi
+      - *verify-xcode-27
+      - name: Swift correctness
+        uses: ./.github/actions/swift-correctness
         with:
-          path: ${{ runner.temp }}/xcode-compiler-cas
-          key: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler-cache.outputs.xcode-build }}-${{ hashFiles('macos/**', 'docs/protocol_schema.toml') }}
-          restore-keys: xcode-cas-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler-cache.outputs.xcode-build }}-
-
-      - name: Generate Xcode project
-        run: cd macos && xcodegen generate
-
-      - name: Verify Release optimization
-        run: scripts/check_macos_release_optimization
-
-      - name: Build
-        run: |
-          cd macos
-          xcodebuild build \
-            -scheme Minga \
-            -configuration Debug \
-            -derivedDataPath DerivedData \
-            -showBuildTimingSummary \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Test real packaged IPC helper against BEAM server
-        run: |
-          set -euo pipefail
-          HELPER="$PWD/macos/DerivedData/Build/Products/Debug/Minga.app/Contents/Resources/bin/minga-ipc"
-          test -x "$HELPER"
-          "$HELPER" nonce | grep -E '^[0-9a-f-]{36}$'
-          MINGA_IPC_HELPER="$HELPER" mix test \
-            test/macos/native_ipc_helper_integration_test.exs \
-            --include macos_ipc_helper
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-
-      # Builds only the clone helper, the way `mix compile.minga_zig` does, instead of the whole native support set.
-      - name: Test real overlay clone helper against APFS
-        run: |
-          set -euo pipefail
-          (cd zig && zig build-exe src/clone_tree_main.zig -lc -femit-bin=../priv/minga-clone-tree)
-          codesign --force --sign - --identifier minga-clone-tree priv/minga-clone-tree
-          mix test test/minga_agent/changeset/overlay_clone_test.exs --include overlay_clone
-
-      - name: Verify language server cleanup on quit and SIGKILL
-        run: |
-          zig cc -std=c11 -Wall -Wextra -Werror zig/src/lsp_guard.c -o priv/minga-lsp-guard
-          codesign --force --sign - --identifier minga-lsp-guard priv/minga-lsp-guard
-          python3 test/scripts/lsp_process_cleanup_test.py
-
-      - name: Test native result classification and document types
-        run: |
-          python3 -m unittest discover -s test/scripts -p macos_unit_results_test.py
-          python3 -m unittest discover -s test/scripts -p macos_document_types_test.py
-
-      # Timing, inverse mutations, and a second warm run live in swift-evidence.yml.
-      # The canonical unit runner still executes all Metal and production-view regressions here.
-      - name: Test native units and Metal conformance
-        run: scripts/test_macos_unit --output-dir macos-unit-evidence
-
-      - name: Upload native unit test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-unit-evidence
-          path: macos-unit-evidence/
-          if-no-files-found: error
-
-      - name: Prove recovery generation policy reaches native commits
-        run: scripts/check_conformance_recovery
-
-      - name: Upload recovery generation evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: conformance-recovery-evidence
-          path: conformance-recovery-evidence/
-          if-no-files-found: warn
+          xcode-build: ${{ steps.xcode.outputs.build }}
+          recovery: ${{ needs.changes.outputs.recovery }}
 
   swift-performance:
     name: Swift (macOS performance)
-    needs: changes
-    if: needs.changes.outputs.swift_performance == 'true'
-    runs-on: macos-15
-    permissions:
-      contents: read
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      MINGA_REQUIRE_METAL: "1"
+    needs: [changes, test]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # The base and HEAD render benchmarks run on this same runner.
-          fetch-depth: 0
-
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Restore Swift deps
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            deps
-            _build
-          key: swift-deps-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: swift-deps-${{ runner.os }}-
-
-      - run: mix deps.get
-
-      - name: Install pinned XcodeGen
-        run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
-
-      # The benchmark scripts generate protocol sources for each measured revision.
-
-      - name: Gate optimized native render preparation
-        run: |
-          HEAD_REF=$(git rev-parse HEAD)
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_SHA=$(git merge-base origin/main "$HEAD_REF")
-            echo "Merge-base: $BASE_SHA"
-            bash scripts/bench_render_performance_ab "$BASE_SHA" "$HEAD_REF"
-          else
-            bash scripts/bench_render_performance_ab --head-only "$HEAD_REF"
-          fi
-
-      # Hosted macOS runs this on a paravirtual GPU that other tenants preempt, and the known-old renderer can trap before producing measurements. CI therefore measures HEAD only against the absolute budgets; paired A/B evidence is captured separately on stable same-machine hardware.
-      #
-      # Decision (#4136): two rules keep runner timing noise from failing a pull request. First, the detector's SWIFT_PERFORMANCE list runs this job only when a change can reach the measured render path. Second, when the job does run (a render-path change, or an always-run input such as this workflow), the two wall-clock p95 budgets, gpu_active_time and handoff_to_copy_completion, pass when at least one whole run meets both. Host scheduling only adds time, so one run inside the unchanged 8.33 ms budget shows that the path fits a 120 Hz frame, and a path that is too slow breaches in every run. CPU-time budgets keep the median of the runs. Resource, transcript-accounting and capacity counters fail on any run. When all three runs breach a wall-clock budget and nothing else fails, four confirmation runs follow (about 8 s each) and the gate fails only when all seven breach. Any other failure is final after three runs. A run that crashes or writes no measurement fails at once.
-      #
-      # Recorded hosted variance: 125 jobs, 375 runs, 2026-11-23 to 2026-11-24 (98 pull request, 27 main; macos-15, Apple Paravirtual device), all on ordinary development changes. handoff_to_copy_completion p95 per run: median 4.09 ms, 90th percentile 7.90 ms, maximum 18.94 ms; 26 runs (6.9%) exceeded 8.33 ms. Spread between the fastest and slowest run of one job: median 2.64 ms, 95th percentile 7.53 ms, maximum 13.30 ms. The previous median-of-three verdict failed 4 of the 125 jobs (3.2%): three documentation-only pull requests and #4127. The quietest run of a job: median 3.21 ms, maximum 6.85 ms, so this verdict passes all 125 with at least 1.48 ms of headroom. gpu_active_time p95 behaves the same way: 13 runs exceeded the budget, and the lowest value in a job never exceeded 5.59 ms.
-      #
-      # What the verdict still catches: with a uniform slowdown added to every recorded run, all three runs of a job breach in 106 of the 125 jobs at +6 ms, and at +7 ms every one of the 375 runs breaches (the fastest recorded run is 1.46 ms), so any seven fail. Confirmation runs can clear a three-run breach only when a later run is inside the budget. NativeRenderPerformanceGateTests covers the rule. What it gives up: a tail regression that stays inside the budget in at least one run. The stable-hardware paired comparison owns that case.
-      - name: Gate native Metal completion path
-        run: |
-          HEAD_REF=$(git rev-parse HEAD)
-          bash scripts/bench_native_render_performance_ab --head-only "$HEAD_REF"
-
-      - name: Upload native Metal performance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-render-performance
-          path: |
-            native_render_performance.json
-            native_render_performance_metrics.txt
-            minga-native-render-performance*.ips
-          if-no-files-found: error
+      - *macos-history-checkout
+      - *verify-xcode-27
+      - name: Swift performance
+        uses: ./.github/actions/swift-performance
 
   swift:
-    # Preserve the required check name and require both macOS jobs to pass, or to be skipped because the change cannot affect them.
+    # Preserve the required check name and require both Swift lanes or an explicit negative decision for each.
     name: Swift (macOS GUI)
     # !cancelled(), not always(): a run cancelled by a newer push must finish at once. always() queued this job for a runner after cancellation, and the newer run waited for it.
     if: ${{ !cancelled() }}
@@ -989,7 +965,7 @@ jobs:
     steps:
       - name: Require Swift correctness and performance
         env:
-          DETECTOR: ${{ needs.changes.result }}
+          DETECTOR: ${{ needs.changes.outputs.native_detection }}
           CORRECTNESS: ${{ needs.swift-tests.result }}
           CORRECTNESS_REQUIRED: ${{ needs.changes.outputs.swift }}
           PERFORMANCE: ${{ needs.swift-performance.result }}
@@ -997,60 +973,22 @@ jobs:
         run: |
           printf 'Detector: %s; Swift correctness: %s (required: %s); Swift performance: %s (required: %s)\n' \
             "$DETECTOR" "$CORRECTNESS" "$CORRECTNESS_REQUIRED" "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
-          accepted() { [[ "$1" == success || ( "$2" == false && "$1" == skipped ) ]]; }
+          accepted() { [[ ( "$2" == true && "$1" == success ) || ( "$2" == false && "$1" == skipped ) ]]; }
           [[ "$DETECTOR" == success ]] && accepted "$CORRECTNESS" "$CORRECTNESS_REQUIRED" && accepted "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
 
   swift-integration:
     name: Swift Protocol Integration
-    needs: changes
-    if: needs.changes.outputs.swift == 'true'
-    runs-on: macos-15
-    env:
-      MIX_ENV: test
+    needs: [changes, test]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-
-      - name: Install pinned XcodeGen
-        run: scripts/install_xcodegen "$RUNNER_TEMP/xcodegen" >> "$GITHUB_PATH"
-
-      - name: Cache deps
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps
-            _build
-          key: integration-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
-          restore-keys: integration-${{ runner.os }}-${{ hashFiles('.tool-versions') }}-
-
-      - run: mix deps.get
-
-      # Cache the compiled harness binary so it only rebuilds when its Swift
-      # sources (or the protocol generator that feeds the generated Swift) change.
-      # The binary lands in _build/test/lib/minga/priv, which the deps cache above
-      # also covers, but that key is not source-aware; this source-keyed cache lets
-      # the build step skip swiftc on a hit.
-      - name: Cache Swift test harness
-        id: harness-cache
-        uses: actions/cache@v4
-        with:
-          path: _build/test/lib/minga/priv/minga-test-harness
-          key: swift-harness-${{ runner.os }}-${{ hashFiles('macos/Sources/Protocol/**/*.swift', 'macos/Sources/MainRunLoopAction.swift', 'macos/Sources/Renderer/WindowContent.swift', 'macos/TestHarness/main.swift', 'lib/mix/tasks/swift_harness.ex', 'mix/protocol_generator.ex') }}
-
-      - name: Build Swift test harness
-        if: steps.harness-cache.outputs.cache-hit != 'true'
-        run: mix swift.harness
-
-      - name: Run BEAM-to-Swift protocol integration tests
-        run: mix test test/minga_editor/integration/gui_protocol_test.exs --include swift_harness
+      - *macos-checkout
+      - *verify-xcode-27
+      - name: Swift protocol integration
+        uses: ./.github/actions/swift-integration
 
   dialyzer:
     name: Dialyzer
@@ -1118,7 +1056,7 @@ jobs:
   release-prerequisites:
     name: Native release prerequisites (${{ matrix.runner }})
     needs: changes
-    if: needs.changes.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: ${{ matrix.runner }}
     # The Linux x86_64 runner also builds package repositories and installs from them in four containers.
     timeout-minutes: 30
@@ -1127,59 +1065,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
-      - name: Read pinned release Python
-        id: inputs
-        run: |
-          set -euo pipefail
-          python_version=$(jq -er '.build_python_version | select(type == "string")' scripts/release_erts_sources.json)
-          [[ "$python_version" =~ ^3\.[0-9]+\.[0-9]+$ ]]
-          printf 'python_version=%s\n' "$python_version" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ steps.inputs.outputs.python_version }}
-      - name: Install and verify native Ubuntu build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          . /etc/os-release
-          test "$ID" = ubuntu
-          test "$VERSION_ID" = 24.04
-          test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.39'
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential binutils perl ca-certificates
-      - name: Verify pinned Python and release producer/consumer boundaries
-        env:
-          PYTHON_VERSION: ${{ steps.inputs.outputs.python_version }}
-        run: |
-          set -euo pipefail
-          python3 -c 'import os, platform, tarfile; assert platform.python_version() == os.environ["PYTHON_VERSION"]; assert callable(tarfile.data_filter)'
-          python3 test/scripts/release_erts_producer_test.py
-          python3 test/scripts/release_contents_test.py
-          python3 test/scripts/release_candidate_test.py
-          python3 -B test/scripts/fetch_run_artifact_test.py
-          python3 -B test/scripts/render_tui_formula_test.py
-          python3 -B test/scripts/render_aur_pkgbuild_test.py
-          python3 -B test/scripts/upload_package_repos_test.py
-          bash -n scripts/qualify-homebrew-upgrade
-          bash -n scripts/fetch-run-artifact
-          bash -n scripts/smoke-linux-packages
-          bash -n scripts/linux-packaging-toolchain
-          bash -n scripts/build-package-repos scripts/test-package-repos test/scripts/package_repos_e2e.sh
+          persist-credentials: false
+
+      - uses: ./.github/actions/native-release-prerequisites
       - name: Verify Debian and RPM package assembly
-        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends rpm rpm2cpio cpio desktop-file-utils
           python3 -B test/scripts/build_tui_packages_test.py
       - name: Build signed package repositories and install from them
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: runner.arch == 'X64'
         run: test/scripts/package_repos_e2e.sh
       - name: Verify Homebrew promotion without publication credentials
-        if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s test/scripts -p '*homebrew*test.py'
+
+  release-prerequisites-macos:
+    # Retain the existing check name; it no longer describes the worker's runner label.
+    name: Native release prerequisites (macos-15)
+    needs: [changes, test]
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - *macos-checkout
+      - *verify-xcode-27
+      - name: Native release prerequisites
+        uses: ./.github/actions/native-release-prerequisites
 
   ci-gate:
     name: CI gate
@@ -1187,24 +1104,24 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions: {}
-    # Swift's required check aggregates both macOS jobs; docs deploys only on main.
+    # Swift and Storyboard aggregate their own lanes; docs deploys only on main.
     needs:
       - changes
+      - chrome-preview-gate
       - lint
       - test
       - storyboard
       - storyboard-renders
-      - test-sdk
-      - test-git-extended
+      - test-extensions
       - keystroke-latency-baseline
       - conformance
       - test-zig
       - test-go-tui
-      - go-tui-boot-smoke
       - swift
       - swift-integration
       - dialyzer
       - release-prerequisites
+      - release-prerequisites-macos
     steps:
       - name: Require every substantive job to succeed
         env:
@@ -1216,11 +1133,18 @@ jobs:
           import sys
 
           needs = json.loads(os.environ["NEEDS_JSON"])
-          # A job may be skipped only when the detector ran and decided the change cannot affect it.
-          detected = needs.get("changes", {}).get("outputs", {})
+          changes = needs["changes"]
+          pull_request = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+
+          decisions = changes.get("outputs", {})
+          native_valid = decisions.get("native_detection") == "success"
+          no_swift = native_valid and decisions.get("swift") == "false"
+          no_release = native_valid and decisions.get("release") == "false"
           skippable = {
-              "swift-integration": detected.get("swift") == "false",
-              "release-prerequisites": detected.get("release") == "false",
+              "chrome-preview-gate": not pull_request,
+              "swift-integration": no_swift,
+              "release-prerequisites": no_release,
+              "release-prerequisites-macos": no_release,
           }
           failed = {
               job: details.get("result")
@@ -1239,7 +1163,7 @@ jobs:
   docs:
     name: Build Docs
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
     steps:

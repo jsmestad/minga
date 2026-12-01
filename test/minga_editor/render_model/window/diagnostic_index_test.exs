@@ -74,6 +74,30 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
            ]
   end
 
+  test "a diagnostic on line 0 under virtual rows starts on line 0's own row, and is found again from that row" do
+    # Two virtual rows above line 0, line 0, a virtual row below it, then line 1: line 0's group is ranks 0 to 3.
+    rows = [
+      virtual_entry(0, 0, "lens one"),
+      virtual_entry(0, 1, "lens two"),
+      entry(0, "zero"),
+      virtual_entry(0, 2, "under zero"),
+      entry(1, "one")
+    ]
+
+    index =
+      DiagnosticIndex.build(
+        [diagnostic(0, 1, 3, :utf8), diagnostic(1, 0, 2, :utf8)],
+        resident_entries(rows, 2, 1)
+      )
+
+    zero = %DiagnosticRange{start_row: 2, start_col: 1, end_row: 2, end_col: 3, severity: :error}
+    one = %DiagnosticRange{start_row: 4, start_col: 0, end_row: 4, end_col: 2, severity: :error}
+
+    assert DiagnosticIndex.to_ranges(index) == [zero, one]
+    assert DiagnosticIndex.ranges_at(index, [2]) == [zero]
+    assert DiagnosticIndex.ranges_at(index, [4, 2]) == [zero, one]
+  end
+
   test "omits diagnostics with either endpoint outside the resident store" do
     index =
       DiagnosticIndex.build(
@@ -96,6 +120,76 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
            ]
 
     assert DiagnosticIndex.ranges_at(index, [0]) == []
+  end
+
+  describe "a store with a closed fold" do
+    # Lines 0 to 6 with a closed fold over lines 2 to 5. Line 2's row is the fold's header, which stands for its own
+    # line only; the hidden lines 3 to 5 keep their rows, which frontends do not draw.
+    defp folded_resident do
+      header = entry(2, "fold head")
+
+      header = %{
+        header
+        | row: %{
+            header.row
+            | row_id: Row.stable_id(:fold_start, 3),
+              row_type: :fold_start,
+              source_lines: 1,
+              content_hash: Row.compute_fold_hash("fold head", [], 1)
+          }
+      }
+
+      rows = [entry(0, "zero"), entry(1, "one"), header] ++ hidden_rows() ++ [entry(6, "six")]
+      resident_entries(rows, 7, 1)
+    end
+
+    defp hidden_rows, do: [entry(3, "three"), entry(4, "four"), entry(5, "five")]
+
+    defp open_resident do
+      resident(["zero", "one", "fold head", "three", "four", "five", "six"], 2)
+    end
+
+    test "a diagnostic on a hidden line lands on that line's own row, and one after the fold on its row" do
+      index =
+        DiagnosticIndex.build(
+          [diagnostic(1, 0, 3, :utf8), diagnostic(4, 1, 3, :utf8), diagnostic(6, 0, 3, :utf8)],
+          folded_resident()
+        )
+
+      assert Enum.map(DiagnosticIndex.to_ranges(index), &{&1.start_row, &1.start_col, &1.end_col}) ==
+               [{1, 0, 3}, {4, 1, 3}, {6, 0, 3}]
+    end
+
+    test "a diagnostic on the fold's first line is drawn on the header" do
+      index = DiagnosticIndex.build([diagnostic(2, 0, 4, :utf8)], folded_resident())
+
+      assert [%DiagnosticRange{start_row: 2, start_col: 0, end_row: 2, end_col: 4}] =
+               DiagnosticIndex.to_ranges(index)
+    end
+
+    test "a range that ends inside the fold ends on the hidden line's own row" do
+      index = DiagnosticIndex.build([diagnostic(1, 1, 2, :utf8, 4)], folded_resident())
+
+      assert [%DiagnosticRange{start_row: 1, start_col: 1, end_row: 4, end_col: 2}] =
+               DiagnosticIndex.to_ranges(index)
+    end
+
+    test "opening and closing the fold replaces the header row only, and keeps a diagnostic on a hidden line" do
+      hidden = DiagnosticIndex.build([diagnostic(4, 1, 3, :utf8)], folded_resident())
+
+      assert [%DiagnosticRange{start_row: 4, start_col: 1, end_row: 4, end_col: 3}] =
+               DiagnosticIndex.to_ranges(hidden)
+
+      {opened, ranks, _work} = DiagnosticIndex.apply_splices(hidden, [{2, 1, 1}], open_resident())
+      assert ranks == []
+      assert DiagnosticIndex.to_ranges(opened) == DiagnosticIndex.to_ranges(hidden)
+
+      {closed, ranks, _work} =
+        DiagnosticIndex.apply_splices(opened, [{2, 1, 1}], folded_resident())
+
+      assert ranks == []
+      assert DiagnosticIndex.to_ranges(closed) == DiagnosticIndex.to_ranges(hidden)
+    end
   end
 
   test "unrelated dense diagnostics stay retained with constant splice work" do
@@ -280,6 +374,19 @@ defmodule MingaEditor.RenderModel.Window.DiagnosticIndexTest do
       indent_width: 0,
       row_width: String.length(text)
     }
+  end
+
+  # A virtual row in line `line`'s store group: it stands for no line.
+  defp virtual_entry(line, slot, text) do
+    entry = entry(line, text)
+
+    row = %Row{
+      entry.row
+      | row_id: Row.stable_decoration_id(:virtual_line, line, slot),
+        row_type: :virtual_line
+    }
+
+    %VisualRow{entry | row: row}
   end
 
   defp row(line, text) do

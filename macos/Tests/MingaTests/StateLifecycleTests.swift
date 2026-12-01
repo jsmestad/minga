@@ -225,7 +225,7 @@ struct PickerStateLifecycleTests {
         ]
 
         state.update(visible: true, selectedIndex: 0, filteredCount: 2,
-                     totalCount: 50, markedCount: 7, title: "Find File", query: "edi",
+                     totalCount: 50, title: "Find File", query: "edi",
                      hasPreview: true, rawItems: raw,
                      modePrefix: ">")
 
@@ -236,12 +236,9 @@ struct PickerStateLifecycleTests {
         #expect(state.hasPreview == true)
         #expect(state.filteredCount == 2)
         #expect(state.totalCount == 50)
-        #expect(state.markedCount == 7)
         #expect(state.items.count == 2)
-        #expect(state.items[0].isMarked == false)
         #expect(state.items[0].isActive == false)
         #expect(state.items[0].matchPositions == [0, 3])
-        #expect(state.items[1].isMarked == true)
         #expect(state.items[0].hasStatus == false)
         #expect(state.items[1].hasStatus == false)
     }
@@ -258,16 +255,14 @@ struct PickerStateLifecycleTests {
                                    activationID: 2)
 
         state.update(visible: true, selectedIndex: 0, filteredCount: 2,
-                     totalCount: 2, markedCount: 1, title: "Models and connections", query: "",
+                     totalCount: 2, title: "Models and connections", query: "",
                      hasPreview: false, rawItems: [model, file], modePrefix: "")
 
         #expect(state.items[0].isActive == true)
-        #expect(state.items[0].isMarked == false)
         #expect(state.items[0].status == "Limit reached")
         #expect(state.items[0].statusTone == .error)
         #expect(state.items[0].hasStatus == true)
         #expect(state.items[1].isActive == false)
-        #expect(state.items[1].isMarked == true)
         #expect(state.items[1].hasStatus == false)
     }
 
@@ -276,13 +271,13 @@ struct PickerStateLifecycleTests {
         func item(_ id: Int, _ description: String, status: String) -> PickerItem {
             let tone: Wire.PickerStatusTone = status.isEmpty ? .absent : .ready
             return PickerItem(id: id, iconColor: 0, label: "row \(id)", description: description, annotation: "",
-                              matchPositions: [], isMarked: false, status: status, statusTone: tone)
+                              matchPositions: [], status: status, statusTone: tone)
         }
         let stacked = item(0, "Claude (subscription) · Claude Max · 5h limit resets 2:50 PM", status: "Ready · 70%")
         let chipOnly = item(1, "", status: "Ready")
         let path = item(2, "lib/minga/editor.ex", status: "")
         let toneWithoutText = PickerItem(id: 3, iconColor: 0, label: "row 3", description: "detail", annotation: "",
-                                         matchPositions: [], isMarked: false, status: "", statusTone: .ready)
+                                         matchPositions: [], status: "", statusTone: .ready)
 
         #expect(stacked.stacksDescription == true)
         #expect(chipOnly.stacksDescription == false)
@@ -302,10 +297,10 @@ struct PickerStateLifecycleTests {
     @Test("a row's spoken label names it, then its status, then its description")
     @MainActor func rowAccessibilityLabel() {
         let model = PickerItem(id: 0, iconColor: 0, label: "Claude Opus 4", description: "Claude Max", annotation: "",
-                               matchPositions: [], isMarked: false, isActive: true, status: "Checking…",
+                               matchPositions: [], isActive: true, status: "Checking…",
                                statusTone: .checking)
         let file = PickerItem(id: 1, iconColor: 0, label: "editor.ex", description: "lib/minga", annotation: "",
-                              matchPositions: [], isMarked: false)
+                              matchPositions: [])
 
         #expect(PickerOverlay.rowAccessibilityLabel(model) == "Claude Opus 4, Checking…, Claude Max")
         #expect(PickerOverlay.rowAccessibilityLabel(file) == "editor.ex, lib/minga")
@@ -329,7 +324,7 @@ struct PickerStateLifecycleTests {
     @MainActor func hideClearsAll() {
         let state = PickerState()
         state.update(visible: true, selectedIndex: 0, filteredCount: 1,
-                     totalCount: 1, markedCount: 1, title: "Test", query: "q",
+                     totalCount: 1, title: "Test", query: "q",
                      hasPreview: true,
                      rawItems: [Wire.PickerItem(iconColor: 0, flags: 0, label: "x",
                                              description: "", annotation: "",
@@ -343,7 +338,6 @@ struct PickerStateLifecycleTests {
         #expect(state.items.isEmpty)
         #expect(state.previewLines.isEmpty)
         #expect(state.modePrefix == "")
-        #expect(state.markedCount == 0)
         #expect(state.hasPreview == false)
     }
 }

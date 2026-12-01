@@ -6,7 +6,7 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
   """
 
   alias Minga.Core.Face
-  alias Minga.Language.Highlight.Span
+  alias Minga.Language.Highlight.LineSpans
   alias Minga.Parser.Manager, as: ParserManager
   alias MingaAgent.Markdown
   alias MingaEditor.UI.Highlight
@@ -16,14 +16,14 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
 
   @typedoc "Result returned by a hover code block highlighter."
   @type highlighter_result ::
-          {:ok, [String.t()], [Span.t()]}
+          {:ok, [String.t()], LineSpans.lines()}
           | :unsupported
           | :timeout
           | :unavailable
           | {:error, term()}
           | nil
 
-  @typedoc "Function used to request syntax spans for a code block."
+  @typedoc "Function used to request the per-line highlight records of a code block."
   @type highlighter :: (String.t(), String.t(), keyword() -> highlighter_result())
 
   @typep indexed_line :: {non_neg_integer(), String.t()}
@@ -153,7 +153,7 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
     result = call_highlighter(highlighter, block.language, source, timeout)
 
     case normalize_highlight_result(result) do
-      {:ok, names, spans} -> build_segment_map({:ok, names, spans}, block, theme)
+      {:ok, names, lines} -> build_segment_map({:ok, names, lines}, block, theme)
       :skip -> log_unexpected_skip(block.language, result)
     end
   end
@@ -170,9 +170,9 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
   end
 
   @spec normalize_highlight_result(highlighter_result()) ::
-          {:ok, [String.t()], [Span.t()]} | :skip
-  defp normalize_highlight_result({:ok, names, spans}) when is_list(names) and is_list(spans) do
-    {:ok, names, spans}
+          {:ok, [String.t()], LineSpans.lines()} | :skip
+  defp normalize_highlight_result({:ok, names, lines}) when is_list(names) and is_tuple(lines) do
+    {:ok, names, lines}
   end
 
   defp normalize_highlight_result(_result), do: :skip
@@ -201,20 +201,20 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
     :skip
   end
 
-  @spec build_segment_map({:ok, [String.t()], [Span.t()]}, code_block(), Theme.t()) ::
+  # Snippet line `n` is the block's `n`-th line, because the source is the block's lines joined by newlines.
+  @spec build_segment_map({:ok, [String.t()], LineSpans.lines()}, code_block(), Theme.t()) ::
           {:ok, segment_map()} | :skip
-  defp build_segment_map({:ok, names, spans}, block, theme) do
+  defp build_segment_map({:ok, names, lines}, block, theme) do
     highlight =
       theme
       |> Highlight.from_theme()
       |> Highlight.put_names(names)
-      |> Highlight.put_spans(1, spans)
+      |> Highlight.put_snippet_lines(lines)
 
-    {segment_map, highlighted?, _next_byte_offset} =
-      Enum.reduce(block.lines, {%{}, false, 0}, fn {line_idx, text}, {acc, any?, byte_offset} ->
-        segments = syntax_segments_for_line(highlight, text, byte_offset, block.language)
-        next_byte_offset = byte_offset + byte_size(text) + 1
-        {Map.put(acc, line_idx, segments), any? or syntax_segments?(segments), next_byte_offset}
+    {segment_map, highlighted?, _next} =
+      Enum.reduce(block.lines, {%{}, false, 0}, fn {line_idx, text}, {acc, any?, snippet_line} ->
+        segments = syntax_segments_for_line(highlight, snippet_line, text, block.language)
+        {Map.put(acc, line_idx, segments), any? or syntax_segments?(segments), snippet_line + 1}
       end)
 
     segment_map_result(segment_map, highlighted?)
@@ -224,12 +224,11 @@ defmodule MingaEditor.HoverPopup.SyntaxHighlight do
   defp segment_map_result(segment_map, true), do: {:ok, segment_map}
   defp segment_map_result(_segment_map, false), do: :skip
 
-  @spec syntax_segments_for_line(Highlight.t(), String.t(), non_neg_integer(), String.t()) :: [
-          Markdown.segment()
-        ]
-  defp syntax_segments_for_line(highlight, text, line_start_byte, language) do
+  @spec syntax_segments_for_line(Highlight.t(), non_neg_integer(), String.t(), String.t()) ::
+          [Markdown.segment()]
+  defp syntax_segments_for_line(highlight, line, text, language) do
     highlight
-    |> Highlight.styles_for_line(text, line_start_byte)
+    |> Highlight.styles_for_line(line, text, nil)
     |> Enum.map(&to_hover_segment(&1, language))
   end
 

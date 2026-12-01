@@ -3,6 +3,7 @@ defmodule MingaEditor.UI.PrettifySymbolsEffectTest do
 
   use ExUnit.Case, async: true
 
+  alias Minga.Test.HighlightFixture
   alias Minga.Language.Highlight.Span
   alias Minga.Buffer
   alias Minga.Buffer.Process, as: BufferProcess
@@ -40,7 +41,7 @@ defmodule MingaEditor.UI.PrettifySymbolsEffectTest do
     highlight =
       Highlight.new()
       |> Highlight.put_names(["operator"])
-      |> Highlight.put_spans(7, [Span.new(0, 2, 0)])
+      |> HighlightFixture.with_spans([Span.new(0, 2, 0)], "->")
 
     request = PrettifySymbolsEffect.request(buffer, highlight, :elixir)
 
@@ -93,6 +94,22 @@ defmodule MingaEditor.UI.PrettifySymbolsEffectTest do
     assert conceal_groups(buffer) == [:prettify_symbols]
 
     Config.set(:prettify_symbols, false)
+    assert ^state = PrettifySymbolsEffect.schedule(state, buffer)
+    assert conceal_groups(buffer) == []
+  end
+
+  test "an enabled schedule for a highlight with no spans clears the prettify conceals" do
+    state = base_state(content: "->", filetype: :elixir)
+    buffer = state.workspace.buffers.active
+
+    Config.set(:prettify_symbols, true)
+    :ok = apply_prettify(buffer, operator_highlight())
+    assert conceal_groups(buffer) == [:prettify_symbols]
+
+    # A buffer held out of parsing keeps its capture names and loses every record.
+    no_spans = Highlight.new() |> Highlight.put_names(["operator"])
+    state = MingaEditor.HighlightSync.put_highlight(state, buffer, no_spans)
+
     assert ^state = PrettifySymbolsEffect.schedule(state, buffer)
     assert conceal_groups(buffer) == []
   end
@@ -184,7 +201,7 @@ defmodule MingaEditor.UI.PrettifySymbolsEffectTest do
   defp operator_highlight do
     Highlight.new()
     |> Highlight.put_names(["operator"])
-    |> Highlight.put_spans(1, [Span.new(0, 2, 0)])
+    |> HighlightFixture.with_spans([Span.new(0, 2, 0)], "->")
   end
 
   defp conceal_groups(buffer) do

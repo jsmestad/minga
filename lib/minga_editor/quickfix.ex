@@ -4,11 +4,18 @@ defmodule MingaEditor.Quickfix do
   alias Minga.Buffer.Document
   alias Minga.Buffer.UndoHistory
   alias MingaAgent.Session.ConnectionTarget
+  alias MingaEditor.UI.Picker.{FilesystemCandidate, ProjectFileCandidate}
 
-  @type destination :: {:review_unit, pid(), UndoHistory.review_location()} | :file
+  @type observation :: {binary(), {pid(), non_neg_integer()} | nil}
+  @type destination ::
+          {:review_unit, pid(), UndoHistory.review_location()}
+          | {:captured_file, observation()}
+          | {:picker_file, FilesystemCandidate.t() | ProjectFileCandidate.t()}
+          | :file
   @type entry :: {Path.t(), Document.position(), destination()}
   @type source ::
           {:task_review, String.t(), non_neg_integer(), ConnectionTarget.t()}
+          | {:result_list, pid()}
           | :search
           | :diagnostics
   @type t :: %__MODULE__{
@@ -23,6 +30,14 @@ defmodule MingaEditor.Quickfix do
 
   @spec entries(t()) :: [entry()]
   def entries(%__MODULE__{entries: entries}), do: Tuple.to_list(entries)
+
+  @doc "Moves the current position only when the requested row belongs to the owner of this list."
+  @spec visit(t(), source(), non_neg_integer()) :: t()
+  def visit(%__MODULE__{source: source, entries: entries} = list, source, row)
+      when row >= 0 and row < tuple_size(entries),
+      do: %{list | current: row}
+
+  def visit(%__MODULE__{} = list, _source, _row), do: list
 
   @spec move(t(), :next | :previous) :: :empty | {entry(), t()}
   def move(%__MODULE__{entries: {}}, _), do: :empty

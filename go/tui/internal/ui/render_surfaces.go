@@ -102,6 +102,7 @@ const (
 	surfaceIDExtensionOverlay uint16 = 26
 	surfaceIDAgentHelp        uint16 = 27
 	surfaceIDTasksDrawer      uint16 = 28
+	surfaceIDDiagnostics      uint16 = 29
 )
 
 // overlayCandidate is one floating surface that may occupy the single active

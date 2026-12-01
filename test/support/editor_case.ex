@@ -105,7 +105,7 @@ defmodule Minga.Test.EditorCase do
     - `:name` — optional Editor registration name (defaults to a unique test name)
     - `:child_id` — optional supervisor child id, so a caller can `stop_supervised/1` the editor before the test ends
     - `:record_packets` — keep every packet the editor sends, for `Minga.Test.HeadlessPort.packets/1` (default false)
-    - `:parser_manager` — a running `Minga.Parser.Manager` for real tree-sitter highlighting (default: none in tests)
+    - `:parser_manager` — a running `Minga.Parser.Pool` (or `Minga.Parser.Worker`) for real tree-sitter highlighting (default: none in tests)
   """
   @spec start_editor(String.t(), keyword()) :: editor_ctx()
   def start_editor(content, opts \\ []) do
@@ -126,7 +126,8 @@ defmodule Minga.Test.EditorCase do
     port_opts = [
       width: width,
       height: height,
-      record_packets: Keyword.get(opts, :record_packets, false)
+      record_packets: Keyword.get(opts, :record_packets, false),
+      record_only: Keyword.get(opts, :record_only, false)
     ]
 
     port_opts =
@@ -170,6 +171,7 @@ defmodule Minga.Test.EditorCase do
       events_registry: events_registry,
       sidebar_registry: sidebar_registry,
       suppress_tool_prompts: true,
+      agent_task_clock: Keyword.get(opts, :agent_task_clock),
       # The CLI's remembered file argument is global; a test editor never inherits it.
       startup_file: Keyword.get(opts, :startup_file),
       startup_directory: Keyword.get(opts, :startup_directory)
@@ -388,51 +390,6 @@ defmodule Minga.Test.EditorCase do
   end
 
   # ── Highlight injection helpers ─────────────────────────────────────────────
-  @doc """
-  Injects highlight state into the editor and waits for it to be fully processed.
-  Flushes any pending messages (like `:setup_highlight` from the `:ready` handler)
-  before injecting, then syncs again to ensure the highlight state is applied
-  before the test continues.
-  """
-  @spec inject_highlights(editor_ctx(), [String.t()], non_neg_integer(), [map()]) :: editor_ctx()
-  def inject_highlights(ctx, capture_names, version \\ 1, spans) do
-    # Flush pending messages (e.g. :setup_highlight from :ready)
-    _ = sync_editor(ctx.editor)
-
-    # Ensure the active buffer has a registered parser buffer_id so the
-    # highlight event handlers can route the message correctly. Previously
-    # this used a hardcoded buffer_id=0 with a fallback to active buffer,
-    # but that fallback was removed (it could misroute spans to the wrong
-    # buffer after a buffer switch).
-    #
-    # For test buffers that don't have a recognized filetype (no tree-sitter
-    # grammar), setup_highlight won't assign a buffer_id. We use
-    # :sys.replace_state to directly assign one, which is safe in tests.
-    buffer_id = ensure_test_buffer_id(ctx.editor)
-
-    send(ctx.editor, {:minga_input, {:highlight_names, buffer_id, capture_names}})
-    send(ctx.editor, {:minga_input, {:highlight_spans, buffer_id, version, spans}})
-    # Sync: ensure both messages have been processed before returning
-    _ = sync_editor(ctx.editor)
-    ctx
-  end
-
-  # Ensures the active buffer has a registered parser buffer ID.
-  @spec ensure_test_buffer_id(pid()) :: non_neg_integer()
-  defp ensure_test_buffer_id(editor) do
-    case get_editor_state(editor).workspace.buffers.active do
-      nil ->
-        0
-
-      buffer_pid ->
-        Minga.Parser.Manager.buffer_id(buffer_pid) ||
-          Minga.Parser.Manager.register_buffer(
-            buffer_pid,
-            %Minga.Parser.BufferConfig{language: "elixir"}
-          )
-    end
-  end
-
   # ── Key sending helpers ──────────────────────────────────────────────────────
   @doc false
   @spec assert_rendering_enabled!(editor_ctx(), String.t()) :: :ok

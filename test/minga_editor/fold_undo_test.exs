@@ -21,7 +21,7 @@ defmodule MingaEditor.FoldUndoTest do
     ctx = start_editor(content)
     buffer = editor_state(ctx).workspace.buffers.active
 
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 15}])
     send_keys_sync(ctx, "zM")
     assert closed_folds(ctx) == [{10, 15}]
 
@@ -43,7 +43,7 @@ defmodule MingaEditor.FoldUndoTest do
     ctx = start_editor(content)
     buffer = editor_state(ctx).workspace.buffers.active
 
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 15}])
     send_keys_sync(ctx, "12GyyPzM")
     assert closed_folds(ctx) == [{10, 16}]
 
@@ -57,7 +57,7 @@ defmodule MingaEditor.FoldUndoTest do
     ctx = start_editor(content)
     buffer = editor_state(ctx).workspace.buffers.active
 
-    send(ctx.editor, {:minga_highlight, {:fold_ranges, buffer, [{10, 15}]}})
+    Minga.Test.HighlightFixture.deliver_folds(buffer, [{10, 15}])
     send_keys_sync(ctx, "zM")
     assert closed_folds(ctx) == [{10, 15}]
 

@@ -15,6 +15,7 @@ defmodule MingaEditor.Commands.Editing do
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.Indent
   alias MingaEditor.State, as: EditorState
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Shell.Traditional.ActMenuWorkflow
   alias MingaEditor.Shell.Traditional.BlockedReviewWorkflow
   alias MingaEditor.Shell.Traditional.InFileReview
@@ -48,6 +49,8 @@ defmodule MingaEditor.Commands.Editing do
     {:keep_minga_change, "Keep the Minga change at the cursor or in the selection", true},
     {:reject_minga_change, "Reject the Minga change at the cursor or in the selection", true},
     {:act_menu, "Act on the current target", false},
+    {:result_list_visit, "Visit result list row", true},
+    {:result_list_close, "Close result list", true},
     {:paste_before, "Paste before cursor", true},
     {:paste_after, "Paste after cursor", true},
     {:indent_line, "Indent line", true},
@@ -64,6 +67,8 @@ defmodule MingaEditor.Commands.Editing do
   @spec execute(state(), Mode.command()) :: state()
 
   def execute(state, :act_menu), do: ActMenuWorkflow.open(state)
+  def execute(state, :result_list_visit), do: ResultListWorkflow.visit_cursor(state)
+  def execute(state, :result_list_close), do: ResultListWorkflow.close(state)
 
   # ── Deletion ──────────────────────────────────────────────────────────────
 
@@ -579,10 +584,16 @@ defmodule MingaEditor.Commands.Editing do
   defp toggle_comment_range({state, _buf, nil}), do: state
 
   defp toggle_comment_range({state, buf, {start_line, end_line}}) do
-    filetype = Buffer.filetype(buf)
-    injection_ranges = Map.get(state.parser.injection_ranges, buf, [])
+    # The buffer answers from its own injected regions, carried through the edits since its last parse.
+    language = Buffer.language_at_line(buf, start_line)
 
-    prefix = resolve_comment_prefix(buf, start_line, filetype, injection_ranges)
+    prefix =
+      Minga.Editing.Comment.comment_prefix_in(
+        language_comment_token(Buffer.filetype(buf)),
+        language,
+        &language_comment_token/1
+      )
+
     raw = Buffer.content_on_lines(buf, start_line, end_line)
     lines = String.split(raw, "\n")
 
@@ -611,24 +622,6 @@ defmodule MingaEditor.Commands.Editing do
     MingaEditor.Shell.Traditional.NoticeWorkflow.publish(
       state,
       "#{action} failed: #{inspect(reason)}"
-    )
-  end
-
-  @spec resolve_comment_prefix(pid(), non_neg_integer(), atom(), [map()]) :: String.t()
-  defp resolve_comment_prefix(_buf, _start_line, filetype, []) do
-    language_comment_token(filetype)
-    |> Minga.Editing.Comment.comment_prefix()
-  end
-
-  defp resolve_comment_prefix(buf, start_line, filetype, injection_ranges) do
-    byte_offset = Buffer.byte_offset_for_line(buf, start_line)
-    default_token = language_comment_token(filetype)
-
-    Minga.Editing.Comment.comment_prefix_at(
-      default_token,
-      byte_offset,
-      injection_ranges,
-      &language_comment_token/1
     )
   end
 
@@ -730,43 +723,45 @@ defmodule MingaEditor.Commands.Editing do
     end
   end
 
+  # A comment capture reads the lines its span covers, from one snapshot of the buffer.
   @spec scope_at_highlight(Highlight.t(), pid(), Document.position()) :: Highlight.scope()
   defp scope_at_highlight(highlight, buf, {line, col} = position) do
-    content = Buffer.content(buf)
-    scope = Highlight.scope_at(highlight, byte_offset_for_position(buf, position), content)
-    scope_at_highlight(scope, highlight, buf, content, line, col)
+    snapshot = Buffer.snapshot(buf)
+    line_text = &Minga.Buffer.Lines.fetch(snapshot, &1)
+    scope = Highlight.scope_at(highlight, position, line_text)
+    scope_at_highlight(scope, highlight, buf, line_text, line, col)
   end
 
   @spec scope_at_highlight(
           Highlight.scope(),
           Highlight.t(),
           pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           non_neg_integer()
         ) :: Highlight.scope()
-  defp scope_at_highlight(:code, highlight, buf, content, line, col) do
-    if line_comment_scope_at_eol?(highlight, buf, content, line, col),
+  defp scope_at_highlight(:code, highlight, buf, line_text, line, col) do
+    if line_comment_scope_at_eol?(highlight, buf, line_text, line, col),
       do: :comment,
       else: :code
   end
 
-  defp scope_at_highlight(scope, _highlight, _buf, _content, _line, _col), do: scope
+  defp scope_at_highlight(scope, _highlight, _buf, _line_text, _line, _col), do: scope
 
   @line_comment_block_prefixes ["/*", "<!--", "<%!--", "{-", "(*"]
 
   @spec line_comment_scope_at_eol?(
           Highlight.t(),
           pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           non_neg_integer()
         ) :: boolean()
-  defp line_comment_scope_at_eol?(highlight, buf, content, line, col) do
-    with [line_text] when col == byte_size(line_text) <- Buffer.lines(buf, line, 1),
+  defp line_comment_scope_at_eol?(highlight, buf, line_text, line, col) do
+    with text when is_binary(text) and col == byte_size(text) <- line_text.(line),
          token when is_binary(token) <- language_comment_token(Buffer.filetype(buf)) do
       line_comment_token?(token) and
-        line_comment_scope_before_cursor?(highlight, buf, content, line, line_text)
+        line_comment_scope_before_cursor?(highlight, line_text, line, text)
     else
       _ -> false
     end
@@ -779,33 +774,20 @@ defmodule MingaEditor.Commands.Editing do
 
   @spec line_comment_scope_before_cursor?(
           Highlight.t(),
-          pid(),
-          String.t(),
+          Highlight.line_text(),
           non_neg_integer(),
           String.t()
         ) :: boolean()
-  defp line_comment_scope_before_cursor?(_highlight, _buf, _content, _line, ""), do: false
+  defp line_comment_scope_before_cursor?(_highlight, _line_text, _line, ""), do: false
 
-  defp line_comment_scope_before_cursor?(highlight, buf, content, line, line_text) do
-    trimmed_line = String.trim_trailing(line_text)
-    trimmed_col = byte_size(trimmed_line)
+  defp line_comment_scope_before_cursor?(highlight, line_text, line, text) do
+    trimmed_col = text |> String.trim_trailing() |> byte_size()
 
     if trimmed_col == 0 do
       false
     else
-      comment_scope_at_byte?(highlight, buf, content, line, trimmed_col - 1)
+      Highlight.scope_at(highlight, {line, trimmed_col - 1}, line_text) == :comment
     end
-  end
-
-  @spec comment_scope_at_byte?(
-          Highlight.t(),
-          pid(),
-          String.t(),
-          non_neg_integer(),
-          non_neg_integer()
-        ) :: boolean()
-  defp comment_scope_at_byte?(highlight, buf, content, line, col) do
-    Highlight.scope_at(highlight, byte_offset_for_position(buf, {line, col}), content) == :comment
   end
 
   @spec highlight_for_buffer(state(), pid()) :: Highlight.t() | nil
@@ -815,11 +797,6 @@ defmodule MingaEditor.Commands.Editing do
   end
 
   defp highlight_for_buffer(_state, _buf), do: nil
-
-  @spec byte_offset_for_position(pid(), Document.position()) :: non_neg_integer()
-  defp byte_offset_for_position(buf, {line, col}) do
-    Buffer.byte_offset_for_line(buf, line) + col
-  end
 
   # ── Private autopair helpers ──────────────────────────────────────────────
 
@@ -877,7 +854,6 @@ defmodule MingaEditor.Commands.Editing do
 
   @spec motion_line_target(state(), pid(), atom()) :: line_target()
   defp motion_line_target(state, buf, motion) do
-    state = Helpers.setup_for_motion(state, motion)
     gb = Buffer.snapshot(buf)
     cursor = Document.cursor(gb)
 

@@ -4,8 +4,10 @@ defmodule Minga.LSP.SyncServerTest do
   alias Minga.Buffer.EditDelta
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Buffer.TextSnapshot
   alias Minga.Config.Options
   alias Minga.Events
+  alias Minga.LSP.Client.OpenDocument
   alias Minga.LSP.ServerRegistry
   alias Minga.LSP.SyncServer
 
@@ -58,7 +60,7 @@ defmodule Minga.LSP.SyncServerTest do
 
       assert_received {:observed_buffer_call, :filetype}
       assert_received {:observed_buffer_call, :file_path}
-      refute_received {:observed_buffer_call, :content_with_version}
+      refute_received {:observed_buffer_call, :text_snapshot}
     end
 
     test "buffer_closed removes clients from the registry", %{tmp_dir: dir, sync: sync} do
@@ -91,25 +93,46 @@ defmodule Minga.LSP.SyncServerTest do
       client = start_client(:incremental)
       first = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
       second = EditDelta.insertion(1, {0, 1}, "y", {0, 2})
-      SyncServer.put_clients(buf, [client], sync.table)
+      attach_clients(sync, buf, [client])
 
       flush_batch(sync, buf, [
-        changed_event(buf, first, EditSource.user(), 2),
-        changed_event(buf, nil, EditSource.unknown(), 2),
+        changed_event(buf, first, EditSource.user(), 1),
         changed_event(buf, nil, EditSource.unknown(), 1),
-        changed_event(buf, second, EditSource.user(), 3)
+        changed_event(buf, nil, EditSource.unknown(), 0),
+        changed_event(buf, second, EditSource.user(), 2)
       ])
 
-      assert_receive {:client_cast, ^client, {:did_change_incremental, uri, changes, ^buf, 3}},
+      assert_receive {:client_cast, ^client, {:did_change_incremental, uri, changes, ^buf, 2}},
                      1_000
 
       assert uri == SyncServer.path_to_uri(path)
-      assert changes == [{0, 0, 0, 0, "x"}, {0, 1, 0, 1, "y"}]
+      assert changes == [{1, {0, 0, 0, 0, "x"}}, {2, {0, 1, 0, 1, "y"}}]
+      assert_receive {:client_text, ^client, ^uri, "xyhello"}
     end
 
-    # This covers the sync server's side only: it forwards every change in order. A client that refuses a change
-    # at a revision lower than its last one still drops an undo to an earlier version (#4453).
-    test "several undos in one debounce window are all forwarded, in order", %{
+    test "an agent's write the buffer adopts reaches the client as one incremental change", %{
+      tmp_dir: dir,
+      sync: sync
+    } do
+      path = Path.join(dir, "written.txt")
+      File.write!(path, "one\ntwo\nthree")
+      buf = start_buffer(sync, file_path: path)
+      client = start_client(:incremental)
+      attach_clients(sync, buf, [client])
+
+      :ok = BufferProcess.accept_saved_content(buf, "one\nTWO\nthree")
+
+      assert flush_to_client(sync, buf, client) == "one\nTWO\nthree"
+
+      assert_received {:client_cast, ^client,
+                       {:did_change_incremental, _uri, changes, ^buf, _rev}}
+
+      assert [{_sequence, {1, 0, 1, 3, "TWO"}}] = changes
+    end
+
+    # The test client applies what it is sent through the client's own guard.
+    # A change the client would refuse, such as an undo to a lower revision, leaves its text behind the buffer's.
+    test "several undos in one debounce window all reach the client, in order", %{
       tmp_dir: dir,
       sync: sync
     } do
@@ -117,7 +140,7 @@ defmodule Minga.LSP.SyncServerTest do
       File.write!(path, "base\n")
       buf = start_buffer(sync, file_path: path)
       client = start_client(:incremental)
-      SyncServer.put_clients(buf, [client], sync.table)
+      attach_clients(sync, buf, [client])
 
       for text <- ["one\n", "two\n", "three\n"] do
         BufferProcess.move_to(buf, {0, 0})
@@ -125,22 +148,20 @@ defmodule Minga.LSP.SyncServerTest do
         BufferProcess.break_undo_coalescing(buf)
       end
 
-      server_text = flush_to_client(sync, buf, client, "base\n")
-      assert server_text == BufferProcess.content(buf)
+      assert flush_to_client(sync, buf, client) == BufferProcess.content(buf)
 
       # Each undo returns the buffer to an earlier version, so the revisions of these changes go down.
       for _ <- 1..3, do: assert(:ok = BufferProcess.undo(buf))
 
-      server_text = flush_to_client(sync, buf, client, server_text)
+      assert flush_to_client(sync, buf, client) == "base\n"
       assert BufferProcess.content(buf) == "base\n"
-      assert server_text == "base\n"
 
       # An edit and its undo in one window: the undo returns to the version before the edit.
       BufferProcess.insert_text(buf, "x")
       BufferProcess.break_undo_coalescing(buf)
       assert :ok = BufferProcess.undo(buf)
 
-      assert flush_to_client(sync, buf, client, server_text) == "base\n"
+      assert flush_to_client(sync, buf, client) == "base\n"
     end
 
     test "request admission flushes the latest revision before registering the request", %{
@@ -151,7 +172,7 @@ defmodule Minga.LSP.SyncServerTest do
       File.write!(path, "hello")
       buf = start_buffer(sync, file_path: path)
       client = start_client(:full)
-      SyncServer.put_clients(buf, [client], sync.table)
+      attach_clients(sync, buf, [client])
 
       delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
 
@@ -171,11 +192,14 @@ defmodule Minga.LSP.SyncServerTest do
                  sync.name
                )
 
-      assert_receive {:client_cast, ^client, {:did_change, _uri, "hello", ^buf, 0}}
+      assert_receive {:client_cast, ^client,
+                      {:did_change, _uri, ^buf, %TextSnapshot{content: "hello", version: 0}}}
+
       assert_receive {:client_document_request, ^client, "textDocument/hover", ^ref}
       assert context.client == client
       assert context.buffer == buf
       assert context.buffer_revision == 0
+      assert context.buffer_sequence == 0
     end
 
     test "request through a replaced client still flushes the attached client", %{
@@ -187,7 +211,7 @@ defmodule Minga.LSP.SyncServerTest do
       buf = start_buffer(sync, file_path: path)
       replaced = start_client(:full)
       attached = start_client(:full)
-      SyncServer.put_clients(buf, [attached], sync.table)
+      attach_clients(sync, buf, [attached])
 
       revision = BufferProcess.version(buf)
 
@@ -206,7 +230,9 @@ defmodule Minga.LSP.SyncServerTest do
                  sync.name
                )
 
-      assert_receive {:client_cast, ^attached, {:did_change, _uri, "hello", ^buf, ^revision}}
+      assert_receive {:client_cast, ^attached,
+                      {:did_change, _uri, ^buf,
+                       %TextSnapshot{content: "hello", version: ^revision}}}
     end
 
     test "a bulk event keeps a batch in full sync after a later incremental edit", %{
@@ -218,7 +244,7 @@ defmodule Minga.LSP.SyncServerTest do
       buf = start_buffer(sync, file_path: path)
       client = start_client(:incremental)
       delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
-      SyncServer.put_clients(buf, [client], sync.table)
+      attach_clients(sync, buf, [client])
 
       flush_batch(sync, buf, [
         changed_event(buf, delta, EditSource.user(), 1),
@@ -227,7 +253,9 @@ defmodule Minga.LSP.SyncServerTest do
       ])
 
       assert_receive {:client_cast, ^client, message}, 1_000
-      assert message == {:did_change, SyncServer.path_to_uri(path), "hello", buf, 0}
+
+      assert {:did_change, uri, ^buf, %TextSnapshot{content: "hello", version: 0}} = message
+      assert uri == SyncServer.path_to_uri(path)
     end
 
     test "UTF-16 and UTF-32 clients receive exact full content before request admission", %{
@@ -239,7 +267,7 @@ defmodule Minga.LSP.SyncServerTest do
         File.write!(path, "😀a")
         buf = start_buffer(sync, file_path: path)
         client = start_client(:incremental, encoding)
-        SyncServer.put_clients(buf, [client], sync.table)
+        attach_clients(sync, buf, [client])
 
         :ok = BufferProcess.move_to(buf, {0, 4})
         :ok = BufferProcess.insert_text(buf, "x")
@@ -255,10 +283,13 @@ defmodule Minga.LSP.SyncServerTest do
                    sync.name
                  )
 
-        assert_receive {:client_cast, ^client, {:did_change, _uri, "😀xa", ^buf, ^revision}}
+        assert_receive {:client_cast, ^client,
+                        {:did_change, uri, ^buf,
+                         %TextSnapshot{content: "😀xa", version: ^revision}}}
 
         refute_receive {:client_cast, ^client, {:did_change_incremental, _, _, _, _}}
         assert_receive {:client_document_request, ^client, "textDocument/hover", ^ref}
+        assert_received {:client_text, ^client, ^uri, "😀xa"}
         assert context.encoding == encoding
         assert context.buffer_revision == revision
       end
@@ -273,7 +304,7 @@ defmodule Minga.LSP.SyncServerTest do
       utf8 = start_client(:incremental, :utf8)
       utf32 = start_client(:incremental, :utf32)
       full_sync_clients = [full, utf16, utf32]
-      SyncServer.put_clients(buf, [full, utf16, utf8, utf32], sync.table)
+      attach_clients(sync, buf, [full, utf16, utf8, utf32])
 
       :ok = BufferProcess.move_to(buf, {0, 6})
       :ok = BufferProcess.insert_text(buf, "ß")
@@ -281,14 +312,16 @@ defmodule Minga.LSP.SyncServerTest do
       assert BufferProcess.content(buf) == "😀éß!\nz"
 
       assert_receive {:client_cast, ^utf8,
-                      {:did_change_incremental, uri, [{0, 6, 0, 6, "ß"}], ^buf, ^first_revision}},
+                      {:did_change_incremental, uri, [{_, {0, 6, 0, 6, "ß"}}], ^buf,
+                       ^first_revision}},
                      1_000
 
       assert uri == SyncServer.path_to_uri(path)
 
       for client <- full_sync_clients do
         assert_receive {:client_cast, ^client,
-                        {:did_change, ^uri, "😀éß!\nz", ^buf, ^first_revision}},
+                        {:did_change, ^uri, ^buf,
+                         %TextSnapshot{content: "😀éß!\nz", version: ^first_revision}}},
                        1_000
       end
 
@@ -300,17 +333,22 @@ defmodule Minga.LSP.SyncServerTest do
       assert second_revision > first_revision
 
       assert_receive {:client_cast, ^utf8,
-                      {:did_change_incremental, ^uri, [{1, 0, 1, 0, "日本"}], ^buf,
+                      {:did_change_incremental, ^uri, [{_, {1, 0, 1, 0, "日本"}}], ^buf,
                        ^second_revision}},
                      1_000
 
       for client <- full_sync_clients do
         assert_receive {:client_cast, ^client,
-                        {:did_change, ^uri, "😀éß!\n日本z", ^buf, ^second_revision}},
+                        {:did_change, ^uri, ^buf,
+                         %TextSnapshot{content: "😀éß!\n日本z", version: ^second_revision}}},
                        1_000
       end
 
       refute_receive {:client_cast, _client, _message}, 50
+
+      for client <- [utf8 | full_sync_clients] do
+        assert_received {:client_text, ^client, ^uri, "😀éß!\n日本z"}
+      end
     end
 
     test "dead clients do not prevent live mixed clients from receiving changes", %{
@@ -324,6 +362,7 @@ defmodule Minga.LSP.SyncServerTest do
       dead_incremental = start_client(:incremental)
       incremental = start_client(:incremental)
       utf16 = start_client(:incremental, :utf16)
+      attach_clients(sync, buf, [incremental, utf16])
       Enum.each([dead_full, dead_incremental], &kill_client/1)
       SyncServer.put_clients(buf, [dead_full, dead_incremental, incremental, utf16], sync.table)
 
@@ -331,11 +370,13 @@ defmodule Minga.LSP.SyncServerTest do
       edit_revision = BufferProcess.version(buf)
 
       assert_receive {:client_cast, ^incremental,
-                      {:did_change_incremental, _uri, [{0, 0, 0, 0, "¡"}], ^buf, ^edit_revision}},
+                      {:did_change_incremental, _uri, [{_, {0, 0, 0, 0, "¡"}}], ^buf,
+                       ^edit_revision}},
                      1_000
 
       assert_receive {:client_cast, ^utf16,
-                      {:did_change, _uri, "¡naïve 😀", ^buf, ^edit_revision}},
+                      {:did_change, _uri, ^buf,
+                       %TextSnapshot{content: "¡naïve 😀", version: ^edit_revision}}},
                      1_000
 
       :ok = BufferProcess.replace_content(buf, "fin ✓")
@@ -343,10 +384,15 @@ defmodule Minga.LSP.SyncServerTest do
 
       # The replacement is one edit: the incremental client applies it, and the other takes the whole text.
       assert_receive {:client_cast, ^incremental,
-                      {:did_change_incremental, _uri, [{0, 0, 0, 13, "fin ✓"}], ^buf,
+                      {:did_change_incremental, uri, [{_, {0, 0, 0, 13, "fin ✓"}}], ^buf,
                        ^replace_revision}}
 
-      assert_receive {:client_cast, ^utf16, {:did_change, _uri, "fin ✓", ^buf, ^replace_revision}}
+      assert_receive {:client_cast, ^utf16,
+                      {:did_change, _uri, ^buf,
+                       %TextSnapshot{content: "fin ✓", version: ^replace_revision}}}
+
+      assert_receive {:client_text, ^incremental, ^uri, "fin ✓"}
+      assert_receive {:client_text, ^utf16, ^uri, "fin ✓"}
     end
 
     test "a buffer closed before its flush notifies no client", %{tmp_dir: dir, sync: sync} do
@@ -416,7 +462,7 @@ defmodule Minga.LSP.SyncServerTest do
       restart_sync_server(sync)
 
       # Reattach the client (simulates what reconstruction does when servers are available)
-      SyncServer.put_clients(buf, [client], sync.table)
+      attach_clients(sync, buf, [client])
 
       delta = EditDelta.insertion(0, {0, 0}, "x", {0, 1})
 
@@ -425,8 +471,10 @@ defmodule Minga.LSP.SyncServerTest do
       ])
 
       assert_receive {:client_cast, ^client,
-                      {:did_change_incremental, _uri, [{0, 0, 0, 0, "x"}], ^buf, 1}},
+                      {:did_change_incremental, uri, [{1, {0, 0, 0, 0, "x"}}], ^buf, 1}},
                      1_000
+
+      assert_receive {:client_text, ^client, ^uri, "xhello"}
     end
 
     test "request_document rejects stale client identity after restart", %{
@@ -479,22 +527,25 @@ defmodule Minga.LSP.SyncServerTest do
     )
   end
 
-  # Flushes the buffer's pending changes and returns the text a client holds after applying what it was sent.
-  defp flush_to_client(sync, buf, client, text) do
+  # Attaches test clients the way the sync server does: each holds the document opened with the buffer's text.
+  defp attach_clients(sync, buf, clients) do
+    uri = SyncServer.path_to_uri(BufferProcess.file_path(buf))
+    snapshot = BufferProcess.text_snapshot(buf)
+    Enum.each(clients, &send(&1, {:open, uri, buf, snapshot}))
+    SyncServer.put_clients(buf, clients, sync.table)
+  end
+
+  # Flushes the buffer's pending changes and returns the text the client holds after applying what it was sent.
+  defp flush_to_client(sync, buf, client) do
     # The buffer publishes its changes after it replies, so wait for it and then for the sync server.
     :sys.get_state(buf)
     :sys.get_state(sync.name)
     send(sync.name, {:flush_did_change, buf})
 
-    # One flush sends this client one change, which the client process forwards here.
-    assert_receive {:client_cast, ^client, message}, 1_000
-    apply_client_message(message, text)
+    # One flush sends this client one change, which the client process applies and reports here.
+    assert_receive {:client_text, ^client, _uri, text}, 1_000
+    text
   end
-
-  defp apply_client_message({:did_change_incremental, _uri, changes, _buf, _revision}, text),
-    do: Enum.reduce(changes, text, &apply_lsp_change/2)
-
-  defp apply_client_message({:did_change, _uri, content, _buf, _revision}, _text), do: content
 
   # Columns are bytes: the test client negotiates UTF-8 positions.
   defp apply_lsp_change({start_line, start_col, end_line, end_col, inserted}, text) do
@@ -504,13 +555,13 @@ defmodule Minga.LSP.SyncServerTest do
     binary_part(text, 0, from) <> inserted <> binary_part(text, to, byte_size(text) - to)
   end
 
-  defp changed_event(buf, delta, source, version) do
+  defp changed_event(buf, delta, source, sequence) do
     %Events.BufferChangedEvent{
-      sequence: version,
+      sequence: sequence,
       buffer: buf,
       source: source,
       delta: delta,
-      version: version
+      version: sequence
     }
   end
 
@@ -534,7 +585,7 @@ defmodule Minga.LSP.SyncServerTest do
 
   defp start_client(sync_kind \\ :full, encoding \\ :utf8) do
     parent = self()
-    pid = spawn(fn -> client_loop(parent, sync_kind, encoding) end)
+    pid = spawn(fn -> client_loop(parent, sync_kind, encoding, %{}) end)
     on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
     pid
   end
@@ -545,37 +596,118 @@ defmodule Minga.LSP.SyncServerTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
   end
 
-  defp client_loop(parent, sync_kind, encoding) do
+  # Stands in for `Minga.LSP.Client`.
+  # It forwards every cast to the test as `{:client_cast, client, message}`.
+  # It then applies the change through the client's own guard, `Minga.LSP.Client.OpenDocument`.
+  # It reports the text it holds as `{:client_text, client, uri, text}`.
+  # A change the real client would skip or refuse leaves the text where it was.
+  # So a sync server that relies on a change the client drops fails here too.
+  defp client_loop(parent, sync_kind, encoding, documents) do
     receive do
       {:"$gen_call", from, :sync_kind} ->
         GenServer.reply(from, sync_kind)
-        client_loop(parent, sync_kind, encoding)
+        client_loop(parent, sync_kind, encoding, documents)
 
       {:"$gen_call", from, :encoding} ->
         GenServer.reply(from, encoding)
-        client_loop(parent, sync_kind, encoding)
+        client_loop(parent, sync_kind, encoding, documents)
 
       {:"$gen_call", from,
-       {:request_document, uri, buffer, revision, method, _params, _content, _caller, ref}} ->
-        context = %Minga.LSP.DocumentContext{
-          client: self(),
-          buffer: buffer,
-          uri: uri,
-          buffer_revision: revision,
-          lsp_version: 2,
-          encoding: encoding
-        }
+       {:request_document, uri, buffer, snapshot, method, _params, _caller, ref}} ->
+        {reply, documents} = admit_request(documents, uri, buffer, snapshot, ref, encoding)
 
-        send(parent, {:client_document_request, self(), method, ref})
-        GenServer.reply(from, {:ok, ref, context})
-        client_loop(parent, sync_kind, encoding)
+        if match?({:ok, _ref, _context}, reply),
+          do: send(parent, {:client_document_request, self(), method, ref})
+
+        GenServer.reply(from, reply)
+        client_loop(parent, sync_kind, encoding, documents)
+
+      {:open, uri, buffer, snapshot} ->
+        documents =
+          Map.put(documents, uri, {OpenDocument.open(uri, buffer, snapshot), snapshot.content})
+
+        client_loop(parent, sync_kind, encoding, documents)
 
       {:"$gen_cast", message} ->
         send(parent, {:client_cast, self(), message})
-        client_loop(parent, sync_kind, encoding)
+        documents = apply_cast(parent, documents, message)
+        client_loop(parent, sync_kind, encoding, documents)
 
       _message ->
-        client_loop(parent, sync_kind, encoding)
+        client_loop(parent, sync_kind, encoding, documents)
+    end
+  end
+
+  defp apply_cast(parent, documents, {:did_change, uri, buffer, snapshot}) do
+    update_document(parent, documents, uri, fn doc, text ->
+      case OpenDocument.full_change(doc, buffer, snapshot) do
+        {:send, doc} -> {doc, snapshot.content}
+        :ignore -> {doc, text}
+      end
+    end)
+  end
+
+  defp apply_cast(parent, documents, {:did_change_incremental, uri, changes, buffer, revision}) do
+    update_document(parent, documents, uri, fn doc, text ->
+      case OpenDocument.incremental_change(doc, buffer, changes, revision) do
+        {:send, doc, sent} -> {doc, Enum.reduce(sent, text, &apply_lsp_change/2)}
+        :ignore -> {doc, text}
+        :gap -> report_gap(parent, uri, {doc, text})
+      end
+    end)
+  end
+
+  defp apply_cast(_parent, documents, _message), do: documents
+
+  # The real client would read the buffer's whole text; the test client keeps its text so the test sees the gap.
+  defp report_gap(parent, uri, held) do
+    send(parent, {:client_gap, self(), uri})
+    held
+  end
+
+  defp update_document(parent, documents, uri, fun) do
+    case Map.fetch(documents, uri) do
+      {:ok, {doc, text}} ->
+        {doc, text} = fun.(doc, text)
+        send(parent, {:client_text, self(), uri, text})
+        Map.put(documents, uri, {doc, text})
+
+      :error ->
+        documents
+    end
+  end
+
+  defp admit_request(documents, uri, buffer, snapshot, ref, encoding) do
+    with {:ok, {doc, text}} <- Map.fetch(documents, uri),
+         {:ok, doc, text} <- admit_document(doc, text, buffer, snapshot) do
+      context = %Minga.LSP.DocumentContext{
+        client: self(),
+        buffer: buffer,
+        uri: uri,
+        buffer_revision: doc.buffer_revision,
+        buffer_sequence: doc.buffer_sequence,
+        lsp_version: doc.version,
+        encoding: encoding
+      }
+
+      {{:ok, ref, context}, Map.put(documents, uri, {doc, text})}
+    else
+      :error -> {{:error, :unknown_document}, documents}
+      {:error, _reason} = error -> {error, documents}
+    end
+  end
+
+  defp admit_document(doc, text, buffer, snapshot) do
+    case OpenDocument.admit(doc, buffer, snapshot) do
+      {:held, doc} ->
+        {:ok, doc, text}
+
+      :behind ->
+        {:send, doc} = OpenDocument.full_change(doc, buffer, snapshot)
+        {:ok, doc, snapshot.content}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 

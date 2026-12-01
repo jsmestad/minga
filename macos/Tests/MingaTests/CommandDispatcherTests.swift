@@ -49,6 +49,29 @@ struct CommandDispatcherRoutingTests {
         return (dispatcher, gui)
     }
 
+    @Test("Diagnostics selection can retain rows installed earlier in the same frame")
+    @MainActor func diagnosticsReplacementThenSelection() {
+        let (dispatcher, gui) = makeDispatcher()
+        let rows = [
+            Wire.DiagnosticDrawerRow(id: 27, severity: 1, message: "Undefined function", location: "4:5", producer: "Expert"),
+            Wire.DiagnosticDrawerRow(id: 28, severity: 2, message: "Unused binding", location: "5:7", producer: "Expert")
+        ]
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiDiagnosticsDrawer(.init(
+            offer: 5, focused: true, selectedID: 27, title: "Diagnostics",
+            hints: [], empty: nil, replaceRows: true, rows: rows
+        )))
+        dispatcher.dispatch(.guiDiagnosticsDrawer(.init(
+            offer: 5, focused: true, selectedID: 28, title: "Diagnostics",
+            hints: [], empty: nil, replaceRows: false, rows: []
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+
+        #expect(gui.diagnosticsDrawerState.drawer.rows.map(\.message) == ["Undefined function", "Unused binding"])
+        #expect(gui.diagnosticsDrawerState.drawer.selectedID == 28)
+    }
+
     @Test("Independent Help commits while Chat is hidden without changing draft or focus")
     @MainActor func independentHelpWhileChatHidden() throws {
         let gui = GUIState()
@@ -1232,7 +1255,7 @@ struct CommandDispatcherRoutingTests {
     @MainActor func guiPickerVisible() throws {
         let (dispatcher, gui) = makeDispatcher()
         dispatcher.applyForTesting(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 5,
-                                        totalCount: 100, markedCount: 2, title: "Find File", query: "edi",
+                                        totalCount: 100, title: "Find File", query: "edi",
                                         hasPreview: false, items: [], modePrefix: ">", loadStatus: .ready,
                                         queryGeneration: 7, acknowledgedQueryEditSeq: 11, activationGeneration: 13))
 
@@ -1242,7 +1265,6 @@ struct CommandDispatcherRoutingTests {
         #expect(gui.pickerState.queryGeneration == 7)
         #expect(gui.pickerState.acknowledgedQueryEditSeq == 11)
         #expect(gui.pickerState.modePrefix == ">")
-        #expect(gui.pickerState.markedCount == 2)
     }
 
     @Test("picker local preview moves only for the keys the BEAM lists as movement")
@@ -1259,7 +1281,7 @@ struct CommandDispatcherRoutingTests {
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
         dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 2, filteredCount: 5,
-                                       totalCount: 5, markedCount: 0, title: "Find File", query: "",
+                                       totalCount: 5, title: "Find File", query: "",
                                        hasPreview: false, items: items, modePrefix: "", loadStatus: .ready,
                                        queryGeneration: 7, acknowledgedQueryEditSeq: 0, activationGeneration: 7, keys: keys))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
@@ -1288,18 +1310,17 @@ struct CommandDispatcherRoutingTests {
     @MainActor func guiPickerHidden() throws {
         let (dispatcher, gui) = makeDispatcher()
         dispatcher.applyForTesting(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 5,
-                                        totalCount: 100, markedCount: 2, title: "Find File", query: "edi",
+                                        totalCount: 100, title: "Find File", query: "edi",
                                         hasPreview: false, items: [], modePrefix: ">", loadStatus: .ready,
                                         queryGeneration: 7, acknowledgedQueryEditSeq: 11, activationGeneration: 13))
         dispatcher.applyForTesting(.guiPicker(visible: false, selectedIndex: 0, filteredCount: 0,
-                                        totalCount: 0, markedCount: 0, title: "", query: "",
+                                        totalCount: 0, title: "", query: "",
                                         hasPreview: false, items: [], modePrefix: "", loadStatus: .ready,
                                         queryGeneration: 0, acknowledgedQueryEditSeq: 0, activationGeneration: 0))
 
         #expect(gui.pickerState.visible == false)
         #expect(gui.pickerState.items.isEmpty)
         #expect(gui.pickerState.modePrefix.isEmpty)
-        #expect(gui.pickerState.markedCount == 0)
     }
 
     @Test("guiAgentChat updates chrome and leaves resident messages unchanged")
@@ -2325,7 +2346,7 @@ struct CommandDispatcherStagingTests {
                                 ])
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2, markedCount: 0,
+        dispatcher.dispatch(.guiPicker(visible: true, selectedIndex: 0, filteredCount: 2, totalCount: 2,
                                        title: "Picker", query: "", hasPreview: false, items: rows, modePrefix: "",
                                        loadStatus: .ready, queryGeneration: 1, acknowledgedQueryEditSeq: 0, activationGeneration: 1,
                                        keys: [.init(codepoint: 57_353, modifiers: 0, delta: 1)]))
@@ -2824,6 +2845,7 @@ struct CommandDispatcherStagingTests {
     enum FinalResidentStore: CaseIterable, Sendable {
         case valid, validAnchorInsideFoldGroup, linesBeyondCounts, linesBelowCounts, rowsBeyondVisualRows, noCountBearingRow,
              wrappedScrollPresentation, anchorBeyondLines, anchorOutsideGroup, countsBeyondUInt32,
+             anchorHiddenByFold, hiddenRowsBeyondStore,
              wrappedValid, wrappedDetachedContinuation, wrappedLeadingContinuation, wrappedAnchorOutsideGroup
     }
 
@@ -2832,34 +2854,42 @@ struct CommandDispatcherStagingTests {
         let (dispatcher, _) = makeDispatcher()
         var results: [FrameTransactionResult] = []
         dispatcher.onTransactionResult = { results.append($0) }
-        // Line 0, a fold over lines 1 to 4, a virtual row, then line 5: four rows, six lines.
-        let folded: [GUIVisualRow.Kind] = [.normal, .foldStart(sourceLines: 4), .virtualLine, .normal]
+        // Line 0, a fold over lines 1 to 4 whose hidden rows are 2 to 4, a virtual row above line 5, then line 5: seven rows, six lines.
+        let folded: [GUIVisualRow.Kind] = [.normal, .foldStart(sourceLines: 1), .normal, .normal, .normal, .virtualLine, .normal]
+        let hidden = try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 3)]))
         let wrapped: [GUIVisualRow.Kind] = [.normal, .wrapContinuation, .foldStart(sourceLines: 3), .wrapContinuation, .normal]
         let content: GUIWindowContent
         switch store {
         case .valid:
-            content = try sourceLineContent(folded, totalLines: 6)
+            content = try sourceLineContent(folded, totalLines: 6, hiddenRows: hidden)
         case .linesBeyondCounts:
-            content = try sourceLineContent(folded, totalLines: 7)
+            content = try sourceLineContent(folded, totalLines: 7, hiddenRows: hidden)
         case .linesBelowCounts:
-            content = try sourceLineContent(folded, totalLines: 4)
+            content = try sourceLineContent(folded, totalLines: 4, hiddenRows: hidden)
         case .rowsBeyondVisualRows:
-            content = try sourceLineContent(folded, totalLines: 6, totalVisualRows: 5)
+            // The viewport counts every store row, hidden or not; the visible count is not the store's size.
+            content = try sourceLineContent(folded, totalLines: 6, totalVisualRows: 4, hiddenRows: hidden)
         case .noCountBearingRow:
             content = try sourceLineContent([.virtualLine, .block], totalLines: 1)
         case .wrappedScrollPresentation:
-            content = try sourceLineContent(folded, totalLines: 6, wrappedScroll: true)
+            content = try sourceLineContent(folded, totalLines: 6, wrappedScroll: true, hiddenRows: hidden)
         case .anchorBeyondLines:
-            content = try sourceLineContent(folded, totalLines: 6, top: 6)
+            content = try sourceLineContent(folded, totalLines: 6, top: 6, hiddenRows: hidden)
         case .validAnchorInsideFoldGroup:
-            // Line 3 is hidden in the fold, whose group is the fold header and the virtual row.
-            content = try sourceLineContent(folded, totalLines: 6, top: 3, offset: 1)
+            // Line 4 is hidden, but the virtual row above line 5 belongs to its group and shows.
+            content = try sourceLineContent(folded, totalLines: 6, top: 4, offset: 1, hiddenRows: hidden)
         case .anchorOutsideGroup:
-            content = try sourceLineContent(folded, totalLines: 6, top: 1, offset: 2)
+            content = try sourceLineContent(folded, totalLines: 6, top: 1, offset: 2, hiddenRows: hidden)
+        case .anchorHiddenByFold:
+            content = try sourceLineContent(folded, totalLines: 6, top: 3, hiddenRows: hidden)
+        case .hiddenRowsBeyondStore:
+            content = try sourceLineContent(
+                folded, totalLines: 6, hiddenRows: try #require(HiddenRowRanges(ranges: [(startRow: 2, rowCount: 6)]))
+            )
         case .countsBeyondUInt32:
             // 66 maximal folds sum past UInt32.max. Projection must not trap, and no viewport total can match.
             let kinds = [GUIVisualRow.Kind](repeating: .foldStart(sourceLines: GUIVisualRow.maxFoldSourceLines), count: 66)
-            content = try sourceLineContent(kinds, totalLines: .max)
+            content = try sourceLineContent(kinds, totalLines: .max, mode: .residentWrapped, wrappedScroll: true)
             #expect(content.rowStore.row(at: 65)?.bufLine == .max)
         case .wrappedValid:
             content = try sourceLineContent(wrapped, totalLines: 5, mode: .residentWrapped, top: 1, offset: 1)
@@ -2960,25 +2990,28 @@ struct CommandDispatcherStagingTests {
         #expect(store.sourceLineCount == grown.groups.count)
     }
 
-    @Test("a folded resident store projects lines and draws the gutter on count-bearing rows")
+    @Test("a folded resident store projects lines and draws the gutter on visible count-bearing rows")
     @MainActor func foldedResidentStoreProjection() throws {
         let content = try sourceLineContent(
-            [.virtualLine, .normal, .foldStart(sourceLines: 4), .virtualLine, .normal], totalLines: 6
+            [.virtualLine, .normal, .foldStart(sourceLines: 1), .normal, .normal, .normal, .virtualLine, .normal], totalLines: 6,
+            hiddenRows: try #require(HiddenRowRanges(ranges: [(startRow: 3, rowCount: 3)]))
         )
-        #expect(content.rowStore.rows(in: 0..<5).rows.map(\.bufLine) == [0, 0, 1, 1, 5])
+        #expect(content.rowStore.rows(in: 0..<8).rows.map(\.bufLine) == [0, 0, 1, 2, 3, 4, 4, 5])
         #expect(content.presentationRowOrigin == 0)
 
         let entries = (UInt32(0)..<6).map { Wire.GutterEntry(bufLine: $0, displayType: .normal, signType: .diagWarning) }
         let gutter = try residentGutter(windowId: 1, epoch: 8, lineCount: 6, overrides: entries)
-        let drawn = content.rowStore.rows(in: 0..<5).rows.enumerated().map { rank, row in
-            gutter.entries.entry(visualRow: row, rowIndex: rank)?.bufLine
+        let presented = content.presentedRows(visibleRanks: 0..<content.presentationRowCount)
+        let drawn = zip(presented.rows, presented.storeIndices).map { row, index in
+            gutter.entries.entry(visualRow: row, rowIndex: index)?.bufLine
         }
         #expect(drawn == [nil, 0, 1, nil, 5])
     }
 
     private func sourceLineContent(
         _ kinds: [GUIVisualRow.Kind], totalLines: UInt32, totalVisualRows: UInt32? = nil,
-        mode: ResidentRowStoreMode = .resident, top: UInt32 = 0, offset: UInt16 = 0, wrappedScroll: Bool = false
+        mode: ResidentRowStoreMode = .resident, top: UInt32 = 0, offset: UInt16 = 0, wrappedScroll: Bool = false,
+        hiddenRows: HiddenRowRanges = .empty
     ) throws -> GUIWindowContent {
         let rows = kinds.enumerated().map { index, kind in
             GUIVisualRow(kind: kind, rowId: UInt64(index + 1), bufLine: 0, contentHash: UInt32(index + 1),
@@ -3004,7 +3037,7 @@ struct CommandDispatcherStagingTests {
             cursorRow: 0, cursorCol: 0, cursorShape: .block,
             rowStoreMode: mode, rows: rows,
             selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
-            paneGeometry: geometry, scrollPresentation: scroll
+            paneGeometry: geometry, scrollPresentation: scroll, hiddenRows: hiddenRows
         )
     }
 

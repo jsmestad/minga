@@ -44,6 +44,14 @@ func (m Model) handleEditorTextMouse(msg tea.MouseMsg) (Model, []byte, bool) {
 		capturedWindowID = m.textDrag.windowID
 	}
 	target, ok := m.editorTextTargetAt(mouse.X, mouse.Y, capturedWindowID)
+	if _, press := msg.(tea.MouseClickMsg); press && !ok {
+		if textX, inGutter := m.revealGutterTextX(mouse.X, mouse.Y); inGutter {
+			if target, ok = m.editorTextTargetAt(textX, mouse.Y, 0); !ok || !m.lineStartPressPlacesCursor(target) {
+				// The raw press would name the committed layout's row, which the reveal paints elsewhere.
+				return m, nil, true
+			}
+		}
+	}
 
 	if _, release := msg.(tea.MouseReleaseMsg); release {
 		m.textDrag = nil
@@ -154,7 +162,7 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	}
 
 	sourceStart := m.presentationSourceStart(window, height)
-	width, _, _ = windowRowComposition(window, width, height, sourceStart)
+	width, _, _ = m.windowRowComposition(window, width, height, sourceStart)
 	gutterWidth := gutterRenderWidth(gutter)
 	contentWidth := windowTextWidth(width, gutter)
 	textStart := placement.col + gutterWidth
@@ -164,13 +172,13 @@ func (m Model) editorTextTargetAt(screenX, screenY int, capturedWindowID uint16)
 	}
 	scrollY := edgeDirection(bodyY, placement.row, placement.row+height)
 	localRow := clampInt(bodyY-placement.row, 0, height-1)
-	rowCount := m.windowRowCount(window)
-	sourceRowIndex := sourceStart + localRow
-	if capturedWindowID == 0 && window.Scroll.Wrapped && sourceRowIndex >= rowCount {
+	// The pointer hits a visible rank; the BEAM names the row by its store index and id.
+	rowCount := m.windowVisibleRowCount(window)
+	rank := sourceStart + localRow
+	if capturedWindowID == 0 && window.Scroll.Wrapped && rank >= rowCount {
 		return editorTextTarget{onFill: true}, false
 	}
-	sourceRowIndex = min(sourceRowIndex, rowCount-1)
-	row, ok := m.windowRow(window, sourceRowIndex)
+	row, sourceRowIndex, ok := m.windowVisibleRow(window, min(rank, rowCount-1))
 	if !ok || row.ID == 0 {
 		return editorTextTarget{}, false
 	}

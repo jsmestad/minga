@@ -18,8 +18,8 @@
    S│    No projects yet.                                                  │
    S│    Minga remembers folders you open.                                 │
    S│                                                                      │
-    │  ▌ Add a folder  SPC p a                                             │
-    │    Open a file  SPC f f                                              │
+    │  ▌ Add a folder                                             SPC p a  │
+    │    Open a file                                              SPC f f  │
     │                                            j k move  ↩ run  q close  │
     ╰──────────────────────────────────────────────────────────────────────╯
 
@@ -131,7 +131,7 @@
 21 0-79 #4c4f69 #eff1f5 -
 22 0-79 #4c4f69 #eff1f5 -
 23 0-0 #8c8fa1 #e6e9ef -
-23 1-1 #4c4f69 #1e66f5 -
-23 2-7 #eff1f5 #1e66f5 bold
-23 8-8 #4c4f69 #1e66f5 -
+23 1-1 #4c4f69 #1650c0 -
+23 2-7 #eff1f5 #1650c0 bold
+23 8-8 #4c4f69 #1650c0 -
 23 9-79 #4c4f69 #e6e9ef -

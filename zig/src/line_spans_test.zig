@@ -327,7 +327,7 @@ test "line spans: a parse of CRLF text expands to its spans" {
     defer hl.deinit();
     try std.testing.expect(hl.setLanguage("elixir"));
     try hl.parse(source);
-    var result = try hl.highlightWithInjections();
+    var result = try hl.highlightWithInjections(null);
     defer result.deinit();
 
     try std.testing.expect(result.spans.len > 0);

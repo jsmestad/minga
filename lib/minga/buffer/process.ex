@@ -39,6 +39,7 @@ defmodule Minga.Buffer.Process do
     ReviewRibbon,
     SaveIntent,
     Selection,
+    Syntax,
     UndoHistory,
     UndoPatch
   }
@@ -57,6 +58,7 @@ defmodule Minga.Buffer.Process do
   alias Minga.Session.Swap.Recovery, as: SwapRecovery
   alias Minga.Config
   alias Minga.Core.Decorations
+  alias Minga.Core.Face
   alias Minga.Core.PositionEncoding
   alias Minga.Core.Unicode
   alias Minga.Editing.TextObject
@@ -620,6 +622,19 @@ defmodule Minga.Buffer.Process do
     :exit, reason -> {:error, reason}
   end
 
+  @doc "Stops a clean, nonpersistent buffer after releasing its swap in the same mailbox turn."
+  @spec close_if_clean(GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  @spec close_if_clean(GenServer.server(), GenServer.server()) ::
+          {:ok, String.t() | :scratch} | :already_closed | {:error, term()}
+  def close_if_clean(server, wait_tracker \\ Minga.Frontend.WaitRequests) do
+    deadline = swap_discard_deadline(@file_io_call_timeout)
+    GenServer.call(server, {:close_if_clean, deadline, wait_tracker}, @file_io_call_timeout)
+  catch
+    :exit, {:noproc, _call} -> :already_closed
+    :exit, reason -> {:error, reason}
+  end
+
   @doc "Atomically replaces content at `expected_version`, preserving the nearest valid cursor position."
   @spec replace_content_if_version(
           GenServer.server(),
@@ -672,6 +687,17 @@ defmodule Minga.Buffer.Process do
   @spec content_with_version(GenServer.server()) :: {String.t(), non_neg_integer()}
   def content_with_version(server) do
     GenServer.call(server, :content_with_version)
+  end
+
+  @doc "Returns the whole text with its content version and change sequence, read in one turn."
+  @spec text_snapshot(GenServer.server()) :: Minga.Buffer.TextSnapshot.t()
+  def text_snapshot(server), do: GenServer.call(server, :text_snapshot)
+
+  @doc "Returns the version if it still names the observed buffer content."
+  @spec version_for_content(GenServer.server(), binary(), non_neg_integer() | nil) ::
+          {:ok, non_neg_integer()} | {:error, :stale}
+  def version_for_content(server, fingerprint, observed_version) do
+    GenServer.call(server, {:version_for_content, fingerprint, observed_version})
   end
 
   @doc "Returns path, text, cursor, and edit version in one buffer observation."
@@ -768,6 +794,15 @@ defmodule Minga.Buffer.Process do
   @doc "Returns a coherent content revision and cursor marker for semantic inspection freshness."
   @spec inspection_marker(GenServer.server()) :: {non_neg_integer(), Document.position()}
   def inspection_marker(server), do: GenServer.call(server, :inspection_marker)
+
+  @doc """
+  Returns the innermost embedded language at the start of line `line` of the current text, or `nil` when it lies in no injected region.
+
+  The buffer keeps the injection ranges of its last parse and maps the position back through the edits since, so the answer follows the text even before the next parse arrives.
+  """
+  @spec language_at_line(GenServer.server(), non_neg_integer()) :: String.t() | nil
+  def language_at_line(server, line) when is_integer(line) and line >= 0,
+    do: GenServer.call(server, {:language_at_line, line})
 
   @doc "Returns the byte offset for the start of a given line."
   @spec byte_offset_for_line(GenServer.server(), non_neg_integer()) :: non_neg_integer()
@@ -885,6 +920,30 @@ defmodule Minga.Buffer.Process do
           {non_neg_integer(), Minga.Buffer.ChangeLog.sequence()}
   def sync_revision(server), do: GenServer.call(server, :sync_revision)
 
+  @typedoc "Reads the text of a line, without its line break, or returns `nil` past the last line."
+  @type line_reader :: (non_neg_integer() -> String.t() | nil)
+
+  @typedoc "Reads lines in the buffer process: receives the line count and a line reader, and returns what crosses back."
+  @type lines_reader :: (non_neg_integer(), line_reader() -> term())
+
+  @doc """
+  Runs `fun` in the buffer process on the text at change sequence `sequence`, and sends the result to `reply_to` as `{:buffer_lines, tag, {:ok, result}}`, or `{:buffer_lines, tag, :stale}` without running `fun` when the buffer is at another sequence.
+
+  `fun` receives the line count and a reader of each line. A caller that needs a few columns of many lines converts them here instead of copying the whole text into its own process, and does not wait for it: only the result crosses back, as a message. A change sequence never repeats, so a result names exactly one text; a change that left the text as it was still moves the sequence and makes the request stale. The reply is sent before any change the buffer publishes after it, so a subscriber to `:buffer_changed` receives it before the change that follows the text it describes. `fun` runs inside the buffer's process, so it must not raise or block.
+  """
+  @spec request_lines(
+          GenServer.server(),
+          Minga.Buffer.ChangeLog.sequence(),
+          lines_reader(),
+          pid(),
+          term()
+        ) :: :ok
+  def request_lines(server, sequence, fun, reply_to, tag)
+      when is_integer(sequence) and sequence >= 0 and is_function(fun, 2) and is_pid(reply_to) do
+    send(server, {:request_lines, sequence, fun, reply_to, tag})
+    :ok
+  end
+
   @doc "Requests an atomic synchronization snapshot and replies asynchronously to `reply_to`."
   @spec request_sync_snapshot(
           GenServer.server(),
@@ -898,6 +957,52 @@ defmodule Minga.Buffer.Process do
     send(server, {:request_sync_snapshot, cursor, reply_to, token})
     :ok
   end
+
+  @typedoc "A tree-sitter conceal: the bytes `start_byte` up to `end_byte` of the parsed text show as `replacement`, or not at all when it is empty."
+  @type conceal :: %{
+          start_byte: non_neg_integer(),
+          end_byte: non_neg_integer(),
+          replacement: String.t()
+        }
+
+  @typedoc """
+  What the parser tells a buffer about its syntax, as plain data (`Syntax.parse()` names a parse):
+
+    * `{:registered, generation}`: a new parser registration; the syntax starts over empty.
+    * `{:result, parse, {:names, names}}`, `{:result, parse, {:line_spans, lines}}`, `{:result, parse, {:injections, ranges}}`, `{:result, parse, {:conceals, conceals}}`, `{:result, parse, {:folds, ranges}}`, `{:result, parse, :parse_complete}`: output of one parse. Line spans come first; a parse that sends no injection ranges, no conceals or no fold ranges has none.
+    * `{:unavailable, generation}`: the parser turned the registration's syntax off.
+    * `:parser_restarted`: a new parser program counts versions from 1 again.
+    * `:unregistered`: the parser forgot the buffer.
+  """
+  @type syntax_delivery ::
+          {:registered, reference()}
+          | {:result, Syntax.parse(),
+             {:names, [String.t()]}
+             | {:line_spans, Minga.Language.Highlight.LineSpans.lines()}
+             | {:injections, [Minga.Language.Highlight.InjectionRange.t()]}
+             | {:conceals, [conceal()]}
+             | {:folds, [Minga.Editing.Fold.Range.t()]}
+             | :parse_complete}
+          | {:unavailable, reference()}
+          | :parser_restarted
+          | :unregistered
+
+  @doc """
+  Delivers parser output for the buffer's syntax. The buffer decides what is current and publishes `:buffer_syntax_changed` when its syntax changes.
+
+  Injection ranges stay with the buffer and publish nothing. Tree-sitter conceals go to the buffer's own `:ts_conceal` decorations, and a change to them publishes `:buffer_conceals_changed` so a frame shows it. Fold ranges are published with the syntax, but taking them publishes nothing at once: the parse's completion, which follows them, publishes them.
+
+  One sender delivers in order, so a registration reaches the buffer before the results of the parse it schedules.
+  """
+  @spec deliver_syntax(GenServer.server(), syntax_delivery()) :: :ok
+  def deliver_syntax(server, delivery) do
+    send(server, {:deliver_syntax, delivery})
+    :ok
+  end
+
+  @doc "Returns the buffer's accepted syntax, its records at the sequence they were parsed from."
+  @spec syntax(GenServer.server()) :: Syntax.t()
+  def syntax(server), do: GenServer.call(server, :syntax)
 
   @doc """
   Returns edit deltas accumulated since the given consumer's last read.
@@ -1531,25 +1636,6 @@ defmodule Minga.Buffer.Process do
     GenServer.call(server, {:batch_decorations, fun})
   end
 
-  @typedoc "Maps a document byte offset to `{line, grapheme_column}` in the document a decoration batch applies to."
-  @type byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
-
-  @doc """
-  Executes a batch of decoration operations placed by document byte offsets.
-
-  The function receives the decorations and a resolver from a byte offset to `{line, grapheme_column}` in the
-  document the decorations belong to, so a caller with byte ranges does not read the document to place them. Each
-  resolution costs a line-index search and a walk of one line's prefix. An offset past the end of the document
-  resolves to column 0 of the final line.
-  """
-  @spec batch_decorations_by_byte(
-          GenServer.server(),
-          (Decorations.t(), byte_position_resolver() -> Decorations.t())
-        ) :: :ok
-  def batch_decorations_by_byte(server, fun) when is_function(fun, 2) do
-    GenServer.call(server, {:batch_decorations_by_byte, fun})
-  end
-
   @doc """
   Atomically replaces buffer content and rebuilds decorations in a single GenServer call.
 
@@ -1730,6 +1816,10 @@ defmodule Minga.Buffer.Process do
 
           broadcast_buffer_path_changed(state.file_path, new_state)
           defer_filetype_changed(state, new_state)
+
+          # The buffer now holds another file, whose text no subscriber has seen: there is no old text to describe a
+          # change from. The cleared change log's sequence reaches every subscriber that keeps one as an unknown change.
+          defer_buffer_changed(new_state, nil, EditSource.unknown())
 
           {:reply, :ok, new_state}
         else
@@ -2175,11 +2265,14 @@ defmodule Minga.Buffer.Process do
             filetype: filetype,
             options: reseed_options(state, filetype),
             undo_history: reload_history(state, new_buf, text),
-            change_log: ChangeLog.clear(state.change_log),
             decorations: Decorations.new()
         }
 
-        new_state = new_state |> checkpoint_saved(text) |> rebuild_conflict_index()
+        new_state =
+          new_state
+          |> checkpoint_saved(text)
+          |> rebuild_conflict_index()
+          |> record_replacement(state)
 
         defer_content_replaced(new_state)
         defer_filetype_changed(state, new_state)
@@ -2262,6 +2355,29 @@ defmodule Minga.Buffer.Process do
   def handle_call({:prepare_close, deadline}, _from, state),
     do: release_discarded_swap(state, deadline)
 
+  def handle_call(
+        {:close_if_clean, _deadline, _wait_tracker},
+        _from,
+        %{persistent: true} = state
+      ),
+      do: {:reply, {:error, :persistent}, state}
+
+  def handle_call({:close_if_clean, deadline, wait_tracker}, _from, state) do
+    if BufState.dirty?(state) do
+      {:reply, {:error, :unsaved_changes}, state}
+    else
+      case release_discarded_swap(state, deadline) do
+        {:reply, :ok, released} ->
+          Minga.Frontend.WaitRequests.close_before_exit(state.file_path, wait_tracker)
+
+          {:stop, :normal, {:ok, state.file_path || :scratch}, released}
+
+        failure ->
+          failure
+      end
+    end
+  end
+
   def handle_call({:release_swap, swap_dir, deadline}, _from, state) do
     if SwapState.writes_into?(state.swap, swap_dir) do
       release_discarded_swap(state, deadline)
@@ -2303,11 +2419,10 @@ defmodule Minga.Buffer.Process do
       BufState.record_clean_change(state)
       | document: new_buf,
         undo_history: UndoHistory.reset(state.undo_history, new_buf),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: Decorations.new()
     }
 
-    new_state = rebuild_conflict_index(new_state)
+    new_state = new_state |> rebuild_conflict_index() |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -2321,11 +2436,14 @@ defmodule Minga.Buffer.Process do
       BufState.accept_saved_content(state, {mtime, size}, new_content)
       | document: new_buf,
         undo_history: reload_history(state, new_buf, new_content),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: Decorations.new()
     }
 
-    new_state = new_state |> checkpoint_saved(new_content) |> rebuild_conflict_index()
+    new_state =
+      new_state
+      |> checkpoint_saved(new_content)
+      |> rebuild_conflict_index()
+      |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -2370,6 +2488,29 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:content_with_version, _from, state) do
     {:reply, {Document.content(state.document), BufState.version(state)}, state}
+  end
+
+  def handle_call(:text_snapshot, _from, state) do
+    snapshot = %Minga.Buffer.TextSnapshot{
+      content: Document.content(state.document),
+      version: BufState.version(state),
+      sequence: ChangeLog.sequence(state.change_log)
+    }
+
+    {:reply, snapshot, state}
+  end
+
+  def handle_call({:version_for_content, fingerprint, observed_version}, _from, state) do
+    version = BufState.version(state)
+
+    matches? =
+      case observed_version do
+        ^version -> true
+        nil -> current_fingerprint(state, version) == fingerprint
+        _changed -> false
+      end
+
+    {:reply, if(matches?, do: {:ok, version}, else: {:error, :stale}), state}
   end
 
   def handle_call(:file_observation, _from, state) do
@@ -2476,6 +2617,21 @@ defmodule Minga.Buffer.Process do
 
   def handle_call(:inspection_marker, _from, state) do
     {:reply, {BufState.version(state), Document.cursor(state.document)}, state}
+  end
+
+  def handle_call({:language_at_line, line}, _from, state) do
+    offset = Position.point_for(state.document, {line, 0})
+    log = state.change_log
+
+    language =
+      Syntax.injected_language_at(state.syntax, offset, ChangeLog.sequence(log), fn from, _to ->
+        case ChangeLog.changes_since(log, from) do
+          {:ok, _sequence, deltas} -> {:ok, deltas}
+          {:reset_required, _sequence} -> :unavailable
+        end
+      end)
+
+    {:reply, language, state}
   end
 
   def handle_call({:byte_offset_for_line, line}, _from, state) do
@@ -2808,6 +2964,8 @@ defmodule Minga.Buffer.Process do
     end
   end
 
+  def handle_call(:syntax, _from, state), do: {:reply, state.syntax, state}
+
   def handle_call(:sync_revision, _from, state) do
     {:reply, {BufState.version(state), ChangeLog.sequence(state.change_log)}, state}
   end
@@ -3094,13 +3252,6 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, %{state | decorations: decs}}
   end
 
-  def handle_call({:batch_decorations_by_byte, fun}, _from, state) do
-    document = state.document
-    resolve = &grapheme_position_at_byte(document, &1)
-    decs = Decorations.batch(state.decorations, &fun.(&1, resolve))
-    {:reply, :ok, %{state | decorations: decs}}
-  end
-
   def handle_call({:replace_content_with_decorations, content, decoration_fn, opts}, _from, state) do
     new_doc = Document.new(content)
 
@@ -3117,11 +3268,10 @@ defmodule Minga.Buffer.Process do
       BufState.record_clean_change(state)
       | document: new_doc,
         undo_history: UndoHistory.reset(state.undo_history, new_doc),
-        change_log: ChangeLog.clear(state.change_log),
         decorations: new_decs
     }
 
-    new_state = rebuild_conflict_index(new_state)
+    new_state = new_state |> rebuild_conflict_index() |> record_replacement(state)
 
     defer_content_replaced(new_state)
     {:reply, :ok, new_state}
@@ -3169,6 +3319,12 @@ defmodule Minga.Buffer.Process do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
+  end
+
+  @spec current_fingerprint(state(), non_neg_integer()) :: binary()
+  defp current_fingerprint(state, version) do
+    saved = if version == 0 and not BufState.dirty?(state), do: BufState.file_hash(state)
+    saved || Persistence.content_fingerprint(Document.content(state.document))
   end
 
   @spec resolve_byte_position(state(), non_neg_integer(), Document.position()) ::
@@ -3492,6 +3648,23 @@ defmodule Minga.Buffer.Process do
 
     {:noreply, state}
   end
+
+  # One split of the text gives every line as a sub-binary, so reading many lines costs one pass over the text.
+  def handle_info({:request_lines, sequence, fun, reply_to, tag}, state) do
+    if ChangeLog.sequence(state.change_log) == sequence do
+      lines =
+        state.document |> Document.content() |> :binary.split("\n", [:global]) |> List.to_tuple()
+
+      send(reply_to, {:buffer_lines, tag, {:ok, fun.(tuple_size(lines), &line_at(lines, &1))}})
+    else
+      send(reply_to, {:buffer_lines, tag, :stale})
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:deliver_syntax, delivery}, state),
+    do: {:noreply, receive_syntax(state, delivery)}
 
   def handle_info({:deferred_broadcast, topic, payload}, state) do
     Events.broadcast(topic, payload, state.events_registry)
@@ -4431,6 +4604,7 @@ defmodule Minga.Buffer.Process do
   # Broadcasting inside handle_call would deadlock if any subscriber calls
   # back into this GenServer. The self-send pattern unblocks the caller
   # immediately; the broadcast happens after the reply.
+  # The text change itself reaches change-log consumers through `record_replacement/2`.
   @spec defer_content_replaced(BufState.t()) :: :ok
   @spec display_name_from_state(BufState.t()) :: String.t()
   defp display_name_from_state(%{name: name, read_only: ro}) when is_binary(name) do
@@ -4465,6 +4639,185 @@ defmodule Minga.Buffer.Process do
     )
 
     :ok
+  end
+
+  # The buffer alone decides which parse result is current. A syntax that changed is published at once: this is a
+  # handle_info turn, so no caller waits on it, and every :buffer_changed of the edits up to now was queued before it.
+  # Injection ranges change nothing a subscriber holds, so they are not published. Fold ranges are published by the
+  # parse's completion, which follows them, so taking them adds no publication of its own.
+  @spec receive_syntax(state(), syntax_delivery()) :: state()
+  defp receive_syntax(state, {:result, parse, {:injections, ranges}}),
+    do: take_silently(state, Syntax.accept_injections(state.syntax, parse, ranges))
+
+  defp receive_syntax(state, {:result, parse, {:folds, ranges}}),
+    do: take_silently(state, Syntax.accept_folds(state.syntax, parse, ranges))
+
+  defp receive_syntax(state, {:result, parse, {:conceals, conceals}}) do
+    case Syntax.accept_conceals(state.syntax, parse) do
+      {:accepted, syntax} -> place_conceals(%{state | syntax: syntax}, parse, conceals)
+      :stale -> state
+    end
+  end
+
+  defp receive_syntax(state, delivery) do
+    case next_syntax(state, delivery) do
+      {:accepted, syntax} ->
+        previous = state.syntax
+        state = %{state | syntax: syntax}
+        publish_syntax(state)
+        withdraw_conceals(state, previous)
+
+      :ahead ->
+        Minga.Log.warning(
+          :editor,
+          "Buffer: a parse result for text the buffer never held was dropped: #{inspect(elem(delivery, 1))}"
+        )
+
+        state
+
+      _stale ->
+        state
+    end
+  end
+
+  @spec take_silently(state(), {:accepted, Syntax.t()} | :stale) :: state()
+  defp take_silently(state, {:accepted, syntax}), do: %{state | syntax: syntax}
+  defp take_silently(state, :stale), do: state
+
+  # Places the conceals of `parse`, read from the text at its sequence, on the text now. A conceal an edit since
+  # touched is dropped; with those edits gone from the log, none is placed. The next parse places them again.
+  @spec place_conceals(state(), Syntax.parse(), [conceal()]) :: state()
+  defp place_conceals(state, {_generation, _version, parsed}, conceals) do
+    shifted =
+      case ChangeLog.changes_since(state.change_log, parsed) do
+        {:ok, _sequence, deltas} -> shift_conceals(conceals, deltas)
+        {:reset_required, _sequence} -> []
+      end
+
+    document = state.document
+    position_at = &grapheme_position_at_byte(document, &1)
+
+    decorations =
+      Decorations.batch(state.decorations, fn decorations ->
+        decorations
+        |> Decorations.remove_conceal_group(:ts_conceal)
+        |> add_conceals(shifted, position_at)
+      end)
+
+    announce_conceals(%{state | decorations: decorations})
+  end
+
+  @spec shift_conceals([conceal()], [EditDelta.t()]) :: [conceal()]
+  defp shift_conceals(conceals, []), do: conceals
+
+  defp shift_conceals(conceals, deltas) do
+    for conceal <- conceals,
+        {first, stop} <- [
+          EditDelta.shift_byte_range(deltas, {conceal.start_byte, conceal.end_byte})
+        ],
+        do: %{conceal | start_byte: first, end_byte: stop}
+  end
+
+  # Maps a document byte offset to `{line, grapheme_column}`; an offset past the end is column 0 of the final line.
+  @typep byte_position_resolver :: (non_neg_integer() -> {non_neg_integer(), non_neg_integer()})
+
+  @spec add_conceals(Decorations.t(), [conceal()], byte_position_resolver()) :: Decorations.t()
+  defp add_conceals(decorations, conceals, position_at) do
+    Enum.reduce(conceals, decorations, fn conceal, acc ->
+      replacement = if conceal.replacement == "", do: nil, else: conceal.replacement
+
+      {_id, acc} =
+        Decorations.add_conceal(
+          acc,
+          position_at.(conceal.start_byte),
+          position_at.(conceal.end_byte),
+          replacement: replacement,
+          replacement_style: %Face{name: "_"},
+          group: :ts_conceal,
+          priority: 5
+        )
+
+      acc
+    end)
+  end
+
+  # A syntax that no longer shows the conceals of a parse takes them off the text: a parse that completed without
+  # any, syntax turned off, a new registration, an unregistration or a parser restart.
+  @spec withdraw_conceals(state(), Syntax.t()) :: state()
+  defp withdraw_conceals(state, previous) do
+    if Syntax.concealed?(previous) and not Syntax.concealed?(state.syntax) do
+      decorations = Decorations.remove_conceal_group(state.decorations, :ts_conceal)
+      announce_conceals(%{state | decorations: decorations})
+    else
+      state
+    end
+  end
+
+  @spec announce_conceals(state()) :: state()
+  defp announce_conceals(state) do
+    Events.broadcast(
+      :buffer_conceals_changed,
+      %Events.BufferConcealsChangedEvent{buffer: self()},
+      state.events_registry
+    )
+
+    state
+  end
+
+  @spec next_syntax(state(), syntax_delivery()) ::
+          {:accepted, Syntax.t()} | :stale | :ahead | :foreign
+  defp next_syntax(_state, {:registered, generation}),
+    do: {:accepted, Syntax.for_registration(generation)}
+
+  defp next_syntax(state, {:result, parse, {:names, names}}),
+    do: Syntax.accept_names(state.syntax, parse, names)
+
+  defp next_syntax(state, {:result, parse, {:line_spans, lines}}),
+    do:
+      Syntax.accept_result(
+        state.syntax,
+        parse,
+        lines,
+        ChangeLog.sequence(state.change_log)
+      )
+
+  defp next_syntax(state, {:result, parse, :parse_complete}),
+    do: Syntax.accept_completion(state.syntax, parse)
+
+  defp next_syntax(state, {:unavailable, generation}) do
+    case Syntax.clear_syntax(state.syntax, generation) do
+      {:ok, syntax} -> {:accepted, syntax}
+      :foreign -> :foreign
+    end
+  end
+
+  defp next_syntax(state, :parser_restarted),
+    do: {:accepted, Syntax.reset_parser_version(state.syntax)}
+
+  defp next_syntax(_state, :unregistered), do: {:accepted, Syntax.new()}
+
+  # The publication carries the edits since the records' sequence, so a subscriber can carry them to the text it has.
+  @spec publish_syntax(state()) :: :ok
+  defp publish_syntax(state) do
+    Events.broadcast(
+      :buffer_syntax_changed,
+      %Events.BufferSyntaxEvent{
+        buffer: self(),
+        syntax: Syntax.for_publication(state.syntax),
+        deltas: syntax_deltas(state)
+      },
+      state.events_registry
+    )
+  end
+
+  @spec syntax_deltas(state()) :: Syntax.deltas()
+  defp syntax_deltas(%{syntax: %Syntax{lines: nil}}), do: []
+
+  defp syntax_deltas(state) do
+    case ChangeLog.changes_since(state.change_log, Syntax.sequence(state.syntax)) do
+      {:ok, _sequence, deltas} -> deltas
+      {:reset_required, _sequence} -> :unavailable
+    end
   end
 
   # Defers a :buffer_changed broadcast with delta and source to a
@@ -4786,10 +5139,9 @@ defmodule Minga.Buffer.Process do
     |> record_edit(delta, event_source)
   end
 
-  # A line shift is one undo step, but subscribers see one versioned delta per
-  # changed line: LSP sync drops a delta whose version is not newer than the
-  # one before it, so each delta advances the version exactly as a separate
-  # edit would.
+  # A line shift is one undo step, but subscribers see one delta per changed line.
+  # Each delta advances the version and the change sequence exactly as a separate edit of that line would.
+  # Subscribers order changes by sequence.
   @spec record_shift(state(), Document.t(), [EditDelta.t()], UndoPatch.t(), EditSource.t()) ::
           state()
   defp record_shift(state, new_doc, deltas, patch, source) do
@@ -5399,6 +5751,22 @@ defmodule Minga.Buffer.Process do
       :unchanged -> record_unchanged(state, previous, source)
       :too_large -> clear_edits(state, source)
     end
+  end
+
+  # A whole-text replacement (a reload, an agent's write the buffer adopts, generated content) knows the text before
+  # and after it, so it tells change-log consumers what changed like any other edit: the regions
+  # `DocumentChange.describe/3` finds, one change per region, each advancing the sequence by one, with no consumer
+  # starting over; or an unknown change when the change is too large. Identical text is no change when the
+  # version stayed, and one empty edit when the producer moved it. Only the text is described: undo, saved state
+  # and decorations are the producer's own, so its new decorations, made for the new text, are not moved.
+  # The source is unknown: the buffer cannot tell who wrote the text, only that no keystroke did.
+  @spec record_replacement(state(), state()) :: state()
+  defp record_replacement(state, previous) do
+    decorations = state.decorations
+
+    %{state | decorations: Decorations.new()}
+    |> record_installed(previous, EditSource.unknown())
+    |> Map.put(:decorations, decorations)
   end
 
   @spec record_unchanged(state(), state(), EditSource.t()) :: state()
@@ -6898,4 +7266,9 @@ defmodule Minga.Buffer.Process do
   defp do_move_right(_col, _max_col, _doc, state) do
     {:reply, :at_boundary, state}
   end
+
+  # The line at `index` of a text split at its line breaks, or nil past the last line.
+  @spec line_at(tuple(), non_neg_integer()) :: String.t() | nil
+  defp line_at(lines, index) when index < tuple_size(lines), do: elem(lines, index)
+  defp line_at(_lines, _index), do: nil
 end

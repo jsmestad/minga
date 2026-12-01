@@ -2,7 +2,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   @moduledoc """
   The lines a renderer compares after a parse result are enough (#4475).
 
-  A model of the editor and its renderer runs random edits, buffer events and parse results in random order, as the matrix in #4456 allows: results for older text, results that arrive before the buffer change they read, frames drawn before a buffer change reaches the highlight, and hydrations at any point. The model keeps the rows the renderer shows and restyles them the way `MingaEditor.RenderModel.Window.ResidentBuild` does: only when the highlight changed and describes the frame's text, comparing the candidate lines `MingaEditor.UI.Highlight.lines_changed_since/2` reports. At every restyle the rows the candidates rebuild must be exactly the rows a compare of every line would rebuild. Once everything has arrived, every row must equal the absolute painter's segments for the final spans.
+  A model of the editor and its renderer runs random edits, buffer events and parse results in random order, as the matrix in #4456 allows: results for older text, results that arrive before the buffer change they read, frames drawn before a buffer change reaches the highlight, and hydrations at any point. The model keeps the rows the renderer shows and restyles them the way `MingaEditor.RenderModel.Window.ResidentBuild` does: only when the highlight changed and describes the frame's text, comparing the candidate lines `MingaEditor.UI.Highlight.lines_changed_since/2` reports. At every restyle the rows the candidates rebuild must be exactly the rows a compare of every line would rebuild. Once everything has arrived, every row must equal a naive painter's colors for the final spans (`Minga.Test.AbsoluteHighlightOracle`).
   """
 
   use ExUnit.Case, async: true
@@ -10,7 +10,8 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   alias Minga.Buffer.EditDelta
   alias Minga.Language.Highlight.Span
-  alias Minga.Parser.EventCorrelation
+  alias Minga.Test.HighlightFixture
+  alias Minga.Test.AbsoluteHighlightOracle, as: Oracle
   alias Minga.Test.LineSpansEncoder
   alias MingaEditor.UI.Highlight
 
@@ -135,11 +136,12 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   defp run(model, :frame), do: frame(model)
   defp run(model, :hydrate), do: model |> apply_frame_edits() |> hydrate()
 
+  # The buffer publishes a result parsed from `sequence` with its edits since, and the copy adopts it.
   defp deliver(model, sequence, spans) do
     text = Map.fetch!(model.history, sequence)
-    correlation = EventCorrelation.new(model.generation, 1, sequence)
     lines = LineSpansEncoder.encode(spans, text)
-    %{model | hl: Highlight.put_line_spans(model.hl, correlation, lines)}
+    deltas = for s <- (sequence + 1)..model.sequence//1, do: Map.fetch!(model.log, s)
+    %{model | hl: HighlightFixture.put_lines(model.hl, lines, sequence, deltas)}
   end
 
   # The frame's own edits splice their rows first, painted from the highlight as it is now.
@@ -148,7 +150,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
     model = apply_frame_edits(model)
     fingerprint = Highlight.fingerprint(model.hl)
 
-    if fingerprint != model.seen_fp and Highlight.syntax_matches?(model.hl, model.sequence),
+    if fingerprint != model.seen_fp and Highlight.matches?(model.hl, model.sequence),
       do: restyle(model, fingerprint),
       else: model
   end
@@ -182,7 +184,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
     # Merged splices repaint unchanged lines too, which the highlight will not stamp, so a frame drawn before the
     # highlight followed the edits forgets what it painted from, as `ResidentBuild` does.
-    if coverage == :widened and not Highlight.syntax_matches?(model.hl, model.sequence),
+    if coverage == :widened and not Highlight.matches?(model.hl, model.sequence),
       do: %{model | cursor: nil, seen_fp: nil},
       else: model
   end
@@ -211,7 +213,7 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   # Rows painted from a highlight that does not describe the text are all compared at the next restyle.
   defp hydrate(model) do
-    if Highlight.syntax_matches?(model.hl, model.sequence),
+    if Highlight.matches?(model.hl, model.sequence),
       do: %{
         model
         | rows: paint_all(model.hl, model.text),
@@ -231,10 +233,11 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
     projected = Highlight.following(model.hl, model.sequence, edits)
 
+    # A publication the highlight holds until it follows those changes is not painted before it is adopted.
     followed =
       model.events
       |> :queue.to_list()
-      |> Enum.reduce(model.hl, fn {delta, sequence}, hl ->
+      |> Enum.reduce(%{model.hl | pending: nil}, fn {delta, sequence}, hl ->
         Highlight.apply_buffer_change(hl, delta, sequence)
       end)
 
@@ -245,15 +248,15 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
   # A row's input: its text, its segments, and which of its bytes are comments, the TODO scope the builder adds.
   defp paint_all(hl, text) do
     text
-    |> lines_with_offsets()
+    |> String.split("\n")
     |> Enum.with_index()
-    |> Enum.map(fn {{line, offset}, index} ->
+    |> Enum.map(fn {line, index} ->
       todo_scope =
         if Highlight.has_line_spans?(hl),
-          do: Highlight.comment_ranges_for_line(hl, index, line, offset),
+          do: Highlight.comment_ranges_for_line(hl, index, line),
           else: :every_marker
 
-      {line, Highlight.styles_for_line(hl, index, line, offset, nil), todo_scope}
+      {line, Highlight.styles_for_line(hl, index, line, nil), todo_scope}
     end)
   end
 
@@ -300,11 +303,11 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
   # ── Examples ─────────────────────────────────────────────────────────
 
-  test "a result for text the highlight has not followed yet is compared on every line" do
+  test "a result for text the highlight has not followed yet is held, then compared on every line" do
     # "b" is a keyword and "c" a string.
     # A newline typed above them is drawn before its buffer change reaches the highlight.
-    # The parse of the new text arrives before that change too, and makes "b" a string.
-    # Line 2 now has the bytes line 2 had before, while its row still shows the keyword it was painted with.
+    # The parse of the new text arrives before that change too, and makes "b" a string; the highlight holds it.
+    # Once the change arrives, line 2 has the bytes line 2 had before, while its row still shows the keyword.
     model =
       start("a\nb\nc")
       |> deliver(0, [Span.new(2, 3, 2), Span.new(4, 5, 1)])
@@ -312,6 +315,8 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
       |> run({:edit, 0, :insert, "\n", 0})
       |> frame()
       |> deliver(1, [Span.new(3, 4, 1), Span.new(5, 6, 1)])
+      |> frame()
+      |> run(:event)
       |> frame()
 
     assert model.rows == paint_all(model.hl, model.text)
@@ -337,11 +342,15 @@ defmodule MingaEditor.UI.HighlightCandidatesTest do
 
       assert model.rows == paint_all(model.hl, model.text)
 
-      absolute = Highlight.put_spans(model.hl, 1, final)
-
       for {{line, offset}, index} <- Enum.with_index(lines_with_offsets(model.text)) do
-        assert Highlight.styles_for_line(model.hl, index, line, offset, nil) ==
-                 Highlight.styles_for_line(absolute, line, offset)
+        assert Oracle.merge(Highlight.styles_for_line(model.hl, index, line, nil)) ==
+                 Oracle.styles_for_line(
+                   final,
+                   Highlight.capture_names(model.hl),
+                   model.hl.face_registry,
+                   line,
+                   offset
+                 )
       end
     end
   end

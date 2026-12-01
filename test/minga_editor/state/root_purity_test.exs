@@ -12,6 +12,7 @@ defmodule MingaEditor.State.RootPurityTest do
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Parser, as: ParserState
+  alias MingaEditor.State.Workspace.Persistence
 
   @effect_modules [
     Minga.Buffer,
@@ -67,7 +68,7 @@ defmodule MingaEditor.State.RootPurityTest do
     refute_receive {:probe_call, :parser, _request}
     refute_receive {:buffer_added, ^buffer_probe}
     refute_receive {:buffer_died, ^buffer_probe}
-    refute File.exists?(Path.join(root, ".minga/workspaces"))
+    refute File.exists?(Path.dirname(Persistence.path_for(root, 0)))
   end
 
   test "buffer registry owns monitor parser shell logging and persistence workflows" do

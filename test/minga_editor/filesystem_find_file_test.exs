@@ -153,7 +153,6 @@ defmodule MingaEditor.FilesystemFindFileTest do
 
     assert descended.context.query.resolution == {:browse, nested, ""}
     assert descended.acknowledged_query_edit_seq == before.acknowledged_query_edit_seq
-    refute Picker.has_marks?(descended.picker)
 
     listed = picker_state(complete_current_fetch(tabbed))
     assert contains_path?(listed.picker.filtered, inside)
@@ -181,7 +180,6 @@ defmodule MingaEditor.FilesystemFindFileTest do
     assert completed.load_status == :ready
     assert completed.fetch_revision == nil
     assert completed.acknowledged_query_edit_seq == before.acknowledged_query_edit_seq
-    refute Picker.has_marks?(completed.picker)
     assert %Item{id: %FilesystemCandidate{path: ^alpha}} = Picker.selected_item(completed.picker)
     assert tabbed.workspace.buffers.list == ready.workspace.buffers.list
 

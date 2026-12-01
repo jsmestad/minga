@@ -193,8 +193,8 @@ defmodule Minga.Editing do
   @doc "Resolve comment prefix with nil fallback."
   defdelegate comment_prefix(token), to: Minga.Editing.Comment
 
-  @doc "Resolve comment prefix accounting for injection ranges."
-  defdelegate comment_prefix_at(default_token, byte_offset, injection_ranges, token_for_lang),
+  @doc "Resolve comment prefix in an embedded language region."
+  defdelegate comment_prefix_in(default_token, language, token_for_lang),
     to: Minga.Editing.Comment
 
   # ── Search ─────────────────────────────────────────────────────────────

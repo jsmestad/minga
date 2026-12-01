@@ -361,7 +361,7 @@ public struct TabBarView: View {
                     .italic(tab.isEphemeral)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(tab.isActive ? theme.tabActiveFg : theme.tabSecondaryFg)
+                    .foregroundStyle(theme.tabActiveFg)
                     .anatomyPart("tabBar.tabLabel", text: tab.label, font: .body)
             }
 

@@ -206,14 +206,8 @@ defmodule MingaEditor.Extension.Sidebar do
   end
 
   @doc "Dispatches a semantic action through the registered action handler."
-  @spec dispatch_action(MingaEditor.State.t(), String.t(), String.t(), map()) ::
-          MingaEditor.State.t()
   @spec dispatch_action(table(), MingaEditor.State.t(), String.t(), String.t(), map()) ::
           MingaEditor.State.t()
-  def dispatch_action(state, sidebar_id, action, context \\ %{}) do
-    dispatch_action(@table, state, sidebar_id, action, context)
-  end
-
   def dispatch_action(table, state, sidebar_id, action, context) do
     case get(table, sidebar_id) do
       %{id: @git_status_id, source: source} ->
@@ -648,6 +642,11 @@ defmodule MingaEditor.Extension.Sidebar do
   end
 
   @spec call_table(table(), term()) :: term()
+  defp call_table(nil, _message) do
+    raise ArgumentError,
+          "No sidebar registry configured. Pass sidebar_registry: table to MingaEditor.State.ExtensionSurfaces.new/1."
+  end
+
   defp call_table(table, message) do
     case Process.whereis(table) do
       nil -> {:error, :table_not_started}

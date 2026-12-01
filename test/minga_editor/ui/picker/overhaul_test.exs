@@ -1,5 +1,5 @@
 defmodule MingaEditor.UI.Picker.OverhaulTest do
-  @moduledoc "Tests for picker overhaul features: multi-select, match positions on items, item defaults."
+  @moduledoc "Tests for match positions on picker items and item defaults."
 
   use ExUnit.Case, async: true
 
@@ -17,101 +17,6 @@ defmodule MingaEditor.UI.Picker.OverhaulTest do
       annotation: "SPC f f"
     }
   ]
-
-  describe "multi-select (toggle_mark)" do
-    test "toggling mark on selected item adds it to marked set" do
-      picker = Picker.new(@items, title: "Test")
-      assert map_size(picker.marked) == 0
-
-      picker = Picker.toggle_mark(picker)
-      assert Map.has_key?(picker.marked, :a)
-    end
-
-    test "toggling mark twice removes the mark" do
-      picker = Picker.new(@items, title: "Test")
-      picker = picker |> Picker.toggle_mark() |> Picker.toggle_mark()
-      assert map_size(picker.marked) == 0
-    end
-
-    test "can mark multiple items" do
-      picker = Picker.new(@items, title: "Test")
-
-      picker =
-        picker
-        |> Picker.toggle_mark()
-        |> Picker.move_down()
-        |> Picker.toggle_mark()
-        |> Picker.move_down()
-        |> Picker.toggle_mark()
-
-      assert map_size(picker.marked) == 3
-      assert Map.has_key?(picker.marked, :a)
-      assert Map.has_key?(picker.marked, :b)
-      assert Map.has_key?(picker.marked, :c)
-    end
-
-    test "marked_items returns marked items when marks exist" do
-      picker = Picker.new(@items, title: "Test")
-
-      picker =
-        picker
-        |> Picker.toggle_mark()
-        |> Picker.move_down()
-        |> Picker.move_down()
-        |> Picker.toggle_mark()
-
-      items = Picker.marked_items(picker)
-      assert Enum.count(items) == 2
-      ids = Enum.map(items, & &1.id)
-      assert :a in ids
-      assert :c in ids
-    end
-
-    test "marked_items keeps marked items that are hidden by the current filter" do
-      picker =
-        Picker.new(@items, title: "Test")
-        |> Picker.toggle_mark()
-        |> Picker.filter("mix")
-
-      assert Enum.map(Picker.marked_items(picker), & &1.id) == [:a]
-    end
-
-    test "has_marks? and marked_count track explicit marks" do
-      picker = Picker.new(@items, title: "Test")
-      refute Picker.has_marks?(picker)
-      assert Picker.marked_count(picker) == 0
-
-      marked = Picker.toggle_mark(picker)
-      assert Picker.has_marks?(marked)
-      assert Picker.marked_count(marked) == 1
-    end
-
-    test "marked_items returns selected item when nothing is marked" do
-      picker = Picker.new(@items, title: "Test")
-      items = Picker.marked_items(picker)
-      assert Enum.count(items) == 1
-      assert hd(items).id == :a
-    end
-
-    test "marked_items returns empty list when nothing selected and nothing marked" do
-      picker = Picker.new([], title: "Test")
-      assert Picker.marked_items(picker) == []
-    end
-
-    test "marked? returns correct status" do
-      picker = Picker.new(@items, title: "Test")
-      item = hd(@items)
-      refute Picker.marked?(picker, item)
-
-      picker = Picker.toggle_mark(picker)
-      assert Picker.marked?(picker, item)
-    end
-
-    test "toggle_mark on empty picker is a no-op" do
-      picker = Picker.new([], title: "Test")
-      assert Picker.toggle_mark(picker) == picker
-    end
-  end
 
   describe "match positions on filtered items" do
     test "filtering stores match_positions on items" do

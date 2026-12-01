@@ -50,6 +50,7 @@ defmodule MingaEditor.UI.Picker.LspCodeActionResolveEffectTest do
       buffer: buffer,
       uri: SyncServer.path_to_uri(path),
       buffer_revision: Minga.Buffer.version(buffer),
+      buffer_sequence: 0,
       lsp_version: 1,
       encoding: :utf16
     }
@@ -109,7 +110,7 @@ defmodule MingaEditor.UI.Picker.LspCodeActionResolveEffectTest do
 
   defp fake_client_loop(parent) do
     receive do
-      {:"$gen_call", from, {:validate_document_version, _uri, 1, _buffer, _revision}} ->
+      {:"$gen_call", from, {:validate_document_version, _uri, 1, _buffer, _revision, _sequence}} ->
         GenServer.reply(from, :ok)
         fake_client_loop(parent)
 

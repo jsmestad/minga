@@ -687,35 +687,6 @@ defmodule MingaEditor.Frontend.ProtocolTest do
       assert <<0x2D, 42::32>> = encoded
     end
 
-    test "decode_event highlight_spans" do
-      # Each span: start_byte:u32, end_byte:u32, capture_id:u16, pattern_index:u16, layer:u16
-      spans_binary =
-        <<0::32, 9::32, 0::16, 5::16, 0::16>> <>
-          <<10::32, 15::32, 1::16, 3::16, 1::16>>
-
-      # buffer_id=5, version=42, count=2
-      payload = <<0x30, 5::32, 42::32, 2::32>> <> spans_binary
-
-      assert {:ok, {:highlight_spans, 5, 42, spans}} = Protocol.decode_event(payload)
-      assert Enum.count(spans) == 2
-
-      assert hd(spans) == %Minga.Language.Highlight.Span{
-               start_byte: 0,
-               end_byte: 9,
-               capture_id: 0,
-               pattern_index: 5,
-               layer: 0
-             }
-
-      assert Enum.at(spans, -1) == %Minga.Language.Highlight.Span{
-               start_byte: 10,
-               end_byte: 15,
-               capture_id: 1,
-               pattern_index: 3,
-               layer: 1
-             }
-    end
-
     test "decode_event highlight_names" do
       # buffer_id=3, count=2
       payload = <<0x31, 3::32, 2::16, 7::16, "keyword", 6::16, "string">>
@@ -734,22 +705,10 @@ defmodule MingaEditor.Frontend.ProtocolTest do
       assert {:ok, {:grammar_loaded, false, "lua"}} = Protocol.decode_event(payload)
     end
 
-    test "decode_event highlight_spans with zero spans" do
-      # buffer_id=0, version=1, count=0
-      payload = <<0x30, 0::32, 1::32, 0::32>>
-      assert {:ok, {:highlight_spans, 0, 1, []}} = Protocol.decode_event(payload)
-    end
-
     test "decode_event highlight_names with zero names" do
       # buffer_id=0, count=0
       payload = <<0x31, 0::32, 0::16>>
       assert {:ok, {:highlight_names, 0, []}} = Protocol.decode_event(payload)
-    end
-
-    test "decode_event malformed highlight_spans" do
-      # buffer_id=0, version=1, count says 2 spans but only 1 complete span (14 bytes)
-      payload = <<0x30, 0::32, 1::32, 2::32, 0::32, 9::32, 0::16, 0::16, 0::16>>
-      assert {:error, :malformed} = Protocol.decode_event(payload)
     end
 
     test "decode_event match_item_result" do

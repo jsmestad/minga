@@ -71,7 +71,9 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
       accessibility_label: Keyword.get(opts, :accessibility_label, ""),
       accessibility_generation: Keyword.get(opts, :accessibility_generation, 0),
       accessibility_cursor: Keyword.get(opts, :accessibility_cursor, nil),
-      accessibility_selection_ranges: Keyword.get(opts, :accessibility_selection_ranges, [])
+      accessibility_selection_ranges: Keyword.get(opts, :accessibility_selection_ranges, []),
+      hidden_ranges: Keyword.get(opts, :hidden_ranges, []),
+      wrapped: Keyword.get(opts, :wrapped, false)
     }
   end
 
@@ -592,6 +594,90 @@ defmodule Minga.Frontend.Adapter.GUI.WindowEncoderTest do
       assert :binary.match(encoded, <<0, header.row_id::64, header.content_hash::32>>) != :nomatch
     end
   end
+
+  describe "hidden rows (protocol version 66)" do
+    defp folded_store(opts) do
+      rows = [
+        fold_header(0, "def run do ··· 2 lines", 1),
+        plain_row(:normal, 1, "hidden one"),
+        plain_row(:normal, 2, "hidden two"),
+        plain_row(:normal, 3, "after")
+      ]
+
+      # `opts` come first, so they override these defaults.
+      window(
+        opts ++
+          [
+            rows: rows,
+            row_store_mode: {:resident, 4},
+            hidden_ranges: [{1, 2}],
+            full_refresh: false
+          ]
+      )
+    end
+
+    test "an unwrapped resident 0x80, A1 and A2 carry section 0x0D with the count and each range" do
+      window = folded_store([])
+      {:ok, no_splices} = RowDelta.new(4, 4, [])
+      {a1, _refs?} = WindowEncoder.encode_viewport_delta(window, %{})
+      {a2, _refs?} = WindowEncoder.encode_rows_delta(window, no_splices, %{})
+
+      for encoded <- [WindowEncoder.encode_window_content(window), a1, a2] do
+        assert Map.fetch!(sections(encoded), 0x0D) == <<1::32, 1::32, 2::32>>
+      end
+
+      assert GUIWindowDecoder.decode(WindowEncoder.encode_window_content(window)).hidden_ranges ==
+               [{1, 2}]
+    end
+
+    test "no section is written for an empty list, a wrapped store or a windowed store" do
+      for window <- [
+            folded_store(hidden_ranges: []),
+            folded_store(wrapped: true),
+            folded_store(row_store_mode: :windowed)
+          ] do
+        refute Map.has_key?(sections(WindowEncoder.encode_window_content(window)), 0x0D)
+      end
+    end
+
+    test "the overlay delta never carries the list" do
+      assert WindowEncoder.encode_overlay_delta(folded_store([])) ==
+               WindowEncoder.encode_overlay_delta(folded_store(hidden_ranges: []))
+    end
+
+    test "the headless frontend rejects hidden rows outside an unwrapped resident store" do
+      for window <- [folded_store(wrapped: true), folded_store(row_store_mode: :windowed)] do
+        decoded = window |> WindowEncoder.encode_window_content() |> GUIWindowDecoder.decode()
+
+        error =
+          assert_raise RuntimeError, fn ->
+            HeadlessPort.validate_resident_store!(%{decoded | hidden_ranges: [{1, 2}]})
+          end
+
+        assert Exception.message(error) =~ "hidden rows outside an unwrapped resident store"
+      end
+    end
+
+    test "a range that does not fit a u32 raises instead of truncating" do
+      error =
+        assert_raise EncodingError, fn ->
+          WindowEncoder.encode_window_content(folded_store(hidden_ranges: [{0x1_0000_0000, 1}]))
+        end
+
+      assert %{field: :hidden_range_start_row, actual: 0x1_0000_0000} = error
+    end
+  end
+
+  # Every section of a 0x80 (len32 framed) or an A1 or A2 command, by id.
+  defp sections(<<0x80, size::32, payload::binary-size(size)>>), do: sections(payload, :count)
+  defp sections(<<opcode, rest::binary>>) when opcode in [0xA1, 0xA2], do: sections(rest, :count)
+
+  defp sections(<<_count, rest::binary>>, :count), do: split_sections(rest, %{})
+
+  defp split_sections(<<>>, acc), do: acc
+
+  defp split_sections(<<id, size::32, payload::binary-size(size), rest::binary>>, acc),
+    do: split_sections(rest, Map.put(acc, id, payload))
 
   defp type_tag(:normal), do: 0
   defp type_tag(:virtual_line), do: 2

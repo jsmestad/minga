@@ -72,10 +72,11 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
   defp set_active_window_fold_ranges(state, ranges) do
     windows =
-      MingaEditor.State.Windows.set_fold_ranges(
+      MingaEditor.State.Windows.set_extension_fold_ranges(
         state.workspace.windows,
         state.workspace.windows.active,
-        ranges
+        ranges,
+        []
       )
 
     %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
@@ -86,7 +87,8 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       MingaEditor.State.Windows.fold_at(
         state.workspace.windows,
         state.workspace.windows.active,
-        line
+        line,
+        []
       )
 
     %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}

@@ -56,7 +56,6 @@ defmodule Minga.Keymap.GrammarTest do
   # Remove a row when its ticket binds the key; the test fails until you do.
   @pending_conventions MapSet.new([
                          {{?t, @ctrl}, :picker},
-                         {{?q, @ctrl}, :picker},
                          {{?\\, @ctrl}, :terminal},
                          {{?n, @ctrl}, :terminal},
                          {{?., @ctrl}, :terminal}

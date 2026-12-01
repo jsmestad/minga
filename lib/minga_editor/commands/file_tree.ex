@@ -21,7 +21,6 @@ defmodule MingaEditor.Commands.FileTree do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias Minga.Mode.DeleteConfirmState
   alias Minga.Project.FileTree
-  alias Minga.Project.FileTree.BufferSync
   alias MingaEditor.FileTree.Copy
   alias MingaEditor.FileTree.DropIntent
   alias MingaEditor.FileTree.EmptyFolder
@@ -198,7 +197,7 @@ defmodule MingaEditor.Commands.FileTree do
         nil -> nil
       end
 
-    FileTreeFreshness.scan_loading(state, FileTree.toggle_expand(selected),
+    FileTreeFreshness.apply_topology(state, FileTree.toggle_expand(selected),
       selection_path: selection
     )
   end
@@ -219,7 +218,7 @@ defmodule MingaEditor.Commands.FileTree do
     else
       pending = FileTree.expand_path(tree, path)
 
-      FileTreeFreshness.scan_loading(state, pending,
+      FileTreeFreshness.apply_topology(state, pending,
         selection_path: FileTree.selected_entry(tree).path,
         creation: {type, path}
       )
@@ -268,7 +267,7 @@ defmodule MingaEditor.Commands.FileTree do
 
   @spec open_or_toggle_entry(state(), FileTree.t(), FileTree.entry() | nil) :: state()
   defp open_or_toggle_entry(state, tree, %{dir?: true, path: path}) do
-    FileTreeFreshness.scan_loading(state, FileTree.toggle_expand(tree), selection_path: path)
+    FileTreeFreshness.apply_topology(state, FileTree.toggle_expand(tree), selection_path: path)
   end
 
   defp open_or_toggle_entry(state, tree, %{dir?: false, path: path}) do
@@ -305,19 +304,9 @@ defmodule MingaEditor.Commands.FileTree do
 
   @spec with_tree(state(), (FileTree.t() -> FileTree.t())) :: state()
   defp with_tree(state, fun) do
-    case FileTreeState.tree(file_tree_state(state)) do
-      %FileTree{entries: entries} = tree when is_list(entries) ->
-        case fun.(tree) do
-          %FileTree{entries: nil} = pending ->
-            FileTreeFreshness.scan_loading(state, pending)
-
-          %FileTree{} = resident ->
-            sync_tree_buffer(state, resident)
-            update_file_tree(state, &FileTreeState.replace_tree_metadata(&1, resident))
-        end
-
-      _unavailable ->
-        state
+    case FileTreeState.resident_tree(file_tree_state(state)) do
+      %FileTree{} = tree -> FileTreeFreshness.apply_topology(state, fun.(tree))
+      nil -> state
     end
   end
 
@@ -744,7 +733,7 @@ defmodule MingaEditor.Commands.FileTree do
             pending = FileTree.prepare_reveal(tree, path)
 
             state
-            |> FileTreeFreshness.scan_loading(pending, selection_path: path)
+            |> FileTreeFreshness.apply_topology(pending, selection_path: path)
             |> show_tree()
         end
     end
@@ -968,14 +957,6 @@ defmodule MingaEditor.Commands.FileTree do
     |> Layout.invalidate()
   end
 
-  @spec sync_tree_buffer(state(), FileTree.t()) :: :ok
-  defp sync_tree_buffer(state, tree) do
-    case file_tree_state(state).buffer do
-      buf when is_pid(buf) -> BufferSync.sync(buf, tree)
-      _ -> :ok
-    end
-  end
-
   @spec apply_drop_sources(state(), [String.t()], String.t(), FileTree.t()) :: state()
   defp apply_drop_sources(state, source_paths, target_dir, %FileTree{root: root, entries: entries}) do
     root = Path.expand(root)
@@ -1084,8 +1065,11 @@ defmodule MingaEditor.Commands.FileTree do
     state = set_file_tree(state, ft)
 
     case {FileTreeState.status(ft), FileTreeState.tree(ft)} do
-      {:empty, %FileTree{} = tree} -> FileTreeFreshness.scan_loading(state, tree)
-      _ -> refresh(state)
+      {:empty, %FileTree{} = tree} ->
+        FileTreeFreshness.apply_topology(state, FileTree.mark_all_stale(tree))
+
+      _ ->
+        refresh(state)
     end
   end
 

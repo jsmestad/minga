@@ -1008,33 +1008,28 @@ Minga.Editor.log_to_messages("Exported to ~/notes.html")
 Provide custom fold ranges for your filetype. Org-mode headings, Markdown sections, whatever structure makes sense.
 
 ```elixir
+alias Minga.Editing.Fold.Range, as: FoldRange
+
 # Compute fold ranges from your content
 ranges = [
-  Minga.Editor.FoldRange.new!(0, 15),
-  Minga.Editor.FoldRange.new!(17, 30)
+  FoldRange.new!(0, 15),
+  FoldRange.new!(17, 30)
 ]
 
-# Apply to the active window
-win = Minga.Editor.State.active_window_struct(state)
-state = Minga.Editor.State.update_window(state, win.id, fn w ->
-  Minga.Editor.Window.set_fold_ranges(w, ranges)
-end)
+# Give them to the active window
+Minga.API.set_fold_ranges(ranges)
 
-# Toggle a fold at a specific line
-state = Minga.Editor.State.update_window(state, win.id, fn w ->
-  Minga.Editor.Window.toggle_fold(w, line)
-end)
+# Toggle the fold at the cursor line
+Minga.API.fold_toggle()
 
-# Fold/unfold everything
-state = Minga.Editor.State.update_window(state, win.id,
-  &Minga.Editor.Window.fold_all/1
-)
-state = Minga.Editor.State.update_window(state, win.id,
-  &Minga.Editor.Window.unfold_all/1
-)
+# Fold or unfold everything
+Minga.API.fold_all()
+Minga.API.unfold_all()
 ```
 
 Fold ranges are `{start_line, end_line}` pairs (both inclusive, 0-indexed). A range must span at least two lines. The start line is the "summary" line that stays visible when folded.
+
+Your ranges sit beside the ones the parser reports for the buffer's language; `za`, `zM` and the gutter fold by both. Calling `set_fold_ranges/1` again replaces only your ranges. A closed fold stays closed while your ranges or the parser's still include it, and the window moves your ranges with each edit until you send new ones.
 
 ---
 

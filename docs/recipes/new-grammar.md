@@ -8,10 +8,9 @@ Compile a grammar into the parser so every frontend gets the same syntax analysi
 4. Add the `extern fn tree_sitter_<language>()` declaration and a `builtin_grammars` entry in `zig/src/highlighter.zig`, with the grammar function and `@embedFile` for the query.
 5. For a new filetype, add extension and filename mappings in `lib/minga/language/filetype.ex` so the BEAM sends the correct language name. Follow the existing language definitions under `lib/minga/language/`.
 
-From the repository root, generate the parser's shared inputs, compile every shipped query against its grammar, and verify filetype detection:
+From the repository root, compile every shipped query against its grammar and verify filetype detection. Run `mix codegen` first only if you changed a generator input such as `config/language_aliases.json`.
 
 ```bash
-mix codegen
 (cd zig && zig build query-check)
 mix test.debug test/minga/language/filetype_test.exs
 mix zig.lint

@@ -26,7 +26,7 @@ func (m Model) composeFrame(content string) string {
 }
 
 func (m Model) content() string {
-	content, _ := m.renderBody(nil)
+	content, _, _ := m.renderBody(nil)
 	return content
 }
 
@@ -1790,7 +1790,7 @@ func TestAgentChatShortcutTogglesLatestToolBlockIgnoresZeroID(t *testing.T) {
 }
 
 func TestAgentAnimationCueChangesAcrossFrames(t *testing.T) {
-	model := New(80, 24, nil)
+	model := animatedModel(80, 24)
 	model.agent.animationFrame = 0
 	first := ansi.Strip(model.renderAgentStatusBadge(1))
 	model.agent.animationFrame = 1
@@ -2192,7 +2192,7 @@ func TestPresentationScrollResidentReachesDocumentBottom(t *testing.T) {
 		},
 	})
 
-	if !windowCoversDocument(model.windows[7]) {
+	if !model.windowCoversDocument(model.windows[7]) {
 		t.Fatal("a full-document resident payload should be detected as covering the document")
 	}
 
@@ -2243,7 +2243,7 @@ func TestPresentationScrollWindowedClampsAtOverscanEdge(t *testing.T) {
 		},
 	})
 
-	if windowCoversDocument(model.windows[7]) {
+	if model.windowCoversDocument(model.windows[7]) {
 		t.Fatal("a windowed overscan payload must not be detected as covering the document")
 	}
 
@@ -2349,7 +2349,7 @@ func TestWindowCoversDocumentBoundaries(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := windowCoversDocument(makeWindow(tc.overscanEnd, tc.payloadRows)); got != tc.want {
+			if got := New(20, 6, nil).windowCoversDocument(makeWindow(tc.overscanEnd, tc.payloadRows)); got != tc.want {
 				t.Fatalf("windowCoversDocument = %v, want %v", got, tc.want)
 			}
 		})

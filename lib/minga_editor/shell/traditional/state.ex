@@ -13,6 +13,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.Shell.Traditional.AgentSurfaces
   alias MingaEditor.Agent.ConnectionPrompt
   alias MingaEditor.Shell.Traditional.ClickRegions
+  alias MingaEditor.Shell.Traditional.DiagnosticsDrawer
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.Flashes
   alias MingaEditor.Shell.Traditional.ActMenu
@@ -50,6 +51,7 @@ defmodule MingaEditor.Shell.Traditional.State do
           whichkey: WhichKey.t(),
           bottom_panel: BottomPanel.t(),
           drawers: Drawers.t(),
+          diagnostics_drawer: DiagnosticsDrawer.t() | nil,
           sidebars: Sidebars.t(),
           git_toast: GitToast.t(),
           tab_bar: TabBar.t() | nil,
@@ -69,6 +71,7 @@ defmodule MingaEditor.Shell.Traditional.State do
             whichkey: %WhichKey{},
             bottom_panel: %BottomPanel{},
             drawers: %Drawers{},
+            diagnostics_drawer: nil,
             sidebars: %Sidebars{},
             git_toast: %GitToast{},
             tab_bar: nil,
@@ -353,10 +356,45 @@ defmodule MingaEditor.Shell.Traditional.State do
   @spec drawers(t()) :: Drawers.t()
   def drawers(%__MODULE__{drawers: drawers}), do: drawers
 
+  @doc "Returns the offered diagnostics only while their drawer is on screen."
+  @spec diagnostics_drawer(t()) :: DiagnosticsDrawer.t() | nil
+  def diagnostics_drawer(%__MODULE__{} = state) do
+    if Drawers.showing?(state.drawers, :diagnostics), do: state.diagnostics_drawer
+  end
+
+  @doc "Installs a newer diagnostic offer without changing the stack or its focus."
+  @spec replace_diagnostics_offer(t(), DiagnosticsDrawer.t()) :: t()
+  def replace_diagnostics_offer(%__MODULE__{} = state, drawer),
+    do: %{state | diagnostics_drawer: drawer}
+
+  @doc "Offers diagnostics in the bottom drawer for the captured buffer."
+  @spec open_diagnostics_drawer(t(), DiagnosticsDrawer.t()) :: t()
+  def open_diagnostics_drawer(%__MODULE__{} = state, drawer) do
+    %{open_drawer(state, :diagnostics) | diagnostics_drawer: drawer}
+  end
+
+  @doc "Closes the diagnostics drawer and restores the drawer it covered."
+  @spec close_diagnostics_drawer(t()) :: t()
+  def close_diagnostics_drawer(%__MODULE__{} = state) do
+    %{close_drawer(state, :diagnostics) | diagnostics_drawer: nil}
+  end
+
+  @doc "Moves the selection in the visible diagnostics drawer."
+  @spec move_diagnostic_selection(t(), :previous | :next) :: t()
+  def move_diagnostic_selection(%__MODULE__{} = state, direction) do
+    case diagnostics_drawer(state) do
+      nil -> state
+      drawer -> %{state | diagnostics_drawer: DiagnosticsDrawer.move(drawer, direction)}
+    end
+  end
+
   @doc "Opens the tasks drawer with the keyboard, hiding the Messages panel beneath it when that was showing."
   @spec open_tasks_drawer(t()) :: t()
-  def open_tasks_drawer(%__MODULE__{} = state) do
-    case Drawers.open(state.drawers, :tasks) do
+  def open_tasks_drawer(%__MODULE__{} = state), do: open_drawer(state, :tasks)
+
+  @spec open_drawer(t(), Drawers.kind()) :: t()
+  defp open_drawer(state, kind) do
+    case Drawers.open(state.drawers, kind) do
       {drawers, :messages} ->
         %{state | drawers: drawers, bottom_panel: BottomPanel.hide(state.bottom_panel)}
 
@@ -367,8 +405,11 @@ defmodule MingaEditor.Shell.Traditional.State do
 
   @doc "Closes the tasks drawer; the Messages panel comes back when the drawer had replaced it."
   @spec close_tasks_drawer(t()) :: t()
-  def close_tasks_drawer(%__MODULE__{} = state) do
-    case Drawers.close(state.drawers, :tasks) do
+  def close_tasks_drawer(%__MODULE__{} = state), do: close_drawer(state, :tasks)
+
+  @spec close_drawer(t(), Drawers.kind()) :: t()
+  defp close_drawer(state, kind) do
+    case Drawers.close(state.drawers, kind) do
       {drawers, :messages} ->
         panel =
           state.bottom_panel |> BottomPanel.show(state.bottom_panel.filter) |> BottomPanel.focus()

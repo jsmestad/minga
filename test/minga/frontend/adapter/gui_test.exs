@@ -299,6 +299,36 @@ defmodule Minga.Frontend.Adapter.GUITest do
                section_payload(sections, 0x0B)
     end
 
+    test "a frame whose only change is the hidden rows sends an A2 that carries them, and none when they clear" do
+      window = resident_window([row(0, "zero", 1), row(1, "one", 2), row(2, "two", 3)])
+      {:ok, no_splices} = RowDelta.new(3, 3, [])
+
+      initial = GUI.encode(render_model(window), Caches.new())
+      caches = Caches.acknowledge_pending_window_deltas(initial.caches)
+
+      # Control: the same rows and the same (empty) list send no row-carrying frame.
+      steady = GUI.encode(render_model(%{window | row_delta: no_splices}), caches)
+      caches = Caches.acknowledge_pending_window_deltas(steady.caches)
+
+      refute Enum.any?(steady.metal_commands, &(opcode(&1) in [0x80, 0xA1, 0xA2]))
+
+      hidden = %{window | row_delta: no_splices, hidden_ranges: [{1, 1}]}
+
+      assert %{metal_commands: [<<0xA2, _count, sections::binary>>], caches: caches} =
+               GUI.encode(render_model(hidden), caches)
+
+      assert section_payload(sections, 0x0D) == <<1::32, 1::32, 1::32>>
+      assert <<3::32, 3::32, 0::32>> = section_payload(sections, 0x0B)
+
+      caches = Caches.acknowledge_pending_window_deltas(caches)
+      shown = %{hidden | hidden_ranges: []}
+
+      assert %{metal_commands: [<<0xA2, _count, sections::binary>>]} =
+               GUI.encode(render_model(shown), caches)
+
+      assert section_payload(sections, 0x0D) == nil
+    end
+
     test "acknowledged viewport delta keeps unchanged and changed windows incremental" do
       row0 = row(0, "zero", 1)
       row1 = row(1, "one", 2)
@@ -375,6 +405,17 @@ defmodule Minga.Frontend.Adapter.GUITest do
 
   defp section_payload(<<_id, size::32, _::binary-size(size), rest::binary>>, id),
     do: section_payload(rest, id)
+
+  defp section_payload(<<>>, _id), do: nil
+
+  defp resident_window(rows) do
+    %{
+      wrapped_window(hd(rows))
+      | rows: rows,
+        wrapped: false,
+        row_store_mode: {:resident, length(rows)}
+    }
+  end
 
   defp wrapped_window(row) do
     rect = {0, 0, 80, 20}

@@ -67,6 +67,7 @@ defmodule MingaEditor.Layout do
           status_bar: rect() | nil,
           edit_timeline: rect() | nil,
           tasks_drawer: rect() | nil,
+          diagnostics_drawer: rect() | nil,
           minibuffer: rect()
         }
 
@@ -82,7 +83,8 @@ defmodule MingaEditor.Layout do
     agent_panel: nil,
     status_bar: nil,
     edit_timeline: nil,
-    tasks_drawer: nil
+    tasks_drawer: nil,
+    diagnostics_drawer: nil
   ]
 
   # ── Public API ─────────────────────────────────────────────────────────────

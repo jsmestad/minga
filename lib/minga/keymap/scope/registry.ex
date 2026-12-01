@@ -24,11 +24,13 @@ defmodule Minga.Keymap.Scope.Registry do
   @builtin_scopes [
     Minga.Keymap.Scope.Editor,
     Minga.Keymap.Scope.Agent,
+    Minga.Keymap.Scope.Diagnostics,
     Minga.Keymap.Scope.FileTree,
     Minga.Keymap.Scope.GitStatus,
     Minga.Keymap.Scope.Picker,
     Minga.Keymap.Scope.Prompt,
     Minga.Keymap.Scope.Queue,
+    Minga.Keymap.Scope.ResultList,
     Minga.Keymap.Scope.SubagentPeek,
     Minga.Keymap.Scope.TaskReview,
     Minga.Keymap.Scope.Tasks

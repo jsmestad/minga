@@ -205,8 +205,8 @@ func DecodeRow(data []byte, offset int, windowEnd int) (Row, int, error) {
 	}
 	spansCount := int(decodeU16(data, pos))
 	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+spansCount*13, "spans"); err != nil {
-		return Row{}, offset, err
+	if spansCount < 0 || spansCount > (windowEnd-pos)/13 {
+		return Row{}, offset, fmt.Errorf("spans count exceeds decode window")
 	}
 	spans := make([]Span, 0, spansCount)
 	for i := 0; i < spansCount; i++ {
@@ -291,6 +291,24 @@ func DecodeDiagnosticRange(data []byte, offset int, windowEnd int) (DiagnosticRa
 		EndRow:   endRow,
 		EndCol:   endCol,
 		Severity: severity,
+	}, pos, nil
+}
+
+func DecodeHiddenRowRange(data []byte, offset int, windowEnd int) (HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "start_row"); err != nil {
+		return HiddenRowRange{}, offset, err
+	}
+	startRow := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "row_count"); err != nil {
+		return HiddenRowRange{}, offset, err
+	}
+	rowCount := decodeU32(data, pos)
+	pos += 4
+	return HiddenRowRange{
+		StartRow: startRow,
+		RowCount: rowCount,
 	}, pos, nil
 }
 
@@ -742,8 +760,8 @@ func DecodeCompletionItem(data []byte, offset int, windowEnd int) (CompletionIte
 	}
 	matchRangesCount := int(data[pos])
 	pos += 1
-	if err := decodeRequireWindow(windowEnd, pos+matchRangesCount*4, "match_ranges"); err != nil {
-		return CompletionItem{}, offset, err
+	if matchRangesCount < 0 || matchRangesCount > (windowEnd-pos)/4 {
+		return CompletionItem{}, offset, fmt.Errorf("match_ranges count exceeds decode window")
 	}
 	matchRanges := make([]CompletionMatchRange, 0, matchRangesCount)
 	for i := 0; i < matchRangesCount; i++ {
@@ -793,8 +811,8 @@ func DecodePickerItem(data []byte, offset int, windowEnd int) (PickerItem, int, 
 	}
 	matchPositionsCount := int(data[pos])
 	pos += 1
-	if err := decodeRequireWindow(windowEnd, pos+matchPositionsCount*2, "match_positions"); err != nil {
-		return PickerItem{}, offset, err
+	if matchPositionsCount < 0 || matchPositionsCount > (windowEnd-pos)/2 {
+		return PickerItem{}, offset, fmt.Errorf("match_positions count exceeds decode window")
 	}
 	matchPositions := make([]uint16, 0, matchPositionsCount)
 	for i := 0; i < matchPositionsCount; i++ {
@@ -894,7 +912,10 @@ func DecodeEmptyList(data []byte, offset int, windowEnd int) (EmptyList, int, er
 	}
 	actionsCount := int(data[pos])
 	pos += 1
-	actions := make([]EmptyListAction, 0, min(actionsCount, len(data)-pos))
+	if actionsCount < 0 || actionsCount > (windowEnd-pos)/5 {
+		return EmptyList{}, offset, fmt.Errorf("actions count exceeds decode window")
+	}
+	actions := make([]EmptyListAction, 0, actionsCount)
 	for i := 0; i < actionsCount; i++ {
 		item, nextPos, err := DecodeEmptyListAction(data, pos, windowEnd)
 		if err != nil {
@@ -1116,6 +1137,39 @@ func DecodeTasksDrawerHint(data []byte, offset int, windowEnd int) (TasksDrawerH
 	}, pos, nil
 }
 
+func DecodeDiagnosticsDrawerRow(data []byte, offset int, windowEnd int) (DiagnosticsDrawerRow, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "id"); err != nil {
+		return DiagnosticsDrawerRow{}, offset, err
+	}
+	id := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "severity"); err != nil {
+		return DiagnosticsDrawerRow{}, offset, err
+	}
+	severity := data[pos]
+	pos++
+	message, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return DiagnosticsDrawerRow{}, offset, err
+	}
+	location, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return DiagnosticsDrawerRow{}, offset, err
+	}
+	producer, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return DiagnosticsDrawerRow{}, offset, err
+	}
+	return DiagnosticsDrawerRow{
+		ID:       id,
+		Severity: severity,
+		Message:  message,
+		Location: location,
+		Producer: producer,
+	}, pos, nil
+}
+
 func DecodeTasksDrawerLine(data []byte, offset int, windowEnd int) (TasksDrawerLine, int, error) {
 	pos := offset
 	text, pos, err := decodeString16Window(data, pos, windowEnd)
@@ -1165,7 +1219,10 @@ func DecodeTasksDrawerRow(data []byte, offset int, windowEnd int) (TasksDrawerRo
 	}
 	detailCount := int(data[pos])
 	pos += 1
-	detail := make([]TasksDrawerLine, 0, min(detailCount, len(data)-pos))
+	if detailCount < 0 || detailCount > (windowEnd-pos)/2 {
+		return TasksDrawerRow{}, offset, fmt.Errorf("detail count exceeds decode window")
+	}
+	detail := make([]TasksDrawerLine, 0, detailCount)
 	for i := 0; i < detailCount; i++ {
 		item, nextPos, err := DecodeTasksDrawerLine(data, pos, windowEnd)
 		if err != nil {
@@ -1179,7 +1236,10 @@ func DecodeTasksDrawerRow(data []byte, offset int, windowEnd int) (TasksDrawerRo
 	}
 	actionsCount := int(data[pos])
 	pos += 1
-	actions := make([]TasksDrawerHint, 0, min(actionsCount, len(data)-pos))
+	if actionsCount < 0 || actionsCount > (windowEnd-pos)/3 {
+		return TasksDrawerRow{}, offset, fmt.Errorf("actions count exceeds decode window")
+	}
+	actions := make([]TasksDrawerHint, 0, actionsCount)
 	for i := 0; i < actionsCount; i++ {
 		item, nextPos, err := DecodeTasksDrawerHint(data, pos, windowEnd)
 		if err != nil {
@@ -1358,7 +1418,10 @@ func DecodeSubagentPeekPane(data []byte, offset int, windowEnd int) (SubagentPee
 	}
 	siblingsCount := int(decodeU16(data, pos))
 	pos += 2
-	siblings := make([]SubagentPeekSibling, 0, min(siblingsCount, len(data)-pos))
+	if siblingsCount < 0 || siblingsCount > (windowEnd-pos)/5 {
+		return SubagentPeekPane{}, offset, fmt.Errorf("siblings count exceeds decode window")
+	}
+	siblings := make([]SubagentPeekSibling, 0, siblingsCount)
 	for i := 0; i < siblingsCount; i++ {
 		item, nextPos, err := DecodeSubagentPeekSibling(data, pos, windowEnd)
 		if err != nil {
@@ -1670,7 +1733,10 @@ func DecodeGuiAgentChatComposerHints(data []byte, offset int, windowEnd int) (Gu
 	}
 	hintsCount := int(data[pos])
 	pos += 1
-	hints := make([]ComposerHint, 0, min(hintsCount, len(data)-pos))
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/4 {
+		return GuiAgentChatComposerHints{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]ComposerHint, 0, hintsCount)
 	for i := 0; i < hintsCount; i++ {
 		item, nextPos, err := DecodeComposerHint(data, pos, windowEnd)
 		if err != nil {
@@ -1945,7 +2011,6 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 	hasPreview := data[pos]
 	pos++
 	var title string
-	var markedCount uint16
 	var activationGeneration uint32
 	var listRevision uint32
 	if pos+2 <= windowEnd {
@@ -1953,16 +2018,12 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 		if pos+2+titleLen <= windowEnd {
 			title = string(data[pos+2 : pos+2+titleLen])
 			pos += 2 + titleLen
-			if pos+2 <= windowEnd {
-				markedCount = decodeU16(data, pos)
-				pos += 2
+			if pos+4 <= windowEnd {
+				activationGeneration = decodeU32(data, pos)
+				pos += 4
 				if pos+4 <= windowEnd {
-					activationGeneration = decodeU32(data, pos)
+					listRevision = decodeU32(data, pos)
 					pos += 4
-					if pos+4 <= windowEnd {
-						listRevision = decodeU32(data, pos)
-						pos += 4
-					}
 				}
 			}
 		}
@@ -1974,7 +2035,6 @@ func DecodeGuiPickerHeader(data []byte, offset int, windowEnd int) (GuiPickerHea
 		TotalCount:           totalCount,
 		HasPreview:           hasPreview,
 		Title:                title,
-		MarkedCount:          markedCount,
 		ActivationGeneration: activationGeneration,
 		ListRevision:         listRevision,
 	}, pos, nil
@@ -2070,7 +2130,10 @@ func DecodeGuiPickerEmpty(data []byte, offset int, windowEnd int) (GuiPickerEmpt
 	}
 	hintsCount := int(data[pos])
 	pos += 1
-	hints := make([]KeyHint, 0, min(hintsCount, len(data)-pos))
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/4 {
+		return GuiPickerEmpty{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]KeyHint, 0, hintsCount)
 	for i := 0; i < hintsCount; i++ {
 		item, nextPos, err := DecodeKeyHint(data, pos, windowEnd)
 		if err != nil {
@@ -2352,7 +2415,10 @@ func DecodeGuiStatusBarModeline(data []byte, offset int, windowEnd int) (GuiStat
 	}
 	leftSegmentsCount := int(decodeU16(data, pos))
 	pos += 2
-	leftSegments := make([]ModelineSegment, 0, min(leftSegmentsCount, len(data)-pos))
+	if leftSegmentsCount < 0 || leftSegmentsCount > (windowEnd-pos)/20 {
+		return GuiStatusBarModeline{}, offset, fmt.Errorf("left_segments count exceeds decode window")
+	}
+	leftSegments := make([]ModelineSegment, 0, leftSegmentsCount)
 	for i := 0; i < leftSegmentsCount; i++ {
 		item, nextPos, err := DecodeModelineSegment(data, pos, windowEnd)
 		if err != nil {
@@ -2366,7 +2432,10 @@ func DecodeGuiStatusBarModeline(data []byte, offset int, windowEnd int) (GuiStat
 	}
 	rightSegmentsCount := int(decodeU16(data, pos))
 	pos += 2
-	rightSegments := make([]ModelineSegment, 0, min(rightSegmentsCount, len(data)-pos))
+	if rightSegmentsCount < 0 || rightSegmentsCount > (windowEnd-pos)/20 {
+		return GuiStatusBarModeline{}, offset, fmt.Errorf("right_segments count exceeds decode window")
+	}
+	rightSegments := make([]ModelineSegment, 0, rightSegmentsCount)
 	for i := 0; i < rightSegmentsCount; i++ {
 		item, nextPos, err := DecodeModelineSegment(data, pos, windowEnd)
 		if err != nil {
@@ -2878,8 +2947,8 @@ func DecodeGuiWindowContentGeometry(data []byte, offset int, windowEnd int) (Gui
 	}
 	hitRegionsCount := int(data[pos])
 	pos += 1
-	if err := decodeRequireWindow(windowEnd, pos+hitRegionsCount*11, "hit_regions"); err != nil {
-		return GuiWindowContentGeometry{}, offset, err
+	if hitRegionsCount < 0 || hitRegionsCount > (windowEnd-pos)/11 {
+		return GuiWindowContentGeometry{}, offset, fmt.Errorf("hit_regions count exceeds decode window")
 	}
 	hitRegions := make([]HitRegion, 0, hitRegionsCount)
 	for i := 0; i < hitRegionsCount; i++ {
@@ -3040,8 +3109,8 @@ func DecodeGuiWindowContentAccessibility(data []byte, offset int, windowEnd int)
 	}
 	selectionRangesCount := int(decodeU16(data, pos))
 	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+selectionRangesCount*10, "selection_ranges"); err != nil {
-		return GuiWindowContentAccessibility{}, offset, err
+	if selectionRangesCount < 0 || selectionRangesCount > (windowEnd-pos)/10 {
+		return GuiWindowContentAccessibility{}, offset, fmt.Errorf("selection_ranges count exceeds decode window")
 	}
 	selectionRanges := make([]AccessibilityRange, 0, selectionRangesCount)
 	for i := 0; i < selectionRangesCount; i++ {
@@ -3063,6 +3132,28 @@ func DecodeGuiWindowContentAccessibility(data []byte, offset int, windowEnd int)
 		SelectionRanges: selectionRanges,
 		Label:           label,
 	}, pos, nil
+}
+
+func DecodeGuiWindowContentHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Section decoders for gui_window_rows_delta
@@ -3156,8 +3247,8 @@ func DecodeGuiWindowRowsDeltaAccessibility(data []byte, offset int, windowEnd in
 	}
 	selectionRangesCount := int(decodeU16(data, pos))
 	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+selectionRangesCount*10, "selection_ranges"); err != nil {
-		return GuiWindowRowsDeltaAccessibility{}, offset, err
+	if selectionRangesCount < 0 || selectionRangesCount > (windowEnd-pos)/10 {
+		return GuiWindowRowsDeltaAccessibility{}, offset, fmt.Errorf("selection_ranges count exceeds decode window")
 	}
 	selectionRanges := make([]AccessibilityRange, 0, selectionRangesCount)
 	for i := 0; i < selectionRangesCount; i++ {
@@ -3179,6 +3270,28 @@ func DecodeGuiWindowRowsDeltaAccessibility(data []byte, offset int, windowEnd in
 		SelectionRanges: selectionRanges,
 		Label:           label,
 	}, pos, nil
+}
+
+func DecodeGuiWindowRowsDeltaHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Section decoders for gui_window_viewport_delta
@@ -3272,8 +3385,8 @@ func DecodeGuiWindowViewportDeltaAccessibility(data []byte, offset int, windowEn
 	}
 	selectionRangesCount := int(decodeU16(data, pos))
 	pos += 2
-	if err := decodeRequireWindow(windowEnd, pos+selectionRangesCount*10, "selection_ranges"); err != nil {
-		return GuiWindowViewportDeltaAccessibility{}, offset, err
+	if selectionRangesCount < 0 || selectionRangesCount > (windowEnd-pos)/10 {
+		return GuiWindowViewportDeltaAccessibility{}, offset, fmt.Errorf("selection_ranges count exceeds decode window")
 	}
 	selectionRanges := make([]AccessibilityRange, 0, selectionRangesCount)
 	for i := 0; i < selectionRangesCount; i++ {
@@ -3295,6 +3408,28 @@ func DecodeGuiWindowViewportDeltaAccessibility(data []byte, offset int, windowEn
 		SelectionRanges: selectionRanges,
 		Label:           label,
 	}, pos, nil
+}
+
+func DecodeGuiWindowViewportDeltaHiddenRows(data []byte, offset int, windowEnd int) ([]HiddenRowRange, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "hidden_rows count"); err != nil {
+		return nil, offset, err
+	}
+	count := int(decodeU32(data, pos))
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+count*8, "hidden_rows"); err != nil {
+		return nil, offset, err
+	}
+	items := make([]HiddenRowRange, 0, count)
+	for i := 0; i < count; i++ {
+		item, nextPos, err := DecodeHiddenRowRange(data, pos, windowEnd)
+		if err != nil {
+			return nil, offset, err
+		}
+		pos = nextPos
+		items = append(items, item)
+	}
+	return items, pos, nil
 }
 
 // Command field decoder for gui_tab_bar
@@ -3340,7 +3475,10 @@ func DecodeGuiBreadcrumbFields(data []byte, offset int, windowEnd int) (GuiBread
 	}
 	segmentsCount := int(data[pos])
 	pos += 1
-	segments := make([]string, 0, min(segmentsCount, len(data)-pos))
+	if segmentsCount < 0 || segmentsCount > (windowEnd-pos)/2 {
+		return GuiBreadcrumbFields{}, offset, fmt.Errorf("segments count exceeds decode window")
+	}
+	segments := make([]string, 0, segmentsCount)
 	for i := 0; i < segmentsCount; i++ {
 		item, nextPos, err := decodeString16Window(data, pos, windowEnd)
 		if err != nil {
@@ -3603,7 +3741,10 @@ func DecodeGuiGitStatusFields(data []byte, offset int, windowEnd int) (GuiGitSta
 	}
 	entriesCount := int(decodeU16(data, pos))
 	pos += 2
-	entries := make([]GitStatusEntry, 0, min(entriesCount, len(data)-pos))
+	if entriesCount < 0 || entriesCount > (windowEnd-pos)/8 {
+		return GuiGitStatusFields{}, offset, fmt.Errorf("entries count exceeds decode window")
+	}
+	entries := make([]GitStatusEntry, 0, entriesCount)
 	for i := 0; i < entriesCount; i++ {
 		item, nextPos, err := DecodeGitStatusEntry(data, pos, windowEnd)
 		if err != nil {
@@ -3742,7 +3883,10 @@ func DecodeGuiAgentContextFields(data []byte, offset int, windowEnd int) (GuiAge
 	}
 	todosCount := int(data[pos])
 	pos += 1
-	todos := make([]AgentTodo, 0, min(todosCount, len(data)-pos))
+	if todosCount < 0 || todosCount > (windowEnd-pos)/3 {
+		return GuiAgentContextFields{}, offset, fmt.Errorf("todos count exceeds decode window")
+	}
+	todos := make([]AgentTodo, 0, todosCount)
 	for i := 0; i < todosCount; i++ {
 		item, nextPos, err := DecodeAgentTodo(data, pos, windowEnd)
 		if err != nil {
@@ -3892,8 +4036,8 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	}
 	countsCount := int(data[pos])
 	pos += 1
-	if err := decodeRequireWindow(windowEnd, pos+countsCount*3, "counts"); err != nil {
-		return GuiTasksDrawerFields{}, offset, err
+	if countsCount < 0 || countsCount > (windowEnd-pos)/3 {
+		return GuiTasksDrawerFields{}, offset, fmt.Errorf("counts count exceeds decode window")
 	}
 	counts := make([]TasksDrawerCount, 0, countsCount)
 	for i := 0; i < countsCount; i++ {
@@ -3909,7 +4053,10 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	}
 	hintsCount := int(data[pos])
 	pos += 1
-	hints := make([]TasksDrawerHint, 0, min(hintsCount, len(data)-pos))
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/3 {
+		return GuiTasksDrawerFields{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]TasksDrawerHint, 0, hintsCount)
 	for i := 0; i < hintsCount; i++ {
 		item, nextPos, err := DecodeTasksDrawerHint(data, pos, windowEnd)
 		if err != nil {
@@ -3923,7 +4070,10 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	}
 	rowsCount := int(decodeU16(data, pos))
 	pos += 2
-	rows := make([]TasksDrawerRow, 0, min(rowsCount, len(data)-pos))
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/11 {
+		return GuiTasksDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
+	}
+	rows := make([]TasksDrawerRow, 0, rowsCount)
 	for i := 0; i < rowsCount; i++ {
 		item, nextPos, err := DecodeTasksDrawerRow(data, pos, windowEnd)
 		if err != nil {
@@ -3946,7 +4096,10 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 	}
 	viewLinesCount := int(decodeU16(data, pos))
 	pos += 2
-	viewLines := make([]TasksDrawerLine, 0, min(viewLinesCount, len(data)-pos))
+	if viewLinesCount < 0 || viewLinesCount > (windowEnd-pos)/2 {
+		return GuiTasksDrawerFields{}, offset, fmt.Errorf("view_lines count exceeds decode window")
+	}
+	viewLines := make([]TasksDrawerLine, 0, viewLinesCount)
 	for i := 0; i < viewLinesCount; i++ {
 		item, nextPos, err := DecodeTasksDrawerLine(data, pos, windowEnd)
 		if err != nil {
@@ -3989,6 +4142,84 @@ func DecodeGuiTasksDrawerFields(data []byte, offset int, windowEnd int) (GuiTask
 		Prompt:     prompt,
 		HasEmpty:   hasEmpty,
 		Empty:      empty,
+	}, pos, nil
+}
+
+// Command field decoder for gui_diagnostics_drawer
+
+func DecodeGuiDiagnosticsDrawerFields(data []byte, offset int, windowEnd int) (GuiDiagnosticsDrawerFields, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "offer"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	offer := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+1, "focused"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	focused := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+8, "selected_id"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	selectedID := decodeU64(data, pos)
+	pos += 8
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "hints count"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	hintsCount := int(data[pos])
+	pos += 1
+	if hintsCount < 0 || hintsCount > (windowEnd-pos)/3 {
+		return GuiDiagnosticsDrawerFields{}, offset, fmt.Errorf("hints count exceeds decode window")
+	}
+	hints := make([]TasksDrawerHint, 0, hintsCount)
+	for i := 0; i < hintsCount; i++ {
+		item, nextPos, err := DecodeTasksDrawerHint(data, pos, windowEnd)
+		if err != nil {
+			return GuiDiagnosticsDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		hints = append(hints, item)
+	}
+	empty, pos, err := DecodeEmptyList(data, pos, windowEnd)
+	if err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "replace_rows"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	replaceRows := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "rows count"); err != nil {
+		return GuiDiagnosticsDrawerFields{}, offset, err
+	}
+	rowsCount := int(decodeU32(data, pos))
+	pos += 4
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/19 {
+		return GuiDiagnosticsDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
+	}
+	rows := make([]DiagnosticsDrawerRow, 0, rowsCount)
+	for i := 0; i < rowsCount; i++ {
+		item, nextPos, err := DecodeDiagnosticsDrawerRow(data, pos, windowEnd)
+		if err != nil {
+			return GuiDiagnosticsDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		rows = append(rows, item)
+	}
+	return GuiDiagnosticsDrawerFields{
+		Offer:       offer,
+		Focused:     focused,
+		SelectedID:  selectedID,
+		Title:       title,
+		Hints:       hints,
+		Empty:       empty,
+		ReplaceRows: replaceRows,
+		Rows:        rows,
 	}, pos, nil
 }
 
@@ -4122,7 +4353,10 @@ func DecodeGuiSubagentPeekFields(data []byte, offset int, windowEnd int) (GuiSub
 	}
 	stepsCount := int(decodeU16(data, pos))
 	pos += 2
-	steps := make([]SubagentPeekStep, 0, min(stepsCount, len(data)-pos))
+	if stepsCount < 0 || stepsCount > (windowEnd-pos)/10 {
+		return GuiSubagentPeekFields{}, offset, fmt.Errorf("steps count exceeds decode window")
+	}
+	steps := make([]SubagentPeekStep, 0, stepsCount)
 	for i := 0; i < stepsCount; i++ {
 		item, nextPos, err := DecodeSubagentPeekStep(data, pos, windowEnd)
 		if err != nil {
@@ -4136,7 +4370,10 @@ func DecodeGuiSubagentPeekFields(data []byte, offset int, windowEnd int) (GuiSub
 	}
 	panesCount := int(data[pos])
 	pos += 1
-	panes := make([]SubagentPeekPane, 0, min(panesCount, len(data)-pos))
+	if panesCount < 0 || panesCount > (windowEnd-pos)/53 {
+		return GuiSubagentPeekFields{}, offset, fmt.Errorf("panes count exceeds decode window")
+	}
+	panes := make([]SubagentPeekPane, 0, panesCount)
 	for i := 0; i < panesCount; i++ {
 		item, nextPos, err := DecodeSubagentPeekPane(data, pos, windowEnd)
 		if err != nil {
@@ -4267,7 +4504,10 @@ func DecodeGuiEditTimelineFields(data []byte, offset int, windowEnd int) (GuiEdi
 	}
 	entriesCount := int(data[pos])
 	pos += 1
-	entries := make([]EditTimelineEntry, 0, min(entriesCount, len(data)-pos))
+	if entriesCount < 0 || entriesCount > (windowEnd-pos)/6 {
+		return GuiEditTimelineFields{}, offset, fmt.Errorf("entries count exceeds decode window")
+	}
+	entries := make([]EditTimelineEntry, 0, entriesCount)
 	for i := 0; i < entriesCount; i++ {
 		item, nextPos, err := DecodeEditTimelineEntry(data, pos, windowEnd)
 		if err != nil {
@@ -4281,7 +4521,10 @@ func DecodeGuiEditTimelineFields(data []byte, offset int, windowEnd int) (GuiEdi
 	}
 	filesCount := int(data[pos])
 	pos += 1
-	files := make([]EditTimelineFile, 0, min(filesCount, len(data)-pos))
+	if filesCount < 0 || filesCount > (windowEnd-pos)/12 {
+		return GuiEditTimelineFields{}, offset, fmt.Errorf("files count exceeds decode window")
+	}
+	files := make([]EditTimelineFile, 0, filesCount)
 	for i := 0; i < filesCount; i++ {
 		item, nextPos, err := DecodeEditTimelineFile(data, pos, windowEnd)
 		if err != nil {

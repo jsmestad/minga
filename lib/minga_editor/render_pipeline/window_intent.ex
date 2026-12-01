@@ -35,15 +35,18 @@ defmodule MingaEditor.RenderPipeline.WindowIntent do
           horizontal_pan_ack: non_neg_integer()
         }
 
-  @spec from_window(Window.t()) :: t()
-  def from_window(%Window{} = window) do
+  @doc """
+  Captures one window for the renderer. `fold_ranges` are the ranges the window can fold by, its extension ranges and the parser's ranges of the buffer it shows (`MingaEditor.HighlightSync.fold_ranges/2`).
+  """
+  @spec from_window(Window.t(), [Minga.Editing.Fold.Range.t()]) :: t()
+  def from_window(%Window{} = window, fold_ranges) when is_list(fold_ranges) do
     %__MODULE__{
       accessibility_generation: window.accessibility_generation,
       content: window.content,
       viewport: window.viewport,
       cursor: window.cursor,
       fold_map: window.fold_map,
-      fold_ranges: window.fold_ranges,
+      fold_ranges: fold_ranges,
       popup_meta: window.popup_meta,
       scroll_velocity: window.scroll_velocity,
       scroll_detach_cursor: window.scroll_detach_cursor,

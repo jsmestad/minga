@@ -37,15 +37,14 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
         selected_index: 0,
         filtered_count: 1,
         total_count: 2,
-        marked_count: 1,
         list_revision: 42,
         has_preview?: true,
         items: [
-          # Wire-shaped item map as produced by the builder: flags 0b1010 = 10 (marked + active),
+          # Wire-shaped item map as produced by the builder: bit 3 marks the current value,
           # icon_color present, a status chip, no nil defaulting needed.
           %{
             icon_color: 0x123456,
-            flags: 10,
+            flags: 8,
             label: "One",
             description: "First",
             annotation: "open",
@@ -75,7 +74,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
 
       # Header (0x01)
       <<1::8, selected::16, filtered::16, total::16, has_preview::8, title_len::16,
-        title::binary-size(title_len), marked::16, activation_generation::32, revision::32>> =
+        title::binary-size(title_len), activation_generation::32, revision::32>> =
         sections[0x01]
 
       assert selected == 0
@@ -83,14 +82,13 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
       assert total == 2
       assert has_preview == 1
       assert title == "Pick"
-      assert marked == 1
       assert activation_generation == model.activation_generation
       assert revision == 42
 
       # Query (0x02): text plus native-edit generation and acknowledgement.
       assert <<1::16, "o", 7::32, 11::32>> = sections[0x02]
 
-      # Items (0x03): one item, flags 10, icon color, match positions [0, 2], then the status chip
+      # Items (0x03): one item, flags 8, icon color, match positions [0, 2], then the status chip
       # text and tone, then the section group.
       <<1::16, icon_color::24, flags::8, label_len::16, label::binary-size(label_len),
         desc_len::16, desc::binary-size(desc_len), ann_len::16, ann::binary-size(ann_len),
@@ -99,7 +97,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
         group::binary-size(group_len)>> = sections[0x03]
 
       assert icon_color == 0x123456
-      assert flags == 10
+      assert flags == 8
       assert status == "Ready · 45%"
       # status_tone warn is 2 (none 0, ready 1, warn 2, error 3, checking 4, neutral 5).
       assert status_tone == 2
@@ -230,7 +228,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
     test "rejects oversized picker header coordinates and counts" do
       base = valid_picker()
 
-      for field <- [:selected_index, :filtered_count, :total_count, :marked_count] do
+      for field <- [:selected_index, :filtered_count, :total_count] do
         assert_encoding_error(Map.put(base, field, 65_536), field, 65_536, 65_535)
       end
 
@@ -316,7 +314,7 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoderTest do
   end
 
   defp picker_schema_path(field)
-       when field in [:selected_index, :filtered_count, :total_count, :marked_count, :title],
+       when field in [:selected_index, :filtered_count, :total_count, :title],
        do: [:header, field]
 
   defp picker_schema_path(:item_count), do: [:items]

@@ -21,7 +21,7 @@ defmodule Minga.Storyboard.SessionParserTest do
     state = Minga.Test.EditorCase.editor_state(session.ctx)
     window = Map.fetch!(state.workspace.windows.map, state.workspace.windows.active)
 
-    assert window.fold_ranges != [],
+    assert MingaEditor.HighlightSync.fold_ranges(state, window) != [],
            "the session settled before the parse's fold ranges arrived; its frames draw no fold marks"
 
     Session.stop(session)
@@ -47,10 +47,28 @@ defmodule Minga.Storyboard.SessionParserTest do
   end
 
   # The end of the last highlighted span, in bytes: it moves past the old text only after a parse of the edit.
+  # The line store follows each edit, so its lines are the buffer's lines.
   defp highlighted_extent(session) do
     state = Minga.Test.EditorCase.editor_state(session.ctx)
-    spans = MingaEditor.HighlightSync.get_active_highlight(state).spans
-    spans |> Tuple.to_list() |> Enum.map(& &1.end_byte) |> Enum.max(fn -> 0 end)
+
+    case state
+         |> MingaEditor.HighlightSync.get_active_highlight()
+         |> MingaEditor.UI.Highlight.syntax()
+         |> Minga.Buffer.Syntax.line_store() do
+      nil ->
+        0
+
+      store ->
+        text = Minga.Buffer.content(state.workspace.buffers.active)
+
+        {:ok, spans} =
+          Minga.Language.Highlight.LineSpans.expand(
+            Minga.Language.Highlight.LineSpans.lines(store),
+            text
+          )
+
+        spans |> Enum.map(& &1.end_byte) |> Enum.max(fn -> 0 end)
+    end
   end
 
   # The parser answers asynchronously; poll the observable state with a deadline instead of sleeping a fixed time.

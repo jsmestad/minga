@@ -24,6 +24,9 @@ defmodule MingaEditor.State.AgentConnection do
 
   @default_arrival_budget_ms 250
 
+  @typedoc "Editor-local wall time sampled with either the observed session event or `:current`."
+  @type task_clock :: (term() -> integer())
+
   @type t :: %__MODULE__{
           agent_ingest: pid() | nil,
           agent_provider_module: module() | nil,
@@ -39,6 +42,7 @@ defmodule MingaEditor.State.AgentConnection do
           session_follow_ups: %{reference() => SessionFollowUp.t()},
           turn_requests: %{reference() => TurnRequest.t()},
           route_usage: RouteUsage.t(),
+          task_clock: task_clock() | nil,
           tasks: Tasks.t()
         }
 
@@ -57,26 +61,31 @@ defmodule MingaEditor.State.AgentConnection do
             session_follow_ups: %{},
             turn_requests: %{},
             route_usage: %RouteUsage{},
+            task_clock: nil,
             tasks: %Tasks{}
 
   @doc "The production local arrival budget in milliseconds."
   @spec default_arrival_budget_ms() :: non_neg_integer()
   def default_arrival_budget_ms, do: @default_arrival_budget_ms
 
-  @doc "Creates agent connection state from startup provider and arrival configuration."
-  @spec new(module() | nil, keyword(), non_neg_integer(), GenServer.server()) :: t()
+  @doc "Creates agent connection state from startup provider, arrival, and task timing configuration."
+  @spec new(module() | nil, keyword(), non_neg_integer(), GenServer.server(), task_clock() | nil) ::
+          t()
   def new(
         provider_module \\ nil,
         provider_opts \\ [],
         arrival_budget_ms \\ @default_arrival_budget_ms,
-        session_manager \\ MingaAgent.SessionManager
+        session_manager \\ MingaAgent.SessionManager,
+        task_clock \\ nil
       )
-      when is_list(provider_opts) and is_integer(arrival_budget_ms) and arrival_budget_ms >= 0 do
+      when is_list(provider_opts) and is_integer(arrival_budget_ms) and arrival_budget_ms >= 0 and
+             (is_nil(task_clock) or is_function(task_clock, 1)) do
     %__MODULE__{
       agent_provider_module: provider_module,
       agent_provider_opts: provider_opts,
       arrival_budget_ms: arrival_budget_ms,
-      session_manager: session_manager
+      session_manager: session_manager,
+      task_clock: task_clock
     }
   end
 

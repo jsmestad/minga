@@ -36,7 +36,9 @@ defmodule MingaEditor.Handlers.BufferOpenedEventFlowTest do
       manager_name = Module.concat(__MODULE__, "Parser#{System.unique_integer([:positive])}")
 
       manager =
-        start_supervised!({Manager, name: manager_name, parser_path: "/missing/minga-parser"})
+        start_supervised!(
+          {Minga.Parser.Pool, name: manager_name, parser_path: "/missing/minga-parser"}
+        )
 
       state = TestHelpers.base_state(parser_manager: manager)
 

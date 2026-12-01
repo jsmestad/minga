@@ -13,6 +13,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   alias Minga.Buffer
   alias Minga.Mode.CommandState
+  alias MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.Observatory, as: ObservatoryState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
@@ -182,6 +183,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:tasks_drawer_action, row_id, action}),
     do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.click(state, row_id, action)
+
+  defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
+    do: DiagnosticsDrawerWorkflow.click(state, offer, action)
 
   defp dispatch_action(state, {:agent_notification_open, alert}),
     do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.open_alert(state, alert)
@@ -718,7 +722,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
         MingaEditor.Mouse.scroll_review_to_line(state, window, max(line, 0))
 
       {:window, window} ->
-        viewport = Viewport.put_top(window.viewport, max(line, 0))
+        viewport = Viewport.put_top(window.viewport, scroll_target_top(window, max(line, 0)))
         updated = scroll_to_line_commit(window, viewport)
 
         windows =
@@ -1542,6 +1546,19 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   end
 
   # ── Window helpers ─────────────────────────────────────────────────
+
+  # A frontend names a source line. An unwrapped pane stores its top as an index among the lines its own folds leave
+  # visible, so the line becomes that index. The top row is then the first row of the line's display group, which is
+  # a virtual row above the line when it has one. A wrapped pane's top is a line already.
+  @spec scroll_target_top(Window.t(), non_neg_integer()) :: non_neg_integer()
+  defp scroll_target_top(%Window{content: {:buffer, buf}, fold_map: fold_map}, line)
+       when is_pid(buf) do
+    if MingaEditor.FoldMap.empty?(fold_map) or Buffer.get_option(buf, :wrap) == true,
+      do: line,
+      else: MingaEditor.FoldMap.buffer_to_visible(fold_map, line)
+  end
+
+  defp scroll_target_top(%Window{}, line), do: line
 
   # Commits a scroll-to-line viewport for the thumb-drag/track-click path (#2665),
   # echo-marking the committed top and recording a free-scroll event so the move is

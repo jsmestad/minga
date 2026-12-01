@@ -59,6 +59,7 @@ func TestStoryboardRenders(t *testing.T) {
 	for _, path := range paths {
 		rel, _ := filepath.Rel(transcripts, path)
 		t.Run(strings.TrimSuffix(rel, ".json"), func(t *testing.T) {
+			t.Parallel()
 			transcript := loadStoryboardTranscript(t, path)
 			frame, parts := renderStoryboardTranscript(t, transcript)
 			name := strings.TrimSuffix(filepath.Base(path), ".json") + ".txt"
@@ -97,7 +98,8 @@ func loadStoryboardTranscript(t *testing.T, path string) storyboardTranscript {
 // renderStoryboardTranscript replays the packets in order, the way the port reader delivers them, and serializes the final frame.
 func renderStoryboardTranscript(t *testing.T, transcript storyboardTranscript) (string, []byte) {
 	t.Helper()
-	model := New(uint16(transcript.Cols), uint16(transcript.Rows), nil)
+	// A storyboard frame is a resting state, so a fold change in it shows as committed, not mid-reveal.
+	model := withoutMotion(New(uint16(transcript.Cols), uint16(transcript.Rows), nil))
 	var warnings []string
 	warn := func(_ byte, text string) { warnings = append(warnings, text) }
 	for i, encoded := range transcript.Packets {

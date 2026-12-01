@@ -1,18 +1,28 @@
 defmodule Minga.Parser.SnippetState do
   @moduledoc """
   Owned state for isolated synchronous snippet-highlight requests.
+
+  A snippet the parser dies on or stops for its budget is answered `:unavailable`, and nothing about it is remembered: the next request for the same text is tried again.
   """
 
-  alias Minga.Language.Highlight.Span
+  alias Minga.Language.Highlight.LineSpans
 
   @snippet_buffer_id_start 4_000_000_000
+
+  @typedoc "Identifies a snippet by its grammar and a hash of its source."
+  @type key :: {String.t(), non_neg_integer()}
 
   @type pending_highlight :: %{
           from: GenServer.from(),
           names: [String.t()] | nil,
-          spans: [Span.t()] | nil,
+          lines: LineSpans.lines() | nil,
           timer_ref: reference()
         }
+
+  @typedoc """
+  What a snippet highlight request replies: the capture names and the per-line records of the snippet, or why there are none.
+  """
+  @type result :: {:ok, [String.t()], LineSpans.lines()} | :unsupported | :timeout | :unavailable
 
   defstruct next_buffer_id: @snippet_buffer_id_start, pending: %{}
 
@@ -51,6 +61,11 @@ defmodule Minga.Parser.SnippetState do
     {request, pending} = Map.pop(state.pending, buffer_id)
     {request, %{state | pending: pending}}
   end
+
+  @doc "Returns the key of a snippet highlight request."
+  @spec key(String.t(), String.t()) :: key()
+  def key(language, source) when is_binary(language) and is_binary(source),
+    do: {language, :erlang.phash2(source, 4_294_967_296)}
 
   @doc "Removes every pending snippet request."
   @spec take_all(t()) :: {[pending_highlight()], t()}

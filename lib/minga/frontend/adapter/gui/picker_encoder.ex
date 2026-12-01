@@ -66,7 +66,6 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
         model.mode_prefix,
         model.filtered_count,
         model.total_count,
-        model.marked_count,
         model.activation_generation,
         model.has_preview?,
         model.items,
@@ -188,7 +187,6 @@ defmodule Minga.Frontend.Adapter.GUI.PickerEncoder do
       total_count: model.total_count,
       has_preview: if(model.has_preview?, do: 1, else: 0),
       title: model.title,
-      marked_count: model.marked_count,
       activation_generation: model.activation_generation,
       list_revision: model.list_revision
     }

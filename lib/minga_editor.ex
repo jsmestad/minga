@@ -49,8 +49,10 @@ defmodule MingaEditor do
   alias MingaEditor.NativeIPC.NavigationCommand
   alias MingaEditor.NativeIPC.NativePresentationObservation
   alias MingaEditor.NativeIPC.Server, as: NativeIPCServer
+  alias MingaEditor.UI.Picker.MatchEffect
   alias MingaEditor.PresentationTarget
   alias MingaEditor.Frontend.Protocol, as: FrontendProtocol
+  alias MingaEditor.ResultListWorkflow
   alias MingaEditor.Renderer
   alias MingaEditor.SemanticTokenSync
   alias MingaEditor.Startup
@@ -107,6 +109,7 @@ defmodule MingaEditor do
           | {:home, keyword()}
           | {:suppress_tool_prompts, boolean()}
           | {:agent_arrival_budget_ms, non_neg_integer()}
+          | {:agent_task_clock, MingaEditor.State.AgentConnection.task_clock() | nil}
           | {:pane_generation_allocator, (-> pos_integer())}
 
   alias MingaEditor.State, as: EditorState
@@ -355,11 +358,14 @@ defmodule MingaEditor do
     events_registry = state.extension_surfaces.events_registry
     EventBus.subscribe(:diagnostics_updated, events_registry)
     EventBus.subscribe(:lsp_status_changed, events_registry)
+    EventBus.subscribe(:lsp_document_synced, events_registry)
     EventBus.subscribe(:file_watcher_ready, events_registry)
     EventBus.subscribe(:buffer_opened, events_registry)
     EventBus.subscribe(:buffer_closed, events_registry)
     EventBus.subscribe(:buffer_crashed, events_registry)
     EventBus.subscribe(:buffer_filetype_changed, events_registry)
+    EventBus.subscribe(:buffer_syntax_changed, events_registry)
+    EventBus.subscribe(:buffer_conceals_changed, events_registry)
 
     # Refresh file tree state when buffers, project files, git, diagnostics, or project roots change.
     EventBus.subscribe(:buffer_saved, events_registry)
@@ -555,15 +561,16 @@ defmodule MingaEditor do
         nil ->
           state
 
-        %Window{id: id} ->
-          %{
-            state
-            | workspace:
-                MingaEditor.Session.State.set_windows(
-                  state.workspace,
-                  MingaEditor.State.Windows.set_fold_ranges(state.workspace.windows, id, ranges)
-                )
-          }
+        %Window{id: id} = window ->
+          windows =
+            MingaEditor.State.Windows.set_extension_fold_ranges(
+              state.workspace.windows,
+              id,
+              ranges,
+              MingaEditor.HighlightSync.parser_fold_ranges(state, window)
+            )
+
+          %{state | workspace: MingaEditor.Session.State.set_windows(state.workspace, windows)}
       end
 
     new_state = Renderer.render_or_async(new_state)
@@ -583,7 +590,7 @@ defmodule MingaEditor do
       new_state = apply_native_editor_mode(new_state, editor_mode?)
       {:reply, :ok, Renderer.render_or_async(new_state)}
     else
-      case BufferRegistry.open_file_by_path_result(state, path) do
+      case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
         {:ok, new_state} ->
           new_state = apply_native_editor_mode(new_state, editor_mode?)
           {:reply, :ok, Renderer.render_or_async(new_state)}
@@ -602,7 +609,7 @@ defmodule MingaEditor do
           GenServer.server()
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp handle_open_native_receipt(state, path, editor_mode?, receipt, receipt_server) do
-    case BufferRegistry.open_file_by_path_result(state, path) do
+    case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
       {:ok, opened_state} ->
         opened_state = apply_native_editor_mode(opened_state, editor_mode?)
         apply_open_receipt(opened_state, receipt, receipt_server)
@@ -658,22 +665,34 @@ defmodule MingaEditor do
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp handle_native_navigation(state, identity, command, receipt, receipt_server) do
     case NativeIPCNavigation.apply(state, identity, command) do
+      {:ok, next, %MatchEffect{} = effect} ->
+        case MatchEffect.start(next, effect, {receipt_server, receipt.operation_id}) do
+          :ok -> {:reply, :ok, Renderer.render_or_async(next)}
+          {:error, reason} -> reject_navigation_receipt(state, receipt, receipt_server, reason)
+        end
+
       {:ok, applied_state, postcondition} ->
         apply_navigation_receipt(applied_state, receipt, receipt_server, postcondition)
 
       {:error, reason} ->
-        :ok =
-          NativeIPCServer.finish_operation(
-            receipt_server,
-            receipt.operation_id,
-            :rejected,
-            nil,
-            nil,
-            Atom.to_string(reason)
-          )
-
-        {:reply, :ok, state}
+        reject_navigation_receipt(state, receipt, receipt_server, reason)
     end
+  end
+
+  @spec reject_navigation_receipt(state(), OperationReceipt.t(), GenServer.server(), atom()) ::
+          {:reply, :ok, state()}
+  defp reject_navigation_receipt(state, receipt, receipt_server, reason) do
+    :ok =
+      NativeIPCServer.finish_operation(
+        receipt_server,
+        receipt.operation_id,
+        :rejected,
+        nil,
+        nil,
+        Atom.to_string(reason)
+      )
+
+    {:reply, :ok, state}
   end
 
   @spec apply_navigation_receipt(
@@ -791,7 +810,7 @@ defmodule MingaEditor do
           GenServer.server()
         ) :: {:reply, :ok | {:error, term()}, state()}
   defp open_wait_target(state, path, editor_mode?, request_id, waiter, wait_tracker) do
-    case BufferRegistry.open_file_by_path_result(state, path) do
+    case BufferRegistry.open_file_by_path_result(state, path, allow_missing: true) do
       {:ok, %{workspace: %{buffers: %{active: buffer}}} = new_state} when is_pid(buffer) ->
         new_state = apply_native_editor_mode(new_state, editor_mode?)
         register_open_wait(state, new_state, buffer, path, request_id, waiter, wait_tracker)
@@ -898,7 +917,11 @@ defmodule MingaEditor do
     StartupTimer.mark(:first_render_dispatched)
     StartupTimer.report()
 
-    new_state = setup_highlight_or_defer(new_state)
+    # A reconnecting frontend keeps the shown buffers' colors; only a buffer with no highlight yet is registered.
+    new_state = HighlightSync.ensure_shown_buffers(new_state)
+
+    # A restarted Editor knows no document its language servers hold; the shown buffers ask for them again.
+    new_state = SemanticTokenSync.buffers_shown(new_state)
     new_state = Startup.ensure_session_started(new_state)
 
     {:noreply, new_state}
@@ -1028,7 +1051,9 @@ defmodule MingaEditor do
     state = Input.CUA.SpaceLeader.clear_held_space(state)
 
     target =
-      if event.event_type == :release do
+      if event.event_type == :release and
+           (MingaEditor.Mouse.TextEvent.targetless_release?(event) or
+              MingaEditor.ResultListWorkflow.focused(state) == nil) do
         nil
       else
         case MingaEditor.Renderer.TextInteractionIndex.Reader.resolve(reader, event) do
@@ -1039,6 +1064,7 @@ defmodule MingaEditor do
 
     snapshot = Input.Router.capture_snapshot(state)
     new_state = MingaEditor.Mouse.handle_text_event(state, event, target)
+
     new_state = Input.Router.post_action_housekeeping(new_state, snapshot)
     {:noreply, new_state}
   end
@@ -1317,6 +1343,10 @@ defmodule MingaEditor do
     {:noreply, handler.dispatch(state, msg)}
   end
 
+  def handle_info({:ensure_highlight, buffer} = msg, state) when is_pid(buffer) do
+    {:noreply, HighlightHandler.dispatch(state, msg)}
+  end
+
   # ── Highlight events from Parser.Manager ──────────────────────────────────────
   # These arrive as {:minga_highlight, event} from the dedicated parser process.
   # Legacy {:minga_input, event} forms are also accepted for backward
@@ -1342,6 +1372,11 @@ defmodule MingaEditor do
   end
 
   def handle_info({:lsp_response, _ref, _result} = msg, state) do
+    {:noreply, LspEventHandler.dispatch(state, msg)}
+  end
+
+  # A buffer's process converted a semantic token answer (`MingaEditor.SemanticTokenSync`).
+  def handle_info({:buffer_lines, {:semantic_tokens, _ref}, _result} = msg, state) do
     {:noreply, LspEventHandler.dispatch(state, msg)}
   end
 
@@ -1623,6 +1658,13 @@ defmodule MingaEditor do
     apply_current_scheduler_result(state, scheduler, outcome)
   end
 
+  def handle_info({:result_list_open_next, id}, state) do
+    case ResultListWorkflow.continue_open(state, id) do
+      {:waiting, next} -> {:noreply, next}
+      {:finished, next} -> {:noreply, Renderer.render_or_async(next)}
+    end
+  end
+
   def handle_info({:composer_draft_due, owner, token}, state) do
     {:noreply, MingaEditor.Agent.DraftWorkflow.due(state, owner, token)}
   end
@@ -1675,18 +1717,16 @@ defmodule MingaEditor do
 
   @spec apply_current_scheduler_result(state(), pid(), Outcome.t()) :: {:noreply, state()}
   defp apply_current_scheduler_result(state, scheduler, outcome) do
-    if GenServer.whereis(state.effect_scheduler) == scheduler do
-      case EffectScheduler.claim(scheduler, outcome) do
-        :ok ->
-          {new_state, final_outcome} = apply_effect_outcome(state, outcome)
-          EffectScheduler.finalize(scheduler, final_outcome)
-          {:noreply, maybe_render_effect_outcome(new_state, final_outcome)}
+    with ^scheduler <- GenServer.whereis(state.effect_scheduler),
+         :ok <- EffectScheduler.claim(scheduler, outcome) do
+      {new_state, final_outcome} = apply_effect_outcome(state, outcome)
 
-        {:error, :not_pending} ->
-          {:noreply, state}
-      end
+      if Outcome.terminal?(final_outcome),
+        do: EffectScheduler.finalize(scheduler, final_outcome)
+
+      {:noreply, maybe_render_effect_outcome(new_state, final_outcome)}
     else
-      {:noreply, state}
+      _not_current -> {:noreply, state}
     end
   end
 
@@ -1728,20 +1768,6 @@ defmodule MingaEditor do
 
   defp gui_action_tag(_action), do: :unknown
 
-  # In headless mode, apply highlight setup synchronously so tests get
-  # deterministic highlights without timer races. In normal mode, defer
-  # via a self-send so the first paint isn't blocked.
-  @spec setup_highlight_or_defer(state()) :: state()
-  defp setup_highlight_or_defer(%{frontend: %{backend: :headless}} = state) do
-    state = HighlightSync.setup_for_buffer(state)
-    SemanticTokenSync.request_tokens(state)
-  end
-
-  defp setup_highlight_or_defer(state) do
-    send(self(), :setup_highlight)
-    state
-  end
-
   # Run the blocking SystemObserver collection in a supervised Task so the
   # Editor GenServer mailbox stays free. The token is echoed back with the
   # result so the receiving clause can drop stale collections. Observatory
@@ -1769,7 +1795,16 @@ defmodule MingaEditor do
         {:noreply, Renderer.render_or_async(state)}
 
       :unknown ->
-        {:noreply, state}
+        language_client_down(state, ref, pid)
+    end
+  end
+
+  # A language client that supplied semantic tokens exited: its tokens go with it.
+  @spec language_client_down(EditorState.t(), reference(), pid()) :: {:noreply, EditorState.t()}
+  defp language_client_down(state, ref, pid) do
+    case SemanticTokenSync.client_down(state, ref, pid) do
+      {:ok, state} -> {:noreply, schedule_render(state, 16)}
+      :unknown -> {:noreply, state}
     end
   end
 

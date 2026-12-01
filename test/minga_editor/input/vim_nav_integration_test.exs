@@ -15,9 +15,11 @@ defmodule MingaEditor.Input.VimNavIntegrationTest do
   @moduletag :tmp_dir
 
   alias Minga.Buffer.Process, as: BufferProcess
+  alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Input.FileTreeHandler
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.State.ExtensionSurfaces
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Frontend, as: FrontendState
   alias MingaEditor.State.Interaction
@@ -53,9 +55,12 @@ defmodule MingaEditor.Input.VimNavIntegrationTest do
 
     tree = tmp_dir |> FileTree.new() |> FileTree.refresh()
     buf = BufferSync.start_buffer(tree)
+    table = Module.concat(__MODULE__, "Sidebar#{System.unique_integer([:positive])}")
+    start_supervised!({Sidebar, name: table, notify: false})
 
     %EditorState{
       frontend: FrontendState.new(port_manager: self()),
+      extension_surfaces: ExtensionSurfaces.new(sidebar_registry: table),
       workspace:
         %SessionState{keymap_scope: :file_tree}
         |> SessionState.set_file_tree(FileTreeState.open(%FileTreeState{}, tree, buf)),

@@ -28,7 +28,6 @@ defmodule MingaEditor.State.Render do
           peek_transcript: TranscriptUpdate.base(),
           text_interaction_reader: Reader.t() | nil,
           submitted_highlights: Submission.revisions() | nil,
-          submitted_spans: Submission.span_identities(),
           submitted_semantic_tokens: Submission.revisions(),
           render_correlation: term(),
           message_store: MessageStore.t(),
@@ -42,7 +41,6 @@ defmodule MingaEditor.State.Render do
             peek_transcript: {:unseeded, 0},
             text_interaction_reader: nil,
             submitted_highlights: nil,
-            submitted_spans: %{},
             submitted_semantic_tokens: %{},
             render_correlation: RenderCorrelation.new(),
             message_store: %MessageStore{},
@@ -71,7 +69,6 @@ defmodule MingaEditor.State.Render do
           peek_transcript: TranscriptUpdate.unseeded(render.peek_transcript),
           text_interaction_reader: nil,
           submitted_highlights: nil,
-          submitted_spans: %{},
           submitted_semantic_tokens: %{}
       }
 
@@ -94,7 +91,6 @@ defmodule MingaEditor.State.Render do
           peek_transcript: TranscriptUpdate.unseeded(render.peek_transcript),
           text_interaction_reader: reader,
           submitted_highlights: nil,
-          submitted_spans: %{},
           submitted_semantic_tokens: %{}
       }
 
@@ -126,7 +122,6 @@ defmodule MingaEditor.State.Render do
           Submission.delta(
             intent,
             previous,
-            render.submitted_spans,
             render.submitted_semantic_tokens,
             semantic_revisions,
             update
@@ -138,7 +133,6 @@ defmodule MingaEditor.State.Render do
        | transcript: transcript,
          peek_transcript: peek,
          submitted_highlights: intent.frame.highlighting.revisions,
-         submitted_spans: Submission.span_identities(intent),
          submitted_semantic_tokens: semantic_revisions
      }, Submission.with_peek_transcript(submission, peek_update)}
   end

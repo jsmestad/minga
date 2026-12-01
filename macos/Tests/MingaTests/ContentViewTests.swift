@@ -1037,7 +1037,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.guiGutter(data: gutter))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
         let snapshot = try #require(dispatcher.committedEditorSnapshot)
-        #expect(snapshot.surface(for: 1)?.visibleRowRange == 3..<5)
+        #expect(snapshot.surface(for: 1)?.visibleRanks == 3..<5)
         dispatcher.promoteVisibleEditorPresentation(
             snapshot: snapshot,
             localTransform: EditorLocalPresentationTransform(
@@ -1046,10 +1046,7 @@ struct ContentViewTests {
         )
 
         func click(row: CGFloat) throws {
-            let point = NSPoint(
-                x: CoreTextMetalRenderer.gutterLeftMarginPt + editor.cellWidth * 3.5,
-                y: row * editor.cellHeight
-            )
+            let point = NSPoint(x: foldMarkCenterX(gutter, cellWidth: editor.cellWidth), y: row * editor.cellHeight)
             editor.mouseDown(with: try #require(mouseEvent(
                 type: .leftMouseDown, locationInWindow: editor.convert(point, to: nil), windowNumber: 0
             )))
@@ -1101,7 +1098,7 @@ struct ContentViewTests {
         dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
         let eof = try #require(dispatcher.committedEditorSnapshot)
         let surface = try #require(eof.surface(for: 1))
-        #expect(surface.visibleRowRange == 0..<3)
+        #expect(surface.visibleRanks == 0..<3)
         #expect(surface.content.rowStore.row(at: 0)?.rowId == 6)
         #expect((editor.prepareLocalScrollPresentationForTesting(committedSnapshot: eof).presentation?.offset.y ?? 0) == 0)
     }
@@ -1291,6 +1288,12 @@ struct ContentViewTests {
         )
     }
 
+    /// The centre x of a gutter's fold-mark cell, placed as `foldChevronEntry` places it, so a press lands on the mark.
+    private func foldMarkCenterX(_ gutter: Wire.WindowGutter, cellWidth: CGFloat) -> CGFloat {
+        let foldCell = CGFloat(CoreTextMetalRenderer.foldColumnOffset(gutter)) + 0.5
+        return CGFloat(gutter.contentCol) * cellWidth + CoreTextMetalRenderer.gutterLeftMarginPt + foldCell * cellWidth
+    }
+
     private func nativeFoldGutter(
         foldLine: UInt32,
         windowId: UInt16 = 1,
@@ -1404,6 +1407,7 @@ struct ContentViewTests {
     /// Pass `mountedInWindow: false` when the test awaits yields: AppKit never draws an unmounted view on its own, so the test owns every draw.
     private func makeNativeSaturationFixture(
         mountedInWindow: Bool = true,
+        encoder: OutboundActionEncoding = ClosureOutboundActionEncoder { _ in .accepted },
         configure: (inout NativeRenderFactories) -> Void = { _ in }
     ) throws -> NativeSaturationFixture {
         let device = try #require(MTLCreateSystemDefaultDevice())
@@ -1431,7 +1435,7 @@ struct ContentViewTests {
         let view = try makeEditorNSView(
             gui: gui,
             dispatcher: dispatcher,
-            encoder: ClosureOutboundActionEncoder { _ in .accepted },
+            encoder: encoder,
             factories: factories
         )
         view.drawableProvider = { drawable }
@@ -1856,6 +1860,270 @@ struct ContentViewTests {
         #expect(fixture.view.cursorAnimationRedrawRequestCount == 1, "A failed attempt must not re-run every vsync")
     }
 
+    /// Commits a window with a closed fold over lines 10 to 16, then the A2 the BEAM sends for `zo` on line 10, and draws both, so the fold is opening.
+    private func openFoldInMotion(_ fixture: NativeSaturationFixture) throws -> FoldTransition {
+        let closed = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(7)] + Array(repeating: .line, count: 13), viewportRows: 20
+        )
+        let previous = try closed.content(anchorTop: 0)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        fixture.dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        fixture.dispatcher.dispatch(.guiWindowContent(data: previous))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil)
+
+        // The A2 the BEAM sends for `zo` on line 10: the header row replaced and no hidden rows.
+        let header = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
+        let count = UInt32(previous.rowStore.count)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
+            rowSplices: [GUIWindowRowSplice(startIndex: 10, deleteCount: 1, insertEntries: [.full(header)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation
+        )))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        return try #require(fixture.view.foldTransition)
+    }
+
+    @Test("a fold that opens in a row splice animates on the next draw, and newer content for its window ends it")
+    func foldTransitionStartsAndEnds() throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        let transition = try openFoldInMotion(fixture)
+        #expect(transition.opens)
+        #expect(transition.bodyRows == 6)
+
+        // A cursor move in the same window ends the motion: the next draw shows the committed frame.
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 3, baseFrameSeq: 2, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowOverlayDelta(data: GUIWindowOverlayDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 1, cursorCol: 0, cursorShape: .block, cursorline: nil
+        )))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 3, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil)
+    }
+
+    /// A pointer, key or window event that ends a fold in motion: a press after acting on the row the frame on screen drew under it, the others at once.
+    enum FoldInterruption: String, CaseIterable, CustomTestStringConvertible {
+        case press, rightPress, middlePress, wheel, resize, key
+
+        var testDescription: String { rawValue }
+    }
+
+    /// Sends `interruption` to `view` at a point inside its text.
+    private func interrupt(_ view: EditorNSView, with interruption: FoldInterruption) throws {
+        let point = NSPoint(x: view.cellWidth * 20, y: view.bounds.height - view.cellHeight * 4)
+        switch interruption {
+        case .press:
+            view.mouseDown(with: try #require(mouseEvent(type: .leftMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .rightPress:
+            view.rightMouseDown(with: try #require(mouseEvent(type: .rightMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .middlePress:
+            view.otherMouseDown(with: try #require(mouseEvent(type: .otherMouseDown, locationInWindow: point, windowNumber: 0)))
+        case .wheel:
+            view.scrollWheel(with: MountedPreciseScrollEvent(locationInWindow: point, windowNumber: 0, deltaY: -12, phase: .began))
+        case .resize:
+            view.setFrameSize(NSSize(width: view.frame.width - 40, height: view.frame.height - 30))
+        case .key:
+            view.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                characters: "j", charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38
+            )))
+        }
+    }
+
+    @Test("a press, a key, a wheel or trackpad scroll and a resize end a fold in motion at its final state", arguments: FoldInterruption.allCases)
+    func foldTransitionEndsOnInterruption(_ interruption: FoldInterruption) throws {
+        let fixture = try makeNativeSaturationFixture(mountedInWindow: false)
+        _ = try openFoldInMotion(fixture)
+
+        try interrupt(fixture.view, with: interruption)
+        #expect(fixture.view.foldTransition == nil, "\(interruption) ends the motion")
+        // The committed content is the content the window drew last, so the next draw shows it without starting the motion again.
+        fixture.view.draw(fixture.view.bounds)
+        #expect(fixture.view.foldTransition == nil, "\(interruption) leaves the committed frame")
+    }
+
+    /// Where a press during a fold's slide lands: on a row's text or on its fold mark.
+    enum SlidePress: String, CaseIterable, CustomTestStringConvertible {
+        case text, foldMark
+
+        var testDescription: String { rawValue }
+    }
+
+    /// Commits `folds` with gutter and text presentation, then the A2 the BEAM sends for `zo` on the fold whose header is store row 10, leaving `stillHidden` hidden, and puts the slide's first frame on screen, so a press is hit-tested against it.
+    private func putFoldSlideOnScreen(_ fixture: NativeSaturationFixture, folds: FoldedResidentFixture, stillHidden: HiddenRowRanges) throws {
+        let previous = try folds.content(anchorTop: 0)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        fixture.dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        fixture.dispatcher.dispatch(.guiWindowContent(data: previous))
+        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter()))
+        // Each frame names the text presentation it draws, so the draw publishes the rows a press is hit-tested against.
+        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+
+        let header = GUIVisualRow(kind: .normal, rowId: 900_000, bufLine: 10, contentHash: 9000, text: "line 10", spans: [])
+        let count = UInt32(previous.rowStore.count)
+        fixture.dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        fixture.dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: count, resultRowCount: count,
+            rowSplices: [GUIWindowRowSplice(startIndex: 10, deleteCount: 1, insertEntries: [.full(header)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [], lineAnnotations: [],
+            paneGeometry: nil, cursorline: nil, scrollPresentation: previous.scrollPresentation,
+            hiddenRows: stillHidden
+        )))
+        fixture.dispatcher.dispatch(.guiGutter(data: try folds.gutter(openHeaders: [10])))
+        fixture.dispatcher.dispatch(.guiTextPresentation(windowID: 1, presentationID: 1))
+        fixture.dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        fixture.view.draw(fixture.view.bounds)
+        try #require(fixture.view.foldTransition != nil)
+        // Finish the slide's first render, then its copy to the drawable.
+        try #require(fixture.completions.completions.count == 2)
+        fixture.completions.complete(1)
+        try #require(fixture.completions.completions.count == 3)
+        fixture.completions.complete(2)
+        try #require(fixture.dispatcher.visibleEditorSnapshot?.frameSeq == 2)
+    }
+
+    /// Sends a left press to `fixture`'s view at `x` and the middle of drawn row `row`, counted from the top.
+    private func pressDuringSlide(_ fixture: NativeSaturationFixture, x: CGFloat, row: CGFloat) throws {
+        let view = fixture.view
+        let point = view.convert(NSPoint(x: x, y: row * view.cellHeight), to: nil)
+        view.mouseDown(with: try #require(mouseEvent(type: .leftMouseDown, locationInWindow: point, windowNumber: fixture.window.windowNumber)))
+    }
+
+    /// The text press targets `spy` saw.
+    private func textPressTargets(_ spy: SpyEncoder) -> [EditorTextTarget] {
+        spy.actions.compactMap { action -> EditorTextTarget? in
+            guard case .editorText(let target, _, _, MOUSE_PRESS, _, _, _, _, _) = action else { return nil }
+            return target
+        }
+    }
+
+    @Test("a press during a fold's slide acts on the row the frame on screen drew under the pointer, then ends the slide", arguments: SlidePress.allCases)
+    func pressDuringSlideActsOnTheDrawnRow(_ press: SlidePress) throws {
+        let spy = SpyEncoder()
+        let fixture = try makeNativeSaturationFixture(encoder: spy)
+        defer {
+            fixture.window.orderOut(nil)
+            fixture.window.contentView = nil
+        }
+        // Lines 0 to 9, a fold over lines 10 to 16 that opens, lines 17 to 19, a closed fold over lines 20 to 24, then lines 25 to 34.
+        let folds = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(7)] + Array(repeating: .line, count: 3) + [.fold(5)]
+                + Array(repeating: .line, count: 10),
+            viewportRows: 20, gutterCols: 7
+        )
+        try putFoldSlideOnScreen(fixture, folds: folds, stillHidden: try #require(HiddenRowRanges(ranges: [(startRow: 21, rowCount: 4)])))
+
+        // The slide's first frame still shows the fold closed: line 17 right under the header and the closed fold on line 20 at row 14,
+        // where the committed layout has lines 11 and 14.
+        let gutter = try folds.gutter(openHeaders: [10])
+        let view = fixture.view
+        switch press {
+        case .text:
+            try pressDuringSlide(fixture, x: view.cellWidth * 20, row: 11.5)
+            let targets = textPressTargets(spy)
+            #expect(targets.map(\.rowIndex) == [17], "the press hit \(targets)")
+        case .foldMark:
+            try pressDuringSlide(fixture, x: foldMarkCenterX(gutter, cellWidth: view.cellWidth), row: 14.5)
+            let generation = fixture.dispatcher.visibleEditorSnapshot?.content(for: 1)?.accessibilityGeneration ?? 0
+            #expect(spy.actions.contains(.foldToggleAtLine(windowID: 1, generation: generation, bufferLine: 20)), "\(spy.actions)")
+        }
+        #expect(view.foldTransition == nil, "the press ends the slide")
+    }
+
+    /// Where a gutter press during a fold's slide lands: a line number or a sign beside a row that has a line start, or a line number beside a virtual row.
+    enum SlideGutterPress: String, CaseIterable, CustomTestStringConvertible {
+        case lineNumber, sign, lineNumberOnVirtualRow
+
+        var testDescription: String { rawValue }
+    }
+
+    @Test("a line number or sign press during a fold's slide lands at the start of the row drawn beside it, and on a virtual row sends nothing", arguments: SlideGutterPress.allCases)
+    func gutterPressDuringSlideActsOnTheDrawnRow(_ press: SlideGutterPress) throws {
+        let spy = SpyEncoder()
+        let fixture = try makeNativeSaturationFixture(encoder: spy)
+        defer {
+            fixture.window.orderOut(nil)
+            fixture.window.contentView = nil
+        }
+        // Lines 0 to 9, a fold over lines 10 to 16 that opens, line 17 with a virtual row after it, lines 18 and 19, a closed fold over lines 20 to 24 (store rows 21 to 25), then lines 25 to 34.
+        let folds = FoldedResidentFixture(
+            plan: Array(repeating: .line, count: 10) + [.fold(7), .line, .virtual, .line, .line, .fold(5)]
+                + Array(repeating: .line, count: 10),
+            viewportRows: 20, gutterCols: 7
+        )
+        try putFoldSlideOnScreen(fixture, folds: folds, stillHidden: try #require(HiddenRowRanges(ranges: [(startRow: 22, rowCount: 4)])))
+
+        // The slide's first frame draws store rows 17, 18 (the virtual row) and 19 at rows 11 to 13, where the committed layout has lines 11 to 13.
+        let view = fixture.view
+        let gutterLeft = CoreTextMetalRenderer.gutterLeftMarginPt
+        let lineNumberX = gutterLeft + view.cellWidth * 1.5
+        let signX = gutterLeft + view.cellWidth * 4.5
+        switch press {
+        case .lineNumber:
+            try pressDuringSlide(fixture, x: lineNumberX, row: 11.5)
+            #expect(textPressTargets(spy) == [EditorTextTarget(windowID: 1, presentationID: 1, rowIndex: 17, rowID: 18, utf16Offset: 0)])
+        case .sign:
+            try pressDuringSlide(fixture, x: signX, row: 13.5)
+            #expect(textPressTargets(spy) == [EditorTextTarget(windowID: 1, presentationID: 1, rowIndex: 19, rowID: 20, utf16Offset: 0)])
+        case .lineNumberOnVirtualRow:
+            try pressDuringSlide(fixture, x: lineNumberX, row: 12.5)
+            #expect(textPressTargets(spy).isEmpty)
+        }
+        #expect(spy.mouseEventCalls.isEmpty, "a raw gutter press would land on the committed layout's row")
+        #expect(view.foldTransition == nil, "the press ends the slide")
+    }
+
+    @Test("a fold header's capsule is the tinted span with its last ellipsis; a window fold's closer or a decoration fold's count follows it")
+    func foldTailPartsReadTheCloserOrTheDecorationCount() throws {
+        func span(_ start: UInt16, _ end: UInt16, fg: UInt32 = 0, bg: UInt32 = 0) -> GUIHighlightSpan {
+            GUIHighlightSpan(startCol: start, endCol: end, fg: fg, bg: bg, attrs: 0, fontWeight: 0, fontId: 0)
+        }
+        // The line's own text holds an ellipsis on a tint; the capsule is the last one.
+        let header = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1, bufLine: 0, contentHash: 1,
+                                  text: "a = [\" ⋯ \"  ⋯  ]",
+                                  spans: [span(6, 9, bg: 0x444444), span(11, 14, fg: 0xFFFFFF, bg: 0x333333), span(15, 16)])
+        let capsule = try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: header))
+        #expect(capsule.startCol == 11)
+        let tail = CoreTextMetalRenderer.foldTailParts(of: header, after: capsule)
+        #expect(tail.closer == 15..<16)
+        #expect(tail.count == nil, "a window fold draws no count")
+
+        // A decoration fold's row starts with its capsule and ends with its count.
+        let decoration = GUIVisualRow(kind: .foldStart(sourceLines: 7), rowId: 2, bufLine: 0, contentHash: 2,
+                                      text: " ⋯  6 lines", spans: [span(0, 3, fg: 0xFFFFFF, bg: 0x333333), span(4, 11, fg: 0x999999)])
+        let counted = CoreTextMetalRenderer.foldTailParts(of: decoration, after: try #require(CoreTextMetalRenderer.foldCapsuleSpan(of: decoration)))
+        #expect(counted.closer == nil)
+        #expect(counted.count == 4..<11)
+    }
+
+    @Test("a press at a row's start only places the cursor on a line's row or a fold header whose capsule follows its text")
+    func rowStartPressPlacesCursorOnlyWhereALineStarts() {
+        func row(_ kind: GUIVisualRow.Kind, capsuleStart: UInt16? = nil) -> GUIVisualRow {
+            let spans = capsuleStart.map { start in
+                // A decoration fold's row starts with its capsule and keeps a count; a window fold's row ends with its capsule.
+                [GUIHighlightSpan(startCol: start, endCol: start + 3, fg: 0xFFFFFF, bg: 0x333333, attrs: 0, fontWeight: 0, fontId: 0)]
+                    + (start == 0 ? [GUIHighlightSpan(startCol: 4, endCol: 11, fg: 0x999999, bg: 0, attrs: 0, fontWeight: 0, fontId: 0)] : [])
+            } ?? []
+            let text = capsuleStart == 0 ? " ⋯  6 lines" : "def f  ⋯ "
+            return GUIVisualRow(kind: kind, rowId: 1, bufLine: 0, contentHash: 1, text: text, spans: spans)
+        }
+        #expect(EditorNSView.rowStartPressPlacesCursor(row(.normal)))
+        #expect(EditorNSView.rowStartPressPlacesCursor(row(.foldStart(sourceLines: 1), capsuleStart: 6)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.foldStart(sourceLines: 1), capsuleStart: 0)), "the capsule would open the fold")
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.virtualLine)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.block)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(row(.wrapContinuation)))
+        #expect(!EditorNSView.rowStartPressPlacesCursor(nil))
+    }
+
     @Test("draw reconciles a live trackpad prediction against its captured committed snapshot exactly once")
     @MainActor func liveTrackpadDrawUsesCapturedCommit() throws {
         let gui = GUIState()
@@ -1896,6 +2164,184 @@ struct ContentViewTests {
         #expect(dispatcher.visibleEditorSnapshot?.frameSeq == 1)
         #expect(draw.unconfirmedLines == 1)
         #expect(draw.presentation?.offset.y == draw.cellHeight)
+    }
+
+    @Test("an unwrapped resident offset survives folds spliced above its anchor and retires rows, not lines, on an echo")
+    @MainActor func unwrappedResidentOffsetRebasesAcrossFolds() throws {
+        let gui = GUIState()
+        var resets = 0
+        let dispatcher = CommandDispatcher(
+            cols: 80, rows: 10, guiState: gui,
+            applicationEffectSink: { effect in
+                if case .scrollPresentationReset = effect { resets += 1 }
+            }
+        )
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        let plain = FoldedResidentFixture.plain
+        let folded = FoldedResidentFixture(plan: Array(repeating: .line, count: 5) + [.fold(10)] + Array(repeating: .line, count: 35))
+        func begin(_ frameSeq: UInt32) {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+        }
+        func commit(_ frameSeq: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            let snapshot = try #require(dispatcher.committedEditorSnapshot)
+            #expect(snapshot.frameSeq == frameSeq)
+            return snapshot
+        }
+        /// An A2 delta from a store of `base` rows to `target`'s shape and hidden rows, anchored at `anchorTop`.
+        func splice(_ frameSeq: UInt32, base: FoldedResidentFixture, to target: FoldedResidentFixture, anchorTop: UInt32,
+                    _ splices: [GUIWindowRowSplice]) throws -> CommittedEditorSnapshot {
+            let shape = try target.content(anchorTop: anchorTop)
+            begin(frameSeq)
+            dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+                windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+                scrollLeft: 0, baseRowCount: UInt32(base.rows.count), resultRowCount: UInt32(target.rows.count),
+                rowSplices: splices, selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+                lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation,
+                hiddenRows: target.hiddenRows.isEmpty ? nil : target.hiddenRows
+            )))
+            return try commit(frameSeq)
+        }
+        /// The buffer line at the top the pending offset shows.
+        func shownTopLine(_ snapshot: CommittedEditorSnapshot) -> UInt32? {
+            let draw = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: snapshot)
+            guard let content = snapshot.content(for: 1) else { return nil }
+            let rows = Int(((draw.presentation?.offset.y ?? 0) / draw.cellHeight).rounded())
+            return content.row(atPresentationRow: rows)?.row.bufLine
+        }
+
+        begin(1)
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try plain.content(anchorTop: 30)))
+        let start = try commit(1)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 30, settling: false)
+        #expect(shownTopLine(start) == 33)
+
+        // Lines 5 to 14 fold above the anchor: one row becomes the header, nine rows hide, the anchor moves from rank 30 to rank 21 and line 33 stays on top.
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1_001, bufLine: 5, contentHash: 1_001, text: "fold 5", spans: [])
+        let closed = try splice(2, base: plain, to: folded, anchorTop: 30, [
+            GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: [.full(foldRow)])
+        ])
+        #expect(closed.content(for: 1)?.rowStore.count == 50)
+        #expect(closed.content(for: 1)?.residentAnchorRank == 21)
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed).unconfirmedLines == 3)
+        #expect(shownTopLine(closed) == 33)
+
+        // A partial echo of two rows lands on line 32.
+        let partial = try splice(3, base: folded, to: folded, anchorTop: 32, [])
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: partial).unconfirmedLines == 1)
+        #expect(shownTopLine(partial) == 33)
+
+        // The fold opens again above the anchor: line 33 stays on top.
+        // Each step is typed on its own line: one nested expression here is too much for the type checker.
+        // The header row becomes line 5's row again; the hidden rows were never removed.
+        let lineRow = GUIVisualRow(kind: .normal, rowId: 2_005, bufLine: 5, contentHash: 2_005, text: "line 5", spans: [])
+        let reopen = GUIWindowRowSplice(startIndex: 5, deleteCount: 1, insertEntries: [.full(lineRow)])
+        let opened = try splice(4, base: folded, to: plain, anchorTop: 32, [reopen])
+        #expect(opened.content(for: 1)?.residentAnchorRank == 32)
+        #expect(editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: opened).unconfirmedLines == 1)
+        #expect(shownTopLine(opened) == 33)
+        #expect(resets == 0)
+    }
+
+    @Test("an unwrapped resident echo across a closed fold retires rows, not lines")
+    @MainActor func unwrappedResidentEchoAcrossFoldRetiresRows() throws {
+        let gui = GUIState()
+        var resets = 0
+        let dispatcher = CommandDispatcher(
+            cols: 80, rows: 10, guiState: gui,
+            applicationEffectSink: { effect in
+                if case .scrollPresentationReset = effect { resets += 1 }
+            }
+        )
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        func commit(_ frameSeq: UInt32, anchorTop: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+            if frameSeq == 1 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
+            dispatcher.dispatch(.guiWindowContent(data: try FoldedResidentFixture.middle.content(anchorTop: anchorTop)))
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            return try #require(dispatcher.committedEditorSnapshot)
+        }
+        let start = try commit(1, anchorTop: 8)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 5, confirmedAnchorTop: 8, settling: false)
+
+        // A partial echo of three rows lands on line 31, rank 11: three rows, twenty-three lines.
+        let partial = try commit(2, anchorTop: 31)
+        #expect(partial.content(for: 1)?.residentAnchorRank == 11)
+        let pending = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: partial)
+        #expect(pending.unconfirmedLines == 2)
+        #expect(pending.presentation?.offset.y == 2 * pending.cellHeight)
+
+        // The rest of the echo lands on line 33, rank 13.
+        let echoed = try commit(3, anchorTop: 33)
+        let reconciled = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: echoed)
+        #expect(reconciled.unconfirmedLines == 0)
+        #expect((reconciled.presentation?.offset.y ?? 0) == 0)
+        #expect(resets == 0)
+    }
+
+    @Test("a pending wheel offset is discarded when a fold closing in the same commit hides its anchor")
+    @MainActor func unwrappedResidentEchoHiddenByFoldDiscardsPrediction() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        let plain = FoldedResidentFixture.plain
+        let folded = FoldedResidentFixture(plan: Array(repeating: .line, count: 18) + [.fold(13)] + Array(repeating: .line, count: 19))
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiWindowContent(data: try plain.content(anchorTop: 20)))
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
+        let start = try #require(dispatcher.committedEditorSnapshot)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        // The BEAM applies the three rows (top line 23) and closes a fold over lines 18 to 30 in the same commit.
+        // Line 23 is hidden then, so the committed anchor is the fold header's line.
+        let shape = try folded.content(anchorTop: 18)
+        let foldRow = GUIVisualRow(kind: .foldStart(sourceLines: 1), rowId: 1_001, bufLine: 18, contentHash: 1_001, text: "fold 18", spans: [])
+        dispatcher.dispatch(.beginFrame(frameSeq: 2, baseFrameSeq: 1, generation: 1))
+        dispatcher.dispatch(.guiWindowRowsDelta(data: GUIWindowRowsDelta(
+            windowId: 1, contentEpoch: 3, cursorVisible: true, cursorRow: 0, cursorCol: 0, cursorShape: .block,
+            scrollLeft: 0, baseRowCount: 50, resultRowCount: 50,
+            rowSplices: [GUIWindowRowSplice(startIndex: 18, deleteCount: 1, insertEntries: [.full(foldRow)])],
+            selection: nil, searchMatches: [], diagnosticUnderlines: [], documentHighlights: [],
+            lineAnnotations: [], paneGeometry: shape.paneGeometry, cursorline: nil, scrollPresentation: shape.scrollPresentation,
+            hiddenRows: folded.hiddenRows
+        )))
+        dispatcher.dispatch(.commitFrame(frameSeq: 2, seq: 0))
+        let closed = try #require(dispatcher.committedEditorSnapshot)
+        #expect(closed.frameSeq == 2)
+        #expect(closed.content(for: 1)?.residentAnchorRank == 18)
+
+        let draw = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: closed)
+        #expect(draw.unconfirmedLines == 0)
+        #expect((draw.presentation?.offset.y ?? 0) == 0)
+    }
+
+    @Test("a plain resident echo still retires the rows it scrolled")
+    @MainActor func plainResidentEchoRetiresRows() throws {
+        let gui = GUIState()
+        let dispatcher = CommandDispatcher(cols: 80, rows: 10, guiState: gui)
+        let editorView = try makeEditorNSView(gui: gui, dispatcher: dispatcher, encoder: ClosureOutboundActionEncoder { _ in .accepted })
+        func commit(_ frameSeq: UInt32, anchorTop: UInt32) throws -> CommittedEditorSnapshot {
+            dispatcher.dispatch(.beginFrame(frameSeq: frameSeq, baseFrameSeq: frameSeq - 1, generation: 1))
+            if frameSeq == 1 { dispatcher.dispatch(.guiTheme(slots: completeThemeSlots())) }
+            dispatcher.dispatch(.guiWindowContent(data: try FoldedResidentFixture.plain.content(anchorTop: anchorTop)))
+            dispatcher.dispatch(.commitFrame(frameSeq: frameSeq, seq: 0))
+            return try #require(dispatcher.committedEditorSnapshot)
+        }
+        let start = try commit(1, anchorTop: 20)
+        dispatcher.promoteVisibleEditorSnapshot(start)
+        editorView.seedTrackpadReconciliationForTesting(windowId: 1, unconfirmedLines: 3, confirmedAnchorTop: 20, settling: false)
+
+        let partial = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(2, anchorTop: 22))
+        #expect(partial.unconfirmedLines == 1)
+        #expect(partial.presentation?.offset.y == partial.cellHeight)
+        let echoed = editorView.prepareLocalScrollPresentationForTesting(committedSnapshot: try commit(3, anchorTop: 23))
+        #expect(echoed.unconfirmedLines == 0)
+        #expect((echoed.presentation?.offset.y ?? 0) == 0)
     }
 
     @Test("conformance geometry uses spaced rows in the production IME and hit-test path", arguments: [Float(1), Float(1.2), Float(2)])
@@ -2294,7 +2740,10 @@ struct ContentViewTests {
         #expect(spy.mouseEventCalls.last?.col == 11)
 
         dispatcher.promoteVisibleEditorPresentation(snapshot: visibleSnapshot, localTransform: nil)
-        let foldPoint = NSPoint(x: CoreTextMetalRenderer.gutterLeftMarginPt + editorView.cellWidth * 3.5, y: editorView.cellHeight * 0.5)
+        let foldPoint = NSPoint(
+            x: foldMarkCenterX(nativeFoldGutter(foldLine: 101), cellWidth: editorView.cellWidth),
+            y: editorView.cellHeight * 0.5
+        )
         let foldEvent = try #require(mouseEvent(
             type: .leftMouseDown,
             locationInWindow: editorView.convert(foldPoint, to: nil),

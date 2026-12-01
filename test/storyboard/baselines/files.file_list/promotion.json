@@ -1,0 +1,34 @@
+{
+  "macos": {
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "files": {
+      "macos-astrodark-1440.json": "30fef3a55a5cb8103f0ea4dd40530f7e19fe59c2506598ccc4ecb1e47fd90300",
+      "macos-catppuccin_frappe-1440.json": "84ec6512cc95d8ca15b7b18503fd0f63e7f355055a0984829cc38ef6d13acf6c",
+      "macos-catppuccin_latte-1440.json": "61a56d0c0a7e37240865844f0ffcd755a3fbaa3a7a45ad171a347ecb823b784d"
+    },
+    "transcripts": {
+      "macos-astrodark-1440.json": "bf2201b55dfda421410eb2e31b2aedbb5203aa789f423966b454bff7059bb829",
+      "macos-catppuccin_frappe-1440.json": "f733dbaa3a7530dd775fff8fe94eb116f95cfa0355a4b1adc18c69bf39d28dea",
+      "macos-catppuccin_latte-1440.json": "5dd3763abce89fe0ae3fb61b1d6d27a664695b5c9a6ac3a2231967ec88f0314b"
+    }
+  },
+  "platform_specific": {
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
+  },
+  "scenario": "files.file_list",
+  "tui": {
+    "commit": "0eb7af8ed54a1a7675abdea5b6e5d752c09cc1de",
+    "files": {
+      "tui-astrodark-120x40.txt": "594c7becdc5f0a8c85e301ded475a582ed8a9700a20b7ffb1f1f7772cccf520e",
+      "tui-astrodark-150x38.txt": "034acf49202a44dff66acc0c69b17dea3a81cdd9663311994b301892abb5b479",
+      "tui-astrodark-80x24.txt": "11368c6dad6aec6e5aa0f8bd068b3c4a7d95145b8b866de760441d2890596027",
+      "tui-catppuccin_frappe-120x40.txt": "89257aaf2eff014abe2c4fc72654097b5566721ce98e418a574e8124d30bf010",
+      "tui-catppuccin_frappe-150x38.txt": "873cc91c21e53da4e52e49cb6ca5940cb8bfc078f581d59972c357bd7c419f5a",
+      "tui-catppuccin_frappe-80x24.txt": "f928ba24cf5d99df1f69c1ef96aa8ac272421bc8f187cfdbc0bd34096329ee35",
+      "tui-catppuccin_latte-120x40.txt": "42aef1ddbca2e4fd7967d4d6dcea5b3f98b8d97091c8a58170036e84cff5585f",
+      "tui-catppuccin_latte-150x38.txt": "c300554b71f73a79b800c1b3a211f1bb23dba78d4496d4c6b58d7dcd20b9ef86",
+      "tui-catppuccin_latte-80x24.txt": "c2f2877a04ce3cf59105fc87a0929c1810b075b0e95e72baf05257527c8a821f"
+    }
+  }
+}

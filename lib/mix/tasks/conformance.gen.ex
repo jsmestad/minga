@@ -163,7 +163,6 @@ defmodule Mix.Tasks.Conformance.Gen do
       keyframe_decode(),
       rows_delta_ref_resolution(),
       structural_insert_preserves_identity(),
-      resident_fold_source_lines(),
       resident_leading_virtual_rows(),
       wrapped_resident_fold_source_lines(),
       ref_miss_full_recovery(),
@@ -194,6 +193,7 @@ defmodule Mix.Tasks.Conformance.Gen do
       keyframe_reasserts_owner(),
       native_text_editing_returns_to_latest_owner()
     ] ++
+      Mix.Tasks.Conformance.HiddenRowScenarios.build_all() ++
       Mix.Tasks.Conformance.FocusScenarios.build_all() ++
       Mix.Tasks.Conformance.RecoveryScenarios.build_all() ++
       Mix.Tasks.Conformance.PixelScenarios.build_all()
@@ -310,77 +310,8 @@ defmodule Mix.Tasks.Conformance.Gen do
   # A resident row's source line is the sum of the counts before it. These transcripts give every row its
   # current line (`rows`) and, for chosen lines, the first rank of the line's group and the rank of the row that
   # carries the group's count (`line_ranks`). Retained rows keep the `buf_line` they were first sent with, so a
-  # frontend that reads the embedded position instead of summing counts fails them.
-
-  @spec resident_fold_source_lines() :: transcript()
-  defp resident_fold_source_lines do
-    header = "def run do ··· folded"
-
-    closed = [
-      source_row(0, 0, "alpha"),
-      fold_row(1, header, 4),
-      source_row(5, 5, "omega"),
-      source_row(6, 6, "tail")
-    ]
-
-    # The fold now also hides line 5. Its header text and spans are unchanged; only its count differs.
-    grown = [source_row(0, 0, "alpha"), fold_row(1, header, 5), source_row(6, 6, "tail")]
-
-    opened =
-      for line <- 0..6 do
-        source_row(line, line, Enum.at(~w(alpha run one two three omega tail), line))
-      end
-
-    win1 = resident_window(closed, 7, full_refresh: true)
-    win2 = resident_window(grown, 7, full_refresh: false)
-    win3 = resident_window(opened, 7, full_refresh: false)
-
-    {grow_delta, _refs?} =
-      WindowEncoder.encode_rows_delta(
-        win2,
-        RowDelta.from_snapshots(closed, grown),
-        hashes(closed)
-      )
-
-    {open_delta, _refs?} =
-      WindowEncoder.encode_rows_delta(win3, RowDelta.from_snapshots(grown, opened), hashes(grown))
-
-    transcript(
-      "resident_fold_source_lines",
-      "store",
-      %{swift: true, go: true},
-      "A resident store with a closed fold: the fold header stands for four lines, so the rows after it take their lines from the counts before them and a hidden line resolves to the header. The fold then hides one more line while its text and spans stay the same, which must arrive as a whole row with a new content hash, and then opens as an ordinary splice.",
-      [
-        frame(
-          @op_window_content,
-          "resident keyframe with a closed fold over lines 1 to 4",
-          WindowEncoder.encode_window_content(win1),
-          %{
-            "store_present" => true,
-            "rows" => rows_expect(closed),
-            "line_ranks" => [
-              line_rank(0, 0, 0),
-              line_rank(1, 1, 1),
-              line_rank(3, 1, 1),
-              line_rank(4, 1, 1),
-              line_rank(5, 2, 2),
-              line_rank(6, 3, 3)
-            ]
-          }
-        ),
-        frame(@op_rows_delta, "the fold hides line 5 too; header text unchanged", grow_delta, %{
-          "store_present" => true,
-          "rows" => rows_expect(grown),
-          "line_ranks" => [line_rank(5, 1, 1), line_rank(6, 2, 2)]
-        }),
-        frame(@op_rows_delta, "the fold opens", open_delta, %{
-          "store_present" => true,
-          "rows" => rows_expect(opened),
-          "line_ranks" => [line_rank(1, 1, 1), line_rank(5, 5, 5), line_rank(6, 6, 6)]
-        })
-      ]
-    )
-  end
+  # frontend that reads the embedded position instead of summing counts fails them. Unwrapped stores with closed folds
+  # keep their hidden rows (protocol version 66); their transcripts are in `Mix.Tasks.Conformance.HiddenRowScenarios`.
 
   @spec resident_leading_virtual_rows() :: transcript()
   defp resident_leading_virtual_rows do
@@ -395,11 +326,14 @@ defmodule Mix.Tasks.Conformance.Gen do
 
     win = resident_window(rows, 3, full_refresh: true)
 
+    # Anchored on the second virtual row above line 0: line 0's group starts at rank 0, so the offset is 1.
+    inside_run = resident_window(rows, 3, full_refresh: true, offset: 1)
+
     transcript(
       "resident_leading_virtual_rows",
       "store",
       %{swift: true, go: true},
-      "A resident store that begins with two virtual rows. They belong to line 0's group, so that group starts at rank 0 while the row that carries its count, and its gutter entry, is at rank 2. A virtual row after a line belongs to that line.",
+      "A resident store that begins with two virtual rows. They belong to line 0's group, so that group starts at rank 0 while the row that carries its count, and its gutter entry, is at rank 2. A virtual row after a line belongs to that line. An anchor inside the leading run counts from rank 0.",
       [
         frame(
           @op_window_content,
@@ -409,7 +343,19 @@ defmodule Mix.Tasks.Conformance.Gen do
             "store_present" => true,
             "rows" => rows_expect(rows),
             "anchor" => anchor(win),
-            "line_ranks" => [line_rank(0, 0, 2), line_rank(1, 3, 3), line_rank(2, 5, 5)]
+            "line_ranks" => [line_rank(0, 0, 2), line_rank(1, 3, 3), line_rank(2, 5, 5)],
+            "scroll_bounds" => %{"anchor_rank" => 0, "max_top_rank" => length(rows) - 1}
+          }
+        ),
+        frame(
+          @op_window_content,
+          "the same store anchored on the second virtual row above line 0",
+          WindowEncoder.encode_window_content(inside_run),
+          %{
+            "store_present" => true,
+            "rows" => rows_expect(rows),
+            "anchor" => anchor(inside_run),
+            "scroll_bounds" => %{"anchor_rank" => 1, "max_top_rank" => length(rows) - 1}
           }
         )
       ]
@@ -1779,12 +1725,16 @@ defmodule Mix.Tasks.Conformance.Gen do
   @spec resident_window([Row.t()], non_neg_integer(), keyword()) :: RW.t()
   defp resident_window(rows, total_lines, opts) do
     win =
-      window([window_id: 1, rows: rows, top: 0, epoch: 1] ++ Keyword.take(opts, [:full_refresh]))
+      window(
+        [window_id: 1, rows: rows, epoch: 1, top: Keyword.get(opts, :top, 0)] ++
+          Keyword.take(opts, [:full_refresh, :content_height])
+      )
 
     viewport = %{
       win.geometry.viewport
       | total_lines: total_lines,
-        total_visual_rows: length(rows)
+        total_visual_rows: length(rows),
+        visual_row_offset: Keyword.get(opts, :offset, 0)
     }
 
     %{

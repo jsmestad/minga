@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -12,17 +13,33 @@ import (
 )
 
 func (m Model) composeFrameWithLayers(content string, menu *lipgloss.Layer) (string, []*lipgloss.Layer, []gutterActHit) {
-	layers := []*lipgloss.Layer{
-		lipgloss.NewLayer(m.windowBackground()).X(0).Y(0).Z(0),
-		lipgloss.NewLayer(content).X(0).Y(0).Z(1),
-	}
+	_, covers := frameLines(content, m.width, m.height)
+	return m.composeFrameCovering(content, menu, covers)
+}
+
+// composeFrameCovering composes content over the window background and any overlay layers. covers says content has exactly
+// one full-width line per row, so it paints every cell of the frame.
+func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers bool) (string, []*lipgloss.Layer, []gutterActHit) {
+	var overlays []*lipgloss.Layer
 	if timeline := m.timelineLayer(); timeline != nil {
-		layers = append(layers, timeline)
+		overlays = append(overlays, timeline)
 	}
 	if drawer := m.tasksDrawerLayer(); drawer != nil {
-		layers = append(layers, drawer)
+		overlays = append(overlays, drawer)
 	}
-	layers = append(layers, m.floatingOverlayLayers()...)
+	if drawer := m.diagnosticsDrawerLayer(); drawer != nil {
+		overlays = append(overlays, drawer)
+	}
+	overlays = append(overlays, m.floatingOverlayLayers()...)
+	if covers && len(overlays) == 0 && menu == nil && frameFastPath {
+		// Content that fills every cell hides the background layer, so composing the two would only parse and re-encode
+		// the same cells. View runs after every message, and the compositor was most of its cost.
+		return content, nil, gutterHitsShown(m.gutterHits, strings.Split(content, "\n"))
+	}
+	layers := append([]*lipgloss.Layer{
+		lipgloss.NewLayer(m.windowBackground()).X(0).Y(0).Z(0),
+		lipgloss.NewLayer(content).X(0).Y(0).Z(1),
+	}, overlays...)
 	compositor := lipgloss.NewCompositor(layers...)
 	if menu == nil && len(m.gutterHits) == 0 {
 		return compositor.Render(), layers[2:], nil
@@ -172,11 +189,64 @@ func backdropLuminance(c ansi.RGBColor) float64 {
 func (m Model) windowBackground() string {
 	width := max(m.width, 1)
 	height := max(m.height, 1)
-	line := strings.Repeat(" ", width)
-	lines := make([]string, height)
-	style := lipgloss.NewStyle().Background(m.editorBackground()).Width(width)
-	for i := range lines {
-		lines[i] = style.Render(line)
+	background := m.editorBackground()
+	// View runs after every message, and the background only changes with the size or the editor background.
+	key := fmt.Sprint(width, "x", height, " ", background)
+	return m.lineCache.windowBackground(key, func() string {
+		line := strings.Repeat(" ", width)
+		lines := make([]string, height)
+		style := lipgloss.NewStyle().Background(background).Width(width)
+		for i := range lines {
+			lines[i] = style.Render(line)
+		}
+		return strings.Join(lines, "\n")
+	})
+}
+
+// frameFastPath lets tests compare the frame View returns without the compositor against the composed one.
+var frameFastPath = true
+
+// frameLines returns content's lines when it has exactly height lines, each exactly width cells wide, so it paints
+// every cell of the frame.
+func frameLines(content string, width, height int) ([]string, bool) {
+	if width <= 0 || height <= 0 {
+		return nil, false
 	}
-	return strings.Join(lines, "\n")
+	lines := make([]string, 0, height)
+	for line := range strings.SplitSeq(content, "\n") {
+		if len(lines) == height || ansi.StringWidth(line) != width {
+			return nil, false
+		}
+		lines = append(lines, line)
+	}
+	return lines, len(lines) == height
+}
+
+// gutterHitsShown keeps the gutter hits whose glyph is still in their cell, as the canvas check does: the final cells
+// of a frame can replace a sign the editor row renderer emitted. lines are the frame's rows, each filling its row.
+func gutterHitsShown(hits []gutterActHit, lines []string) []gutterActHit {
+	shown := hits
+	for i, hit := range hits {
+		if gutterGlyphAt(lines, hit) {
+			continue
+		}
+		shown = append([]gutterActHit(nil), hits[:i]...)
+		for _, next := range hits[i+1:] {
+			if gutterGlyphAt(lines, next) {
+				shown = append(shown, next)
+			}
+		}
+		break
+	}
+	if len(shown) == 0 {
+		return nil
+	}
+	return shown
+}
+
+func gutterGlyphAt(lines []string, hit gutterActHit) bool {
+	if hit.y < 0 || hit.y >= len(lines) || hit.x < 0 {
+		return false
+	}
+	return ansi.Strip(ansi.Cut(lines[hit.y], hit.x, hit.x+1)) == hit.glyph
 }

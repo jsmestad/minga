@@ -641,8 +641,8 @@ defmodule MingaEditor.AgentLifecycle do
   @spec style_message(term(), pos_integer(), map()) ::
           TranscriptProjection.rendered_message() | nil
   def style_message({:assistant, text}, message_id, theme_syntax) do
-    case MarkdownHighlight.render_blocks(text, nil, theme_syntax, message_id) do
-      [] -> {:styled_lines, MarkdownHighlight.stylize(text, nil, theme_syntax)}
+    case MarkdownHighlight.render_blocks(text, theme_syntax, message_id) do
+      [] -> {:styled_lines, MarkdownHighlight.stylize(text, theme_syntax)}
       [_ | _] = blocks -> {:markdown_blocks, blocks}
     end
   end
@@ -654,7 +654,7 @@ defmodule MingaEditor.AgentLifecycle do
       )
       when is_binary(result) and result != "" do
     text = String.slice(result, 0, @max_styled_result_chars)
-    {:styled_lines, MarkdownHighlight.stylize(text, nil, theme_syntax)}
+    {:styled_lines, MarkdownHighlight.stylize(text, theme_syntax)}
   end
 
   def style_message(_message, _message_id, _theme_syntax), do: nil

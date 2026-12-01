@@ -13,6 +13,7 @@ defmodule Minga.LSP.Client.State do
     :port,
     :encoding,
     diagnostics: Minga.Diagnostics,
+    events_registry: Minga.Events.default_registry(),
     buffer: "",
     next_id: 1,
     started_at: nil,
@@ -34,21 +35,17 @@ defmodule Minga.LSP.Client.State do
   @typedoc "A pending request awaiting a response."
   @type pending_entry :: RequestRegistry.pending_entry()
 
-  @typedoc "A document open notification queued until the client is ready."
+  @typedoc """
+  A document open notification queued until the client is ready.
+
+  `snapshot` holds the version and change sequence of `text` for an open bound to a buffer, and is `nil` for an unbound open.
+  """
   @type pending_document_open :: %{
           uri: String.t(),
           language_id: String.t(),
           text: String.t(),
           buffer: pid() | nil,
-          buffer_revision: non_neg_integer() | nil
-        }
-
-  @typedoc "An open document tracked by version."
-  @type open_doc :: %{
-          uri: String.t(),
-          version: pos_integer(),
-          buffer: pid() | nil,
-          buffer_revision: non_neg_integer() | nil
+          snapshot: Minga.Buffer.TextSnapshot.t() | nil
         }
 
   @typedoc "A compiled file watcher from `client/registerCapability`."
@@ -64,12 +61,13 @@ defmodule Minga.LSP.Client.State do
           port: port() | nil,
           encoding: Minga.LSP.PositionEncoding.encoding(),
           diagnostics: GenServer.server(),
+          events_registry: Minga.Events.registry(),
           buffer: binary(),
           started_at: integer() | nil,
           next_id: pos_integer(),
           requests: RequestRegistry.t(),
           pending_document_opens: %{String.t() => pending_document_open()},
-          open_documents: %{String.t() => open_doc()},
+          open_documents: %{String.t() => Minga.LSP.Client.OpenDocument.t()},
           capabilities: map(),
           semantic_token_legend: {[String.t()], [String.t()]} | nil,
           status: status(),

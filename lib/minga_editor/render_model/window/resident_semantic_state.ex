@@ -26,6 +26,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
     GuideIndex,
     ResidentBuild,
     ResidentStore,
+    RowLayout,
     VisualRow
   }
 
@@ -150,7 +151,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
         col: input.cursor_col
       },
       cursorline: cursorline(input),
-      selection: selection(input.selection, resident.store, input.wrapped?),
+      selection: selection(input.selection, resident, input.wrapped?),
       diagnostics: diagnostics,
       annotations: annotations,
       tab_width: input.tab_width,
@@ -330,7 +331,7 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
     annotations
     |> Enum.sort_by(fn annotation -> {annotation.line, annotation.priority} end)
     |> Enum.flat_map(fn annotation ->
-      case ResidentStore.visual_rank(store, annotation.line) do
+      case ResidentStore.count_row_rank(store, annotation.line) do
         rank when is_integer(rank) and rank >= first and rank < last ->
           [
             %Annotation{
@@ -395,32 +396,58 @@ defmodule MingaEditor.RenderModel.Window.ResidentSemanticState do
 
   defp cursorline(_input), do: nil
 
-  defp selection(nil, _store, _wrapped?), do: nil
+  defp selection(nil, _resident, _wrapped?), do: nil
 
-  defp selection({:line, start_line, end_line}, store, true) do
+  defp selection({:line, start_line, end_line}, %ResidentBuild{store: store}, true) do
     with {first, _} <- ResidentStore.line_extent(store, start_line),
          {last, count} <- ResidentStore.line_extent(store, end_line) do
-      selection({:line, first, last + count - 1}, store, false)
+      row_selection({:line, first, last + count - 1})
     end
   end
 
-  defp selection({:char, {start_line, start_byte}, {end_line, end_byte}}, store, true) do
+  defp selection(
+         {:char, {start_line, start_byte}, {end_line, end_byte}},
+         %ResidentBuild{store: store},
+         true
+       ) do
     with {first, start_col} <-
            ResidentStore.source_position(store, start_line, start_byte, :start),
          {:ok, entry} <- ResidentStore.source_row(store, end_line),
          end_exclusive = VisualRow.source_character_end(entry, end_byte),
          {last, end_col} <- ResidentStore.source_position(store, end_line, end_exclusive, :end) do
       end_position = max({first, start_col}, {last, end_col})
-      selection({:char, {first, start_col}, end_position}, store, false)
+      row_selection({:char, {first, start_col}, end_position})
     else
       _ -> nil
     end
   end
 
-  defp selection({:line, start_row, end_row}, _store, false),
+  # An unwrapped store holds a row for every line, the lines a closed fold hides included. A selection end on a hidden
+  # line shows where the cursor does, on its fold's header, so each end is the row of the line that shows it.
+  defp selection({:line, start_line, end_line}, %ResidentBuild{} = resident, false),
+    do: row_selection({:line, shown_row(resident, start_line), shown_row(resident, end_line)})
+
+  defp selection(
+         {:char, {start_line, start_col}, {end_line, end_col}},
+         %ResidentBuild{} = resident,
+         false
+       ),
+       do:
+         row_selection(
+           {:char, {shown_row(resident, start_line), start_col},
+            {shown_row(resident, end_line), end_col}}
+         )
+
+  # The row that shows a line: the row that carries its count, or its fold's header when a closed fold hides it.
+  defp shown_row(%ResidentBuild{store: store, layout: layout}, line) do
+    shown = RowLayout.shown_line(layout, line)
+    ResidentStore.count_row_rank(store, shown) || shown
+  end
+
+  defp row_selection({:line, start_row, end_row}),
     do: %Selection{type: :line, start_row: start_row, start_col: 0, end_row: end_row, end_col: 0}
 
-  defp selection({:char, {start_row, start_col}, {end_row, end_col}}, _store, false),
+  defp row_selection({:char, {start_row, start_col}, {end_row, end_col}}),
     do: %Selection{
       type: :char,
       start_row: start_row,
