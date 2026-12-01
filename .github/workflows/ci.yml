@@ -51,7 +51,7 @@ jobs:
           import subprocess
 
           # fnmatch's "*" also matches "/", so "dir/**" covers every file below dir.
-          ALWAYS = [".github/workflows/ci.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
+          ALWAYS = [".github/workflows/ci.yml", ".github/workflows/elixir-suite.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
 
           # Swift correctness and protocol integration: native sources plus every BEAM input they build or replay (protocol codegen, GUI encoders, render model, native IPC, renderer recovery, conformance corpus).
           SWIFT = ALWAYS + [
@@ -297,8 +297,8 @@ jobs:
       - run: mix ex_dna --max-clones 0
       - run: mix reach.check --arch
 
-  test:
-    name: Test (Elixir)
+  elixir-conformance:
+    name: Elixir conformance and render gates
     runs-on: ubuntu-latest
     env:
       # The Elixir suite does not exercise the Go renderer binary; the
@@ -315,10 +315,6 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
 
       - *linux-deps-platform
       - *restore-linux-test-deps
@@ -362,47 +358,113 @@ jobs:
             test/perf/production_gate_test.exs
       - name: Check cross-language golden manifest is committed
         run: MIX_ENV="test" mix protocol.golden --check
+
+  elixir-native-support:
+    name: Build Linux Elixir test artifacts
+    runs-on: ubuntu-latest
+    env:
+      MINGA_SKIP_GO_TUI_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: elixir-native-support
+      - *linux-deps-platform
+      - *restore-linux-test-deps
+      - run: mix deps.get
       - run: mix native.build.support
-      - name: Run Elixir tests except the isolated compile-cache suite and the storyboard
-        run: |
-          status=0
-          mix test --formatter Minga.Test.LLMFormatter --warnings-as-errors --max-cases 4 --timeout 120000 \
-            --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
-            2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
-          if [ "$status" -ne 0 ]; then
-            tail -40 "$RUNNER_TEMP/elixir-test-stderr.log" >&2
-          fi
-          exit "$status"
-      - name: Retain Elixir test stderr
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: elixir-test-stderr
-          path: ${{ runner.temp }}/elixir-test-stderr.log
-          if-no-files-found: ignore
-      - name: Verify language server cleanup on quit and SIGKILL
-        run: python3 test/scripts/lsp_process_cleanup_test.py
-      - name: Run extension compile-cache tests in an isolated BEAM
-        run: mix test --warnings-as-errors test/minga/extension/compile_cache_test.exs
-
-      # Counts gate; wall-clock measurements are informational on a shared runner.
-      - name: Highlight pipeline counts (gated) and times (reported)
         env:
-          MIX_ENV: test
+          # setup-zig caches the workspace root, but Mix runs zig build inside zig/.
+          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
+      - name: Compile Minga for the test lanes
+        run: mix compile --warnings-as-errors
+      - name: Archive the test build
         run: |
-          set -o pipefail
-          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
-          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
-
-      - name: Upload highlight pipeline results
-        if: always()
-        uses: actions/upload-artifact@v4
+          tar -cf "$RUNNER_TEMP/elixir-test-build.tar" \
+            _build/test/lib/minga \
+            priv/minga-{parser,hook-runner,shell-output-reader,clone-tree,lsp-guard} \
+            zig/zig-out/bin/minga-parser
+      - uses: actions/upload-artifact@v4
         with:
-          name: highlight-pipeline
-          path: |
-            highlight_pipeline.json
-            highlight_pipeline_metrics.txt
-          if-no-files-found: warn
+          name: elixir-test-build
+          path: ${{ runner.temp }}/elixir-test-build.tar
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # Give every lane a separate result: selectively rerunning a matrix job can
+  # report success for the matrix even when another lane is still failed.
+  elixir-partition-1:
+    name: Elixir partition 1
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 1
+
+  elixir-partition-2:
+    name: Elixir partition 2
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 2
+
+  elixir-partition-3:
+    name: Elixir partition 3
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 3
+
+  elixir-partition-4:
+    name: Elixir partition 4
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 4
+
+  elixir-isolated:
+    name: Isolated Elixir checks
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 0
+
+  test:
+    # Keep the protected check and conformance revision contract for downstream jobs.
+    name: Test (Elixir)
+    needs: [elixir-conformance, elixir-native-support, elixir-partition-1, elixir-partition-2, elixir-partition-3, elixir-partition-4, elixir-isolated]
+    # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    outputs:
+      conformance_sha: ${{ needs.elixir-conformance.outputs.conformance_sha }}
+    steps:
+      - name: Require conformance, native helpers, and every test lane to pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          CONFORMANCE_SHA: ${{ needs.elixir-conformance.outputs.conformance_sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = {job: data["result"] for job, data in needs.items() if data["result"] != "success"}
+          if failed:
+              sys.exit(f"Elixir checks did not pass: {failed}")
+          if os.environ["CONFORMANCE_SHA"] != os.environ["GITHUB_SHA"]:
+              sys.exit("Elixir conformance was not verified for this revision")
+          PY
 
   storyboard:
     # The storyboard factory (#4035): every designed scenario is reachable,
