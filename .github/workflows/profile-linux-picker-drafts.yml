@@ -1,0 +1,60 @@
+name: Linux picker and staged draft profile
+
+on:
+  push:
+    branches: [perf/profile-linux-picker-drafts]
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MIX_ENV: test
+      MINGA_SKIP_GO_TUI_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Restore compiled Linux dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            deps
+            _build/test/lib
+          key: beam-test-deps-v1-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('.tool-versions', 'mix.exs', 'mix.lock', 'config/**/*.exs') }}
+      - run: mix deps.get
+      - run: mix native.build.support
+      - run: mix compile --warnings-as-errors
+      - name: Time a warm run at default concurrency
+        run: |
+          nproc
+          /usr/bin/time -p mix test --no-compile --seed 719623 --formatter Minga.Test.LLMFormatter \
+            test/minga_editor/integration/picker_matches_test.exs \
+            test/minga_agent/staged_draft_keeper_test.exs
+      - name: Profile individual test cases
+        run: |
+          for file in test/minga_editor/integration/picker_matches_test.exs test/minga_agent/staged_draft_keeper_test.exs; do
+            printf '\n=== %s ===\n' "$file"
+            /usr/bin/time -p mix test --no-compile --seed 719623 --slowest 10 "$file"
+          done
+      - name: Measure filesystem sync latency separately
+        run: |
+          if ! command -v strace >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y strace
+          fi
+          for file in test/minga_editor/integration/picker_matches_test.exs test/minga_agent/staged_draft_keeper_test.exs; do
+            printf '\n=== %s ===\n' "$file"
+            strace -f -c -w -e trace=fsync,fdatasync \
+              mix test --no-compile --seed 719623 --formatter Minga.Test.LLMFormatter "$file"
+          done
