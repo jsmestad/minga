@@ -101,7 +101,7 @@ The three named, empty, and whitespace tests must pass. Review `fixture_git diff
 
 Record date, fixture version, base and build commits, OS/hardware, frontend and emulator, viewport, theme/font, cold/warm state, model/route/auth mode without credentials, action, expected and observed result, intervention, and sanitized artifact paths. Mark each result pass, fail, blocked, or not applicable with a reason. Keep the whole native workspace capture, plus raw Go PTY output and its rendered view. Record failures alongside successful attempts.
 
-Repeat at normal and narrow widths with keyboard and pointer. On macOS also verify native accessibility. Cover supported appearances, Unicode and IME, long paths and output, selection and copy, disabled controls, focus return, reduced motion, and background attention. Record hierarchy, spacing, contrast, and any truncated content that cannot be inspected.
+Repeat at normal and narrow widths with keyboard and pointer. On macOS also verify native accessibility. Cover supported appearances, Unicode and IME, long paths and output, selection and copy, disabled controls, focus return, reduced motion, and background attention. Record hierarchy, spacing, and any truncated content that cannot be inspected.
 
 Use the same optimized build and paired inputs for baseline comparisons: empty, 100 and 10,000 retained messages, 100 changed files, 1 MiB retained output, the largest admitted relevant payload, and concurrent editing and streaming. Capture p50/p95 from action to visible result, separated request/render/transport timing, message and byte counts, peak retained resources, and surviving child processes. Report the median and range of real task time and cost.
 

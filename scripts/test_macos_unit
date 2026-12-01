@@ -285,6 +285,7 @@ def prepare_hosted_policy(common, products, run, cwd):
             stream.write(execution_error + "\n")
             exit_code = 127
     build_seconds = time.monotonic() - build_started
+    print(f"[timing] Native focus-policy build: {build_seconds:.1f}s (exit {exit_code})", flush=True)
     after = snapshot_plans(products, run / "policy-plans-after")
     settings_path = run / "focus-policy.build-settings.json"
     probe, settings = capture_build_settings(common, [], settings_path, cwd)
@@ -667,8 +668,13 @@ def run_approval_geometry(root, products, run, action):
         before = geometry_manifest(sources)
         command = ["xcodebuild", "build", "-project", "Minga.xcodeproj", "-scheme", "MingaApprovalGeometry", "-configuration", "Debug", "-derivedDataPath", str(products.parent.parent), "CODE_SIGNING_ALLOWED=NO", "-destination", "platform=macOS"]
         action["command"], action["executed"] = command, True
-        with log.open("w") as stream:
-            action["exit_code"] = subprocess.run(command, cwd=root / "macos", stdout=stream, stderr=subprocess.STDOUT, check=False, timeout=300).returncode
+        build_started = time.monotonic()
+        try:
+            with log.open("w") as stream:
+                action["exit_code"] = subprocess.run(command, cwd=root / "macos", stdout=stream, stderr=subprocess.STDOUT, check=False, timeout=300).returncode
+        finally:
+            action["build_seconds"] = time.monotonic() - build_started
+            print(f"[timing] Native approval-geometry build: {action['build_seconds']:.1f}s", flush=True)
         if action["exit_code"] != 0:
             raise ValueError(f"Geometry host/observer build exited {action['exit_code']}; log={log}")
         if before != geometry_manifest(sources):
@@ -688,6 +694,7 @@ def run_approval_geometry(root, products, run, action):
             if cancelled[0] is None:
                 cancelled[0] = signum
 
+        observation_started = time.monotonic()
         try:
             for signum in (signal.SIGINT, signal.SIGTERM):
                 previous[signum] = signal.getsignal(signum)
@@ -708,6 +715,8 @@ def run_approval_geometry(root, products, run, action):
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
+            action["observation_seconds"] = time.monotonic() - observation_started
+            print(f"[timing] Native approval-geometry execution: {action['observation_seconds']:.1f}s", flush=True)
         if before != geometry_manifest(sources) or artifacts != geometry_manifest([observer, app, products / "Debug/MingaUI.framework"]):
             raise ValueError("Geometry source/build products changed during observation")
         if action["passed_widths"] != list(GEOMETRY_WIDTHS):
@@ -802,6 +811,7 @@ def main():
             }
             actions.append(action)
             save_results(output, actions, started)
+            command_started = time.monotonic()
             with log.open("w") as stream:
                 if not executed:
                     stream.write(f"{name} dependency failed: no verified current successful hosted {'build' if name == 'focus-policy' else 'policy execution'}\n")
@@ -812,6 +822,10 @@ def main():
                     except OSError as error:
                         stream.write(str(error) + "\n")
                         exit_code = 127
+            if executed:
+                action["command_seconds"] = time.monotonic() - command_started
+                if name != "ordinary":
+                    print(f"[timing] Native {name} execution: {action['command_seconds']:.1f}s (exit {exit_code})", flush=True)
             summary = extract_result(bundle, "summary", run / f"{name}.summary.json") if bundle.is_dir() else None
             tests = extract_result(bundle, "tests", run / f"{name}.tests.json") if bundle.is_dir() else None
             errors, pids = validate_action(name, summary, tests, log.read_text(errors="replace"), exit_code)
@@ -819,11 +833,12 @@ def main():
             if not executed:
                 errors.append(f"{name} dependency failed: no verified current successful hosted {'build' if name == 'focus-policy' else 'policy execution'}")
             if name == "ordinary":
+                timing = ordinary_phase_timings(bundle, summary) if summary else None
                 if summary:
-                    action["phase_timings"] = ordinary_phase_timings(bundle, summary)
-                    if action["phase_timings"]:
-                        timing = action["phase_timings"]
-                        print(f"Ordinary native unit timing: build {timing['build_seconds']:.1f}s; test and result handling {timing['post_build_test_seconds']:.1f}s")
+                    action["phase_timings"] = timing
+                split = (f"build {timing['build_seconds']:.1f}s; test and result handling {timing['post_build_test_seconds']:.1f}s"
+                         if timing else "build/test split unavailable")
+                print(f"[timing] Ordinary native units/Metal: {action['command_seconds']:.1f}s total (exit {exit_code}); {split}", flush=True)
                 settings_path = run / f"{name}.build-settings.json"
                 probe, settings = capture_build_settings(common, overrides, settings_path, root / "macos")
                 receipt.update({"settings": str(settings_path.relative_to(output)), "settings_command": probe["command"], "settings_probe": probe})

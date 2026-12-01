@@ -1183,19 +1183,21 @@ defmodule MingaAgent.Session.PrefixAuthorizationTest do
        context do
     session = start_session(context, tool_call?: false)
     provider = Session.get_provider(session)
+    %{prefix_preview_timeout: timeout} = :sys.get_state(session)
+    :sys.replace_state(session, &%{&1 | prefix_preview_timeout: 0})
     :ok = :sys.suspend(provider)
-    attempt = Task.async(fn -> Session.set_model(session, "openai:other-model", 10_000) end)
 
-    result =
-      try do
-        Task.await(attempt, 10_000)
-      after
-        :sys.resume(provider)
-      end
+    try do
+      assert {:error, {:provider_unavailable, {:timeout, _call}}} =
+               Session.set_model(session, "openai:other-model", 10_000)
+    after
+      :sys.resume(provider)
+    end
 
-    assert {:error, {:provider_unavailable, _reason}} = result
+    :sys.replace_state(session, &%{&1 | prefix_preview_timeout: timeout})
     assert :ok = Session.set_model(session, "openai:other-model")
     assert Session.editor_snapshot(session).model_selection.route.model_id == "other-model"
+    assert Session.get_provider(session) == provider
   end
 
   test "a historical branch rejects a mismatched model without changing history, then resumes exactly",

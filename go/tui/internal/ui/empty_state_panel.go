@@ -174,8 +174,7 @@ func (m Model) homeRow(item protocol.EmptyStateItem, keyWidth int, width int, fo
 
 	key := homeKey(item)
 	keyCell := lipgloss.NewStyle().Foreground(keyColor).Background(rowBg).Bold(true).Render(key)
-	// The accent colour on the selection bar misses the text contrast target in some themes, so the focused key
-	// is a reverse-video chip.
+	// The focused key is a reverse-video chip on the selection bar.
 	if focused && key != "" {
 		keyCell = lipgloss.NewStyle().Reverse(true).Bold(true).Render(key)
 	}
@@ -233,8 +232,7 @@ func padExactWith(fragment string, width int, bg lipgloss.Style) string {
 // emptyIcon renders a file row's devicon glyph in its wire colour, in a fixed
 // two-cell slot so the label column never shifts with glyph widths.
 // emptyIcon draws a file's icon in its file-type colour, or in the row's text
-// colour on the focused row, where a file-type colour on the selection bar can
-// fall below the glyph contrast target.
+// colour on the focused row.
 func (m Model) emptyIcon(item protocol.EmptyStateItem, rowBg color.Color, textColor color.Color, focused bool) string {
 	style := lipgloss.NewStyle().Background(rowBg).Width(wideGlyphCols).MaxWidth(wideGlyphCols)
 	if item.IconColor != 0 && !focused {

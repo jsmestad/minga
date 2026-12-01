@@ -85,16 +85,14 @@ defmodule MingaEditor.UI.Theme.OneLight do
         whitespace_fg: @syntax_gutter,
         indent_guide_fg: @syntax_guide,
         indent_guide_active_fg: @mono_3,
-        # Pane splits reach the 3:1 border target against the editor background.
         split_border_fg: 0x8A8A8C
       },
       gutter: %{
-        # Line numbers are secondary text and need 4.5:1 against the editor background.
         fg: @mono_2,
         current_fg: @mono_1,
         warning_fg: @hue_6,
         hint_fg: @syntax_gutter,
-        # The fold mark shares the line numbers' colour to reach its 3:1 glyph target.
+        # The fold mark shares the line numbers' colour.
         fold_fg: @mono_2,
         separator_fg: @syntax_gutter
       },

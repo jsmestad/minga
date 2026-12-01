@@ -1,5 +1,5 @@
 # kind|name|repo|ref|scanner_ext|src_subdir|query_subdir
-core|tree-sitter|tree-sitter/tree-sitter|v0.26.8|-|-|-
+core|tree-sitter|tree-sitter/tree-sitter|v0.27.2|-|-|-
 grammar|elixir|elixir-lang/tree-sitter-elixir|v0.3.5|c|src|queries
 grammar|heex|the-mikedavis/tree-sitter-heex|v0.2.1|-|src|queries
 grammar|json|tree-sitter/tree-sitter-json|v0.24.8|-|src|queries

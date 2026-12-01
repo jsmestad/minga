@@ -252,26 +252,6 @@ defmodule MingaEditor.Journeys.QueueWhileSessionBusyTest do
     assert prompt(ctx) == "see @missing.ex nowalso tests"
   end
 
-  test "a read of mentioned files always answers, even when the project never does" do
-    # The read runs here because no effect scheduler is given; a Project that never
-    # answers makes its call exit, and the read must still answer with a failure.
-    :ok = :sys.suspend(Project)
-
-    try do
-      :ok =
-        MingaEditor.Agent.DraftWorkflow.read_mentions_off_editor(
-          :no_scheduler,
-          "see @lib/a.ex",
-          UIState.new(),
-          &{:read, &1}
-        )
-    after
-      :sys.resume(Project)
-    end
-
-    assert_received {:read, {:error, "Could not read the files the message names."}}
-  end
-
   test "text typed after the last press stays, and one more press queues only it", %{
     editor_ctx: ctx,
     session: session

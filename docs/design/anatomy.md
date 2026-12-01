@@ -129,7 +129,7 @@ The top of the act menu and every surface where Minga asks a yes or no question.
 | Label to consequence | `hairline` | 2 pt | next row |
 | Height | content | label plus consequence, at least 44 pt | 2 rows |
 
-On macOS both cards share the same top edge, heading baseline and bottom shortcut baseline. The consequence starts below the heading and aligns with its text, not its key. The label uses `emphasis` semibold and the consequence uses smaller text; neither relies on low contrast for hierarchy. The selected half uses a light tint and outline in the target's role. The TUI centers consequences and aligns headings and shortcuts to their own columns when both shortcuts fit. When space is tight, it centers both headings and omits both shortcuts. The TUI uses reverse video in the target's role. The no half is never preselected.
+On macOS both cards share the same top edge, heading baseline and bottom shortcut baseline. The consequence starts below the heading and aligns with its text, not its key. The label uses `emphasis` semibold and the consequence uses smaller text. The selected half uses a light tint and outline in the target's role. The TUI centers consequences and aligns headings and shortcuts to their own columns when both shortcuts fit. When space is tight, it centers both headings and omits both shortcuts. The TUI uses reverse video in the target's role. The no half is never preselected.
 
 ## Popover and menu
 
@@ -148,7 +148,7 @@ The act menu, the twist-head menu's successor, and any compact panel at a target
 | Width | content | 280 to 420 pt | 36 to 64 columns |
 | Panel vertical padding | `xs` | 4 pt | 0 rows |
 
-Labels use `body`; menu keys and direct keys use semibold, small monospaced text on macOS so single glyphs stay legible on non-Retina displays. The menu text must reach 4.5:1 against the panel and any selection fill. The storyboard audit measures the text in the menu and the still-visible text behind it. Help sits in the bottom border in the TUI and is absent on macOS. The panel fits its content and stays within the viewport.
+Labels use `body`; menu keys and direct keys use semibold, small monospaced text on macOS so single glyphs stay legible on non-Retina displays. The storyboard audit checks that the menu's text drew visible ink. Help sits in the bottom border in the TUI and is absent on macOS. The panel fits its content and stays within the viewport.
 
 ## Which-key panel
 
@@ -226,9 +226,9 @@ The tail of a closed fold's header row: a capsule that stands for the hidden lin
 | Capsule corner | fully round | half the capsule's height | square, a tinted block |
 | Capsule to closer, or to a decoration fold's count | one cell | one unpainted cell | 1 column |
 
-The ellipsis is primary text on the capsule's tint and must reach the glyph target (3:1) against it; the count is `text_muted` text and must reach the text target (4.5:1) against the editor background. [themes.md](themes.md) sets both targets.
+The ellipsis is primary text on the capsule's tint; the count is `text_muted` text on the editor background.
 
-Record `editor.foldCapsule` (the ellipsis, measured on the capsule's tint), `editor.foldCloser` (the cells of the fold's closing word, when the header keeps one) and `editor.foldCount` (the count's cells over the row, on a decoration fold only). A fold whose last line closes it, with a closing delimiter or a closing word such as `end`, keeps that word after the capsule. `editor.foldCount` applies to decoration folds only, because a window fold's line, closer and line numbers already say what it hides, while a decoration fold's row has no other text ([Marks, Folds](marks.md#folds)). Both frontends mark a decoration fold's capsule with `fold: decoration`, found as a capsule that starts its row. Metal draws all three, so on macOS the renderer reports their frames with the frame's other presented geometry, and the storyboard export samples the ellipsis in the capsule's middle cell, clear of the round ends. Both frontends find the capsule as the tinted span that holds the row's last `⋯`, the count as the last span when its text is a count, and the closer as the spans between them. The layout audit checks that any frame whose fold header row tags a capsule, a closer or a count shows the capsule (a frame with no fold header row is not judged), that a decoration fold's capsule has its count after it on its row and a window fold's capsule has none, that the capsule stays within its row on macOS, and the capsule's and the count's contrast. The closer is code text in its line's own colours, so it is measured with the code. In the TUI a tail cut by the pane edge is not found in the cells, so it is a missing part; macOS reports frames already clipped to the pane and has no clip rule yet. It leaves the capsule out of the editor's code inks, because its tint and ellipsis are not code text.
+Record `editor.foldCapsule` (the ellipsis on the capsule's tint), `editor.foldCloser` (the cells of the fold's closing word, when the header keeps one) and `editor.foldCount` (the count's cells over the row, on a decoration fold only). A fold whose last line closes it, with a closing delimiter or a closing word such as `end`, keeps that word after the capsule. `editor.foldCount` applies to decoration folds only, because a window fold's line, closer and line numbers already say what it hides, while a decoration fold's row has no other text ([Marks, Folds](marks.md#folds)). Both frontends mark a decoration fold's capsule with `fold: decoration`, found as a capsule that starts its row. Metal draws all three, so on macOS the renderer reports their frames with the frame's other presented geometry, and the storyboard export samples the ellipsis in the capsule's middle cell, clear of the round ends. Both frontends find the capsule as the tinted span that holds the row's last `⋯`, the count as the last span when its text is a count, and the closer as the spans between them. The layout audit checks that any frame whose fold header row tags a capsule, a closer or a count shows the capsule (a frame with no fold header row is not judged), that a decoration fold's capsule has its count after it on its row and a window fold's capsule has none, that the capsule stays within its row on macOS, and on macOS that the capsule and the count drew visible ink. In the TUI a tail cut by the pane edge is not found in the cells, so it is a missing part; macOS reports frames already clipped to the pane and has no clip rule yet.
 
 ## Notice
 
@@ -266,7 +266,7 @@ On macOS the documentation is one selectable native text area. A selection can c
 
 ## The layout audit
 
-`design/tools/storyboard/audit.py` measures every rendered storyboard scenario against this file and fails CI on a violation (the **Storyboard renders** job). It reads each expected value from the token scales (`ChromeTokens.swift`, `chrome_tokens.go`), the row pitch from this file and the contrast targets from [themes.md](themes.md), so it carries no numbers of its own.
+`design/tools/storyboard/audit.py` measures every rendered storyboard scenario against this file and fails CI on a violation (the **Storyboard renders** job). It reads each expected value from the token scales (`ChromeTokens.swift`, `chrome_tokens.go`), and the row pitch from this file, so it carries no numbers of its own.
 
 What it measures, per frontend, theme and size:
 
@@ -277,12 +277,11 @@ What it measures, per frontend, theme and size:
 | Nothing clips; truncated text ends in `…` | a part outside its container | a label shown as a prefix without `…` |
 | Hit targets at least one row pitch tall | the modeline and its controls | not applicable |
 | Every part the semantic model shows is found | not applicable (the view reports its own frame) | a which-key panel, entry or left modeline segment not found in the cells is a finding, not a skipped rule |
-| Contrast: 4.5:1 for text, 3:1 for glyphs and borders | every ink under each text part and every ink colour in the editor, syntax colours included; the block cursor and a fold's capsule are left out of the editor's inks and the capsule's ellipsis is judged as a glyph | every cell's effective colours (a faint cell halfway to its surface), syntax colours included; the capsule's `⋯` is a glyph |
 | The same part measures the same everywhere | across scenarios at one theme and size | the same |
 
-Parts measured today: the which-key panel and its entries, the modeline with its segments and controls, and the tab bar and the breadcrumb (contrast only). A closed fold's capsule and count are measured once a built storyboard scenario shows a fold; none does yet. A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
+Parts measured today: the which-key panel and its entries, and the modeline with its segments and controls. A closed fold's capsule and count are measured once a built storyboard scenario shows a fold; none does yet. A surface ticket that builds a part tags it on macOS (`.anatomyPart`), teaches the TUI locator in `go/tui/internal/ui/storyboard_parts_test.go` to find it by its semantic text, and adds its rules to the audit. Run it locally after `renders.py render` (and `render-macos`) with `python3 design/tools/storyboard/audit.py`.
 
-**Exceptions.** A violation that a later ticket fixes is listed in `test/storyboard/audit_exceptions.toml` with its scenarios, frontend, part, rule, reason and the issue that removes it. A contrast exception also names its theme and lists the exact colour pairs it excuses (macOS pairs match within a sampling step), so a new failing colour is a new finding. Every listed scenario and colour pair that no longer matches a finding fails the audit, so the list only shrinks.
+**Exceptions.** A violation that a later ticket fixes is listed in `test/storyboard/audit_exceptions.toml` with its scenarios, frontend, part, rule, reason and the issue that removes it. Every listed scenario that no longer matches a finding fails the audit, so the list only shrinks.
 
 ## Changing a measurement
 

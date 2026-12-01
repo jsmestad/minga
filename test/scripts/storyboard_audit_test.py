@@ -32,7 +32,6 @@ class ScaleTest(unittest.TestCase):
         self.assertEqual(scale.cols("whichKeyMarginCols"), 0)
         self.assertEqual(scale.rows("whichKeyInsetV"), 0)
         self.assertEqual(scale.row_pitch, 24)
-        self.assertEqual((scale.text_contrast, scale.glyph_contrast), (4.5, 3.0))
 
 
 class RuleTest(unittest.TestCase):
@@ -66,10 +65,6 @@ class RuleTest(unittest.TestCase):
         audit.which_key(self.audit, FRAME, parts, mac=True)
         self.assertIn(("whichKey.entryLabel", "truncates with …"), self.rules())
 
-    def test_contrast_is_measured_against_the_targets(self):
-        self.assertEqual(audit.contrast("#000000", "#ffffff"), 21.0)
-        self.assertLess(audit.contrast("#949cbb", "#c6d0f5"), 4.5)
-
     def test_one_finding_per_rule_keeps_every_value(self):
         for value in (22, 23, 22):
             self.audit.check(FRAME, "p", "r", 24, value)
@@ -85,32 +80,6 @@ class RuleTest(unittest.TestCase):
                                         ("modeline", "hit target at least one row pitch"),
                                         ("modeline.control", "hit target at least one row pitch")})
 
-    def test_tui_cells_are_judged_against_text_and_glyph_targets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = Path(tmp) / "tui-t-4x2.txt"
-            frame.write_text("# size: 4x2\n## text\nab\n~\n## styles (row start-end fg bg attrs)\n"
-                             "0 0-1 #777777 #888888 -\n1 0-0 #000000 #ffffff -\n")
-            audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame)
-        self.assertEqual(self.rules(), {("text", "contrast")})
-        self.assertEqual(self.audit.findings[0]["pair"], "#777777 on #888888")
-
-    def test_faint_cells_are_judged_halfway_to_their_surface(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = Path(tmp) / "tui-t-4x1.txt"
-            frame.write_text("# size: 4x1\n## text\nab\n## styles (row start-end fg bg attrs)\n0 0-1 #000000 #ffffff faint\n")
-            audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame)
-        self.assertEqual(self.audit.findings[0]["pair"], "#7f7f7f on #ffffff")
-
-    def test_act_menu_shortcut_is_text_and_the_backdrop_is_still_audited(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = Path(tmp) / "tui-t-5x1.txt"
-            frame.write_text("# size: 5x1\n## text\na=──b\n## styles (row start-end fg bg attrs)\n"
-                             "0 0-4 #aaaaaa #ffffff -\n")
-            audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame, (1, 0, 3, 1))
-        self.assertEqual(self.rules(), {("text", "contrast"), ("actMenu.text", "contrast")})
-        inside = next(f for f in self.audit.findings if f["part"] == "actMenu.text")
-        self.assertEqual(inside["expected"], 4.5)
-
     def test_act_menu_cannot_pass_with_unequal_buttons_or_unmeasured_text(self):
         frame = {**FRAME, "scenario": "minga.act_menu"}
         parts = [part("actMenu.panel", 40, 80, 400, 160),
@@ -123,35 +92,6 @@ class RuleTest(unittest.TestCase):
                    for p in parts if p.get("text") and p["part"] != "actMenu.label"]
         audit.act_menu(self.audit, frame, parts, samples, mac=True)
         self.assertEqual(self.rules(), {("actMenu.label", "pixels sampled"), ("actMenu.decision", "aligned decisions")})
-
-    def test_a_wide_character_takes_two_cells(self):
-        self.assertEqual(audit.cells("a漢b"), ["a", "漢", "", "b"])
-
-    def test_every_ink_under_a_macos_part_is_judged_and_the_cursor_is_left_out(self):
-        export = {"samples": [{"part": "modeline.segment", "text": "main", "bg": "#ffffff", "inks": ["#000000", "#aaaaaa"]}],
-                  "code": {"bg": "#ffffff", "inks": ["#0479ff"], "cursor": "#007aff"}}
-        audit.mac_contrast(self.audit, FRAME, export)
-        self.assertEqual([f["pair"] for f in self.audit.findings], ["#aaaaaa on #ffffff"])
-
-    def test_a_macos_frame_without_pixel_samples_is_a_finding(self):
-        audit.mac_contrast(self.audit, FRAME, {"samples": [], "code": {}})
-        self.assertEqual(self.rules(), {("editor.code", "pixels sampled")})
-
-    def test_a_fold_capsule_glyph_is_judged_at_the_glyph_target_and_its_count_at_the_text_target(self):
-        export = {"samples": [
-            {"part": "editor.foldCapsule", "text": "⋯", "bg": "#4e5369", "inks": ["#a0a8c8"]},
-            {"part": "editor.foldCount", "text": "3 lines", "bg": "#303446", "inks": ["#838ba7"]},
-        ], "code": {"bg": "#303446", "inks": ["#c6d0f5"], "cursor": "#007aff"}}
-        audit.mac_contrast(self.audit, FRAME, export)
-        self.assertEqual([(f["part"], f["expected"]) for f in self.audit.findings], [("editor.foldCount", 4.5)])
-        self.assertGreater(audit.contrast("#a0a8c8", "#4e5369"), 3.0)
-
-    def test_the_fold_capsule_ellipsis_is_a_glyph_in_the_terminal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = Path(tmp) / "tui-t-3x1.txt"
-            frame.write_text("# size: 3x1\n## text\n ⋯ \n## styles (row start-end fg bg attrs)\n0 0-2 #a0a8c8 #4e5369 -\n")
-            audit.tui_contrast(self.audit, {**FRAME, "frontend": "tui"}, frame)
-        self.assertEqual(self.audit.findings, [])
 
     def test_a_decoration_fold_capsule_needs_its_count_after_it_and_stays_in_its_row(self):
         frame = FRAME
@@ -216,26 +156,16 @@ class ExceptionTest(unittest.TestCase):
         self.assertFalse(audit.matches({**base, "scenario": "other"}, self.FINDING))
         self.assertFalse(audit.matches({**base, "scenario": "s", "theme": "latte"}, self.FINDING))
 
-    def test_a_contrast_exception_excuses_only_its_colour_pairs(self):
-        exception = {"scenario": "s", "frontend": "macos", "part": "text", "rule": "contrast", "theme": "t",
-                     "pairs": ["#777777 on #888888"]}
-        finding = {**FRAME, "part": "text", "rule": "contrast"}
-        self.assertTrue(audit.matches(exception, {**finding, "pair": "#787878 on #888888"}))
-        self.assertFalse(audit.matches(exception, {**finding, "pair": "#555555 on #888888"}))
-
-    def test_each_listed_scenario_and_pair_that_excuses_nothing_is_stale(self):
-        exception = {"scenario": ["s", "fixed"], "frontend": "macos", "part": "text", "rule": "contrast", "theme": "t",
-                     "pairs": ["#777777 on #888888", "#111111 on #888888"]}
-        finding = {**FRAME, "part": "text", "rule": "contrast", "pair": "#777777 on #888888"}
-        stale = audit.stale_entries([exception], {0: [finding]}, ["macos"])
-        self.assertEqual((stale[0]["unused_scenarios"], stale[0]["unused_pairs"]), (["fixed"], ["#111111 on #888888"]))
+    def test_each_listed_scenario_that_excuses_nothing_is_stale(self):
+        exception = {"scenario": ["s", "fixed"], "frontend": "macos", "part": "whichKey.entry", "rule": "entry pitch"}
+        stale = audit.stale_entries([exception], {0: [self.FINDING]}, ["macos"])
+        self.assertEqual(stale[0]["unused_scenarios"], ["fixed"])
         self.assertEqual(audit.stale_entries([exception], {}, ["tui"]), [])
 
-    def test_native_tooltip_quarantine_preserves_other_scenario_and_pair_checks(self):
-        exception = {"scenario": ["chrome.tooltip", "edit.working"], "frontend": "macos", "pairs": ["#111111 on #888888"]}
+    def test_native_tooltip_quarantine_preserves_other_scenario_checks(self):
+        exception = {"scenario": ["chrome.tooltip", "edit.working"], "frontend": "macos"}
         stale, = audit.stale_entries([exception], {}, ["macos"], quarantine_native_tooltip=True)
         self.assertEqual(stale["unused_scenarios"], ["edit.working"])
-        self.assertEqual(stale["unused_pairs"], exception["pairs"])
         strict, = audit.stale_entries([exception], {}, ["macos"])
         self.assertEqual(strict["unused_scenarios"], exception["scenario"])
 

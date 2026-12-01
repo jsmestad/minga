@@ -16,7 +16,6 @@ defmodule MingaEditor.Commands.Search do
 
   alias Minga.Buffer
   alias Minga.Buffer.Document
-  alias Minga.Core.Decorations
   alias Minga.Core.Plural
   alias Minga.Core.Unicode
   alias Minga.Editing.Search.Match
@@ -451,28 +450,15 @@ defmodule MingaEditor.Commands.Search do
   end
 
   @spec auto_unfold_decoration_fold(state(), non_neg_integer()) :: state()
-  defp auto_unfold_decoration_fold(state, line) do
-    buf = state.workspace.buffers.active
-    open_decoration_fold_at(buf, line)
+  defp auto_unfold_decoration_fold(%{workspace: %{buffers: %{active: buffer}}} = state, line)
+       when is_pid(buffer) do
+    Buffer.open_decoration_folds_at(buffer, line)
     state
   catch
     :exit, _ -> state
   end
 
-  @spec open_decoration_fold_at(pid() | nil, non_neg_integer()) :: :ok
-  defp open_decoration_fold_at(buf, line) when is_pid(buf) do
-    decs = Buffer.decorations(buf)
-
-    case Decorations.fold_region_at(decs, line) do
-      %{closed: true, id: id} ->
-        Buffer.batch_decorations(buf, fn d -> Decorations.toggle_fold_region(d, id) end)
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp open_decoration_fold_at(_buf, _line), do: :ok
+  defp auto_unfold_decoration_fold(state, _line), do: state
 
   @spec active_foldable_window(state()) :: Window.t() | nil
   @spec word_at_cursor(Buffer.document(), {non_neg_integer(), non_neg_integer()}) ::

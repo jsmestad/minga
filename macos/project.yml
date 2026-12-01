@@ -633,17 +633,7 @@ targets:
       - target: MingaUI
     preBuildScripts:
       - name: Generate protocol opcodes
-        script: |
-          cd "${SRCROOT}/.."
-          if ! command -v mix >/dev/null 2>&1; then
-            if [ -f macos/.generated/protocol/ProtocolOpcodes.generated.swift ]; then
-              echo "warning: mix not found; reusing existing generated protocol artifacts (e.g. Xcode Preview build sandbox)"
-              exit 0
-            fi
-            echo "error: mix is required to generate protocol artifacts. Install Elixir, then run: mix protocol.gen"
-            exit 1
-          fi
-          mix protocol.gen
+        script: *app_protocol_script
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(SRCROOT)/.generated/protocol/ProtocolOpcodes.generated.swift

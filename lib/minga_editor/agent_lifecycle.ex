@@ -56,19 +56,30 @@ defmodule MingaEditor.AgentLifecycle do
       when is_pid(session_pid), do: rebuild_agent_from_session(state, session_pid)
 
   def rebuild_agent_from_session(state, session_pid) when is_pid(session_pid) do
-    case safe_editor_snapshot(session_pid) do
-      nil ->
-        install_unavailable_chat(state)
-
-      snapshot ->
-        apply_session_snapshot(state, session_pid, snapshot)
-    end
+    rebuild_agent_from_session(state, session_pid, nil)
   end
 
   def rebuild_agent_from_session(state, %Tab{kind: :agent}),
     do: MingaEditor.Shell.Traditional.Workflow.install_agent_cache_reset(state)
 
   def rebuild_agent_from_session(state, %Tab{}), do: state
+
+  @doc "Rebuilds a managed Session replacement while keeping its confirmed conversation identity."
+  @spec rebuild_restarted_agent(state(), pid(), pid()) :: state()
+  def rebuild_restarted_agent(state, previous, replacement) do
+    rebuild_agent_from_session(state, replacement, previous)
+  end
+
+  @spec rebuild_agent_from_session(state(), pid(), pid() | nil) :: state()
+  defp rebuild_agent_from_session(state, session_pid, previous) do
+    case safe_editor_snapshot(session_pid) do
+      nil ->
+        install_unavailable_chat(state)
+
+      snapshot ->
+        apply_session_snapshot(state, session_pid, snapshot, previous)
+    end
+  end
 
   @spec install_unavailable_chat(state()) :: state()
   defp install_unavailable_chat(state) do
@@ -82,6 +93,12 @@ defmodule MingaEditor.AgentLifecycle do
   @doc "Hydrates execution and resolved model facts without replaying activation effects."
   @spec apply_session_snapshot(state(), pid(), AgentSession.editor_snapshot()) :: state()
   def apply_session_snapshot(state, session_pid, snapshot) when is_pid(session_pid) do
+    apply_session_snapshot(state, session_pid, snapshot, nil)
+  end
+
+  @spec apply_session_snapshot(state(), pid(), AgentSession.editor_snapshot(), pid() | nil) ::
+          state()
+  defp apply_session_snapshot(state, session_pid, snapshot, previous) do
     agent = MingaEditor.Shell.Traditional.State.agent(state.shell_runtime.state)
 
     agent =
@@ -117,7 +134,9 @@ defmodule MingaEditor.AgentLifecycle do
     ui =
       case Map.get(snapshot, :connection) do
         %ConnectionSnapshot{target: %{session: ^session_pid}} = connection ->
-          UIState.project_connection(ui, connection)
+          ui
+          |> UIState.confirm_managed_conversation_restart(previous, connection)
+          |> UIState.project_connection(connection)
 
         _unavailable ->
           ui

@@ -192,7 +192,7 @@ public final class ThemeColors {
 
     public private(set) var hasAppliedTheme = false
 
-    // ── Shared chrome contrast tokens ──
+    // ── Shared chrome text tiers ──
     public var chromeSecondaryFg: Color { editorFg.opacity(0.78) }
     public var chromeMutedFg: Color { editorFg.opacity(0.62) }
     public var chromeDisabledFg: Color { editorFg.opacity(0.42) }

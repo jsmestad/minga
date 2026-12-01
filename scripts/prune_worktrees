@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/prune_worktrees [--dry-run | --yes] [--quiet]
+
+Removes Minga git worktrees whose work is finished. Without --yes the script is a dry run: it prints what it would remove and changes nothing.
+
+A worktree is removed only when all of these are true:
+  - its branch has a pull request, and no pull request for that branch is open (every one is MERGED or CLOSED);
+  - `git status` shows no modified, staged or untracked files (gitignored build output does not count);
+  - its HEAD equals the head commit of one of those pull requests, or every commit on HEAD is already on origin/main or origin/<branch>.
+
+The primary checkout, the worktree containing the current directory, locked worktrees and detached worktrees are always kept. Every kept worktree is printed with the reason. If the GitHub CLI (gh) is missing or not authenticated, nothing is removed.
+
+Removal uses `git worktree remove` without --force, so git refuses anything with uncommitted changes. Local branches are kept.
+
+Options:
+  --dry-run  Report only (the default).
+  --yes      Remove the worktrees that pass every check, then run `git worktree prune`.
+  --quiet    Print only removals, failures and the space freed.
+USAGE
+}
+
+dry_run=1
+quiet=0
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --dry-run) dry_run=1 ;;
+    --yes) dry_run=0 ;;
+    --quiet) quiet=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      exit 64
+      ;;
+  esac
+  shift
+done
+
+say() {
+  if [[ $quiet -eq 0 ]]; then
+    printf '%s\n' "$*"
+  fi
+}
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "prune_worktrees: gh is not installed; removing nothing." >&2
+  exit 1
+fi
+
+if ! gh auth status >/dev/null 2>&1; then
+  echo "prune_worktrees: gh is not authenticated; removing nothing." >&2
+  exit 1
+fi
+
+repo_root=$(git rev-parse --show-toplevel)
+current_dir=$(pwd -P)
+# gh resolves the GitHub repository from the working directory.
+cd "$repo_root"
+
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/minga-prune.XXXXXX")
+trap 'rm -rf "$work_dir"' EXIT
+worktrees_file="$work_dir/worktrees.tsv"
+prs_file="$work_dir/prs.tsv"
+
+# One line per worktree: path, branch (empty when detached), head, locked flag.
+git -C "$repo_root" worktree list --porcelain | awk '
+  function flush() {
+    if (path != "") printf "%s\t%s\t%s\t%s\n", path, branch, head, locked
+    path = ""; branch = ""; head = ""; locked = 0
+  }
+  /^worktree / { flush(); path = substr($0, 10) }
+  /^HEAD / { head = substr($0, 6) }
+  /^branch refs\/heads\// { branch = substr($0, 19) }
+  /^locked/ { locked = 1 }
+  END { flush() }
+' >"$worktrees_file"
+
+primary=$(head -n 1 "$worktrees_file" | cut -f 1)
+
+# Recent pull requests in one call; branches not found here fall back to a per-branch query.
+if ! gh pr list --state all --limit 600 \
+  --json number,state,headRefName,headRefOid \
+  --jq '.[] | [.headRefName, .state, .headRefOid, (.number | tostring)] | @tsv' >"$prs_file"; then
+  echo "prune_worktrees: gh pr list failed; removing nothing." >&2
+  exit 1
+fi
+
+prs_for_branch() {
+  local branch=$1
+  awk -F '\t' -v b="$branch" '$1 == b { print $2 "\t" $3 "\t" $4 }' "$prs_file"
+}
+
+lookup_prs() {
+  local branch=$1
+  local found
+  found=$(prs_for_branch "$branch")
+  if [[ -z "$found" ]]; then
+    found=$(gh pr list --head "$branch" --state all --limit 50 \
+      --json number,state,headRefOid \
+      --jq '.[] | [.state, .headRefOid, (.number | tostring)] | @tsv') || return 1
+  fi
+  printf '%s' "$found"
+}
+
+free_kb() {
+  df -Pk "$1" | awk 'NR == 2 { print $4 }'
+}
+
+df_target=$(dirname "$primary")
+free_before=$(free_kb "$df_target")
+
+keep() {
+  kept=$((kept + 1))
+  say "keep    $name: $1"
+}
+
+removable=0
+removed=0
+kept=0
+failed=0
+
+while IFS=$'\t' read -r path branch head locked; do
+  [[ "$path" == "$primary" ]] && continue
+  name=$(basename "$path")
+
+  case "$current_dir/" in
+    "$path"/*)
+      keep "contains the current directory"
+      continue
+      ;;
+  esac
+
+  if [[ "$locked" == 1 ]]; then
+    keep "worktree is locked"
+    continue
+  fi
+
+  if [[ -z "$branch" ]]; then
+    keep "detached HEAD, no branch to match a pull request"
+    continue
+  fi
+
+  if [[ ! -d "$path" ]]; then
+    keep "directory is missing (git worktree prune clears it)"
+    continue
+  fi
+
+  if ! status=$(git -C "$path" status --porcelain --untracked-files=all 2>&1); then
+    keep "git status failed: ${status%%$'\n'*}"
+    continue
+  fi
+  if [[ -n "$status" ]]; then
+    keep "$(printf '%s\n' "$status" | wc -l | tr -d ' ') uncommitted or untracked files"
+    continue
+  fi
+
+  if ! prs=$(lookup_prs "$branch"); then
+    keep "gh pr list failed for branch $branch"
+    continue
+  fi
+  if [[ -z "$prs" ]]; then
+    keep "no pull request for branch $branch"
+    continue
+  fi
+
+  open_pr=$(awk -F '\t' '$1 == "OPEN" { print $3; exit }' <<<"$prs")
+  if [[ -n "$open_pr" ]]; then
+    keep "PR #$open_pr is open"
+    continue
+  fi
+
+  # Every PR for this branch is MERGED or CLOSED from here on.
+  matched_pr=$(awk -F '\t' -v h="$head" '$2 == h { print $3; exit }' <<<"$prs")
+  latest=$(head -n 1 <<<"$prs")
+  latest_state=$(cut -f 1 <<<"$latest")
+  latest_number=$(cut -f 3 <<<"$latest")
+
+  if [[ -n "$matched_pr" ]]; then
+    reason="PR #$matched_pr $(awk -F '\t' -v n="$matched_pr" '$3 == n { print $1; exit }' <<<"$prs"), HEAD equals PR head"
+  else
+    bases=()
+    for ref in "refs/remotes/origin/main" "refs/remotes/origin/$branch"; do
+      if git -C "$path" rev-parse -q --verify "$ref" >/dev/null; then
+        bases+=("$ref")
+      fi
+    done
+    if [[ ${#bases[@]} -eq 0 ]]; then
+      keep "HEAD ${head:0:9} differs from PR #$latest_number head and origin/main is unavailable"
+      continue
+    fi
+    unique=$(git -C "$path" rev-list --count HEAD --not "${bases[@]}")
+    if [[ "$unique" -ne 0 ]]; then
+      latest_head=$(cut -f 2 <<<"$latest")
+      keep "HEAD ${head:0:9} differs from PR #$latest_number head ${latest_head:0:9} and has $unique commits not on origin/main or origin/$branch"
+      continue
+    fi
+    reason="PR #$latest_number $latest_state, every commit is on ${bases[*]#refs/remotes/}"
+  fi
+
+  removable=$((removable + 1))
+  if [[ $dry_run -eq 1 ]]; then
+    say "remove  $name: $reason (dry run)"
+  elif git -C "$repo_root" worktree remove "$path" >"$work_dir/remove.log" 2>&1; then
+    removed=$((removed + 1))
+    printf 'removed %s: %s\n' "$name" "$reason"
+  else
+    failed=$((failed + 1))
+    printf 'failed  %s: %s\n' "$name" "$(head -n 1 "$work_dir/remove.log")" >&2
+  fi
+done <"$worktrees_file"
+
+if [[ $dry_run -eq 1 ]]; then
+  git -C "$repo_root" worktree prune --dry-run --verbose | sed 's/^/prune   /' | while IFS= read -r line; do say "$line"; done
+  say "Dry run: $removable removable, $kept kept. Run with --yes to remove."
+  exit 0
+fi
+
+git -C "$repo_root" worktree prune
+
+free_after=$(free_kb "$df_target")
+freed_mb=$(((free_after - free_before) / 1024))
+if [[ $removed -gt 0 || $quiet -eq 0 ]]; then
+  printf 'Removed %d worktrees, kept %d, %d failed. Free space on %s changed by %d MB.\n' \
+    "$removed" "$kept" "$failed" "$df_target" "$freed_mb"
+fi
+
+if [[ $failed -gt 0 ]]; then
+  exit 1
+fi

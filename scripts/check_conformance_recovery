@@ -199,11 +199,28 @@ def run_command(command, root, output, label, commands, environment=None):
                                  ("MIX_ENV", "MIX_DEPS_PATH", "MIX_BUILD_PATH") if key in environment}
     commands.append(record)
     start = time.monotonic()
-    with (output / record["log"]).open("w") as log:
-        result = subprocess.run(record["command"], cwd=root, env=environment,
-                                stdout=log, stderr=subprocess.STDOUT)
-    record.update(exit_code=result.returncode, seconds=time.monotonic() - start)
+    try:
+        with (output / record["log"]).open("w") as log:
+            result = subprocess.run(record["command"], cwd=root, env=environment,
+                                    stdout=log, stderr=subprocess.STDOUT)
+        record["exit_code"] = result.returncode
+    finally:
+        record["seconds"] = time.monotonic() - start
     return record
+
+
+def phase_timings(commands):
+    timings = {}
+    for record in commands:
+        command = record["command"]
+        if command[0] == "mix":
+            phase = "producer build" if command[1] == "compile" else "producer proof execution"
+        elif command[0] == "xcodebuild" and command[1] == "test-without-building":
+            phase = "native replay execution (reused build)"
+        else:
+            continue
+        timings[phase] = timings.get(phase, 0) + record["seconds"]
+    return timings
 
 
 def log_text(output, run):
@@ -345,7 +362,13 @@ def main():
         save()
         return result
 
+    def compile_producer(root, label, environment):
+        build = command(["mix", "compile"], root, label, environment)
+        if build["exit_code"] != 0:
+            raise RuntimeError(f"{label} exited {build['exit_code']}; see {build['log']}")
+
     try:
+        started = time.monotonic()
         if not args.producer_only and sys.platform != "darwin":
             raise RuntimeError("Native proof requires macOS; use --producer-only or --help on Linux")
         revision = command(["git", "rev-parse", "HEAD"], ROOT, "revision")
@@ -382,13 +405,16 @@ def main():
                 raise RuntimeError("Cannot create disposable committed-HEAD worktree")
             try:
                 # Dereference caches into private files: no shared mutable build/deps.
+                cache_copy_started = time.monotonic()
                 for source, destination in [(ROOT / "deps", worktree / "deps"),
                                             (ROOT / "_build/test", worktree / "_build/test")]:
                     if source.exists():
                         shutil.copytree(source, destination, symlinks=False, dirs_exist_ok=True)
+                evidence["cache_copy_seconds"] = time.monotonic() - cache_copy_started
                 environment = dict(os.environ, MIX_ENV="test", MIX_DEPS_PATH=str(worktree / "deps"),
                                    MIX_BUILD_PATH=str(worktree / "_build/test"), NO_COLOR="1")
-                pure_command = ["mix", "test.llm", PURE_TEST, "--seed", "0"]
+                pure_command = ["mix", "test.llm", "--no-compile", PURE_TEST, "--seed", "0"]
+                compile_producer(worktree, "producer-control-build", environment)
                 pure = command(pure_command, worktree, "pure-control", environment)
                 evidence["runs"]["pure-control"] = pure
                 pure_summary = re.search(r"(\d+) tests?, 0 failures?", log_text(output, pure))
@@ -411,6 +437,7 @@ def main():
                 source.write_text(after)
                 evidence["source"]["after_sha256"] = sha256(source)
                 (output / "recovery_decision.mutant.ex").write_text(after)
+                compile_producer(worktree, "producer-mutant-build", environment)
                 pure = command(pure_command, worktree, "pure-mutant", environment)
                 evidence["runs"]["pure-mutant"] = pure
                 if not exunit_generation_failure(pure, log_text(output, pure)):
@@ -504,6 +531,11 @@ def main():
         raise
     finally:
         save()
+        timings = phase_timings(evidence["commands"])
+        if "cache_copy_seconds" in evidence:
+            timings["private cache copy"] = evidence["cache_copy_seconds"]
+        timings["total"] = time.monotonic() - started
+        print("[timing] Recovery: " + "; ".join(f"{phase} {seconds:.1f}s" for phase, seconds in timings.items()), flush=True)
         print(manifest)
 
 

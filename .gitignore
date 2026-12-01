@@ -50,10 +50,9 @@ erl_crash.dump
 Thumbs.db
 
 # Claude Code
-.claude/settings.json
-.claude/settings.local.json
-.claude/worktrees/
-.claude/
+# Everything under .claude/ stays local except the skills symlink to .agents/skills.
+.claude/*
+!.claude/skills
 
 # Environment
 .env
@@ -72,7 +71,9 @@ macos/Tests/Snapshots/
 
 # Agent / experiment scratch files
 .expert/
-.pi/npm/
+.pi/
+.omp/
+.pi-lens/
 .standup/
 CLAUDE.md
 autoresearch.*

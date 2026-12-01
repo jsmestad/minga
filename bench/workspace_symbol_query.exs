@@ -18,7 +18,7 @@ defmodule Minga.Bench.WorkspaceSymbolQuery do
 
       MIX_ENV=test mix run bench/workspace_symbol_query.exs [SAMPLES]
 
-  Output is printed; do not commit it (AGENTS.md, "Benchmark results stay out of the tree").
+  Output is printed; do not commit it (docs/agents/logging-telemetry.md, "Benchmark results stay out of the tree").
   """
 
   alias Minga.LSP.SyncServer
@@ -36,7 +36,12 @@ defmodule Minga.Bench.WorkspaceSymbolQuery do
 
   def run(samples) do
     Code.ensure_loaded!(WorkspaceSymbolSource)
-    mode = if function_exported?(WorkspaceSymbolSource, :fetch_identity, 1), do: :candidate, else: :baseline
+
+    mode =
+      if function_exported?(WorkspaceSymbolSource, :fetch_identity, 1),
+        do: :candidate,
+        else: :baseline
+
     IO.puts("mode=#{mode} commit=#{commit()} samples=#{samples} otp=#{System.otp_release()}")
 
     IO.puts(
@@ -61,7 +66,9 @@ defmodule Minga.Bench.WorkspaceSymbolQuery do
     {open_times, picker} = open(buffer)
 
     {key_times, picker} =
-      Enum.map_reduce(queries, picker, fn query, picker -> keystroke(mode, buffer, picker, query) end)
+      Enum.map_reduce(queries, picker, fn query, picker ->
+        keystroke(mode, buffer, picker, query)
+      end)
 
     send(server, {:stats, self()})
 
@@ -148,7 +155,9 @@ defmodule Minga.Bench.WorkspaceSymbolQuery do
   defp fixture(size) do
     for i <- 1..size do
       module = "Module#{rem(i, 5_000)}"
-      name = if rem(i, 7) == 0, do: "#{module}.function_#{rem(i, 100)}", else: "#{module}.value_#{i}"
+
+      name =
+        if rem(i, 7) == 0, do: "#{module}.function_#{rem(i, 100)}", else: "#{module}.value_#{i}"
 
       %{
         "name" => name,

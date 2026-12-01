@@ -10,6 +10,7 @@ defmodule MingaEditor.Effects.TodoSearch.Port do
   """
 
   @command_timeout_ms 5_000
+  @max_timeout_ms 4_294_967_295
   @termination_timeout_ms 1_000
   @max_output_bytes 8 * 1_024 * 1_024
   @output_limit_status 125
@@ -22,18 +23,21 @@ defmodule MingaEditor.Effects.TodoSearch.Port do
   @doc "Runs one TODO-search command through a Port with bounded time and output."
   @callback run(String.t(), [String.t()]) :: result()
 
-  @spec run(String.t(), [String.t()]) :: result()
-  def run(command, args) when is_binary(command) and is_list(args) do
+  @doc "Runs the command with an absolute deadline. Defaults to 5 seconds."
+  @spec run(String.t(), [String.t()], 1..4_294_967_295) :: result()
+  def run(command, args, timeout_ms \\ @command_timeout_ms)
+      when is_binary(command) and is_list(args) and is_integer(timeout_ms) and
+             timeout_ms > 0 and timeout_ms <= @max_timeout_ms do
     case System.find_executable(command) do
       nil -> {"#{command} executable not found", 127}
-      executable -> open_port(executable, args, kill_executable!())
+      executable -> open_port(executable, args, kill_executable!(), timeout_ms)
     end
   rescue
     error -> {Exception.message(error), 1}
   end
 
-  @spec open_port(String.t(), [String.t()], String.t()) :: result()
-  defp open_port(executable, args, kill_executable) do
+  @spec open_port(String.t(), [String.t()], String.t(), pos_integer()) :: result()
+  defp open_port(executable, args, kill_executable, timeout_ms) do
     port =
       Port.open({:spawn_executable, executable}, [
         :binary,
@@ -44,7 +48,7 @@ defmodule MingaEditor.Effects.TodoSearch.Port do
       ])
 
     command_port = {port, port_os_pid!(port), kill_executable}
-    deadline = System.monotonic_time(:millisecond) + @command_timeout_ms
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
     collect_port_output(command_port, [], 0, deadline)
   end
 

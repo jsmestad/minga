@@ -181,7 +181,7 @@ The base must compile on the pinned SDK before its pixels can be compared. Use i
 
 ### Anatomy parts and storyboard renders
 
-The storyboard renders every built scenario on macOS (see [storyboard.md](../docs/design/storyboard.md#renders-and-baselines)). PreviewHost's storyboard mode (`PreviewRegistry+Storyboard.swift`) replays the packets the BEAM recorded for a scenario through the production decoder, `CommandDispatcher`, `ContentView` and Metal editor, captures the window, and exports every view tagged with `.anatomyPart("surface.part", text:, font:)`. The export (frames, text and baselines in window points) is the macOS baseline and what the layout audit measures against `docs/design/anatomy.md`. It also carries the colours sampled from the captured pixels under each text part and every syntax ink in the editor (`PreviewRegistry+StoryboardPixels.swift`), which the audit's contrast rule reads; those are not part of the baseline.
+The storyboard renders every built scenario on macOS (see [storyboard.md](../docs/design/storyboard.md#renders-and-baselines)). PreviewHost's storyboard mode (`PreviewRegistry+Storyboard.swift`) replays the packets the BEAM recorded for a scenario through the production decoder, `CommandDispatcher`, `ContentView` and Metal editor, captures the window, and exports every view tagged with `.anatomyPart("surface.part", text:, font:)`. The export (frames, text and baselines in window points) is the macOS baseline and what the layout audit measures against `docs/design/anatomy.md`. It also carries the inks sampled from the captured pixels under the Act menu's text parts and a closed fold's capsule and count (`PreviewRegistry+StoryboardPixels.swift`), which the audit reads to tell that those parts drew visible text; those are not part of the baseline.
 
 Tag each part a surface's anatomy names, with the anatomy's words (`whichKey.entryKey`, `modeline.segment`), on the view whose frame is the part. In the app the modifier changes nothing; it records only while `AnatomyPartRecorder.shared` is set. A new chrome surface is not done until its parts are tagged.
 
@@ -214,6 +214,13 @@ Tag each part a surface's anatomy names, with the anatomy's words (`whichKey.ent
 2. If new GPU data types are needed, add structs matching the MSL layout (check `MemoryLayout<T>.stride`)
 3. Update `CoreTextShaders.metal` if shader changes are needed
 4. Verify alignment: Swift `SIMD3<Float>` is 16-byte aligned to match MSL `float3`
+
+Watch for these Metal and CoreText traps:
+
+- `CGBitmapContext` has its origin at the bottom left (y up), while Metal textures start at the top left (y down). Bitmap row 0 in memory is the top of the image.
+- `.bgra8Unorm_srgb` textures linearize on read and re-encode on write. Already-linear source data in an sRGB format gets gamma applied twice.
+- CoreText renders premultiplied alpha in sRGB space and Metal blends in linear space. Linearizing premultiplied values darkens the edges of semi-transparent content.
+- `setVertexBytes` silently fails above 4 KB. Use an `MTLBuffer` for larger arrays.
 
 ## Protocol Sync
 
