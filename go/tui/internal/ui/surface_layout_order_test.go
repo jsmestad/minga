@@ -47,8 +47,8 @@ func TestOverlayPrecedenceFollowsPlacementZ(t *testing.T) {
 	// precedence is sorted placement data, not an if-ladder.
 	model := completionAndBottomPanelModel()
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDCompletionMenu, Z: 10, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 20, HitKind: 7},
+		{SurfaceID: surfaceIDCompletionMenu, Rect: generated.Rect{Row: 10, Col: 4, Width: 36, Height: 1}, Z: 10, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 20, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -123,8 +123,8 @@ func TestOverlayHoverOrdersByEmittedPlacementZ(t *testing.T) {
 		},
 	}
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDHoverPopup, Z: 290, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 295, HitKind: 7},
+		{SurfaceID: surfaceIDHoverPopup, Rect: generated.Rect{Row: 10, Col: 4, Width: 36, Height: 3}, Z: 290, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 295, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
@@ -153,8 +153,8 @@ func TestOverlaySignatureHelpOrdersByEmittedPlacementZ(t *testing.T) {
 		},
 	}
 	model.surfacePlacements = []generated.SurfacePlacement{
-		{SurfaceID: surfaceIDSignatureHelp, Z: 180, HitKind: 8},
-		{SurfaceID: surfaceIDBottomPanel, Z: 200, HitKind: 7},
+		{SurfaceID: surfaceIDSignatureHelp, Rect: generated.Rect{Row: 10, Col: 4, Width: 40, Height: 3}, Z: 180, HitKind: 8},
+		{SurfaceID: surfaceIDBottomPanel, Rect: generated.Rect{Row: 10, Width: 80, Height: 4}, Z: 200, HitKind: 7},
 	}
 
 	got := strings.Join(model.overlayLines(), "\n")
