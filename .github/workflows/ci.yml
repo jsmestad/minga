@@ -546,9 +546,11 @@ jobs:
 
   storyboard-macos:
     name: Storyboard renders (macOS)
-    needs: [storyboard, test]
+    needs: [storyboard, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
+    # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.storyboard.result == 'success' && needs.storyboard.outputs.macos_selected == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -583,9 +585,11 @@ jobs:
 
   evidence:
     name: Same-runner before and after captures
-    needs: [changes, test]
+    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
+    # Fail fast: a red early lane skips this expensive capture lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' &&
+      ${{ !cancelled() && github.event_name == 'pull_request' &&
+        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.capture_required == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -914,9 +918,11 @@ jobs:
 
   swift-tests:
     name: Swift (macOS worker)
-    needs: [changes, test]
+    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
+    # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
     runs-on: xcode-27
     # Leave room for shared setup and cleanup outside the two step timeouts.
@@ -957,9 +963,11 @@ jobs:
 
   swift-performance:
     name: Swift (macOS performance)
-    needs: [changes, test]
+    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
+    # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift_performance == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
@@ -1112,9 +1120,11 @@ jobs:
   release-prerequisites-macos:
     # Retain the existing check name; it no longer describes the worker's runner label.
     name: Native release prerequisites (macos-15)
-    needs: [changes, test]
+    needs: [changes, test, lint, dialyzer, test-zig, conformance, keystroke-latency-baseline]
+    # Fail fast: a red early lane skips this expensive macOS lane. Pushes and nightly runs stay the backstop.
     if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+        !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')) &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.release == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
