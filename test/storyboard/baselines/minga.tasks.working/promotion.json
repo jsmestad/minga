@@ -2,19 +2,13 @@
   "macos": {
     "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1280.json": "b1a5b7cb1ec3833bd4e95567dc020da4c8a8f5f00eabeee1617dee051cd22ccd",
       "macos-astrodark-1440.json": "0c052ce4a9e750d15d3f169a19876705367bf28d195b485e9951361d503fd060",
-      "macos-catppuccin_frappe-1280.json": "4f18b8908a9d5b5b9e0bbd2b27a7081043751593b549d789a5ccdc1d7ea14e43",
       "macos-catppuccin_frappe-1440.json": "a78d188a78c5385e6708b7fce9b3862266fcbaac555dd7819d3d01c570943661",
-      "macos-catppuccin_latte-1280.json": "8022fa27ab132e0e3d0f977895d0176abbb1d6bf83d72b225446fb9cfbfe1aa7",
       "macos-catppuccin_latte-1440.json": "726fd07a4dc0e0148ff6d21c9be972bfaecddc72bee5afcb40cb288bb9571cfa"
     },
     "transcripts": {
-      "macos-astrodark-1280.json": "909e0967323627eaada598a9e22d83fde7aaefccc885b91231d0f508481db706",
       "macos-astrodark-1440.json": "3ea16da3a84a19c7bf44b6607d9cfe52cd15b8ec280476000bf6e2b3cb30fbf1",
-      "macos-catppuccin_frappe-1280.json": "d923eed970d8f246094f8820bc7c51e056ea0590d330ec9d2bffd93d1d31a550",
       "macos-catppuccin_frappe-1440.json": "fea097bfbee0a37172e182096fab24eafa80c4b1fd738885758eda3affc63509",
-      "macos-catppuccin_latte-1280.json": "b26ecefacdc956e50f4f1785980c1453a0a348b4dff769c331776a67dd09c3dd",
       "macos-catppuccin_latte-1440.json": "b7ee90da963f21bf0c351ab88cc1e4b8d1ede68d75e985ffa9e40e81e7b93842"
     }
   },

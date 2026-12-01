@@ -166,12 +166,13 @@ defmodule Minga.Storyboard.RenderTest do
     test "exports the transcripts of #{id} when MINGA_STORYBOARD_OUT is set" do
       with dir when is_binary(dir) <- System.get_env("MINGA_STORYBOARD_OUT") do
         shared_grid_capture? = @id in @built and not is_nil(grid_transcripts_dir())
+        scenario_targets = Render.targets(@id)
 
         targets =
           if shared_grid_capture? do
-            Enum.filter(Render.targets(), &(&1.frontend == :macos))
+            Enum.filter(scenario_targets, &(&1.frontend == :macos))
           else
-            Render.targets()
+            scenario_targets
           end
 
         :ok = Render.export_scenario!(dir, Registry.fetch!(@id), targets)

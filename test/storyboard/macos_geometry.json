@@ -78,79 +78,10 @@
       }
     },
     {
-      "width": 1280,
+      "width": 480,
       "height": 800,
-      "cols": 156,
-      "rows": 38,
-      "chrome_grid": {
-        "file_tree": {
-          "cols": 125,
-          "rows": 38
-        },
-        "git_status": {
-          "cols": 125,
-          "rows": 38
-        },
-        "agent_chat": {
-          "cols": 159,
-          "rows": 38,
-          "prompt": {"cols": 153, "rows": 8}
-        },
-        "agent_chat+agent_activity": {
-          "cols": 159,
-          "rows": 37,
-          "prompt": {"cols": 153, "rows": 8}
-        },
-        "agent_chat+subagent_peek": {
-          "cols": 159,
-          "rows": 38,
-          "prompt": {"cols": 72, "rows": 8}
-        },
-        "agent_chat+subagent_peek+agent_activity": {
-          "cols": 159,
-          "rows": 38,
-          "prompt": {"cols": 72, "rows": 8}
-        },
-        "empty_state": {
-          "cols": 159,
-          "rows": 40
-        },
-        "result_list": {
-          "rows": 40
-        },
-        "minibuffer": {
-          "rows": 34
-        },
-        "task_review": {
-          "rows": 40
-        },
-        "minibuffer+task_review": {
-          "rows": 35
-        },
-        "agent_activity+task_review": {
-          "rows": 38
-        },
-        "minibuffer+agent_activity+task_review": {
-          "rows": 34
-        },
-        "tasks_drawer": {
-          "rows": 26
-        },
-        "diagnostics_drawer": {
-          "rows": 26
-        },
-        "tasks_drawer+agent_activity": {
-          "rows": 26
-        },
-        "tasks_drawer+agent_chat+agent_activity": {
-          "cols": 159,
-          "rows": 24,
-          "prompt": {"cols": 153, "rows": 8}
-        },
-        "tasks_drawer+minibuffer": {
-          "rows": 21
-        }
-      }
+      "cols": 54,
+      "rows": 38
     }
   ]
 }

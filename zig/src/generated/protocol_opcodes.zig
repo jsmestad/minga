@@ -1,0 +1,263 @@
+//! Generated protocol opcode constants.
+//!
+//! Generated from `docs/protocol_schema.toml` by `mix protocol.gen`. Do not edit by hand.
+
+// Protocol version.
+
+pub const PROTOCOL_VERSION: u16 = 67;
+
+// Input
+
+pub const OP_KEY_PRESS: u8 = 0x01;
+pub const OP_RESIZE: u8 = 0x02;
+pub const OP_READY: u8 = 0x03;
+pub const OP_MOUSE_EVENT: u8 = 0x04;
+pub const OP_CAPABILITIES_UPDATED: u8 = 0x05;
+pub const OP_PASTE_EVENT: u8 = 0x06;
+pub const OP_GUI_ACTION: u8 = 0x07;
+pub const OP_REQUEST_KEYFRAME: u8 = 0x08;
+pub const OP_SCROLL_BATCH: u8 = 0x09;
+pub const OP_FRAME_APPLIED: u8 = 0x0A;
+pub const OP_FRAME_REJECTED: u8 = 0x0B;
+pub const OP_WINDOW_REF_MISS: u8 = 0x0C;
+pub const OP_APPLICATION_QUIT_REQUEST: u8 = 0x0D;
+pub const OP_APPLICATION_QUIT_DECISION: u8 = 0x0E;
+pub const OP_OPERATION_NATIVE_RESULT: u8 = 0x0F;
+pub const OP_NATIVE_PRESENTATION_OBSERVATION: u8 = 0x1D;
+pub const OP_EDITOR_TEXT_EVENT: u8 = 0x1E;
+pub const OP_TEXT_PRESENTATION_STATE: u8 = 0x1F;
+pub const OP_HORIZONTAL_PAN: u8 = 0x12;
+pub const OP_LOG_MESSAGE: u8 = 0x60;
+pub const OP_TERMINAL_REPORT: u8 = 0x62;
+pub const OP_FRONTEND_FOREGROUND: u8 = 0x13;
+
+// Render
+
+pub const OP_BEGIN_FRAME: u8 = 0x10;
+pub const OP_COMMIT_FRAME: u8 = 0x11;
+pub const OP_SET_CURSOR_SHAPE: u8 = 0x15;
+pub const OP_SET_TITLE: u8 = 0x16;
+pub const OP_SET_WINDOW_BG: u8 = 0x17;
+pub const OP_SET_LINK_CURSOR: u8 = 0x19;
+pub const OP_APPLICATION_QUIT_RESPONSE: u8 = 0x1A;
+pub const OP_RENDERER_SHUTDOWN: u8 = 0x14;
+pub const OP_PRESENTATION_TARGET: u8 = 0x1B;
+pub const OP_PRESENTATION_OPERATION: u8 = 0x1C;
+pub const OP_AGENT_DESKTOP_NOTIFICATION: u8 = 0x61;
+pub const OP_PROTOCOL_ERROR: u8 = 0x18;
+
+// Config
+
+pub const OP_SET_FONT: u8 = 0x50;
+pub const OP_SET_FONT_FALLBACK: u8 = 0x51;
+pub const OP_REGISTER_FONT: u8 = 0x52;
+
+// Parser Commands
+
+pub const OP_SET_LANGUAGE: u8 = 0x20;
+pub const OP_PARSE_BUFFER: u8 = 0x21;
+pub const OP_SET_HIGHLIGHT_QUERY: u8 = 0x22;
+pub const OP_LOAD_GRAMMAR: u8 = 0x23;
+pub const OP_SET_INJECTION_QUERY: u8 = 0x24;
+pub const OP_QUERY_LANGUAGE_AT: u8 = 0x25;
+pub const OP_EDIT_BUFFER: u8 = 0x26;
+pub const OP_MEASURE_TEXT: u8 = 0x27;
+pub const OP_SET_FOLD_QUERY: u8 = 0x28;
+pub const OP_SET_INDENT_QUERY: u8 = 0x29;
+pub const OP_REQUEST_INDENT: u8 = 0x2A;
+pub const OP_SET_TEXTOBJECT_QUERY: u8 = 0x2B;
+pub const OP_REQUEST_TEXTOBJECT: u8 = 0x2C;
+pub const OP_CLOSE_BUFFER: u8 = 0x2D;
+pub const OP_REQUEST_MATCH_ITEM: u8 = 0x2E;
+pub const OP_REQUEST_STRUCTURAL_NAV: u8 = 0x2F;
+pub const OP_SET_TAGS_QUERY: u8 = 0x40;
+pub const OP_REQUEST_TEXTOBJECT_TARGET: u8 = 0x42;
+pub const OP_REQUEST_DOCUMENT_SYMBOLS: u8 = 0x43;
+pub const OP_SET_BUDGET: u8 = 0x44;
+pub const OP_PREPARE_LANGUAGE: u8 = 0x46;
+
+// Parser Responses
+
+pub const OP_HIGHLIGHT_NAMES: u8 = 0x31;
+pub const OP_GRAMMAR_LOADED: u8 = 0x32;
+pub const OP_LANGUAGE_AT_RESPONSE: u8 = 0x33;
+pub const OP_INJECTION_RANGES: u8 = 0x34;
+pub const OP_TEXT_WIDTH: u8 = 0x35;
+pub const OP_FOLD_RANGES: u8 = 0x36;
+pub const OP_INDENT_RESULT: u8 = 0x37;
+pub const OP_TEXTOBJECT_RESULT: u8 = 0x38;
+pub const OP_TEXTOBJECT_TARGET_RESULT: u8 = 0x39;
+pub const OP_CONCEAL_SPANS: u8 = 0x3A;
+pub const OP_REQUEST_REPARSE: u8 = 0x3B;
+pub const OP_MATCH_ITEM_RESULT: u8 = 0x3C;
+pub const OP_NODE_INFO: u8 = 0x3D;
+pub const OP_DOCUMENT_SYMBOLS_RESULT: u8 = 0x3E;
+pub const OP_PARSE_COMPLETE: u8 = 0x3F;
+pub const OP_HIGHLIGHT_LINE_SPANS: u8 = 0x41;
+pub const OP_BUDGET_EXCEEDED: u8 = 0x45;
+
+// Gui Chrome
+
+pub const OP_GUI_TAB_BAR: u8 = 0x71;
+pub const OP_GUI_WHICH_KEY: u8 = 0x72;
+pub const OP_GUI_COMPLETION: u8 = 0x73;
+pub const OP_GUI_THEME: u8 = 0x74;
+pub const OP_GUI_BREADCRUMB: u8 = 0x75;
+pub const OP_GUI_STATUS_BAR: u8 = 0x76;
+pub const OP_GUI_PICKER: u8 = 0x77;
+pub const OP_GUI_AGENT_CHAT: u8 = 0x78;
+pub const OP_GUI_GUTTER_SEP: u8 = 0x79;
+pub const OP_GUI_CURSORLINE: u8 = 0x7A;
+pub const OP_GUI_GUTTER: u8 = 0x7B;
+pub const OP_GUI_BOTTOM_PANEL: u8 = 0x7C;
+pub const OP_GUI_PICKER_PREVIEW: u8 = 0x7D;
+pub const OP_GUI_MINIBUFFER: u8 = 0x7F;
+pub const OP_CLIPBOARD_WRITE: u8 = 0x90;
+pub const OP_GUI_INDENT_GUIDES: u8 = 0x91;
+pub const OP_GUI_LINE_SPACING: u8 = 0x92;
+pub const OP_GUI_FILE_TREE: u8 = 0x93;
+pub const OP_GUI_FILE_TREE_SELECTION: u8 = 0x94;
+pub const OP_GUI_CURSOR_ANIMATION: u8 = 0x95;
+pub const OP_GUI_FOCUS_OWNER: u8 = 0xAA;
+pub const OP_GUI_AGENT_HELP: u8 = 0xAB;
+
+// Gui Semantic
+
+pub const OP_GUI_WINDOW_CONTENT: u8 = 0x80;
+pub const OP_GUI_HOVER_POPUP: u8 = 0x81;
+pub const OP_GUI_SIGNATURE_HELP: u8 = 0x82;
+pub const OP_GUI_FLOAT_POPUP: u8 = 0x83;
+pub const OP_GUI_SPLIT_SEPARATORS: u8 = 0x84;
+pub const OP_GUI_GIT_STATUS: u8 = 0x85;
+pub const OP_GUI_AGENT_TRANSCRIPT: u8 = 0x86;
+pub const OP_GUI_REQUEST: u8 = 0x87;
+pub const OP_GUI_AGENT_CONTEXT: u8 = 0x88;
+pub const OP_GUI_HOVER_ACTION: u8 = 0x96;
+pub const OP_GUI_CONFIG_STATE: u8 = 0x97;
+pub const OP_GUI_MENU_BAR: u8 = 0xAD;
+pub const OP_GUI_WORKSPACES: u8 = 0x98;
+pub const OP_GUI_NOTIFICATIONS: u8 = 0x99;
+pub const OP_GUI_OBSERVATORY: u8 = 0x9A;
+pub const OP_GUI_EDIT_TIMELINE: u8 = 0x9B;
+pub const OP_GUI_EXTENSION_OVERLAY: u8 = 0x9C;
+pub const OP_GUI_EXTENSION_PANEL: u8 = 0x9D;
+pub const OP_GUI_SEARCH_STATE: u8 = 0x9E;
+pub const OP_GUI_SIDEBARS: u8 = 0x9F;
+pub const OP_GUI_WINDOW_OVERLAY_DELTA: u8 = 0xA0;
+pub const OP_GUI_WINDOW_VIEWPORT_DELTA: u8 = 0xA1;
+pub const OP_GUI_WINDOW_ROWS_DELTA: u8 = 0xA2;
+pub const OP_GUI_EXTENSION_RUNTIME: u8 = 0xA3;
+pub const OP_GUI_SURFACE_LAYOUT: u8 = 0xA4;
+pub const OP_GUI_EMPTY_STATE: u8 = 0xA5;
+pub const OP_GUI_COMPLETION_SELECTION: u8 = 0xA6;
+pub const OP_GUI_PICKER_SELECTION: u8 = 0xA7;
+pub const OP_GUI_TEXT_PRESENTATION: u8 = 0xA8;
+pub const OP_GUI_RESIDENT_SEMANTICS: u8 = 0xA9;
+pub const OP_GUI_TASKS_DRAWER: u8 = 0xAC;
+pub const OP_GUI_AGENT_QUEUE: u8 = 0xAE;
+pub const OP_GUI_SUBAGENT_PEEK: u8 = 0xAF;
+pub const OP_GUI_SUBAGENT_PEEK_TRANSCRIPT: u8 = 0xB0;
+pub const OP_GUI_ACT_MENU: u8 = 0xB1;
+pub const OP_GUI_FILE_LOCATION_ACTION: u8 = 0xB2;
+pub const OP_GUI_DIAGNOSTICS_DRAWER: u8 = 0xB3;
+
+// GUI action sub-opcodes.
+
+pub const GUI_ACTION_SELECT_TAB: u8 = 0x01;
+pub const GUI_ACTION_CLOSE_TAB: u8 = 0x02;
+pub const GUI_ACTION_TOGGLE_PANEL: u8 = 0x07;
+pub const GUI_ACTION_NEW_TAB: u8 = 0x08;
+pub const GUI_ACTION_PANEL_DISMISS: u8 = 0x0A;
+pub const GUI_ACTION_PANEL_RESIZE: u8 = 0x0B;
+pub const GUI_ACTION_OPEN_FILE: u8 = 0x0C;
+pub const GUI_ACTION_FILE_TREE_COLLAPSE_ALL: u8 = 0x0F;
+pub const GUI_ACTION_FILE_TREE_REFRESH: u8 = 0x10;
+pub const GUI_ACTION_AGENT_TOOL_TOGGLE: u8 = 0x15;
+pub const GUI_ACTION_EXECUTE_COMMAND: u8 = 0x16;
+pub const GUI_ACTION_GIT_STAGE_FILE: u8 = 0x18;
+pub const GUI_ACTION_GIT_UNSTAGE_FILE: u8 = 0x19;
+pub const GUI_ACTION_GIT_DISCARD_FILE: u8 = 0x1A;
+pub const GUI_ACTION_GIT_STAGE_ALL: u8 = 0x1B;
+pub const GUI_ACTION_GIT_UNSTAGE_ALL: u8 = 0x1C;
+pub const GUI_ACTION_GIT_COMMIT: u8 = 0x1D;
+pub const GUI_ACTION_GIT_OPEN_FILE: u8 = 0x1E;
+pub const GUI_ACTION_WORKSPACE_RENAME: u8 = 0x1F;
+pub const GUI_ACTION_WORKSPACE_SET_ICON: u8 = 0x20;
+pub const GUI_ACTION_WORKSPACE_CLOSE: u8 = 0x21;
+pub const GUI_ACTION_SPACE_LEADER_CHORD: u8 = 0x22;
+pub const GUI_ACTION_SPACE_LEADER_RETRACT: u8 = 0x23;
+pub const GUI_ACTION_FIND_PASTEBOARD_SEARCH: u8 = 0x24;
+pub const GUI_ACTION_AGENT_APPROVE: u8 = 0x29;
+pub const GUI_ACTION_AGENT_REQUEST_CHANGES: u8 = 0x2A;
+pub const GUI_ACTION_AGENT_DISMISS: u8 = 0x2B;
+pub const GUI_ACTION_FILE_TREE_EDIT_CONFIRM: u8 = 0x2D;
+pub const GUI_ACTION_FILE_TREE_EDIT_CANCEL: u8 = 0x2E;
+pub const GUI_ACTION_SCROLL_TO_LINE: u8 = 0x2F;
+pub const GUI_ACTION_SYSTEM_WILL_SLEEP: u8 = 0x34;
+pub const GUI_ACTION_SYSTEM_DID_WAKE: u8 = 0x35;
+pub const GUI_ACTION_CMD_COPY: u8 = 0x36;
+pub const GUI_ACTION_CMD_CUT: u8 = 0x37;
+pub const GUI_ACTION_GIT_PUSH: u8 = 0x38;
+pub const GUI_ACTION_GIT_PULL: u8 = 0x39;
+pub const GUI_ACTION_GIT_FETCH: u8 = 0x3A;
+pub const GUI_ACTION_GIT_COMMIT_AMEND: u8 = 0x3B;
+pub const GUI_ACTION_GIT_PULL_AND_RETRY: u8 = 0x3C;
+pub const GUI_ACTION_TAB_COPY_PATH: u8 = 0x3E;
+pub const GUI_ACTION_HOVER_OPEN_ACTION: u8 = 0x3F;
+pub const GUI_ACTION_FILE_TREE_DROP: u8 = 0x40;
+pub const GUI_ACTION_FOLD_TOGGLE_AT_LINE: u8 = 0x41;
+pub const GUI_ACTION_GIT_OPEN_DIFF: u8 = 0x42;
+pub const GUI_ACTION_CONFIG_UPDATE: u8 = 0x43;
+pub const GUI_ACTION_CONFIG_QUERY: u8 = 0x44;
+pub const GUI_ACTION_NOTIFICATION_DISMISS: u8 = 0x45;
+pub const GUI_ACTION_NOTIFICATION_ACTION: u8 = 0x46;
+pub const GUI_ACTION_POWER_THERMAL_STATE: u8 = 0x47;
+pub const GUI_ACTION_TAB_REORDER: u8 = 0x48;
+pub const GUI_ACTION_TAB_PIN: u8 = 0x49;
+pub const GUI_ACTION_TAB_UNPIN: u8 = 0x4A;
+pub const GUI_ACTION_TAB_MOVE_LEFT: u8 = 0x4B;
+pub const GUI_ACTION_TAB_MOVE_RIGHT: u8 = 0x4C;
+pub const GUI_ACTION_OBSERVATORY_INSPECT: u8 = 0x4D;
+pub const GUI_ACTION_FONT_SIZE_ADJUST: u8 = 0x4E;
+pub const GUI_ACTION_EXTENSION_PANEL_ACTION: u8 = 0x50;
+pub const GUI_ACTION_SEARCH_QUERY: u8 = 0x51;
+pub const GUI_ACTION_SEARCH_NEXT: u8 = 0x52;
+pub const GUI_ACTION_SEARCH_PREV: u8 = 0x53;
+pub const GUI_ACTION_SEARCH_REPLACE: u8 = 0x54;
+pub const GUI_ACTION_SEARCH_REPLACE_ALL: u8 = 0x55;
+pub const GUI_ACTION_SEARCH_DISMISS: u8 = 0x56;
+pub const GUI_ACTION_SIDEBAR_ACTION: u8 = 0x57;
+pub const GUI_ACTION_EXTENSION_ACTION: u8 = 0x58;
+pub const GUI_ACTION_FLOAT_POPUP_DISMISS: u8 = 0x59;
+pub const GUI_ACTION_SYSTEM_WILL_UNMOUNT: u8 = 0x5A;
+pub const GUI_ACTION_EMPTY_STATE_ACTIVATE: u8 = 0x5B;
+pub const GUI_ACTION_CHAT_SCROLLED_AWAY_FROM_BOTTOM: u8 = 0x5C;
+pub const GUI_ACTION_CHAT_RETURNED_TO_BOTTOM: u8 = 0x5D;
+pub const GUI_ACTION_PICKER_QUERY_CHANGED: u8 = 0x5F;
+pub const GUI_ACTION_PICKER_ITEM_ACTIVATE: u8 = 0x60;
+pub const GUI_ACTION_SEARCH_FOCUS: u8 = 0x62;
+pub const GUI_ACTION_FILE_DIALOG_RESULT: u8 = 0x63;
+pub const GUI_ACTION_FOCUS_WINDOW: u8 = 0x64;
+pub const GUI_ACTION_SEMANTIC_ITEM_ACTIVATE: u8 = 0x65;
+pub const GUI_ACTION_AGENT_PROMPT_FIT: u8 = 0x66;
+pub const GUI_ACTION_AGENT_PROMPT_SCROLL: u8 = 0x67;
+pub const GUI_ACTION_AGENT_TOOL_APPROVAL: u8 = 0x68;
+pub const GUI_ACTION_SCROLL_TO_VISUAL_RANK: u8 = 0x69;
+pub const GUI_ACTION_AGENT_READ_RETAINED_OUTPUT: u8 = 0x6A;
+pub const GUI_ACTION_AGENT_COMPOSER_SUBMIT: u8 = 0x6B;
+pub const GUI_ACTION_AGENT_OPEN_QUESTION: u8 = 0x6C;
+pub const GUI_ACTION_AGENT_STOP_TURN: u8 = 0x6D;
+pub const GUI_ACTION_AGENT_COMPOSER_QUEUE: u8 = 0x6E;
+pub const GUI_ACTION_AGENT_START_REMEDY: u8 = 0x6F;
+pub const GUI_ACTION_PICKER_FIT: u8 = 0x70;
+pub const GUI_ACTION_TASKS_DRAWER_ACTION: u8 = 0x71;
+pub const GUI_ACTION_AGENT_NOTIFICATION_OPEN: u8 = 0x72;
+pub const GUI_ACTION_WHICH_KEY_PRESS: u8 = 0x73;
+pub const GUI_ACTION_WHICH_KEY_BACK: u8 = 0x74;
+pub const GUI_ACTION_AGENT_CONTINUE_TURN: u8 = 0x75;
+pub const GUI_ACTION_AGENT_QUEUE_ACTION: u8 = 0x76;
+pub const GUI_ACTION_SUBAGENT_PEEK_ACTION: u8 = 0x77;
+pub const GUI_ACTION_ACT_MENU_ACTION: u8 = 0x78;
+pub const GUI_ACTION_REVIEW_RIBBON_ACT: u8 = 0x79;
+pub const GUI_ACTION_ACT_MENU_TARGET: u8 = 0x7A;
+pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION: u8 = 0x7B;

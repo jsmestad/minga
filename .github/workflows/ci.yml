@@ -338,12 +338,12 @@ jobs:
       - name: Reject stale or uncommitted generated sources
         run: |
           mix codegen
-          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
+          changes=$(git status --porcelain --untracked-files=all -- generated/elixir go/tui/internal/generated zig/src/generated zig/src/protocol.zig macos/Sources/Protocol/DesignTokens.generated.swift)
           if [ -n "$changes" ]; then
             printf 'Run mix codegen and commit the generated source changes:\n%s\n' "$changes"
             exit 1
           fi
-      - name: Check generated protocol artifacts stay out of source
+      - name: Reject ignored and legacy generated protocol paths
         if: github.event_name == 'pull_request'
         run: scripts/check_protocol_generated_edits "${{ github.event.pull_request.base.sha }}"
       - name: Check generated production conformance corpus
@@ -390,6 +390,25 @@ jobs:
         run: python3 test/scripts/lsp_process_cleanup_test.py
       - name: Run extension compile-cache tests in an isolated BEAM
         run: mix test --warnings-as-errors test/minga/extension/compile_cache_test.exs
+
+      # Counts gate; wall-clock measurements are informational on a shared runner.
+      - name: Highlight pipeline counts (gated) and times (reported)
+        env:
+          MIX_ENV: test
+        run: |
+          set -o pipefail
+          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
+          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
+
+      - name: Upload highlight pipeline results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: highlight-pipeline
+          path: |
+            highlight_pipeline.json
+            highlight_pipeline_metrics.txt
+          if-no-files-found: warn
 
   storyboard:
     # The storyboard factory (#4035): every designed scenario is reachable,
@@ -773,50 +792,18 @@ jobs:
   test-zig:
     name: Test (Zig)
     runs-on: ubuntu-latest
-    env:
-      MIX_ENV: test
     steps:
       - uses: actions/checkout@v4
-
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
 
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-
-      - *linux-deps-platform
-      - *restore-linux-test-deps
-
-      - run: mix deps.get
-      - run: mix language_aliases.gen
-      - run: mix protocol.gen
 
       - name: Run Zig tests
         run: cd zig && zig build test
 
       - name: Check tree-sitter queries compile against grammars
         run: cd zig && zig build query-check
-
-      # Highlighting cost (#4472). Counts are deterministic and gated against bench/latency_budgets.json; the
-      # wall-clock METRIC lines are reported only, from this one HEAD run on a shared runner.
-      - name: Highlight pipeline counts (gated) and times (reported)
-        run: |
-          set -o pipefail
-          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
-          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
-
-      - name: Upload highlight pipeline results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: highlight-pipeline
-          path: |
-            highlight_pipeline.json
-            highlight_pipeline_metrics.txt
-          if-no-files-found: warn
 
   test-go-tui:
     name: Test (Go TUI)

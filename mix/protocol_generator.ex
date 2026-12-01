@@ -2,7 +2,7 @@ defmodule Minga.Mix.ProtocolGenerator do
   @moduledoc """
   Generates protocol opcode artifacts from `docs/protocol_schema.toml`.
 
-  The schema is the source of truth. Elixir and Go consume checked-in outputs; Swift and Zig generate their ignored build inputs on demand. The generator also refreshes the public export block in `zig/src/protocol.zig`.
+  The schema is the source of truth. Elixir, Go, and Zig consume checked-in outputs. Swift generates its ignored build inputs on demand. The generator also refreshes the public export block in `zig/src/protocol.zig`.
   """
 
   @schema_path "docs/protocol_schema.toml"
