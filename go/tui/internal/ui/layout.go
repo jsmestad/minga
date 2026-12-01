@@ -20,8 +20,8 @@ func (r uiRect) Translate(x, y int) (int, int) {
 }
 
 // uiLayout describes one frame's regions in absolute screen coordinates.
-// The primary grid starts below the local header and still includes the
-// BEAM-authored footer and timeline reservations.
+// The primary grid starts below the local header and beside local left chrome.
+// Its rows still include the BEAM-authored footer and timeline reservations.
 type uiLayout struct {
 	header   uiRect
 	grid     uiRect
@@ -37,7 +37,8 @@ func (m Model) computeLayout() uiLayout {
 	height := max(m.height, 1)
 
 	headerHeight := min(m.headerChrome().height(), height)
-	grid := uiRect{Y: headerHeight, Width: width, Height: height - headerHeight}
+	leftPaneWidth := m.leftChromeWidth()
+	grid := uiRect{X: leftPaneWidth, Y: headerHeight, Width: width - leftPaneWidth, Height: height - headerHeight}
 	footerHeight := min(m.footerRows(), grid.Height)
 	footerY := height - footerHeight
 	bodyBottom := footerY
@@ -69,12 +70,10 @@ func (m Model) computeLayout() uiLayout {
 	}
 	bodyHeight := max(bodyBottom-headerHeight, 0)
 
-	leftPaneWidth := m.leftChromeWidth()
-
 	return uiLayout{
-		header:   uiRect{X: leftPaneWidth, Y: 0, Width: max(width-leftPaneWidth, 1), Height: headerHeight},
+		header:   uiRect{X: grid.X, Width: grid.Width, Height: headerHeight},
 		grid:     grid,
-		body:     uiRect{X: leftPaneWidth, Y: headerHeight, Width: max(width-leftPaneWidth, 1), Height: bodyHeight},
+		body:     uiRect{X: grid.X, Y: grid.Y, Width: grid.Width, Height: bodyHeight},
 		footer:   uiRect{X: 0, Y: footerY, Width: width, Height: footerHeight},
 		timeline: timeline,
 		drawer:   drawer,

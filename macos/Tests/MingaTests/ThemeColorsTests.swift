@@ -149,17 +149,6 @@ struct ThemeColorsSlotMappingTests {
     @Test("Slot 0x26 maps to popupDescFg")
     @MainActor func popupDescFg() { #expect(applySlot(GUI_COLOR_POPUP_DESC_FG).popupDescFg == expectedColor()) }
 
-    // MARK: - Breadcrumb slots
-
-    @Test("Slot 0x27 maps to breadcrumbBg")
-    @MainActor func breadcrumbBg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_BG).breadcrumbBg == expectedColor()) }
-
-    @Test("Slot 0x28 maps to breadcrumbFg")
-    @MainActor func breadcrumbFg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_FG).breadcrumbFg == expectedColor()) }
-
-    @Test("Slot 0x29 maps to breadcrumbSeparatorFg")
-    @MainActor func breadcrumbSepFg() { #expect(applySlot(GUI_COLOR_BREADCRUMB_SEPARATOR_FG).breadcrumbSeparatorFg == expectedColor()) }
-
     // MARK: - Modeline / status bar slots
 
     @Test("Slot 0x30 maps to modelineBarBg")

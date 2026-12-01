@@ -322,6 +322,19 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_pane_file_identity(map()) :: iodata()
+  def encode_pane_file_identity(model), do: encode_pane_file_identity(model, :pane_file_identity, [])
+
+  @spec encode_pane_file_identity(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_pane_file_identity(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:flags | path], value, 255); <<value::8>> end).(Map.fetch!(model, :flags)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:basename | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :basename)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:directory | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :directory)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:qualifier | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :qualifier)),
+    ]
+  end
+
   @spec encode_hit_region(map()) :: iodata()
   def encode_hit_region(model), do: encode_hit_region(model, :hit_region, [])
 
@@ -965,6 +978,16 @@ defmodule Minga.Protocol.Encode do
     [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
   end
 
+  @spec encode_gui_window_content_file_identity(map()) :: iodata()
+  def encode_gui_window_content_file_identity(model), do: encode_gui_window_content_file_identity(model, :gui_window_content, [:file_identity])
+
+  @spec encode_gui_window_content_file_identity(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_content_file_identity(model, command, path) do
+    [
+      encode_pane_file_identity(Map.fetch!(model, :identity), command, [:identity | path]),
+    ]
+  end
+
   @spec encode_gui_status_bar_identity(map()) :: iodata()
   def encode_gui_status_bar_identity(model), do: encode_gui_status_bar_identity(model, :gui_status_bar, [:identity])
 
@@ -1315,6 +1338,16 @@ defmodule Minga.Protocol.Encode do
     [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
   end
 
+  @spec encode_gui_window_viewport_delta_file_identity(map()) :: iodata()
+  def encode_gui_window_viewport_delta_file_identity(model), do: encode_gui_window_viewport_delta_file_identity(model, :gui_window_viewport_delta, [:file_identity])
+
+  @spec encode_gui_window_viewport_delta_file_identity(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_viewport_delta_file_identity(model, command, path) do
+    [
+      encode_pane_file_identity(Map.fetch!(model, :identity), command, [:identity | path]),
+    ]
+  end
+
   @spec encode_gui_window_rows_delta_header(map()) :: iodata()
   def encode_gui_window_rows_delta_header(model), do: encode_gui_window_rows_delta_header(model, :gui_window_rows_delta, [:header])
 
@@ -1363,6 +1396,16 @@ defmodule Minga.Protocol.Encode do
     count = Enum.count(items)
     validate_uint!(command, path, count, 4294967295)
     [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_hidden_row_range(value, command, [index | path]) end)]
+  end
+
+  @spec encode_gui_window_rows_delta_file_identity(map()) :: iodata()
+  def encode_gui_window_rows_delta_file_identity(model), do: encode_gui_window_rows_delta_file_identity(model, :gui_window_rows_delta, [:file_identity])
+
+  @spec encode_gui_window_rows_delta_file_identity(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_window_rows_delta_file_identity(model, command, path) do
+    [
+      encode_pane_file_identity(Map.fetch!(model, :identity), command, [:identity | path]),
+    ]
   end
 
   @spec encode_gui_surface_layout_placements([term()]) :: iodata()
@@ -1584,16 +1627,6 @@ defmodule Minga.Protocol.Encode do
   defp encode_gui_theme(model, command, path) do
     [
       (fn value -> validate_uint!(command, [:color_count | path], value, 255); <<value::8>> end).(Map.fetch!(model, :color_count)),
-    ]
-  end
-
-  @spec encode_gui_breadcrumb(map()) :: iodata()
-  def encode_gui_breadcrumb(model), do: encode_gui_breadcrumb(model, :gui_breadcrumb, [])
-
-  @spec encode_gui_breadcrumb(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_breadcrumb(model, command, path) do
-    [
-      (fn items -> count = Enum.count(items); validate_uint!(command, [:segments | path], count, 255); [<<count::8>> | Enum.map(Stream.with_index(items), fn {value, index} -> (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [index | [:segments | path]], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(value) end)] end).(Map.fetch!(model, :segments)),
     ]
   end
 

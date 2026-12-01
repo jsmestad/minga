@@ -261,7 +261,7 @@ struct CommandDispatcherRoutingTests {
         dispatcher.dispatch(.guiSplitSeparators(
             borderColor: 0xAABBCC,
             verticals: [Wire.VerticalSeparator(col: 40, startRow: 0, endRow: 23)],
-            horizontals: [Wire.HorizontalSeparator(row: 12, col: 0, width: 80, filename: "stale.ex")]
+            horizontals: [Wire.HorizontalSeparator(row: 12, col: 0, width: 80)]
         ))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
@@ -1241,14 +1241,6 @@ struct CommandDispatcherRoutingTests {
         #expect(gui.statusBarState.activeToolName == "read_file")
         #expect(gui.statusBarState.backgroundSubagentCount == 2)
         #expect(gui.statusBarState.backgroundSubagentLabel == "session-2: tests")
-    }
-
-    @Test("guiBreadcrumb updates breadcrumbState")
-    @MainActor func guiBreadcrumbRouting() throws {
-        let (dispatcher, gui) = makeDispatcher()
-        dispatcher.applyForTesting(.guiBreadcrumb(segments: ["lib", "minga", "editor.ex"]))
-
-        #expect(gui.breadcrumbState.segments == ["lib", "minga", "editor.ex"])
     }
 
     @Test("guiPicker visible updates pickerState")

@@ -1,24 +1,24 @@
 # Screen: 150x36
-# Cursor: (7, 6) block
+# Cursor: (8, 6) block
 # Mode: normal
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 00│ Clarify the plan limit message  [storyboard.ex]
-01│    6 Clarify the plan limit message                                           3 defmodule UsageLimit do
-02│    5 Done · 1 file                                                            2   def label, do: "Rate limited"
-03│    4 ↩ Reply to Minga  q Close                                                1   def window, do: 45
-04│    3                                                                          4   def retry?, do: true
-05│    2                                                                          1 end
-06│    1 Unreviewed                                                               2
-07│    7                                                                            ~
-08│    1 Kept                                                                       ~
-09│    2   lib/storyboard.ex · 2 changes                                            ~
-10│    3                                                                            ~
-11│    4 Rejected                                                                   ~
-12│    5   lib/storyboard.ex · 1 change                                             ~
-13│    6                                                                            ~
-14│    7 Passt.                                                                     ~
-15│    8                                                                            ~
-16│      ~                                                                          ~
+01│
+02│    6 Clarify the plan limit message                                           3 defmodule UsageLimit do
+03│    5 Done · 1 file                                                            2   def label, do: "Rate limited"
+04│    4 ↩ Reply to Minga  q Close                                                1   def window, do: 45
+05│    3                                                                          4   def retry?, do: true
+06│    2                                                                          1 end
+07│    1 Unreviewed                                                               2
+08│    7                                                                            ~
+09│    1 Kept                                                                       ~
+10│    2   lib/storyboard.ex · 2 changes                                            ~
+11│    3                                                                            ~
+12│    4 Rejected                                                                   ~
+13│    5   lib/storyboard.ex · 1 change                                             ~
+14│    6                                                                            ~
+15│    7 Passt.                                                                     ~
+16│    8                                                                            ~
 17│      ~                                                                          ~
 18│      ~                                                                          ~
 19│      ~                                                                          ~
@@ -36,6 +36,6 @@
 31│      ~                                                                          ~
 32│      ~                                                                          ~
 33│      ~                                                                          ~
-34│NORMAL *minga-review* [RO] 7:1/15
+34│NORMAL *minga-review* [RO] 7:1/15                                                ~
 35│
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

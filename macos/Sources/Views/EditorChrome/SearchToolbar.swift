@@ -1,6 +1,6 @@
 /// Native SwiftUI find/replace toolbar for the editor.
 ///
-/// Positioned between the breadcrumb/context bar and the editor surface.
+/// Positioned directly above the editor surface.
 /// Design follows VS Code/Zed conventions: a compact horizontal bar with
 /// search field, match count, navigation buttons, toggle buttons for
 /// search options (case, whole word, regex), and an optional replace row.

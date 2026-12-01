@@ -96,6 +96,7 @@ final class EditorNSView: MTKView {
     /// redundant mouse move events.
     private var lastMoveRow: Int16 = -1
     private var lastMoveCol: Int16 = -1
+    private var lastPointerPoint: NSPoint?
 
     /// Gutter hover state used for fold chevron visibility and range highlight.
     private var isMouseInGutter: Bool = false
@@ -264,7 +265,8 @@ final class EditorNSView: MTKView {
 
     /// Stable virtual accessibility elements keyed by core, pane, and buffer lifetime.
     private var accessibilityPaneCache: [EditorAccessibilityIdentity: EditorPaneAccessibilityElement] = [:]
-    private let accessibilityFocusedElementSnapshot = AccessibilityFocusedElementSnapshot()
+    private var accessibilityFileLabelCache: [EditorAccessibilityIdentity: EditorFileLabelAccessibilityElement] = [:]
+    private let accessibilityElementsSnapshot = AccessibilityElementsSnapshot()
     private var accessibilityProjections: [EditorAccessibilityProjection] = []
     private var accessibilityProjectionKey: AccessibilityProjectionKey?
     private var lastAccessibilityIdentities: Set<EditorAccessibilityIdentity> = []
@@ -348,7 +350,8 @@ final class EditorNSView: MTKView {
         setDividerCursorState(.none)
         removeWindowObservers()
         focusPolicy.detach()
-        accessibilityFocusedElementSnapshot.write(nil)
+        accessibilityElementsSnapshot.writeFocus(nil)
+        accessibilityElementsSnapshot.writeLabels([])
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -681,6 +684,7 @@ final class EditorNSView: MTKView {
         cancelIMEComposition()
         lastMoveRow = -1
         lastMoveCol = -1
+        lastPointerPoint = nil
         isMouseInGutter = false
         gutterHoverWindowId = nil
         gutterHoverRowIndex = nil
@@ -904,6 +908,11 @@ final class EditorNSView: MTKView {
             textLayout: textLayout,
             connectionID: connectionID
         )
+        // A split can reserve this row under a stationary pointer. Nothing on it
+        // should retain the hover or link state of the former document row.
+        if dividerDragState == .none, let point = lastPointerPoint, fileLabel(at: point) != nil {
+            clearFileLabelPointerState()
+        }
         cancelIMECompositionIfTargetChanged()
         publishAccessibilityPresentationChanges()
         // A capsule the presented frame no longer draws there (opened at once, edited away) is no longer hovered.
@@ -1218,6 +1227,12 @@ final class EditorNSView: MTKView {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(windowDidMove),
+            name: NSWindow.didMoveNotification,
+            object: window
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(applicationActiveStateDidChange),
             name: NSApplication.didBecomeActiveNotification,
             object: NSApp
@@ -1265,6 +1280,7 @@ final class EditorNSView: MTKView {
             name: NSWindow.didMiniaturizeNotification,
             object: observedWindow
         )
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: observedWindow)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: NSApp)
         onFullScreenChanged?(false)
@@ -1286,6 +1302,10 @@ final class EditorNSView: MTKView {
     /// Notifies the AppKit focus owner that SwiftUI updated the hosted editor view.
     func swiftUIUpdateDidOccur() {
         focusPolicy.swiftUIUpdateDidOccur()
+    }
+
+    @objc private func windowDidMove(_ notification: Notification) {
+        if !accessibilityFileLabelCache.isEmpty { _ = updateAccessibilityFileLabels() }
     }
 
     @objc private func windowDidBecomeKey(_ notification: Notification) {
@@ -1776,6 +1796,9 @@ final class EditorNSView: MTKView {
         guard agentChatVisible != visible else { return }
         focusPolicy.agentOverlayVisibilityDidChange(visible)
         layer?.isOpaque = !visible
+        if visible, updateAccessibilityFileLabels() {
+            NSAccessibility.post(element: self, notification: .layoutChanged)
+        }
         if !visible {
             agentPromptPlacement = nil
             agentPromptPlacementOwner = nil
@@ -1950,6 +1973,11 @@ final class EditorNSView: MTKView {
     private func resendMotionForModifierChange(_ event: NSEvent) {
         let rawPoint = convert(event.locationInWindow, from: nil)
         guard bounds.contains(rawPoint) else { return }
+        lastPointerPoint = rawPoint
+        guard fileLabel(at: rawPoint) == nil else {
+            clearFileLabelPointerState()
+            return
+        }
         let (row, col) = cellPosition(from: event)
         encoder.send(.mouse(row: row, column: col, button: MOUSE_BUTTON_NONE, modifiers: KeyPressIdentity.modifierBits(from: event.modifierFlags), eventType: MOUSE_MOTION, clickCount: 1))
     }
@@ -1958,6 +1986,7 @@ final class EditorNSView: MTKView {
     /// (#2630). Driven by the BEAM's `set_link_cursor` command via the dispatcher.
     /// Uses the same guarded push/pop discipline as the split-divider cursor.
     func setLinkCursorActive(_ active: Bool) {
+        if active, let point = lastPointerPoint, fileLabel(at: point) != nil { return }
         guard linkCursorActive != active else { return }
         linkCursorActive = active
         if active {
@@ -2069,14 +2098,26 @@ final class EditorNSView: MTKView {
         focusPolicy.pointerReturnedToEditor()
 
         let point = convert(event.locationInWindow, from: nil)
+        let label = fileLabel(at: point)
         let diagnostics = dispatcher.guiState.diagnosticsDrawerState.drawer
-        if diagnostics.focused && diagnostics.offer != 0 {
+        // The drawer's focus isn't a hit region. A pane label hands keyboard
+        // focus back to the editor without dismissing the drawer.
+        if label == nil, diagnostics.focused, diagnostics.offer != 0 {
             consumeLeftGestureTail = true
             encoder.send(.diagnosticsDrawerAction(offer: diagnostics.offer, kind: 0, row: 0))
             return
         }
         if handleReviewRibbonPress(at: point, secondary: false) {
             consumeLeftGestureTail = true
+            return
+        }
+        if let label {
+            consumeLeftGestureTail = true
+            leftMouseDownPoint = nil
+            leftMouseDragStarted = false
+            clearFileLabelPointerState()
+            resetCursorBlink()
+            encoder.send(.focusWindow(windowID: label.windowID, generation: label.generation))
             return
         }
         if editorPresentation?.textLayout?.promptTransform == nil, beginScrollIndicatorDrag(at: point) {
@@ -2169,6 +2210,10 @@ final class EditorNSView: MTKView {
             consumeRightGestureTail = true
             return
         }
+        if fileLabel(at: point) != nil {
+            consumeRightGestureTail = true
+            return
+        }
         if let target = foldChevronTarget(at: point) {
             encoder.send(.actMenuTarget(.fold(windowID: target.windowID, generation: target.generation, sourceLine: target.line)))
             consumeRightGestureTail = true
@@ -2214,10 +2259,14 @@ final class EditorNSView: MTKView {
         consumeMiddleGestureTail = false
         middleMousePressActive = true
         focusPolicy.pointerReturnedToEditor()
+        let point = convert(event.locationInWindow, from: nil)
+        if fileLabel(at: point) != nil {
+            consumeMiddleGestureTail = true
+            return
+        }
         let (row, col) = cellPosition(from: event)
         let modifiers = KeyPressIdentity.modifierBits(from: event.modifierFlags)
         guard !sendPresentedText(event: event, button: MOUSE_BUTTON_MIDDLE, eventType: MOUSE_PRESS, clickCount: 1) else { return }
-        let point = convert(event.locationInWindow, from: nil)
         switch sendFoldMotionGutterPress(at: point, button: MOUSE_BUTTON_MIDDLE, modifiers: modifiers, clickCount: 1) {
         case .sent:
             break
@@ -2267,9 +2316,15 @@ final class EditorNSView: MTKView {
         if dispatcher.guiState.hoverPopupState.capturesPointer(at: event.locationInWindow, window: window) {
             // An AppKit tracking area still receives motion under a SwiftUI overlay.
             lastTextHover = nil
+            lastPointerPoint = nil
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+        lastPointerPoint = point
+        if fileLabel(at: point) != nil {
+            clearFileLabelPointerState()
+            return
+        }
         if editorPresentation?.textLayout?.promptTransform == nil {
             let divider = dividerHitState(at: point)
             let capsule = divider == .none ? editorPresentation?.geometry?.foldCapsuleHit(at: point) : nil
@@ -2289,6 +2344,7 @@ final class EditorNSView: MTKView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        lastPointerPoint = nil
         if dividerDragState == .none {
             setDividerCursorState(.none)
         }
@@ -2399,9 +2455,13 @@ final class EditorNSView: MTKView {
         // event mid-resize would hit-test in-flux geometry and re-establish the scroll
         // offset the resize discard just cleared.
         guard !inLiveResize else { return }
-        endFoldTransition()
         let startsGesture = event.hasPreciseScrollingDeltas && startsTrackpadGesture(event)
         let continuesPaneGesture = event.hasPreciseScrollingDeltas && !startsGesture && trackpadGesture?.windowId != nil
+        if !continuesPaneGesture, fileLabel(at: convert(event.locationInWindow, from: nil)) != nil {
+            if startsGesture, trackpadGesture != nil { resetSmoothScrollState() }
+            return
+        }
+        endFoldTransition()
         if !continuesPaneGesture, sendAgentPromptScroll(event) {
             if startsGesture, trackpadGesture != nil { resetSmoothScrollState() }
             return
@@ -4085,6 +4145,40 @@ final class EditorNSView: MTKView {
         }
     }
 
+    /// Label geometry comes from the frame on screen, without the text scroll transform.
+    private func fileLabel(at point: NSPoint) -> EditorAccessibilityIdentity? {
+        guard bounds.contains(point), let presentation = editorPresentation else { return nil }
+        for surface in presentation.snapshot.surfaces {
+            guard let (_, rect) = visibleFileLabel(for: surface, presentation: presentation), rect.contains(point) else { continue }
+            return fileLabelIdentity(for: surface)
+        }
+        return nil
+    }
+
+    private func visibleFileLabel(for surface: PresentedWindowSurface, presentation: VisibleEditorPresentation)
+        -> (PresentedFileLabel, CGRect)? {
+        guard !agentChatVisible, presentation.textLayout?.promptTransform == nil,
+              presentation.textLayout?.renderedWindowIDs.contains(surface.windowId) ?? true,
+              let label = surface.fileLabel else { return nil }
+        let rect = label.rect(cellWidth: cellWidth, rowPitch: effectiveCellHeight).intersection(bounds)
+        return rect.isNull || rect.isEmpty ? nil : (label, rect)
+    }
+
+    private func fileLabelIdentity(for surface: PresentedWindowSurface) -> EditorAccessibilityIdentity {
+        EditorAccessibilityIdentity(connectionID: dispatcher.connectionID,
+                                    windowID: surface.windowId, generation: surface.content.accessibilityGeneration)
+    }
+
+    private func clearFileLabelPointerState() {
+        lastTextHover = nil
+        lastMoveRow = -1
+        lastMoveCol = -1
+        setFoldCapsuleHover(nil)
+        if dividerDragState == .none { setDividerCursorState(.none) }
+        clearGutterHover()
+        setLinkCursorActive(false)
+    }
+
     private func hitRegion(at point: NSPoint, kind: GUIHitRegion.Kind) -> GUIHitRegion? {
         guard let snapshot = editorPresentationSnapshot else { return nil }
         let screenRow = Int(point.y / effectiveCellHeight)
@@ -4365,21 +4459,32 @@ private struct AccessibilityProjectionKey: Equatable {
     let cellHeight: CGFloat
 }
 
-/// Bridges the main-actor pane projection to AppKit's nonisolated focused-element getter.
-private final class AccessibilityFocusedElementSnapshot: @unchecked Sendable {
-    // @unchecked: EditorPaneAccessibilityElement is an NSAccessibilityElement subclass and not Sendable; `lock` guards every access to `element`.
+/// Bridges the main-actor projections to AppKit's nonisolated AX queries.
+private final class AccessibilityElementsSnapshot: @unchecked Sendable {
+    // @unchecked: NSAccessibilityElement subclasses are not Sendable; the lock guards their references.
     private let lock = Mutex(())
-    private var element: EditorPaneAccessibilityElement?
+    private var focused: EditorPaneAccessibilityElement?
+    private var labels: [(frame: CGRect, element: EditorFileLabelAccessibilityElement)] = []
 
-    func read() -> EditorPaneAccessibilityElement? {
-        // Copy through a local so the result is not a `sending` value; the element is not Sendable.
+    func readFocus() -> EditorPaneAccessibilityElement? {
+        // Copy through a local so the result is not a `sending` value.
         var current: EditorPaneAccessibilityElement?
-        lock.withLock { _ in current = element }
+        lock.withLock { _ in current = focused }
         return current
     }
 
-    func write(_ element: EditorPaneAccessibilityElement?) {
-        lock.withLock { _ in self.element = element }
+    func writeFocus(_ element: EditorPaneAccessibilityElement?) {
+        lock.withLock { _ in focused = element }
+    }
+
+    func label(at point: CGPoint) -> EditorFileLabelAccessibilityElement? {
+        var result: EditorFileLabelAccessibilityElement?
+        lock.withLock { _ in result = labels.first(where: { $0.frame.contains(point) })?.element }
+        return result
+    }
+
+    func writeLabels(_ labels: [(frame: CGRect, element: EditorFileLabelAccessibilityElement)]) {
+        lock.withLock { _ in self.labels = labels }
     }
 }
 
@@ -4413,11 +4518,23 @@ extension EditorNSView {
     }
 
     override func accessibilityChildren() -> [Any]? {
-        accessibilityPaneElements()
+        let panes = accessibilityPaneElements()
+        _ = updateAccessibilityFileLabels()
+        var children: [Any] = []
+        for pane in panes {
+            if let label = accessibilityFileLabelCache[pane.identity] { children.append(label) }
+            children.append(pane)
+        }
+        return children
+    }
+
+    nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        if let label = accessibilityElementsSnapshot.label(at: point) { return label }
+        return super.accessibilityHitTest(point)
     }
 
     nonisolated override var accessibilityFocusedUIElement: Any? {
-        accessibilityFocusedElementSnapshot.read()
+        accessibilityElementsSnapshot.readFocus()
     }
 
     override func isAccessibilityElement() -> Bool {
@@ -4452,6 +4569,43 @@ extension EditorNSView {
               focusPolicy.requestAccessibilityFocus() else { return }
         refreshAccessibilityNativeFocus()
         encoder.send(.focusWindow(windowID: identity.windowID, generation: identity.generation))
+    }
+
+    private func updateAccessibilityFileLabels() -> Bool {
+        var shown: Set<EditorAccessibilityIdentity> = []
+        var hitFrames: [(CGRect, EditorFileLabelAccessibilityElement)] = []
+        var changed = false
+        if let presentation = editorPresentation {
+            for surface in presentation.snapshot.surfaces {
+                guard let (label, rect) = visibleFileLabel(for: surface, presentation: presentation) else { continue }
+                let identity = fileLabelIdentity(for: surface)
+                shown.insert(identity)
+                let element: EditorFileLabelAccessibilityElement
+                if let existing = accessibilityFileLabelCache[identity] {
+                    element = existing
+                } else {
+                    element = EditorFileLabelAccessibilityElement(parent: self, identity: identity) { [weak self] in
+                        guard let self, self.accessibilityFileLabelCache[identity] != nil,
+                              let presentation = self.editorPresentation,
+                              let pane = presentation.snapshot.surface(for: identity.windowID),
+                              self.fileLabelIdentity(for: pane) == identity,
+                              self.visibleFileLabel(for: pane, presentation: presentation) != nil else { return }
+                        self.requestAccessibilityFocus(for: identity)
+                    }
+                    accessibilityFileLabelCache[identity] = element
+                    changed = true
+                }
+                let frame = accessibilityScreenRect(for: rect)
+                hitFrames.append((frame, element))
+                changed = element.update(label: label.identity, frame: frame) || changed
+            }
+        }
+        for identity in accessibilityFileLabelCache.keys where !shown.contains(identity) {
+            accessibilityFileLabelCache.removeValue(forKey: identity)?.setAccessibilityEnabled(false)
+            changed = true
+        }
+        accessibilityElementsSnapshot.writeLabels(hitFrames)
+        return changed
     }
 
     func nativeApplicationFocusDidSettle() {
@@ -4538,17 +4692,17 @@ extension EditorNSView {
         for element in accessibilityPaneCache.values {
             element.updateNativeKeyboardFocus(false)
         }
-        accessibilityFocusedElementSnapshot.write(nil)
+        accessibilityElementsSnapshot.writeFocus(nil)
     }
 
     private func updateAccessibilityFocusedElement(_ paneElements: [EditorPaneAccessibilityElement]) {
         guard accessibilityHasNativeKeyboardFocus,
               let activeIdentity = accessibilityProjections.first(where: \.isActivePane)?.identity
         else {
-            accessibilityFocusedElementSnapshot.write(nil)
+            accessibilityElementsSnapshot.writeFocus(nil)
             return
         }
-        accessibilityFocusedElementSnapshot.write(
+        accessibilityElementsSnapshot.writeFocus(
             paneElements.first(where: { $0.identity == activeIdentity })
         )
     }
@@ -4557,10 +4711,13 @@ extension EditorNSView {
         for element in accessibilityPaneCache.values {
             element.invalidate()
         }
+        for label in accessibilityFileLabelCache.values { label.setAccessibilityEnabled(false) }
+        accessibilityFileLabelCache.removeAll(keepingCapacity: true)
         accessibilityPaneCache.removeAll(keepingCapacity: true)
         accessibilityProjections.removeAll(keepingCapacity: true)
         accessibilityProjectionKey = nil
-        accessibilityFocusedElementSnapshot.write(nil)
+        accessibilityElementsSnapshot.writeFocus(nil)
+        accessibilityElementsSnapshot.writeLabels([])
         lastAccessibilityIdentities.removeAll(keepingCapacity: true)
         lastAccessibilitySelections.removeAll(keepingCapacity: true)
         lastAccessibilityActiveIdentity = nil
@@ -4571,7 +4728,8 @@ extension EditorNSView {
         let projections = accessibilityProjections
         let paneElements = accessibilityPaneElements()
         let identities = Set(projections.map(\.identity))
-        if identities != lastAccessibilityIdentities {
+        let labelsChanged = updateAccessibilityFileLabels()
+        if identities != lastAccessibilityIdentities || labelsChanged {
             lastAccessibilityIdentities = identities
             NSAccessibility.post(element: self, notification: .layoutChanged)
         }

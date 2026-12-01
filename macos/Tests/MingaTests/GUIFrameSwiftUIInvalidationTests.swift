@@ -930,7 +930,7 @@ struct GUIFrameSwiftUIInvalidationTests {
             ]),
             ("TabBarState", "Sources/Views/EditorChrome/TabBarState.swift", []),
             ("WorkspaceState", "Sources/Views/EditorChrome/WorkspaceState.swift", []),
-            ("BreadcrumbState", "Sources/Views/EditorChrome/BreadcrumbBar.swift", []),
+            ("TasksDrawerState", "Sources/Views/EditorChrome/TasksDrawerState.swift", []),
             ("FileTreeState", "Sources/Views/Sidebar/FileTreeState.swift", [
                 "@ObservationIgnored private let localPresentationStore: LocalPresentationStore",
             ]),

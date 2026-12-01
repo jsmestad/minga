@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 68
+  def protocol_version, do: 69
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -178,8 +178,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_completion, do: 0x73
   @spec gui_theme() :: non_neg_integer()
   def gui_theme, do: 0x74
-  @spec gui_breadcrumb() :: non_neg_integer()
-  def gui_breadcrumb, do: 0x75
   @spec gui_status_bar() :: non_neg_integer()
   def gui_status_bar, do: 0x76
   @spec gui_picker() :: non_neg_integer()

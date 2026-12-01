@@ -23,6 +23,8 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.TabWorkflow
+  alias MingaEditor.State.BufferLifecycle
+  alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Tab
@@ -57,7 +59,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     old_buffer = state.workspace.buffers.active
     state = ShellWorkflow.ensure_available(state)
     context = Keyword.get(opts, :context, state.buffer_lifecycle.buffer_add_context)
-    metadata = prepare_buffer_metadata(state, pid, context)
+    {metadata, identity} = prepare_buffer_metadata(state, pid, context)
     {transitioned, result} = EditorState.register_buffer(state, pid, context)
 
     {runtime, workspace} =
@@ -69,7 +71,9 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       )
 
     transitioned =
-      EditorState.install_buffer_shell_transition(transitioned, runtime, workspace)
+      transitioned
+      |> EditorState.install_buffer_shell_transition(runtime, workspace)
+      |> EditorState.record_buffer_identity(pid, identity)
 
     next_state =
       state
@@ -81,7 +85,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
     case result do
       :already_registered -> next_state
-      {:monitor, monitored_pid} -> monitor_buffer(next_state, monitored_pid)
+      {:monitor, monitored_pid} -> record_monitor(next_state, monitored_pid)
     end
   end
 
@@ -394,27 +398,39 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @doc "Creates one Editor-owned monitor and records its correlation reference."
   @spec monitor_buffer(state(), pid() | term()) :: state()
   def monitor_buffer(%EditorState{} = state, pid) when is_pid(pid) do
-    if Map.has_key?(state.buffer_lifecycle.buffer_monitors, pid) do
-      state
-    else
-      %{
-        state
-        | buffer_lifecycle:
-            MingaEditor.State.BufferLifecycle.record_monitor(
-              state.buffer_lifecycle,
-              pid,
-              Process.monitor(pid)
-            )
-      }
-    end
+    state |> record_monitor(pid) |> ensure_file_identity(pid)
   end
 
   def monitor_buffer(%EditorState{} = state, _pid), do: state
+
+  @spec ensure_file_identity(state(), pid()) :: state()
+  defp ensure_file_identity(state, pid) do
+    if FileIdentities.recorded?(state.buffer_lifecycle.file_identities, pid) do
+      state
+    else
+      {_path, _label, identity} = prepare_buffer_identity(state, pid)
+
+      EditorState.record_buffer_identity(state, pid, identity)
+    end
+  end
 
   @doc "Creates Editor-owned monitors for every untracked buffer pid."
   @spec monitor_buffers(state(), [pid()]) :: state()
   def monitor_buffers(%EditorState{} = state, pids) when is_list(pids) do
     Enum.reduce(pids, state, &monitor_buffer(&2, &1))
+  end
+
+  @doc "Refreshes a changed path from live buffer metadata, never adding an unowned buffer."
+  @spec refresh_file_identity(state(), pid(), String.t() | nil) :: state()
+  def refresh_file_identity(%EditorState{buffer_lifecycle: lifecycle} = state, pid, path) do
+    identities = lifecycle.file_identities
+
+    if FileIdentities.recorded?(identities, pid) and FileIdentities.path(identities, pid) != path do
+      {_path, _label, identity} = prepare_buffer_identity(state, pid)
+      EditorState.record_buffer_identity(state, pid, identity)
+    else
+      state
+    end
   end
 
   @spec buffer_inventory(state()) :: [pid()]
@@ -772,6 +788,18 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell)}
   end
 
+  @spec record_monitor(state(), pid()) :: state()
+  defp record_monitor(%EditorState{} = state, pid) do
+    if BufferLifecycle.monitored?(state.buffer_lifecycle, pid) do
+      state
+    else
+      lifecycle =
+        BufferLifecycle.record_monitor(state.buffer_lifecycle, pid, Process.monitor(pid))
+
+      %{state | buffer_lifecycle: lifecycle}
+    end
+  end
+
   @spec release_buffer_monitor(state(), pid()) :: state()
   defp release_buffer_monitor(%EditorState{} = state, buffer_pid) do
     case Map.get(state.buffer_lifecycle.buffer_monitors, buffer_pid) do
@@ -865,15 +893,72 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           state(),
           pid(),
           MingaEditor.Shell.buffer_add_context()
-        ) :: BufferMetadata.t()
+        ) :: {BufferMetadata.t(), FileIdentities.source() | nil}
   defp prepare_buffer_metadata(%EditorState{} = state, buffer_pid, context) do
-    path = live_buffer_path(buffer_pid)
-    label = live_buffer_label(buffer_pid, path)
+    {path, label, identity} = prepare_buffer_identity(state, buffer_pid)
 
     file_ref =
-      BufferFileIdentity.file_ref(buffer_pid, path, state.workspace.file_tree.project_root, label)
+      case identity do
+        {:local, %{path: normalized_path}} ->
+          BufferFileIdentity.file_ref(
+            buffer_pid,
+            normalized_path,
+            state.workspace.file_tree.project_root,
+            label
+          )
 
-    BufferMetadata.new(buffer_pid, context, label, path, file_ref)
+        _named_or_unavailable ->
+          FileRef.from_buffer(buffer_pid, label)
+      end
+
+    {BufferMetadata.new(buffer_pid, context, label, path, file_ref), identity}
+  end
+
+  @spec prepare_buffer_identity(state(), pid()) ::
+          {String.t() | nil, String.t(), FileIdentities.source() | nil}
+  defp prepare_buffer_identity(state, buffer_pid) do
+    path = Buffer.file_path(buffer_pid)
+    label = live_buffer_label(buffer_pid, path)
+
+    identity =
+      if is_binary(path) and local_storage?(buffer_pid) do
+        root = SessionState.project_root(state.workspace)
+        {:local, local_file_identity(buffer_pid, path, root)}
+      else
+        {:named, label, path}
+      end
+
+    {path, label, identity}
+  catch
+    :exit, _reason -> {nil, "[dead]", nil}
+  end
+
+  @spec local_file_identity(pid(), String.t(), String.t() | nil) :: FileIdentities.local_file()
+  defp local_file_identity(buffer_pid, path, root) do
+    path = if root, do: Path.expand(path, root), else: Path.expand(path)
+
+    key =
+      case Buffer.file_identities(buffer_pid) do
+        [registered] -> registered
+        _unregistered -> Buffer.file_identity(path)
+      end
+
+    basename = Path.basename(path)
+
+    # Align directory aliases with the physical project root without following
+    # the final component: it is the spelling the user opened.
+    visit =
+      if key == path,
+        do: path,
+        else: Path.join(Buffer.file_identity(Path.dirname(path)), basename)
+
+    root_paths = if root, do: {root, Buffer.file_identity(root)}
+    %{key: key, path: path, visit: visit, basename: basename, root_paths: root_paths}
+  end
+
+  @spec local_storage?(pid()) :: boolean()
+  defp local_storage?(buffer_pid) do
+    node(buffer_pid) == node() and Buffer.storage(buffer_pid) == :local
   end
 
   @spec live_buffer_path(pid()) :: String.t() | nil
@@ -890,8 +975,6 @@ defmodule MingaEditor.Handlers.BufferRegistry do
       _missing when is_binary(path) -> Path.basename(path)
       _missing -> "[no file]"
     end
-  catch
-    :exit, _reason -> "[dead]"
   end
 
   @spec find_file_tab_by_live_path(TabBar.t(), non_neg_integer(), String.t()) :: Tab.t() | nil

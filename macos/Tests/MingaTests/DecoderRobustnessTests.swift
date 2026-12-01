@@ -638,15 +638,14 @@ struct DecoderEdgeCaseTests {
         #expect(slots.isEmpty)
     }
 
-    @Test("gui_breadcrumb with zero segments succeeds")
-    func zeroSegmentBreadcrumb() throws {
-        let data = Data([OP_GUI_BREADCRUMB, 0])
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == 2)
-        guard case .guiBreadcrumb(let segments) = cmd else {
-            Issue.record("Expected .guiBreadcrumb"); return
+    @Test("Retired file breadcrumb opcode is unknown")
+    func retiredFileBreadcrumbOpcode() throws {
+        do {
+            _ = try decodeCommand(data: Data([0x75, 0]), offset: 0)
+            Issue.record("Expected unknownOpcode for retired render opcode 0x75")
+        } catch ProtocolDecodeError.unknownOpcode(let opcode) {
+            #expect(opcode == 0x75)
         }
-        #expect(segments.isEmpty)
     }
 
     @Test("gui_window_content rejects an impossible u32 row count")

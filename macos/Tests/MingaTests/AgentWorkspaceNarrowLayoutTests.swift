@@ -44,21 +44,25 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(minimumWidth(EditTimelineView(state: gui.editTimelineState, sendAction: nil)) <= pane)
     }
 
-    @Test("Only the file editor reserves space for breadcrumbs")
-    func breadcrumbsDoNotConsumeChatHeight() {
+    @Test("The editor regains the search toolbar's height when search closes")
+    func editorReclaimsSearchToolbarHeight() {
         let gui = agentWorkspaceGUI()
         let windowWidth: CGFloat = 900
-        gui.breadcrumbState.update(segments: ["lib", "editor.ex"])
         let chatHeight = editorColumnSize(gui, windowWidth: windowWidth).height
 
         gui.agentChatState.hide()
-        let editorWithPath = editorColumnSize(gui, windowWidth: windowWidth).height
-        gui.breadcrumbState.hide()
-        let editorWithoutPath = editorColumnSize(gui, windowWidth: windowWidth).height
+        let restingHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: true, matchCount: 1, currentIndex: 1, flags: 0,
+                               query: "editor", sessionID: 1, acknowledgedEditSeq: 0)
+        let searchHeight = editorColumnSize(gui, windowWidth: windowWidth).height
+        gui.searchState.update(active: false, matchCount: 0, currentIndex: 0, flags: 0,
+                               query: "", sessionID: 1, acknowledgedEditSeq: 0)
+        let restoredHeight = editorColumnSize(gui, windowWidth: windowWidth).height
 
-        #expect(editorWithPath > 0)
-        #expect(editorWithPath < editorWithoutPath)
-        #expect(chatHeight == editorWithoutPath)
+        #expect(searchHeight > 0)
+        #expect(searchHeight < restingHeight)
+        #expect(restoredHeight == restingHeight)
+        #expect(chatHeight == restingHeight)
     }
 
     @Test("A wide workspace header keeps its ideal width up to 280 points")

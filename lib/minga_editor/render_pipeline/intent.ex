@@ -36,12 +36,14 @@ defmodule MingaEditor.RenderPipeline.Intent do
     search =
       Search.render_snapshot(state.workspace.search, active_buffer, active_cursor(active_buffer))
 
+    workspace =
+      state.workspace
+      |> WorkspaceIntent.from_workspace(search, state.buffer_lifecycle.file_identities)
+      |> WorkspaceIntent.with_subagent_peek(SubagentPeekBuilder.capture(state))
+
     %__MODULE__{
-      frame: FrameIntent.from_editor_state(state),
-      workspace:
-        state.workspace
-        |> WorkspaceIntent.from_workspace(search)
-        |> WorkspaceIntent.with_subagent_peek(SubagentPeekBuilder.capture(state)),
+      frame: FrameIntent.from_editor_state(state, workspace.file_identities),
+      workspace: workspace,
       windows:
         Map.new(windows.map, fn {id, window} ->
           {id, WindowIntent.from_window(window, HighlightSync.fold_ranges(state, window))}

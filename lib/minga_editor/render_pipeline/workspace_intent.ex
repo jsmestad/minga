@@ -9,6 +9,9 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
   alias MingaEditor.Agent.UIState.TranscriptProjection
   alias MingaEditor.RenderModel.UI.AgentChatResident
   alias MingaEditor.Session.State, as: SessionState
+  alias MingaEditor.State.BufferLifecycle.FileIdentities
+  alias MingaEditor.State.Windows
+  alias MingaEditor.WindowTree
 
   @fields [
     :buffers,
@@ -27,7 +30,7 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
   ]
 
   @enforce_keys @fields
-  defstruct @fields ++ [subagent_peek: nil, peek_transcript: nil]
+  defstruct @fields ++ [subagent_peek: nil, peek_transcript: nil, file_identities: %{}]
 
   @type t :: %__MODULE__{
           buffers: term(),
@@ -44,14 +47,26 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
           agent_transcript: agent_transcript(),
           agent_transcript_lines: non_neg_integer(),
           subagent_peek: Minga.RenderModel.UI.SubagentPeek.t() | nil,
-          peek_transcript: agent_transcript()
+          peek_transcript: agent_transcript(),
+          file_identities: file_identities()
         }
 
   @type agent_transcript ::
           {:source, TranscriptProjection.t()} | AgentChatResident.t() | nil
 
+  @type file_identities :: %{optional(pid()) => FileIdentities.identity()}
+
   @spec from_workspace(SessionState.t(), MingaEditor.State.Search.Projection.t()) :: t()
-  def from_workspace(%SessionState{} = workspace, %MingaEditor.State.Search.Projection{} = search) do
+  @spec from_workspace(
+          SessionState.t(),
+          MingaEditor.State.Search.Projection.t(),
+          FileIdentities.t()
+        ) :: t()
+  def from_workspace(
+        %SessionState{} = workspace,
+        %MingaEditor.State.Search.Projection{} = search,
+        %FileIdentities{} = identities \\ %FileIdentities{}
+      ) do
     %__MODULE__{
       buffers: workspace.buffers,
       file_tree: SessionState.file_tree_state(workspace),
@@ -65,8 +80,33 @@ defmodule MingaEditor.RenderPipeline.WorkspaceIntent do
       keymap_scope: workspace.keymap_scope,
       launchpad: workspace.launchpad,
       agent_transcript: {:source, workspace.agent_ui.panel.transcript},
-      agent_transcript_lines: TranscriptProjection.line_count(workspace.agent_ui.panel.transcript)
+      agent_transcript_lines:
+        TranscriptProjection.line_count(workspace.agent_ui.panel.transcript),
+      file_identities: displayed_file_identities(workspace, identities)
     }
+  end
+
+  @spec displayed_file_identities(SessionState.t(), FileIdentities.t()) :: file_identities()
+  defp displayed_file_identities(_workspace, %FileIdentities{by_pid: sources})
+       when map_size(sources) == 0,
+       do: %{}
+
+  defp displayed_file_identities(%SessionState{windows: windows} = workspace, identities) do
+    root = SessionState.project_root(workspace)
+    leaves = if windows.tree, do: WindowTree.leaves(windows.tree), else: []
+
+    Enum.reduce([windows.active | leaves], %{}, fn id, projected ->
+      case Windows.fetch(windows, id) do
+        {:ok, %{content: {:buffer, pid}}} when not is_map_key(projected, pid) ->
+          case FileIdentities.resolve(identities, pid, root) do
+            nil -> projected
+            identity -> Map.put(projected, pid, identity)
+          end
+
+        _non_buffer_or_already_projected ->
+          projected
+      end
+    end)
   end
 
   @doc "Returns the Editor projection this intent was built from, or nil after packing."

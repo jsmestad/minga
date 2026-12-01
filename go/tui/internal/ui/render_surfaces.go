@@ -179,8 +179,20 @@ func (m Model) overlayCandidates() []overlayCandidate {
 			}
 			return m.renderSignature(sig, rect.Width, rect.Height)
 		}),
-		m.candidate(surfaceIDFloatPopup, floatOK && float.Visible, func() []string { return m.renderFloat(float) }),
-		m.candidate(surfaceIDBottomPanel, bottomOK && bottom.Visible, func() []string { return m.renderBottomPanel(bottom) }),
+		m.candidate(surfaceIDFloatPopup, floatOK && float.Visible, func() []string {
+			rect, _ := m.surfaceScreenRect(surfaceIDFloatPopup)
+			if rect.Width == 0 {
+				return nil
+			}
+			return m.renderFloat(float, rect.Width)
+		}),
+		m.candidate(surfaceIDBottomPanel, bottomOK && bottom.Visible, func() []string {
+			rect, _ := m.surfaceScreenRect(surfaceIDBottomPanel)
+			if rect.Width == 0 {
+				return nil
+			}
+			return m.renderBottomPanel(bottom, rect.Width)
+		}),
 		m.candidate(surfaceIDExtensionPanel, extOK && visiblePanelCount(ext) > 0, func() []string { return m.renderExtensionPanels(ext) }),
 		m.candidate(surfaceIDObservatory, obsOK && obs.Visible, func() []string { return m.renderObservatory(obs) }),
 		m.candidate(surfaceIDNotifications, notesOK && notes.Visible && len(notes.Items) > 0, func() []string { return m.renderNotifications(notes) }),
@@ -429,26 +441,25 @@ func (m Model) renderSignature(sig protocol.SignatureHelp, width, height int) []
 	return lines
 }
 
-func (m Model) renderFloat(float protocol.FloatPopup) []string {
-	style := m.panelStyle()
+func (m Model) renderFloat(float protocol.FloatPopup, width int) []string {
+	style := m.panelStyle().Width(width)
 	title := float.Title
 	if title == "" {
 		title = "Popup"
 	}
-	lines := []string{style.Bold(true).Foreground(m.palette().Accent()).Render(fit(title, m.width))}
+	lines := []string{style.Bold(true).Foreground(m.palette().Accent()).Render(fit(title, width))}
 	for _, line := range float.Lines[:min(len(float.Lines), max(m.maxOverlayHeight()-1, 0))] {
-		lines = append(lines, style.Render(fit(line, m.width)))
+		lines = append(lines, style.Render(fit(line, width)))
 	}
 	return lines
 }
 
-func (m Model) renderBottomPanel(panel protocol.BottomPanel) []string {
+func (m Model) renderBottomPanel(panel protocol.BottomPanel, width int) []string {
 	title := "Panel"
 	if len(panel.Tabs) > int(panel.ActiveTab) {
 		title = panel.Tabs[panel.ActiveTab].Name
 	}
 	messages := m.visibleBottomPanelMessages(panel)
-	width := max(m.width, 1)
 	height := m.bottomPanelHeight(panel)
 	p := m.palette()
 	headerLeft := fmt.Sprintf(" %s", title)

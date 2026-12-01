@@ -113,6 +113,75 @@ defmodule Minga.Frontend.Adapter.GUITest do
              ]
     end
 
+    test "focus-only identity updates never schedule a store reload in either row mode" do
+      rows = [row(0, "same text", 1)]
+      {:ok, no_splices} = RowDelta.new(1, 1, [])
+
+      for window <- [window(rows), resident_window(rows)] do
+        window = %{window | file_identity: split_identity()}
+
+        %{metal_commands: [<<0x80, _::binary>>], caches: caches} =
+          GUI.encode(render_model(window), Caches.new())
+
+        caches = Caches.acknowledge_pending_window_deltas(caches)
+        focused = %{window | file_identity: %{window.file_identity | focused: true}}
+
+        focused =
+          if focused.row_store_mode == :windowed,
+            do: focused,
+            else: %{focused | rows: [], row_delta: no_splices}
+
+        %{metal_commands: [<<0xA2, _count, sections::binary>>], caches: first} =
+          GUI.encode(render_model(focused), caches)
+
+        assert <<7, _::binary>> = section_payload(sections, 0x0E)
+        assert <<1::32, 1::32, 0::32>> = section_payload(sections, 0x0B)
+
+        # An unacknowledged label update may be superseded; resend the current label,
+        # not the document. Acknowledging it admits ordinary A0 keepalives again.
+        %{metal_commands: [<<0xA2, _count, ^sections::binary>>], caches: second} =
+          GUI.encode(render_model(focused), first)
+
+        caches = Caches.acknowledge_pending_window_deltas(second)
+
+        assert %{metal_commands: [<<0xA0, _::binary>>]} =
+                 GUI.encode(render_model(focused), caches)
+
+        cleared = %{focused | file_identity: nil}
+
+        assert %{metal_commands: [<<0xA2, _count, clear_sections::binary>>]} =
+                 GUI.encode(render_model(cleared), caches)
+
+        assert <<0, 0::16, 0::16, 0::16>> = section_payload(clear_sections, 0x0E)
+      end
+    end
+
+    test "A1 updates a changed identity and omits it once acknowledged" do
+      row0 = row(0, "zero", 1)
+      row1 = row(1, "one", 2)
+      row2 = row(2, "two", 3)
+      window = %{window([row0]) | file_identity: split_identity()}
+      first = GUI.encode(render_model(window), Caches.new())
+      caches = Caches.acknowledge_pending_window_deltas(first.caches)
+
+      focused = %{
+        window
+        | rows: [row0, row1],
+          file_identity: %{window.file_identity | focused: true}
+      }
+
+      assert %{metal_commands: [<<0xA1, _count, sections::binary>>], caches: caches} =
+               GUI.encode(render_model(focused), caches)
+
+      assert <<7, _::binary>> = section_payload(sections, 0x0E)
+      caches = Caches.acknowledge_pending_window_deltas(caches)
+
+      assert %{metal_commands: [<<0xA1, _count, sections::binary>>]} =
+               GUI.encode(render_model(%{focused | rows: [row1, row2]}), caches)
+
+      assert section_payload(sections, 0x0E) == nil
+    end
+
     test "sends viewport delta when row order changes without mutating retained rows" do
       row0 = %Row{
         row_id: Row.stable_id(:normal, 0),
@@ -437,6 +506,17 @@ defmodule Minga.Frontend.Adapter.GUITest do
 
   defp render_model(window),
     do: RenderModel.new([window], %RenderModel.UI{}, Cursor.new(0, 0, :block))
+
+  defp split_identity do
+    %{
+      basename: "index.ex",
+      directory: "apps/api/lib",
+      qualifier: "api/lib",
+      focused: false,
+      modified: true,
+      label_visible: true
+    }
+  end
 
   defp window(rows) do
     %Window{

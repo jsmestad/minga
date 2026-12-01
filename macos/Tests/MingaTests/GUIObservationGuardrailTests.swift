@@ -31,7 +31,6 @@ struct GUIObservationGuardrailTests {
         "Sources/Views/Agent/AgentQueueState.swift#AgentQueueState": "protocol presentation owner",
         "Sources/Views/Agent/SubagentPeekView.swift#SubagentPeekState": "protocol presentation owner",
         "Sources/Views/EditorChrome/BottomPanelState.swift#BottomPanelState": "protocol presentation owner",
-        "Sources/Views/EditorChrome/BreadcrumbBar.swift#BreadcrumbState": "protocol presentation owner",
         "Sources/Views/EditorChrome/DiagnosticsDrawerState.swift#DiagnosticsDrawerState": "protocol presentation owner",
         "Sources/Views/EditorChrome/EmptyStateState.swift#EmptyStateState": "protocol presentation owner",
         "Sources/Views/EditorChrome/FeedbackState.swift#FeedbackState": "protocol presentation owner",

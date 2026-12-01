@@ -9,7 +9,6 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.SubagentPeekEncoder
   alias Minga.Frontend.Adapter.GUI.SubagentPeekTranscriptEncoder
   alias Minga.Frontend.Adapter.GUI.BottomPanelEncoder
-  alias Minga.Frontend.Adapter.GUI.BreadcrumbEncoder
   alias Minga.Frontend.Adapter.GUI.Caches
   alias Minga.Frontend.Adapter.GUI.CompletionEncoder
   alias Minga.Frontend.Adapter.GUI.ConfigStateEncoder
@@ -50,7 +49,6 @@ defmodule Minga.Frontend.Adapter.GUI do
   # Each encoder exposes encode/2 that returns {binary(), Caches.t()}.
   @component_encoders [
     {:theme, ThemeEncoder},
-    {:breadcrumb, BreadcrumbEncoder},
     {:which_key, WhichKeyEncoder},
     {:focus_owner, FocusOwnerEncoder},
     {:notifications, NotificationsEncoder},
@@ -181,6 +179,9 @@ defmodule Minga.Frontend.Adapter.GUI do
     content_fp = window_content_fingerprint(window)
     overlay_fp = window_overlay_fingerprint(window)
 
+    {file_identity_update, caches} =
+      Caches.prepare_file_identity(caches, window.window_id, window.file_identity)
+
     {retain_gutter?, authored_change, caches} =
       Caches.prepare_gutter(caches, window.window_id, window.gutter, window.full_refresh)
 
@@ -207,6 +208,7 @@ defmodule Minga.Frontend.Adapter.GUI do
       previous_content_epoch: previous_content_epoch,
       previous_row_keys: previous_row_keys,
       previous_rows: previous_rows,
+      file_identity_update: file_identity_update,
       delta_pending?: MapSet.member?(caches.pending_window_delta_ids, window.window_id)
     }
 
@@ -255,11 +257,12 @@ defmodule Minga.Frontend.Adapter.GUI do
          %{
            content_fp: content_fp,
            previous_content_fp: previous_content_fp,
-           previous_content_epoch: previous_content_epoch
+           previous_content_epoch: previous_content_epoch,
+           file_identity_update: identity
          } = change
        )
-       when previous_content_fp != content_fp and previous_content_epoch == window.content_epoch and
-              not window.full_refresh do
+       when previous_content_epoch == window.content_epoch and not window.full_refresh and
+              (previous_content_fp != content_fp or identity == :replace) do
     encode_delta_window_change(window, cmds, caches, change)
   end
 
@@ -267,9 +270,13 @@ defmodule Minga.Frontend.Adapter.GUI do
          %RenderModel.Window{} = window,
          cmds,
          %Caches{} = caches,
-         %{content_fp: content_fp, previous_content_fp: previous_content_fp} = change
+         %{
+           content_fp: content_fp,
+           previous_content_fp: previous_content_fp,
+           file_identity_update: identity
+         } = change
        )
-       when previous_content_fp != content_fp do
+       when previous_content_fp != content_fp or identity == :replace do
     encode_full_window_change(window, cmds, caches, change)
   end
 
@@ -339,31 +346,74 @@ defmodule Minga.Frontend.Adapter.GUI do
            content_fp: content_fp,
            overlay_fp: overlay_fp,
            previous_row_keys: previous_row_keys,
-           previous_rows: previous_rows
+           previous_rows: previous_rows,
+           file_identity_update: identity
          }
        ) do
-    previous_hashes = Map.new(previous_row_keys)
-
-    {delta, _has_refs?} =
-      case window.row_delta do
+    {delta, caches} =
+      case identity_only_row_delta(window, identity, previous_rows) do
         %RowDelta{} = row_delta ->
-          WindowEncoder.encode_rows_delta(window, row_delta, previous_hashes)
+          # This A2 replaces pane metadata but leaves the base store intact. Do not
+          # replace the row reference cache or schedule a row snapshot for it.
+          {delta, _has_refs?} = WindowEncoder.encode_rows_delta(window, row_delta, %{}, identity)
+          {delta, put_window_fingerprints(caches, window.window_id, content_fp, overlay_fp, nil)}
 
         nil ->
-          if viewport_delta?(window.rows, previous_hashes) do
-            WindowEncoder.encode_viewport_delta(window, previous_hashes)
-          else
-            row_delta = RowDelta.from_snapshots(previous_rows, window.rows)
-            WindowEncoder.encode_rows_delta(window, row_delta, previous_hashes)
-          end
+          previous_hashes = Map.new(previous_row_keys)
+
+          {delta, _has_refs?} =
+            encode_row_change(window, previous_rows, previous_hashes, identity)
+
+          caches =
+            put_window_delta_pending(caches, window.window_id, content_fp, overlay_fp, window)
+
+          {delta, caches}
       end
 
     encoded = [delta | metadata]
 
-    caches = put_window_delta_pending(caches, window.window_id, content_fp, overlay_fp, window)
     metrics = add_rows_delta_metrics(metadata_metrics, delta)
 
     {Enum.reverse(encoded) ++ cmds, caches, metrics}
+  end
+
+  @spec identity_only_row_delta(
+          RenderModel.Window.t(),
+          :retain | :replace,
+          [RenderModel.Window.Row.t()]
+        ) :: RowDelta.t() | nil
+  defp identity_only_row_delta(%{row_delta: %RowDelta{splices: []} = delta}, :replace, _previous),
+    do: delta
+
+  defp identity_only_row_delta(
+         %{row_store_mode: :windowed, row_delta: nil, rows: rows},
+         :replace,
+         rows
+       ) do
+    count = length(rows)
+    {:ok, delta} = RowDelta.new(count, count, [])
+    delta
+  end
+
+  defp identity_only_row_delta(_window, _identity, _previous), do: nil
+
+  @spec encode_row_change(
+          RenderModel.Window.t(),
+          [RenderModel.Window.Row.t()],
+          map(),
+          :retain | :replace
+        ) :: {binary(), boolean()}
+  defp encode_row_change(%{row_delta: %RowDelta{} = delta} = window, _rows, hashes, identity) do
+    WindowEncoder.encode_rows_delta(window, delta, hashes, identity)
+  end
+
+  defp encode_row_change(window, previous_rows, hashes, identity) do
+    if viewport_delta?(window.rows, hashes) do
+      WindowEncoder.encode_viewport_delta(window, hashes, identity)
+    else
+      delta = RowDelta.from_snapshots(previous_rows, window.rows)
+      WindowEncoder.encode_rows_delta(window, delta, hashes, identity)
+    end
   end
 
   @spec viewport_delta?([RenderModel.Window.Row.t()], %{non_neg_integer() => non_neg_integer()}) ::

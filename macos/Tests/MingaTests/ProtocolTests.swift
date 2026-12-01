@@ -9,6 +9,23 @@ import QuartzCore
 import os
 import MingaProtocol
 
+@Test("Horizontal split separators carry only their hit and draw geometry")
+func horizontalSeparatorGeometryWire() throws {
+    let packet = Data([OP_GUI_SPLIT_SEPARATORS, 0x44, 0x55, 0x66, 0, 2,
+                       0, 3, 0, 5, 0, 11, 0, 17, 0, 19, 0, 29])
+    let (command, bytes) = try decodeCommand(data: packet, offset: 0)
+    guard case .guiSplitSeparators(let color, let verticals, let horizontals)? = command else {
+        Issue.record("Expected split separator geometry")
+        return
+    }
+    #expect(color == 0x445566)
+    #expect(verticals.isEmpty)
+    #expect(horizontals.map(\.row) == [3, 17])
+    #expect(horizontals.map(\.col) == [5, 19])
+    #expect(horizontals.map(\.width) == [11, 29])
+    #expect(bytes == packet.count)
+}
+
 @MainActor
 final class LocalActionRecorder<Action: Sendable> {
     private(set) var actions: [Action] = []

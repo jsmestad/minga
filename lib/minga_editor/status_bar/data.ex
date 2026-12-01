@@ -33,12 +33,15 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaEditor.Agent.WorkspaceStatus
   alias MingaEditor.Agent.UIState.Panel
   alias MingaEditor.Editing
+  alias MingaEditor.RenderPipeline.WorkspaceIntent
   alias MingaEditor.Session.ChromeState
+  alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Traditional.Modeline
   alias MingaEditor.Shell.Traditional.Notice
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Agent, as: AgentState
+  alias MingaEditor.State.BufferLifecycle.FileIdentities
   alias MingaEditor.State.OperationFeedback
   alias MingaEditor.State.RouteUsage
   alias MingaEditor.State.Tab
@@ -47,7 +50,6 @@ defmodule MingaEditor.StatusBar.Data do
   alias MingaEditor.StatusBar.Data.Buffer, as: StatusBuffer
   alias MingaEditor.StatusBar.Data.Common
   alias MingaEditor.UI.Theme
-  alias MingaEditor.Window.Content
 
   @typedoc "Git diff summary: {added, modified, deleted} line counts."
   @type git_diff_summary :: {non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil
@@ -76,19 +78,21 @@ defmodule MingaEditor.StatusBar.Data do
   content marker. Called once per render frame before the Chrome stage.
   """
   @spec from_state(EditorState.t() | map()) :: t()
-  def from_state(state) do
-    active_window = Map.get(state.workspace.windows.map, state.workspace.windows.active)
-
-    cond do
-      active_window != nil and Content.agent_chat?(active_window.content) ->
+  @spec from_state(EditorState.t() | map(), WorkspaceIntent.file_identities() | nil) :: t()
+  def from_state(state, file_identities \\ nil) do
+    case Map.get(state.workspace.windows.map, state.workspace.windows.active) do
+      %{content: {:agent_chat, :semantic}} ->
         build_agent_data(state)
 
-      # The project home rests in the window over any open buffers; the modeline names the home, not a hidden buffer.
-      active_window != nil and active_window.content == {:empty, :semantic} ->
-        build_buffer_data(state, nil)
+      # Name the project home, not an inventory buffer hidden under it.
+      %{content: {:empty, :semantic}} ->
+        build_buffer_data(state, nil, file_identities)
 
-      true ->
-        build_buffer_data(state, state.workspace.buffers.active)
+      %{content: {:buffer, buffer}} ->
+        build_buffer_data(state, buffer, file_identities)
+
+      _other_surface ->
+        build_buffer_data(state, state.workspace.buffers.active, %{})
     end
   end
 
@@ -109,19 +113,27 @@ defmodule MingaEditor.StatusBar.Data do
 
   # ── Buffer variant ─────────────────────────────────────────────────────────
 
-  @spec build_buffer_data(EditorState.t() | map(), pid() | nil) :: t()
-  defp build_buffer_data(state, buf) do
+  @spec build_buffer_data(
+          EditorState.t() | map(),
+          pid() | nil,
+          WorkspaceIntent.file_identities() | nil
+        ) :: t()
+  defp build_buffer_data(state, buf, file_identities) do
+    filename =
+      if buf,
+        do: modeline_file_name(state, buf, file_identities),
+        else: no_buffer_file_name(state)
+
     %__MODULE__{
-      common: build_common_data(state, buf, no_buffer_file_name(state)),
+      common: build_common_data(state, buf, filename),
       content: %StatusBuffer{}
     }
   end
 
   @spec build_common_data(EditorState.t() | map(), pid() | nil, String.t()) :: Common.t()
-  defp build_common_data(state, buf, no_buffer_file_name) do
+  defp build_common_data(state, buf, file_name) do
     {{line, col}, change_position, change_target} = review_cursor(state, buf)
     line_count = if buf, do: BufferAPI.line_count(buf), else: 1
-    file_name = if buf, do: buf_display_name(buf), else: no_buffer_file_name
     dirty? = buf != nil and BufferAPI.dirty?(buf)
     filetype = if buf, do: buffer_filetype(buf), else: :text
     file_path = if buf, do: buffer_file_path(buf), else: nil
@@ -139,7 +151,7 @@ defmodule MingaEditor.StatusBar.Data do
     agent = agent_state(state)
     agent_status = agent_session_status(state)
     background = background_subagent_summary(state)
-    chrome_state = ChromeState.from_editor_state(state)
+    chrome_state = ChromeState.from_editor_state(state, include_tabs?: false)
     workspace = workspace_modeline_summary(chrome_state)
 
     %Common{
@@ -340,6 +352,36 @@ defmodule MingaEditor.StatusBar.Data do
       else: "[no file]"
   end
 
+  @spec modeline_file_name(
+          EditorState.t() | map(),
+          pid(),
+          WorkspaceIntent.file_identities() | nil
+        ) ::
+          String.t()
+  defp modeline_file_name(state, buf, identities) do
+    name = buf_display_name(buf)
+
+    case modeline_file_identity(state, buf, identities) do
+      %{qualifier: qualifier} when qualifier != "" -> name <> "  " <> qualifier
+      _unique_or_unresolved -> name
+    end
+  end
+
+  @spec modeline_file_identity(
+          EditorState.t() | map(),
+          pid(),
+          WorkspaceIntent.file_identities() | nil
+        ) :: FileIdentities.identity() | nil
+  defp modeline_file_identity(_state, buf, identities) when is_map(identities),
+    do: Map.get(identities, buf)
+
+  defp modeline_file_identity(%EditorState{} = state, buf, nil) do
+    root = SessionState.project_root(state.workspace)
+    FileIdentities.resolve(state.buffer_lifecycle.file_identities, buf, root)
+  end
+
+  defp modeline_file_identity(_state, _buf, nil), do: nil
+
   @spec buf_display_name(pid()) :: String.t()
   defp buf_display_name(buf) do
     BufferAPI.display_name(buf)
@@ -444,11 +486,13 @@ defmodule MingaEditor.StatusBar.Data do
   defp build_agent_data(state) do
     panel = state.workspace.agent_ui.panel
     queue_focused? = state.workspace.keymap_scope == :queue
+    buf = state.workspace.buffers.active
+    filename = if buf, do: buf_display_name(buf), else: "[no file]"
 
     %__MODULE__{
       common:
         state
-        |> build_common_data(state.workspace.buffers.active, "[no file]")
+        |> build_common_data(buf, filename)
         |> apply_queue_modeline_name(queue_focused?)
         |> apply_agent_modeline_theme(state),
       content: %StatusAgent{

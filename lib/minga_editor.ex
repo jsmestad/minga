@@ -361,6 +361,7 @@ defmodule MingaEditor do
     EventBus.subscribe(:lsp_document_synced, events_registry)
     EventBus.subscribe(:file_watcher_ready, events_registry)
     EventBus.subscribe(:buffer_opened, events_registry)
+    EventBus.subscribe(:buffer_path_changed, events_registry)
     EventBus.subscribe(:buffer_closed, events_registry)
     EventBus.subscribe(:buffer_crashed, events_registry)
     EventBus.subscribe(:buffer_filetype_changed, events_registry)

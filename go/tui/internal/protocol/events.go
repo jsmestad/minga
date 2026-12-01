@@ -735,6 +735,15 @@ func EncodeGUIFoldToggleAtLine(windowID uint16, generation uint64, bufferLine ui
 	}
 }
 
+// EncodeGUIFocusWindow focuses the pane named by a displayed accessibility generation.
+func EncodeGUIFocusWindow(windowID uint16, generation uint64) []byte {
+	packet := make([]byte, 12)
+	packet[0], packet[1] = generated.OPGuiAction, generated.GUIActionFocusWindow
+	binary.BigEndian.PutUint16(packet[2:4], windowID)
+	binary.BigEndian.PutUint64(packet[4:], generation)
+	return packet
+}
+
 func EncodeScrollBatch(windowID uint16, deltaLines int16, direction byte) []byte {
 	return []byte{
 		generated.OPScrollBatch,

@@ -1330,18 +1330,16 @@ public enum Wire {
         }
     }
 
-    /// A horizontal split separator with a centered filename.
+    /// A horizontal split separator line.
     public struct HorizontalSeparator: Sendable {
         public let row: UInt16
         public let col: UInt16
         public let width: UInt16
-        public let filename: String
 
-        public init(row: UInt16, col: UInt16, width: UInt16, filename: String) {
+        public init(row: UInt16, col: UInt16, width: UInt16) {
             self.row = row
             self.col = col
             self.width = width
-            self.filename = filename
         }
     }
 

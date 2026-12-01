@@ -25,10 +25,6 @@ defmodule Minga.Test.Storyboard.Render do
   @themes [:catppuccin_frappe, :astrodark, :catppuccin_latte]
   @strip_theme :catppuccin_frappe
   @tui_sizes [{80, 24}, {120, 40}, {150, 38}]
-  # The TUI draws its header above the grid it reports to the BEAM (`Model.reportGridResize` in go/tui/internal/ui/model.go): the workspace bar when there is more than one workspace, the tab bar, and the breadcrumb from 100 columns up when it has segments (`headerChrome` in render_chrome.go; `Session.tui_header_rows/3`).
-  # Sessions start laid out for the usual header and report the grid the scenario's header leaves, as the terminal would.
-  # The Go renderer checks its own grid against the transcript's `grid_rows` and fails when they differ.
-  @tui_breadcrumb_min_cols 100
   @strip_tui_size "120x40"
   @standard_macos_size "1440"
   @compact_macos_size "480"
@@ -43,7 +39,7 @@ defmodule Minga.Test.Storyboard.Render do
   @typedoc """
   One render target: a frontend, a theme and a size.
 
-  `size` names the target in file names: `80x24` for a terminal, the window width in points (`1440`) for macOS. On macOS, `cols` and `rows` are the editor grid the frontend reports for that size; they come from `test/storyboard/macos_geometry.json`, which the macOS renderer checks against its own row fit. `chrome_grid` maps the chrome open at the reached frame to the grid the frontend reports instead (see `fitted_target/2`). In the TUI, `cols` and `rows` are the terminal size, and `grid_rows` is the grid the TUI reports below its header; the session lays out for that grid.
+  `size` names the target in file names: `80x24` for a terminal, the window width in points (`1440`) for macOS. `grid_cols` and `grid_rows` are the editor grid the frontend reports (see `fitted_target/2`). On macOS, `cols` and `rows` match that grid, measured in `test/storyboard/macos_geometry.json`. In the TUI, `cols` and `rows` stay at the physical terminal size used to replay the transcript.
   """
   @type target :: %{
           frontend: frontend(),
@@ -51,6 +47,7 @@ defmodule Minga.Test.Storyboard.Render do
           size: String.t(),
           cols: pos_integer(),
           rows: pos_integer(),
+          grid_cols: pos_integer(),
           grid_rows: pos_integer(),
           window: {pos_integer(), pos_integer()} | nil,
           chrome_grid: %{optional(String.t()) => chrome_geometry()},
@@ -129,36 +126,23 @@ defmodule Minga.Test.Storyboard.Render do
         record_packets: true,
         theme: target.theme,
         capabilities: capabilities(target.frontend),
-        width: target.cols,
+        width: target.grid_cols,
         height: target.grid_rows
       )
 
     keys
     |> Enum.reduce(session, &Session.press(&2, &1))
     |> Session.await_frame()
-    |> fit_tui_header(target)
+    |> fit_tui_grid(target)
   end
 
-  # Conversation and task review can change the header height. Other scenes keep their measured grid fixtures.
-  @spec fit_tui_header(Session.t(), target()) :: Session.t()
-  defp fit_tui_header(session, %{frontend: :tui, cols: cols} = target) do
-    case grid_rows(session, target) do
-      rows when rows == target.grid_rows -> session
-      rows -> Session.resize(session, cols, rows)
-    end
+  @spec fit_tui_grid(Session.t(), target()) :: Session.t()
+  defp fit_tui_grid(session, %{frontend: :tui} = target) do
+    fitted = fitted_target(target, Session.model(session))
+    Session.resize(session, fitted.grid_cols, fitted.grid_rows)
   end
 
-  defp fit_tui_header(session, _target), do: session
-
-  @spec grid_rows(Session.t(), target()) :: pos_integer()
-  defp grid_rows(session, %{frontend: :tui, rows: rows, cols: cols} = target) do
-    case Session.dynamic_tui_header_rows(session, cols, @tui_breadcrumb_min_cols) do
-      nil -> target.grid_rows
-      header_rows -> rows - header_rows
-    end
-  end
-
-  defp grid_rows(_session, target), do: target.grid_rows
+  defp fit_tui_grid(session, _target), do: session
 
   @doc """
   The project directory a capture runs in: the same on every machine, because the chrome shows its path.
@@ -280,9 +264,14 @@ defmodule Minga.Test.Storyboard.Render do
   @doc "Writes a session's packets after relaying the frontend's actual grid fit. The caller owns the session."
   @spec export_capture!(Path.t(), String.t(), Session.t(), target()) :: :ok
   def export_capture!(transcripts, name, session, target) do
-    {session, target} = fit_native_chrome(session, target)
+    target = fitted_target(target, Session.model(session))
+
+    session =
+      session
+      |> Session.resize(target.grid_cols, target.grid_rows)
+      |> relay_prompt_fit(target.prompt_fit)
+
     packets = session |> Session.packets() |> Enum.map(&pin_session_start/1)
-    target = %{target | grid_rows: grid_rows(session, target)}
     path = Path.join([transcripts, name, file_name(target)])
     File.mkdir_p!(Path.dirname(path))
     write_json!(path, transcript(name, target, packets))
@@ -291,7 +280,7 @@ defmodule Minga.Test.Storyboard.Render do
   # The grid a frontend reports depends on the chrome around the editor (ADR-0001): on macOS the file tree and
   # Git status are a native sidebar beside the editor. Drawers and the minibuffer are native views below it,
   # so the grid shrinks while they are open. The Diagnostics split uses the same initial height as Tasks.
-  # The project home (`empty_state`) draws no tab bar or breadcrumb on either frontend, so its grid grows.
+  # The native project home has no file tabs, so its grid can differ from an editor window's.
   # A target's `chrome_grid` maps the grid-changing chrome open at the reached frame, joined with "+", to the grid the
   # frontend reports then. The capture does what that report does in production: it resizes the editor to that grid.
   @grid_chrome [
@@ -306,31 +295,16 @@ defmodule Minga.Test.Storyboard.Render do
     :task_review
   ]
 
-  @native_below %{
-    macos: [
-      :file_tree,
-      :git_status,
-      :tasks_drawer,
-      :diagnostics_drawer,
-      :minibuffer,
-      :agent_chat,
-      :task_review,
-      :result_list
-    ],
-    tui: []
-  }
-
-  @spec fit_native_chrome(Session.t(), target()) :: {Session.t(), target()}
-  defp fit_native_chrome(session, target) do
-    fitted = fitted_target(target, Session.model(session))
-
-    session =
-      if {fitted.cols, fitted.grid_rows} == {target.cols, target.grid_rows},
-        do: session,
-        else: Session.resize(session, fitted.cols, fitted.grid_rows)
-
-    {relay_prompt_fit(session, fitted.prompt_fit), fitted}
-  end
+  @native_chrome [
+    :file_tree,
+    :git_status,
+    :tasks_drawer,
+    :diagnostics_drawer,
+    :minibuffer,
+    :agent_chat,
+    :task_review,
+    :result_list
+  ]
 
   # The capture relays the native composer's measured fit after the window grid.
   @spec relay_prompt_fit(Session.t(), {pos_integer(), pos_integer()} | nil) :: Session.t()
@@ -338,20 +312,27 @@ defmodule Minga.Test.Storyboard.Render do
   defp relay_prompt_fit(session, nil), do: session
 
   @doc """
-  The target with the grid its frontend reports for the chrome open in `model`, from the target's `chrome_grid`.
+  The target with the editor grid its frontend reports for the chrome open in `model`.
 
-  Chrome without an entry keeps the target's default grid, unless the frontend draws it natively around the editor: then the entry is missing and this raises, naming the key to add to `test/storyboard/macos_geometry.json`.
+  The Go frontend fits the grid beside its left pane and below its header. On macOS, native chrome around the editor requires a measured entry in `test/storyboard/macos_geometry.json`.
   """
   @spec fitted_target(target(), Model.t()) :: target()
-  def fitted_target(%{frontend: frontend, chrome_grid: chrome_grid} = target, %Model{} = model) do
+  def fitted_target(%{frontend: :tui, cols: cols, rows: rows} = target, %Model{ui: ui}) do
+    %{
+      target
+      | grid_cols: cols - tui_left_cols(ui, cols),
+        grid_rows: max(rows - tui_header_rows(ui), 1)
+    }
+  end
+
+  def fitted_target(%{frontend: :macos, chrome_grid: chrome_grid} = target, %Model{} = model) do
     open = Enum.filter(@grid_chrome, &Model.open?(model, &1))
 
     open =
-      if frontend == :macos and
-           Enum.any?(Model.modeline_segments(model), fn
-             %{id: :filename, text: name} -> name in ["*file-list* [RO]", "*quickfix* [RO]"]
-             _other -> false
-           end),
+      if Enum.any?(Model.modeline_segments(model), fn
+           %{id: :filename, text: name} -> name in ["*file-list* [RO]", "*quickfix* [RO]"]
+           _other -> false
+         end),
          do: [:result_list | open],
          else: open
 
@@ -362,15 +343,41 @@ defmodule Minga.Test.Storyboard.Render do
         apply_grid(target, grid)
 
       :error ->
-        if Enum.any?(open, &(&1 in Map.fetch!(@native_below, frontend))) do
+        if Enum.any?(open, &(&1 in @native_chrome)) do
           raise ArgumentError,
-                "#{frontend} at #{target.size} shows #{key} beside or below the editor, but its chrome_grid has no " <>
+                "macos at #{target.size} shows #{key} beside or below the editor, but its chrome_grid has no " <>
                   "#{inspect(key)} entry; add the grid that frontend reports to test/storyboard/macos_geometry.json"
         end
 
         target
     end
   end
+
+  # Match Go's headerChrome.height: only two simultaneously visible bars cost a second row.
+  @spec tui_header_rows(term()) :: 1 | 2
+  defp tui_header_rows(%{
+         workspaces: %{visible?: true, workspaces: [_, _ | _]},
+         tab_bar: %{visible?: true, tabs: [_ | _]}
+       }),
+       do: 2
+
+  defp tui_header_rows(_ui), do: 1
+
+  # Match Go's leftChromeWidth: the file tree includes its border; other sidebars add a separator.
+  @spec tui_left_cols(term(), pos_integer()) :: non_neg_integer()
+  defp tui_left_cols(%{file_tree: %{status: status, tree_width: width}}, cols)
+       when status != :hidden and width > 0 and cols >= 50,
+       do: min(width, cols - 1)
+
+  defp tui_left_cols(%{sidebars: %{sidebars: sidebars}}, cols) when cols >= 60 do
+    # The semantic model and wire encoder both order sidebars by priority.
+    case Enum.find(sidebars, & &1.visible?) do
+      %{preferred_width: width} -> min(max(width, 18), max(div(cols, 4), 18)) + 1
+      nil -> 0
+    end
+  end
+
+  defp tui_left_cols(_ui, _cols), do: 0
 
   # A conversation opens with "Session started · HH:MM:SS UTC", the wall clock of
   # this run. A frame must be the same on every run, so a capture shows one fixed
@@ -381,15 +388,15 @@ defmodule Minga.Test.Storyboard.Render do
   defp pin_session_start(packet),
     do: Regex.replace(@session_start, packet, "\\g{1}09:41:00\\g{2}")
 
-  # In the TUI an entry sets only the grid below the header; the terminal size stays.
   @spec apply_grid(target(), chrome_geometry()) :: target()
-  defp apply_grid(%{frontend: :tui} = target, %{"rows" => rows}), do: %{target | grid_rows: rows}
-
   defp apply_grid(target, %{"rows" => rows} = grid) do
+    cols = Map.get(grid, "cols", target.cols)
+
     %{
       target
-      | cols: Map.get(grid, "cols", target.cols),
+      | cols: cols,
         rows: rows,
+        grid_cols: cols,
         grid_rows: rows,
         prompt_fit: prompt_fit(grid)
     }
@@ -402,15 +409,6 @@ defmodule Minga.Test.Storyboard.Render do
   @spec prompt_fit_json({pos_integer(), pos_integer()} | nil) :: map() | nil
   defp prompt_fit_json({cols, rows}), do: %{"cols" => cols, "rows" => rows}
   defp prompt_fit_json(nil), do: nil
-
-  # The TUI header holds the tab bar, and the breadcrumb from 100 columns up; the home shows neither, so the TUI
-  # reports one more row there (its title row stays).
-  @spec tui_chrome_grid(pos_integer(), pos_integer()) :: %{
-          String.t() => %{String.t() => pos_integer()}
-        }
-  defp tui_chrome_grid(cols, rows) do
-    if tui_header_rows(cols) > 1, do: %{"empty_state" => %{"rows" => rows - 1}}, else: %{}
-  end
 
   # A strip frame is drawn by driving a fresh session to the journey's start and replaying the steps up to it.
   @spec export_journey!(Path.t(), Journeys.t()) :: map()
@@ -503,9 +501,10 @@ defmodule Minga.Test.Storyboard.Render do
           size: "#{cols}x#{rows}",
           cols: cols,
           rows: rows,
-          grid_rows: rows - tui_header_rows(cols),
+          grid_cols: cols,
+          grid_rows: rows - 1,
           window: nil,
-          chrome_grid: tui_chrome_grid(cols, rows),
+          chrome_grid: %{},
           prompt_fit: nil
         }
       end
@@ -524,16 +523,13 @@ defmodule Minga.Test.Storyboard.Render do
       size: size,
       cols: cols,
       rows: rows,
+      grid_cols: cols,
       grid_rows: rows,
       window: {width, height},
       chrome_grid: Map.get(window, "chrome_grid", %{}),
       prompt_fit: nil
     }
   end
-
-  @spec tui_header_rows(pos_integer()) :: pos_integer()
-  defp tui_header_rows(cols) when cols >= @tui_breadcrumb_min_cols, do: 2
-  defp tui_header_rows(_cols), do: 1
 
   @spec target_json(target()) :: map()
   defp target_json(target) do

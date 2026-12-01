@@ -409,7 +409,7 @@ Total size: 5 bytes.
 
 `width` and `height` are **content cells**, not pixels. Each frontend owns the row-fit calculation. The BEAM performs no pixel or line-spacing arithmetic of its own. Line spacing reaches the GUI only as a draw-time hint (`gui_line_spacing`, 0x92). See [ADR-0001](adr/0001-frontend-owns-row-fit.md).
 
-The TUI reports the physical terminal width and the rows below its local header (title, workspaces, tabs, or breadcrumb), with a minimum reported size of 1×1. Primary grid row zero is the first screen row below the header. The reported grid still includes the terminal status/minibuffer and timeline rows, which the BEAM reserves in semantic layout.
+The TUI reports the columns beside its locally drawn sidebar and the rows below its local header (title, workspaces or tabs), with a minimum grid size of 1×1. Primary grid cell `(0, 0)` is the first editor cell beside and below that chrome. The grid includes the terminal status/minibuffer and timeline rows, which the BEAM reserves in semantic layout.
 
 ### `0x03` ready
 

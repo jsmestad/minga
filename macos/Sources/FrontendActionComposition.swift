@@ -96,12 +96,6 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: BreadcrumbBar.Action) -> OutboundAction {
-        switch action {
-        case .executeCommand(let name): .executeCommand(name: name)
-        }
-    }
-
     public static func outbound(_ action: SearchToolbar.Action) -> OutboundAction {
         switch action {
         case .focus(let replaceMode): .searchFocus(replaceMode: replaceMode)

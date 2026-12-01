@@ -10,7 +10,6 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
 
   @type t :: %__MODULE__{
           last_theme_fp: integer() | nil,
-          last_breadcrumb_fp: integer() | nil,
           last_which_key_fp: integer() | nil,
           last_focus_owner_fp: integer() | nil,
           last_act_menu: Minga.RenderModel.UI.ActMenu.t() | nil,
@@ -49,6 +48,10 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
           last_menu_bar_fp: integer() | nil,
           last_window_content_fps: %{non_neg_integer() => integer()},
           last_window_overlay_fps: %{non_neg_integer() => integer()},
+          last_window_file_identities: %{
+            non_neg_integer() => Minga.RenderModel.Window.file_identity()
+          },
+          pending_file_identity_ids: MapSet.t(non_neg_integer()),
           last_window_gutter_fps: %{non_neg_integer() => term()},
           last_window_gutters: %{non_neg_integer() => Minga.RenderModel.Window.Gutter.t()},
           pending_gutter_ids: MapSet.t(non_neg_integer()),
@@ -60,7 +63,6 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
         }
 
   defstruct last_theme_fp: nil,
-            last_breadcrumb_fp: nil,
             last_which_key_fp: nil,
             last_focus_owner_fp: nil,
             last_act_menu: nil,
@@ -99,6 +101,8 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
             last_menu_bar_fp: nil,
             last_window_content_fps: %{},
             last_window_overlay_fps: %{},
+            last_window_file_identities: %{},
+            pending_file_identity_ids: MapSet.new(),
             last_window_content_epochs: %{},
             last_window_gutter_fps: %{},
             last_window_gutters: %{},
@@ -157,6 +161,32 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
           ),
         last_window_rows: Map.put(caches.last_window_rows, id, window.rows)
     }
+  end
+
+  @doc "Prepares an identity replacement until the frame carrying it is acknowledged."
+  @spec prepare_file_identity(
+          t(),
+          non_neg_integer(),
+          Minga.RenderModel.Window.file_identity() | nil
+        ) :: {:retain | :replace, t()}
+  def prepare_file_identity(%__MODULE__{} = caches, id, identity) do
+    previous = Map.get(caches.last_window_file_identities, id)
+
+    if identity == previous and not MapSet.member?(caches.pending_file_identity_ids, id) do
+      {:retain, caches}
+    else
+      identities =
+        if identity == nil,
+          do: Map.delete(caches.last_window_file_identities, id),
+          else: Map.put(caches.last_window_file_identities, id, identity)
+
+      {:replace,
+       %{
+         caches
+         | last_window_file_identities: identities,
+           pending_file_identity_ids: MapSet.put(caches.pending_file_identity_ids, id)
+       }}
+    end
   end
 
   @doc "Prepares a gutter snapshot or retention instruction against acknowledged content."
@@ -235,8 +265,14 @@ defmodule Minga.Frontend.Adapter.GUI.Caches do
     {retired, %{caches | last_window_gutters: Map.new(visible)}}
   end
 
-  @doc "Acknowledges pending row and gutter updates in one successfully applied frame."
+  @doc "Acknowledges pending row, identity and gutter updates in one successfully applied frame."
   @spec acknowledge_pending_window_deltas(t()) :: t()
-  def acknowledge_pending_window_deltas(%__MODULE__{} = caches),
-    do: %{caches | pending_window_delta_ids: MapSet.new(), pending_gutter_ids: MapSet.new()}
+  def acknowledge_pending_window_deltas(%__MODULE__{} = caches) do
+    %{
+      caches
+      | pending_window_delta_ids: MapSet.new(),
+        pending_file_identity_ids: MapSet.new(),
+        pending_gutter_ids: MapSet.new()
+    }
+  end
 end

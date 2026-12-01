@@ -3,7 +3,6 @@ defmodule Minga.RenderModel.UI do
 
   @type t :: %__MODULE__{
           theme: term(),
-          breadcrumb: term(),
           which_key: term(),
           focus_owner: Minga.RenderModel.UI.FocusOwner.t() | nil,
           notifications: term(),
@@ -42,7 +41,6 @@ defmodule Minga.RenderModel.UI do
 
   defstruct [
     :theme,
-    :breadcrumb,
     :which_key,
     :focus_owner,
     :notifications,

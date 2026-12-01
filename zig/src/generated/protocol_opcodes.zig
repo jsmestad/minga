@@ -4,7 +4,7 @@
 
 // Protocol version.
 
-pub const PROTOCOL_VERSION: u16 = 68;
+pub const PROTOCOL_VERSION: u16 = 69;
 
 // Input
 
@@ -102,7 +102,6 @@ pub const OP_GUI_TAB_BAR: u8 = 0x71;
 pub const OP_GUI_WHICH_KEY: u8 = 0x72;
 pub const OP_GUI_COMPLETION: u8 = 0x73;
 pub const OP_GUI_THEME: u8 = 0x74;
-pub const OP_GUI_BREADCRUMB: u8 = 0x75;
 pub const OP_GUI_STATUS_BAR: u8 = 0x76;
 pub const OP_GUI_PICKER: u8 = 0x77;
 pub const OP_GUI_AGENT_CHAT: u8 = 0x78;

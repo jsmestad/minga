@@ -661,6 +661,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
       state
       |> WorkspaceWorkflow.persist_changes(transitioned)
       |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+      |> EditorState.prune_buffer_identities()
     else
       {_refused, state} -> state
     end
@@ -773,7 +774,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:focus_window, window_id, generation}) do
     with_target(state, {:window, window_id, generation}, fn {:window, window} ->
-      case WindowFocus.focus_result(state, window.id) do
+      case state |> Commands.FileTree.leave_focus() |> WindowFocus.focus_result(window.id) do
         {:ok, focused} ->
           focused
 

@@ -2,7 +2,7 @@
   "baseline": "base checkout source line numbers, before token migration",
   "changedFiles": [
     "Agent/AgentApprovalCard.swift", "Agent/AgentChatHeaderView.swift", "Agent/AgentChatView.swift", "Agent/AgentPromptView.swift", "Agent/AgentToolCallCard.swift",
-    "EditorChrome/BottomPanelView.swift", "EditorChrome/BreadcrumbBar.swift", "EditorChrome/EmptyStateView.swift", "EditorChrome/SearchQueryField.swift", "EditorChrome/SearchToolbar.swift", "EditorChrome/StatusBarView.swift", "EditorChrome/TabBarView.swift", "EditorChrome/WorkspaceHeaderView.swift", "EditorChrome/WorkspaceIconPicker.swift", "EditorChrome/WorkspaceIndicatorView.swift",
+    "EditorChrome/BottomPanelView.swift", "EditorChrome/EmptyStateView.swift", "EditorChrome/SearchQueryField.swift", "EditorChrome/SearchToolbar.swift", "EditorChrome/StatusBarView.swift", "EditorChrome/TabBarView.swift", "EditorChrome/WorkspaceHeaderView.swift", "EditorChrome/WorkspaceIconPicker.swift", "EditorChrome/WorkspaceIndicatorView.swift",
     "Extensions/ExtensionOverlayView.swift", "Extensions/ExtensionPanelView.swift",
     "Overlays/CompletionOverlay.swift", "Overlays/FloatPopupOverlay.swift", "Overlays/HoverPopupOverlay.swift", "Overlays/LatencyHUDOverlay.swift", "Overlays/MessagesContentView.swift", "Overlays/MinibufferView.swift", "Overlays/NotificationCenterView.swift", "Overlays/PickerOverlay.swift", "Overlays/PickerQueryField.swift", "Overlays/ProtocolErrorOverlay.swift", "Overlays/ResyncOverlay.swift", "Overlays/SignatureHelpOverlay.swift", "Overlays/WhichKeyOverlay.swift",
     "Settings/AppearanceSettingsView.swift", "Settings/EditorSettingsView.swift", "Settings/KeybindingsSettingsView.swift",
@@ -11,7 +11,7 @@
   ],
   "unregisteredViewFiles": [
     "Agent/AgentApprovalCard.swift", "Agent/AgentChatHeaderView.swift", "Agent/AgentPromptView.swift", "Agent/AgentToolCallCard.swift",
-    "EditorChrome/BreadcrumbBar.swift", "EditorChrome/SearchQueryField.swift",
+    "EditorChrome/SearchQueryField.swift",
     "Overlays/PickerQueryField.swift", "Settings/AppearanceSettingsView.swift",
     "Sidebar/ActivityBar.swift", "Sidebar/FileTreeHeaderView.swift", "Sidebar/FileTreeRowView.swift", "Sidebar/GitStatusHeaderView.swift", "Sidebar/NativeSidebarKind.swift", "Sidebar/SidebarHeaderButton.swift"
   ],
@@ -53,9 +53,6 @@
     {"file":"Overlays/PickerOverlay.swift","lines":[470,474],"from":"13 regular default-design candidate label (including TextHighlighting defaults)","to":"Typography.monospacedSmall (11 medium monospaced), matched glyphs 11 semibold monospaced","reason":"Share the required key/candidate style in both highlighted and unhighlighted rows."},
     {"file":"Overlays/ProtocolErrorOverlay.swift","lines":[38,40],"from":"radius 10","to":"Radius.lg (8)","reason":"Keep dialog fill and stroke on the overlay radius."},
     {"file":"Overlays/ResyncOverlay.swift","lines":[75],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the compact overlay inset."},
-    {"file":"EditorChrome/BreadcrumbBar.swift","lines":[56],"from":"font 11.5","to":"Typography.font(.body) (12)","reason":"Round half-point labels upward for legibility."},
-    {"file":"EditorChrome/BreadcrumbBar.swift","lines":[82],"from":"padding 10","to":"Spacing.md (8)","reason":"Use the default toolbar inset."},
-    {"file":"EditorChrome/BreadcrumbBar.swift","lines":[104],"from":"font 10.5","to":"Typography.font(.small, weight: .medium) (11)","reason":"Round half-point toolbar symbols upward."},
     {"file":"EditorChrome/EmptyStateView.swift","lines":[149],"from":"padding 5","to":"Spacing.xs (4)","reason":"Use tight embedded-title padding."},
     {"file":"EditorChrome/EmptyStateView.swift","lines":[153],"from":"padding 7","to":"Spacing.md (8)","reason":"Align card title clearance with the default inset."},
     {"file":"EditorChrome/EmptyStateView.swift","lines":[223],"from":"spacing 5","to":"Spacing.xs (4)","reason":"Use the tight inline hint gap."},

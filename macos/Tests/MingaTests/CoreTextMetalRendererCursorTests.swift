@@ -135,8 +135,8 @@ struct CoreTextMetalRendererCursorTests {
         #expect(bounds.after == 1)
     }
 
-    @Test("split label texture is clipped horizontally to separator bounds")
-    func splitLabelTextureIsClippedHorizontallyToSeparatorBounds() {
+    @Test("file label texture is clipped horizontally to its pane label region")
+    func fileLabelTextureClipsToLabelRegion() {
         let clipped = CoreTextMetalRenderer.clippedHorizontalLineGPU(
             x: 80,
             y: 12,

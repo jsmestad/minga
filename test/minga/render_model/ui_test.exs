@@ -8,7 +8,6 @@ defmodule Minga.RenderModel.UITest do
       ui = %UI{}
 
       assert ui.theme == nil
-      assert ui.breadcrumb == nil
       assert ui.which_key == nil
       assert ui.notifications == nil
       assert ui.search_state == nil

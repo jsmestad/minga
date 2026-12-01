@@ -546,26 +546,6 @@ struct TabBarStateLifecycleTests {
     }
 }
 
-// MARK: - BreadcrumbState
-
-@Suite("BreadcrumbState Lifecycle")
-struct BreadcrumbStateLifecycleTests {
-    @Test("update() sets segments")
-    @MainActor func updateSetsSegments() {
-        let state = BreadcrumbState()
-        state.update(segments: ["lib", "minga", "editor.ex"])
-        #expect(state.segments == ["lib", "minga", "editor.ex"])
-    }
-
-    @Test("hide() clears segments")
-    @MainActor func hideClearsAll() {
-        let state = BreadcrumbState()
-        state.update(segments: ["lib", "minga", "editor.ex"])
-        state.hide()
-        #expect(state.segments.isEmpty)
-    }
-}
-
 // MARK: - AgentChatState
 
 @Suite("AgentChatState Lifecycle")

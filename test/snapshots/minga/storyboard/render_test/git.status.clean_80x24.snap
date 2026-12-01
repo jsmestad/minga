@@ -1,10 +1,10 @@
-# Screen: 80x23
+# Screen: 59x23
 # Cursor: (1, 6) block
 # Mode: normal
-────────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────
 00│[storyboard.ex]
 01│    1 defmodule Storyboard do
-02│    1   @moduledoc "A small file every storyboard scenario starts in."
+02│    1   @moduledoc "A small file every storyboard scenario
 03│    2
 04│    3   def greet(name) do
 05│    4     "Hello, " <> name
@@ -25,4 +25,4 @@
 20│      ~
 21│NORMAL storyboard.ex 1:1/8
 22│
-────────────────────────────────────────────────────────────────────────────────
+───────────────────────────────────────────────────────────

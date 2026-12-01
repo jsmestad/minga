@@ -407,6 +407,33 @@ func DecodeAnnotation(data []byte, offset int, windowEnd int) (Annotation, int, 
 	}, pos, nil
 }
 
+func DecodePaneFileIdentity(data []byte, offset int, windowEnd int) (PaneFileIdentity, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+1, "flags"); err != nil {
+		return PaneFileIdentity{}, offset, err
+	}
+	flags := data[pos]
+	pos++
+	basename, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneFileIdentity{}, offset, err
+	}
+	directory, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneFileIdentity{}, offset, err
+	}
+	qualifier, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return PaneFileIdentity{}, offset, err
+	}
+	return PaneFileIdentity{
+		Flags:     flags,
+		Basename:  basename,
+		Directory: directory,
+		Qualifier: qualifier,
+	}, pos, nil
+}
+
 func DecodeHitRegion(data []byte, offset int, windowEnd int) (HitRegion, int, error) {
 	pos := offset
 	if err := decodeRequireWindow(windowEnd, pos+1, "kind"); err != nil {
@@ -3139,6 +3166,17 @@ func DecodeGuiWindowContentHiddenRows(data []byte, offset int, windowEnd int) ([
 	return items, pos, nil
 }
 
+func DecodeGuiWindowContentFileIdentity(data []byte, offset int, windowEnd int) (GuiWindowContentFileIdentity, int, error) {
+	pos := offset
+	identity, pos, err := DecodePaneFileIdentity(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowContentFileIdentity{}, offset, err
+	}
+	return GuiWindowContentFileIdentity{
+		Identity: identity,
+	}, pos, nil
+}
+
 // Section decoders for gui_window_rows_delta
 
 func DecodeGuiWindowRowsDeltaHeader(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaHeader, int, error) {
@@ -3275,6 +3313,17 @@ func DecodeGuiWindowRowsDeltaHiddenRows(data []byte, offset int, windowEnd int) 
 		items = append(items, item)
 	}
 	return items, pos, nil
+}
+
+func DecodeGuiWindowRowsDeltaFileIdentity(data []byte, offset int, windowEnd int) (GuiWindowRowsDeltaFileIdentity, int, error) {
+	pos := offset
+	identity, pos, err := DecodePaneFileIdentity(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowRowsDeltaFileIdentity{}, offset, err
+	}
+	return GuiWindowRowsDeltaFileIdentity{
+		Identity: identity,
+	}, pos, nil
 }
 
 // Section decoders for gui_window_viewport_delta
@@ -3415,6 +3464,17 @@ func DecodeGuiWindowViewportDeltaHiddenRows(data []byte, offset int, windowEnd i
 	return items, pos, nil
 }
 
+func DecodeGuiWindowViewportDeltaFileIdentity(data []byte, offset int, windowEnd int) (GuiWindowViewportDeltaFileIdentity, int, error) {
+	pos := offset
+	identity, pos, err := DecodePaneFileIdentity(data, pos, windowEnd)
+	if err != nil {
+		return GuiWindowViewportDeltaFileIdentity{}, offset, err
+	}
+	return GuiWindowViewportDeltaFileIdentity{
+		Identity: identity,
+	}, pos, nil
+}
+
 // Command field decoder for gui_tab_bar
 
 func DecodeGuiTabBarFields(data []byte, offset int, windowEnd int) (GuiTabBarFields, int, error) {
@@ -3446,32 +3506,6 @@ func DecodeGuiThemeFields(data []byte, offset int, windowEnd int) (GuiThemeField
 	pos++
 	return GuiThemeFields{
 		ColorCount: colorCount,
-	}, pos, nil
-}
-
-// Command field decoder for gui_breadcrumb
-
-func DecodeGuiBreadcrumbFields(data []byte, offset int, windowEnd int) (GuiBreadcrumbFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "segments count"); err != nil {
-		return GuiBreadcrumbFields{}, offset, err
-	}
-	segmentsCount := int(data[pos])
-	pos += 1
-	if segmentsCount < 0 || segmentsCount > (windowEnd-pos)/2 {
-		return GuiBreadcrumbFields{}, offset, fmt.Errorf("segments count exceeds decode window")
-	}
-	segments := make([]string, 0, segmentsCount)
-	for i := 0; i < segmentsCount; i++ {
-		item, nextPos, err := decodeString16Window(data, pos, windowEnd)
-		if err != nil {
-			return GuiBreadcrumbFields{}, offset, err
-		}
-		pos = nextPos
-		segments = append(segments, item)
-	}
-	return GuiBreadcrumbFields{
-		Segments: segments,
 	}, pos, nil
 }
 

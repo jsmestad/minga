@@ -15,7 +15,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiWhichKey:               "gui_which_key",
 	OPGuiCompletion:             "gui_completion",
 	OPGuiTheme:                  "gui_theme",
-	OPGuiBreadcrumb:             "gui_breadcrumb",
 	OPGuiStatusBar:              "gui_status_bar",
 	OPGuiPicker:                 "gui_picker",
 	OPGuiAgentChat:              "gui_agent_chat",

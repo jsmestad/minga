@@ -3,7 +3,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   Binary protocol encoder/decoder for GUI chrome commands (BEAM → Swift/GTK).
 
   This module handles the structured data protocol for native GUI elements:
-  tab bars, file trees, which-key popups, completion menus, breadcrumbs,
+  tab bars, file trees, which-key popups, completion menus,
   status bars, pickers, agent chat, and theme colors. These are separate
   from the TUI cell-grid rendering commands in `MingaEditor.Frontend.Protocol`.
 
@@ -19,7 +19,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x72   | gui_which_key   | Which-key popup bindings       |
   | 0x73   | gui_completion  | Completion popup items         |
   | 0x74   | gui_theme       | Theme color slots              |
-  | 0x75   | gui_breadcrumb  | Path breadcrumb segments       |
   | 0x76   | gui_status_bar  | Status bar data                |
   | 0x77   | gui_picker      | Fuzzy picker items + mode prefix |
   | 0x78   | gui_agent_chat  | Agent conversation view        |
@@ -50,7 +49,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x03       | file_tree_click      |
   | 0x04       | file_tree_toggle     |
   | 0x05       | completion_select    |
-  | 0x06       | breadcrumb_click     |
   | 0x07       | toggle_panel         |
   | 0x08       | new_tab              |
   | 0x09       | panel_switch_tab     |
@@ -685,13 +683,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   # was removed once the production CompletionEncoder migrated to the
   # schema-generated codec (#2225): the cross-language golden tests now prove
   # byte-exactness, which is the only role this oracle served.
-
-  # ── Breadcrumb ──
-  #
-  # The gui_breadcrumb parity oracle (encode_gui_breadcrumb/2) was removed once
-  # the production BreadcrumbEncoder migrated to the schema-generated codec
-  # (#2225): the cross-language golden tests now prove byte-exactness, which is
-  # the only role this oracle served.
 
   # ── Picker ──
   #

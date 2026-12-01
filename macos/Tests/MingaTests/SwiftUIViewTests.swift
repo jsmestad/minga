@@ -482,41 +482,6 @@ struct WhichKeyOverlayViewTests {
 
 }
 
-// MARK: - BreadcrumbBar
-
-@Suite("BreadcrumbBar View Structure")
-struct BreadcrumbBarViewTests {
-
-    @Test("Empty breadcrumb renders nothing")
-    @MainActor func emptyBreadcrumb() throws {
-        let state = BreadcrumbState()
-        state.segments = []
-
-        let sut = BreadcrumbBar(state: state, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        // Empty segments should render nothing (the if guard)
-        let texts = body.findAll(ViewInspectorQuery.text)
-        #expect(texts.isEmpty)
-    }
-
-    @Test("Breadcrumb shows all path segments")
-    @MainActor func showsSegments() throws {
-        let state = BreadcrumbState()
-        state.segments = ["lib", "minga", "editor.ex"]
-
-        let sut = BreadcrumbBar(state: state, sendAction: nil)
-            .environment(\.themeColors, ThemeColors())
-        let body = try sut.inspect()
-        let texts = body.findAll(ViewInspectorQuery.text)
-        let strings = texts.compactMap { try? $0.string() }
-
-        #expect(strings.contains("lib"))
-        #expect(strings.contains("minga"))
-        #expect(strings.contains("editor.ex"))
-    }
-}
-
 // MARK: - StatusBarView
 
 @Suite("StatusBarView View Structure")

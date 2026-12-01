@@ -551,24 +551,6 @@ func decodeTheme(payload []byte) (Theme, string, int) {
 	return theme, fmt.Sprintf("%d colors", len(theme.Colors)), offset
 }
 
-func decodeBreadcrumb(payload []byte) (Breadcrumb, string, int) {
-	if len(payload) < 2 {
-		return Breadcrumb{}, "", len(payload)
-	}
-	count := int(payload[1])
-	offset := 2
-	crumb := Breadcrumb{Segments: make([]string, 0, count)}
-	for i := 0; i < count; i++ {
-		segment, next, ok := readString16(payload, offset)
-		if !ok {
-			break
-		}
-		crumb.Segments = append(crumb.Segments, segment)
-		offset = next
-	}
-	return crumb, stringsJoin(crumb.Segments, " / "), offset
-}
-
 func decodeGitStatus(payload []byte) (GitStatus, string, int) {
 	if len(payload) < 13 {
 		return GitStatus{}, "", len(payload)
@@ -690,35 +672,33 @@ func decodeGutterSeparator(payload []byte) (GutterSeparator, string, int) {
 	return gutter, fmt.Sprintf("col %d", gutter.Col), 6
 }
 
-func decodeSplitSeparators(payload []byte) (SplitSeparators, string, int) {
-	if len(payload) < 5 {
-		return SplitSeparators{}, "", len(payload)
+func decodeSplitSeparators(payload []byte) (SplitSeparators, string, int, error) {
+	const headerBytes, separatorBytes = 5, 6
+	if len(payload) <= headerBytes {
+		return SplitSeparators{}, "", 0, fmt.Errorf("short split separators")
 	}
 	splits := SplitSeparators{Color: u24(payload, 1)}
-	count := int(payload[4])
-	offset := 5
-	splits.Verticals = make([]VerticalSeparator, 0, count)
-	for i := 0; i < count && len(payload) >= offset+6; i++ {
-		splits.Verticals = append(splits.Verticals, VerticalSeparator{Col: u16(payload, offset), StartRow: u16(payload, offset+2), EndRow: u16(payload, offset+4)})
-		offset += 6
+	vCount := int(payload[4])
+	hCountOffset := headerBytes + vCount*separatorBytes
+	if len(payload) <= hCountOffset {
+		return SplitSeparators{}, "", 0, fmt.Errorf("short vertical split separators")
 	}
-	if len(payload) < offset+1 {
-		return splits, splitSummary(splits), offset
+	hCount := int(payload[hCountOffset])
+	end := hCountOffset + 1 + hCount*separatorBytes
+	if len(payload) < end {
+		return SplitSeparators{}, "", 0, fmt.Errorf("short horizontal split separators")
 	}
-	hCount := int(payload[offset])
-	offset++
-	splits.Horizontals = make([]HorizontalSeparator, 0, hCount)
-	for i := 0; i < hCount && len(payload) >= offset+8; i++ {
-		sep := HorizontalSeparator{Row: u16(payload, offset), Col: u16(payload, offset+2), Width: u16(payload, offset+4)}
-		offset += 6
-		var ok bool
-		sep.Filename, offset, ok = readString16(payload, offset)
-		if !ok {
-			break
-		}
-		splits.Horizontals = append(splits.Horizontals, sep)
+	splits.Verticals = make([]VerticalSeparator, vCount)
+	for i := range splits.Verticals {
+		offset := headerBytes + i*separatorBytes
+		splits.Verticals[i] = VerticalSeparator{Col: u16(payload, offset), StartRow: u16(payload, offset+2), EndRow: u16(payload, offset+4)}
 	}
-	return splits, splitSummary(splits), offset
+	splits.Horizontals = make([]HorizontalSeparator, hCount)
+	for i := range splits.Horizontals {
+		offset := hCountOffset + 1 + i*separatorBytes
+		splits.Horizontals[i] = HorizontalSeparator{Row: u16(payload, offset), Col: u16(payload, offset+2), Width: u16(payload, offset+4)}
+	}
+	return splits, splitSummary(splits), end, nil
 }
 
 func splitSummary(splits SplitSeparators) string {

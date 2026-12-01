@@ -23,7 +23,6 @@ defmodule MingaEditor.Layout do
   constraint.
   """
 
-  alias Minga.Buffer
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.RenderPipeline.Input, as: RenderInput
   alias MingaEditor.Window
@@ -45,15 +44,17 @@ defmodule MingaEditor.Layout do
   - `total` — the full window rect (from WindowTree.layout)
   - `content` — the text area within the window
   - `sidebar` — optional info panel (agent chat dashboard)
+  - `file_label` — the reserved top row, present only in labelled buffer panes
   """
   @type window_layout :: %{
+          optional(:file_label) => rect(),
           total: rect(),
           content: rect(),
           sidebar: rect() | nil
         }
 
-  @typedoc "A horizontal separator between split panes: {row, col, width, filename}."
-  @type horizontal_separator :: {non_neg_integer(), non_neg_integer(), pos_integer(), String.t()}
+  @typedoc "A horizontal separator between split panes: {row, col, width}."
+  @type horizontal_separator :: {non_neg_integer(), non_neg_integer(), pos_integer()}
 
   @typedoc "Complete layout for one frame."
   @type t :: %__MODULE__{
@@ -123,7 +124,7 @@ defmodule MingaEditor.Layout do
     state = put(state)
 
     Enum.reduce(get(state).window_layouts, state, fn {id, window_layout}, acc ->
-      {_row, _col, width, height} = window_layout.total
+      {_row, _col, width, height} = window_layout.content
       windows = MingaEditor.State.Windows.resize(acc.workspace.windows, id, height, width)
       %{acc | workspace: MingaEditor.Session.State.set_windows(acc.workspace, windows)}
     end)
@@ -178,14 +179,13 @@ defmodule MingaEditor.Layout do
   Computes window layouts and horizontal separator positions simultaneously.
 
   Horizontal splits steal 1 row from the top window for a separator bar.
-  The separator shows the lower window's buffer filename.
 
   Returns `{window_layouts_map, horizontal_separators_list}`.
   """
-  @spec compute_window_layouts_with_separators(WindowTree.t(), rect(), map()) ::
+  @spec compute_window_layouts_with_separators(WindowTree.t(), rect()) ::
           {%{Window.id() => window_layout()}, [horizontal_separator()]}
-  def compute_window_layouts_with_separators(tree, editor_area, window_map) do
-    {layout_pairs, separators} = layout_with_separators(tree, editor_area, window_map)
+  def compute_window_layouts_with_separators(tree, editor_area) do
+    {layout_pairs, separators} = layout_with_separators(tree, editor_area)
 
     window_layouts =
       Map.new(layout_pairs, fn {win_id, rect} -> {win_id, subdivide_window(rect)} end)
@@ -195,16 +195,15 @@ defmodule MingaEditor.Layout do
 
   # Recursively computes window rects and separator positions.
   # Horizontal splits steal 1 row from the top child for the separator.
-  @spec layout_with_separators(WindowTree.t(), rect(), map()) ::
+  @spec layout_with_separators(WindowTree.t(), rect()) ::
           {[{Window.id(), rect()}], [horizontal_separator()]}
-  defp layout_with_separators({:leaf, id}, rect, _window_map) do
+  defp layout_with_separators({:leaf, id}, rect) do
     {[{id, rect}], []}
   end
 
   defp layout_with_separators(
          {:split, :vertical, left, right, size},
-         {row, col, width, height},
-         window_map
+         {row, col, width, height}
        ) do
     usable = width - 1
     left_width = WindowTree.clamp_size(size, usable)
@@ -212,18 +211,17 @@ defmodule MingaEditor.Layout do
     separator_col = col + left_width
 
     {left_layouts, left_seps} =
-      layout_with_separators(left, {row, col, left_width, height}, window_map)
+      layout_with_separators(left, {row, col, left_width, height})
 
     {right_layouts, right_seps} =
-      layout_with_separators(right, {row, separator_col + 1, right_width, height}, window_map)
+      layout_with_separators(right, {row, separator_col + 1, right_width, height})
 
     {left_layouts ++ right_layouts, left_seps ++ right_seps}
   end
 
   defp layout_with_separators(
          {:split, :horizontal, top, bottom, size},
-         {row, col, width, height},
-         window_map
+         {row, col, width, height}
        ) do
     top_height = WindowTree.clamp_size(size, height)
     # Steal 1 row from the top child for the separator. Floor at 0 (not 1) so
@@ -233,44 +231,28 @@ defmodule MingaEditor.Layout do
     bottom_height = max(height - top_height, 1)
 
     {top_layouts, top_seps} =
-      layout_with_separators(top, {row, col, width, adjusted_top_height}, window_map)
+      layout_with_separators(top, {row, col, width, adjusted_top_height})
 
     {bottom_layouts, bottom_seps} =
-      layout_with_separators(bottom, {row + top_height, col, width, bottom_height}, window_map)
+      layout_with_separators(bottom, {row + top_height, col, width, bottom_height})
 
-    # The separator label is the lower window's buffer filename.
-    bottom_name = first_window_filename(bottom, window_map)
-    separator = {sep_row, col, width, bottom_name}
+    separator = {sep_row, col, width}
 
     {top_layouts ++ bottom_layouts, [separator | top_seps] ++ bottom_seps}
-  end
-
-  # Returns the display filename of the first (top-left) leaf in a subtree.
-  # Uses Buffer.display_name/1 which handles named buffers (e.g. *Messages*)
-  # and the [RO] suffix in a single round-trip.
-  @spec first_window_filename(WindowTree.t(), map()) :: String.t()
-  defp first_window_filename({:leaf, id}, window_map) do
-    case Map.get(window_map, id) do
-      %{buffer: buf} when is_pid(buf) ->
-        try do
-          Buffer.display_name(buf)
-        catch
-          :exit, _ -> "[no file]"
-        end
-
-      _ ->
-        "[no file]"
-    end
-  end
-
-  defp first_window_filename({:split, _, left, _right, _size}, window_map) do
-    first_window_filename(left, window_map)
   end
 
   @doc false
   @spec subdivide_window(rect()) :: window_layout()
   def subdivide_window({_, _, _, _} = rect) do
     %{total: rect, content: rect, sidebar: nil}
+  end
+
+  @doc false
+  @spec reserve_file_label(window_layout()) :: window_layout()
+  def reserve_file_label(%{total: {row, col, width, height}} = layout)
+      when width > 0 and height > 1 do
+    %{layout | content: {row + 1, col, width, height - 1}}
+    |> Map.put(:file_label, {row, col, width, 1})
   end
 
   @doc """

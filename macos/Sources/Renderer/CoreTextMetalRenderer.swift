@@ -703,7 +703,7 @@ final class CoreTextMetalRenderer {
         factories.observeCandidateObjects(3)
         // A fold in motion may also draw the closed header row its committed content no longer holds.
         let neededSlots = CoreTextMetalRenderer.atlasSlotDemand(
-            frameState: frameState, metadata: metadata, preparedSurfaces: preparedSurfaces
+            frameState: frameState, showsFileLabels: !renderingPrompt, preparedSurfaces: preparedSurfaces
         ) + (foldMotion == nil ? 0 : 1)
         let atlasPixelWidth = Int(ceil(CGFloat(frameState.cols) * CGFloat(cellW) * CGFloat(scale)))
         switch candidateAtlas.ensureCapacity(maxSlots: neededSlots, width: atlasPixelWidth,
@@ -1857,8 +1857,7 @@ final class CoreTextMetalRenderer {
                              texture: atlasTexture, encoder: encoder, uniforms: &uniforms)
         }
 
-        // Pass 5.5: Split separators (vertical lines between split panes,
-        // horizontal bars with centered filenames for horizontal splits).
+        // Pass 5.5: Split separators are geometry only.
         if !renderingPrompt, metadata.splitBorderColor != 0 {
             let sepColor = colorFromU24(metadata.splitBorderColor, default: SIMD3<Float>(0.3, 0.3, 0.3))
 
@@ -1880,13 +1879,13 @@ final class CoreTextMetalRenderer {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
             }
 
-            // Horizontal separators: 1px-high line + centered filename label
-            for (separatorIndex, horiz) in metadata.horizontalSeparators.enumerated() {
+            // Horizontal separators: 1px-high line.
+            for horiz in metadata.horizontalSeparators {
                 let hY = Float(horiz.row) * displayCellH * scale + (displayCellH * scale * 0.5) - 0.5
                 let hX = Float(horiz.col) * cellW * scale
                 let hW = Float(horiz.width) * cellW * scale
 
-                // Background line spanning the full width
+                // Line spanning the separator's reserved width.
                 var horizQuad = QuadGPU()
                 horizQuad.position = SIMD2<Float>(hX, hY)
                 horizQuad.size = SIMD2<Float>(hW, 1.0)
@@ -1897,44 +1896,41 @@ final class CoreTextMetalRenderer {
                 encoder.setVertexBytes(&horizQuad, length: MemoryLayout<QuadGPU>.stride, index: 0)
                 encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
+            }
+        }
 
-                // Centered filename label rendered as a CoreText texture
-                if !horiz.filename.isEmpty, let atlas = atlas, let wcr = windowContentRenderer {
-                    let labelHash = horiz.filename.hashValue ^ Int(metadata.splitBorderColor)
-                    let labelKey = AtlasKey.splitLabel(row: horiz.row, subIndex: UInt16(min(separatorIndex, Int(UInt16.max))))
-                    if let entry = wcr.renderSimpleText(horiz.filename, fg: metadata.splitBorderColor,
-                                                         key: labelKey, contentHash: labelHash, atlas: atlas, metrics: &frameMetrics) {
-                        // Center the label text within the separator width
-                        let labelW = Float(entry.pixelWidth)
-                        let centerX = hX + (hW - labelW) * 0.5
-                        let labelY = Float(horiz.row) * displayCellH * scale
+        // The label belongs to the pane, not the divider or the scrolled document.
+        if !renderingPrompt {
+            let primary = themeColors?.roleColorRGB(.text) ?? candidateWindowRenderer.defaultFgRGB
+            let secondary = themeColors?.roleColorRGB(.textMuted) ?? 0x999999
+            for surface in surfaces {
+                guard let label = surface.fileLabel else { continue }
+                let rect = label.rect(cellWidth: CGFloat(cellW * scale), rowPitch: CGFloat(displayCellH * scale))
+                    .intersection(CGRect(origin: .zero, size: sourceClipExtentPx))
+                guard !rect.isNull, !rect.isEmpty else { continue }
+                let leading = Float(surface.paneGeometry.textRect.col) * cellW * scale + gutterLeftMarginPx + gutterPaddingPx
+                let x = ceil(min(max(Float(rect.minX), leading), Float(rect.minX + rect.width / 4)))
+                let availablePixels = Int(rect.maxX.rounded(.down)) - Int(x)
+                guard let entry = candidateWindowRenderer.renderFileLabel(
+                    label.identity, windowId: surface.windowId, maxPixelWidth: availablePixels,
+                    primary: primary, secondary: secondary, atlas: candidateAtlas, metrics: &frameMetrics
+                ), let atlasTexture = candidateAtlas.texture else { continue }
 
-                        // Small bg fill behind label so it "breaks" the horizontal line.
-                        // Clip it to the separator rect so labels in narrow horizontal splits never erase neighboring panes.
-                        let padPx: Float = 4.0 * scale
-                        if let labelBgBounds = CoreTextMetalRenderer.clipHorizontalRect(x: centerX - padPx, width: labelW + padPx * 2, left: hX, right: hX + hW) {
-                            var labelBg = QuadGPU()
-                            labelBg.position = SIMD2<Float>(labelBgBounds.x, hY - 1)
-                            labelBg.size = SIMD2<Float>(labelBgBounds.width, 3.0)
-                            labelBg.color = defaultBg
-                            labelBg.alpha = 1.0
-                            encoder.setRenderPipelineState(bgPipeline)
-                            encoder.setVertexBytes(&labelBg, length: MemoryLayout<QuadGPU>.stride, index: 0)
-                            encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
-                            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
-                        }
-
-                        // Render the label texture immediately. The main line texture pass has already run by the time split separators are drawn, so queuing this into lineInstances would leave only the background gap visible.
-                        let (uvOrigin, uvSize) = atlas.uvForSlot(entry.slotIndex, pixelWidth: entry.pixelWidth)
-                        if var lineGPU = CoreTextMetalRenderer.clippedHorizontalLineGPU(x: centerX, y: labelY, width: Float(entry.pixelWidth), height: Float(entry.pixelHeight), uvOrigin: uvOrigin, uvSize: uvSize, clipLeft: hX, clipRight: hX + hW), let atlasTexture = atlas.texture {
-                            encoder.setRenderPipelineState(linePipeline)
-                            encoder.setVertexBytes(&lineGPU, length: MemoryLayout<LineGPU>.stride, index: 0)
-                            encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
-                            encoder.setFragmentTexture(atlasTexture, index: 0)
-                            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
-                        }
-                    }
-                }
+                let height = min(Float(rect.height), Float(entry.pixelHeight))
+                let y = Float(rect.minY) + (Float(rect.height) - height) / 2
+                let (uvOrigin, uvSize) = candidateAtlas.uvForSlot(entry.slotIndex, pixelWidth: entry.pixelWidth)
+                let yRatio = height / Float(entry.pixelHeight)
+                guard var labelGPU = Self.clippedHorizontalLineGPU(
+                    x: x, y: y, width: Float(entry.pixelWidth), height: height,
+                    uvOrigin: SIMD2<Float>(uvOrigin.x, uvOrigin.y + uvSize.y * (1 - yRatio) / 2),
+                    uvSize: SIMD2<Float>(uvSize.x, uvSize.y * yRatio),
+                    clipLeft: Float(rect.minX), clipRight: Float(rect.maxX)
+                ) else { continue }
+                encoder.setRenderPipelineState(linePipeline)
+                encoder.setVertexBytes(&labelGPU, length: MemoryLayout<LineGPU>.stride, index: 0)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<CTUniformsGPU>.size, index: 1)
+                encoder.setFragmentTexture(atlasTexture, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
             }
         }
 
@@ -3340,7 +3336,7 @@ final class CoreTextMetalRenderer {
 
     nonisolated static func atlasSlotDemand(
         frameState: FrameState,
-        metadata: EditorSnapshotMetadata = .empty,
+        showsFileLabels: Bool = true,
         preparedSurfaces: [PreparedPresentedSurface]
     ) -> Int {
         let bufferRows = preparedSurfaces.reduce(0) { $0 + $1.slice.rows.count }
@@ -3366,11 +3362,8 @@ final class CoreTextMetalRenderer {
             return total + gutterTextureDemand(gutter, slice: preparedSurface.slice)
         }
 
-        let splitLabels = metadata.horizontalSeparators.reduce(0) { total, separator in
-            total + (separator.filename.isEmpty ? 0 : 1)
-        }
-
-        let demand = bufferRows + lineAnnotations + gutterTextures + splitLabels
+        let labels = showsFileLabels ? preparedSurfaces.reduce(0) { $0 + ($1.surface.fileLabel == nil ? 0 : 1) } : 0
+        let demand = bufferRows + lineAnnotations + gutterTextures + labels
         let slack = max(Int(frameState.rows), 32)
         return max(demand + slack, 1)
     }
@@ -3378,7 +3371,6 @@ final class CoreTextMetalRenderer {
     #if MINGA_SNAPSHOT_RENDERER
     nonisolated static func atlasSlotDemand(
         frameState: FrameState,
-        metadata: EditorSnapshotMetadata = .empty,
         windowContents: [UInt16: GUIWindowContent],
         gutters: [UInt16: Wire.WindowGutter],
         preparedRows: [UInt16: ResidentRenderPreparationResult]
@@ -3386,12 +3378,11 @@ final class CoreTextMetalRenderer {
         let slices = Dictionary(uniqueKeysWithValues: preparedRows.map { windowID, prepared in
             (windowID, RendererSignposts.rowSlice(for: prepared))
         })
-        return atlasSlotDemand(frameState: frameState, metadata: metadata, windowContents: windowContents, gutters: gutters, visibleSlices: slices)
+        return atlasSlotDemand(frameState: frameState, windowContents: windowContents, gutters: gutters, visibleSlices: slices)
     }
 
     nonisolated static func atlasSlotDemand(
         frameState: FrameState,
-        metadata: EditorSnapshotMetadata = .empty,
         windowContents: [UInt16: GUIWindowContent],
         gutters: [UInt16: Wire.WindowGutter],
         visibleSlices: [UInt16: RendererRowSlice]
@@ -3413,11 +3404,11 @@ final class CoreTextMetalRenderer {
             return total + gutterTextureDemand(gutter, slice: slice)
         }
 
-        let splitLabels = metadata.horizontalSeparators.reduce(0 as Int) { total, separator in
-            total + (separator.filename.isEmpty ? 0 : 1)
+        let labels = windowContents.values.reduce(0) { total, content in
+            guard visibleSlices[content.windowId] != nil, let geometry = content.paneGeometry else { return total }
+            return total + (PresentedWindowSurface.fileLabel(in: content, geometry: geometry) == nil ? 0 : 1)
         }
-
-        let demand = bufferRows + lineAnnotations + gutterTextures + splitLabels
+        let demand = bufferRows + lineAnnotations + gutterTextures + labels
         let slack = max(Int(frameState.rows), 32)
         return max(demand + slack, 1)
     }

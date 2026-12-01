@@ -199,7 +199,7 @@ defmodule Minga.Storyboard.RenderTest do
         Path.join([dir, "transcripts", confirm["name"], "macos-catppuccin_frappe-1440.json"])
 
       # The journey starts with three units and keeps one. Y then opens a prompt, reducing native row fit.
-      assert %{"grid_rows" => 39} = frame |> File.read!() |> JSON.decode!()
+      assert %{"grid_rows" => 40} = frame |> File.read!() |> JSON.decode!()
     end
   end
 

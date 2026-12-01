@@ -106,7 +106,6 @@ type ChromePayload struct {
 	Tree                FileTree
 	Status              StatusBar
 	Theme               Theme
-	Breadcrumb          Breadcrumb
 	Git                 GitStatus
 	Search              SearchState
 	Hover               HoverPopup
@@ -155,6 +154,8 @@ type WindowContent struct {
 	ContentEpoch            uint32
 	AccessibilityGeneration uint64
 	AccessibilitySet        bool
+	FileIdentity            generated.PaneFileIdentity
+	FileIdentitySet         bool
 	Cursorline              Cursorline
 	Selection               Selection
 	SearchMatches           []SearchMatch
@@ -425,6 +426,13 @@ func decodeWindowContent(payload []byte) (Command, error) {
 			if window.HiddenRowsSet || !decodeHiddenRows(section, &window) {
 				return Command{}, fmt.Errorf("malformed semantic window hidden rows")
 			}
+		case 0x0E:
+			identity, used, err := generated.DecodePaneFileIdentity(section, 0, len(section))
+			if window.FileIdentitySet || err != nil || used != len(section) {
+				return Command{}, fmt.Errorf("malformed semantic window file identity")
+			}
+			window.FileIdentity = identity
+			window.FileIdentitySet = true
 		}
 	}
 

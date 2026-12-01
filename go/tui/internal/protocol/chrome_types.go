@@ -277,10 +277,6 @@ type Theme struct {
 	Colors map[byte]uint32
 }
 
-type Breadcrumb struct {
-	Segments []string
-}
-
 type GitStatus struct {
 	PanelID           uint64
 	CommitTargetID    uint64
@@ -820,10 +816,9 @@ type VerticalSeparator struct {
 }
 
 type HorizontalSeparator struct {
-	Row      uint16
-	Col      uint16
-	Width    uint16
-	Filename string
+	Row   uint16
+	Col   uint16
+	Width uint16
 }
 
 // EmptyState is the project home, *home* (#4056): a header that says where

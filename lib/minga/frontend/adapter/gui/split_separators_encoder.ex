@@ -39,12 +39,11 @@ defmodule Minga.Frontend.Adapter.GUI.SplitSeparatorsEncoder do
     writer = Writer.uint8(writer, :horizontal_count, Enum.count(model.horizontals))
 
     model.horizontals
-    |> Enum.reduce(writer, fn {row, col, width, filename}, acc ->
+    |> Enum.reduce(writer, fn {row, col, width}, acc ->
       acc
       |> Writer.uint16(:horizontal_row, row)
       |> Writer.uint16(:horizontal_col, col)
       |> Writer.uint16(:horizontal_width, width)
-      |> Writer.string16(:horizontal_filename, filename)
     end)
     |> Writer.finish()
   end

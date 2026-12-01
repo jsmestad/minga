@@ -327,22 +327,9 @@ Per slot:
 
 Sent when the theme changes. The frontend should apply these colors to all chrome views. See the "Theme Color Slots" section below for the full slot ID table.
 
-### 0x75 — gui_breadcrumb
+### 0x75: retired file path bar
 
-Path breadcrumb showing the file location of the active buffer.
-
-```
-When visible:
-  opcode(1) + segment_count(1) + segments...
-
-Per segment:
-  seg_len(2) + seg(seg_len)
-
-When nil (no file):
-  opcode(1) + 0(1)
-```
-
-Segments are the path components relative to the project root. For example, `lib/minga/editor.ex` produces `["lib", "minga", "editor.ex"]`.
+Protocol version 69 retires this BEAM-to-frontend command. Window section `0x0E` identifies files in the focused title and split labels. The Back control in which-key belongs to that menu, not to the retired file bar. The separate `gui_action` input namespace is unchanged.
 
 ### 0x76 — gui_status_bar (sectioned format)
 
@@ -886,6 +873,7 @@ A full 0x80 message is sent for the first frame, epoch changes, full refreshes, 
 | 0x0A | ScrollPresentation | metadata for safe client-local presentation scrolling and reconciliation |
 | 0x0C | Accessibility | BEAM-owned pane generation, UTF-16 cursor and selection ranges, and label |
 | 0x0D | HiddenRows | range_count + ranges of store rows closed folds hide, only in an unwrapped resident store (protocol_version 66; see [Resident source lines](#resident-source-lines)) |
+| 0x0E | FileIdentity | Focus, modified state and display names for the pane title and split label (protocol version 69). |
 
 ```
 opcode(1) + payload_len(4) + section_count(1) + sections...
@@ -980,7 +968,7 @@ Pane geometry section:
   line_number_width(2) + sign_col_width(2) + hit_region_count(1)
   Per hit region: kind(1) + rect(8) + window_id(2)
 
-Rects are cell-space tuples encoded as row(2), col(2), width(2), height(2). Hit region kinds are 1=text, 2=gutter, 3=fold_control, 4=modeline, 5=divider, 6=status_bar. Swift converts these rects to pixels, but pane ownership and input targets come from the BEAM-authored geometry.
+Rects are cell-space tuples encoded as row(2), col(2), width(2), height(2). Hit region kinds are 1=text, 2=gutter, 3=fold_control, 4=modeline, 5=divider, 6=status_bar and 7=pane_label. The label occupies one fitted row inside total_rect, outside content_rect. It does not scroll with the buffer. A click sends focus_window with the displayed window ID and accessibility generation, not a text event.
 
 Accessibility label section:
   generation(8) + cursor_row(2) + cursor_utf16(4)
@@ -988,6 +976,10 @@ Accessibility label section:
   Per selection range: row(2) + start_utf16(4) + end_utf16(4)
   label_len(2) + label(label_len)
 ```
+
+File identity section `0x0E` carries `flags:u8`, then three `string16` values: `basename`, `directory` and `qualifier`. The flags are `0x01` for focused, `0x02` for modified and `0x04` for a visible split label. A single window still carries its identity for the title. `directory` is the project-relative parent. `qualifier` is the shortest directory suffix needed to distinguish the open file from others with its basename. For `apps/api/config/config.exs` and `apps/web/config/config.exs`, a narrow label can use `api/config` and `web/config` without losing the distinction.
+
+An `0x80` snapshot with no file identity clears the previous one. An `0xA1` or `0xA2` delta with no file identity retains it. To clear it in a delta, send zero flags and three empty strings. A focus or filename change must reach the frontend even when no document row changes; `0xA0` carries no file identity.
 
 The accessibility label names the pane's BEAM-owned buffer identity. It uses the buffer display name, a read-only suffix when applicable, and `[no file]` when the pane has no file identity. `generation` changes when a pane ID presents different content, so the BEAM can reject a queued native focus action for a stale pane lifetime. The cursor uses `0xFFFF` and `0xFFFFFFFF` when absent. Cursor and selection offsets are row-local UTF-16 boundaries resolved by the BEAM from the exact composed visual rows. This mapping covers zero-width tabs and does not ask native clients to reinterpret source positions. Native frontends expose one virtual text area for each visible pane. They derive its value, selection, bounds, and active-pane state from the exact visible presentation snapshot, never from a newer committed but unpresented frame. The editor container is an accessibility group and must not repeat the pane text.
 
@@ -1176,7 +1168,7 @@ When visible=0, no further fields are sent. The frontend hides the popup.
 
 Split pane separator lines for Metal rendering. Sent as a Metal-critical command bundled with gutter, cursorline, and gutter separator. One message per frame when splits are active.
 
-Vertical separators are 1px-wide lines between split panes. Horizontal separators are 1px-high lines with a centered filename label separating horizontal splits.
+Vertical and horizontal separators mark the boundary between panes. They carry geometry only. Each pane owns its name through window section `0x0E`, so changing focus does not move a name onto another pane's divider.
 
 ```
 opcode(1) + border_color_rgb(3) + vertical_count(1) + verticals... + horizontal_count(1) + horizontals...
@@ -1185,7 +1177,7 @@ Per vertical:
   col(2) + start_row(2) + end_row(2)
 
 Per horizontal:
-  row(2) + col(2) + width(2) + filename_len(2) + filename(filename_len)
+  row(2) + col(2) + width(2)
 
 border_color_rgb is 24-bit RGB from theme.editor.split_border_fg.
 When no splits are active, the BEAM sends counts of 0 for both separator types.
@@ -1576,7 +1568,7 @@ The "Source" column shows which `Theme.t()` field each slot reads from (see `lib
 
 Tab bar slots are nil when the theme has no `tab_bar` section. Frontends should fall back to editor bg/fg.
 
-### Popups + Breadcrumb (0x20-0x2A)
+### Popups and secondary surfaces (0x20-0x2A)
 
 | Slot | Name | Source | Usage |
 |------|------|--------|-------|
@@ -1587,9 +1579,7 @@ Tab bar slots are nil when the theme has no `tab_bar` section. Frontends should 
 | 0x24 | popup_key_fg | `popup.key_fg` | Key binding text color |
 | 0x25 | popup_group_fg | `popup.group_fg` | Group heading color |
 | 0x26 | popup_desc_fg | `popup.fg` | Description text (same as popup fg) |
-| 0x27 | breadcrumb_bg | `modeline.bar_bg` | Breadcrumb bar bg (same as modeline) |
-| 0x28 | breadcrumb_fg | `modeline.info_fg` | Breadcrumb text (same as modeline info) |
-| 0x29 | breadcrumb_separator_fg | `tree.separator_fg` | Breadcrumb separator (same as tree separator) |
+| 0x27 | surface_alt | `modeline.bar_bg` | Secondary terminal surface background |
 | 0x2A | popup_sel_fg | `popup.sel_fg` | Selected item foreground |
 
 ### Modeline + Status Bar (0x30-0x3A)
@@ -1914,7 +1904,7 @@ A GUI frontend must satisfy these requirements:
 Within a single render cycle (one `{:packet, 4}` framed batch):
 
 1. Cell-grid commands: `clear`, `define_region`, `draw_text` (multiple), `set_cursor`, `set_cursor_shape`, `batch_end`
-2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_breadcrumb`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
+2. GUI chrome commands: `gui_theme` (if changed), `gui_tab_bar`, `gui_file_tree`, `gui_which_key`, `gui_completion`, `gui_status_bar`, `gui_picker`, `gui_agent_chat`, `gui_bottom_panel`, `gui_hover_popup`, `gui_signature_help`
 
 Note: GUI chrome commands are sent after `batch_end`. They are separate from the cell-grid frame because they update native UI state, not the pixel surface. The frontend should process them after committing the cell-grid frame to the GPU.
 

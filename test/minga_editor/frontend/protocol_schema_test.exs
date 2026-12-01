@@ -149,7 +149,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_which_key: 0x72,
       gui_completion: 0x73,
       gui_theme: 0x74,
-      gui_breadcrumb: 0x75,
       gui_status_bar: 0x76,
       gui_picker: 0x77,
       gui_agent_chat: 0x78,
@@ -313,7 +312,7 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
 
   test "retired GUI opcode slots stay unassigned", %{schema: schema} do
     refute Enum.any?(schema["opcodes"], fn opcode ->
-             opcode["direction"] == "beam_to_frontend" and opcode["value"] == 0x88
+             opcode["direction"] == "beam_to_frontend" and opcode["value"] in [0x75, 0x88]
            end)
 
     refute Enum.any?(schema["gui_actions"], &(&1["value"] in 0x29..0x2B))

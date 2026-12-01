@@ -108,7 +108,8 @@ version = "2.0.0"
 # protocol_version 66 (#4388) keeps hidden rows resident: an unwrapped resident store holds a row for every line, sections 0x0D hidden_rows on 0x80, A1 and A2 name the store rows closed folds hide, and a resident fold_start counts 1.
 # protocol_version 67 adds the Diagnostics drawer snapshot (0xB3), action (0x7B) and focus surface 17.
 # protocol_version 68 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
-protocol_version = 68
+# Protocol version 69 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
+protocol_version = 69
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -762,14 +763,6 @@ framing = "custom"
 category = "gui_chrome"
 name = "gui_theme"
 value = 0x74
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
-
-[[opcodes]]
-category = "gui_chrome"
-name = "gui_breadcrumb"
-value = 0x75
 direction = "beam_to_frontend"
 consumers = ["swift", "go"]
 framing = "custom"
@@ -2154,6 +2147,15 @@ fields = [
 ]
 
 [[structures]]
+name = "pane_file_identity"
+fields = [
+  { name = "flags", type = "u8" },
+  { name = "basename", type = "string16" },
+  { name = "directory", type = "string16" },
+  { name = "qualifier", type = "string16" },
+]
+
+[[structures]]
 name = "hit_region"
 fields = [
   { name = "kind", type = "u8" },
@@ -2682,6 +2684,12 @@ layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
 
+[[sections]]
+opcode = "gui_window_content"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
+
 # gui_status_bar (0x76) sections
 
 [[sections]]
@@ -2988,6 +2996,12 @@ layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
 
+[[sections]]
+opcode = "gui_window_viewport_delta"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
+
 # gui_window_rows_delta (0xA2) sections
 
 [[sections]]
@@ -3046,6 +3060,12 @@ name = "hidden_rows"
 layout = "counted_array"
 count_type = "u32"
 element = "hidden_row_range"
+
+[[sections]]
+opcode = "gui_window_rows_delta"
+id = 0x0E
+name = "file_identity"
+fields = [{ name = "identity", type = "struct", element = "pane_file_identity" }]
 
 # gui_surface_layout (0xA4) sections
 
@@ -3234,16 +3254,6 @@ fields = [
 [[command_fields]]
 opcode = "gui_theme"
 fields = [{ name = "color_count", type = "u8" }]
-
-[[command_fields]]
-opcode = "gui_breadcrumb"
-# breadcrumb_encoder.ex: a u8-counted list of string16 path segments. The u8
-# count is the segment count; there is no separate count byte. The Layer 2
-# builder derives the segment list (Path.relative_to/split); the wire layout is
-# exactly this counted array.
-fields = [
-  { name = "segments", type = "counted_array", count_type = "u8", element = "string16" },
-]
 
 [[command_fields]]
 opcode = "gui_completion"

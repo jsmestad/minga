@@ -53,8 +53,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 		}
 	case generated.OPGuiTheme:
 		chrome.Theme, chrome.Summary, chrome.Bytes = decodeTheme(payload)
-	case generated.OPGuiBreadcrumb:
-		chrome.Breadcrumb, chrome.Summary, chrome.Bytes = decodeBreadcrumb(payload)
 	case generated.OPGuiGitStatus:
 		chrome.Git, chrome.Summary, chrome.Bytes = decodeGitStatus(payload)
 	case generated.OPGuiSearchState:
@@ -187,7 +185,11 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 		}
 		chrome.FocusOwner, chrome.Summary, chrome.Bytes = owner, "committed focus owner", size
 	case generated.OPGuiSplitSeparators:
-		chrome.Splits, chrome.Summary, chrome.Bytes = decodeSplitSeparators(payload)
+		var err error
+		chrome.Splits, chrome.Summary, chrome.Bytes, err = decodeSplitSeparators(payload)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
 	case generated.OPGuiSurfaceLayout:
 		chrome.Placements, chrome.Summary, chrome.Bytes = decodeSurfaceLayout(payload)
 	case generated.OPGuiEmptyState:

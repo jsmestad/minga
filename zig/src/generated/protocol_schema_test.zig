@@ -86,7 +86,6 @@ test "generated opcode constants match schema" {
     try std.testing.expectEqual(@as(u8, 0x72), opcodes.OP_GUI_WHICH_KEY);
     try std.testing.expectEqual(@as(u8, 0x73), opcodes.OP_GUI_COMPLETION);
     try std.testing.expectEqual(@as(u8, 0x74), opcodes.OP_GUI_THEME);
-    try std.testing.expectEqual(@as(u8, 0x75), opcodes.OP_GUI_BREADCRUMB);
     try std.testing.expectEqual(@as(u8, 0x76), opcodes.OP_GUI_STATUS_BAR);
     try std.testing.expectEqual(@as(u8, 0x77), opcodes.OP_GUI_PICKER);
     try std.testing.expectEqual(@as(u8, 0x78), opcodes.OP_GUI_AGENT_CHAT);
@@ -317,7 +316,6 @@ test "protocol re-exports generated opcode constants" {
     try std.testing.expectEqual(opcodes.OP_GUI_WHICH_KEY, protocol.OP_GUI_WHICH_KEY);
     try std.testing.expectEqual(opcodes.OP_GUI_COMPLETION, protocol.OP_GUI_COMPLETION);
     try std.testing.expectEqual(opcodes.OP_GUI_THEME, protocol.OP_GUI_THEME);
-    try std.testing.expectEqual(opcodes.OP_GUI_BREADCRUMB, protocol.OP_GUI_BREADCRUMB);
     try std.testing.expectEqual(opcodes.OP_GUI_STATUS_BAR, protocol.OP_GUI_STATUS_BAR);
     try std.testing.expectEqual(opcodes.OP_GUI_PICKER, protocol.OP_GUI_PICKER);
     try std.testing.expectEqual(opcodes.OP_GUI_AGENT_CHAT, protocol.OP_GUI_AGENT_CHAT);
@@ -549,7 +547,6 @@ test "protocol exposes generated opcode declarations" {
         if (!@hasDecl(protocol, "OP_GUI_WHICH_KEY")) @compileError("missing OP_GUI_WHICH_KEY");
         if (!@hasDecl(protocol, "OP_GUI_COMPLETION")) @compileError("missing OP_GUI_COMPLETION");
         if (!@hasDecl(protocol, "OP_GUI_THEME")) @compileError("missing OP_GUI_THEME");
-        if (!@hasDecl(protocol, "OP_GUI_BREADCRUMB")) @compileError("missing OP_GUI_BREADCRUMB");
         if (!@hasDecl(protocol, "OP_GUI_STATUS_BAR")) @compileError("missing OP_GUI_STATUS_BAR");
         if (!@hasDecl(protocol, "OP_GUI_PICKER")) @compileError("missing OP_GUI_PICKER");
         if (!@hasDecl(protocol, "OP_GUI_AGENT_CHAT")) @compileError("missing OP_GUI_AGENT_CHAT");

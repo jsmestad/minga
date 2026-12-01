@@ -1617,9 +1617,17 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  defp restore_after_tab_close(state, nil), do: restore_active_tab_context(state)
+  @spec restore_after_tab_close(state(), Tab.id() | nil) :: state()
+  defp restore_after_tab_close(state, replacement_id) do
+    state
+    |> restore_closed_tab_replacement(replacement_id)
+    |> EditorState.prune_buffer_identities()
+  end
 
-  defp restore_after_tab_close(
+  @spec restore_closed_tab_replacement(state(), Tab.id() | nil) :: state()
+  defp restore_closed_tab_replacement(state, nil), do: restore_active_tab_context(state)
+
+  defp restore_closed_tab_replacement(
          %{shell_runtime: %{state: %{tab_bar: %TabBar{} = tab_bar}}} = state,
          replacement_id
        ) do
@@ -1629,7 +1637,8 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  defp restore_after_tab_close(state, _replacement_id), do: restore_active_tab_context(state)
+  defp restore_closed_tab_replacement(state, _replacement_id),
+    do: restore_active_tab_context(state)
 
   defp cleanup_agent_session(%{shell_runtime: %{state: %{tab_bar: %TabBar{}}}} = state) do
     session = Runtime.active_session(state.shell_runtime)
@@ -1949,6 +1958,7 @@ defmodule MingaEditor.Commands.BufferManagement do
         )
       )
       |> MingaEditor.TabWorkflow.sync_active_workspace_agent_ui()
+      |> EditorState.prune_buffer_identities()
 
     msg =
       if reason in [:normal, :shutdown],
@@ -2551,6 +2561,7 @@ defmodule MingaEditor.Commands.BufferManagement do
       | shell_runtime:
           MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
     }
+    |> EditorState.prune_buffer_identities()
   end
 
   defp close_other_tabs(state), do: state
@@ -2590,6 +2601,7 @@ defmodule MingaEditor.Commands.BufferManagement do
                   shell_state
                 )
           }
+          |> EditorState.prune_buffer_identities()
         end
     end
   end
@@ -3162,7 +3174,10 @@ defmodule MingaEditor.Commands.BufferManagement do
   @spec restore_after_last_buffer(state()) :: state()
   def restore_after_last_buffer(state) do
     if has_neighbor_tab?(state) do
-      state |> remove_current_tab(nil) |> restore_remaining_tab()
+      state
+      |> remove_current_tab(nil)
+      |> restore_remaining_tab()
+      |> EditorState.prune_buffer_identities()
     else
       EditorState.enter_empty_state(state)
     end
@@ -3569,6 +3584,7 @@ defmodule MingaEditor.Commands.BufferManagement do
       :ok ->
         state =
           state
+          |> MingaEditor.BufferFileIdentity.rebind(buf, intent.target)
           |> MingaEditor.BufferActivation.refresh_presentation()
           |> setup_highlight_or_defer()
           |> NoticeWorkflow.publish("Wrote #{Path.basename(intent.target)}")

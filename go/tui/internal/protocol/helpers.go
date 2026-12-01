@@ -123,8 +123,6 @@ func opcodeName(opcode byte) string {
 		return "notifications"
 	case generated.OPGuiTheme:
 		return "theme"
-	case generated.OPGuiBreadcrumb:
-		return "breadcrumb"
 	case generated.OPGuiGitStatus:
 		return "git"
 	case generated.OPGuiSearchState:
