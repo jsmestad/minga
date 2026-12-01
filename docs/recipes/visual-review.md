@@ -30,21 +30,22 @@ The reviewers check structure against the board and polish against anatomy, and 
 
 Then start a critic agent, also fresh, without the reviewers' verdicts. Give it the same frames, anatomy.md, the rubric's quality bar (the surfaces and Human Interface Guidelines sections it names), and ask for `{"scenario", "part", "issue", "suggested"}` items.
 
-For each item, the implementer either fixes it, re-renders and re-runs the hard gates, or declines it with a reason. Run the critic again on the new renders. Stop after a round with no items, after a round in which every item was declined (there are no new renders to critique), or after round three, whichever comes first. A rerun after a later push that leaves nothing open replaces the pull request's follow-up section with "Nothing open".
+For each item, the implementer either fixes it in this pull request, re-renders and re-runs the hard gates, or declines it with a reason. A declined item is dropped: it is not filed anywhere. Run the critic again on the new renders. Stop after a round with no items, after a round in which every item was declined (there are no new renders to critique), or after round three, whichever comes first.
 
 ## 4. Record the verdicts
 
-Write the review record (the format is at the top of `review.py`), then post it and file what is left:
+Write the review record (the format is at the top of `review.py`), then post it:
 
 ```bash
 python3 design/tools/storyboard/review.py comment --pr <number> --record record.json --review /tmp/visual-review/review.json
-python3 design/tools/storyboard/review.py followups --pr <number> --record record.json --comment <comment-url> --review /tmp/visual-review/review.json
 ```
 
-Both commands refuse a record that misses a changed scenario or one of the two verdicts, or that has more than three critic rounds. Running the review again after a later push replaces the pull request's comment and its section of the follow-ups issue instead of adding new ones. When no macOS input changed, CI renders no macOS frames; `review.json` says so, and the reviewers judge the TUI frames alone.
+The command refuses a record that misses a changed scenario or one of the two verdicts, or that has more than three critic rounds. Running the review again after a later push replaces the pull request's comment instead of adding a new one. When no macOS input changed, CI renders no macOS frames; `review.json` says so, and the reviewers judge the TUI frames alone.
 
-`comment` posts one "Visual review" comment with both reviewers' verdicts side by side, the critic's rounds and what happened to each item, and the number of changed scenarios reviewed. `followups` appends every concern, every disagreement between the reviewers, and every critic item that is open or declined to the visual follow-ups issue ([#4071](https://github.com/jsmestad/minga/issues/4071)), each entry naming the scenario, the pull request and a link to the notes.
+`comment` posts one "Visual review" comment with both reviewers' verdicts side by side, the critic's rounds and what happened to each item, and the number of changed scenarios reviewed.
+
+**No follow-ups.** A reviewer concern, a disagreement or a critic item is fixed in the pull request that caused it, or dropped. Never file it as a follow-up, a tracker entry or a new issue. If a finding is a real defect that this pull request did not cause and cannot reasonably fix, say so in the comment; the owner decides whether it becomes work.
 
 ## 5. Merge on the hard gates
 
-Visual review is done when its comment is posted and its follow-ups are filed. The pull request merges when the hard gates pass, whatever the reviewers or the critic said.
+Visual review is done when its comment is posted. The pull request merges when the hard gates pass, whatever the reviewers or the critic said.

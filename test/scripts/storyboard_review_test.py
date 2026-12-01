@@ -1,4 +1,4 @@
-"""Tests for the visual review records (#4036, AC 6 to AC 8): the comment and the follow-up entries.
+"""Tests for the visual review records (#4036, AC 6 to AC 8): the comment.
 
 Run: python3 -m unittest discover -s test/scripts -p 'storyboard_review_test.py'
 """
@@ -41,24 +41,9 @@ class ReviewRecordTest(unittest.TestCase):
         self.assertIn("1 round(s)", body)
         self.assertIn("never changes the merge decision", body)
 
-    def test_follow_ups_hold_concerns_disagreements_and_open_or_declined_critic_items(self):
-        entries = review.followup_entries(RECORD, 4127, "https://example.test/c/1")
-        self.assertEqual(len(entries), 4)
-        self.assertTrue(all(e.startswith("- [ ] `") and "#4127" in e and "https://example.test/c/1" in e for e in entries))
-        self.assertTrue(any("reviewers disagree" in e for e in entries))
-        self.assertTrue(any("declined: owned by #4044" in e for e in entries))
-
-    def test_a_clean_review_files_nothing(self):
-        clean = {"scenarios": ["edit.plain"],
-                 "verdicts": [{"scenario": "edit.plain", "reviewer": r, "verdict": "pass", "notes": ""} for r in ("a", "b")],
-                 "critic": [{"round": 1, "items": []}]}
-        self.assertEqual(review.followup_entries(clean, 1, "url"), [])
-
-    def test_a_note_cannot_break_a_follow_up_entry(self):
-        record = {**RECORD, "verdicts": [dict(v) for v in RECORD["verdicts"]]}
-        record["verdicts"][2]["notes"] = "first\n\n## heading\n- bullet"
-        entries = review.followup_entries(record, 1, "url")
-        self.assertTrue(all("\n" not in e for e in entries))
+    def test_the_comment_says_nothing_is_filed_as_a_follow_up(self):
+        self.assertIn("none is filed as a follow-up", review.comment_body(RECORD))
+        self.assertFalse(hasattr(review, "followup_entries"))
 
     def test_a_record_missing_a_verdict_or_a_scenario_is_refused(self):
         review.validate(RECORD)
@@ -70,13 +55,6 @@ class ReviewRecordTest(unittest.TestCase):
         too_many = {**RECORD, "critic": [{"round": n, "items": []} for n in (1, 2, 3, 4)]}
         with self.assertRaisesRegex(review.Failure, "stops after three"):
             review.validate(too_many)
-
-    def test_a_rerun_replaces_its_own_follow_up_section(self):
-        body = "intro\n\n## From #1 (visual review)\n- [ ] old\n\n## From #2 (visual review)\n- [ ] keep"
-        updated = review.replace_section(body, "## From #1 (visual review)", ["## From #1 (visual review)", "- [ ] new"])
-        self.assertEqual(updated, "intro\n\n## From #1 (visual review)\n- [ ] new\n\n## From #2 (visual review)\n- [ ] keep\n")
-        appended = review.replace_section("intro", "## From #3 (visual review)", ["## From #3 (visual review)", "- [ ] x"])
-        self.assertEqual(appended, "intro\n\n## From #3 (visual review)\n- [ ] x\n")
 
 
 if __name__ == "__main__":
