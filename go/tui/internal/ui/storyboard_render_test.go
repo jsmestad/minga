@@ -6,7 +6,7 @@ package ui
 // This test replays each TUI transcript through the production packet decoder and Model.Update, renders Model.View into a cell buffer, and writes the frame as a text grid with its style runs.
 // It runs only when MINGA_STORYBOARD_TRANSCRIPTS names the exported transcripts; MINGA_STORYBOARD_RENDERS names the output directory.
 // Next to each frame it writes the anatomy parts found in it (storyboard_parts_test.go) for the layout audit.
-// design/tools/storyboard/renders.py compares the frames with the baselines in test/storyboard/baselines and builds the storyboard page (docs/design/storyboard.md, "Renders and baselines").
+// design/tools/storyboard/renders.py compares the frames with the renders main recorded and builds the storyboard page (docs/design/storyboard.md, "Renders and baselines").
 
 import (
 	"encoding/base64"

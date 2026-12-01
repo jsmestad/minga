@@ -42,6 +42,15 @@ defmodule Minga.RenderModel.Window.Span do
     }
   end
 
+  @doc """
+  Clears a background that only repeats the surface the span is drawn on.
+
+  A span whose `bg` equals `surface_bg` has no background of its own, so it carries `0` and the frontend draws it on the row's band (the cursorline, for example). Any other background is kept.
+  """
+  @spec on_surface(t(), non_neg_integer()) :: t()
+  def on_surface(%__MODULE__{bg: surface_bg} = span, surface_bg), do: %{span | bg: 0}
+  def on_surface(%__MODULE__{} = span, _surface_bg), do: span
+
   @doc "Clips a span to a source display-column range and rebases it into a visual row."
   @spec rebase_to_visual_row(t(), non_neg_integer(), non_neg_integer(), non_neg_integer()) :: [
           t()
