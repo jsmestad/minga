@@ -1,20 +1,22 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
     "files": {
-      "macos-astrodark-1440.json": "01edf213d88211e76d83bc045915e5622697d12c8da79dc65185e4546e2342a0",
-      "macos-catppuccin_frappe-1440.json": "0d0ecb401f9de6189cc54f26f9e637e5a51b40a8e2dff26aee7d47eba3d0c34e",
-      "macos-catppuccin_latte-1440.json": "84a14406966cba330aaff6148622c7d8a68b135a1fd1ccff4dea37101d6792c6"
+      "macos-astrodark-1440.json": "2346927174881b8ea544a45041a67b11f734c59bfc6ae66d3a73a356cb5ba5cb",
+      "macos-catppuccin_frappe-1440.json": "932652e274c05abe69a65f9d37d995b33df27f8ba54bc0f092f61659d921755c",
+      "macos-catppuccin_frappe-480.json": "82b7b47dda5a1fa96431dc351f7b8b29b8a5d79c8d33e576fb9f8bdb2270f571",
+      "macos-catppuccin_latte-1440.json": "5387bdbd616d6cb6403d8621c6f359992da1d0918fdd6c5ceacc1c0372882473"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "e51d4150f0848b009702175c446627d6766815f78c16ef4c03f1237aeacdf4b2",
-      "macos-catppuccin_frappe-1440.json": "db93001ea59157d575ffbb89e9ff60ac621ca7f79beb9bd97f4dd985a3e3b2d1",
-      "macos-catppuccin_latte-1440.json": "6e666b90a6526f6288ffc8285aab34f69e11ea05c11eb2f4f08939ab12f8bcd0"
+      "macos-astrodark-1440.json": "1296893e98567815eac2f8227528807e16aea1ed84721f66c0c42113ea4b62bc",
+      "macos-catppuccin_frappe-1440.json": "f68f42a81fdb251c5254e179667ad7c5243e12abda29193a1e31fa755b791994",
+      "macos-catppuccin_frappe-480.json": "a635f83f621525dc6bb6cf7ae5ec127202234f837d73196ac7698b4ef064ae7b",
+      "macos-catppuccin_latte-1440.json": "312860dd84195f3af30a6bdd7c7df9cf4b4f8f776f0a90a63f2610d16804f506"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "The sparse Storyboard matrix adds a 480-point macOS search capture and leaves the TUI sizes unchanged."
   },
   "scenario": "search.buffer.no_results",
   "tui": {

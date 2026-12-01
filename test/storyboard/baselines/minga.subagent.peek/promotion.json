@@ -1,19 +1,19 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
     "files": {
-      "macos-astrodark-1440.json": "1f18b9fd7b6d5875c0de9efd53e5851c535da69d2f21252069eb5a78ac036da0",
-      "macos-catppuccin_frappe-1440.json": "f22c1a9e465f175cdd80e31c402038657a73ca7458057f80cb841eb41a437012",
-      "macos-catppuccin_latte-1440.json": "8086550aab1c0e6afd5b95b8dbb15234441b22d198a1642dc8a3a9f842c3f729"
+      "macos-astrodark-1440.json": "c579448dc576b9b80a0a1a70fb0639ebef48a2900bf1f62a7075bca546922f28",
+      "macos-catppuccin_frappe-1440.json": "24be7ec8ebe9ca1ddad91975328bafe28a03c6ccf9b08fe9aa02ad27c923f84d",
+      "macos-catppuccin_latte-1440.json": "59beca628235773903e71c9ccc1a452eafb775204b3d939cafe48db38733edf0"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6130fb6fbca7c38fa22d9f949deaff5d90a794703eb502caf39ba34f204f6495",
-      "macos-catppuccin_frappe-1440.json": "4377be3d9c47d48c62e4c92a91d6b6e56f67afb37f9a119076b40ab0a4c04a46",
-      "macos-catppuccin_latte-1440.json": "e810903a81d28e30fb806bd205f3743f515f361bec7166867768c8a2ad383e52"
+      "macos-astrodark-1440.json": "4dc750241ed08cd39e48ab21b7b9eaeb081cd5d8702cacd911affc8ab5cde40d",
+      "macos-catppuccin_frappe-1440.json": "a87a648db3d733947f344ad8952d22a8725346875ceb68b160e042e01bc4a88e",
+      "macos-catppuccin_latte-1440.json": "4ccd8f18ebdfb975abc6352e01cfa8ad683a652b56b17c86a86dc605f1930112"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
+    "frontend": "macos",
     "reason": "Terminal contrast colours are part of the stored cell baseline. Native contrast is verified in captured pixels; the native baseline stores only anatomy and geometry, which did not change."
   },
   "scenario": "minga.subagent.peek",

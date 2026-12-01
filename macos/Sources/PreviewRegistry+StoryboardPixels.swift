@@ -7,6 +7,10 @@ import AppKit
 /// few pixels, the full-coverage stem of a glyph. Colours are hex strings so the audit never decodes the PNG.
 struct StoryboardPixels {
     private static let transparent: UInt32 = 1 << 24
+    private static let linearSRGB = (0...255).map { byte in
+        let value = Double(byte) / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
     private let width: Int
     private let height: Int
     private let rgb: [UInt32]
@@ -43,7 +47,8 @@ struct StoryboardPixels {
     /// The surface and the inks under a part given in window points, or nil for an empty frame. The surface is the
     /// most common colour; each ink is the farthest colour in its direction from the surface that covers a few pixels,
     /// so an icon and the words beside it come out as two inks and their antialiased edges as none.
-    func sample(_ frame: CGRect, excluding covered: [CGRect] = [], singleInk: Bool = false) -> (inks: [String], bg: String)? {
+    func sample(_ frame: CGRect, excluding covered: [CGRect] = [], singleInk: Bool = false,
+                countNearbyShades: Bool = false) -> (inks: [String], bg: String)? {
         guard let histogram = histogram(frame, excluding: covered),
               let bg = histogram.counts.max(by: { $0.value < $1.value })?.key else { return nil }
         let counts = histogram.counts
@@ -59,11 +64,21 @@ struct StoryboardPixels {
             return nil
         }
         let floor = max(3, (visible.values.max() ?? 0) / 20)
-        let candidates = visible.filter { $0.value >= floor }
-            .sorted { Self.distance($0.key, bg) > Self.distance($1.key, bg) }
+        let orderedInks = visible.sorted { Self.distance($0.key, bg) > Self.distance($1.key, bg) }
         var kept: [UInt32] = []
-        for (color, _) in candidates where !kept.contains(where: { Self.sameDirection(color, $0, from: bg) }) {
-            kept.append(color)
+        for (color, count) in orderedInks where count >= floor
+            && !kept.contains(where: { Self.sameDirection(color, $0, from: bg) }) {
+            // Refine a supported ink, not a new direction. Thin glyphs can have several nearly opaque pixels
+            // without repeating an exact RGB value. One isolated pixel still cannot pass the contrast check.
+            let stronger = countNearbyShades ? orderedInks.prefix(while: { $0.key != color }).first { shade, count in
+                guard Self.sameDirection(shade, color, from: bg) else { return false }
+                var support = count
+                for (neighbor, population) in visible where support < 3 && neighbor != shade && Self.distance(neighbor, shade) <= 3 {
+                    support += population
+                }
+                return support >= 3
+            } : nil
+            kept.append(stronger?.key ?? color)
         }
         return kept.isEmpty ? nil : (kept.map(Self.hex).sorted(), Self.hex(bg))
     }
@@ -92,6 +107,9 @@ struct StoryboardPixels {
         var kept: [UInt32] = []
         for (color, _) in candidates where !kept.contains(where: { ink in
             surfaces.contains { Self.sameDirection(color, ink, from: $0) && Self.distance(color, $0) < Self.distance(ink, $0) }
+        }) && !candidates.contains(where: { ink, _ in
+            Self.distance(ink, bg) > Self.distance(color, bg)
+                && surfaces.contains { Self.lineTextureEdge(color, ink: ink, surface: $0) }
         }) {
             kept.append(color)
         }
@@ -170,6 +188,26 @@ struct StoryboardPixels {
         let nb = (vb.0 * vb.0 + vb.1 * vb.1 + vb.2 * vb.2).squareRoot()
         guard na > 0, nb > 0 else { return true }
         return dot / (na * nb) > 0.99
+    }
+
+    /// Metal decodes an already-premultiplied sRGB atlas texel before blending it onto the editor surface.
+    /// That edge does not lie on the straight RGB blend used for ordinary chrome. Allow two sRGB levels for the atlas and capture quantization.
+    private static func lineTextureEdge(_ color: UInt32, ink: UInt32, surface: UInt32) -> Bool {
+        func component(_ shift: UInt32) -> (ink: Int, surface: Double, low: Double, high: Double) {
+            let byte = Int(color >> shift & 255)
+            return (Int(ink >> shift & 255), linearSRGB[Int(surface >> shift & 255)],
+                    linearSRGB[max(0, byte - 2)], linearSRGB[min(255, byte + 2)])
+        }
+        let red = component(16), green = component(8), blue = component(0)
+        for alpha in 1..<255 {
+            let remaining = Double(255 - alpha) / 255
+            func matches(_ channel: (ink: Int, surface: Double, low: Double, high: Double)) -> Bool {
+                let blended = linearSRGB[(channel.ink * alpha + 127) / 255] + remaining * channel.surface
+                return blended >= channel.low && blended <= channel.high
+            }
+            if matches(red) && matches(green) && matches(blue) { return true }
+        }
+        return false
     }
 
     private static func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }

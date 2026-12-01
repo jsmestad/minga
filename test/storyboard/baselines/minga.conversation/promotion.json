@@ -1,19 +1,19 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
     "files": {
-      "macos-astrodark-1440.json": "11dc4e035975c60128ff6ab659ba51f16072d1fa7fb60f6ef517f4190d6902f1",
-      "macos-catppuccin_frappe-1440.json": "60436dcefa00d5e0af081d2cbebc7b719c9c735c92872db7cbd2d09f425788b6",
-      "macos-catppuccin_latte-1440.json": "df0a5b7d724c0f8a354a2db1038f10252dee12da4a0b1fa4504af3686f78db7a"
+      "macos-astrodark-1440.json": "d5f1fd03b5faa5bfb1f66c6abcd215c77804650d1f24f41342e293193fab1871",
+      "macos-catppuccin_frappe-1440.json": "3735fa10cad1a7da7207bf4dd293a32bbe0a7c95893d5c93bd088d2d66964015",
+      "macos-catppuccin_latte-1440.json": "8905b3cefa8c80cf225ec15df3c2e099e83361aaf468fb5b4de9ca2741f64d17"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "d1edc6ba2be6289bd7f5b4caa0fcb25e6efb20a26a536ac8936bdae4e4bf7305",
-      "macos-catppuccin_frappe-1440.json": "ad5e1d5adc5b2e0e53ed1113b715bfb70b8bf94d8bdddb9e693fe8d50e30e23e",
-      "macos-catppuccin_latte-1440.json": "5f5a60b4775cf25bfcfbbabdf9c534512aa7f58e8e651e2a64e7c4d8b2e6690a"
+      "macos-astrodark-1440.json": "bf46b46350185f162648341a2868687f5eec5a2ca31dfe897d19728f28281247",
+      "macos-catppuccin_frappe-1440.json": "735cb8207ccc4e69de634b8071842a4082afdb5d4839009295dbfd4e1bc5bc74",
+      "macos-catppuccin_latte-1440.json": "6744b1cf39b222fab8a745276929d2e9eb596e5e4238c21a1d05ae4e252067eb"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
+    "frontend": "macos",
     "reason": "the Catppuccin failure tone is used by the terminal transcript marker in these scenes"
   },
   "scenario": "minga.conversation",

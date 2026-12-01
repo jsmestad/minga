@@ -617,7 +617,7 @@ enum StoryboardCapture {
             }
             guard let text = part.text, !text.trimmingCharacters(in: .whitespaces).isEmpty,
                   let sample = pixels.sample(inkFrame, excluding: part.name == "breadcrumb.segment" ? covered : [],
-                                             singleInk: singleInk) else { return nil }
+                                             singleInk: singleInk, countNearbyShades: part.name.hasPrefix("whichKey.")) else { return nil }
             return ["part": part.name, "text": text, "inks": sample.inks, "bg": sample.bg]
         }
     }

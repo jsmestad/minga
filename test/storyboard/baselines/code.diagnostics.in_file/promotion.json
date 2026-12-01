@@ -1,19 +1,19 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "40aea51953c9bd27d4577c88929b40858bc6153d-dirty",
     "files": {
-      "macos-astrodark-1440.json": "42e6147b7c6292cf26d767d176e17e35d8ae068a975e22c1848b76c73d1603d7",
-      "macos-catppuccin_frappe-1440.json": "e59f22f28b195cea8b989150beef2ebc4a732476f9c224796ec465ce5b4bf36f",
-      "macos-catppuccin_latte-1440.json": "d5705682a35737bb151cf8c124b28b4b88f0e2cebe8981d76fdc480d9b544421"
+      "macos-astrodark-1440.json": "55ca99376df8fd84d6c1ea9190c881ea5af7155c514638fa3bcd5a2d56da0316",
+      "macos-catppuccin_frappe-1440.json": "74220fa885030c3287ac6a38895a22116223a668ce40f084c03b5c218a71838f",
+      "macos-catppuccin_latte-1440.json": "566f1dd66f15288536b5c438ef0e6015eddd9f29d681c174b15c4889e87f70e4"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6a860addd6df185e273504d227e408d9ff184d3a99496ada39f1d6117c225ea9",
-      "macos-catppuccin_frappe-1440.json": "548717e728a566b7b7ac9e21e93cea7b5552821e5803a8bc04fbe9d8fdbac062",
-      "macos-catppuccin_latte-1440.json": "1f05c803226c1c85effc21cd560112f5f04a6236f33b49f12254165e8b7944ab"
+      "macos-astrodark-1440.json": "c6dded1658ba1792b074dcc9a756e441dd3d3f182b000b2498540710353c587f",
+      "macos-catppuccin_frappe-1440.json": "c72a246f6bb5e2d27df948e5648e54c82d9132d0ec877b0fc309397cd332278f",
+      "macos-catppuccin_latte-1440.json": "77e5b1d9b6b62ea4b8aee6eab6aff1d151c161f5553e7a0354a502e3c766d714"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
+    "frontend": "macos",
     "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
   },
   "scenario": "code.diagnostics.in_file",
