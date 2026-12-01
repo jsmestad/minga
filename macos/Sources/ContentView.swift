@@ -492,7 +492,7 @@ private struct FocusedFileTitleView: View {
                 .anatomyPart("titleBar.basename", text: identity.basename, font: .body)
             if !directory.isEmpty {
                 Text(verbatim: directory)
-                    .font(Typography.font(.small))
+                    .font(Typography.font(.small, weight: .medium))
                     .foregroundStyle(theme.roleColor(.text))
                     .lineLimit(1)
                     .truncationMode(.tail)
