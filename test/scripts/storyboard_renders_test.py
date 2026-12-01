@@ -324,18 +324,27 @@ class RenderGateTest(unittest.TestCase):
 
 class BaselineLookupTest(unittest.TestCase):
     def setUp(self):
-        self.saved = (renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines)
+        self.saved = (renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines,
+                      renders.recorded_for)
         self.history = ["c3", "c2", "c1"]
         self.recorded = {}
+        self.old_recordings = {}
         self.committed = set()
         self.running = set()
         renders.git = lambda *command: "\n".join(self.history) if command[0] == "rev-list" else None
         renders.recorded_baselines = lambda repo: dict(self.recorded)
         renders.ci_running = lambda repo, sha: sha in self.running
         renders.has_committed_baselines = lambda sha: sha in self.committed
+        renders.recorded_for = lambda repo, sha: self.old_recordings.get(sha)
 
     def tearDown(self):
-        renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines = self.saved
+        (renders.git, renders.recorded_baselines, renders.ci_running, renders.has_committed_baselines,
+         renders.recorded_for) = self.saved
+
+    def test_a_base_older_than_the_newest_recordings_is_found_through_its_run(self):
+        self.recorded = {"newer": self.artifact("newer")}
+        self.old_recordings = {"c3": self.artifact("c3")}
+        self.assertEqual(renders.find_baseline("c3", "r")["commit"], "c3")
 
     def artifact(self, sha):
         return {"id": sha, "workflow_run": {"id": 1, "head_sha": sha}, "created_at": "2026-12-01T00:00:00Z"}

@@ -336,10 +336,24 @@ def recorded_baselines(repo):
     return found
 
 
+def main_runs(repo, sha):
+    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&event=push&branch=main&per_page=20")
+    return [run for run in data.get("workflow_runs", []) if run.get("name") == "CI"]
+
+
 def ci_running(repo, sha):
     """Whether main's CI run for this commit is still going, so its renders may still be recorded."""
-    data = gh_api(f"repos/{repo}/actions/runs?head_sha={sha}&event=push&per_page=20")
-    return any(run.get("name") == "CI" and run.get("status") != "completed" for run in data.get("workflow_runs", []))
+    return any(run.get("status") != "completed" for run in main_runs(repo, sha))
+
+
+def recorded_for(repo, sha):
+    """The baseline main recorded for one commit, found through its runs: the artifact list holds only the newest."""
+    for run in main_runs(repo, sha):
+        data = gh_api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={BASELINE_ARTIFACT}")
+        for artifact in data.get("artifacts", []):
+            if not artifact.get("expired"):
+                return artifact
+    return None
 
 
 def has_committed_baselines(sha):
@@ -382,6 +396,10 @@ def find_baseline(ref, repo, wait_seconds=0, sleep=time.sleep, clock=time.monoto
         print(f"waiting for main's CI run of {base[:12]} to record its renders", flush=True)
         sleep(30)
         recorded = recorded_baselines(repo)
+    if base not in recorded:
+        artifact = recorded_for(repo, base)
+        if artifact is not None:
+            return {"commit": base, "source": "artifact", "artifact": artifact}
     for sha in commits:
         if sha in recorded:
             return {"commit": sha, "source": "artifact", "artifact": recorded[sha]}
@@ -715,9 +733,12 @@ def cmd_comment(args):
     """Posts the comment, or replaces the one an earlier run posted."""
     report = json.loads((args.out / "diff.json").read_text())
     body = comment_body(report, args.page, args.run_url, args.diff_status, args.audit_status)
-    existing = subprocess.run(["gh", "api", "--paginate", f"repos/{args.repo}/issues/{args.pr}/comments", "-q",
-                               f'.[] | select(.body | contains("{COMMENT_MARKER}")) | .id'],
-                              cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    listing = subprocess.run(["gh", "api", "--paginate", f"repos/{args.repo}/issues/{args.pr}/comments", "-q",
+                              f'.[] | select(.body | contains("{COMMENT_MARKER}")) | .id'],
+                             cwd=ROOT, capture_output=True, text=True)
+    if listing.returncode != 0:
+        raise Failure(f"cannot read the pull request comments: {listing.stderr.strip()}")
+    existing = listing.stdout.split()
     if existing:
         command = ["gh", "api", "-X", "PATCH", f"repos/{args.repo}/issues/comments/{existing[0]}", "--input", "-"]
     else:
