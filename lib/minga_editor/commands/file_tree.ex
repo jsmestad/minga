@@ -1177,7 +1177,7 @@ defmodule MingaEditor.Commands.FileTree do
   @spec update_buffer_pid_path(pid(), state(), [{String.t(), term()}], String.t(), String.t()) ::
           {state(), [{String.t(), term()}]}
   defp update_buffer_pid_path(pid, state, errors, old_path, new_path) do
-    case safe_buffer_file_path(pid) do
+    case local_buffer_file_path(pid) do
       nil ->
         {state, errors}
 
@@ -1216,9 +1216,9 @@ defmodule MingaEditor.Commands.FileTree do
     :exit, reason -> {:error, {:exit, reason}}
   end
 
-  @spec safe_buffer_file_path(pid()) :: String.t() | nil
-  defp safe_buffer_file_path(pid) do
-    Buffer.file_path(pid)
+  @spec local_buffer_file_path(pid()) :: String.t() | nil
+  defp local_buffer_file_path(pid) do
+    if Buffer.file_identities(pid) != [], do: Buffer.file_path(pid)
   catch
     :exit, _ -> nil
   end

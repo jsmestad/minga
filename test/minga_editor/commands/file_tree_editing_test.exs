@@ -648,7 +648,7 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
   end
 
   describe "[command-state] rename retargets open buffers" do
-    test "rename retargets a dirty open file buffer without writing its contents", %{
+    test "rename retargets the dirty local buffer but not its remote namesake", %{
       tmp_dir: dir,
       events_registry: events_registry
     } do
@@ -656,6 +656,14 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
       renamed = Path.join(dir, "renamed.txt")
       File.write!(file, "content")
       buffer = start_supervised!({Buffer, file_path: file, events_registry: events_registry})
+
+      remote =
+        start_supervised!(
+          {Buffer, file_path: file, storage: {:remote, node(), file}},
+          id: :remote
+        )
+
+      assert :ok = Buffer.insert_char(remote, "?")
       {:ok, old_ref} = FileRef.from_path(dir, file)
       {:ok, new_ref} = FileRef.from_path(dir, renamed)
 
@@ -665,6 +673,10 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
       state =
         dir
         |> make_state(events_registry, buffer)
+        |> then(fn state ->
+          buffers = Buffers.add_background(state.workspace.buffers, remote)
+          %{state | workspace: SessionState.set_buffers(state.workspace, buffers)}
+        end)
         |> select_entry("target.txt")
         |> Commands.FileTree.rename()
         |> replace_editing_text("renamed.txt")
@@ -689,6 +701,12 @@ defmodule MingaEditor.Commands.FileTreeEditingTest do
              )
 
       assert :ok = Buffer.save(buffer)
+      assert File.read!(renamed) == "!content"
+
+      assert Buffer.file_path(remote) == file
+      assert Buffer.storage(remote) == {:remote, node(), file}
+      assert :ok = Buffer.force_save(remote)
+      assert File.read!(file) == "?content"
       assert File.read!(renamed) == "!content"
     end
 

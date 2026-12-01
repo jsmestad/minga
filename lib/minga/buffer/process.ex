@@ -80,6 +80,7 @@ defmodule Minga.Buffer.Process do
           | {:buffer_name, String.t()}
           | {:buffer_type, BufState.buffer_type()}
           | {:storage, BufState.storage()}
+          | {:allow_missing, boolean()}
           | {:persistence_file_system, module()}
           | {:persistence_file_system_options, keyword()}
           | {:filetype, atom()}
@@ -1028,11 +1029,10 @@ defmodule Minga.Buffer.Process do
   end
 
   @doc """
-  Looks up the buffer pid for a file path via `Minga.Buffer.Registry`.
+  Looks up a local buffer pid by its expanded file path via `Minga.Buffer.Registry`.
 
-  Returns `{:ok, pid}` if a buffer is registered for the given path,
-  or `:not_found` if no buffer has that path open. O(1) ETS lookup,
-  no GenServer calls. The path is expanded to an absolute path before lookup.
+  Remote buffers are identified by their server and path in the remote owner, not by a local path.
+  This lookup uses ETS and does not call a buffer.
   """
   @spec pid_for_path(String.t()) :: {:ok, pid()} | :not_found
   def pid_for_path(path) do
@@ -1050,7 +1050,7 @@ defmodule Minga.Buffer.Process do
   defp live(pid), do: if(Process.alive?(pid), do: {:ok, pid}, else: :not_found)
 
   @doc """
-  Looks up the buffer visiting the same file as `path` via `Minga.Buffer.FileRegistry`.
+  Looks up the local buffer visiting the same file as `path` via `Minga.Buffer.FileRegistry`.
 
   Both the buffer's registered path and `path` are resolved through every symlink, so a buffer opened as `lib/link.ex` is found by the path of the file the link names, and the reverse. A path whose tail does not exist yet resolves its existing parent directories. When several buffers visit the same file, every caller selects the same one (the lowest pid). Returns `:not_found` if no buffer visits the file.
 
@@ -1058,13 +1058,56 @@ defmodule Minga.Buffer.Process do
   """
   @spec pid_for_file(String.t()) :: {:ok, pid()} | :not_found
   def pid_for_file(path) do
-    key = file_key(path)
-    direct = Minga.Buffer.FileRegistry |> Registry.match(key, nil) |> Enum.map(&elem(&1, 0))
-
-    case Enum.filter(direct ++ resolved_indirect_pids(key), &Process.alive?/1) do
+    case Enum.filter(registered_file_pids(file_key(path), :_), &Process.alive?/1) do
       [] -> :not_found
       pids -> {:ok, Enum.min(pids)}
     end
+  end
+
+  @doc "Returns live disk-backed file buffers registered for a canonical local identity."
+  @spec local_file_pids(String.t()) :: [pid()]
+  def local_file_pids(identity) do
+    identity
+    |> registered_file_pids(:file)
+    |> Enum.filter(&Process.alive?/1)
+  end
+
+  @opaque local_file_visit :: {key :: String.t(), indirect_path :: String.t() | nil}
+
+  @doc "Checks the exact local backing file and captures its registry entry without changing it."
+  @spec validate_local_file_navigation(GenServer.server(), String.t()) ::
+          {:ok, String.t(), local_file_visit()} | {:error, :file_changed | :buffer_unavailable}
+  def validate_local_file_navigation(server, identity) do
+    GenServer.call(server, {:validate_local_file_navigation, identity})
+  catch
+    :exit, _reason -> {:error, :buffer_unavailable}
+  end
+
+  @doc "Checks the captured local visit in ETS without calling the buffer or the filesystem."
+  @spec local_file_visit_current?(pid(), local_file_visit()) :: boolean()
+  def local_file_visit_current?(buffer, {key, indirection}) do
+    Process.alive?(buffer) and
+      Enum.any?(
+        Registry.match(Minga.Buffer.FileRegistry, key, {:file, indirection}),
+        &match?({^buffer, _}, &1)
+      )
+  end
+
+  @doc "Restores the accepted pane cursor if the buffer still has that backing file."
+  @spec restore_local_file_navigation_cursor(pid(), String.t(), Document.position()) :: :ok
+  def restore_local_file_navigation_cursor(buffer, backing_path, cursor) do
+    send(buffer, {:restore_local_file_navigation_cursor, backing_path, cursor})
+    :ok
+  end
+
+  @spec registered_file_pids(String.t(), BufState.buffer_type() | :_) :: [pid()]
+  defp registered_file_pids(key, kind) do
+    direct =
+      Minga.Buffer.FileRegistry
+      |> Registry.match(key, {kind, nil})
+      |> Enum.map(&elem(&1, 0))
+
+    direct ++ resolved_indirect_pids(key, kind)
   end
 
   @doc """
@@ -1084,12 +1127,12 @@ defmodule Minga.Buffer.Process do
   def file_identities(buffer) when is_pid(buffer),
     do: Registry.keys(Minga.Buffer.FileRegistry, buffer)
 
-  # Buffers registered through a symlink or a missing tail store their path as
-  # the registry value; their key may have changed on disk since registration.
-  @spec resolved_indirect_pids(String.t()) :: [pid()]
-  defp resolved_indirect_pids(key) do
+  # Buffers registered through a symlink or a missing tail store their path
+  # alongside their kind; the canonical key may have changed since registration.
+  @spec resolved_indirect_pids(String.t(), BufState.buffer_type() | :_) :: [pid()]
+  defp resolved_indirect_pids(key, kind) do
     Minga.Buffer.FileRegistry
-    |> Registry.select([{{:_, :"$1", :"$2"}, [{:is_binary, :"$2"}], [{{:"$1", :"$2"}}]}])
+    |> Registry.select([{{:_, :"$1", {kind, :"$2"}}, [{:is_binary, :"$2"}], [{{:"$1", :"$2"}}]}])
     |> Enum.flat_map(fn {pid, registered_path} ->
       if file_key(registered_path) == key, do: [pid], else: []
     end)
@@ -1718,8 +1761,9 @@ defmodule Minga.Buffer.Process do
     file_path = Keyword.get(opts, :file_path)
     initial_content = Keyword.get(opts, :content, "")
     storage = Keyword.get(opts, :storage, :local)
+    allow_missing? = Keyword.get(opts, :allow_missing, true)
 
-    case Persistence.load_content(storage, file_path, initial_content) do
+    case Persistence.load_content(storage, file_path, initial_content, allow_missing?) do
       {:ok, text, path, {mtime, size}} ->
         filetype =
           case Keyword.get(opts, :filetype) do
@@ -1769,7 +1813,7 @@ defmodule Minga.Buffer.Process do
           events_registry: Keyword.get(opts, :events_registry, Minga.Events.default_registry())
         }
 
-        register_path(path, state.swap.directory)
+        register_path(storage, buffer_type, path, state.swap.directory)
         {:ok, state, {:continue, :take_kept_swap}}
 
       {:error, reason} ->
@@ -1811,8 +1855,14 @@ defmodule Minga.Buffer.Process do
           new_state =
             new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
 
-          unregister_path(state.file_path)
-          register_path(file_path, new_state.swap.directory)
+          unregister_path(state)
+
+          register_path(
+            new_state.storage,
+            new_state.buffer_type,
+            file_path,
+            new_state.swap.directory
+          )
 
           broadcast_buffer_path_changed(state.file_path, new_state)
           defer_filetype_changed(state, new_state)
@@ -2310,7 +2360,7 @@ defmodule Minga.Buffer.Process do
     if old_path == new_path do
       {:reply, :ok, state}
     else
-      case reserve_retarget_path(new_path) do
+      case reserve_retarget_path(state.storage, new_path) do
         :ok ->
           state = retarget_file_swap(state, new_path)
           broadcast_buffer_path_changed(old_path, state)
@@ -2836,6 +2886,24 @@ defmodule Minga.Buffer.Process do
   def handle_call(:storage, _from, state) do
     {:reply, state.storage, state}
   end
+
+  def handle_call(
+        {:validate_local_file_navigation, identity},
+        _from,
+        %BufState{storage: :local, buffer_type: :file, file_path: path} = state
+      )
+      when is_binary(path) do
+    with {:ok, ^identity} <- Minga.Project.Root.canonical_path(path),
+         {:ok, %File.Stat{type: :regular}} <- File.stat(identity),
+         {_, _} = visit <- registered_local_file_visit() do
+      {:reply, {:ok, path, visit}, state}
+    else
+      _missing_or_changed -> {:reply, {:error, :file_changed}, state}
+    end
+  end
+
+  def handle_call({:validate_local_file_navigation, _identity}, _from, state),
+    do: {:reply, {:error, :file_changed}, state}
 
   def handle_call(:unlisted?, _from, state) do
     {:reply, state.unlisted, state}
@@ -3489,8 +3557,8 @@ defmodule Minga.Buffer.Process do
       :ok ->
         {new_mtime, new_size} = Persistence.file_metadata(state, intent.target)
         state = leave_file_swap(state)
-        unregister_path(state.file_path)
-        register_path(intent.target, state.swap.directory)
+        unregister_path(state)
+        register_path(state.storage, state.buffer_type, intent.target, state.swap.directory)
 
         first_line = content |> String.split("\n", parts: 2) |> List.first("")
         filetype = Language.detect_filetype_from_content(intent.target, first_line)
@@ -3629,6 +3697,15 @@ defmodule Minga.Buffer.Process do
   # ── Deferred broadcasts (avoid deadlock in handle_call) ──
 
   @impl true
+  def handle_info(
+        {:restore_local_file_navigation_cursor, path, cursor},
+        %BufState{storage: :local, buffer_type: :file, file_path: path} = state
+      ),
+      do: {:noreply, %{state | document: Cursor.place(state.document, cursor)}}
+
+  def handle_info({:restore_local_file_navigation_cursor, _path, _cursor}, state),
+    do: {:noreply, state}
+
   def handle_info({:request_sync_snapshot, cursor, reply_to, token}, state) do
     version = BufState.version(state)
     sequence = ChangeLog.sequence(state.change_log)
@@ -4497,10 +4574,13 @@ defmodule Minga.Buffer.Process do
 
   # ── Registry helpers ──
 
-  @spec register_path(String.t() | nil, String.t() | nil) :: :ok
-  defp register_path(nil, _swap_dir), do: :ok
-
-  defp register_path(path, swap_dir) do
+  @spec register_path(
+          BufState.storage(),
+          BufState.buffer_type(),
+          String.t() | nil,
+          String.t() | nil
+        ) :: :ok
+  defp register_path(:local, kind, path, swap_directory) when is_binary(path) do
     abs_path = Path.expand(path)
 
     case Registry.register(Minga.Buffer.Registry, abs_path, nil) do
@@ -4508,9 +4588,11 @@ defmodule Minga.Buffer.Process do
       {:error, {:already_registered, _}} -> :ok
     end
 
-    register_file_path(abs_path)
-    put_swap_path(abs_path, swap_dir)
+    register_file_path(:local, kind, abs_path)
+    put_swap_path(abs_path, swap_directory)
   end
+
+  defp register_path(_storage, _kind, _path, _swap_directory), do: :ok
 
   # Swap ownership is by writer, even when two buffers visit the same path.
   @spec put_swap_path(String.t(), String.t() | nil) :: :ok
@@ -4530,15 +4612,35 @@ defmodule Minga.Buffer.Process do
 
   defp put_swap_path(_path, nil), do: :ok
 
-  @spec register_file_path(String.t()) :: :ok
-  defp register_file_path(abs_path) do
+  # A direct entry's exact path is its key; an indirect entry carries its
+  # backing spelling even when it shares the same canonical key.
+  @spec registered_local_file_visit() :: local_file_visit() | nil
+  defp registered_local_file_visit do
+    buffer = self()
+
+    case Registry.keys(Minga.Buffer.FileRegistry, buffer) do
+      [key] ->
+        Enum.find_value(Registry.lookup(Minga.Buffer.FileRegistry, key), fn
+          {^buffer, {:file, indirection}} -> {key, indirection}
+          _other -> nil
+        end)
+
+      _no_exact_registration ->
+        nil
+    end
+  end
+
+  @spec register_file_path(BufState.storage(), BufState.buffer_type(), String.t()) :: :ok
+  defp register_file_path(:local, kind, abs_path) do
     {key, indirection} = file_registration(abs_path)
-    {:ok, _} = Registry.register(Minga.Buffer.FileRegistry, key, indirection)
+    {:ok, _} = Registry.register(Minga.Buffer.FileRegistry, key, {kind, indirection})
     :ok
   end
 
-  @spec reserve_retarget_path(String.t()) :: :ok | {:error, :destination_open}
-  defp reserve_retarget_path(path) do
+  defp register_file_path(_storage, _kind, _path), do: :ok
+
+  @spec reserve_retarget_path(BufState.storage(), String.t()) :: :ok | {:error, :destination_open}
+  defp reserve_retarget_path(:local, path) do
     case pid_for_file(path) do
       {:ok, pid} when pid != self() ->
         {:error, :destination_open}
@@ -4550,6 +4652,8 @@ defmodule Minga.Buffer.Process do
         end
     end
   end
+
+  defp reserve_retarget_path(_storage, _path), do: :ok
 
   # A path that is already its real path registers `nil`; any other path
   # registers itself so `pid_for_file/1` resolves it again at lookup.
@@ -4565,17 +4669,19 @@ defmodule Minga.Buffer.Process do
   # The file key is computed when the path is registered, so it may differ from
   # a key computed now if a symlink changed since; remove every key this buffer
   # holds instead of recomputing the old one.
-  @spec unregister_path(String.t() | nil) :: :ok
-  defp unregister_path(nil), do: :ok
-
-  defp unregister_path(path) do
+  @spec unregister_path(state()) :: :ok
+  defp unregister_path(%BufState{storage: :local, file_path: path}) when is_binary(path) do
     abs_path = Path.expand(path)
     Registry.unregister(Minga.Buffer.Registry, abs_path)
 
     Minga.Buffer.FileRegistry
     |> Registry.keys(self())
     |> Enum.each(&Registry.unregister(Minga.Buffer.FileRegistry, &1))
+
+    :ok
   end
+
+  defp unregister_path(%BufState{}), do: :ok
 
   # Names the file a path visits: the path with every symlink followed. A
   # missing tail (a new file not yet saved) keeps its names under the resolved
@@ -6426,8 +6532,8 @@ defmodule Minga.Buffer.Process do
 
   @spec register_buffer_move(state(), String.t()) :: state()
   defp register_buffer_move(state, path) do
-    unregister_path(state.file_path)
-    register_file_path(path)
+    unregister_path(state)
+    register_file_path(state.storage, state.buffer_type, path)
     put_swap_path(path, state.swap.directory)
     %{BufState.retarget_path(state, path) | swap: SwapState.published(state.swap)}
   end

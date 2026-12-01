@@ -335,6 +335,8 @@ Use `:Minga review` to also put the unreviewed changes in the shared quickfix li
 
 You are here after `SPC a v`. The agent view shows your conversation with the agent, the files it changed, and the composer where you write to it. The conversation is for reading, so single letters are commands instead of text. Press `?` at any time for the keys that apply right now.
 
+To edit a local project file without losing your place, use [Find file in project](PROJECTS.md#open-a-project-file-from-a-conversation) (`SPC p f`). From the file, `SPC a v` returns to this conversation and its draft.
+
 ### Reading the conversation
 
 These apply while the composer is not focused.

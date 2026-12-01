@@ -2213,6 +2213,7 @@ defmodule MingaEditor.Agent.DraftWorkflow do
          {:ok, restored} <- PromptBuffer.restore_draft(UIState.detach_prompt_buffer(ui), draft) do
       restored_buffer = restored.panel.prompt_buffer
       GenServer.stop(buffer, :normal)
+      restored = UIState.preserve_hydrated_prompt_owner(restored, ui)
 
       {:ok, restored, DraftSave.restore_buffer(save, restored_buffer),
        Buffer.inspection_marker(restored_buffer)}
