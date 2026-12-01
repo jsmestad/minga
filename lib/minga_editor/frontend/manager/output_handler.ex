@@ -11,6 +11,12 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
   alias MingaEditor.Frontend.Protocol
 
   @clipboard_write Opcodes.clipboard_write()
+  @file_location_action Opcodes.gui_file_location_action()
+  @presentation_operation Opcodes.presentation_operation()
+
+  # File location actions (reveal in Finder, open a terminal) are separate user requests, so they queue in order
+  # instead of replacing each other. The bound keeps a long stall from holding an unlimited number of them.
+  @queued_file_location_actions 16
 
   @typedoc "Internal output admission or terminal transport-failure disposition."
   @type output_result ::
@@ -254,6 +260,20 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
 
   @spec admit_control_batch(State.t(), non_neg_integer(), binary()) ::
           output_result()
+  # A presentation operation is never retained. Its caller reports `:unwritable` to the IPC client as a failed
+  # operation, so delivering it later would apply an operation the client was told had failed. It also never jumps
+  # ahead of output that is already waiting.
+  defp admit_control_batch(state, @presentation_operation, batch) do
+    if output_pending?(state.output_pressure) do
+      {:continue, :unwritable, state}
+    else
+      case write_batch(state, batch) do
+        :accepted -> {:continue, :accepted, settle_output(state)}
+        :unwritable -> {:continue, :unwritable, state}
+      end
+    end
+  end
+
   defp admit_control_batch(state, opcode, batch) do
     if output_pending?(state.output_pressure) do
       retain_control(state, opcode, batch)
@@ -281,8 +301,7 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
   @spec retain_control(State.t(), non_neg_integer(), binary()) ::
           output_result()
   defp retain_control(state, opcode, batch) do
-    key = control_key(opcode, batch)
-    output_pressure = OutputPressure.retain_control(state.output_pressure, key, batch)
+    output_pressure = retain(state.output_pressure, opcode, batch)
     state = %{state | output_pressure: output_pressure}
     retry_or_recover_current(state, System.monotonic_time(:millisecond))
   end
@@ -313,6 +332,20 @@ defmodule MingaEditor.Frontend.Manager.OutputHandler do
   @spec output_pending?(OutputPressure.t()) :: boolean()
   defp output_pending?(%OutputPressure{current: current} = pressure),
     do: current != nil or OutputPressure.controls_pending?(pressure)
+
+  @spec retain(OutputPressure.t(), non_neg_integer(), binary()) :: OutputPressure.t()
+  defp retain(pressure, @file_location_action, batch) do
+    OutputPressure.queue_control(
+      pressure,
+      @file_location_action,
+      System.unique_integer([:monotonic, :positive]),
+      batch,
+      @queued_file_location_actions
+    )
+  end
+
+  defp retain(pressure, opcode, batch),
+    do: OutputPressure.retain_control(pressure, control_key(opcode, batch), batch)
 
   @spec control_key(non_neg_integer(), binary()) :: OutputPressure.control_key()
   defp control_key(

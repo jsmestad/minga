@@ -206,6 +206,24 @@ defmodule MingaEditor.Frontend.Manager.OutputPressureTest do
     assert OutputPressure.classify_timeout(control_only, 150, 50, 50) == :transport_failure
   end
 
+  test "queued controls keep their order and drop the oldest past the limit" do
+    opcode = Opcodes.gui_file_location_action()
+
+    pressure =
+      Enum.reduce(1..4, OutputPressure.new(), fn seq, pressure ->
+        OutputPressure.queue_control(pressure, opcode, seq, <<seq>>, 3)
+      end)
+      |> OutputPressure.retain_control(Opcodes.set_title(), "title")
+
+    assert Map.keys(pressure.controls) |> Enum.sort() ==
+             [Opcodes.set_title(), {opcode, 2}, {opcode, 3}, {opcode, 4}]
+
+    assert {{^opcode, 2}, <<2>>} =
+             pressure
+             |> OutputPressure.control_admitted(Opcodes.set_title())
+             |> OutputPressure.next_control()
+  end
+
   test "terminal transport failure clears retained output and invalidates retry correlation" do
     frame = frame(7, 6, 1)
     control = Protocol.encode_set_title("Minga")

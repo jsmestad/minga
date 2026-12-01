@@ -71,6 +71,27 @@ defmodule MingaEditor.Frontend.Manager.OutputPressure do
              is_binary(batch),
       do: put_control(pressure, key, batch)
 
+  @doc """
+  Queues a control batch that must not replace an earlier one of the same opcode.
+
+  Batches are keyed `{opcode, seq}`, so they drain in ascending `seq` order. When more than `limit` batches of the opcode are queued, the oldest is dropped.
+  """
+  @spec queue_control(t(), non_neg_integer(), pos_integer(), binary(), pos_integer()) :: t()
+  def queue_control(%__MODULE__{} = pressure, opcode, seq, batch, limit)
+      when is_integer(opcode) and opcode >= 0 and is_integer(seq) and seq > 0 and
+             is_binary(batch) and is_integer(limit) and limit > 0 do
+    pressure = put_control(pressure, {opcode, seq}, batch)
+
+    queued =
+      pressure.controls
+      |> Map.keys()
+      |> Enum.filter(&match?({^opcode, _seq}, &1))
+      |> Enum.sort()
+
+    dropped = Enum.take(queued, max(length(queued) - limit, 0))
+    %{pressure | controls: Map.drop(pressure.controls, dropped)}
+  end
+
   @doc "Returns the next retained control batch in deterministic resource-key order."
   @spec next_control(t()) :: {control_key(), binary()} | nil
   def next_control(%__MODULE__{controls: controls}) when map_size(controls) == 0, do: nil
@@ -157,7 +178,7 @@ defmodule MingaEditor.Frontend.Manager.OutputPressure do
   @doc """
   Classifies the shared unwritable interval against its two budgets.
 
-  A full pipe is back-pressure from a frontend that is busy, not a failure. Retained frames can be replaced, so a frame-only interval longer than `frame_recovery_ms` drops them and asks for a keyframe. Retained controls are one-shot effects that cannot be dropped, so they wait, with frames coalescing behind them, and only an interval longer than `unresponsive_ms` ends the transport.
+  A full pipe is back-pressure from a frontend that is busy, not a failure. Retained frames can be replaced, so a frame-only interval longer than `frame_recovery_ms` drops them and asks for a keyframe. Retained controls carry effects a later frame does not repeat (a title, a clipboard write, a file action), so they wait, with frames coalescing behind them, and only an interval longer than `unresponsive_ms` ends the transport.
   """
   @spec classify_timeout(t(), integer(), non_neg_integer(), non_neg_integer()) ::
           timeout_disposition()
