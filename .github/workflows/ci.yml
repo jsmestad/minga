@@ -917,14 +917,22 @@ jobs:
     needs: [changes, test]
     if: >-
       ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
-        needs.test.outputs.conformance_sha != '' &&
         needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    # Leave room for shared setup and cleanup outside the two step timeouts.
+    timeout-minutes: 65
     env:
       MINGA_REQUIRE_METAL: "1"
+    outputs:
+      correctness: ${{ steps.correctness.outcome }}
+      integration: ${{ steps.integration.outcome }}
     steps:
       - *macos-checkout
+      - *verify-xcode-27
+      - uses: ./.github/actions/setup-macos-beam
+      - name: Fetch BEAM dependencies for both checks
+        id: beam-deps
+        run: mix deps.get
       - name: Require Linux corpus verification for this checkout
         env:
           CHECKED_SHA: ${{ needs.test.outputs.conformance_sha }}
@@ -933,12 +941,19 @@ jobs:
             echo '::error::Linux did not verify the committed conformance corpus for this revision'
             exit 1
           fi
-      - *verify-xcode-27
       - name: Swift correctness
+        id: correctness
+        timeout-minutes: 45
         uses: ./.github/actions/swift-correctness
         with:
           xcode-build: ${{ steps.xcode.outputs.build }}
           recovery: ${{ needs.changes.outputs.recovery }}
+      # Reuse the BEAM build, but verify the protocol even if correctness failed.
+      - name: Swift protocol integration
+        id: integration
+        if: ${{ !cancelled() && steps.beam-deps.outcome == 'success' }}
+        timeout-minutes: 15
+        uses: ./.github/actions/swift-integration
 
   swift-performance:
     name: Swift (macOS performance)
@@ -966,29 +981,40 @@ jobs:
       - name: Require Swift correctness and performance
         env:
           DETECTOR: ${{ needs.changes.outputs.native_detection }}
-          CORRECTNESS: ${{ needs.swift-tests.result }}
+          WORKER: ${{ needs.swift-tests.result }}
+          CORRECTNESS: ${{ needs.swift-tests.outputs.correctness }}
           CORRECTNESS_REQUIRED: ${{ needs.changes.outputs.swift }}
           PERFORMANCE: ${{ needs.swift-performance.result }}
           PERFORMANCE_REQUIRED: ${{ needs.changes.outputs.swift_performance }}
         run: |
-          printf 'Detector: %s; Swift correctness: %s (required: %s); Swift performance: %s (required: %s)\n' \
-            "$DETECTOR" "$CORRECTNESS" "$CORRECTNESS_REQUIRED" "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
+          printf 'Detector: %s; macOS worker: %s; Swift correctness: %s (required: %s); Swift performance: %s (required: %s)\n' \
+            "$DETECTOR" "$WORKER" "$CORRECTNESS" "$CORRECTNESS_REQUIRED" "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
           accepted() { [[ ( "$2" == true && "$1" == success ) || ( "$2" == false && "$1" == skipped ) ]]; }
-          [[ "$DETECTOR" == success ]] && accepted "$CORRECTNESS" "$CORRECTNESS_REQUIRED" && accepted "$PERFORMANCE" "$PERFORMANCE_REQUIRED"
+          [[ "$DETECTOR" == success ]] && accepted "$PERFORMANCE" "$PERFORMANCE_REQUIRED" || exit 1
+          case "$CORRECTNESS_REQUIRED" in
+            true) [[ ( "$WORKER" == success || "$WORKER" == failure ) && "$CORRECTNESS" == success ]] ;;
+            false) [[ "$WORKER" == skipped ]] ;;
+            *) exit 1 ;;
+          esac
 
   swift-integration:
     name: Swift Protocol Integration
-    needs: [changes, test]
-    if: >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
-        needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'true' }}
-    runs-on: xcode-27
-    timeout-minutes: 15
+    needs: [changes, swift-tests]
+    if: ${{ !cancelled() && !(needs.changes.outputs.native_detection == 'success' && needs.changes.outputs.swift == 'false') }}
+    runs-on: ubuntu-latest
+    permissions: {}
     steps:
-      - *macos-checkout
-      - *verify-xcode-27
-      - name: Swift protocol integration
-        uses: ./.github/actions/swift-integration
+      - name: Require the native protocol result
+        env:
+          DETECTOR: ${{ needs.changes.outputs.native_detection }}
+          SELECTED: ${{ needs.changes.outputs.swift }}
+          WORKER: ${{ needs.swift-tests.result }}
+          INTEGRATION: ${{ needs.swift-tests.outputs.integration }}
+        run: |
+          printf 'Detector: %s; selected: %s; macOS worker: %s; Swift integration: %s\n' \
+            "$DETECTOR" "$SELECTED" "$WORKER" "$INTEGRATION"
+          [[ "$DETECTOR" == success && "$SELECTED" == true &&
+             ( "$WORKER" == success || "$WORKER" == failure ) && "$INTEGRATION" == success ]]
 
   dialyzer:
     name: Dialyzer
