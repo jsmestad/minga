@@ -71,6 +71,7 @@ enum StoryboardCapture {
         case malformed(String)
         case rejected(String)
         case notPresented(String)
+        case system(step: String, Error)
         case gridMismatch(scenario: String, size: String, expected: String, measured: String)
         case promptFitMismatch(scenario: String, size: String, expected: String, measured: String)
         case promptPaneWidthMismatch(scenario: String, size: String, expected: Int, measured: Int?)
@@ -81,6 +82,8 @@ enum StoryboardCapture {
             case .malformed(let message): message
             case .rejected(let message): message
             case .notPresented(let message): message
+            case let .system(step, error):
+                "\(step) failed: \(error) (\((error as NSError).domain) \((error as NSError).code))"
             case let .gridMismatch(scenario, size, expected, measured):
                 "\(scenario) at \(size) pt: the transcript was laid out in \(expected), but this window reports \(measured). Update test/storyboard/macos_geometry.json."
             case let .promptFitMismatch(scenario, size, expected, measured):
@@ -428,7 +431,11 @@ enum StoryboardCapture {
                 let image = try await captureWindow(windowID: popup.windowID, width: Int(bounds.width * scale),
                                                     height: Int(bounds.height * scale))
                 let request = VNRecognizeTextRequest()
-                try VNImageRequestHandler(cgImage: image).perform([request])
+                do {
+                    try VNImageRequestHandler(cgImage: image).perform([request])
+                } catch {
+                    throw Failure.system(step: "Vision text recognition of the native tooltip", error)
+                }
                 let words = request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ") ?? ""
                 let text = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 observedText.insert(text)
@@ -554,7 +561,7 @@ enum StoryboardCapture {
     }
 
     private nonisolated static func shareablePopups(excluding editorID: CGWindowID) async throws -> [(windowID: CGWindowID, frame: CGRect)] {
-        let content = try await SCShareableContent.currentProcess
+        let content = try await shareableContent()
         return content.windows.compactMap { window in
             window.windowID == editorID ? nil : (window.windowID, window.frame)
         }
@@ -563,7 +570,7 @@ enum StoryboardCapture {
     /// The window as the compositor draws it, Metal editor included. PreviewHost's own capture transport stays private
     /// to its delegate, so the chrome preview evidence can share it between revisions unchanged.
     private nonisolated static func captureWindow(windowID: CGWindowID, width: Int, height: Int) async throws -> CGImage {
-        let content = try await SCShareableContent.currentProcess
+        let content = try await shareableContent()
         guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
             throw Failure.notPresented("the storyboard window is not shareable with ScreenCaptureKit")
         }
@@ -574,8 +581,20 @@ enum StoryboardCapture {
         configuration.ignoreShadowsSingleWindow = true
         // Compare frames in a fixed color space, not the connected display's profile.
         configuration.colorSpaceName = CGColorSpace.sRGB
-        return try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        do {
+            return try await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        } catch {
+            throw Failure.system(step: "ScreenCaptureKit capture of window \(windowID)", error)
+        }
+    }
+
+    private nonisolated static func shareableContent() async throws -> SCShareableContent {
+        do {
+            return try await SCShareableContent.currentProcess
+        } catch {
+            throw Failure.system(step: "ScreenCaptureKit shareable content of PreviewHost", error)
+        }
     }
 
     /// The surface and every ink under each part that shows text. A part can hold an icon and words; each ink is
