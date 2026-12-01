@@ -76,6 +76,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload per-test timings
         if: ${{ !cancelled() && inputs.partition != 0 }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: elixir-test-timings-${{ inputs.partition }}-${{ github.run_attempt }}

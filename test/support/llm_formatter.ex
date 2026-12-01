@@ -33,6 +33,7 @@ defmodule Minga.Test.LLMFormatter do
       invalid_counter: 0,
       test_counter: %{},
       timings_path: System.get_env("MINGA_TEST_TIMINGS"),
+      timings_root: File.cwd!(),
       timings: []
     }
 
@@ -182,7 +183,7 @@ defmodule Minga.Test.LLMFormatter do
 
   defp record_timing(config, test, status) do
     row = %{
-      file: Path.relative_to_cwd(test.tags.file),
+      file: Path.relative_to(test.tags.file, config.timings_root),
       line: test.tags.line,
       test: Atom.to_string(test.name),
       status: Atom.to_string(status),
