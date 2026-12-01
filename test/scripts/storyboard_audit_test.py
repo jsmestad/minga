@@ -231,6 +231,14 @@ class ExceptionTest(unittest.TestCase):
         self.assertEqual((stale[0]["unused_scenarios"], stale[0]["unused_pairs"]), (["fixed"], ["#111111 on #888888"]))
         self.assertEqual(audit.stale_entries([exception], {}, ["tui"]), [])
 
+    def test_native_tooltip_quarantine_preserves_other_scenario_and_pair_checks(self):
+        exception = {"scenario": ["chrome.tooltip", "edit.working"], "frontend": "macos", "pairs": ["#111111 on #888888"]}
+        stale, = audit.stale_entries([exception], {}, ["macos"], quarantine_native_tooltip=True)
+        self.assertEqual(stale["unused_scenarios"], ["edit.working"])
+        self.assertEqual(stale["unused_pairs"], exception["pairs"])
+        strict, = audit.stale_entries([exception], {}, ["macos"])
+        self.assertEqual(strict["unused_scenarios"], exception["scenario"])
+
     def test_an_exception_without_a_reason_or_an_issue_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             saved = audit.EXCEPTIONS

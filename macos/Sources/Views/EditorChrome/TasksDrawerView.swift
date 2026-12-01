@@ -92,7 +92,7 @@ public struct TasksDrawerView: View {
             .padding(.bottom, EmptyStateMetrics.whyToActions)
         EmptyListActions(
             empty: empty, textColor: theme.editorFg, accentColor: theme.accent,
-            selectionColor: theme.treeSelectionBg
+            selectionColor: theme.treeSelectionBg.opacity(0.5), selectedTextColor: theme.editorFg
         ) { action in
             sendAction?(.runCommand(name: action.id))
         }
@@ -167,11 +167,11 @@ public struct TasksDrawerView: View {
                             .frame(width: TasksDrawerMetrics.countMarkSize, height: TasksDrawerMetrics.countMarkSize)
                         Text("\(count.count)")
                             .font(Typography.font(.small))
-                            .foregroundStyle(theme.chromeSecondaryFg)
+                            .foregroundStyle(theme.editorFg)
+                            .anatomyPart("drawer.count", text: "\(count.count)", font: .small)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(count.count) \(count.state.word)")
-                    .anatomyPart("drawer.count", text: "\(count.count)", font: .small)
                 }
             }
             Spacer(minLength: Spacing.xl)

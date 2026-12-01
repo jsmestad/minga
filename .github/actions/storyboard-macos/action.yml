@@ -48,7 +48,7 @@ runs:
         COMPILATION_CACHE_LIMIT_SIZE = 1G
         EOF
         XCODE_XCCONFIG_FILE="$runner_temp/previewhost-cache.xcconfig" \
-          python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard" --interactive-tooltip
+          python3 design/tools/storyboard/renders.py render-macos --out "$RUNNER_TEMP/storyboard" --interactive-tooltip ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"}
 
     - name: Upload macOS frames
       if: ${{ !cancelled() }}
