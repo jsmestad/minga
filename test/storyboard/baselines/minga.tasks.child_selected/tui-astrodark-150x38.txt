@@ -7,21 +7,21 @@
 ## text
 Spaces · folder minga.tasks.child_selected (1 tab) · ▎cpu I will check facts, fairness, (1 tab, 1 running)
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent  openai / Offline review                                                              ◐ Working   ◌ default [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  openai / Offline review                                                                          ◌ default [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────────────────────────────────────────── │ ╭ ◇ Session ────────────────╮
    You                                                                                                                │ │ Provider  openai          │
      Review the marketing site for unfair claims and unnecessary jargon.                                              │ │ Model     Offline review  │
-                                                                                                                      │ │ State     Working         │
-   Minga                                                                                                              │ │ Thinking  default         │
-     I will check facts, fairness, jargon and what a skeptical reader needs to see.                                   │ │ Messages  8               │
-  ● Started Editorial and Jargon Roaster                                                          · 1 of 4 reports in │ │ Tools     4 · 3 running · │
-     [Read retained output]  Ctrl+Alt+O reads latest                                                                  │ │ ─── Hints ────────────────│
-  ◐ Started Fact-Check Auditor                                                                                        │ │ Tab  complete             │
-  ◐ Started Competitive Fairness Critic                                                                               │ │ ?  agent help             │
-  ◐ Started Technical Change Skeptic                                                                                  │ ╰───────────────────────────╯
+                                                                                                                      │ │ Thinking  default         │
+   Minga                                                                                                              │ │ Messages  8               │
+     I will check facts, fairness, jargon and what a skeptical reader needs to see.                                   │ │ Tools     4 · 3 running · │
+  ● Started Editorial and Jargon Roaster                                                          · 1 of 4 reports in │ │ ─── Hints ────────────────│
+     [Read retained output]  Ctrl+Alt+O reads latest                                                                  │ │ Tab  complete             │
+  ◐ Started Fact-Check Auditor                                                                                        │ │ ?  agent help             │
+  ◐ Started Competitive Fairness Critic                                                                               │ ╰───────────────────────────╯
+  ◐ Started Technical Change Skeptic                                                                                  │
                                                                                                                       │
    i System  Agent UI registry online                                                                                 │
-  1 message · Working · thinking default                                                                              │
+  1 message · thinking default                                                                                        │
  ╭ Running...                                                                                                       ╮ │
  │ ❯ NORMAL  Ask Minga to edit, explain, search, or run tools                                                       │ │
  │Send · Steer · Queue Next · Stop · Attachments                                                                    │ │
@@ -55,14 +55,7 @@ No changed files
 2 1-7 #50a4e9 #16181d bold
 2 8-18 #595c66 #16181d -
 2 19-32 #50a4e9 #16181d -
-2 33-92 #adb0bb #1a1d23 -
-2 93-93 #595c66 #16181d -
-2 94-94 #adb0bb #dd97f1 -
-2 95-103 #16181d #dd97f1 bold
-2 104-104 #adb0bb #dd97f1 -
-2 105-115 #595c66 #16181d -
-2 116-116 #adb0bb #1a1d23 -
-2 117-123 #595c66 #16181d -
+2 33-123 #595c66 #16181d -
 2 124-124 #adb0bb #1a1d23 -
 2 125-133 #595c66 #16181d -
 2 134-134 #adb0bb #1a1d23 -
@@ -97,8 +90,8 @@ No changed files
 6 0-116 #adb0bb #1a1d23 -
 6 117-120 #696c76 #1a1d23 -
 6 121-121 #adb0bb #1a1d23 -
-6 122-126 #595c66 #1a1d23 -
-6 127-147 #adb0bb #1a1d23 -
+6 122-129 #595c66 #1a1d23 -
+6 130-147 #adb0bb #1a1d23 -
 6 148-148 #696c76 #1a1d23 -
 6 149-149 #adb0bb #1a1d23 -
 7 0-0 #adb0bb #1a1d23 -
@@ -115,8 +108,8 @@ No changed files
 8 5-116 #adb0bb #1a1d23 -
 8 117-120 #696c76 #1a1d23 -
 8 121-121 #adb0bb #1a1d23 -
-8 122-129 #595c66 #1a1d23 -
-8 130-147 #adb0bb #1a1d23 -
+8 122-126 #595c66 #1a1d23 -
+8 127-147 #adb0bb #1a1d23 -
 8 148-148 #696c76 #1a1d23 -
 8 149-149 #adb0bb #1a1d23 -
 9 0-0 #adb0bb #1a1d23 -
@@ -125,42 +118,38 @@ No changed files
 9 97-116 #adb0bb #1a1d23 -
 9 117-120 #696c76 #1a1d23 -
 9 121-121 #adb0bb #1a1d23 -
-9 122-126 #595c66 #1a1d23 -
-9 127-147 #adb0bb #1a1d23 -
-9 148-148 #696c76 #1a1d23 -
+9 122-124 #696c76 #1a1d23 -
+9 125-131 #595c66 #1a1d23 bold
+9 132-148 #696c76 #1a1d23 -
 9 149-149 #adb0bb #1a1d23 -
 10 0-116 #adb0bb #1a1d23 -
 10 117-120 #696c76 #1a1d23 -
 10 121-121 #adb0bb #1a1d23 -
-10 122-124 #696c76 #1a1d23 -
-10 125-131 #595c66 #1a1d23 bold
-10 132-148 #696c76 #1a1d23 -
+10 122-124 #50a4e9 #1a1d23 bold
+10 125-134 #595c66 #1a1d23 -
+10 135-147 #adb0bb #1a1d23 -
+10 148-148 #696c76 #1a1d23 -
 10 149-149 #adb0bb #1a1d23 -
 11 0-0 #adb0bb #1a1d23 -
 11 1-3 #dd97f1 #1a1d23 -
 11 4-116 #adb0bb #1a1d23 underline
 11 117-120 #696c76 #1a1d23 -
 11 121-121 #adb0bb #1a1d23 -
-11 122-124 #50a4e9 #1a1d23 bold
-11 125-134 #595c66 #1a1d23 -
+11 122-122 #50a4e9 #1a1d23 bold
+11 123-134 #595c66 #1a1d23 -
 11 135-147 #adb0bb #1a1d23 -
 11 148-148 #696c76 #1a1d23 -
 11 149-149 #adb0bb #1a1d23 -
 12 0-0 #adb0bb #1a1d23 -
 12 1-3 #dd97f1 #1a1d23 -
 12 4-116 #adb0bb #1a1d23 underline
-12 117-120 #696c76 #1a1d23 -
-12 121-121 #adb0bb #1a1d23 -
-12 122-122 #50a4e9 #1a1d23 bold
-12 123-134 #595c66 #1a1d23 -
-12 135-147 #adb0bb #1a1d23 -
-12 148-148 #696c76 #1a1d23 -
+12 117-148 #696c76 #1a1d23 -
 12 149-149 #adb0bb #1a1d23 -
 13 0-0 #adb0bb #1a1d23 -
 13 1-3 #dd97f1 #1a1d23 -
 13 4-116 #adb0bb #1a1d23 underline
-13 117-148 #696c76 #1a1d23 -
-13 149-149 #adb0bb #1a1d23 -
+13 117-119 #696c76 #1a1d23 -
+13 120-149 #adb0bb #1a1d23 -
 14 0-116 #adb0bb #1a1d23 -
 14 117-119 #696c76 #1a1d23 -
 14 120-149 #adb0bb #1a1d23 -

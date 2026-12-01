@@ -2,10 +2,21 @@
  "elements": [
   {
    "frame": [
+    32,
+    38,
+    688.5,
+    19
+   ],
+   "label": "storyboard.ex, lib",
+   "role": "AXButton",
+   "value": "Active pane"
+  },
+  {
+   "frame": [
     79,
-    65,
+    57,
     642,
-    825.5
+    845
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -13,10 +24,20 @@
   },
   {
    "frame": [
+    728.5,
+    38,
+    688.5,
+    19
+   ],
+   "label": "storyboard.ex, lib",
+   "role": "AXButton"
+  },
+  {
+   "frame": [
     775.5,
-    65,
+    57,
     642,
-    825.5
+    845
    ],
    "label": "storyboard.ex, pane 2",
    "role": "AXTextArea",
@@ -25,13 +46,24 @@
  ],
  "grid": {
   "cols": 177,
-  "rows": 43
+  "rows": 45
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    341,
+    258,
+    9.5,
+    83,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    449,
     9.5,
     78,
     15
@@ -40,81 +72,15 @@
    "text": "storyboard.ex"
   },
   {
-   "baseline": 55,
+   "baseline": 20.5,
    "frame": [
-    40,
-    43.5,
-    4,
-    15
+    345,
+    10,
+    13,
+    14
    ],
-   "part": "breadcrumb.segment",
-   "text": "/"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    58,
-    43.5,
-    23,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "tmp"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    95,
-    43.5,
-    102,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "minga-storyboard"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    211,
-    43.5,
-    72,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "macos-1440"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    297,
-    43.5,
-    130,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "start.open_dir.restored"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    441,
-    43.5,
-    14,
-    15
-   ],
-   "part": "breadcrumb.segment",
+   "part": "titleBar.directory",
    "text": "lib"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    469,
-    43.5,
-    78,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
   },
   {
    "frame": [

@@ -20,7 +20,18 @@
   {
    "baseline": 21,
    "frame": [
-    275,
+    192,
+    9.5,
+    54,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "*file-list*"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    337,
     9.5,
     78,
     15
@@ -31,7 +42,7 @@
   {
    "baseline": 21,
    "frame": [
-    412,
+    474,
     9.5,
     51,
     15

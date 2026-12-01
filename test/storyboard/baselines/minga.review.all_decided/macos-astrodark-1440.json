@@ -4,24 +4,35 @@
    "column": 89,
    "head": false,
    "role": 2,
-   "row": 2,
+   "row": 3,
    "shared": false
   },
   {
    "column": 89,
    "head": false,
    "role": 2,
-   "row": 3,
+   "row": 4,
    "shared": false
   }
  ],
  "elements": [
   {
    "frame": [
-    79,
+    32,
     38,
+    688.5,
+    19
+   ],
+   "label": "*minga-review*",
+   "role": "AXButton",
+   "value": "Active pane"
+  },
+  {
+   "frame": [
+    79,
+    57,
     642,
-    864
+    845
    ],
    "label": "*minga-review* [RO], pane 2",
    "role": "AXTextArea",
@@ -29,10 +40,20 @@
   },
   {
    "frame": [
-    775.5,
+    728.5,
     38,
+    688.5,
+    19
+   ],
+   "label": "storyboard.ex, lib, unsaved changes",
+   "role": "AXButton"
+  },
+  {
+   "frame": [
+    775.5,
+    57,
     642,
-    864
+    845
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -47,7 +68,18 @@
   {
    "baseline": 21,
    "frame": [
-    505,
+    368,
+    9.5,
+    92,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "*minga-review*"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    605,
     9.5,
     78,
     15

@@ -3,7 +3,7 @@
 # frontend: tui
 # theme: astrodark
 # size: 150x38
-# cursor: 1,6
+# cursor: none
 ## text
   storyboard.ex   ▌  *file-list*
  1    lib/retry_1.ex

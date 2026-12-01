@@ -1,20 +1,16 @@
 {
   "macos": {
-    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
       "macos-astrodark-1440.json": "527eaca33a527bc6f77a38a342ea51cf9979848ebae12a829caeda3cf23e6c14",
       "macos-catppuccin_frappe-1440.json": "c67205ffd5790d3e393de0c1b0a27ba289a8287e688a336270a97f7c2e1e848f",
       "macos-catppuccin_latte-1440.json": "ba13ebb484b432ea248dd473fea7c1ba516051f69a8a5c3a6b4fec10112f5127"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "0818810efd5c05e8cf327dec50ec599d84dcbfd8659208416915508345fe7b61",
-      "macos-catppuccin_frappe-1440.json": "f8a71943c5f846ac06d65aaf43d4292ee739ac2a04621d87f93371a256fff61b",
-      "macos-catppuccin_latte-1440.json": "c4e829599dcfe729144a70e90820526a53881e463e9284be50c7a0b2a6957261"
+      "macos-astrodark-1440.json": "45e445cf941e753629d2d566af7e2229fb8c3b5386671cdf8f387aa05862d304",
+      "macos-catppuccin_frappe-1440.json": "0f0e77e4c263a3be1863790a8f69f7abf532c61e0024e3aa2ef995c92bb9901c",
+      "macos-catppuccin_latte-1440.json": "692c6614c22ebfa39e1979931a8c4baad8fcd4c3f4be9df2cf224bed0218641f"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "start.open_dir.home",
   "tui": {

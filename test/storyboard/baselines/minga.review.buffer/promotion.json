@@ -1,34 +1,30 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "macos-astrodark-1440.json": "7abcb539d38d101945cc41f98a2b0e4ce1f41b7d5f0becdf3ebfeab78535d72c",
-      "macos-catppuccin_frappe-1440.json": "554606752a68fa2c1214fb96cd34d5b48e3eb7d7380344b416b7890bce6163be",
-      "macos-catppuccin_latte-1440.json": "9ce00e70334c96a6410fbb7d5c3b751fc515befc6612af06a0a95dfcc000fccd"
+      "macos-astrodark-1440.json": "50976f3ea9fa797e490fe1db831b139d2d8e5b995dd55b7ac574a85a8e310538",
+      "macos-catppuccin_frappe-1440.json": "639cbdda78a47a9259ff3e61e4f28ccf12aee481fb61b8582f71f9b5f4f2493d",
+      "macos-catppuccin_latte-1440.json": "e2b72fc0ec69600bdffb8f25ee90e7ad4471486b71b4a3ac04f28a6983ac9064"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "783d79dec6717c9c11e20fa25541bae648bc3cd8e5b2cf4af9bfd554b0a7ae95",
-      "macos-catppuccin_frappe-1440.json": "b00f1bb5dff88d541886ed477bd65ff25c0eb99ea9db714af36a8194798a3f96",
-      "macos-catppuccin_latte-1440.json": "0fe38715bb6eb244ac9572e38ef87c5f1c25688f729dee116219fc49872cd0d0"
+      "macos-astrodark-1440.json": "4d09caf4c3f1c0439031661b59178c93cad2e5851d77409f1b123b5d4b5f6fb2",
+      "macos-catppuccin_frappe-1440.json": "3fac60a12674f72a3f2290b04bc9a79afd48dd5c37a6f85b801687713142a38f",
+      "macos-catppuccin_latte-1440.json": "6cbaf40975c6419b6e545ef069a1abb710cde2dfe7fca9656e2ebd5b261f11b0"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted macOS replay records native tab-label positions and text widths at the same window size. The TUI grids are unchanged."
   },
   "scenario": "minga.review.buffer",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "tui-astrodark-120x40.txt": "047147649301f895df36fbf6b878752156f30fd12747f69328cf4ab9ea9b3c03",
-      "tui-astrodark-150x38.txt": "a0cac6c380f7679c411024e5baf12821335560c11f589231f25589f87ccd4bac",
-      "tui-astrodark-80x24.txt": "34984b883913115abad4845b92434caeae3d96f245ecd07c3e752ac3cd0835d7",
-      "tui-catppuccin_frappe-120x40.txt": "3f4b2f45f1702ff4db1937aba1090e05b054a796c74886d8d21c88c206d8fd71",
-      "tui-catppuccin_frappe-150x38.txt": "f4b8d17fdcaed6be57a8e124d7ff248ae04f65ee3f34fa56d4f4e11a1d8910dd",
-      "tui-catppuccin_frappe-80x24.txt": "d011dd8adf51a5f709824218a8ba882857d228c73788e02ade44840553b6226a",
-      "tui-catppuccin_latte-120x40.txt": "783c7832fd8f7e002c31f2150567ffcaa89ea3f212514a315e6064339ab1769a",
-      "tui-catppuccin_latte-150x38.txt": "57aadd942ca58d2af685d69e2b823ed91ce079c4a4471c1a2eb23b552c8d52d3",
-      "tui-catppuccin_latte-80x24.txt": "a2b76b0d3882e418e8dbc23d5e05dff1442b07fdaf384b35a92f3b3ec40799a6"
+      "tui-astrodark-120x40.txt": "623784e68b04ea0b28d3aa1d4422dba2e97c0d0ed2e264cec2682abda1da6e41",
+      "tui-astrodark-150x38.txt": "8369e412b53135958fe73b1e5ce704aeeb7af450c3290077d671bf44480684ce",
+      "tui-astrodark-80x24.txt": "1cdd2cecf637284debcbb81106782c4e135b439918903c46b3a953c9d89a03bb",
+      "tui-catppuccin_frappe-120x40.txt": "922c4c11fae64e50e8e779acab9dbc10acb022115c842b0498062cc29056c44b",
+      "tui-catppuccin_frappe-150x38.txt": "b9451f596fd46e652292a824967fadfaecd2ad09a56b8cb0710b9923acd3213e",
+      "tui-catppuccin_frappe-80x24.txt": "b7a2ebe42aa622d9c8d62c7fe4152d4de25e2bfe1d82429593bf9c3002c28967",
+      "tui-catppuccin_latte-120x40.txt": "eae3b4410e45363520bf77189019cd3e18bb2ab241286ab6d3f2b87bc80e7b6e",
+      "tui-catppuccin_latte-150x38.txt": "dcc38357917d39bd39f5d34659fe4f678dd6ff3a8ff11a577944e6e4eed50441",
+      "tui-catppuccin_latte-80x24.txt": "dc9a7f53655dd508bb3c0279fa90f6bcb6a4494c303a9fc63c4f15fc9f3ffcb3"
     }
   }
 }

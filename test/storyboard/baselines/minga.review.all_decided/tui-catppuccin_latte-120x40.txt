@@ -3,10 +3,11 @@
 # frontend: tui
 # theme: catppuccin_latte
 # size: 120x40
-# cursor: 8,6
+# cursor: 9,6
 ## text
 Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan limit message (2 tabs)
  󰚩 Clarify the plan limit …   ▌  storyboard.ex
+      *minga-review*                                       │      storyboard.ex  lib ●
  6    Clarify the plan limit message                       │ 3    defmodule UsageLimit do
  5    Done · 1 file                                        │ 2      def label, do: "Rate limited"
  4    ↩ Reply to Minga  q Close                            │ 1   │  def window, do: 45
@@ -43,7 +44,6 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
       ~                                                    │      ~
       ~                                                    │      ~
       ~                                                    │      ~
-      ~                                                    │      ~
   NORMAL  *minga-review* [RO]                                                                                  Text 7:1
 ## styles (row start-end fg bg attrs)
 0 0-50 #8c8fa1 #ccd0da -
@@ -56,48 +56,39 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 1 28-29 #4c4f69 #eff1f5 -
 1 30-30 #1e66f5 #eff1f5 bold
 1 31-119 #4c4f69 #eff1f5 -
-2 0-4 #5c5f77 #eff1f5 -
-2 5-58 #4c4f69 #eff1f5 -
+2 0-58 #4c4f69 #eff1f5 -
 2 59-59 #7c7f93 #eff1f5 -
-2 60-64 #5c5f77 #eff1f5 -
-2 65-65 #4c4f69 #eff1f5 -
-2 66-74 #8839ef #eff1f5 bold
-2 75-75 #4c4f69 #eff1f5 -
-2 76-85 #df8e1d #eff1f5 -
-2 86-86 #4c4f69 #eff1f5 -
-2 87-88 #8839ef #eff1f5 bold
-2 89-119 #4c4f69 #eff1f5 -
+2 60-65 #4c4f69 #eff1f5 -
+2 66-85 #5c5f77 #eff1f5 -
+2 86-119 #4c4f69 #eff1f5 -
 3 0-4 #5c5f77 #eff1f5 -
 3 5-58 #4c4f69 #eff1f5 -
 3 59-59 #7c7f93 #eff1f5 -
 3 60-64 #5c5f77 #eff1f5 -
-3 65-67 #4c4f69 #eff1f5 -
-3 68-70 #8839ef #eff1f5 bold
-3 71-71 #4c4f69 #eff1f5 -
-3 72-76 #1e66f5 #eff1f5 -
-3 77-77 #8c8fa1 #eff1f5 -
-3 78-78 #4c4f69 #eff1f5 -
-3 79-82 #d20f39 #eff1f5 -
-3 83-96 #40a02b #eff1f5 -
-3 97-119 #4c4f69 #eff1f5 -
+3 65-65 #4c4f69 #eff1f5 -
+3 66-74 #8839ef #eff1f5 bold
+3 75-75 #4c4f69 #eff1f5 -
+3 76-85 #df8e1d #eff1f5 -
+3 86-86 #4c4f69 #eff1f5 -
+3 87-88 #8839ef #eff1f5 bold
+3 89-119 #4c4f69 #eff1f5 -
 4 0-4 #5c5f77 #eff1f5 -
 4 5-58 #4c4f69 #eff1f5 -
 4 59-59 #7c7f93 #eff1f5 -
 4 60-64 #5c5f77 #eff1f5 -
-4 65-65 #a267f1 #eff1f5 -
-4 66-67 #4c4f69 #eff1f5 -
+4 65-67 #4c4f69 #eff1f5 -
 4 68-70 #8839ef #eff1f5 bold
 4 71-71 #4c4f69 #eff1f5 -
-4 72-77 #1e66f5 #eff1f5 -
-4 78-78 #8c8fa1 #eff1f5 -
-4 79-79 #4c4f69 #eff1f5 -
-4 80-83 #d20f39 #eff1f5 -
-4 84-85 #fe640b #eff1f5 -
-4 86-119 #4c4f69 #eff1f5 -
+4 72-76 #1e66f5 #eff1f5 -
+4 77-77 #8c8fa1 #eff1f5 -
+4 78-78 #4c4f69 #eff1f5 -
+4 79-82 #d20f39 #eff1f5 -
+4 83-96 #40a02b #eff1f5 -
+4 97-119 #4c4f69 #eff1f5 -
 5 0-4 #5c5f77 #eff1f5 -
 5 5-58 #4c4f69 #eff1f5 -
 5 59-59 #7c7f93 #eff1f5 -
-5 60-64 #1650c0 #eff1f5 bold
+5 60-64 #5c5f77 #eff1f5 -
 5 65-65 #a267f1 #eff1f5 -
 5 66-67 #4c4f69 #eff1f5 -
 5 68-70 #8839ef #eff1f5 bold
@@ -106,27 +97,37 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 5 78-78 #8c8fa1 #eff1f5 -
 5 79-79 #4c4f69 #eff1f5 -
 5 80-83 #d20f39 #eff1f5 -
-5 84-87 #fe640b #eff1f5 bold
-5 88-119 #4c4f69 #eff1f5 -
+5 84-85 #fe640b #eff1f5 -
+5 86-119 #4c4f69 #eff1f5 -
 6 0-4 #5c5f77 #eff1f5 -
 6 5-58 #4c4f69 #eff1f5 -
 6 59-59 #7c7f93 #eff1f5 -
-6 60-64 #5c5f77 #eff1f5 -
-6 65-65 #4c4f69 #eff1f5 -
-6 66-68 #8839ef #eff1f5 bold
-6 69-119 #4c4f69 #eff1f5 -
+6 60-64 #1650c0 #eff1f5 bold
+6 65-65 #a267f1 #eff1f5 -
+6 66-67 #4c4f69 #eff1f5 -
+6 68-70 #8839ef #eff1f5 bold
+6 71-71 #4c4f69 #eff1f5 -
+6 72-77 #1e66f5 #eff1f5 -
+6 78-78 #8c8fa1 #eff1f5 -
+6 79-79 #4c4f69 #eff1f5 -
+6 80-83 #d20f39 #eff1f5 -
+6 84-87 #fe640b #eff1f5 bold
+6 88-119 #4c4f69 #eff1f5 -
 7 0-4 #5c5f77 #eff1f5 -
 7 5-58 #4c4f69 #eff1f5 -
 7 59-59 #7c7f93 #eff1f5 -
 7 60-64 #5c5f77 #eff1f5 -
-7 65-119 #4c4f69 #eff1f5 -
-8 0-4 #1650c0 #ccd0da bold
-8 5-5 #4c4f69 #eff1f5 -
-8 6-58 #4c4f69 #ccd0da -
+7 65-65 #4c4f69 #eff1f5 -
+7 66-68 #8839ef #eff1f5 bold
+7 69-119 #4c4f69 #eff1f5 -
+8 0-4 #5c5f77 #eff1f5 -
+8 5-58 #4c4f69 #eff1f5 -
 8 59-59 #7c7f93 #eff1f5 -
-8 60-119 #5c5f77 #eff1f5 -
-9 0-4 #5c5f77 #eff1f5 -
-9 5-58 #4c4f69 #eff1f5 -
+8 60-64 #5c5f77 #eff1f5 -
+8 65-119 #4c4f69 #eff1f5 -
+9 0-4 #1650c0 #ccd0da bold
+9 5-5 #4c4f69 #eff1f5 -
+9 6-58 #4c4f69 #ccd0da -
 9 59-59 #7c7f93 #eff1f5 -
 9 60-119 #5c5f77 #eff1f5 -
 10 0-4 #5c5f77 #eff1f5 -
@@ -157,7 +158,8 @@ Spaces · folder minga.review.all_decided (1 tab) · ▎cpu Clarify the plan lim
 16 5-58 #4c4f69 #eff1f5 -
 16 59-59 #7c7f93 #eff1f5 -
 16 60-119 #5c5f77 #eff1f5 -
-17 0-58 #5c5f77 #eff1f5 -
+17 0-4 #5c5f77 #eff1f5 -
+17 5-58 #4c4f69 #eff1f5 -
 17 59-59 #7c7f93 #eff1f5 -
 17 60-119 #5c5f77 #eff1f5 -
 18 0-58 #5c5f77 #eff1f5 -

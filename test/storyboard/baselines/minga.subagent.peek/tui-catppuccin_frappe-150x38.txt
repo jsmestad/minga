@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairness, (1 tab, 1 running)
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent  openai / Offline review  ◐ Working   ◌ default [History] [Help] │Review the marketing site for unfair clai… › Editorial and Jargon Roaster ×
+ 󰚩 Agent  openai / Offline review      ◌ default [Tasks] [History] [Help] │Review the marketing site for unfair clai… › Editorial and Jargon Roaster ×
   Transcript ──────────────────────────────────────────────────────────── │● Done · 0s
    i System  Session started · 09:41:00 UTC                               │● ◐ ◐ ◐ 1 of 4
                                                                           │▸ Brief  za
@@ -37,7 +37,7 @@ Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairn
                                                                           │
                                                                           │
                                                                           │
-  Working · thinking default                                              │
+  thinking default                                                        │
  ╭ Running...                                                           ╮ │Result
  │ ❯ NORMAL  Ask Minga to edit, explain, search, or run tools           │ │Lead with what the editor does for the reader. Replace unsupported
  │Send · Steer · Queue Next · Stop · Attachments                        │ │comparisons with measured startup numbers.
@@ -55,11 +55,7 @@ Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairn
 2 1-7 #8caaee #414559 bold
 2 8-18 #838ba7 #414559 -
 2 19-32 #8caaee #414559 -
-2 33-33 #838ba7 #414559 -
-2 34-34 #c6d0f5 #ca9ee6 -
-2 35-43 #414559 #ca9ee6 bold
-2 44-44 #c6d0f5 #ca9ee6 -
-2 45-55 #838ba7 #414559 -
+2 33-55 #838ba7 #414559 -
 2 56-56 #c6d0f5 #303446 -
 2 57-65 #838ba7 #414559 -
 2 66-66 #c6d0f5 #303446 -

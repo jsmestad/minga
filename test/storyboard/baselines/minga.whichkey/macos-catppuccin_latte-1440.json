@@ -26,9 +26,9 @@
   {
    "frame": [
     79,
-    67,
+    38,
     1338.5,
-    825.5
+    864
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -37,19 +37,41 @@
  ],
  "grid": {
   "cols": 177,
-  "rows": 43
+  "rows": 45
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    298,
+    215,
+    9.5,
+    83,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    406,
     9.5,
     78,
     15
    ],
    "part": "tabBar.tabLabel",
    "text": "storyboard.ex"
+  },
+  {
+   "baseline": 20.5,
+   "frame": [
+    302,
+    10,
+    13,
+    14
+   ],
+   "part": "titleBar.directory",
+   "text": "lib"
   },
   {
    "frame": [

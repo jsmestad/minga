@@ -3,7 +3,7 @@
 # frontend: tui
 # theme: catppuccin_frappe
 # size: 80x24
-# cursor: 1,6
+# cursor: 1,36
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
                              │ 1  ▾ defmodule Storyboard do

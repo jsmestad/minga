@@ -1,20 +1,16 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
       "macos-astrodark-1440.json": "60bc2324ce684e63aec3590b9847c71889b1d35a328f9480d69203ad86b38ba8",
       "macos-catppuccin_frappe-1440.json": "40c5835c3cf14734acc2bb3e6ca1fa02fd3f6218930d8e63dbd79b370b2cb27a",
       "macos-catppuccin_latte-1440.json": "fef94acbf742b557620512a97059c21b6483db5e8f0605d9a6b385f78a950a44"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "e60ed3314bc873a45de3f6cbf662fbf2446112fb64a7ae240fccd9e1740591ec",
-      "macos-catppuccin_frappe-1440.json": "0d0abd4c8b9f41172aab76f5ec63f2d96d7a95237809988485931a61acd067d8",
-      "macos-catppuccin_latte-1440.json": "73d9207592b950257eb26cb9c3dfea645eb71ba3e8792ebbafe86ecf0e00040b"
+      "macos-astrodark-1440.json": "2f64950dd2f996cf9a0502c45f6bfcf2b337ef8cce057996fd4bd9787fb86452",
+      "macos-catppuccin_frappe-1440.json": "300a4275b3d4db01198f94167b588cc45fdb37c0dd49200ed4dc3cc5d6328fc4",
+      "macos-catppuccin_latte-1440.json": "bad20cb56f4b8e03b49ab73ab5ac2a8d8eda052432991610cfdbd06dc0ac72bd"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted macOS replay records picker text widths at the same window size. The TUI grid is unchanged."
   },
   "scenario": "start.project_switcher.empty",
   "tui": {

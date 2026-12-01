@@ -12,9 +12,9 @@
   {
    "frame": [
     79,
-    65,
+    38,
     1338.5,
-    825.5
+    864
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -23,13 +23,24 @@
  ],
  "grid": {
   "cols": 177,
-  "rows": 43
+  "rows": 45
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    302,
+    219,
+    9.5,
+    83,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    410,
     9.5,
     78,
     15
@@ -38,96 +49,30 @@
    "text": "storyboard.ex"
   },
   {
-   "baseline": 55,
+   "baseline": 20.5,
    "frame": [
-    40,
-    43.5,
-    4,
-    15
+    306,
+    10,
+    13,
+    14
    ],
-   "part": "breadcrumb.segment",
-   "text": "/"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    58,
-    43.5,
-    23,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "tmp"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    95,
-    43.5,
-    102,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "minga-storyboard"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    211,
-    43.5,
-    72,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "macos-1440"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    297,
-    43.5,
-    95,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "minga.act_menu"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    406,
-    43.5,
-    14,
-    15
-   ],
-   "part": "breadcrumb.segment",
+   "part": "titleBar.directory",
    "text": "lib"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    434,
-    43.5,
-    78,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
   },
   {
    "frame": [
     240,
-    107.5,
+    80.5,
     420,
     333
    ],
    "part": "actMenu.panel"
   },
   {
-   "baseline": 133,
+   "baseline": 106,
    "frame": [
     252,
-    119.5,
+    92.5,
     258,
     17
    ],
@@ -135,10 +80,10 @@
    "text": "\u25cb Minga\u2019s change \u00b7 1 line \u00b7 unreviewed"
   },
   {
-   "baseline": 133,
+   "baseline": 106,
    "frame": [
     593,
-    122.5,
+    95.5,
     55,
     14
    ],
@@ -148,7 +93,7 @@
   {
    "frame": [
     252,
-    157.5,
+    130.5,
     194,
     82
    ],
@@ -157,17 +102,17 @@
   {
    "frame": [
     454,
-    157.5,
+    130.5,
     194,
     82
    ],
    "part": "actMenu.decision"
   },
   {
-   "baseline": 176,
+   "baseline": 149,
    "frame": [
     286,
-    163.5,
+    136.5,
     82,
     16
    ],
@@ -175,10 +120,10 @@
    "text": "Keep change"
   },
   {
-   "baseline": 176,
+   "baseline": 149,
    "frame": [
     488,
-    163.5,
+    136.5,
     90,
     16
    ],
@@ -186,10 +131,10 @@
    "text": "Reject change"
   },
   {
-   "baseline": 176,
+   "baseline": 149,
    "frame": [
     264,
-    165.5,
+    138.5,
     7,
     14
    ],
@@ -197,10 +142,10 @@
    "text": "y"
   },
   {
-   "baseline": 176,
+   "baseline": 149,
    "frame": [
     466,
-    165.5,
+    138.5,
     7,
     14
    ],
@@ -208,10 +153,10 @@
    "text": "n"
   },
   {
-   "baseline": 194,
+   "baseline": 167,
    "frame": [
     286,
-    183.5,
+    156.5,
     112,
     28
    ],
@@ -219,10 +164,10 @@
    "text": "Leaves Minga\u2019s edits in place"
   },
   {
-   "baseline": 194,
+   "baseline": 167,
    "frame": [
     488,
-    183.5,
+    156.5,
     138,
     14
    ],
@@ -230,10 +175,10 @@
    "text": "Undoes only Minga\u2019s edits"
   },
   {
-   "baseline": 230,
+   "baseline": 203,
    "frame": [
     386,
-    219.5,
+    192.5,
     48,
     14
    ],
@@ -241,10 +186,10 @@
    "text": "SPC a y"
   },
   {
-   "baseline": 230,
+   "baseline": 203,
    "frame": [
     588,
-    219.5,
+    192.5,
     48,
     14
    ],
@@ -252,10 +197,10 @@
    "text": "SPC a d"
   },
   {
-   "baseline": 263,
+   "baseline": 236,
    "frame": [
     252,
-    253.5,
+    226.5,
     61,
     13
    ],
@@ -265,17 +210,17 @@
   {
    "frame": [
     240,
-    270.5,
+    243.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 286.5,
+   "baseline": 259.5,
    "frame": [
     282,
-    275,
+    248,
     55,
     15
    ],
@@ -283,10 +228,10 @@
    "text": "Show diff"
   },
   {
-   "baseline": 286.5,
+   "baseline": 259.5,
    "frame": [
     252,
-    276,
+    249,
     7,
     14
    ],
@@ -294,10 +239,10 @@
    "text": "="
   },
   {
-   "baseline": 286.5,
+   "baseline": 259.5,
    "frame": [
     641,
-    276,
+    249,
     7,
     14
    ],
@@ -307,17 +252,17 @@
   {
    "frame": [
     240,
-    294.5,
+    267.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 310.5,
+   "baseline": 283.5,
    "frame": [
     282,
-    299,
+    272,
     109,
     15
    ],
@@ -325,10 +270,10 @@
    "text": "Open conversation"
   },
   {
-   "baseline": 310.5,
+   "baseline": 283.5,
    "frame": [
     252,
-    300,
+    273,
     7,
     14
    ],
@@ -336,10 +281,10 @@
    "text": "o"
   },
   {
-   "baseline": 334,
+   "baseline": 307,
    "frame": [
     252,
-    324.5,
+    297.5,
     40,
     13
    ],
@@ -349,17 +294,17 @@
   {
    "frame": [
     240,
-    341.5,
+    314.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 357.5,
+   "baseline": 330.5,
    "frame": [
     282,
-    346,
+    319,
     100,
     15
    ],
@@ -367,10 +312,10 @@
    "text": "Copy file:line link"
   },
   {
-   "baseline": 357.5,
+   "baseline": 330.5,
    "frame": [
     252,
-    347,
+    320,
     7,
     14
    ],
@@ -380,17 +325,17 @@
   {
    "frame": [
     240,
-    365.5,
+    338.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 381.5,
+   "baseline": 354.5,
    "frame": [
     282,
-    370,
+    343,
     214,
     15
    ],
@@ -398,10 +343,10 @@
    "text": "Attach file diagnostics to Agent draft"
   },
   {
-   "baseline": 381.5,
+   "baseline": 354.5,
    "frame": [
     252,
-    371,
+    344,
     7,
     14
    ],
@@ -409,10 +354,10 @@
    "text": "d"
   },
   {
-   "baseline": 381.5,
+   "baseline": 354.5,
    "frame": [
     586,
-    371,
+    344,
     62,
     14
    ],
@@ -420,10 +365,10 @@
    "text": "SPC a x d"
   },
   {
-   "baseline": 405,
+   "baseline": 378,
    "frame": [
     252,
-    395.5,
+    368.5,
     50,
     13
    ],
@@ -433,17 +378,17 @@
   {
    "frame": [
     240,
-    412.5,
+    385.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 428.5,
+   "baseline": 401.5,
    "frame": [
     282,
-    417,
+    390,
     122,
     15
    ],
@@ -451,10 +396,10 @@
    "text": "Ask Minga about this"
   },
   {
-   "baseline": 428.5,
+   "baseline": 401.5,
    "frame": [
     252,
-    418,
+    391,
     7,
     14
    ],
@@ -462,10 +407,10 @@
    "text": "a"
   },
   {
-   "baseline": 428.5,
+   "baseline": 401.5,
    "frame": [
     600,
-    418,
+    391,
     48,
     14
    ],

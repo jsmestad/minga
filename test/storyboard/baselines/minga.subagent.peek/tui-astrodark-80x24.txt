@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairness,
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent   ◐ Working  [History] [Help] │Review… › Editorial and Jargon Roaster ×
+ 󰚩 Agent  Offline re  [History] [Help] │Review… › Editorial and Jargon Roaster ×
   Transcript ───────────────────────── │● Done · 0s
      Review the marketing site         │● ◐ ◐ ◐ 1 of 4
                                        │▸ Brief  za
@@ -23,7 +23,7 @@ Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairn
                                        │    numbers.
    i System  Agent UI registry         │
              online                    │  ◌ Usage · in 0 · out 0
-  Working · thinking default           │Result
+  thinking default                     │Result
  ╭ Running...                        ╮ │Lead with what the editor does for the
  │ ❯ NORMAL  Ask Minga to edit, expl │ │reader. Replace unsupported comparisons
  │↑ ↪ + ■ · Attachments              │ │with measured startup numbers.
@@ -38,11 +38,8 @@ Spaces · folder minga.subagent.peek (1 tab) · ▎cpu I will check facts, fairn
 2 0-0 #adb0bb #1a1d23 -
 2 1-7 #50a4e9 #16181d bold
 2 8-9 #595c66 #16181d -
-2 10-10 #adb0bb #dd97f1 -
-2 11-19 #16181d #dd97f1 bold
-2 20-20 #adb0bb #dd97f1 -
-2 21-21 #adb0bb #1a1d23 -
-2 22-30 #595c66 #16181d -
+2 10-19 #50a4e9 #16181d -
+2 20-30 #595c66 #16181d -
 2 31-31 #adb0bb #1a1d23 -
 2 32-37 #595c66 #16181d -
 2 38-38 #adb0bb #1a1d23 -

@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.conversation.stopped (1 tab) · ▎cpu A 429 with usage_limit
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…            Stopped  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                     [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
    You
      Also show the reset time in the modeline.
@@ -18,7 +18,7 @@ Spaces · folder minga.conversation.stopped (1 tab) · ▎cpu A 429 with usage_l
    i System  Stopped
 
    i System  Agent UI registry online
-  2 messages · Stopped
+  2 messages
   *minga-queue*  1 queued, kept
   1 Then run the session tests and fix what fails.
  ╭ Prompt                                                                     ╮
@@ -39,13 +39,7 @@ No changed files
 2 1-7 #8caaee #414559 bold
 2 8-9 #838ba7 #414559 -
 2 10-25 #8caaee #414559 -
-2 26-35 #c6d0f5 #303446 -
-2 36-36 #838ba7 #414559 -
-2 37-37 #c6d0f5 #838ba7 -
-2 38-44 #414559 #838ba7 bold
-2 45-45 #c6d0f5 #838ba7 -
-2 46-46 #c6d0f5 #303446 -
-2 47-53 #838ba7 #414559 -
+2 26-53 #838ba7 #414559 -
 2 54-54 #c6d0f5 #303446 -
 2 55-63 #838ba7 #414559 -
 2 64-64 #c6d0f5 #303446 -

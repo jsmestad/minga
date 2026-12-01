@@ -1,33 +1,29 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "macos-astrodark-1440.json": "6eb6aef0e756a1ac077e9e65d9f39ce973ceed62f8379a97c122df7e3b46cf05",
-      "macos-catppuccin_frappe-1440.json": "8b6db56d05529e4ede21981209d740d5d1e55e762be4401eaf8db3c0eba4efc6",
-      "macos-catppuccin_latte-1440.json": "32afff855d8c332755243957a5c0bdf11d264f8c3bff23c317489e06d4815cd1"
+      "macos-astrodark-1440.json": "f405d49ddc3eb23b24e3f34dc3543b53dccd977ba16b1acc18d2cc24ad7bdb4f",
+      "macos-catppuccin_frappe-1440.json": "da34e9ee3a4e4d37baa4dde76af4e315cebaeb5409fedb24b690f5b846d676df",
+      "macos-catppuccin_latte-1440.json": "c9893def1145299fbd98f04c3cc493691ddee710b9c6f331ab5386b699e21180"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "7d04577ab13a68c7fbdd956ec5a9fe3c177dbf4294494abd8bebc754848bd137",
-      "macos-catppuccin_frappe-1440.json": "5dac4915e1e9a8c72e1ca1f51ae9a2f82cf9f1355ceb9f8c0402fc16ffeba33a",
-      "macos-catppuccin_latte-1440.json": "393a295854628393bd1bc2aedb3daeee9ca016f34ef6157dc11d5aa9d149357c"
+      "macos-astrodark-1440.json": "2a8a881236bac986fba586760c6aef7b1fac2fcaac5bac58b1bfa34619c353e9",
+      "macos-catppuccin_frappe-1440.json": "c2a527210e453fbf1d995ea990b4c1fd5b6418eeb7f0377a26eb3dce733afc62",
+      "macos-catppuccin_latte-1440.json": "06d4528944d817d1b56248540d6d3bbf7df4e867491447c06cf20510402f76c3"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "edit.plain",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "tui-astrodark-120x40.txt": "c5c92ef86cf50257a7238ca15f86824174a5d9fdb6581405ea9591c40ea5efe6",
-      "tui-astrodark-150x38.txt": "1a2f10d3f32e537ecae0ea5d9f53978f46086bf82f2f587505f229d3ce9b9afe",
+      "tui-astrodark-120x40.txt": "59a2a5815ee92afb78ae589bedf19383de798d4f0c89c27648494ce24ffcc128",
+      "tui-astrodark-150x38.txt": "786e4556d6c1c28ad814a925133c1afbd3dfe206de71364d281d3fba1863723d",
       "tui-astrodark-80x24.txt": "b45c7226e3a27f9fc68820c341597aafe07f431e2fc0288e5c340e947727c89e",
-      "tui-catppuccin_frappe-120x40.txt": "01c6e6a5b4c91bc39aa886e6b1c83caa23976911d06014957b6d7f0b54600763",
-      "tui-catppuccin_frappe-150x38.txt": "cc0c8485934fb1f3dd8c3475f46f0c0a43b1721cb8bf552c2392443b668060e9",
+      "tui-catppuccin_frappe-120x40.txt": "f0c87bd9653edb08284d2b2d3291187af1899c190574f8724223077a41731138",
+      "tui-catppuccin_frappe-150x38.txt": "95c76686d5f46f713aa9bd93a661dd7bf8fa8625a67a345388f04964b07d5267",
       "tui-catppuccin_frappe-80x24.txt": "af6340d70b4178ad78ff497b777c32543835105df49fa01e50e26319deb1268f",
-      "tui-catppuccin_latte-120x40.txt": "67ab2daf7622d26becc9a2bc35f3992f36a7613d529c80c2c7cbe410262170a7",
-      "tui-catppuccin_latte-150x38.txt": "338c5388c83fe66707867abf7c5823939f0278984212115429f1ca815ee13b8c",
+      "tui-catppuccin_latte-120x40.txt": "fed9616a523e47803766fd62a74ccce60caff6f4c77edb127c524cb1a05e5d65",
+      "tui-catppuccin_latte-150x38.txt": "5c14b9eb58d1dfafc1d1d8e0e74cdd1adc40dc25de7ef59ff5bc96ed892ea858",
       "tui-catppuccin_latte-80x24.txt": "2b6732f306a0c00871631c41440a2fe7610efe0972e43d2fa43969667c575c84"
     }
   }

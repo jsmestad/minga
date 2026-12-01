@@ -12,9 +12,9 @@
   {
    "frame": [
     79,
-    65,
+    38,
     1338.5,
-    825.5
+    864
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
@@ -23,13 +23,24 @@
  ],
  "grid": {
   "cols": 177,
-  "rows": 43
+  "rows": 45
  },
  "parts": [
   {
    "baseline": 21,
    "frame": [
-    348,
+    265,
+    9.5,
+    83,
+    15
+   ],
+   "part": "titleBar.basename",
+   "text": "storyboard.ex"
+  },
+  {
+   "baseline": 21,
+   "frame": [
+    456,
     9.5,
     78,
     15
@@ -38,96 +49,30 @@
    "text": "storyboard.ex"
   },
   {
-   "baseline": 55,
+   "baseline": 20.5,
    "frame": [
-    40,
-    43.5,
-    4,
-    15
+    352,
+    10,
+    13,
+    14
    ],
-   "part": "breadcrumb.segment",
-   "text": "/"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    58,
-    43.5,
-    23,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "tmp"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    95,
-    43.5,
-    102,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "minga-storyboard"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    211,
-    43.5,
-    72,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "macos-1440"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    297,
-    43.5,
-    138,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "minga.act_menu.filtered"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    449,
-    43.5,
-    14,
-    15
-   ],
-   "part": "breadcrumb.segment",
+   "part": "titleBar.directory",
    "text": "lib"
-  },
-  {
-   "baseline": 55,
-   "frame": [
-    477,
-    43.5,
-    78,
-    15
-   ],
-   "part": "breadcrumb.segment",
-   "text": "storyboard.ex"
   },
   {
    "frame": [
     240,
-    107.5,
+    80.5,
     420,
     110
    ],
    "part": "actMenu.panel"
   },
   {
-   "baseline": 133,
+   "baseline": 106,
    "frame": [
     252,
-    119.5,
+    92.5,
     258,
     17
    ],
@@ -135,10 +80,10 @@
    "text": "\u25cb Minga\u2019s change \u00b7 1 line \u00b7 unreviewed"
   },
   {
-   "baseline": 151,
+   "baseline": 124,
    "frame": [
     252,
-    140.5,
+    113.5,
     96,
     14
    ],
@@ -146,10 +91,10 @@
    "text": "\u203a conversation"
   },
   {
-   "baseline": 182,
+   "baseline": 155,
    "frame": [
     252,
-    172.5,
+    145.5,
     61,
     13
    ],
@@ -159,17 +104,17 @@
   {
    "frame": [
     240,
-    189.5,
+    162.5,
     420,
     24
    ],
    "part": "actMenu.row"
   },
   {
-   "baseline": 205.5,
+   "baseline": 178.5,
    "frame": [
     282,
-    194,
+    167,
     109,
     15
    ],
@@ -177,10 +122,10 @@
    "text": "Open conversation"
   },
   {
-   "baseline": 205.5,
+   "baseline": 178.5,
    "frame": [
     252,
-    195,
+    168,
     7,
     14
    ],

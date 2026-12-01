@@ -3,10 +3,9 @@
 # frontend: tui
 # theme: astrodark
 # size: 150x38
-# cursor: 2,6
+# cursor: 1,36
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
-                             │  / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ files.tree.empty ❯ lib ❯ storyboard.ex
                              │ 1  ▾ defmodule Storyboard do
    notes/ is empty.          │ 1      @moduledoc "A small file every storyboard scenario starts in."
    Make the first file or    │ 2
@@ -42,6 +41,7 @@
                              │      ~
                              │      ~
                              │      ~
+                             │      ~
   NORMAL  storyboard.ex                                                                                                                    Elixir 1:1
 ## styles (row start-end fg bg attrs)
 0 0-29 #50a4e9 #16181d bold
@@ -50,89 +50,77 @@
 0 32-149 #adb0bb #1a1d23 -
 1 0-28 #adb0bb #16181d -
 1 29-29 #50a4e9 #16181d -
-1 30-32 #adb0bb #1a1d23 -
-1 33-35 #3a3e47 #1a1d23 -
-1 36-38 #adb0bb #1a1d23 -
-1 39-41 #3a3e47 #1a1d23 -
-1 42-57 #adb0bb #1a1d23 -
-1 58-60 #3a3e47 #1a1d23 -
-1 61-70 #adb0bb #1a1d23 -
-1 71-73 #3a3e47 #1a1d23 -
-1 74-89 #adb0bb #1a1d23 -
-1 90-92 #3a3e47 #1a1d23 -
-1 93-95 #adb0bb #1a1d23 -
-1 96-98 #3a3e47 #1a1d23 -
-1 99-149 #adb0bb #1a1d23 -
-2 0-28 #adb0bb #16181d -
+1 30-33 #adb0bb #1e222a bold
+1 34-34 #858892 #1e222a bold
+1 35-35 #adb0bb #1a1d23 -
+1 36-44 #dd97f1 #1a1d23 bold
+1 45-45 #adb0bb #1e222a -
+1 46-55 #dfab25 #1a1d23 -
+1 56-56 #adb0bb #1e222a -
+1 57-58 #dd97f1 #1a1d23 bold
+1 59-149 #adb0bb #1a1d23 -
+2 0-2 #adb0bb #16181d -
+2 3-18 #adb0bb #16181d bold
+2 19-28 #adb0bb #16181d -
 2 29-29 #50a4e9 #16181d -
-2 30-33 #adb0bb #1e222a bold
-2 34-34 #858892 #1e222a bold
-2 35-35 #adb0bb #1a1d23 -
-2 36-44 #dd97f1 #1a1d23 bold
-2 45-45 #adb0bb #1e222a -
-2 46-55 #dfab25 #1a1d23 -
-2 56-56 #adb0bb #1e222a -
-2 57-58 #dd97f1 #1a1d23 bold
-2 59-149 #adb0bb #1a1d23 -
+2 30-34 #858892 #1a1d23 -
+2 35-37 #adb0bb #1a1d23 -
+2 38-47 #696c76 #1a1d23 italic
+2 48-48 #f5983a #1a1d23 -
+2 49-99 #696c76 #1a1d23 italic
+2 100-149 #adb0bb #1a1d23 -
 3 0-2 #adb0bb #16181d -
-3 3-18 #adb0bb #16181d bold
-3 19-28 #adb0bb #16181d -
+3 3-24 #595c66 #16181d -
+3 25-28 #adb0bb #16181d -
 3 29-29 #50a4e9 #16181d -
 3 30-34 #858892 #1a1d23 -
-3 35-37 #adb0bb #1a1d23 -
-3 38-47 #696c76 #1a1d23 italic
-3 48-48 #f5983a #1a1d23 -
-3 49-99 #696c76 #1a1d23 italic
-3 100-149 #adb0bb #1a1d23 -
+3 35-149 #adb0bb #1a1d23 -
 4 0-2 #adb0bb #16181d -
-4 3-24 #595c66 #16181d -
-4 25-28 #adb0bb #16181d -
+4 3-14 #595c66 #16181d -
+4 15-28 #adb0bb #16181d -
 4 29-29 #50a4e9 #16181d -
 4 30-34 #858892 #1a1d23 -
-4 35-149 #adb0bb #1a1d23 -
-5 0-2 #adb0bb #16181d -
-5 3-14 #595c66 #16181d -
-5 15-28 #adb0bb #16181d -
+4 35-37 #adb0bb #1a1d23 -
+4 38-40 #dd97f1 #1a1d23 bold
+4 41-41 #adb0bb #1a1d23 -
+4 42-46 #5eb7ff #1a1d23 -
+4 47-47 #595c66 #1a1d23 -
+4 48-51 #adb0bb #1a1d23 -
+4 52-52 #595c66 #1a1d23 -
+4 53-53 #adb0bb #1a1d23 -
+4 54-55 #dd97f1 #1a1d23 bold
+4 56-149 #adb0bb #1a1d23 -
+5 0-28 #adb0bb #16181d -
 5 29-29 #50a4e9 #16181d -
 5 30-34 #858892 #1a1d23 -
 5 35-37 #adb0bb #1a1d23 -
-5 38-40 #dd97f1 #1a1d23 bold
-5 41-41 #adb0bb #1a1d23 -
-5 42-46 #5eb7ff #1a1d23 -
-5 47-47 #595c66 #1a1d23 -
-5 48-51 #adb0bb #1a1d23 -
-5 52-52 #595c66 #1a1d23 -
-5 53-53 #adb0bb #1a1d23 -
-5 54-55 #dd97f1 #1a1d23 bold
-5 56-149 #adb0bb #1a1d23 -
-6 0-28 #adb0bb #16181d -
+5 38-38 #858892 #1a1d23 -
+5 39-39 #adb0bb #1a1d23 -
+5 40-48 #87c05f #1a1d23 -
+5 49-149 #adb0bb #1a1d23 -
+6 0-2 #adb0bb #26343f -
+6 3-3 #16181d #50a4e9 -
+6 4-28 #adb0bb #26343f -
 6 29-29 #50a4e9 #16181d -
 6 30-34 #858892 #1a1d23 -
 6 35-37 #adb0bb #1a1d23 -
-6 38-38 #858892 #1a1d23 -
-6 39-39 #adb0bb #1a1d23 -
-6 40-48 #87c05f #1a1d23 -
-6 49-149 #adb0bb #1a1d23 -
-7 0-2 #adb0bb #26343f -
-7 3-3 #16181d #50a4e9 -
-7 4-28 #adb0bb #26343f -
+6 38-40 #dd97f1 #1a1d23 bold
+6 41-149 #adb0bb #1a1d23 -
+7 0-2 #adb0bb #16181d -
+7 3-3 #50a4e9 #16181d -
+7 4-28 #adb0bb #16181d -
 7 29-29 #50a4e9 #16181d -
 7 30-34 #858892 #1a1d23 -
-7 35-37 #adb0bb #1a1d23 -
-7 38-40 #dd97f1 #1a1d23 bold
-7 41-149 #adb0bb #1a1d23 -
-8 0-2 #adb0bb #16181d -
-8 3-3 #50a4e9 #16181d -
-8 4-28 #adb0bb #16181d -
+7 35-35 #adb0bb #1a1d23 -
+7 36-38 #dd97f1 #1a1d23 bold
+7 39-149 #adb0bb #1a1d23 -
+8 0-28 #adb0bb #16181d -
 8 29-29 #50a4e9 #16181d -
 8 30-34 #858892 #1a1d23 -
-8 35-35 #adb0bb #1a1d23 -
-8 36-38 #dd97f1 #1a1d23 bold
-8 39-149 #adb0bb #1a1d23 -
+8 35-149 #adb0bb #1a1d23 -
 9 0-28 #adb0bb #16181d -
 9 29-29 #50a4e9 #16181d -
-9 30-34 #858892 #1a1d23 -
-9 35-149 #adb0bb #1a1d23 -
+9 30-149 #858892 #1a1d23 -
 10 0-28 #adb0bb #16181d -
 10 29-29 #50a4e9 #16181d -
 10 30-149 #858892 #1a1d23 -

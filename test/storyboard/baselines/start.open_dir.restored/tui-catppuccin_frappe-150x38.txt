@@ -6,7 +6,7 @@
 # cursor: 5,8
 ## text
  ▌  storyboard.ex
-  / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ start.open_dir.restored ❯ lib ❯ storyboard.ex
+      storyboard.ex  lib                                                  │      storyboard.ex  lib
  3    defmodule Storyboard do                                             │ 1  ▾ defmodule Storyboard do
  2      @moduledoc "A small file every storyboard scenario starts in."    │ 1      @moduledoc "A small file every storyboard scenario starts in."
  1                                                                        │ 2
@@ -47,19 +47,13 @@
 0 0-0 #c6d0f5 #303446 -
 0 1-1 #8caaee #303446 bold
 0 2-149 #c6d0f5 #303446 -
-1 0-2 #c6d0f5 #303446 -
-1 3-5 #838ba7 #303446 -
-1 6-8 #c6d0f5 #303446 -
-1 9-11 #838ba7 #303446 -
-1 12-27 #c6d0f5 #303446 -
-1 28-30 #838ba7 #303446 -
-1 31-40 #c6d0f5 #303446 -
-1 41-43 #838ba7 #303446 -
-1 44-66 #c6d0f5 #303446 -
-1 67-69 #838ba7 #303446 -
-1 70-72 #c6d0f5 #303446 -
-1 73-75 #838ba7 #303446 -
-1 76-149 #c6d0f5 #303446 -
+1 0-18 #c6d0f5 #303446 -
+1 19-23 #949cbb #303446 -
+1 24-73 #c6d0f5 #303446 -
+1 74-74 #838ba7 #303446 -
+1 75-80 #c6d0f5 #303446 -
+1 81-98 #949cbb #303446 -
+1 99-149 #c6d0f5 #303446 -
 2 0-4 #949cbb #303446 -
 2 5-5 #c6d0f5 #303446 -
 2 6-14 #ca9ee6 #303446 bold

@@ -7,22 +7,22 @@
 ## text
 Spaces · folder minga.tasks.child_selected (1 tab) · ▎cpu I will check facts, fairness, (1 tab, 1 running)
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent  openai / Offline review                                ◐ Working   ◌ default [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  openai / Offline review                                            ◌ default [Tasks] [History] [Help] [Queue]
   Transcript ─────────────────────────────────────────────────────────────────────────────── │ ╭ ◇ Session ───────────╮
                                                                                              │ │ Provider openai      │
    You                                                                                       │ │ Model    Offline revi│
-     Review the marketing site for unfair claims and unnecessary jargon.                     │ │ State    Working     │
-                                                                                             │ │ Thinking default     │
-   Minga                                                                                     │ │ Messages 8           │
-     I will check facts, fairness, jargon and what a skeptical reader needs to see.          │ │ Tools    4 · 3 runnin│
-  ● Started Editorial and Jargon Roaster                                 · 1 of 4 reports in │ │ ─── Hints ───────────│
-     [Read retained output]  Ctrl+Alt+O reads latest                                         │ │ Tab  complete        │
-  ◐ Started Fact-Check Auditor                                                               │ │ ?  agent help        │
-  ◐ Started Competitive Fairness Critic                                                      │ ╰──────────────────────╯
+     Review the marketing site for unfair claims and unnecessary jargon.                     │ │ Thinking default     │
+                                                                                             │ │ Messages 8           │
+   Minga                                                                                     │ │ Tools    4 · 3 runnin│
+     I will check facts, fairness, jargon and what a skeptical reader needs to see.          │ │ ─── Hints ───────────│
+  ● Started Editorial and Jargon Roaster                                 · 1 of 4 reports in │ │ Tab  complete        │
+     [Read retained output]  Ctrl+Alt+O reads latest                                         │ │ ?  agent help        │
+  ◐ Started Fact-Check Auditor                                                               │ ╰──────────────────────╯
+  ◐ Started Competitive Fairness Critic                                                      │
   ◐ Started Technical Change Skeptic                                                         │
                                                                                              │
    i System  Agent UI registry online                                                        │
-  1 message · Working · thinking default                                                     │
+  1 message · thinking default                                                               │
  ╭ Running...                                                                              ╮ │
  │ ❯ NORMAL  Ask Minga to edit, explain, search, or run tools                              │ │
  │Send · Steer · Queue Next · Stop · Attachments                                           │ │
@@ -57,14 +57,7 @@ No changed files
 2 1-7 #8caaee #414559 bold
 2 8-18 #838ba7 #414559 -
 2 19-32 #8caaee #414559 -
-2 33-62 #c6d0f5 #303446 -
-2 63-63 #838ba7 #414559 -
-2 64-64 #c6d0f5 #ca9ee6 -
-2 65-73 #414559 #ca9ee6 bold
-2 74-74 #c6d0f5 #ca9ee6 -
-2 75-85 #838ba7 #414559 -
-2 86-86 #c6d0f5 #303446 -
-2 87-93 #838ba7 #414559 -
+2 33-93 #838ba7 #414559 -
 2 94-94 #c6d0f5 #303446 -
 2 95-103 #838ba7 #414559 -
 2 104-104 #c6d0f5 #303446 -
@@ -98,8 +91,8 @@ No changed files
 6 0-91 #c6d0f5 #303446 -
 6 92-95 #838ba7 #303446 -
 6 96-96 #c6d0f5 #303446 -
-6 97-101 #838ba7 #303446 -
-6 102-117 #c6d0f5 #303446 -
+6 97-104 #838ba7 #303446 -
+6 105-117 #c6d0f5 #303446 -
 6 118-118 #838ba7 #303446 -
 6 119-119 #c6d0f5 #303446 -
 7 0-91 #c6d0f5 #303446 -
@@ -114,8 +107,8 @@ No changed files
 8 8-91 #c6d0f5 #303446 -
 8 92-95 #838ba7 #303446 -
 8 96-96 #c6d0f5 #303446 -
-8 97-104 #838ba7 #303446 -
-8 105-117 #c6d0f5 #303446 -
+8 97-101 #838ba7 #303446 -
+8 102-117 #c6d0f5 #303446 -
 8 118-118 #838ba7 #303446 -
 8 119-119 #c6d0f5 #303446 -
 9 0-0 #c6d0f5 #303446 -
@@ -123,9 +116,9 @@ No changed files
 9 5-91 #c6d0f5 #303446 -
 9 92-95 #838ba7 #303446 -
 9 96-96 #c6d0f5 #303446 -
-9 97-101 #838ba7 #303446 -
-9 102-117 #c6d0f5 #303446 -
-9 118-118 #838ba7 #303446 -
+9 97-99 #838ba7 #303446 -
+9 100-106 #838ba7 #303446 bold
+9 107-118 #838ba7 #303446 -
 9 119-119 #c6d0f5 #303446 -
 10 0-0 #c6d0f5 #303446 -
 10 1-3 #a6d189 #303446 -
@@ -133,33 +126,29 @@ No changed files
 10 72-91 #c6d0f5 #303446 -
 10 92-95 #838ba7 #303446 -
 10 96-96 #c6d0f5 #303446 -
-10 97-99 #838ba7 #303446 -
-10 100-106 #838ba7 #303446 bold
-10 107-118 #838ba7 #303446 -
+10 97-99 #8caaee #303446 bold
+10 100-109 #838ba7 #303446 -
+10 110-117 #c6d0f5 #303446 -
+10 118-118 #838ba7 #303446 -
 10 119-119 #c6d0f5 #303446 -
 11 0-91 #c6d0f5 #303446 -
 11 92-95 #838ba7 #303446 -
 11 96-96 #c6d0f5 #303446 -
-11 97-99 #8caaee #303446 bold
-11 100-109 #838ba7 #303446 -
+11 97-97 #8caaee #303446 bold
+11 98-109 #838ba7 #303446 -
 11 110-117 #c6d0f5 #303446 -
 11 118-118 #838ba7 #303446 -
 11 119-119 #c6d0f5 #303446 -
 12 0-0 #c6d0f5 #303446 -
 12 1-3 #ca9ee6 #303446 -
 12 4-91 #c6d0f5 #303446 underline
-12 92-95 #838ba7 #303446 -
-12 96-96 #c6d0f5 #303446 -
-12 97-97 #8caaee #303446 bold
-12 98-109 #838ba7 #303446 -
-12 110-117 #c6d0f5 #303446 -
-12 118-118 #838ba7 #303446 -
+12 92-118 #838ba7 #303446 -
 12 119-119 #c6d0f5 #303446 -
 13 0-0 #c6d0f5 #303446 -
 13 1-3 #ca9ee6 #303446 -
 13 4-91 #c6d0f5 #303446 underline
-13 92-118 #838ba7 #303446 -
-13 119-119 #c6d0f5 #303446 -
+13 92-94 #838ba7 #303446 -
+13 95-119 #c6d0f5 #303446 -
 14 0-0 #c6d0f5 #303446 -
 14 1-3 #ca9ee6 #303446 -
 14 4-91 #c6d0f5 #303446 underline

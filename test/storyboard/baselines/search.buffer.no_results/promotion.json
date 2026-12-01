@@ -1,35 +1,31 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "macos-astrodark-1440.json": "2346927174881b8ea544a45041a67b11f734c59bfc6ae66d3a73a356cb5ba5cb",
-      "macos-catppuccin_frappe-1440.json": "932652e274c05abe69a65f9d37d995b33df27f8ba54bc0f092f61659d921755c",
-      "macos-catppuccin_frappe-480.json": "82b7b47dda5a1fa96431dc351f7b8b29b8a5d79c8d33e576fb9f8bdb2270f571",
-      "macos-catppuccin_latte-1440.json": "5387bdbd616d6cb6403d8621c6f359992da1d0918fdd6c5ceacc1c0372882473"
+      "macos-astrodark-1440.json": "8adff3d0cbe0ffacda43b197c565107e9ea7df907f2253fcdc3aac0a1cb777be",
+      "macos-catppuccin_frappe-1440.json": "c96a6dfc1bab6f2a63bd4416c24c295000c410c400b850426ee3d4be0902e293",
+      "macos-catppuccin_frappe-480.json": "131062e6c56fafbd22a0bcca17ce138c204f926eb7d65809091e1c13563c1a00",
+      "macos-catppuccin_latte-1440.json": "b90058a799454e62174099258edfa12779806940686e6a1f9eb2b1a7e31b0bff"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "72573144fd636b988332da78a33ced4fafd1b8dc8b9731f956bb04c605b3f16e",
-      "macos-catppuccin_frappe-1440.json": "be891ac2649880dda8c5f51ac6f5063a8a6c0ece26edd3d3e4a1f48d8d6bf766",
-      "macos-catppuccin_frappe-480.json": "ffe7a01e358aacaf2b66b534113f8619745ead14db760c82f1d7d467ee68240b",
-      "macos-catppuccin_latte-1440.json": "52c76995347ea0af0868fb704bf2784956678928877427dc65971bde092ed9ee"
+      "macos-astrodark-1440.json": "06a116c63ec920bd813c3e1435c643723c1e7cb13ec2210d926d6a2e84404a00",
+      "macos-catppuccin_frappe-1440.json": "bdabd50672d2a7e61a8be48cc040e0606033ae44bbda4c9a440079765f71b688",
+      "macos-catppuccin_frappe-480.json": "0d58c3508d33d2ff2d5ee932d6cd7542271d2561702d8a53ec345baf2eb5c78a",
+      "macos-catppuccin_latte-1440.json": "3efb1ba4656de457c4a843359b29eaf835e347b100502050b75f770a677f93f3"
     }
-  },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "The hosted macOS replay adds the 480-point search target and records the four-point window and modeline shift at 1440 points. The TUI targets and grids are unchanged."
   },
   "scenario": "search.buffer.no_results",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "e7430ef79821252d56f9f470580e33377fc40492",
     "files": {
-      "tui-astrodark-120x40.txt": "c8e840f23880d1f2b0167f07f151451fee280d13d3368ef751a6b928bc70eb62",
-      "tui-astrodark-150x38.txt": "af5eaf44f31eb93dce9d7fe63cd8bdf3ff07062eb7a7077d5c7dd68e63f3c870",
+      "tui-astrodark-120x40.txt": "aca3cb525fea9a5e0bff1684282e454c58effbd5be7727dbdcdbebe7317cea2a",
+      "tui-astrodark-150x38.txt": "1ef671c908f59e924bc69823d77f1103d080b8a8f838ee35a743f5d38436462a",
       "tui-astrodark-80x24.txt": "9b74971e061cddd1ae3b12f0586b80828eecfa8e5ef45a19da11b67cae850863",
-      "tui-catppuccin_frappe-120x40.txt": "926933fc3df9db57a92bdbb7b8d1bf2678411a2e974684cb6e63537403fb019a",
-      "tui-catppuccin_frappe-150x38.txt": "840727ad6811edecd8784ee5f741e89a7fca186085ccdc578d5d6429832769c2",
+      "tui-catppuccin_frappe-120x40.txt": "8c5e67f83a22fb9c23a865926a598ccfc2f249b5603750af64348e624a317b24",
+      "tui-catppuccin_frappe-150x38.txt": "67dfc304d714e62212c452b154537d779e90a54d38fbb68cee725393bb9a3043",
       "tui-catppuccin_frappe-80x24.txt": "fdccc638fe4615405bf1e36469ce12951c1ef400be22cc967e74a69d7be68648",
-      "tui-catppuccin_latte-120x40.txt": "578babf6058b90d1732f4c37f1f2104d87d92a5ee93a3fcc32c51c5de830d446",
-      "tui-catppuccin_latte-150x38.txt": "1ae92c88d40dab95da9f06ebf36092a35a164d9c9f8461fbf029b03281590be3",
+      "tui-catppuccin_latte-120x40.txt": "69b1310f5a3f0f2167d43eeb0c16445d176c0311ffde8239d62d9098b16a4ab8",
+      "tui-catppuccin_latte-150x38.txt": "4ad30a89d03832eb50c16fae83c6f607c416214cc639e89a99b0154adf67de52",
       "tui-catppuccin_latte-80x24.txt": "3fd53b4bba4267fc9e90debac5889acbf0ea4954da067e181beda504c4de8f05"
     }
   }

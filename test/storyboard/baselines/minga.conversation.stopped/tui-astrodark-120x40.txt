@@ -7,19 +7,19 @@
 ## text
 Spaces · folder minga.conversation.stopped (1 tab) · ▎cpu A 429 with usage_limit_reached (1 tab)
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…                                                    Stopped  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                                                             [Tasks] [History] [Help] [Queue]
   Transcript ─────────────────────────────────────────────────────────────────────────────── │ ╭ ◇ Session ───────────╮
    i System  Session started · 09:41:00 UTC                                                  │ │ Provider unknown     │
                                                                                              │ │ Model    Resolving mo│
-   You                                                                                       │ │ State    Stopped     │
-     Show the plan limit and when it resets instead of "rate limited".                       │ │ Messages 12          │
-                                                                                             │ │ Tools    4 · 0 runnin│
-   Minga                                                                                     │ │ ─── Needs attention ─│
-     A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset   │ │ Error    Could not ru│
-     time on the error.                                                                      │ │ ─── Hints ───────────│
-   ● Read lib/native.ex                                                                      │ │ Tab  complete        │
-   ● Edited lib/retry.ex                                                                     │ │ ?  agent help        │
-   ◆ Could not run `mix test test/retry_test.exs`                                            │ ╰──────────────────────╯
+   You                                                                                       │ │ Messages 12          │
+     Show the plan limit and when it resets instead of "rate limited".                       │ │ Tools    4 · 0 runnin│
+                                                                                             │ │ ─── Needs attention ─│
+   Minga                                                                                     │ │ Error    Could not ru│
+     A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset   │ │ ─── Hints ───────────│
+     time on the error.                                                                      │ │ Tab  complete        │
+   ● Read lib/native.ex                                                                      │ │ ?  agent help        │
+   ● Edited lib/retry.ex                                                                     │ ╰──────────────────────╯
+   ◆ Could not run `mix test test/retry_test.exs`                                            │
    ○ Stopped while finding lib/other.ex                                                      │
                                                                                              │
    i System  Saved the retry notes to lib/native/usage_limit/notes.md; open that file to     │
@@ -34,7 +34,7 @@ Spaces · folder minga.conversation.stopped (1 tab) · ▎cpu A 429 with usage_l
    i System  Stopped                                                                         │
                                                                                              │
    i System  Agent UI registry online                                                        │
-  2 messages · Stopped                                                                       │
+  2 messages                                                                                 │
   *minga-queue*  1 queued, kept                                                              │
   1 Then run the session tests and fix what fails.                                           │
  ╭ Prompt                                                                                  ╮ │
@@ -57,13 +57,7 @@ No changed files
 2 1-7 #50a4e9 #16181d bold
 2 8-9 #595c66 #16181d -
 2 10-25 #50a4e9 #16181d -
-2 26-75 #adb0bb #1a1d23 -
-2 76-76 #595c66 #16181d -
-2 77-77 #adb0bb #696c76 -
-2 78-84 #16181d #696c76 bold
-2 85-85 #adb0bb #696c76 -
-2 86-86 #adb0bb #1a1d23 -
-2 87-93 #595c66 #16181d -
+2 26-93 #595c66 #16181d -
 2 94-94 #adb0bb #1a1d23 -
 2 95-103 #595c66 #16181d -
 2 104-104 #adb0bb #1a1d23 -
@@ -101,76 +95,72 @@ No changed files
 6 6-91 #adb0bb #1a1d23 -
 6 92-95 #696c76 #1a1d23 -
 6 96-96 #adb0bb #1a1d23 -
-6 97-101 #595c66 #1a1d23 -
-6 102-117 #adb0bb #1a1d23 -
+6 97-104 #595c66 #1a1d23 -
+6 105-117 #adb0bb #1a1d23 -
 6 118-118 #696c76 #1a1d23 -
 6 119-119 #adb0bb #1a1d23 -
 7 0-91 #adb0bb #1a1d23 -
 7 92-95 #696c76 #1a1d23 -
 7 96-96 #adb0bb #1a1d23 -
-7 97-104 #595c66 #1a1d23 -
-7 105-117 #adb0bb #1a1d23 -
+7 97-101 #595c66 #1a1d23 -
+7 102-117 #adb0bb #1a1d23 -
 7 118-118 #696c76 #1a1d23 -
 7 119-119 #adb0bb #1a1d23 -
 8 0-91 #adb0bb #1a1d23 -
 8 92-95 #696c76 #1a1d23 -
 8 96-96 #adb0bb #1a1d23 -
-8 97-101 #595c66 #1a1d23 -
-8 102-117 #adb0bb #1a1d23 -
-8 118-118 #696c76 #1a1d23 -
+8 97-99 #696c76 #1a1d23 -
+8 100-116 #595c66 #1a1d23 bold
+8 117-118 #696c76 #1a1d23 -
 8 119-119 #adb0bb #1a1d23 -
 9 0-0 #adb0bb #1a1d23 -
 9 1-7 #dd97f1 #1a1d23 bold
 9 8-91 #adb0bb #1a1d23 -
 9 92-95 #696c76 #1a1d23 -
 9 96-96 #adb0bb #1a1d23 -
-9 97-99 #696c76 #1a1d23 -
-9 100-116 #595c66 #1a1d23 bold
-9 117-118 #696c76 #1a1d23 -
+9 97-101 #595c66 #1a1d23 -
+9 102-117 #adb0bb #1a1d23 -
+9 118-118 #696c76 #1a1d23 -
 9 119-119 #adb0bb #1a1d23 -
 10 0-0 #adb0bb #1a1d23 -
 10 1-4 #75ad47 #1a1d23 -
 10 5-91 #adb0bb #1a1d23 -
 10 92-95 #696c76 #1a1d23 -
 10 96-96 #adb0bb #1a1d23 -
-10 97-101 #595c66 #1a1d23 -
-10 102-117 #adb0bb #1a1d23 -
-10 118-118 #696c76 #1a1d23 -
+10 97-99 #696c76 #1a1d23 -
+10 100-106 #595c66 #1a1d23 bold
+10 107-118 #696c76 #1a1d23 -
 10 119-119 #adb0bb #1a1d23 -
 11 0-0 #adb0bb #1a1d23 -
 11 1-4 #75ad47 #1a1d23 -
 11 5-91 #adb0bb #1a1d23 -
 11 92-95 #696c76 #1a1d23 -
 11 96-96 #adb0bb #1a1d23 -
-11 97-99 #696c76 #1a1d23 -
-11 100-106 #595c66 #1a1d23 bold
-11 107-118 #696c76 #1a1d23 -
+11 97-99 #50a4e9 #1a1d23 bold
+11 100-109 #595c66 #1a1d23 -
+11 110-117 #adb0bb #1a1d23 -
+11 118-118 #696c76 #1a1d23 -
 11 119-119 #adb0bb #1a1d23 -
 12 0-0 #adb0bb #1a1d23 -
 12 1-3 #75ad47 #1a1d23 -
 12 4-91 #adb0bb #1a1d23 -
 12 92-95 #696c76 #1a1d23 -
 12 96-96 #adb0bb #1a1d23 -
-12 97-99 #50a4e9 #1a1d23 bold
-12 100-109 #595c66 #1a1d23 -
+12 97-97 #50a4e9 #1a1d23 bold
+12 98-109 #595c66 #1a1d23 -
 12 110-117 #adb0bb #1a1d23 -
 12 118-118 #696c76 #1a1d23 -
 12 119-119 #adb0bb #1a1d23 -
 13 0-0 #adb0bb #1a1d23 -
 13 1-3 #75ad47 #1a1d23 -
 13 4-91 #adb0bb #1a1d23 -
-13 92-95 #696c76 #1a1d23 -
-13 96-96 #adb0bb #1a1d23 -
-13 97-97 #50a4e9 #1a1d23 bold
-13 98-109 #595c66 #1a1d23 -
-13 110-117 #adb0bb #1a1d23 -
-13 118-118 #696c76 #1a1d23 -
+13 92-118 #696c76 #1a1d23 -
 13 119-119 #adb0bb #1a1d23 -
 14 0-0 #adb0bb #1a1d23 -
 14 1-3 #f8747e #1a1d23 -
 14 4-91 #adb0bb #1a1d23 -
-14 92-118 #696c76 #1a1d23 -
-14 119-119 #adb0bb #1a1d23 -
+14 92-94 #696c76 #1a1d23 -
+14 95-119 #adb0bb #1a1d23 -
 15 0-0 #adb0bb #1a1d23 -
 15 1-3 #696c76 #1a1d23 -
 15 4-91 #adb0bb #1a1d23 -

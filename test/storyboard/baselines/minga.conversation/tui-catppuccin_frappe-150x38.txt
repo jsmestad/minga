@@ -7,19 +7,19 @@
 ## text
 Spaces · folder minga.conversation (1 tab) · ▎cpu A 429 with usage_limit_reached (1 tab, 1 running)
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…                                                                                ◐ Working  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                                                                                           [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────────────────────────────────────────── │ ╭ ◇ Session ────────────────╮
    i System  Session started · 09:41:00 UTC                                                                           │ │ Provider  unknown         │
                                                                                                                       │ │ Model     Resolving model…│
-   You                                                                                                                │ │ State     Working         │
-     Show the plan limit and when it resets instead of "rate limited".                                                │ │ Messages  10              │
-                                                                                                                      │ │ Tools     3 · 0 running · │
-   Minga                                                                                                              │ │ ─── Needs attention ──────│
-     A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset time on the error.         │ │ Error     Could not run `m│
-   ● Read lib/native.ex                                                                                               │ │ ─── Hints ────────────────│
-   ● Edited lib/retry.ex                                                                                              │ │ Tab  complete             │
-   ◆ Could not run `mix test test/retry_test.exs`                                                                     │ │ ?  agent help             │
-                                                                                                                      │ ╰───────────────────────────╯
+   You                                                                                                                │ │ Messages  10              │
+     Show the plan limit and when it resets instead of "rate limited".                                                │ │ Tools     3 · 0 running · │
+                                                                                                                      │ │ ─── Needs attention ──────│
+   Minga                                                                                                              │ │ Error     Could not run `m│
+     A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset time on the error.         │ │ ─── Hints ────────────────│
+   ● Read lib/native.ex                                                                                               │ │ Tab  complete             │
+   ● Edited lib/retry.ex                                                                                              │ │ ?  agent help             │
+   ◆ Could not run `mix test test/retry_test.exs`                                                                     │ ╰───────────────────────────╯
+                                                                                                                      │
    i System  Saved the retry notes to lib/native/usage_limit/notes.md; open that file to review the plan, window      │
              and reset time.                                                                                          │
                                                                                                                       │
@@ -32,7 +32,7 @@ Spaces · folder minga.conversation (1 tab) · ▎cpu A 429 with usage_limit_rea
    i System  Agent UI registry online                                                                                 │
                                                                                                                       │
                                                                                                                       │
-  2 messages · Working                                                                                                │
+  2 messages                                                                                                          │
   *minga-queue*  1 queued                                                                                             │
   1 Then run the session tests and fix what fails.                                                                    │
  ╭ Running...                                                                                                       ╮ │
@@ -55,13 +55,7 @@ No changed files
 2 1-7 #8caaee #414559 bold
 2 8-9 #838ba7 #414559 -
 2 10-25 #8caaee #414559 -
-2 26-103 #c6d0f5 #303446 -
-2 104-104 #838ba7 #414559 -
-2 105-105 #c6d0f5 #ca9ee6 -
-2 106-114 #414559 #ca9ee6 bold
-2 115-115 #c6d0f5 #ca9ee6 -
-2 116-116 #c6d0f5 #303446 -
-2 117-123 #838ba7 #414559 -
+2 26-123 #838ba7 #414559 -
 2 124-124 #c6d0f5 #303446 -
 2 125-133 #838ba7 #414559 -
 2 134-134 #c6d0f5 #303446 -
@@ -98,74 +92,70 @@ No changed files
 6 6-116 #c6d0f5 #303446 -
 6 117-120 #838ba7 #303446 -
 6 121-121 #c6d0f5 #303446 -
-6 122-126 #838ba7 #303446 -
-6 127-147 #c6d0f5 #303446 -
+6 122-129 #838ba7 #303446 -
+6 130-147 #c6d0f5 #303446 -
 6 148-148 #838ba7 #303446 -
 6 149-149 #c6d0f5 #303446 -
 7 0-116 #c6d0f5 #303446 -
 7 117-120 #838ba7 #303446 -
 7 121-121 #c6d0f5 #303446 -
-7 122-129 #838ba7 #303446 -
-7 130-147 #c6d0f5 #303446 -
+7 122-126 #838ba7 #303446 -
+7 127-147 #c6d0f5 #303446 -
 7 148-148 #838ba7 #303446 -
 7 149-149 #c6d0f5 #303446 -
 8 0-116 #c6d0f5 #303446 -
 8 117-120 #838ba7 #303446 -
 8 121-121 #c6d0f5 #303446 -
-8 122-126 #838ba7 #303446 -
-8 127-147 #c6d0f5 #303446 -
-8 148-148 #838ba7 #303446 -
+8 122-124 #838ba7 #303446 -
+8 125-141 #838ba7 #303446 bold
+8 142-148 #838ba7 #303446 -
 8 149-149 #c6d0f5 #303446 -
 9 0-0 #c6d0f5 #303446 -
 9 1-7 #ca9ee6 #303446 bold
 9 8-116 #c6d0f5 #303446 -
 9 117-120 #838ba7 #303446 -
 9 121-121 #c6d0f5 #303446 -
-9 122-124 #838ba7 #303446 -
-9 125-141 #838ba7 #303446 bold
-9 142-148 #838ba7 #303446 -
+9 122-126 #838ba7 #303446 -
+9 127-147 #c6d0f5 #303446 -
+9 148-148 #838ba7 #303446 -
 9 149-149 #c6d0f5 #303446 -
 10 0-0 #c6d0f5 #303446 -
 10 1-4 #a6d189 #303446 -
 10 5-116 #c6d0f5 #303446 -
 10 117-120 #838ba7 #303446 -
 10 121-121 #c6d0f5 #303446 -
-10 122-126 #838ba7 #303446 -
-10 127-147 #c6d0f5 #303446 -
-10 148-148 #838ba7 #303446 -
+10 122-124 #838ba7 #303446 -
+10 125-131 #838ba7 #303446 bold
+10 132-148 #838ba7 #303446 -
 10 149-149 #c6d0f5 #303446 -
 11 0-0 #c6d0f5 #303446 -
 11 1-3 #a6d189 #303446 -
 11 4-116 #c6d0f5 #303446 -
 11 117-120 #838ba7 #303446 -
 11 121-121 #c6d0f5 #303446 -
-11 122-124 #838ba7 #303446 -
-11 125-131 #838ba7 #303446 bold
-11 132-148 #838ba7 #303446 -
+11 122-124 #8caaee #303446 bold
+11 125-134 #838ba7 #303446 -
+11 135-147 #c6d0f5 #303446 -
+11 148-148 #838ba7 #303446 -
 11 149-149 #c6d0f5 #303446 -
 12 0-0 #c6d0f5 #303446 -
 12 1-3 #a6d189 #303446 -
 12 4-116 #c6d0f5 #303446 -
 12 117-120 #838ba7 #303446 -
 12 121-121 #c6d0f5 #303446 -
-12 122-124 #8caaee #303446 bold
-12 125-134 #838ba7 #303446 -
+12 122-122 #8caaee #303446 bold
+12 123-134 #838ba7 #303446 -
 12 135-147 #c6d0f5 #303446 -
 12 148-148 #838ba7 #303446 -
 12 149-149 #c6d0f5 #303446 -
 13 0-0 #c6d0f5 #303446 -
 13 1-3 #f8adb0 #303446 -
 13 4-116 #c6d0f5 #303446 -
-13 117-120 #838ba7 #303446 -
-13 121-121 #c6d0f5 #303446 -
-13 122-122 #8caaee #303446 bold
-13 123-134 #838ba7 #303446 -
-13 135-147 #c6d0f5 #303446 -
-13 148-148 #838ba7 #303446 -
+13 117-148 #838ba7 #303446 -
 13 149-149 #c6d0f5 #303446 -
 14 0-116 #c6d0f5 #303446 -
-14 117-148 #838ba7 #303446 -
-14 149-149 #c6d0f5 #303446 -
+14 117-119 #838ba7 #303446 -
+14 120-149 #c6d0f5 #303446 -
 15 0-2 #c6d0f5 #303446 -
 15 3-10 #8caaee #303446 bold
 15 11-111 #838ba7 #303446 -

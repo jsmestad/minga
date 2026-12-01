@@ -7,13 +7,13 @@
 ## text
 Spaces · folder minga.tasks.child_selected (1 tab) · ▎cpu I will check facts, fa
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent  openai / Offline review        ◐ Working   ◌ default [History] [Help]
+ 󰚩 Agent  openai / Offline review    ◌ default [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
   ◐ Started Competitive Fairness Critic
   ◐ Started Technical Change Skeptic
 
    i System  Agent UI registry online
-  1 message · Working · thinking default
+  1 message · thinking default
  ╭ Running...                                                                 ╮
  │ ❯ NORMAL  Ask Minga to edit, explain, search, or run tools                 │
  │Send · Steer · Queue Next · Stop · Attachments                              │
@@ -39,16 +39,13 @@ No changed files
 2 1-7 #8caaee #414559 bold
 2 8-18 #838ba7 #414559 -
 2 19-32 #8caaee #414559 -
-2 33-38 #c6d0f5 #303446 -
-2 39-39 #838ba7 #414559 -
-2 40-40 #c6d0f5 #ca9ee6 -
-2 41-49 #414559 #ca9ee6 bold
-2 50-50 #c6d0f5 #ca9ee6 -
-2 51-61 #838ba7 #414559 -
-2 62-62 #c6d0f5 #303446 -
-2 63-71 #838ba7 #414559 -
-2 72-72 #c6d0f5 #303446 -
-2 73-78 #838ba7 #414559 -
+2 33-53 #838ba7 #414559 -
+2 54-54 #c6d0f5 #303446 -
+2 55-63 #838ba7 #414559 -
+2 64-64 #c6d0f5 #303446 -
+2 65-70 #838ba7 #414559 -
+2 71-71 #c6d0f5 #303446 -
+2 72-78 #838ba7 #414559 -
 2 79-79 #c6d0f5 #303446 -
 3 0-0 #c6d0f5 #303446 -
 3 1-12 #838ba7 #303446 bold

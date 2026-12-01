@@ -7,13 +7,13 @@
 ## text
 Spaces · folder minga.tasks.child_selected (1 tab) · ▎cpu I will check facts, fa
  ▌ 󰚩 Review the marketing si…
- 󰚩 Agent  openai / Offline review        ◐ Working   ◌ default [History] [Help]
+ 󰚩 Agent  openai / Offline review    ◌ default [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
   ◐ Started Competitive Fairness Critic
   ◐ Started Technical Change Skeptic
 
    i System  Agent UI registry online
-  1 message · Working · thinking default
+  1 message · thinking default
  ╭ Running...                                                                 ╮
  │ ❯ NORMAL  Ask Minga to edit, explain, search, or run tools                 │
  │Send · Steer · Queue Next · Stop · Attachments                              │
@@ -39,16 +39,13 @@ No changed files
 2 1-7 #50a4e9 #16181d bold
 2 8-18 #595c66 #16181d -
 2 19-32 #50a4e9 #16181d -
-2 33-38 #adb0bb #1a1d23 -
-2 39-39 #595c66 #16181d -
-2 40-40 #adb0bb #dd97f1 -
-2 41-49 #16181d #dd97f1 bold
-2 50-50 #adb0bb #dd97f1 -
-2 51-61 #595c66 #16181d -
-2 62-62 #adb0bb #1a1d23 -
-2 63-71 #595c66 #16181d -
-2 72-72 #adb0bb #1a1d23 -
-2 73-78 #595c66 #16181d -
+2 33-53 #595c66 #16181d -
+2 54-54 #adb0bb #1a1d23 -
+2 55-63 #595c66 #16181d -
+2 64-64 #adb0bb #1a1d23 -
+2 65-70 #595c66 #16181d -
+2 71-71 #adb0bb #1a1d23 -
+2 72-78 #595c66 #16181d -
 2 79-79 #adb0bb #1a1d23 -
 3 0-0 #adb0bb #1a1d23 -
 3 1-12 #595c66 #1a1d23 bold

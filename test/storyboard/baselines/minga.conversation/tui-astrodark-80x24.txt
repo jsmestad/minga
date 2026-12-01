@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.conversation (1 tab) · ▎cpu A 429 with usage_limit_reached
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…          ◐ Working  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                     [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
              that file to review the plan, window and reset time.
 
@@ -18,7 +18,7 @@ Spaces · folder minga.conversation (1 tab) · ▎cpu A 429 with usage_limit_rea
      Also show the reset time in the modeline.
 
    i System  Agent UI registry online
-  2 messages · Working
+  2 messages
   *minga-queue*  1 queued
   1 Then run the session tests and fix what fails.
  ╭ Running...                                                                 ╮
@@ -39,13 +39,7 @@ No changed files
 2 1-7 #50a4e9 #16181d bold
 2 8-9 #595c66 #16181d -
 2 10-25 #50a4e9 #16181d -
-2 26-33 #adb0bb #1a1d23 -
-2 34-34 #595c66 #16181d -
-2 35-35 #adb0bb #dd97f1 -
-2 36-44 #16181d #dd97f1 bold
-2 45-45 #adb0bb #dd97f1 -
-2 46-46 #adb0bb #1a1d23 -
-2 47-53 #595c66 #16181d -
+2 26-53 #595c66 #16181d -
 2 54-54 #adb0bb #1a1d23 -
 2 55-63 #595c66 #16181d -
 2 64-64 #adb0bb #1a1d23 -

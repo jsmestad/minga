@@ -7,7 +7,7 @@
 ## text
 Spaces · folder minga.queue (1 tab) · ▎cpu A 429 with usage_limit_reached (1 tab
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…          ◐ Working  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                     [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
 
    You
@@ -17,7 +17,7 @@ Spaces · folder minga.queue (1 tab) · ▎cpu A 429 with usage_limit_reached (1
      Also show the reset time in the modeline.
 
    i System  Agent UI registry online
-  2 messages · Working
+  2 messages
   *minga-queue*  2 queued  dd remove  ↩ edit  q close
   1 Then run the session tests and fix what fails.
   2 Update docs/CONFIGURATION.md with the new limit message.
@@ -40,13 +40,7 @@ No changed files
 2 1-7 #8caaee #414559 bold
 2 8-9 #838ba7 #414559 -
 2 10-25 #8caaee #414559 -
-2 26-33 #c6d0f5 #303446 -
-2 34-34 #838ba7 #414559 -
-2 35-35 #c6d0f5 #ca9ee6 -
-2 36-44 #414559 #ca9ee6 bold
-2 45-45 #c6d0f5 #ca9ee6 -
-2 46-46 #c6d0f5 #303446 -
-2 47-53 #838ba7 #414559 -
+2 26-53 #838ba7 #414559 -
 2 54-54 #c6d0f5 #303446 -
 2 55-63 #838ba7 #414559 -
 2 64-64 #c6d0f5 #303446 -

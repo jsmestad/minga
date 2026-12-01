@@ -7,14 +7,14 @@
 ## text
 Spaces · folder minga.queue.empty (1 tab) · ▎cpu A 429 with usage_limit_reached
  ▌ 󰚩 Show the plan limit and…
- 󰚩 Agent  Resolving model…               Idle  [Tasks] [History] [Help] [Queue]
+ 󰚩 Agent  Resolving model…                     [Tasks] [History] [Help] [Queue]
   Transcript ──────────────────────────────────────────────────────────────────
 
    i System  Saved the retry notes to lib/native/usage_limit/notes.md; open
              that file to review the plan, window and reset time.
 
    i System  Agent UI registry online
-  1 message · Idle
+  1 message
   *minga-queue*  Queue  q close
 
     Nothing queued.
@@ -40,13 +40,7 @@ No changed files
 2 1-7 #50a4e9 #16181d bold
 2 8-9 #595c66 #16181d -
 2 10-25 #50a4e9 #16181d -
-2 26-38 #adb0bb #1a1d23 -
-2 39-39 #595c66 #16181d -
-2 40-40 #adb0bb #111317 -
-2 41-44 #696c76 #111317 bold
-2 45-45 #adb0bb #111317 -
-2 46-46 #adb0bb #1a1d23 -
-2 47-53 #595c66 #16181d -
+2 26-53 #595c66 #16181d -
 2 54-54 #adb0bb #1a1d23 -
 2 55-63 #595c66 #16181d -
 2 64-64 #adb0bb #1a1d23 -
