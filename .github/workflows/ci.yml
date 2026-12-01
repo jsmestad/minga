@@ -51,7 +51,7 @@ jobs:
           import subprocess
 
           # fnmatch's "*" also matches "/", so "dir/**" covers every file below dir.
-          ALWAYS = [".github/workflows/ci.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
+          ALWAYS = [".github/workflows/ci.yml", ".github/workflows/elixir-suite.yml", ".tool-versions", ".xcodegen-version", "mix.exs", "mix.lock"]
 
           # Swift correctness and protocol integration: native sources plus every BEAM input they build or replay (protocol codegen, GUI encoders, render model, native IPC, renderer recovery, conformance corpus).
           SWIFT = ALWAYS + [
@@ -393,109 +393,75 @@ jobs:
           name: elixir-native-support
           path: ${{ runner.temp }}/elixir-native-support.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
+          overwrite: true
 
-  elixir-suite:
-    name: Elixir suite (${{ matrix.lane }})
+  # Give every lane a separate result: selectively rerunning a matrix job can
+  # report success for the matrix even when another lane is still failed.
+  elixir-partition-1:
+    name: Elixir partition 1
     needs: elixir-native-support
-    runs-on: ubuntu-latest
-    env:
-      MINGA_SKIP_GO_TUI_BUILD: "1"
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [1, 2, 3, 4, isolated]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-      # The suite runs the Zig CLI preflight test; the isolated lane builds the highlight benchmark.
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-          use-cache: ${{ matrix.lane == 'isolated' }}
-          cache-key: elixir-highlight
-      - *linux-deps-platform
-      - *restore-linux-test-deps
-      - run: mix deps.get
-      - uses: actions/download-artifact@v4
-        with:
-          name: elixir-native-support
-          path: ${{ runner.temp }}
-      - name: Install native test helpers
-        run: tar -xf "$RUNNER_TEMP/elixir-native-support.tar"
-      - name: Run Elixir tests except the isolated compile-cache suite and the storyboard
-        if: matrix.lane != 'isolated'
-        env:
-          MIX_TEST_PARTITION: ${{ matrix.lane }}
-        run: |
-          status=0
-          mix test --partitions 4 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
-            --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
-            2>"$RUNNER_TEMP/elixir-test-stderr.log" || status=$?
-          if [ "$status" -ne 0 ]; then
-            tail -40 "$RUNNER_TEMP/elixir-test-stderr.log" >&2
-          fi
-          exit "$status"
-      - name: Retain Elixir test stderr
-        if: ${{ !cancelled() && matrix.lane != 'isolated' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: elixir-test-stderr-${{ matrix.lane }}
-          path: ${{ runner.temp }}/elixir-test-stderr.log
-          if-no-files-found: ignore
-      - name: Verify language server cleanup on quit and SIGKILL
-        if: matrix.lane == 'isolated'
-        run: python3 test/scripts/lsp_process_cleanup_test.py
-      - name: Run extension compile-cache tests in an isolated BEAM
-        if: matrix.lane == 'isolated'
-        run: mix test --warnings-as-errors test/minga/extension/compile_cache_test.exs
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 1
 
-      # Counts gate; wall-clock measurements are informational on a shared runner.
-      - name: Highlight pipeline counts (gated) and times (reported)
-        if: matrix.lane == 'isolated'
-        env:
-          MIX_ENV: test
-          ZIG_LOCAL_CACHE_DIR: ${{ github.workspace }}/.zig-cache
-        run: |
-          set -o pipefail
-          mix run bench/highlight_pipeline.exs --profile ci --output highlight_pipeline.json | tee highlight_pipeline_metrics.txt
-          mix run bench/check_latency_budgets.exs --highlight-counts highlight_pipeline.json
+  elixir-partition-2:
+    name: Elixir partition 2
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 2
 
-      - name: Upload highlight pipeline results
-        if: ${{ !cancelled() && matrix.lane == 'isolated' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: highlight-pipeline
-          path: |
-            highlight_pipeline.json
-            highlight_pipeline_metrics.txt
-          if-no-files-found: warn
+  elixir-partition-3:
+    name: Elixir partition 3
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 3
+
+  elixir-partition-4:
+    name: Elixir partition 4
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 4
+
+  elixir-isolated:
+    name: Isolated Elixir checks
+    needs: elixir-native-support
+    uses: ./.github/workflows/elixir-suite.yml
+    with:
+      partition: 0
 
   test:
-    # Keep the protected status check and its consumers independent of matrix names.
+    # Keep the protected check and conformance revision contract for downstream jobs.
     name: Test (Elixir)
-    needs: [elixir-conformance, elixir-native-support, elixir-suite]
-    if: ${{ !cancelled() }}
+    needs: [elixir-conformance, elixir-native-support, elixir-partition-1, elixir-partition-2, elixir-partition-3, elixir-partition-4, elixir-isolated]
+    # Branch protection accepts skipped checks. Report a failure for unfinished lanes, even on cancellation.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
     outputs:
       conformance_sha: ${{ needs.elixir-conformance.outputs.conformance_sha }}
     steps:
       - name: Require conformance, native helpers, and every test lane to pass
         env:
-          CONFORMANCE_RESULT: ${{ needs.elixir-conformance.result }}
-          NATIVE_SUPPORT_RESULT: ${{ needs.elixir-native-support.result }}
-          SUITE_RESULT: ${{ needs.elixir-suite.result }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          CONFORMANCE_SHA: ${{ needs.elixir-conformance.outputs.conformance_sha }}
         run: |
-          if [[ "$CONFORMANCE_RESULT" != success || "$NATIVE_SUPPORT_RESULT" != success || "$SUITE_RESULT" != success ]]; then
-            printf 'Elixir checks: conformance=%s native=%s suite=%s\n' \
-              "$CONFORMANCE_RESULT" "$NATIVE_SUPPORT_RESULT" "$SUITE_RESULT" >&2
-            exit 1
-          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = {job: data["result"] for job, data in needs.items() if data["result"] != "success"}
+          if failed:
+              sys.exit(f"Elixir checks did not pass: {failed}")
+          if os.environ["CONFORMANCE_SHA"] != os.environ["GITHUB_SHA"]:
+              sys.exit("Elixir conformance was not verified for this revision")
+          PY
 
   storyboard:
     # The storyboard factory (#4035): every designed scenario is reachable,
