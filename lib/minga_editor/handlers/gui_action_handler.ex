@@ -775,6 +775,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   defp dispatch_action(state, {:focus_window, window_id, generation}) do
     with_target(state, {:window, window_id, generation}, fn {:window, window} ->
       case state |> Commands.FileTree.leave_focus() |> WindowFocus.focus_result(window.id) do
+        {:ok, %{workspace: %{keymap_scope: :git_status}} = focused} ->
+          EditorState.focus_keymap_scope(focused, State.scope_for_content(window.content, :editor))
+
         {:ok, focused} ->
           focused
 

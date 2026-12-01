@@ -355,6 +355,38 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     end
   end
 
+  @tag :tmp_dir
+  test "a pane label returns the keyboard to its pane without closing Git Status", %{
+    sidebar_registry: table,
+    tmp_dir: root
+  } do
+    state = base_state(table)
+    other = Window.new(2, state.workspace.buffers.active, 24, 40)
+    {:ok, tree} = WindowTree.split(state.workspace.windows.tree, 1, :vertical, other.id)
+    windows = state.workspace.windows |> Windows.add_window(other) |> Windows.set_tree(tree)
+
+    state =
+      %{state | workspace: SessionState.set_windows(state.workspace, windows)}
+      |> SidebarWorkflow.replace_git_status(GitStatusPanel.new(%{git_root: root, entries: []}))
+      |> GuiActionHandler.dispatch({:sidebar_action, "git_status", "git_status", "activate"})
+
+    panel = SidebarWorkflow.git_status_panel(state)
+    assert state.workspace.keymap_scope == :git_status
+
+    for id <- [1, 2] do
+      generation = Window.accessibility_generation(Map.fetch!(windows.map, id))
+      stale = GuiActionHandler.dispatch(state, {:focus_window, id, generation + 1})
+      assert stale.workspace.windows.active == 1
+      assert stale.workspace.keymap_scope == :git_status
+
+      focused = GuiActionHandler.dispatch(state, {:focus_window, id, generation})
+      assert focused.workspace.windows.active == id
+      assert SidebarWorkflow.git_status_panel(focused) == panel
+      assert {:passthrough, _} = MingaEditor.Input.GitStatus.handle_key(focused, ?j, 0)
+      assert focused.workspace.keymap_scope == :editor
+    end
+  end
+
   test "queued accessibility focus cannot target replacement content", %{sidebar_registry: table} do
     panel = %BottomPanel{visible: true, focused: true, filter: :all, height_percent: 30}
     state = base_state(table)
