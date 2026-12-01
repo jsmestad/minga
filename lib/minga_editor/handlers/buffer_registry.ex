@@ -460,22 +460,20 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     switch = stage_manual_switch(state, tabs, ref, buffer, placement)
     staged = TabWorkflow.staged_state(switch)
 
-    with {:ok, focused, cursor} <- stage_manual_focus(staged, buffer, placement) do
-      accepted =
-        focused
-        |> WindowFocus.prepared_buffer_focus_state()
-        |> remember_conversation_return(origin, placement, ref)
-
-      # Read the project and then the filesystem as the final admission checks.
-      # Neither the filesystem check nor the registry check calls the buffer.
-      with {:ok, backing_path, visit} <- Buffer.validate_local_file_navigation(buffer, path),
-           :ok <- current_project(state, ref.project_root, activation),
-           :ok <- current_local_file(buffer, visit, backing_path, path) do
-        accepted = monitor_buffer(accepted, buffer)
-        if cursor, do: Buffer.restore_local_file_navigation_cursor(buffer, backing_path, cursor)
-        switched = TabWorkflow.commit_staged_switch(switch, accepted)
-        {:ok, WindowFocus.commit_prepared_buffer_focus(focused, switched)}
-      end
+    # Read the project and then the filesystem as the final admission checks.
+    # Neither the filesystem check nor the registry check calls the buffer.
+    with {:ok, focused, cursor} <- stage_manual_focus(staged, buffer, placement),
+         prepared =
+           focused
+           |> WindowFocus.prepared_buffer_focus_state()
+           |> remember_conversation_return(origin, placement, ref),
+         {:ok, backing_path, visit} <- Buffer.validate_local_file_navigation(buffer, path),
+         :ok <- current_project(state, ref.project_root, activation),
+         :ok <- current_local_file(buffer, visit, backing_path, path) do
+      accepted = monitor_buffer(prepared, buffer)
+      if cursor, do: Buffer.restore_local_file_navigation_cursor(buffer, backing_path, cursor)
+      switched = TabWorkflow.commit_staged_switch(switch, accepted)
+      {:ok, WindowFocus.commit_prepared_buffer_focus(focused, switched)}
     end
   end
 

@@ -117,30 +117,13 @@ defmodule Minga.Buffer do
   def acquire_file(path, events_registry, opts)
       when is_binary(path) do
     abs_path = Path.expand(path)
-    options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
-
-    history_attribution =
-      Keyword.get(opts, :history_attribution, :active_workspace)
 
     case pid_for_path(abs_path) do
       {:ok, pid} ->
         {:ok, pid, :existing}
 
       :not_found ->
-        if File.exists?(abs_path) or Keyword.get(opts, :allow_missing, false) do
-          with {:ok, pid, :started} = started <-
-                 start_buffer_for_path(
-                   abs_path,
-                   events_registry,
-                   options_server,
-                   Keyword.take(opts, [:swap_dir])
-                 ) do
-            publish_file_opened(pid, abs_path, history_attribution, events_registry)
-            started
-          end
-        else
-          {:error, :enoent}
-        end
+        acquire_new_file(abs_path, events_registry, opts)
     end
   end
 
@@ -182,6 +165,24 @@ defmodule Minga.Buffer do
       },
       events_registry
     )
+  end
+
+  @spec acquire_new_file(String.t(), Minga.Events.registry(), keyword()) ::
+          {:ok, pid(), :started} | {:error, term()}
+  defp acquire_new_file(path, events_registry, opts) do
+    if File.exists?(path) or Keyword.get(opts, :allow_missing, false) do
+      options_server = Keyword.get(opts, :options_server, Minga.Config.Options.default_server())
+      history_attribution = Keyword.get(opts, :history_attribution, :active_workspace)
+      buffer_opts = Keyword.take(opts, [:swap_dir])
+
+      with {:ok, pid, :started} = started <-
+             start_buffer_for_path(path, events_registry, options_server, buffer_opts) do
+        publish_file_opened(pid, path, history_attribution, events_registry)
+        started
+      end
+    else
+      {:error, :enoent}
+    end
   end
 
   @spec start_buffer_for_path(

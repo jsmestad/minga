@@ -1813,7 +1813,7 @@ defmodule Minga.Buffer.Process do
           events_registry: Keyword.get(opts, :events_registry, Minga.Events.default_registry())
         }
 
-        register_path(state, path)
+        register_path(storage, buffer_type, path, state.swap.directory)
         {:ok, state, {:continue, :take_kept_swap}}
 
       {:error, reason} ->
@@ -1856,7 +1856,13 @@ defmodule Minga.Buffer.Process do
             new_state |> take_kept_swap() |> rebuild_conflict_index() |> reconcile_kept()
 
           unregister_path(state)
-          register_path(new_state, file_path)
+
+          register_path(
+            new_state.storage,
+            new_state.buffer_type,
+            file_path,
+            new_state.swap.directory
+          )
 
           broadcast_buffer_path_changed(state.file_path, new_state)
           defer_filetype_changed(state, new_state)
@@ -2354,7 +2360,7 @@ defmodule Minga.Buffer.Process do
     if old_path == new_path do
       {:reply, :ok, state}
     else
-      case reserve_retarget_path(state, new_path) do
+      case reserve_retarget_path(state.storage, new_path) do
         :ok ->
           state = retarget_file_swap(state, new_path)
           broadcast_buffer_path_changed(old_path, state)
@@ -3552,7 +3558,7 @@ defmodule Minga.Buffer.Process do
         {new_mtime, new_size} = Persistence.file_metadata(state, intent.target)
         state = leave_file_swap(state)
         unregister_path(state)
-        register_path(state, intent.target)
+        register_path(state.storage, state.buffer_type, intent.target, state.swap.directory)
 
         first_line = content |> String.split("\n", parts: 2) |> List.first("")
         filetype = Language.detect_filetype_from_content(intent.target, first_line)
@@ -4568,8 +4574,13 @@ defmodule Minga.Buffer.Process do
 
   # ── Registry helpers ──
 
-  @spec register_path(state(), String.t() | nil) :: :ok
-  defp register_path(%BufState{storage: :local} = state, path) when is_binary(path) do
+  @spec register_path(
+          BufState.storage(),
+          BufState.buffer_type(),
+          String.t() | nil,
+          String.t() | nil
+        ) :: :ok
+  defp register_path(:local, kind, path, swap_directory) when is_binary(path) do
     abs_path = Path.expand(path)
 
     case Registry.register(Minga.Buffer.Registry, abs_path, nil) do
@@ -4577,11 +4588,11 @@ defmodule Minga.Buffer.Process do
       {:error, {:already_registered, _}} -> :ok
     end
 
-    register_file_path(state, abs_path)
-    put_swap_path(abs_path, state.swap.directory)
+    register_file_path(:local, kind, abs_path)
+    put_swap_path(abs_path, swap_directory)
   end
 
-  defp register_path(%BufState{}, _path), do: :ok
+  defp register_path(_storage, _kind, _path, _swap_directory), do: :ok
 
   # Swap ownership is by writer, even when two buffers visit the same path.
   @spec put_swap_path(String.t(), String.t() | nil) :: :ok
@@ -4619,17 +4630,17 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  @spec register_file_path(state(), String.t()) :: :ok
-  defp register_file_path(%BufState{storage: :local, buffer_type: kind}, abs_path) do
+  @spec register_file_path(BufState.storage(), BufState.buffer_type(), String.t()) :: :ok
+  defp register_file_path(:local, kind, abs_path) do
     {key, indirection} = file_registration(abs_path)
     {:ok, _} = Registry.register(Minga.Buffer.FileRegistry, key, {kind, indirection})
     :ok
   end
 
-  defp register_file_path(%BufState{}, _path), do: :ok
+  defp register_file_path(_storage, _kind, _path), do: :ok
 
-  @spec reserve_retarget_path(state(), String.t()) :: :ok | {:error, :destination_open}
-  defp reserve_retarget_path(%BufState{storage: :local}, path) do
+  @spec reserve_retarget_path(BufState.storage(), String.t()) :: :ok | {:error, :destination_open}
+  defp reserve_retarget_path(:local, path) do
     case pid_for_file(path) do
       {:ok, pid} when pid != self() ->
         {:error, :destination_open}
@@ -4642,7 +4653,7 @@ defmodule Minga.Buffer.Process do
     end
   end
 
-  defp reserve_retarget_path(%BufState{}, _path), do: :ok
+  defp reserve_retarget_path(_storage, _path), do: :ok
 
   # A path that is already its real path registers `nil`; any other path
   # registers itself so `pid_for_file/1` resolves it again at lookup.
@@ -6522,7 +6533,7 @@ defmodule Minga.Buffer.Process do
   @spec register_buffer_move(state(), String.t()) :: state()
   defp register_buffer_move(state, path) do
     unregister_path(state)
-    register_file_path(state, path)
+    register_file_path(state.storage, state.buffer_type, path)
     put_swap_path(path, state.swap.directory)
     %{BufState.retarget_path(state, path) | swap: SwapState.published(state.swap)}
   end

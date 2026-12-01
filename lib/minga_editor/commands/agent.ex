@@ -91,8 +91,7 @@ defmodule MingaEditor.Commands.Agent do
       %Tab{kind: :agent} ->
         return_to_editor(state)
 
-      %Tab{group_id: 0, payload: %Tab.File{conversation_return: target}} = file
-      when not is_nil(target) ->
+      %Tab{group_id: 0, payload: %Tab.File{conversation_return: {_, _, _} = target}} = file ->
         case TabWorkflow.resolve_conversation(state, target) do
           {:ok, tab_id} ->
             state |> reveal_agent_view(tab_id) |> scope_focus_input()

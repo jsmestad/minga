@@ -82,22 +82,15 @@ defmodule MingaEditor.TabWorkflow do
           {:ok, Tab.id()}
           | {:error, :conversation_temporarily_unavailable | :conversation_unavailable}
   def resolve_conversation(%EditorState{} = state, {id, _, _} = expected) do
-    case Runtime.traditional_tab_bar(state.shell_runtime) do
-      %TabBar{} = tabs ->
-        case conversation_candidate(state, TabBar.get(tabs, id)) do
-          {current, session} ->
-            cond do
-              not conversation_matches?(expected, current) -> {:error, :conversation_unavailable}
-              conversation_ready?(current, session) -> {:ok, id}
-              true -> {:error, :conversation_temporarily_unavailable}
-            end
-
-          nil ->
-            {:error, :conversation_unavailable}
-        end
-
-      nil ->
-        {:error, :conversation_unavailable}
+    with %TabBar{} = tabs <- Runtime.traditional_tab_bar(state.shell_runtime),
+         {current, session} <- conversation_candidate(state, TabBar.get(tabs, id)) do
+      cond do
+        not conversation_matches?(expected, current) -> {:error, :conversation_unavailable}
+        conversation_ready?(current, session) -> {:ok, id}
+        true -> {:error, :conversation_temporarily_unavailable}
+      end
+    else
+      nil -> {:error, :conversation_unavailable}
     end
   end
 

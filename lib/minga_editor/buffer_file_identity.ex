@@ -68,8 +68,8 @@ defmodule MingaEditor.BufferFileIdentity do
 
     case ref do
       {:ok, file_ref} -> file_ref
-      _ when not is_nil(label) -> FileRef.from_buffer(buffer_pid, label)
-      _ -> FileRef.from_buffer(buffer_pid)
+      _fallback when is_nil(label) -> FileRef.from_buffer(buffer_pid)
+      _fallback -> FileRef.from_buffer(buffer_pid, label)
     end
   end
 
