@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "b75ca11a499b254482d45ab516635e003bfb4bbec775279dcd910d26dd9bc551",
-      "macos-catppuccin_frappe-1440.json": "2cfd583791d0423ae707790368afae95f5d4a8190b737e809c130eec43494d39",
-      "macos-catppuccin_latte-1440.json": "6819c9ddf0f098792e9854255c43ee5632f68f0b777dbb6970d5dd3a559d23ab"
+      "macos-astrodark-1440.json": "47a3dbe362c94a88746402a5e66a687b9501eb1cd640fdb8de869fd4efd0d2c0",
+      "macos-catppuccin_frappe-1440.json": "606548d74a8e16b6c57d02af32a1a2a266d4596711f733a1d48cb1ffcf1bcc6d",
+      "macos-catppuccin_latte-1440.json": "f8dfe54f904c771377153e403b931854dd1212b4221f38a833afbf3182f80560"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6e659163c1d6dcbea9ca8704c31f0deaaab0c04c64e705ff8c56bad685b08c5f",
-      "macos-catppuccin_frappe-1440.json": "7671c9279efb2d1de471f9d8212928722b9cd364fd835f4425f728d2db6e30c2",
-      "macos-catppuccin_latte-1440.json": "d153f3cef9adb3153b210f4f4b73bbdc7347b6232b39fd4d66ba75e82c49a23d"
+      "macos-astrodark-1440.json": "de86c8529e2279798d44ac0754135e2dfd83c626e0038364e4326eacfe0d8dc5",
+      "macos-catppuccin_frappe-1440.json": "80c6ca937e11073374f6ead4a602b0e92b6c67685c9290a0e19ae8c73b7a8d54",
+      "macos-catppuccin_latte-1440.json": "4818d0bf11813b76b0a50852ee809e27a58e078d387d24df9ec1b6985170455c"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "git.status.clean",
   "tui": {
