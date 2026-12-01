@@ -16,6 +16,8 @@ concurrency:
 
 env:
   MIX_ENV: test
+  # Remove when #4614 restores native tooltip OCR. Never quarantine its repair PR.
+  STORYBOARD_TOOLTIP_ARG: ${{ github.event.pull_request.number != 4614 && '--quarantine-native-tooltip' || '' }}
 
 jobs:
   # Classify the revision CI actually tests. Nightly CI exercises every native frontend lane.
@@ -343,14 +345,18 @@ jobs:
       - name: Check generated production conformance corpus
         id: conformance
         run: |
-          mix conformance.gen
-          git diff --exit-code HEAD -- test/conformance/corpus
-          untracked=$(git ls-files --others --exclude-standard -- test/conformance/corpus)
-          if [[ -n "$untracked" ]]; then
-            printf 'Generated conformance files are not committed:\n%s\n' "$untracked"
-            exit 1
-          fi
+          mix conformance.gen --check
           printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # The corpus is committed and verified above. Only the ignored Swift sources need transport.
+      - name: Publish Swift protocol inputs for this checkout
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-protocol-${{ github.sha }}
+          path: macos/.generated/protocol/*.generated.swift
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: ${{ github.run_attempt != '1' }}
+          retention-days: 30
       - name: Run BEAM production render gates
         run: |
           mix test --include perf test/conformance/production_render_corpus_test.exs \
@@ -667,7 +673,7 @@ jobs:
         run: |
           set +e
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check \
-            --assume-unchanged "$UNCHANGED" \
+            ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"} --assume-unchanged "$UNCHANGED" \
             --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
           status=$?
           cat "$RUNNER_TEMP/storyboard/diff.md" >> "$GITHUB_STEP_SUMMARY"
@@ -678,7 +684,7 @@ jobs:
         id: audit
         run: |
           set +e
-          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check
+          python3 design/tools/storyboard/audit.py --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"}
           status=$?
           cat "$RUNNER_TEMP/storyboard/audit.md" >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"

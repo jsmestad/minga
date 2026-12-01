@@ -53,9 +53,9 @@ class RenderGateTest(unittest.TestCase):
         manifest["scenarios"][0]["extra_targets"] = [{"frontend": "macos", "theme": "a", "size": "480"}]
         path.write_text(json.dumps(manifest))
 
-    def diff(self, frontends="tui,macos", assume_unchanged=""):
+    def diff(self, frontends="tui,macos", assume_unchanged="", quarantine_native_tooltip=False):
         args = argparse.Namespace(out=self.out, frontends=frontends, base="main", check=True, github_output=None,
-                                  assume_unchanged=assume_unchanged)
+                                  assume_unchanged=assume_unchanged, quarantine_native_tooltip=quarantine_native_tooltip)
         status = renders.cmd_diff(args)
         return status, json.loads((self.out / "diff.json").read_text())
 
@@ -69,6 +69,20 @@ class RenderGateTest(unittest.TestCase):
         self.assertEqual(report["changed"], [])
         self.assertEqual(report["orphan_baseline"], [])
         self.assertEqual([p["scenario"] for p in report["pending"]], ["p"])
+
+    def test_quarantine_only_excuses_the_absent_native_tooltip(self):
+        manifest = self.out / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["scenarios"].append({"id": "chrome.tooltip", "status": "built"})
+        manifest.write_text(json.dumps(data))
+        _, strict = self.diff()
+        status, scoped = self.diff(quarantine_native_tooltip=True)
+        self.assertEqual(status, 1)
+        skipped = {"scenario": "chrome.tooltip", "frontend": "macos", "file": "macos-a-1440.json"}
+        self.assertIn(skipped, strict["missing_render"])
+        self.assertEqual(scoped["missing_render"], [item for item in strict["missing_render"] if item != skipped])
+        self.assertIn({"scenario": "chrome.tooltip", "frontend": "tui", "file": "tui-a-80x24.txt"}, scoped["missing_render"])
+        self.assertEqual(len(scoped["quarantined"]), 1)
 
     def test_a_render_that_differs_from_its_committed_baseline_fails(self):
         self.write(self.out / "renders", "tui-a-80x24.txt", "new grid")

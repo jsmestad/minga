@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
     "files": {
-      "macos-astrodark-1440.json": "5693e294ce3ae22916b592ebcfa3b659ec0227b37016ccfaca2f2e6cc4af6fe8",
-      "macos-catppuccin_frappe-1440.json": "21a3934a63e39a0326fbdafcf9c3de59633b404ecce90e647d7a5245003846eb",
-      "macos-catppuccin_latte-1440.json": "8be25d4da7c5b3a68521301bebc6e9b926b7aa74d764dbc5fa3419be98aff4c3"
+      "macos-astrodark-1440.json": "57c9cebdcd94882812912928646d45bcc44a1b978c35f5ddaf1fb04087d8f91a",
+      "macos-catppuccin_frappe-1440.json": "25e20f0ed1c31b63b2903c017c08c48312e5b1cda34ba4fa9a9a4b0e42ac70b1",
+      "macos-catppuccin_latte-1440.json": "7e0e3659064080ea77bc5385adc58cf25306b7aa8e19c92e2888201cd511dcc8"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "a9bf2672f54abb95cb171bc8ad42ae22e162409c58dfc96182f041ad9b845a98",
-      "macos-catppuccin_frappe-1440.json": "9726aa58638954943c1dceba69f7a117e316f831d1f54757f0ecc8ae17837c88",
-      "macos-catppuccin_latte-1440.json": "f1bb830b028c50cff09be687e95f3c669b3a58de3f7671a18a38055b503826c0"
+      "macos-astrodark-1440.json": "426e1bbeba249229fa812a55435ffc2f0a1ab889a3f218c39b0bda33425c9bc1",
+      "macos-catppuccin_frappe-1440.json": "f4688a0aa5fb2c08aace977d2e075a0ee3c8d45c53eca3fbee175ab2b4f2ceea",
+      "macos-catppuccin_latte-1440.json": "5d5fdfb621722884a825ac16afb43cedcc927577ac269d57bfad642ec5cedd64"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "Only terminal empty-picker shortcut placement changed; both frontends keep the same actions and macOS already aligns annotations."
+    "frontend": "macos",
+    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
   },
   "scenario": "start.project_switcher.empty",
   "tui": {
