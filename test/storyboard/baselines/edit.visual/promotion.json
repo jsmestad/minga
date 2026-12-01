@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "2895876fc201d3b117d406c16b3941b915f2190cc81f0bc36a4499d64c6c8cb1",
-      "macos-catppuccin_frappe-1440.json": "f9a50e1b8bae8c44ec52cc921ecbe805e20f8776648032eb22b134eeaf6e7ed3",
-      "macos-catppuccin_latte-1440.json": "51f3debac05649b240cf7ccf45ea02088f7dbb0bfea4600e4e39e895b24ec794"
+      "macos-astrodark-1440.json": "349a860cc58356a2c8d76342fac6d64e865d32bd88abacfa9da26d4cc319b717",
+      "macos-catppuccin_frappe-1440.json": "124c0089c30cdf60d29435fc63771f992de1f6e3581733c0c20615c0deca681d",
+      "macos-catppuccin_latte-1440.json": "d4ae094128eae1b9d71894756e9eb0da422e69d4a52d1902dfb076bea4f48b86"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "88a9db12b9f841af143c36d60495b7afdb53b2bbb0545f593b8daf7363b1baee",
-      "macos-catppuccin_frappe-1440.json": "fe69405cd4e937b633810152f230b8fa4a54b950d7cbe632e534507c2a7b55de",
-      "macos-catppuccin_latte-1440.json": "f86a28089b087aa9130eef1e3b6e45ed69f71db710040c4eac042508e966a280"
+      "macos-astrodark-1440.json": "e5927d8cd31f35a99dec65dc1af1dbce2197c850255280d3628e2cdd8bfb0245",
+      "macos-catppuccin_frappe-1440.json": "5f25db90850c52b522df9ae33b879bcc3d5646973a13a03fc589d798e574a375",
+      "macos-catppuccin_latte-1440.json": "32c7b7ba51b8b98055966783d32df95b34f66db60b4aceaf5225d394f3919d06"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "edit.visual",
   "tui": {
