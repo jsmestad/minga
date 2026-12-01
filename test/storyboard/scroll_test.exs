@@ -1,0 +1,257 @@
+defmodule Minga.Storyboard.ScrollTest do
+  @moduledoc """
+  Scrolling the realistic fixture file the way a working day does, by keys and by the wheel, checked against what the committed frame presents.
+
+  Both frontends move their own presentation offset for a wheel or touchpad gesture and report it as one `scroll_batch` intent; the BEAM commits the position and the frontend drops its offset. These tests send that intent (`Session.wheel/2`) and read the committed viewport and rows (`Session.presented/1`), so they prove the BEAM half of each scrolling contract on the real file: the rows a frontend shows once its local offset is gone. The frontend halves live in `go/tui/internal/ui/storyboard_scroll_test.go` and `macos/Tests/MingaTests/StoryboardScrollTests.swift`.
+
+  Each describe block names the scrolling bug it guards.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias Minga.Test.Storyboard.Session
+
+  @moduletag :storyboard
+
+  @file_lines Session.fixture_project()
+              |> Path.join(Session.default_file())
+              |> File.read!()
+              |> String.split("\n")
+
+  @last_line length(@file_lines) - 1
+
+  # The start file opens with its cursor on line 293, the last row above the bottom scroll margin of a 35-row window.
+  @start_line elem(Session.default_cursor(), 0)
+  @start_top 264
+  @rows 35
+  @half_page div(@rows, 2)
+
+  setup do
+    session = Session.start(rendering: :enabled) |> Session.open_file()
+    %{session: session}
+  end
+
+  describe "bug 1: keys and the wheel reach the same viewport" do
+    test "the file opens where the scroll tests expect it", %{session: session} do
+      assert %{top: @start_top, rows: @rows} = Session.presented(session)
+      assert cursor(session) == Session.default_cursor()
+    end
+
+    test "ten ⌃e presses and a ten-line wheel scroll commit the same top", %{session: session} do
+      by_keys = session |> Session.press(String.duplicate("⌃e ", 10)) |> Session.presented()
+      by_wheel = fresh() |> Session.wheel(10) |> Session.presented()
+
+      assert by_keys.top == @start_top + 10
+      assert by_wheel.top == by_keys.top
+      assert by_wheel.visible == by_keys.visible
+    end
+
+    test "⌃d and a half-page wheel scroll commit the same top", %{session: session} do
+      by_keys = session |> Session.press("⌃d") |> Session.presented()
+      by_wheel = fresh() |> Session.wheel(@half_page) |> Session.presented()
+
+      assert by_keys.top == @start_top + @half_page
+      assert by_wheel.top == by_keys.top
+    end
+
+    test "the wheel scrolls a wrapped window by visual rows, as ⌃e does", %{session: session} do
+      session = wrap(session)
+      before = Session.presented(session)
+      by_keys = session |> Session.press(String.duplicate("⌃e ", 10)) |> Session.presented()
+      by_wheel = fresh() |> wrap() |> Session.wheel(10) |> Session.presented()
+
+      refute by_wheel.top == before.top and by_wheel.row_offset == before.row_offset
+      assert {by_wheel.top, by_wheel.row_offset} == {by_keys.top, by_keys.row_offset}
+      assert by_wheel.visible == by_keys.visible
+    end
+  end
+
+  describe "bug 2: rows at the scrolled position are the file's content" do
+    test "a long wheel scroll shows the file's lines at the new top, down to the last line", %{
+      session: session
+    } do
+      presented = session |> Session.wheel(1_000) |> Session.presented()
+
+      assert presented.top == length(@file_lines) - @rows
+      assert_rows_are_file(presented)
+      assert presented.last_row_visible?
+    end
+
+    test "every step of a continuous wheel scroll shows the file's lines at its top", %{
+      session: session
+    } do
+      Enum.reduce(1..12, {session, @start_top}, fn _step, {session, top} ->
+        session = Session.wheel(session, 3)
+        presented = Session.presented(session)
+        expected = min(top + 3, length(@file_lines) - @rows)
+
+        assert presented.top == expected
+        assert_rows_are_file(presented)
+        {session, expected}
+      end)
+    end
+
+    test "scrolling back up by the wheel shows the lines above, not the rows it left", %{
+      session: session
+    } do
+      presented = session |> Session.wheel(-1_000) |> Session.presented()
+
+      assert presented.top == 0
+      assert_rows_are_file(presented)
+    end
+
+    test "a wrapped window scrolled far shows the file's text at its top", %{session: session} do
+      presented = session |> wrap() |> Session.wheel(150) |> Session.presented()
+
+      assert presented.top > @start_top
+      assert_wrapped_rows_are_file(presented)
+    end
+  end
+
+  describe "bug 3: the wheel view stays put when the cursor is off-screen" do
+    test "the wheel moves the view but never the cursor", %{session: session} do
+      session = Session.wheel(session, 100)
+      presented = Session.presented(session)
+
+      assert cursor(session) == Session.default_cursor()
+      assert presented.top > @start_line, "the cursor line should now be above the view"
+    end
+
+    test "frames that do not move the cursor keep the scrolled view", %{session: session} do
+      session = Session.wheel(session, 100)
+      scrolled = Session.presented(session)
+
+      for {label, change} <- [
+            {"a background warning", &Session.interrupt(&1, "The test watcher stopped")},
+            {"Escape in Normal mode", &Session.press(&1, "esc")},
+            {"another frame after a short pause", &Session.press(&1, "(pause)")}
+          ] do
+        presented = session |> change.() |> Session.presented()
+
+        assert presented.top == scrolled.top,
+               "#{label} snapped the view from line #{scrolled.top} back to #{presented.top}"
+
+        assert cursor(session) == Session.default_cursor()
+      end
+    end
+
+    test "a wrapped window keeps its wheel view through frames that do not move the cursor", %{
+      session: session
+    } do
+      session = session |> wrap() |> Session.wheel(100)
+      scrolled = Session.presented(session)
+      presented = session |> Session.interrupt("The test watcher stopped") |> Session.presented()
+
+      assert {presented.top, presented.row_offset} == {scrolled.top, scrolled.row_offset}
+    end
+
+    test "the next cursor motion brings the cursor back into view", %{session: session} do
+      session = session |> Session.wheel(100) |> Session.press("j")
+      presented = Session.presented(session)
+      {line, _col} = cursor(session)
+
+      assert line == @start_line + 1
+      assert line in presented.top..(presented.top + presented.rows - 1)
+    end
+  end
+
+  describe "bug 4: the bottom of a wrapped buffer is reachable" do
+    # At 60 columns most code lines near the end of the file wrap, so the last screen is mostly continuation rows.
+    setup %{session: session} do
+      Session.stop(session)
+      %{session: Session.start(rendering: :enabled, width: 60) |> Session.open_file() |> wrap()}
+    end
+
+    test "the narrow wrapped window really wraps the end of the file", %{session: session} do
+      presented = session |> Session.press("G") |> Session.presented()
+
+      assert presented.total_visual_rows > presented.total_lines
+      assert Enum.any?(presented.visible, &(&1.kind == :wrap_continuation))
+    end
+
+    test "G shows the last visual row", %{session: session} do
+      session = Session.press(session, "G")
+      presented = Session.presented(session)
+
+      assert cursor(session) == {@last_line, 0}
+      assert presented.last_row_visible?, last_row_report(presented)
+    end
+
+    test "a long wheel scroll shows the last visual row", %{session: session} do
+      presented = session |> Session.wheel(2_000) |> Session.presented()
+
+      assert presented.last_row_visible?, last_row_report(presented)
+      assert List.last(presented.visible).line == @last_line
+    end
+
+    test "the wheel stops at the bottom without leaving blank rows", %{session: session} do
+      presented = session |> Session.wheel(2_000) |> Session.presented()
+
+      assert length(presented.visible) == presented.rows
+    end
+
+    test "⌃f repeated to the end shows the last visual row", %{session: session} do
+      session = Session.press(session, String.duplicate("⌃f ", 12))
+      presented = Session.presented(session)
+
+      assert presented.last_row_visible?, last_row_report(presented)
+    end
+  end
+
+  @spec fresh() :: Session.t()
+  defp fresh, do: Session.start(rendering: :enabled) |> Session.open_file()
+
+  @spec wrap(Session.t()) :: Session.t()
+  defp wrap(session) do
+    steps = Enum.map(String.to_charlist(":set wrap"), &{:key, &1, 0}) ++ [{:key, 13, 0}]
+    session |> Session.press(steps) |> Session.settle()
+  end
+
+  @spec cursor(Session.t()) :: {non_neg_integer(), non_neg_integer()}
+  defp cursor(session) do
+    _ = Session.presented(session)
+    session |> Session.model() |> Map.fetch!(:window) |> Map.fetch!(:cursor)
+  end
+
+  @spec assert_rows_are_file(Session.presented()) :: :ok
+  defp assert_rows_are_file(presented) do
+    assert length(presented.visible) == presented.rows
+
+    for {row, rank} <- Enum.with_index(presented.visible) do
+      assert row.line == presented.top + rank,
+             "row #{rank} shows line #{row.line}, expected #{presented.top + rank}"
+
+      assert row.text == Enum.at(@file_lines, row.line),
+             "row #{rank} shows #{inspect(row.text)} for line #{row.line}"
+    end
+
+    :ok
+  end
+
+  # A wrapped line's rows, read in order, spell the line; the first visible group may start mid-line.
+  @spec assert_wrapped_rows_are_file(Session.presented()) :: :ok
+  defp assert_wrapped_rows_are_file(presented) do
+    assert length(presented.visible) == presented.rows
+
+    presented.visible
+    |> Enum.chunk_by(& &1.line)
+    |> Enum.each(fn [%{line: line} | _] = rows ->
+      text = Enum.map_join(rows, "", & &1.text)
+      file = Enum.at(@file_lines, line)
+
+      assert String.contains?(normalize(file), normalize(text)),
+             "line #{line} shows #{inspect(text)}, which is not the file's #{inspect(file)}"
+    end)
+  end
+
+  @spec normalize(String.t()) :: String.t()
+  defp normalize(text), do: String.replace(text, ~r/\s+/, " ")
+
+  @spec last_row_report(Session.presented()) :: String.t()
+  defp last_row_report(presented) do
+    shown = presented.visible |> Enum.map(& &1.line) |> Enum.uniq() |> Enum.join(", ")
+
+    "the last visual row (line #{@last_line}) is not presented: top #{presented.top}+#{presented.row_offset}, " <>
+      "#{presented.rows} rows of #{presented.total_visual_rows}, lines shown: #{shown}"
+  end
+end

@@ -580,13 +580,18 @@ defmodule Minga.Test.Storyboard.Session do
   @doc """
   Waits until an open file's highlights are applied, after a key path opened one (`1` on the home).
 
-  Returns at once when no file is open. `Minga.Test.Storyboard.Registry.drive/2` calls it after every reach.
+  Returns at once when no file is open. `Minga.Test.Storyboard.Registry.drive/2` calls it after every reach. A session that renders also waits for the frame that shows the reached state, so the committed viewport `model/1` observes is the one the keys produced.
   """
   @spec settle(t()) :: t()
   def settle(%__MODULE__{ctx: ctx, parser: parser} = session) do
     settle_highlights(ctx, parser)
+    if rendering?(ctx), do: await_rendered!(ctx)
     session
   end
+
+  @spec rendering?(EditorCase.editor_ctx()) :: boolean()
+  defp rendering?(%{rendering: :disabled}), do: false
+  defp rendering?(_ctx), do: true
 
   @doc "Opens the project's file from the home with `1`, the way `edit.plain` is reached, and waits for its highlights."
   @spec open_file(t()) :: t()
@@ -1127,6 +1132,93 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   @doc """
+  Scrolls the focused window by `lines` with the mouse wheel or a touchpad, and waits for the frame that commits it. Positive lines scroll down.
+
+  Both frontends report a wheel or touchpad gesture as one intent, a `scroll_batch` of whole lines for the window under the pointer (Go `scrollWindowByWheel`, Swift `EditorNSView.scrollWheel`), after moving their own local presentation offset. This sends that intent, so the BEAM commits the position the frontend already shows. Requires `rendering: :enabled`.
+  """
+  @spec wheel(t(), integer()) :: t()
+  def wheel(%__MODULE__{ctx: %{editor: editor} = ctx} = session, lines)
+      when is_integer(lines) and lines in -0x8000..0x7FFF do
+    direction = if lines < 0, do: :up, else: :down
+    send(editor, {:minga_input, {:scroll_batch, window_id(session), lines, direction}})
+    _ = EditorCase.editor_state(ctx)
+    await_rendered!(ctx)
+    record(session, "wheel #{lines}")
+  end
+
+  @typedoc "One row a frontend paints: the buffer line it belongs to, its row kind and its text."
+  @type presented_row :: %{
+          line: non_neg_integer(),
+          kind: :normal | :fold_start | :virtual_line | :block | :wrap_continuation,
+          text: String.t()
+        }
+
+  @typedoc """
+  The focused window as its last committed frame presents it: the committed viewport (`top`, `row_offset`, `left`, `rows`, `text_cols`), the store's size (`total_lines`, `total_visual_rows`), and `visible`, the rows a resident frontend paints with no local scroll offset, top to bottom.
+
+  `last_row_visible?` is true when the store's last row, the bottom of the buffer, is among them.
+  """
+  @type presented :: %{
+          top: non_neg_integer(),
+          row_offset: non_neg_integer(),
+          left: non_neg_integer(),
+          rows: pos_integer(),
+          text_cols: pos_integer(),
+          total_lines: non_neg_integer(),
+          total_visual_rows: non_neg_integer(),
+          visible: [presented_row()],
+          last_row_visible?: boolean()
+        }
+
+  @doc """
+  What the focused window's last committed frame shows, read from the frame the headless frontend applied (see `t:presented/0`).
+
+  The rows are the store the frontend holds, minus the rows a closed fold hides, starting at the committed top. This is what both frontends paint once their local offset is gone, so a scroll that commits the wrong rows, or no rows, shows here. Requires `rendering: :enabled`.
+  """
+  @spec presented(t()) :: presented()
+  def presented(%__MODULE__{ctx: ctx} = session) do
+    await_rendered!(ctx)
+
+    %{rows: rows, geometry: %{viewport: viewport}} =
+      window = Minga.Test.HeadlessPort.window(ctx.port, window_id(session))
+
+    shown = shown_rows(rows, Map.get(window, :hidden_ranges, []))
+    start = Enum.find_index(shown, &group_start?(&1, viewport.top)) || 0
+    visible = Enum.slice(shown, start + viewport.visual_row_offset, viewport.rows)
+
+    %{
+      top: viewport.top,
+      row_offset: viewport.visual_row_offset,
+      left: viewport.left,
+      rows: viewport.rows,
+      text_cols: viewport.cols,
+      total_lines: viewport.total_lines,
+      total_visual_rows: viewport.total_visual_rows,
+      visible: Enum.map(visible, &presented_row/1),
+      last_row_visible?: shown != [] and List.last(shown) in visible
+    }
+  end
+
+  @spec shown_rows([map()], [{non_neg_integer(), non_neg_integer()}]) :: [map()]
+  defp shown_rows(rows, []), do: rows
+
+  defp shown_rows(rows, hidden) do
+    rows
+    |> Enum.with_index()
+    |> Enum.reject(fn {_row, index} ->
+      Enum.any?(hidden, fn {first, count} -> index >= first and index < first + count end)
+    end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  @spec group_start?(map(), non_neg_integer()) :: boolean()
+  defp group_start?(%{buf_line: line, row_type: kind}, top),
+    do: line == top and kind in [:normal, :fold_start]
+
+  @spec presented_row(map()) :: presented_row()
+  defp presented_row(row), do: %{line: row.buf_line, kind: row.row_type, text: row.text}
+
+  @doc """
   Delivers an interruption while you are somewhere else: a warning arrives in the editor's log, the way a failing background job reports one.
 
   The event goes through this session's private events registry, never the global bus.
@@ -1322,6 +1414,34 @@ defmodule Minga.Test.Storyboard.Session do
     |> with_resident_transcript(state)
     |> Model.from_ui(state.appearance.theme)
     |> Model.observe_review(review_text(state))
+    |> Model.observe_window(committed_window(ctx, state))
+  end
+
+  # The focused buffer window's cursor and the viewport its last committed frame shows. Only a rendering session
+  # commits frames, so a session without rendering observes none.
+  @spec committed_window(EditorCase.editor_ctx(), MingaEditor.State.t()) :: Model.window() | nil
+  defp committed_window(ctx, state) do
+    if rendering?(ctx), do: committed_buffer_window(ctx, state)
+  end
+
+  @spec committed_buffer_window(EditorCase.editor_ctx(), MingaEditor.State.t()) ::
+          Model.window() | nil
+  defp committed_buffer_window(ctx, state) do
+    with %{id: id, content: {:buffer, buffer}} <-
+           MingaEditor.Session.State.active_window_struct(state.workspace),
+         %{geometry: %{viewport: viewport}} <- Minga.Test.HeadlessPort.window(ctx.port, id) do
+      %{
+        cursor: Buffer.cursor(buffer),
+        top: viewport.top,
+        row_offset: viewport.visual_row_offset,
+        left: viewport.left,
+        rows: viewport.rows,
+        text_cols: viewport.cols,
+        lines: viewport.total_lines
+      }
+    else
+      _no_committed_buffer_window -> nil
+    end
   end
 
   @spec review_text(MingaEditor.State.t()) :: String.t() | nil
