@@ -130,8 +130,9 @@ defmodule Minga.Test.Storyboard.Scenarios.Edit do
     ]
   end
 
+  @doc "True for plain editing: the resting home view without Minga working in the file or a pending change."
   @spec plain?(Model.t()) :: boolean()
-  defp plain?(%Model{} = model) do
+  def plain?(%Model{} = model) do
     home?(model) and
       not Enum.any?(Model.modeline_segments(model), fn
         %{id: :minga, state: :working} -> true

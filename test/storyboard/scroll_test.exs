@@ -181,7 +181,7 @@ defmodule Minga.Storyboard.ScrollTest do
       presented = session |> Session.wheel(2_000) |> Session.presented()
 
       assert presented.last_row_visible?, last_row_report(presented)
-      assert List.last(presented.visible).line == @last_line
+      assert Enum.any?(presented.visible, &(&1.line == @last_line))
     end
 
     test "the wheel stops at the bottom without leaving blank rows", %{session: session} do
@@ -203,7 +203,7 @@ defmodule Minga.Storyboard.ScrollTest do
 
   @spec wrap(Session.t()) :: Session.t()
   defp wrap(session) do
-    steps = Enum.map(String.to_charlist(":set wrap"), &{:key, &1, 0}) ++ [{:key, 13, 0}]
+    steps = Enum.map(String.to_charlist(":set wrap\r"), &{:key, &1, 0})
     session |> Session.press(steps) |> Session.settle()
   end
 

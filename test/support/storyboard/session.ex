@@ -111,6 +111,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   `:file_picker_inventory` supplies a list of project-relative file paths before the first input. The scenario still opens, fetches and filters through the live editor.
 
+  `:open` (default false) opens the start file with `1` and waits for its syntax before the first key, for key paths that need the parser's folds or text objects on their first key.
+
   The storyboard renderer (#4036) adds four more: `:root` (a fixed project directory, so the path the chrome shows is the same on every machine; the caller keeps it unique among concurrent sessions in one run, and the directory is written atomically and never deleted, so concurrent runs on one machine can share it), `:theme` (a built-in theme name such as `:astrodark`, set on a private options server before the editor starts), `:capabilities` (the `MingaEditor.Frontend.Capabilities` the frontend would report), and `:record_packets` (keep every packet for `packets/1`).
   """
   @spec start(keyword()) :: t()
@@ -196,7 +198,14 @@ defmodule Minga.Test.Storyboard.Session do
     |> seed_diagnostics(Keyword.get(opts, :diagnostics, []))
     |> seed_hover_source(Keyword.get(opts, :hover_source))
     |> seed_file_picker(project_opts[:project_server], inventory)
+    |> open_start_file(Keyword.get(opts, :open, false))
   end
+
+  @spec open_start_file(t(), boolean()) :: t()
+  defp open_start_file(session, false), do: session
+
+  defp open_start_file(session, true),
+    do: if(file_open?(session), do: settle(session), else: open_file(session))
 
   @spec seed_diagnostics(t(), [{Path.t(), [Minga.Diagnostics.Diagnostic.t()]}]) :: t()
   defp seed_diagnostics(session, []), do: session
@@ -975,7 +984,7 @@ defmodule Minga.Test.Storyboard.Session do
   @doc """
   Presses a key path in inventory notation, or already parsed key steps. Raises if the editor dies.
 
-  Between keys, wait for a focused file-tree scan to settle before navigating its rows.
+  Between keys, wait for a focused file-tree scan or an opening picker's fetch to settle before navigating their rows, so a list key moves through the loaded list.
   The final key may still leave a scan in flight.
   Review and picker match effects settle after each press, before another key or frame observation.
   """
@@ -990,6 +999,7 @@ defmodule Minga.Test.Storyboard.Session do
     _ =
       Enum.reduce(steps, nil, fn key_step, state ->
         await_file_tree_scan!(ctx, state)
+        await_picker_load!(ctx, state)
         state = step(ctx, key_step)
 
         if action_pending?(state) do
@@ -1052,6 +1062,14 @@ defmodule Minga.Test.Storyboard.Session do
   end
 
   defp await_file_tree_scan!(_ctx, _state), do: :ok
+
+  @spec await_picker_load!(EditorCase.editor_ctx(), map() | nil) :: :ok
+  defp await_picker_load!(_ctx, nil), do: :ok
+
+  defp await_picker_load!(ctx, state) do
+    if picker_loading?(state), do: await_picker_fetch!(ctx)
+    :ok
+  end
 
   @spec await_keep!(EditorCase.editor_ctx()) :: map()
   defp await_keep!(ctx) do
@@ -1178,10 +1196,11 @@ defmodule Minga.Test.Storyboard.Session do
   @spec presented(t()) :: presented()
   def presented(%__MODULE__{ctx: ctx} = session) do
     await_rendered!(ctx)
+    present(Minga.Test.HeadlessPort.window(ctx.port, window_id(session)))
+  end
 
-    %{rows: rows, geometry: %{viewport: viewport}} =
-      window = Minga.Test.HeadlessPort.window(ctx.port, window_id(session))
-
+  @spec present(map()) :: presented()
+  defp present(%{rows: rows, geometry: %{viewport: viewport}} = window) do
     shown = shown_rows(rows, Map.get(window, :hidden_ranges, []))
     start = Enum.find_index(shown, &group_start?(&1, viewport.top)) || 0
     visible = Enum.slice(shown, start + viewport.visual_row_offset, viewport.rows)
@@ -1429,15 +1448,20 @@ defmodule Minga.Test.Storyboard.Session do
   defp committed_buffer_window(ctx, state) do
     with %{id: id, content: {:buffer, buffer}} <-
            MingaEditor.Session.State.active_window_struct(state.workspace),
-         %{geometry: %{viewport: viewport}} <- Minga.Test.HeadlessPort.window(ctx.port, id) do
+         %{geometry: %{viewport: _viewport}} = window <-
+           Minga.Test.HeadlessPort.window(ctx.port, id) do
+      presented = present(window)
+
       %{
         cursor: Buffer.cursor(buffer),
-        top: viewport.top,
-        row_offset: viewport.visual_row_offset,
-        left: viewport.left,
-        rows: viewport.rows,
-        text_cols: viewport.cols,
-        lines: viewport.total_lines
+        top: presented.top,
+        row_offset: presented.row_offset,
+        left: presented.left,
+        rows: presented.rows,
+        text_cols: presented.text_cols,
+        lines: presented.total_lines,
+        shown: presented.visible |> Enum.map(& &1.line) |> Enum.dedup(),
+        last_line_shown?: presented.last_row_visible?
       }
     else
       _no_committed_buffer_window -> nil

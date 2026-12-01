@@ -67,7 +67,7 @@ defmodule Minga.Test.Storyboard.Model do
   @typedoc """
   The focused buffer window as the last committed frame shows it.
 
-  `cursor` is the buffer cursor as a 0-indexed `{line, byte_col}`. `top` is the first line the viewport shows and `row_offset` the wrapped row of that line it starts at; `left` is the first display column. `rows` is the number of rows the window shows and `text_cols` the columns its text area has. `lines` is the buffer's line count.
+  `cursor` is the buffer cursor as a 0-indexed `{line, byte_col}`. `top` is the first line the viewport shows and `row_offset` the wrapped row of that line it starts at; `left` is the first display column. `rows` is the number of rows the window shows and `text_cols` the columns its text area has. `lines` is the buffer's line count. `shown` lists the buffer lines of the rows a frontend paints, top to bottom (a closed fold shows its first line only), and `last_line_shown?` is true when the bottom of the buffer is among them.
   """
   @type window :: %{
           cursor: {non_neg_integer(), non_neg_integer()},
@@ -76,7 +76,9 @@ defmodule Minga.Test.Storyboard.Model do
           left: non_neg_integer(),
           rows: pos_integer(),
           text_cols: pos_integer(),
-          lines: pos_integer()
+          lines: pos_integer(),
+          shown: [non_neg_integer()],
+          last_line_shown?: boolean()
         }
 
   @type t :: %__MODULE__{
