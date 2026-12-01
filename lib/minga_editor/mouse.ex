@@ -618,7 +618,7 @@ defmodule MingaEditor.Mouse do
 
   # The popup surface already owns motion inside its frame. Keep one cell
   # around the source so the pointer can cross the placement gap without
-  # arming another dwell. A loading-only card must still yield to a new source.
+  # arming another dwell.
   @spec within_hover_approach?(state(), Window.id(), non_neg_integer(), non_neg_integer()) ::
           boolean()
   defp within_hover_approach?(
@@ -629,7 +629,6 @@ defmodule MingaEditor.Mouse do
                  code_source: %{trigger: :pointer, window: window},
                  focused: false,
                  content_lines: [_ | _],
-                 pending_code: pending,
                  anchor_row: anchor_row,
                  anchor_col: anchor_col
                }
@@ -640,10 +639,7 @@ defmodule MingaEditor.Mouse do
          row,
          col
        ) do
-    case pending do
-      {_ref, {[], []}} -> false
-      _ -> abs(row - anchor_row) <= 1 and abs(col - anchor_col) <= 1
-    end
+    abs(row - anchor_row) <= 1 and abs(col - anchor_col) <= 1
   end
 
   defp within_hover_approach?(_state, _window, _row, _col), do: false
@@ -1283,7 +1279,7 @@ defmodule MingaEditor.Mouse do
           view ->
             timer =
               :erlang.start_timer(
-                MouseState.hover_delay_ms(),
+                Config.get(:hover_delay_ms),
                 self(),
                 {:mouse_hover_timeout, view}
               )

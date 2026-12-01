@@ -109,12 +109,12 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
           state
       ) do
     case pointer_source(state) do
-      %{buffer: buffer, version: version, position: {line, _col}} = source ->
-        if Buffer.version(buffer) == version do
-          open_at(state, source, List.first(Buffer.lines(buffer, line, 1), ""))
-        else
-          state
-        end
+      %{buffer: buffer, version: version, position: {line, col}} = source ->
+        line_text = List.first(Buffer.lines(buffer, line, 1), "")
+
+        if Buffer.version(buffer) == version and visible_character?(line_text, col),
+          do: open_at(state, source, line_text),
+          else: state
 
       nil ->
         state
@@ -126,16 +126,9 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
   def open_pointer(state), do: state
 
   @spec finish(State.t(), reference(), pid(), {:ok, term()} | {:error, term()}) :: State.t()
-  def finish(
-        %{shell_runtime: %{state: %ShellState{hover_popup: %HoverPopup{} = popup}}} = state,
-        ref,
-        client,
-        result
-      ) do
-    case popup.pending_code do
-      {^ref, sections} ->
-        source = popup.code_source
-
+  def finish(%{shell_runtime: %{state: %ShellState{} = shell}} = state, ref, client, result) do
+    case ShellState.awaiting_hover(shell, ref) do
+      %HoverPopup{pending_code: {^ref, sections}, code_source: source} = popup ->
         if source_current?(state, source) do
           result = admit_provider_result(source.buffer, client, result)
 
@@ -145,7 +138,7 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
           HoverPopupWorkflow.dismiss(state)
         end
 
-      _superseded ->
+      nil ->
         state
     end
   end
@@ -249,7 +242,7 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
   @spec open_at(State.t(), HoverPopup.code_source(), String.t()) :: State.t()
   defp open_at(state, source, line_text) do
     uri = source.path && SyncServer.path_to_uri(source.path)
-    diagnostics = diagnostic_lines(uri, elem(source.position, 0))
+    diagnostics = diagnostic_lines(uri, source, line_text)
     {attribution, action} = attribution(state, source)
     sections = {diagnostics, attribution}
     local_lines = Builder.local_code(sections)
@@ -257,17 +250,15 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
 
     case request_docs(source, uri, line_text) do
       {:ok, ref, client} ->
-        lines =
-          if local_lines == [], do: [{[{"Loading hover…", :plain}], :text}], else: local_lines
-
         popup =
-          lines
+          source.trigger
+          |> pending_lines(local_lines)
           |> code_popup(source, action)
           |> HoverPopup.highlight_code(range)
           |> HoverPopup.await_code(ref, sections)
 
         %{state | lsp: LSPState.track_hover_request(state.lsp, ref, client)}
-        |> HoverPopupWorkflow.show(popup)
+        |> present_pending(popup)
 
       :unavailable when local_lines == [] ->
         no_content(state, source.trigger, "No hover information")
@@ -277,6 +268,29 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
         HoverPopupWorkflow.show(state, popup)
     end
   end
+
+  # The keyboard asked for a hover, so it shows progress. The pointer only offers one,
+  # so it shows nothing until there is content.
+  @spec pending_lines(:cursor | :pointer, [MingaAgent.Markdown.parsed_line()]) ::
+          [MingaAgent.Markdown.parsed_line()]
+  defp pending_lines(:cursor, []), do: [{[{"Loading hover…", :plain}], :text}]
+  defp pending_lines(_trigger, local_lines), do: local_lines
+
+  @spec present_pending(State.t(), HoverPopup.t()) :: State.t()
+  defp present_pending(state, %HoverPopup{content_lines: []} = popup),
+    do: HoverPopupWorkflow.await(state, popup)
+
+  defp present_pending(state, popup), do: HoverPopupWorkflow.show(state, popup)
+
+  @spec visible_character?(binary(), non_neg_integer()) :: boolean()
+  defp visible_character?(text, col) when col < byte_size(text) do
+    case String.next_grapheme(binary_part(text, col, byte_size(text) - col)) do
+      {grapheme, _rest} -> String.trim(grapheme) != ""
+      nil -> false
+    end
+  end
+
+  defp visible_character?(_text, _col), do: false
 
   @spec source_character(Buffer.position(), binary()) :: HoverPopup.code_range() | nil
   defp source_character({row, col} = start, text) when col < byte_size(text) do
@@ -388,13 +402,14 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
     end
   end
 
-  @spec diagnostic_lines(String.t() | nil, non_neg_integer()) :: [
+  # `K` reports the cursor line's diagnostic, as before; the pointer reports only one whose range it is over.
+  @spec diagnostic_lines(String.t() | nil, HoverPopup.code_source(), String.t()) :: [
           MingaAgent.Markdown.parsed_line()
         ]
-  defp diagnostic_lines(nil, _line), do: []
+  defp diagnostic_lines(nil, _source, _line_text), do: []
 
-  defp diagnostic_lines(uri, line) do
-    case Diagnostics.on_line(uri, line) do
+  defp diagnostic_lines(uri, source, line_text) do
+    case source_diagnostics(uri, source, line_text) do
       [diagnostic | _] ->
         Enum.map(String.split(diagnostic.message, "\n"), fn text -> {[{text, :plain}], :text} end)
 
@@ -402,6 +417,15 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
         []
     end
   end
+
+  @spec source_diagnostics(String.t(), HoverPopup.code_source(), String.t()) :: [
+          Diagnostics.Diagnostic.t()
+        ]
+  defp source_diagnostics(uri, %{trigger: :cursor, position: {line, _col}}, _line_text),
+    do: Diagnostics.on_line(uri, line)
+
+  defp source_diagnostics(uri, %{trigger: :pointer, position: position}, line_text),
+    do: Diagnostics.at(uri, position, line_text)
 
   @spec request_docs(HoverPopup.code_source(), String.t() | nil, String.t()) ::
           {:ok, reference(), pid()} | :unavailable
@@ -478,7 +502,7 @@ defmodule MingaEditor.Shell.Traditional.CodeHoverWorkflow do
   defp presented_pointer_source(_state, _event, nil), do: nil
 
   defp presented_pointer_source(state, event, reader) do
-    with {:ok, %TextTarget{} = target} <- Reader.resolve(reader, event),
+    with {:ok, %TextTarget{} = target} <- Reader.resolve_character(reader, event),
          %Window{content: {:buffer, buffer}, viewport: viewport} when buffer == target.buffer <-
            Map.get(state.workspace.windows.map, target.window_id) do
       %{
