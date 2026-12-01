@@ -30,9 +30,11 @@ struct StoryboardPixels {
         let alphaOffset = firstAlpha ? 0 : 3
         let colorOffset = firstAlpha ? 1 : 0
         let rowBytes = srgb.bytesPerRow
+        // AppKit can store an opaque RGB bitmap in four bytes per pixel even though it reports three samples.
+        let pixelStride = srgb.bitsPerPixel / 8
         for y in 0..<height {
             for x in 0..<width {
-                let base = y * rowBytes + x * samples
+                let base = y * rowBytes + x * pixelStride
                 if srgb.hasAlpha && data[base + alphaOffset] < 255 {
                     pixels[y * width + x] = Self.transparent
                 } else {
@@ -65,22 +67,25 @@ struct StoryboardPixels {
         }
         let floor = max(3, (visible.values.max() ?? 0) / 20)
         let orderedInks = visible.sorted { Self.distance($0.key, bg) > Self.distance($1.key, bg) }
-        var kept: [UInt32] = []
+        var anchors: [UInt32] = []
         for (color, count) in orderedInks where count >= floor
-            && !kept.contains(where: { Self.sameDirection(color, $0, from: bg) }) {
-            // Refine a supported ink, not a new direction. Thin glyphs can have several nearly opaque pixels
-            // without repeating an exact RGB value. One isolated pixel still cannot pass the contrast check.
-            let stronger = countNearbyShades ? orderedInks.prefix(while: { $0.key != color }).first { shade, count in
-                guard Self.sameDirection(shade, color, from: bg) else { return false }
+            && !anchors.contains(where: { Self.sameDirection(color, $0, from: bg) }) {
+            anchors.append(color)
+        }
+        guard !anchors.isEmpty else { return nil }
+        let inks = countNearbyShades ? anchors.map { anchor in
+            // Do not let a refined shade merge two original ink directions, or let an isolated pixel pass.
+            orderedInks.prefix(while: { $0.key != anchor }).first { shade, count in
+                guard Self.sameDirection(shade, anchor, from: bg),
+                      !anchors.contains(where: { $0 != anchor && Self.sameDirection(shade, $0, from: bg) }) else { return false }
                 var support = count
                 for (neighbor, population) in visible where support < 3 && neighbor != shade && Self.distance(neighbor, shade) <= 3 {
                     support += population
                 }
                 return support >= 3
-            } : nil
-            kept.append(stronger?.key ?? color)
-        }
-        return kept.isEmpty ? nil : (kept.map(Self.hex).sorted(), Self.hex(bg))
+            }?.key ?? anchor
+        } : anchors
+        return (inks.map(Self.hex).sorted(), Self.hex(bg))
     }
 
     /// The surface and every distinct ink in a frame: per direction away from a surface, the farthest colour that
@@ -104,39 +109,98 @@ struct StoryboardPixels {
         let floor = max(minimumPixels, (visible.values.max() ?? 0) / 20)
         let candidates = visible.filter { $0.value >= floor }
             .sorted { Self.distance($0.key, bg) > Self.distance($1.key, bg) }
+        let edges = lineTextureEdges(candidates.map(\.key), on: surfaces)
+        let countsWithoutEdges = edges.isEmpty ? visible : removingEdges(edges, from: visible, in: histogram.region, floor: floor)
         var kept: [UInt32] = []
-        for (color, _) in candidates where !kept.contains(where: { ink in
-            surfaces.contains { Self.sameDirection(color, ink, from: $0) && Self.distance(color, $0) < Self.distance(ink, $0) }
-        }) && !candidates.contains(where: { ink, _ in
-            Self.distance(ink, bg) > Self.distance(color, bg)
-                && surfaces.contains { Self.lineTextureEdge(color, ink: ink, surface: $0) }
-        }) {
+        for (color, _) in candidates where countsWithoutEdges[color, default: 0] >= floor
+            && !kept.contains(where: { ink in
+                surfaces.contains { Self.sameDirection(color, ink, from: $0) && Self.distance(color, $0) < Self.distance(ink, $0) }
+            }) {
             kept.append(color)
         }
         return (Self.hex(bg), kept.map(Self.hex).sorted())
     }
 
+    private func lineTextureEdges(_ colors: [UInt32], on surfaces: Set<UInt32>) -> [UInt32: Set<UInt32>] {
+        var edges: [UInt32: Set<UInt32>] = [:]
+        for color in colors {
+            for ink in colors where color != ink {
+                if surfaces.contains(where: {
+                    Self.distance(color, $0) < Self.distance(ink, $0) && Self.lineTextureEdge(color, ink: ink, surface: $0)
+                }) {
+                    edges[color, default: []].insert(ink)
+                }
+            }
+        }
+        return edges
+    }
+
+    private func removingEdges(_ edges: [UInt32: Set<UInt32>], from counts: [UInt32: Int],
+                               in region: Region, floor: Int) -> [UInt32: Int] {
+        var remaining = counts
+        region.forEachSpan { span, y in
+            let row = y * width
+            for x in span {
+                let color = rgb[row + x]
+                guard let stems = edges[color], let count = remaining[color], count >= floor else { continue }
+                // The same RGB can be a genuine ink elsewhere. Discount only pixels touching the matching stem.
+                let touchesStem = (y - 1...y + 1).contains { neighborY in
+                    (x - 1...x + 1).contains { neighborX in
+                        region.contains(x: neighborX, y: neighborY) && stems.contains(rgb[neighborY * width + neighborX])
+                    }
+                }
+                if touchesStem { remaining[color] = count - 1 }
+            }
+        }
+        return remaining
+    }
+
+    private struct Region {
+        let x: Range<Int>
+        let y: Range<Int>
+        let holes: [(x: Range<Int>, y: Range<Int>)]
+
+        func contains(x: Int, y: Int) -> Bool {
+            self.x.contains(x) && self.y.contains(y) && !holes.contains { $0.x.contains(x) && $0.y.contains(y) }
+        }
+
+        func forEachSpan(_ body: (Range<Int>, Int) -> Void) {
+            for row in y {
+                var from = x.lowerBound
+                for hole in holes where hole.y.contains(row) {
+                    if from < hole.x.lowerBound { body(from..<hole.x.lowerBound, row) }
+                    from = max(from, hole.x.upperBound)
+                }
+                if from < x.upperBound { body(from..<x.upperBound, row) }
+            }
+        }
+    }
+
     private func histogram(_ frame: CGRect, excluding covered: [CGRect], identifyBands: Bool = false)
-        -> (counts: [UInt32: Int], bands: Set<UInt32>)? {
+        -> (counts: [UInt32: Int], bands: Set<UInt32>, region: Region)? {
         let x0 = max(Int((frame.minX * scale).rounded(.down)), 0)
         let y0 = max(Int((frame.minY * scale).rounded(.down)), 0)
         let x1 = min(Int((frame.maxX * scale).rounded(.up)), width)
         let y1 = min(Int((frame.maxY * scale).rounded(.up)), height)
         guard x1 > x0, y1 > y0 else { return nil }
-        let holes = covered.compactMap { cover -> (left: Int, right: Int, top: Int, bottom: Int)? in
+        let holes = covered.compactMap { cover -> (x: Range<Int>, y: Range<Int>)? in
             let hole = cover.intersection(frame)
             guard !hole.isNull, !hole.isEmpty else { return nil }
-            return (max(x0, Int((hole.minX * scale).rounded(.down))),
-                    min(x1, Int((hole.maxX * scale).rounded(.up))),
-                    max(y0, Int((hole.minY * scale).rounded(.down))),
-                    min(y1, Int((hole.maxY * scale).rounded(.up))))
-        }.sorted { $0.left < $1.left }
+            let left = max(x0, Int((hole.minX * scale).rounded(.down)))
+            let right = min(x1, Int((hole.maxX * scale).rounded(.up)))
+            let top = max(y0, Int((hole.minY * scale).rounded(.down)))
+            let bottom = min(y1, Int((hole.maxY * scale).rounded(.up)))
+            guard left < right, top < bottom else { return nil }
+            return (left..<right, top..<bottom)
+        }.sorted { $0.x.lowerBound < $1.x.lowerBound }
+        let region = Region(x: x0..<x1, y: y0..<y1, holes: holes)
         var counts: [UInt32: Int] = [:]
         var bands: Set<UInt32> = []
         // Masking a modal can leave a cursor-line band below the global surface threshold.
         // A continuous fill spanning an eighth of the editor width is a surface, not a glyph stem.
         let bandWidth = identifyBands ? max(1, (x1 - x0) / 8) : nil
-        func add(_ span: Range<Int>, row: Int) {
+        region.forEachSpan { span, y in
+            let row = y * width
             if let bandWidth {
                 var previous: UInt32 = 0
                 var run = 0
@@ -158,16 +222,7 @@ struct StoryboardPixels {
                 }
             }
         }
-        for y in y0..<y1 {
-            let row = y * width
-            var from = x0
-            for hole in holes where y >= hole.top && y < hole.bottom {
-                if from < hole.left { add(from..<hole.left, row: row) }
-                from = max(from, hole.right)
-            }
-            if from < x1 { add(from..<x1, row: row) }
-        }
-        return (counts, bands)
+        return (counts, bands, region)
     }
 
     private static func channels(_ color: UInt32) -> (Double, Double, Double) {
