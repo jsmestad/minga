@@ -41,7 +41,12 @@ enum DriverSocket {
             buffer.copyBytes(from: bytes)
             buffer[bytes.count] = 0
         }
-        unlink(path)
+        // Replace only a stale socket (a previous renderer of this instance); never delete another kind of file.
+        var existing = stat()
+        if lstat(path, &existing) == 0 {
+            guard existing.st_mode & S_IFMT == S_IFSOCK else { throw POSIXError(.EEXIST) }
+            unlink(path)
+        }
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let bound = withUnsafePointer(to: &address) { pointer in
