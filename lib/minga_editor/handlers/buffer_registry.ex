@@ -6,6 +6,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   """
 
   alias Minga.Buffer
+  alias Minga.Buffer.UndoHistory
   alias Minga.Project.FileRef
   alias Minga.Project.Root
   alias Minga.Project.WorkspaceSnapshot
@@ -288,6 +289,42 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   def open_project_file(%EditorState{} = state, _path, _root, nil),
     do: {:error, state, :conversation_unavailable}
 
+  @doc "Presents the exact pending review unit in an ordinary editor pane, never by opening its path."
+  @spec present_task_review_source(
+          state(),
+          Tab.Agent.navigation_target(),
+          pid(),
+          String.t(),
+          UndoHistory.review_location()
+        ) :: {:ok, state()} | {:error, term()}
+  def present_task_review_source(%EditorState{} = state, origin, buffer, path, unit) do
+    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
+    ref = file_ref_for_path(state, path)
+    root = SessionState.project_root(state.workspace)
+
+    placement =
+      case preferred_manual_pane(TabBar.visible_file_tabs(tabs, 0), [buffer]) do
+        {%Tab{id: id}, {window, ^buffer}} -> {:pane, id, window}
+        nil -> :new_tab
+      end
+
+    with {:ok, switch, focused, prepared, _cursor} <-
+           stage_manual_presentation(state, tabs, origin, {ref, root}, buffer, placement),
+         # The staged switch stashes the live Agent UI even when the review is on its file tab.
+         {:ok, _} <- TabWorkflow.resolve_conversation(prepared, origin),
+         {:ok, {line, _} = position} <- Buffer.move_to_local_review_unit(buffer, unit, path) do
+      window =
+        prepared.workspace.windows
+        |> Windows.active_struct()
+        |> Window.unfold_containing([line])
+        |> Window.remember_cursor(position)
+
+      workspace = SessionState.replace_window(prepared.workspace, window.id, window)
+      accepted = monitor_buffer(%{prepared | workspace: workspace}, buffer)
+      commit_manual_presentation(switch, focused, accepted)
+    end
+  end
+
   @spec open_or_activate_path(state(), String.t(), [open_or_activate_option()]) ::
           open_or_activate_result()
   def open_or_activate_path(state, abs_path, opts \\ [])
@@ -457,24 +494,57 @@ defmodule MingaEditor.Handlers.BufferRegistry do
           placement()
         ) :: {:ok, state()} | {:error, term()}
   defp present_manual_file(state, tabs, origin, ref, {path, activation}, buffer, placement) do
-    switch = stage_manual_switch(state, tabs, ref, buffer, placement)
-    staged = TabWorkflow.staged_state(switch)
-
-    # Read the project and then the filesystem as the final admission checks.
-    # Neither the filesystem check nor the registry check calls the buffer.
-    with {:ok, focused, cursor} <- stage_manual_focus(staged, buffer, placement),
-         prepared =
-           focused
-           |> WindowFocus.prepared_buffer_focus_state()
-           |> remember_conversation_return(origin, placement, ref),
+    with {:ok, switch, focused, prepared, cursor} <-
+           stage_manual_presentation(
+             state,
+             tabs,
+             origin,
+             {ref, ref.project_root},
+             buffer,
+             placement
+           ),
          {:ok, backing_path, visit} <- Buffer.validate_local_file_navigation(buffer, path),
          :ok <- current_project(state, ref.project_root, activation),
          :ok <- current_local_file(buffer, visit, backing_path, path) do
       accepted = monitor_buffer(prepared, buffer)
       if cursor, do: Buffer.restore_local_file_navigation_cursor(buffer, backing_path, cursor)
-      switched = TabWorkflow.commit_staged_switch(switch, accepted)
-      {:ok, WindowFocus.commit_prepared_buffer_focus(focused, switched)}
+      commit_manual_presentation(switch, focused, accepted)
     end
+  end
+
+  @spec stage_manual_presentation(
+          state(),
+          TabBar.t(),
+          Tab.Agent.navigation_target(),
+          {FileRef.t(), String.t() | nil},
+          pid(),
+          placement()
+        ) ::
+          {:ok, TabWorkflow.staged_switch(), WindowFocus.prepared_buffer_focus(), state(),
+           SessionState.position() | nil}
+          | {:error, term()}
+  defp stage_manual_presentation(state, tabs, origin, {ref, _} = destination, buffer, placement) do
+    switch = stage_manual_switch(state, tabs, destination, buffer, placement)
+
+    with {:ok, focused, cursor} <-
+           stage_manual_focus(TabWorkflow.staged_state(switch), buffer, placement) do
+      prepared =
+        focused
+        |> WindowFocus.prepared_buffer_focus_state()
+        |> remember_conversation_return(origin, placement, ref)
+
+      {:ok, switch, focused, prepared, cursor}
+    end
+  end
+
+  @spec commit_manual_presentation(
+          TabWorkflow.staged_switch(),
+          WindowFocus.prepared_buffer_focus(),
+          state()
+        ) :: {:ok, state()}
+  defp commit_manual_presentation(switch, focused, accepted) do
+    switched = TabWorkflow.commit_staged_switch(switch, accepted)
+    {:ok, WindowFocus.commit_prepared_buffer_focus(focused, switched)}
   end
 
   @spec current_local_file(pid(), Buffer.local_file_visit(), String.t(), String.t()) ::
@@ -501,11 +571,17 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     :exit, _reason -> {:error, :project_changed}
   end
 
-  @spec stage_manual_switch(state(), TabBar.t(), FileRef.t(), pid(), placement()) ::
+  @spec stage_manual_switch(
+          state(),
+          TabBar.t(),
+          {FileRef.t(), String.t() | nil},
+          pid(),
+          placement()
+        ) ::
           TabWorkflow.staged_switch()
-  defp stage_manual_switch(state, tabs, ref, buffer, :new_tab) do
+  defp stage_manual_switch(state, tabs, {ref, root}, buffer, :new_tab) do
     {tabs, tab} = TabBar.insert(tabs, :file, FileRef.display_label(ref))
-    file_tree = FileTreeState.set_project_root(state.workspace.file_tree, ref.project_root)
+    file_tree = FileTreeState.set_project_root(state.workspace.file_tree, root)
 
     context =
       state.workspace
@@ -568,15 +644,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   defp manual_file_destination(_tabs, []), do: nil
 
   defp manual_file_destination(tabs, buffers) do
-    Enum.reduce_while(tabs, nil, fn tab, pane ->
-      case {tab.context.windows, manual_file_pane(tab, buffers)} do
-        {%Windows{tree: {:split, _, _, _, _}}, {_tab, _target} = split_pane} ->
-          {:halt, split_pane}
-
-        {_windows, fallback} ->
-          {:cont, pane || fallback}
-      end
-    end) ||
+    preferred_manual_pane(tabs, buffers) ||
       Enum.find_value(tabs, fn tab ->
         if buffer = Enum.find(TabContext.buffer_pids(tab.context), &(&1 in buffers)),
           do: {tab, buffer}
@@ -585,6 +653,20 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   # A file can be shown in its own tab and in another tab's split. Prefer the
   # split so an ordinary file tab never hides the pane and its sibling.
+  @spec preferred_manual_pane([Tab.file()], [pid()]) ::
+          {Tab.file(), {Window.id(), pid()}} | nil
+  defp preferred_manual_pane(tabs, buffers) do
+    Enum.reduce_while(tabs, nil, fn tab, pane ->
+      case {tab.context.windows, manual_file_pane(tab, buffers)} do
+        {%Windows{tree: {:split, _, _, _, _}}, {_tab, _target} = split_pane} ->
+          {:halt, split_pane}
+
+        {_windows, fallback} ->
+          {:cont, pane || fallback}
+      end
+    end)
+  end
+
   @spec manual_file_pane(Tab.file(), [pid()]) :: {Tab.file(), {Window.id(), pid()}} | nil
   defp manual_file_pane(%Tab{context: %{windows: %Windows{} = windows}} = tab, buffers) do
     Enum.find_value(buffers, fn buffer ->
