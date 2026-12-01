@@ -1,28 +1,28 @@
 # Screen: 80x23
-# Cursor: (10, 6) block
+# Cursor: (12, 6) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex]
-01│    7 Clarify the plan limit message        3 defmodule UsageLimit do
-02│    6 Starting · 1 file                     2   def label, do: "Your plan limit
-03│    5 y Keep  n Reject  = Diff  Y Keep      1   def window, do: 45
-04│    5 all                                   4   def retry?, do: true
-05│    4 ]h Next  [h Previous  ↩ Go to  q      1 end
-06│    4 Close                                 2
-07│    3                                         ~
-08│    2 Unreviewed                              ~
-09│    1   lib/storyboard.ex                     ~
-10│    8   › Change at 2:19                      ~
-11│    1       @@ 2                              ~
-12│    2       -   def label, do: "Rate          ~
-13│    2       limited"                          ~
-14│    3       +   def label, do: "Your          ~
-15│    3       plan limit applies"               ~
-16│    4     Change at 3:19                      ~
-17│    5     Change at 4:19                      ~
-18│    6                                         ~
-19│    7 Kept                                    ~
-20│    8                                         ~
+00│[project_search.ex]
+01│    7 Clarify the plan limit message         5         {:ok,
+02│    6 Starting · 1 file                      4          %{
+03│    5 y Keep  n Reject  = Diff  Y Keep       3            file: normalize_path(f
+04│    5 all                                    2            line: max(line_num, 1)
+05│    4 ]h Next  [h Previous  ↩ Go to  q       1            col: min(col, byte_siz
+06│    4 Close                                262            text: String.trim_trai
+07│    3                                        1          }}
+08│    2 Unreviewed                             2
+09│    1                                        3       _ ->
+10│    1   lib/ledger/search/project_searc      4         :skip
+11│    1   h.ex                                 5     end
+12│    8   › Change at 260:18                   6   end
+13│    1       @@ 260                           7
+14│    2       -            line:               8   @doc """
+15│    2       line_num,                        9   Parses a single grep output lin
+16│    3       +            line:              10
+17│    3       max(line_num, 1),               11   Returns `{:ok, match}` for vali
+18│    4     Change at 261:17                  12
+19│    5     Change at 262:50                  13   ## Examples
+20│    6                                       14
 21│NORMAL *minga-review* [RO] 8:1/16
 22│
 ────────────────────────────────────────────────────────────────────────────────

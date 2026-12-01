@@ -1,28 +1,28 @@
 # Screen: 80x23
-# Cursor: (1, 6) block
+# Cursor: (12, 34) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex [+]]
-01│    1 defmodule Limits do
-02│    1   def within_limit?(count) do
-03│    2     count >= 0 and
-04│    3       count < 90
-05│    4   end
-06│    5 end
-07│    6
-08│      ~
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│NORMAL storyboard.ex 1:1/7
+00│[project_search.ex [+]]
+01│    11   1. `rg` (ripgrep) — preferred, fast, respects `.gitignore`, JSON output
+02│    10   2. `grep -rn` — universally available fallback, slower, no column info
+03│     9   """
+04│     8
+05│     7   alias Ledger.Workspace.Root
+06│     6
+07│     5   @max_results 10_000
+08│     4
+09│     3   # Upper bound on subprocess wall-clock time. A pathological scan that n
+10│     2   # reaches the cap (e.g. a huge tree with few matches) still returns rat
+11│     1   # blocking the background task forever.
+12│    38   @search_timeout_ms 20_000
+13│     1
+14│     2   @typedoc "A single search match across the project."
+15│     3   @type match :: %{
+16│     4           file: String.t(),
+17│     5           line: pos_integer(),
+18│     6           col: non_neg_integer(),
+19│     7           text: String.t()
+20│     8         }
+21│NORMAL project_search.ex 38:28/408
 22│
 ────────────────────────────────────────────────────────────────────────────────

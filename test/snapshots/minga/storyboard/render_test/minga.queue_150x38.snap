@@ -3,39 +3,39 @@
 # Mode: normal
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 00│[Show the plan limit and when …]
-01│    1 defmodule Storyboard do
-02│    1   @moduledoc "A small file every storyboard scenario starts in."
-03│    2
-04│    3   def greet(name) do
-05│    4     "Hello, " <> name
-06│    5   end
-07│    6 end
-08│    7
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│      ~
-22│      ~
-23│      ~
-24│      ~
-25│      ~
-26│      ~
-27│      ~
-28│      ~
-29│      ~
-30│      ~
-31│    Include a note about retries.
-32│Prompt~
-33│Include a note about retries.
+01│    29       _ ->
+02│    28         :skip
+03│    27     end
+04│    26   end
+05│    25
+06│    24   @doc """
+07│    23   Parses a single grep output line (`file:line:text`) into a match map.
+08│    22
+09│    21   Returns `{:ok, match}` for valid lines, `:skip` for unparseable lines.
+10│    20
+11│    19   ## Examples
+12│    18
+13│    17       iex> Ledger.Search.ProjectSearch.parse_grep_line("lib/foo.ex:42:defmodule Foo")
+14│    16       {:ok, %{file: "lib/foo.ex", line: 42, col: 0, text: "defmodule Foo"}}
+15│    15
+16│    14       iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café.ledger:7:2024-03-01 * Café Crème, Kyoto 東京駅 ☕ 🎉 ; reimbursed by Zoë Ångstr
+17│    13       {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2024-03-01 * Café Crème, Kyoto 東京駅 ☕ 🎉 ; reimbursed by Zoë Ångström after th
+18│    12
+19│    11       iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match")
+20│    10       :skip
+21│     9   """
+22│     8   @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip
+23│     7   def parse_grep_line(line) do
+24│     6     case String.split(line, ":", parts: 3) do
+25│     5       [file, line_str, text] ->
+26│     4         case Integer.parse(line_str) do
+27│     3           {line_num, _} ->
+28│     2             {:ok,
+29│     1              %{
+30│   294                file: normalize_path(file),
+31│    Include a note about retries.num,
+32│Prompt                col: 0,
+33│Include a note about retries.tring.trim_trailing(text, "\n")
 34│NORMAL *minga-queue* 1:1/1
 35│
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

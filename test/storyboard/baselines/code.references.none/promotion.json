@@ -12,23 +12,19 @@
       "macos-catppuccin_latte-1440.json": "e96d54e98224367d9be7d429d59f22e843296c013cbadad6abb1a718f2e4e7bb"
     }
   },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
-  },
   "scenario": "code.references.none",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "3ec381bfc428d7a343f32072bb4e8f57828c565d-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "fd3b5635fe08ec63ee77c626e2efaa844b51d5156bdb20fd1bfe396eb1d7bb6b",
-      "tui-astrodark-150x38.txt": "6d2c62c55179b23434ab7a9d303c3d7652e193f2603d99113e32665b497afce1",
-      "tui-astrodark-80x24.txt": "64ddb06211e3290373ab8913b0a13ed62c1f07b826ba8ac6b990d69596cd54d9",
-      "tui-catppuccin_frappe-120x40.txt": "516445bfec4df6414be65a0273f0c7c9f7d6f3e4f05b955a133d1d019550b6c6",
-      "tui-catppuccin_frappe-150x38.txt": "4853880247d75c71ac6e43c9e57c670b70a6aa8b977fb87d9c8b63d8d9a2e165",
-      "tui-catppuccin_frappe-80x24.txt": "956fc25994acefc7c7d9527e16ac5c3da4143ca80aab5a2ec9271fc98cdaefc9",
-      "tui-catppuccin_latte-120x40.txt": "7452d0a74beb0726b15628d6b8a643fb84fc49a80bf324ecf8a6f77695f2e8a3",
-      "tui-catppuccin_latte-150x38.txt": "c242471c25fa7bd6be5d5c5bad4ccd71965d92fffb2b15e03fbe0ff538b093be",
-      "tui-catppuccin_latte-80x24.txt": "39ecb70b21281e74bcb620f17de2181b155186e264fc1e7946f56903707a14c4"
+      "tui-astrodark-120x40.txt": "cfa6cf1bac849b55a0926c3a2b6aadc4431ebb4313da64f4a56d672c321ccd15",
+      "tui-astrodark-150x38.txt": "966064d046fa2b0ba98ffefbdcb793932868eb5cb58547d894e4f11f2ed3153c",
+      "tui-astrodark-80x24.txt": "7c45670b5d66a1870edf2244f3005dd0112d99d1cca614e8f423a6371e0ceb72",
+      "tui-catppuccin_frappe-120x40.txt": "793fe1e1f99ef714786ce110f45acb2e7bdf106154ea512581fbd9c1cbb0ae27",
+      "tui-catppuccin_frappe-150x38.txt": "b432428cb8d8b072def1465060fdb05c809b874012ab36ace4cc30eb6b26a90f",
+      "tui-catppuccin_frappe-80x24.txt": "8eacb3f0344d83e04514f82fc74ee437e591c07751eb84e5061f997a7ab41c0a",
+      "tui-catppuccin_latte-120x40.txt": "a8ce6587e2c7b74f8221a6bf30c4b67de01dd84b384a84f8f2e79bc3bdfc9a67",
+      "tui-catppuccin_latte-150x38.txt": "cd16d8d59abb3ffa03b034d2e1463ba693e625c025c1d8c683f73a5280fd5b06",
+      "tui-catppuccin_latte-80x24.txt": "70281badeb9b993a60e8ed7722c531022a30ec9b72b29b4df28376e710f519ee"
     }
   }
 }

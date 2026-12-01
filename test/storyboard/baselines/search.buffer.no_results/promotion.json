@@ -14,23 +14,19 @@
       "macos-catppuccin_latte-1440.json": "52c76995347ea0af0868fb704bf2784956678928877427dc65971bde092ed9ee"
     }
   },
-  "platform_specific": {
-    "frontend": "macos",
-    "reason": "The hosted macOS replay adds the 480-point search target and records the four-point window and modeline shift at 1440 points. The TUI targets and grids are unchanged."
-  },
   "scenario": "search.buffer.no_results",
   "tui": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "3ec381bfc428d7a343f32072bb4e8f57828c565d-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "c8e840f23880d1f2b0167f07f151451fee280d13d3368ef751a6b928bc70eb62",
-      "tui-astrodark-150x38.txt": "af5eaf44f31eb93dce9d7fe63cd8bdf3ff07062eb7a7077d5c7dd68e63f3c870",
-      "tui-astrodark-80x24.txt": "9b74971e061cddd1ae3b12f0586b80828eecfa8e5ef45a19da11b67cae850863",
-      "tui-catppuccin_frappe-120x40.txt": "926933fc3df9db57a92bdbb7b8d1bf2678411a2e974684cb6e63537403fb019a",
-      "tui-catppuccin_frappe-150x38.txt": "840727ad6811edecd8784ee5f741e89a7fca186085ccdc578d5d6429832769c2",
-      "tui-catppuccin_frappe-80x24.txt": "fdccc638fe4615405bf1e36469ce12951c1ef400be22cc967e74a69d7be68648",
-      "tui-catppuccin_latte-120x40.txt": "578babf6058b90d1732f4c37f1f2104d87d92a5ee93a3fcc32c51c5de830d446",
-      "tui-catppuccin_latte-150x38.txt": "1ae92c88d40dab95da9f06ebf36092a35a164d9c9f8461fbf029b03281590be3",
-      "tui-catppuccin_latte-80x24.txt": "3fd53b4bba4267fc9e90debac5889acbf0ea4954da067e181beda504c4de8f05"
+      "tui-astrodark-120x40.txt": "011f160d83a9db8227438b50c296cc54d17021d36800b3f4d4ac54605b15bf7a",
+      "tui-astrodark-150x38.txt": "26a6fcd67364949183cef940459ede1ca41a7b46cf766be504dedada0a6c7d07",
+      "tui-astrodark-80x24.txt": "d6272d8241f41e54ebfcb664b6e2971840e65ff5e87d7cd75b9a2db3679b0557",
+      "tui-catppuccin_frappe-120x40.txt": "d0dcbdf55a1955fc57dfd275e136c79029348d1ed85abb45efa66fa98d7ab6a7",
+      "tui-catppuccin_frappe-150x38.txt": "81b4035bbf0ed2ec7dad0e24fa31b16162995cad50be8109bef2af5b07be8ee6",
+      "tui-catppuccin_frappe-80x24.txt": "73e09b0ec239e0fe342f132a068a2ff90483fff6c90a06d7479c4cab567549a3",
+      "tui-catppuccin_latte-120x40.txt": "d85027932a4731865466b732d84d5fedd2823cbcfdde463ebc1a9cf7ce76c75d",
+      "tui-catppuccin_latte-150x38.txt": "db6b36a0d09577bdd5b11a660955cd8933f9fd011a74c6a990a16e1f3f3fb921",
+      "tui-catppuccin_latte-80x24.txt": "4a14f8704fe2252a4ca1362e3b4ee77ab3c47ba9ca7700307c3a68adead53d28"
     }
   }
 }

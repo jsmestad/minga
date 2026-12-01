@@ -1,41 +1,41 @@
 # Screen: 150x36
-# Cursor: (1, 6) block
+# Cursor: (18, 34) block
 # Mode: normal
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex [+]]
-01│    1 defmodule Limits do
-02│    1   def within_limit?(count) do
-03│    2     count >= 0 and
-04│    3       count < 90
-05│    4   end
-06│    5 end
-07│    6
-08│      ~
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│      ~
-22│      ~
-23│      ~
-24│      ~
-25│      ~
-26│      ~
-27│      ~
-28│      ~
-29│      ~
-30│      ~
-31│      ~
-32│      ~
-33│      ~
-34│NORMAL storyboard.ex 1:1/7
+00│[project_search.ex [+]]
+01│    17   Text after ` -- ` is ripgrep options, not part of the pattern. For example, `invoice_total -- -uu` includes ignored and hidden files. Search
+02│    16
+03│    15   Ledger does not load `RIPGREP_CONFIG_PATH` because it owns the result format and needs to report which files were searched. Put case, pattern
+04│    14
+05│    13   ## Tool preference
+06│    12
+07│    11   1. `rg` (ripgrep) — preferred, fast, respects `.gitignore`, JSON output
+08│    10   2. `grep -rn` — universally available fallback, slower, no column info
+09│     9   """
+10│     8
+11│     7   alias Ledger.Workspace.Root
+12│     6
+13│     5   @max_results 10_000
+14│     4
+15│     3   # Upper bound on subprocess wall-clock time. A pathological scan that never
+16│     2   # reaches the cap (e.g. a huge tree with few matches) still returns rather than
+17│     1   # blocking the background task forever.
+18│    38   @search_timeout_ms 20_000
+19│     1
+20│     2   @typedoc "A single search match across the project."
+21│     3   @type match :: %{
+22│     4           file: String.t(),
+23│     5           line: pos_integer(),
+24│     6           col: non_neg_integer(),
+25│     7           text: String.t()
+26│     8         }
+27│     9
+28│    10   @typedoc "Which file classes the scan included, before any explicit glob or type filters."
+29│    11   @type coverage :: :visible | :with_ignored | :with_hidden | :all
+30│    12
+31│    13   @typedoc "Search result, including the actual tool's coverage."
+32│    14   @type result :: {:ok, [match()], truncated :: boolean(), coverage()} | {:error, String.t()}
+33│    15   @typep tool_result :: {:ok, [match()], truncated :: boolean()} | {:error, String.t()}
+34│NORMAL project_search.ex 38:28/408
 35│
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

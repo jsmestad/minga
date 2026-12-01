@@ -11,16 +11,16 @@
    /tmp/minga-storyboard/tui-150x38/start.open_dir.home
 
    Recent in this project
-   1   storyboard.ex  lib
+   1   project_search.ex  lib/ledger/search
+   2   root.ex  lib/ledger/workspace
+   3   project_search_test.exs  test/ledger/search
+   4   README.md
 
    Next
    SPC SPC Find a file
    SPC a n New task
    SPC o p File tree
    SPC p p Switch project
-
-
-
 
 
 
@@ -59,27 +59,43 @@
 6 0-2 #adb0bb #26343f -
 6 3-3 #1a1d23 #adb0bb bold,reverse
 6 4-7 #adb0bb #26343f -
-6 8-20 #adb0bb #26343f bold
-6 21-149 #adb0bb #26343f -
-7 0-149 #adb0bb #1a1d23 -
+6 8-24 #adb0bb #26343f bold
+6 25-149 #adb0bb #26343f -
+7 0-2 #adb0bb #1a1d23 -
+7 3-3 #50a4e9 #1a1d23 bold
+7 4-4 #adb0bb #1a1d23 -
+7 5-5 #9b59b6 #1a1d23 -
+7 6-16 #adb0bb #1a1d23 -
+7 17-36 #595c66 #1a1d23 -
+7 37-149 #adb0bb #1a1d23 -
 8 0-2 #adb0bb #1a1d23 -
-8 3-6 #595c66 #1a1d23 bold
-8 7-149 #adb0bb #1a1d23 -
+8 3-3 #50a4e9 #1a1d23 bold
+8 4-4 #adb0bb #1a1d23 -
+8 5-5 #9b59b6 #1a1d23 -
+8 6-32 #adb0bb #1a1d23 -
+8 33-50 #595c66 #1a1d23 -
+8 51-149 #adb0bb #1a1d23 -
 9 0-2 #adb0bb #1a1d23 -
-9 3-9 #50a4e9 #1a1d23 bold
-9 10-149 #adb0bb #1a1d23 -
-10 0-2 #adb0bb #1a1d23 -
-10 3-9 #50a4e9 #1a1d23 bold
-10 10-149 #adb0bb #1a1d23 -
+9 3-3 #50a4e9 #1a1d23 bold
+9 4-4 #adb0bb #1a1d23 -
+9 5-5 #519aba #1a1d23 -
+9 6-149 #adb0bb #1a1d23 -
+10 0-149 #adb0bb #1a1d23 -
 11 0-2 #adb0bb #1a1d23 -
-11 3-9 #50a4e9 #1a1d23 bold
-11 10-149 #adb0bb #1a1d23 -
+11 3-6 #595c66 #1a1d23 bold
+11 7-149 #adb0bb #1a1d23 -
 12 0-2 #adb0bb #1a1d23 -
 12 3-9 #50a4e9 #1a1d23 bold
 12 10-149 #adb0bb #1a1d23 -
-13 0-149 #adb0bb #1a1d23 -
-14 0-149 #adb0bb #1a1d23 -
-15 0-149 #adb0bb #1a1d23 -
+13 0-2 #adb0bb #1a1d23 -
+13 3-9 #50a4e9 #1a1d23 bold
+13 10-149 #adb0bb #1a1d23 -
+14 0-2 #adb0bb #1a1d23 -
+14 3-9 #50a4e9 #1a1d23 bold
+14 10-149 #adb0bb #1a1d23 -
+15 0-2 #adb0bb #1a1d23 -
+15 3-9 #50a4e9 #1a1d23 bold
+15 10-149 #adb0bb #1a1d23 -
 16 0-149 #adb0bb #1a1d23 -
 17 0-149 #adb0bb #1a1d23 -
 18 0-149 #adb0bb #1a1d23 -

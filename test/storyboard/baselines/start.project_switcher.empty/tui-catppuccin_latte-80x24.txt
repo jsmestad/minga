@@ -12,15 +12,15 @@
 
    Recent in this project
    1╭──────────────────────────────────────────────────────────────────────╮
-    │  Switch project                                                      │
-   N│ ──────────────────────────────────────────────────────────────────── │
+   2│  Switch project                                                      │
+   3│ ──────────────────────────────────────────────────────────────────── │
+   4│                                                                      │
+    │    No projects yet.                                                  │
+   N│    Minga remembers folders you open.                                 │
    S│                                                                      │
-   S│    No projects yet.                                                  │
-   S│    Minga remembers folders you open.                                 │
-   S│                                                                      │
-    │  ▌ Add a folder                                             SPC p a  │
-    │    Open a file                                              SPC f f  │
-    │                                            j k move  ↩ run  q close  │
+   S│  ▌ Add a folder                                             SPC p a  │
+   S│    Open a file                                              SPC f f  │
+   S│                                            j k move  ↩ run  q close  │
     ╰──────────────────────────────────────────────────────────────────────╯
 
 
@@ -46,7 +46,8 @@
 6 3-3 #eff1f5 #4c4f69 bold,reverse
 6 4-75 #7c7f93 #ccd0da -
 6 76-79 #4c4f69 #acb0be -
-7 0-3 #4c4f69 #eff1f5 -
+7 0-2 #4c4f69 #eff1f5 -
+7 3-3 #1e66f5 #eff1f5 bold
 7 4-4 #7c7f93 #ccd0da -
 7 5-5 #4c4f69 #ccd0da -
 7 6-73 #1e66f5 #e6e9ef bold
@@ -55,7 +56,7 @@
 7 76-76 #4c4f69 #000000 -
 7 77-79 #4c4f69 #eff1f5 -
 8 0-2 #4c4f69 #eff1f5 -
-8 3-3 #8c8fa1 #eff1f5 bold
+8 3-3 #1e66f5 #eff1f5 bold
 8 4-4 #7c7f93 #ccd0da -
 8 5-5 #4c4f69 #ccd0da -
 8 6-73 #7c7f93 #ccd0da -
@@ -70,8 +71,7 @@
 9 75-75 #7c7f93 #ccd0da -
 9 76-76 #4c4f69 #000000 -
 9 77-79 #4c4f69 #eff1f5 -
-10 0-2 #4c4f69 #eff1f5 -
-10 3-3 #1e66f5 #eff1f5 bold
+10 0-3 #4c4f69 #eff1f5 -
 10 4-4 #7c7f93 #ccd0da -
 10 5-8 #4c4f69 #ccd0da -
 10 9-24 #4c4f69 #ccd0da bold
@@ -80,7 +80,7 @@
 10 76-76 #4c4f69 #000000 -
 10 77-79 #4c4f69 #eff1f5 -
 11 0-2 #4c4f69 #eff1f5 -
-11 3-3 #1e66f5 #eff1f5 bold
+11 3-3 #8c8fa1 #eff1f5 bold
 11 4-4 #7c7f93 #ccd0da -
 11 5-74 #4c4f69 #ccd0da -
 11 75-75 #7c7f93 #ccd0da -
@@ -93,7 +93,8 @@
 12 75-75 #7c7f93 #ccd0da -
 12 76-76 #4c4f69 #000000 -
 12 77-79 #4c4f69 #eff1f5 -
-13 0-3 #4c4f69 #eff1f5 -
+13 0-2 #4c4f69 #eff1f5 -
+13 3-3 #1e66f5 #eff1f5 bold
 13 4-4 #7c7f93 #ccd0da -
 13 5-5 #4c4f69 #ccd0da -
 13 6-6 #4c4f69 #acb0be -
@@ -104,13 +105,15 @@
 13 75-75 #7c7f93 #ccd0da -
 13 76-76 #4c4f69 #000000 -
 13 77-79 #4c4f69 #eff1f5 -
-14 0-3 #4c4f69 #eff1f5 -
+14 0-2 #4c4f69 #eff1f5 -
+14 3-3 #1e66f5 #eff1f5 bold
 14 4-4 #7c7f93 #ccd0da -
 14 5-74 #4c4f69 #ccd0da -
 14 75-75 #7c7f93 #ccd0da -
 14 76-76 #4c4f69 #000000 -
 14 77-79 #4c4f69 #eff1f5 -
-15 0-3 #4c4f69 #eff1f5 -
+15 0-2 #4c4f69 #eff1f5 -
+15 3-3 #1e66f5 #eff1f5 bold
 15 4-4 #7c7f93 #ccd0da -
 15 5-5 #4c4f69 #ccd0da -
 15 6-73 #4c4f69 #e6e9ef -

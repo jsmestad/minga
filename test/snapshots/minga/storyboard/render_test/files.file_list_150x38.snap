@@ -2,7 +2,7 @@
 # Cursor: (1, 6) block
 # Mode: normal
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-00│ storyboard.ex  [*file-list*]
+00│ project_search.ex  [*file-list*]
 01│    1 lib/retry_1.ex
 02│    1 lib/retry_2.ex
 03│    2 lib/retry_3.ex

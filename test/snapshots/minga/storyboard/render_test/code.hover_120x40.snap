@@ -1,43 +1,43 @@
 # Screen: 120x38
-# Cursor: (1, 6) block
+# Cursor: (32, 47) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex]
-01│    1 greet(name)
-02│    1
-03│      ~
-04│      ~
-05│      ~
-06│      ~
-07│      ~
-08│      ~
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│      ~
-22│      ~
-23│      ~
-24│      ~
-25│      ~
-26│      ~
-27│      ~
-28│      ~
-29│      ~
-30│      ~
-31│      ~
-32│      ~
-33│      ~
-34│      ~
-35│      ~
-36│NORMAL storyboard.ex 1:1/2
+00│[project_search.ex]
+01│    31     case String.split(line, ":", parts: 3) do
+02│    30       [file, line_str, text] ->
+03│    29         case Integer.parse(line_str) do
+04│    28           {line_num, _} ->
+05│    27             {:ok,
+06│    26              %{
+07│    25                file: normalize_path(file),
+08│    24                line: line_num,
+09│    23                col: 0,
+10│    22                text: String.trim_trailing(text, "\n")
+11│    21              }}
+12│    20
+13│    19           :error ->
+14│    18             :skip
+15│    17         end
+16│    16
+17│    15       _ ->
+18│    14         :skip
+19│    13     end
+20│    12   end
+21│    11
+22│    10   @typedoc "Line-parser used to turn a single tool output line into a match or skip."
+23│     9   @type parser :: (String.t() -> {:ok, match()} | :skip)
+24│     8
+25│     7   # ── Ripgrep ──────────────────────────────────────────────────────────────
+26│     6
+27│     5   @spec search_with_rg(String.t(), String.t(), [String.t()], String.t()) :: tool_result()
+28│     4   defp search_with_rg(executable, query, flags, root) do
+29│     3     args =
+30│     2       ["--no-config", "--json", "--line-number", "--column", "-e", query] ++ flags ++ ["--", "."]
+31│     1
+32│   319     run_capped(executable, args, root, &parse_rg_json_line/1, "ripgrep")
+33│     1   end
+34│     2
+35│     3   # ── Grep fallback ────────────────────────────────────────────────────────
+36│NORMAL project_search.ex 319:41/408
 37│
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

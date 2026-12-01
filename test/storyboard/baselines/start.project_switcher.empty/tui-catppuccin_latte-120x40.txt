@@ -11,16 +11,16 @@
    /tmp/minga-storyboard/tui-120x40/start.project_switcher.empty
 
    Recent in this project
-   1   storyboard.ex  lib
+   1   project_search.ex  lib/ledger/search
+   2   root.ex  lib/ledger/workspace
+   3   project_search_test.exs  test/ledger/search
+   4   README.md
 
    Next
    SPC SPC Find a file
-   SPC a n New task
-   SPC o p File tree
-   SPC p p Switch project
-    ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-    │  Switch project                                                                                              │
-    │ ──────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+   S╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+   S│  Switch project                                                                                              │
+   S│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────── │
     │                                                                                                              │
     │    No projects yet.                                                                                          │
     │    Minga remembers folders you open.                                                                         │
@@ -61,28 +61,40 @@
 6 0-2 #4c4f69 #acb0be -
 6 3-3 #eff1f5 #4c4f69 bold,reverse
 6 4-7 #4c4f69 #acb0be -
-6 8-20 #4c4f69 #acb0be bold
-6 21-119 #4c4f69 #acb0be -
-7 0-119 #4c4f69 #eff1f5 -
+6 8-24 #4c4f69 #acb0be bold
+6 25-119 #4c4f69 #acb0be -
+7 0-2 #4c4f69 #eff1f5 -
+7 3-3 #1e66f5 #eff1f5 bold
+7 4-4 #4c4f69 #eff1f5 -
+7 5-5 #9b59b6 #eff1f5 -
+7 6-16 #4c4f69 #eff1f5 -
+7 17-36 #8c8fa1 #eff1f5 -
+7 37-119 #4c4f69 #eff1f5 -
 8 0-2 #4c4f69 #eff1f5 -
-8 3-6 #8c8fa1 #eff1f5 bold
-8 7-119 #4c4f69 #eff1f5 -
+8 3-3 #1e66f5 #eff1f5 bold
+8 4-4 #4c4f69 #eff1f5 -
+8 5-5 #9b59b6 #eff1f5 -
+8 6-32 #4c4f69 #eff1f5 -
+8 33-50 #8c8fa1 #eff1f5 -
+8 51-119 #4c4f69 #eff1f5 -
 9 0-2 #4c4f69 #eff1f5 -
-9 3-9 #1e66f5 #eff1f5 bold
-9 10-119 #4c4f69 #eff1f5 -
-10 0-2 #4c4f69 #eff1f5 -
-10 3-9 #1e66f5 #eff1f5 bold
-10 10-119 #4c4f69 #eff1f5 -
+9 3-3 #1e66f5 #eff1f5 bold
+9 4-4 #4c4f69 #eff1f5 -
+9 5-5 #519aba #eff1f5 -
+9 6-119 #4c4f69 #eff1f5 -
+10 0-119 #4c4f69 #eff1f5 -
 11 0-2 #4c4f69 #eff1f5 -
-11 3-9 #1e66f5 #eff1f5 bold
-11 10-119 #4c4f69 #eff1f5 -
+11 3-6 #8c8fa1 #eff1f5 bold
+11 7-119 #4c4f69 #eff1f5 -
 12 0-2 #4c4f69 #eff1f5 -
 12 3-9 #1e66f5 #eff1f5 bold
 12 10-119 #4c4f69 #eff1f5 -
-13 0-3 #4c4f69 #eff1f5 -
+13 0-2 #4c4f69 #eff1f5 -
+13 3-3 #1e66f5 #eff1f5 bold
 13 4-115 #7c7f93 #ccd0da -
 13 116-119 #4c4f69 #eff1f5 -
-14 0-3 #4c4f69 #eff1f5 -
+14 0-2 #4c4f69 #eff1f5 -
+14 3-3 #1e66f5 #eff1f5 bold
 14 4-4 #7c7f93 #ccd0da -
 14 5-5 #4c4f69 #ccd0da -
 14 6-113 #1e66f5 #e6e9ef bold
@@ -90,7 +102,8 @@
 14 115-115 #7c7f93 #ccd0da -
 14 116-116 #4c4f69 #000000 -
 14 117-119 #4c4f69 #eff1f5 -
-15 0-3 #4c4f69 #eff1f5 -
+15 0-2 #4c4f69 #eff1f5 -
+15 3-3 #1e66f5 #eff1f5 bold
 15 4-4 #7c7f93 #ccd0da -
 15 5-5 #4c4f69 #ccd0da -
 15 6-113 #7c7f93 #ccd0da -

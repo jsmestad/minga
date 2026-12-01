@@ -3,32 +3,32 @@
 # frontend: tui
 # theme: catppuccin_latte
 # size: 80x24
-# cursor: 1,6
+# cursor: 17,28
 ## text
- 󰙅 notes                     │ ▌  storyboard.ex
-                             │ 1  ▾ defmodule Storyboard do
-   notes/ is empty.          │ 1      @moduledoc "A small file every storyboard
-   Make the first file or    │ 2
-   folder here.              │ 3      def greet(name) do
-                             │ 4      │ "Hello, " <> name
-   a New file                │ 5      end
-   A New folder              │ 6    end
-                             │ 7
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-                             │      ~
-  NORMAL  storyboard.ex                                              Elixir 1:1
+ 󰙅 adapters                  │ ▌  project_search.ex
+                             │ 16      │ │ {:ok, %{file: "lib/foo.ex", line: 42,
+   adapters/ is empty.       │ 15
+   Make the first file or    │ 14      │ │ iex> Ledger.Search.ProjectSearch.pars
+   folder here.              │ 13      │ │ {:ok, %{file: "journal/café.ledger",
+                             │ 12
+   a New file                │ 11      │ │ iex> Ledger.Search.ProjectSearch.pars
+   A New folder              │ 10      │ │ :skip
+                             │  9      """
+                             │  8      @spec parse_grep_line(String.t()) :: {:ok
+                             │  7      def parse_grep_line(line) do
+                             │  6      │ case String.split(line, ":", parts: 3)
+                             │  5      │ │ [file, line_str, text] ->
+                             │  4      │ │ │ case Integer.parse(line_str) do
+                             │  3      │ │ │ │ {line_num, _} ->
+                             │  2      │ │ │ │ │ {:ok,
+                             │  1      │ │ │ │ │  %{
+                             │294      │ │ │ │ │ │  file: normalize_path(file),
+                             │  1      │ │ │ │ │ │  line: line_num,
+                             │  2      │ │ │ │ │ │  col: 0,
+                             │  3      │ │ │ │ │ │  text: String.trim_trailing(t
+                             │  4      │ │ │ │ │  }}
+                             │  5
+  NORMAL  project_search.ex                                       Elixir 294:22
 ## styles (row start-end fg bg attrs)
 0 0-29 #1e66f5 #ccd0da bold
 0 30-30 #4c4f69 #eff1f5 -
@@ -36,117 +36,330 @@
 0 32-79 #4c4f69 #eff1f5 -
 1 0-28 #4c4f69 #ccd0da -
 1 29-29 #1e66f5 #ccd0da -
-1 30-33 #1650c0 #ccd0da bold
-1 34-34 #5c5f77 #ccd0da bold
-1 35-35 #4c4f69 #eff1f5 -
-1 36-44 #8839ef #eff1f5 bold
-1 45-45 #4c4f69 #ccd0da -
-1 46-55 #df8e1d #eff1f5 -
-1 56-56 #4c4f69 #ccd0da -
-1 57-58 #8839ef #eff1f5 bold
-1 59-79 #4c4f69 #eff1f5 -
+1 30-35 #5c5f77 #eff1f5 -
+1 36-36 #4c4f69 #eff1f5 -
+1 37-38 #7c7f93 #eff1f5 italic
+1 39-39 #5c5f77 #eff1f5 -
+1 40-40 #04a5e5 #eff1f5 -
+1 41-41 #5c5f77 #eff1f5 -
+1 42-42 #04a5e5 #eff1f5 -
+1 43-79 #40a02b #eff1f5 -
 2 0-2 #4c4f69 #ccd0da -
-2 3-18 #4c4f69 #ccd0da bold
-2 19-28 #4c4f69 #ccd0da -
+2 3-21 #4c4f69 #ccd0da bold
+2 22-28 #4c4f69 #ccd0da -
 2 29-29 #1e66f5 #ccd0da -
-2 30-34 #5c5f77 #eff1f5 -
-2 35-37 #4c4f69 #eff1f5 -
-2 38-47 #7c7f93 #eff1f5 italic
-2 48-48 #fe640b #eff1f5 -
-2 49-79 #7c7f93 #eff1f5 italic
+2 30-35 #5c5f77 #eff1f5 -
+2 36-79 #4c4f69 #eff1f5 -
 3 0-2 #4c4f69 #ccd0da -
 3 3-24 #8c8fa1 #ccd0da -
 3 25-28 #4c4f69 #ccd0da -
 3 29-29 #1e66f5 #ccd0da -
-3 30-34 #5c5f77 #eff1f5 -
-3 35-79 #4c4f69 #eff1f5 -
+3 30-35 #5c5f77 #eff1f5 -
+3 36-36 #4c4f69 #eff1f5 -
+3 37-38 #7c7f93 #eff1f5 italic
+3 39-39 #5c5f77 #eff1f5 -
+3 40-40 #40a02b #eff1f5 -
+3 41-41 #5c5f77 #eff1f5 -
+3 42-79 #40a02b #eff1f5 -
 4 0-2 #4c4f69 #ccd0da -
 4 3-14 #8c8fa1 #ccd0da -
 4 15-28 #4c4f69 #ccd0da -
 4 29-29 #1e66f5 #ccd0da -
-4 30-34 #5c5f77 #eff1f5 -
-4 35-37 #4c4f69 #eff1f5 -
-4 38-40 #8839ef #eff1f5 bold
-4 41-41 #4c4f69 #eff1f5 -
-4 42-46 #1e66f5 #eff1f5 -
-4 47-47 #8c8fa1 #eff1f5 -
-4 48-51 #4c4f69 #eff1f5 -
-4 52-52 #8c8fa1 #eff1f5 -
-4 53-53 #4c4f69 #eff1f5 -
-4 54-55 #8839ef #eff1f5 bold
-4 56-79 #4c4f69 #eff1f5 -
+4 30-35 #5c5f77 #eff1f5 -
+4 36-36 #4c4f69 #eff1f5 -
+4 37-38 #7c7f93 #eff1f5 italic
+4 39-39 #5c5f77 #eff1f5 -
+4 40-40 #04a5e5 #eff1f5 -
+4 41-41 #5c5f77 #eff1f5 -
+4 42-42 #04a5e5 #eff1f5 -
+4 43-79 #40a02b #eff1f5 -
 5 0-28 #4c4f69 #ccd0da -
 5 29-29 #1e66f5 #ccd0da -
-5 30-34 #5c5f77 #eff1f5 -
-5 35-37 #4c4f69 #eff1f5 -
-5 38-38 #5c5f77 #eff1f5 -
-5 39-39 #4c4f69 #eff1f5 -
-5 40-48 #40a02b #eff1f5 -
-5 49-49 #4c4f69 #eff1f5 -
-5 50-51 #04a5e5 #eff1f5 -
-5 52-79 #4c4f69 #eff1f5 -
+5 30-35 #5c5f77 #eff1f5 -
+5 36-79 #4c4f69 #eff1f5 -
 6 0-2 #4c4f69 #acb0be -
 6 3-3 #ccd0da #1e66f5 -
 6 4-28 #4c4f69 #acb0be -
 6 29-29 #1e66f5 #ccd0da -
-6 30-34 #5c5f77 #eff1f5 -
-6 35-37 #4c4f69 #eff1f5 -
-6 38-40 #8839ef #eff1f5 bold
-6 41-79 #4c4f69 #eff1f5 -
+6 30-35 #5c5f77 #eff1f5 -
+6 36-36 #4c4f69 #eff1f5 -
+6 37-38 #7c7f93 #eff1f5 italic
+6 39-39 #5c5f77 #eff1f5 -
+6 40-40 #40a02b #eff1f5 -
+6 41-41 #5c5f77 #eff1f5 -
+6 42-79 #40a02b #eff1f5 -
 7 0-2 #4c4f69 #ccd0da -
 7 3-3 #1e66f5 #ccd0da -
 7 4-28 #4c4f69 #ccd0da -
 7 29-29 #1e66f5 #ccd0da -
-7 30-34 #5c5f77 #eff1f5 -
-7 35-35 #4c4f69 #eff1f5 -
-7 36-38 #8839ef #eff1f5 bold
-7 39-79 #4c4f69 #eff1f5 -
+7 30-35 #5c5f77 #eff1f5 -
+7 36-36 #4c4f69 #eff1f5 -
+7 37-38 #7c7f93 #eff1f5 italic
+7 39-39 #5c5f77 #eff1f5 -
+7 40-40 #04a5e5 #eff1f5 -
+7 41-41 #5c5f77 #eff1f5 -
+7 42-42 #04a5e5 #eff1f5 -
+7 43-47 #40a02b #eff1f5 -
+7 48-79 #4c4f69 #eff1f5 -
 8 0-28 #4c4f69 #ccd0da -
 8 29-29 #1e66f5 #ccd0da -
-8 30-34 #5c5f77 #eff1f5 -
-8 35-79 #4c4f69 #eff1f5 -
+8 30-35 #5c5f77 #eff1f5 -
+8 36-36 #4c4f69 #eff1f5 -
+8 37-41 #7c7f93 #eff1f5 italic
+8 42-79 #4c4f69 #eff1f5 -
 9 0-28 #4c4f69 #ccd0da -
 9 29-29 #1e66f5 #ccd0da -
-9 30-79 #5c5f77 #eff1f5 -
+9 30-35 #5c5f77 #eff1f5 -
+9 36-38 #4c4f69 #eff1f5 -
+9 39-39 #fe640b #eff1f5 -
+9 40-43 #1e66f5 #eff1f5 -
+9 44-44 #fe640b #eff1f5 -
+9 45-59 #1e66f5 #eff1f5 -
+9 60-60 #8c8fa1 #eff1f5 -
+9 61-66 #df8e1d #eff1f5 -
+9 67-67 #04a5e5 #eff1f5 -
+9 68-68 #1e66f5 #eff1f5 -
+9 69-71 #8c8fa1 #eff1f5 -
+9 72-72 #fe640b #eff1f5 -
+9 73-74 #04a5e5 #eff1f5 -
+9 75-75 #fe640b #eff1f5 -
+9 76-76 #8c8fa1 #eff1f5 -
+9 77-79 #d20f39 #eff1f5 -
 10 0-28 #4c4f69 #ccd0da -
 10 29-29 #1e66f5 #ccd0da -
-10 30-79 #5c5f77 #eff1f5 -
+10 30-35 #5c5f77 #eff1f5 -
+10 36-38 #4c4f69 #eff1f5 -
+10 39-41 #8839ef #eff1f5 bold
+10 42-42 #4c4f69 #eff1f5 -
+10 43-57 #1e66f5 #eff1f5 -
+10 58-58 #8c8fa1 #eff1f5 -
+10 59-62 #4c4f69 #eff1f5 -
+10 63-63 #8c8fa1 #eff1f5 -
+10 64-64 #4c4f69 #eff1f5 -
+10 65-66 #8839ef #eff1f5 bold
+10 67-79 #4c4f69 #eff1f5 -
 11 0-28 #4c4f69 #ccd0da -
 11 29-29 #1e66f5 #ccd0da -
-11 30-79 #5c5f77 #eff1f5 -
+11 30-35 #5c5f77 #eff1f5 -
+11 36-38 #4c4f69 #eff1f5 -
+11 39-39 #5c5f77 #eff1f5 -
+11 40-40 #4c4f69 #eff1f5 -
+11 41-44 #8839ef #eff1f5 bold
+11 45-45 #4c4f69 #eff1f5 -
+11 46-51 #df8e1d #eff1f5 -
+11 52-52 #04a5e5 #eff1f5 -
+11 53-57 #1e66f5 #eff1f5 -
+11 58-58 #8c8fa1 #eff1f5 -
+11 59-62 #4c4f69 #eff1f5 -
+11 63-63 #8c8fa1 #eff1f5 -
+11 64-64 #4c4f69 #eff1f5 -
+11 65-67 #40a02b #eff1f5 -
+11 68-68 #8c8fa1 #eff1f5 -
+11 69-69 #4c4f69 #eff1f5 -
+11 70-76 #d20f39 #eff1f5 -
+11 77-77 #fe640b #eff1f5 -
+11 78-78 #8c8fa1 #eff1f5 -
+11 79-79 #4c4f69 #eff1f5 -
 12 0-28 #4c4f69 #ccd0da -
 12 29-29 #1e66f5 #ccd0da -
-12 30-79 #5c5f77 #eff1f5 -
+12 30-35 #5c5f77 #eff1f5 -
+12 36-38 #4c4f69 #eff1f5 -
+12 39-39 #5c5f77 #eff1f5 -
+12 40-40 #4c4f69 #eff1f5 -
+12 41-41 #5c5f77 #eff1f5 -
+12 42-42 #4c4f69 #eff1f5 -
+12 43-43 #8c8fa1 #eff1f5 -
+12 44-47 #4c4f69 #eff1f5 -
+12 48-48 #8c8fa1 #eff1f5 -
+12 49-57 #4c4f69 #eff1f5 -
+12 58-58 #8c8fa1 #eff1f5 -
+12 59-63 #4c4f69 #eff1f5 -
+12 64-64 #8c8fa1 #eff1f5 -
+12 65-65 #4c4f69 #eff1f5 -
+12 66-67 #04a5e5 #eff1f5 -
+12 68-79 #4c4f69 #eff1f5 -
 13 0-28 #4c4f69 #ccd0da -
 13 29-29 #1e66f5 #ccd0da -
-13 30-79 #5c5f77 #eff1f5 -
+13 30-35 #5c5f77 #eff1f5 -
+13 36-38 #4c4f69 #eff1f5 -
+13 39-39 #5c5f77 #eff1f5 -
+13 40-40 #4c4f69 #eff1f5 -
+13 41-41 #5c5f77 #eff1f5 -
+13 42-42 #4c4f69 #eff1f5 -
+13 43-43 #5c5f77 #eff1f5 -
+13 44-44 #4c4f69 #eff1f5 -
+13 45-48 #8839ef #eff1f5 bold
+13 49-49 #4c4f69 #eff1f5 -
+13 50-56 #df8e1d #eff1f5 -
+13 57-57 #04a5e5 #eff1f5 -
+13 58-62 #1e66f5 #eff1f5 -
+13 63-63 #8c8fa1 #eff1f5 -
+13 64-71 #4c4f69 #eff1f5 -
+13 72-72 #8c8fa1 #eff1f5 -
+13 73-73 #4c4f69 #eff1f5 -
+13 74-75 #8839ef #eff1f5 bold
+13 76-79 #4c4f69 #eff1f5 -
 14 0-28 #4c4f69 #ccd0da -
 14 29-29 #1e66f5 #ccd0da -
-14 30-79 #5c5f77 #eff1f5 -
+14 30-35 #5c5f77 #eff1f5 -
+14 36-38 #4c4f69 #eff1f5 -
+14 39-39 #5c5f77 #eff1f5 -
+14 40-40 #4c4f69 #eff1f5 -
+14 41-41 #5c5f77 #eff1f5 -
+14 42-42 #4c4f69 #eff1f5 -
+14 43-43 #5c5f77 #eff1f5 -
+14 44-44 #4c4f69 #eff1f5 -
+14 45-45 #5c5f77 #eff1f5 -
+14 46-46 #4c4f69 #eff1f5 -
+14 47-47 #8c8fa1 #eff1f5 -
+14 48-55 #4c4f69 #eff1f5 -
+14 56-56 #8c8fa1 #eff1f5 -
+14 57-57 #4c4f69 #eff1f5 -
+14 58-58 #7c7f93 #eff1f5 italic
+14 59-59 #8c8fa1 #eff1f5 -
+14 60-60 #4c4f69 #eff1f5 -
+14 61-62 #04a5e5 #eff1f5 -
+14 63-79 #4c4f69 #eff1f5 -
 15 0-28 #4c4f69 #ccd0da -
 15 29-29 #1e66f5 #ccd0da -
-15 30-79 #5c5f77 #eff1f5 -
+15 30-35 #5c5f77 #eff1f5 -
+15 36-38 #4c4f69 #eff1f5 -
+15 39-39 #5c5f77 #eff1f5 -
+15 40-40 #4c4f69 #eff1f5 -
+15 41-41 #5c5f77 #eff1f5 -
+15 42-42 #4c4f69 #eff1f5 -
+15 43-43 #5c5f77 #eff1f5 -
+15 44-44 #4c4f69 #eff1f5 -
+15 45-45 #5c5f77 #eff1f5 -
+15 46-46 #4c4f69 #eff1f5 -
+15 47-47 #5c5f77 #eff1f5 -
+15 48-48 #4c4f69 #eff1f5 -
+15 49-49 #8c8fa1 #eff1f5 -
+15 50-52 #d20f39 #eff1f5 -
+15 53-53 #8c8fa1 #eff1f5 -
+15 54-79 #4c4f69 #eff1f5 -
 16 0-28 #4c4f69 #ccd0da -
 16 29-29 #1e66f5 #ccd0da -
-16 30-79 #5c5f77 #eff1f5 -
+16 30-35 #5c5f77 #eff1f5 -
+16 36-38 #4c4f69 #eff1f5 -
+16 39-39 #5c5f77 #eff1f5 -
+16 40-40 #4c4f69 #eff1f5 -
+16 41-41 #5c5f77 #eff1f5 -
+16 42-42 #4c4f69 #eff1f5 -
+16 43-43 #5c5f77 #eff1f5 -
+16 44-44 #4c4f69 #eff1f5 -
+16 45-45 #5c5f77 #eff1f5 -
+16 46-46 #4c4f69 #eff1f5 -
+16 47-47 #5c5f77 #eff1f5 -
+16 48-49 #4c4f69 #eff1f5 -
+16 50-50 #04a5e5 #eff1f5 -
+16 51-51 #8c8fa1 #eff1f5 -
+16 52-79 #4c4f69 #eff1f5 -
 17 0-28 #4c4f69 #ccd0da -
 17 29-29 #1e66f5 #ccd0da -
-17 30-79 #5c5f77 #eff1f5 -
+17 30-35 #1650c0 #ccd0da bold
+17 36-36 #4c4f69 #eff1f5 -
+17 37-38 #4c4f69 #ccd0da -
+17 39-39 #5c5f77 #ccd0da -
+17 40-40 #4c4f69 #ccd0da -
+17 41-41 #5c5f77 #ccd0da -
+17 42-42 #4c4f69 #ccd0da -
+17 43-43 #5c5f77 #ccd0da -
+17 44-44 #4c4f69 #ccd0da -
+17 45-45 #5c5f77 #ccd0da -
+17 46-46 #4c4f69 #ccd0da -
+17 47-47 #5c5f77 #ccd0da -
+17 48-48 #4c4f69 #ccd0da -
+17 49-49 #5c5f77 #ccd0da -
+17 50-51 #4c4f69 #ccd0da -
+17 52-57 #d20f39 #eff1f5 -
+17 58-71 #1e66f5 #eff1f5 -
+17 72-72 #8c8fa1 #eff1f5 -
+17 73-76 #4c4f69 #eff1f5 -
+17 77-78 #8c8fa1 #eff1f5 -
+17 79-79 #4c4f69 #eff1f5 -
 18 0-28 #4c4f69 #ccd0da -
 18 29-29 #1e66f5 #ccd0da -
-18 30-79 #5c5f77 #eff1f5 -
+18 30-35 #5c5f77 #eff1f5 -
+18 36-38 #4c4f69 #eff1f5 -
+18 39-39 #5c5f77 #eff1f5 -
+18 40-40 #4c4f69 #eff1f5 -
+18 41-41 #5c5f77 #eff1f5 -
+18 42-42 #4c4f69 #eff1f5 -
+18 43-43 #5c5f77 #eff1f5 -
+18 44-44 #4c4f69 #eff1f5 -
+18 45-45 #5c5f77 #eff1f5 -
+18 46-46 #4c4f69 #eff1f5 -
+18 47-47 #5c5f77 #eff1f5 -
+18 48-48 #4c4f69 #eff1f5 -
+18 49-49 #5c5f77 #eff1f5 -
+18 50-51 #4c4f69 #eff1f5 -
+18 52-57 #d20f39 #eff1f5 -
+18 58-65 #4c4f69 #eff1f5 -
+18 66-66 #8c8fa1 #eff1f5 -
+18 67-79 #4c4f69 #eff1f5 -
 19 0-28 #4c4f69 #ccd0da -
 19 29-29 #1e66f5 #ccd0da -
-19 30-79 #5c5f77 #eff1f5 -
+19 30-35 #5c5f77 #eff1f5 -
+19 36-38 #4c4f69 #eff1f5 -
+19 39-39 #5c5f77 #eff1f5 -
+19 40-40 #4c4f69 #eff1f5 -
+19 41-41 #5c5f77 #eff1f5 -
+19 42-42 #4c4f69 #eff1f5 -
+19 43-43 #5c5f77 #eff1f5 -
+19 44-44 #4c4f69 #eff1f5 -
+19 45-45 #5c5f77 #eff1f5 -
+19 46-46 #4c4f69 #eff1f5 -
+19 47-47 #5c5f77 #eff1f5 -
+19 48-48 #4c4f69 #eff1f5 -
+19 49-49 #5c5f77 #eff1f5 -
+19 50-51 #4c4f69 #eff1f5 -
+19 52-56 #d20f39 #eff1f5 -
+19 57-57 #fe640b #eff1f5 -
+19 58-58 #8c8fa1 #eff1f5 -
+19 59-79 #4c4f69 #eff1f5 -
 20 0-28 #4c4f69 #ccd0da -
 20 29-29 #1e66f5 #ccd0da -
-20 30-79 #5c5f77 #eff1f5 -
+20 30-35 #5c5f77 #eff1f5 -
+20 36-38 #4c4f69 #eff1f5 -
+20 39-39 #5c5f77 #eff1f5 -
+20 40-40 #4c4f69 #eff1f5 -
+20 41-41 #5c5f77 #eff1f5 -
+20 42-42 #4c4f69 #eff1f5 -
+20 43-43 #5c5f77 #eff1f5 -
+20 44-44 #4c4f69 #eff1f5 -
+20 45-45 #5c5f77 #eff1f5 -
+20 46-46 #4c4f69 #eff1f5 -
+20 47-47 #5c5f77 #eff1f5 -
+20 48-48 #4c4f69 #eff1f5 -
+20 49-49 #5c5f77 #eff1f5 -
+20 50-51 #4c4f69 #eff1f5 -
+20 52-57 #d20f39 #eff1f5 -
+20 58-63 #df8e1d #eff1f5 -
+20 64-64 #04a5e5 #eff1f5 -
+20 65-77 #1e66f5 #eff1f5 -
+20 78-78 #8c8fa1 #eff1f5 -
+20 79-79 #4c4f69 #eff1f5 -
 21 0-28 #4c4f69 #ccd0da -
 21 29-29 #1e66f5 #ccd0da -
-21 30-79 #5c5f77 #eff1f5 -
+21 30-35 #5c5f77 #eff1f5 -
+21 36-38 #4c4f69 #eff1f5 -
+21 39-39 #5c5f77 #eff1f5 -
+21 40-40 #4c4f69 #eff1f5 -
+21 41-41 #5c5f77 #eff1f5 -
+21 42-42 #4c4f69 #eff1f5 -
+21 43-43 #5c5f77 #eff1f5 -
+21 44-44 #4c4f69 #eff1f5 -
+21 45-45 #5c5f77 #eff1f5 -
+21 46-46 #4c4f69 #eff1f5 -
+21 47-47 #5c5f77 #eff1f5 -
+21 48-49 #4c4f69 #eff1f5 -
+21 50-51 #8c8fa1 #eff1f5 -
+21 52-79 #4c4f69 #eff1f5 -
 22 0-28 #4c4f69 #ccd0da -
 22 29-29 #1e66f5 #ccd0da -
-22 30-79 #5c5f77 #eff1f5 -
+22 30-35 #5c5f77 #eff1f5 -
+22 36-79 #4c4f69 #eff1f5 -
 23 0-0 #8c8fa1 #e6e9ef -
 23 1-1 #4c4f69 #1650c0 -
 23 2-7 #eff1f5 #1650c0 bold

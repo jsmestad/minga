@@ -3,15 +3,15 @@
 # frontend: tui
 # theme: catppuccin_frappe
 # size: 80x24
-# cursor: 1,6
+# cursor: 17,28
 ## text
- ▌  storyboard.ex
- 1  ▾ defmodule Storyboard do
- 1      @moduledoc "A small file every storyboard scenario starts in."
- 2
- 3      def greet(name) do
- 4      │ "Hello, " <> name
- 5      end
+ ▌  project_search.ex
+ 16      │ │ {:ok, %{file: "lib/foo.ex", line: 42, col: 0, text: "defmodule Foo
+ 15
+ 14      │ │ iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café.led
+ 13      │ │ {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2024-
+ 12
+ 11      │ │ iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match")
 ╭ SPC Leader ──────────────────────────────────────────────────────────────────╮
 │ Groups        Often                      More                                │
 │ a Minga ›     SPC Find file in project   m   Filetype ›                      │
@@ -28,51 +28,52 @@
 │                                          9   Tab 9                           │
 │                                          ;   Eval expression                 │
 ╰────────────────────────────────────────────────────────── ⌫ back  esc close ─╯
-  NORMAL  storyboard.ex                                          SPC Elixir 1:1
+  NORMAL  project_search.ex                                   SPC Elixir 294:22
 ## styles (row start-end fg bg attrs)
 0 0-0 #c6d0f5 #303446 -
 0 1-1 #8caaee #303446 bold
 0 2-79 #c6d0f5 #303446 -
-1 0-3 #babbf1 #414559 bold
-1 4-4 #949cbb #414559 bold
-1 5-5 #c6d0f5 #303446 -
-1 6-14 #ca9ee6 #303446 bold
-1 15-15 #c6d0f5 #414559 -
-1 16-25 #e5c890 #303446 -
-1 26-26 #c6d0f5 #414559 -
-1 27-28 #ca9ee6 #303446 bold
-1 29-79 #c6d0f5 #303446 -
-2 0-4 #949cbb #303446 -
-2 5-7 #c6d0f5 #303446 -
-2 8-17 #949cbb #303446 italic
-2 18-18 #ef9f76 #303446 -
-2 19-69 #949cbb #303446 italic
-2 70-79 #c6d0f5 #303446 -
-3 0-4 #949cbb #303446 -
-3 5-79 #c6d0f5 #303446 -
-4 0-4 #949cbb #303446 -
-4 5-7 #c6d0f5 #303446 -
-4 8-10 #ca9ee6 #303446 bold
-4 11-11 #c6d0f5 #303446 -
-4 12-16 #8caaee #303446 -
-4 17-17 #838ba7 #303446 -
-4 18-21 #c6d0f5 #303446 -
-4 22-22 #838ba7 #303446 -
-4 23-23 #c6d0f5 #303446 -
-4 24-25 #ca9ee6 #303446 bold
-4 26-79 #c6d0f5 #303446 -
-5 0-4 #949cbb #303446 -
-5 5-7 #c6d0f5 #303446 -
-5 8-8 #949cbb #303446 -
-5 9-9 #c6d0f5 #303446 -
-5 10-18 #a6d189 #303446 -
-5 19-19 #c6d0f5 #303446 -
-5 20-21 #99d1db #303446 -
-5 22-79 #c6d0f5 #303446 -
-6 0-4 #949cbb #303446 -
-6 5-7 #c6d0f5 #303446 -
-6 8-10 #ca9ee6 #303446 bold
-6 11-79 #c6d0f5 #303446 -
+1 0-5 #949cbb #303446 -
+1 6-6 #c6d0f5 #303446 -
+1 7-8 #949cbb #303446 italic
+1 9-9 #949cbb #303446 -
+1 10-10 #99d1db #303446 -
+1 11-11 #949cbb #303446 -
+1 12-12 #99d1db #303446 -
+1 13-78 #a6d189 #303446 -
+1 79-79 #949cbb #303446 -
+2 0-5 #949cbb #303446 -
+2 6-78 #c6d0f5 #303446 -
+2 79-79 #949cbb #303446 -
+3 0-5 #949cbb #303446 -
+3 6-6 #c6d0f5 #303446 -
+3 7-8 #949cbb #303446 italic
+3 9-9 #949cbb #303446 -
+3 10-10 #a6d189 #303446 -
+3 11-11 #949cbb #303446 -
+3 12-78 #a6d189 #303446 -
+3 79-79 #949cbb #303446 -
+4 0-5 #949cbb #303446 -
+4 6-6 #c6d0f5 #303446 -
+4 7-8 #949cbb #303446 italic
+4 9-9 #949cbb #303446 -
+4 10-10 #99d1db #303446 -
+4 11-11 #949cbb #303446 -
+4 12-12 #99d1db #303446 -
+4 13-78 #a6d189 #303446 -
+4 79-79 #949cbb #303446 -
+5 0-5 #949cbb #303446 -
+5 6-78 #c6d0f5 #303446 -
+5 79-79 #949cbb #303446 -
+6 0-5 #949cbb #303446 -
+6 6-6 #c6d0f5 #303446 -
+6 7-8 #949cbb #303446 italic
+6 9-9 #949cbb #303446 -
+6 10-10 #a6d189 #303446 -
+6 11-11 #949cbb #303446 -
+6 12-75 #a6d189 #303446 -
+6 76-78 #c6d0f5 #303446 -
+6 79-79 #949cbb #303446 -
 7 0-0 #838ba7 #414559 -
 7 1-1 #c6d0f5 #414559 -
 7 2-4 #8caaee #414559 -
@@ -223,6 +224,6 @@
 23 1-1 #c6d0f5 #8caaee -
 23 2-7 #303446 #8caaee bold
 23 8-8 #c6d0f5 #8caaee -
-23 9-64 #c6d0f5 #292c3c -
-23 65-67 #949cbb #292c3c -
-23 68-79 #c6d0f5 #292c3c -
+23 9-61 #c6d0f5 #292c3c -
+23 62-64 #949cbb #292c3c -
+23 65-79 #c6d0f5 #292c3c -

@@ -2,29 +2,29 @@
 # Cursor: (37, 14) beam
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex]
-01│    1 defmodule Storyboard do
-02│    1   @moduledoc "A small file every storyboard scenario starts in."
-03│    2
-04│    3   def greet(name) do
-05│    4     "Hello, " <> name
-06│    5   end
-07│    6 end
-08│    7
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│      ~
-22│      ~
+00│[project_search.ex]
+01│    16       {:ok, %{file: "lib/foo.ex", line: 42, col: 0, text: "defmodule Foo"}}
+02│    15
+03│    14       iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café.ledger:7:2024-03-01 * Café Crème, Kyoto 東京駅
+04│    13       {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2024-03-01 * Café Crème, Kyoto 東京駅 ☕ 🎉 ; reimb
+05│    12
+06│    11       iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match")
+07│    10       :skip
+08│     9   """
+09│     8   @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip
+10│     7   def parse_grep_line(line) do
+11│     6     case String.split(line, ":", parts: 3) do
+12│     5       [file, line_str, text] ->
+13│     4         case Integer.parse(line_str) do
+14│     3           {line_num, _} ->
+15│     2             {:ok,
+16│     1              %{
+17│   294                file: normalize_path(file),
+18│     1                line: line_num,
+19│     2                col: 0,
+20│     3                text: String.trim_trailing(text, "\n")
+21│     4              }}
+22│     5
 23│
 24│
 25│
@@ -38,6 +38,6 @@
 33│
 34│
 35│
-36│NORMAL storyboard.ex 1:1/8
+36│NORMAL project_search.ex 294:22/408
 37│
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

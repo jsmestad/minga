@@ -3,15 +3,15 @@
 # frontend: tui
 # theme: catppuccin_latte
 # size: 80x24
-# cursor: 1,6
+# cursor: 17,28
 ## text
- ▌  storyboard.ex
- 1  ▾ defmodule Storyboard do
- 1      @moduledoc "A small file every storyboard scenario starts in."
- 2
- 3      def greet(name) do
- 4      │ "Hello, " <> name
- 5      end
+ ▌  project_search.ex
+ 16      │ │ {:ok, %{file: "lib/foo.ex", line: 42, col: 0, text: "defmodule Foo
+ 15
+ 14      │ │ iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café.led
+ 13      │ │ {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2024-
+ 12
+ 11      │ │ iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match")
 ╭ SPC Leader ──────────────────────────────────────────────────────────────────╮
 │ Groups        Often                      More                                │
 │ a Minga ›     SPC Find file in project   m   Filetype ›                      │
@@ -28,51 +28,52 @@
 │                                          9   Tab 9                           │
 │                                          ;   Eval expression                 │
 ╰────────────────────────────────────────────────────────── ⌫ back  esc close ─╯
-  NORMAL  storyboard.ex                                          SPC Elixir 1:1
+  NORMAL  project_search.ex                                   SPC Elixir 294:22
 ## styles (row start-end fg bg attrs)
 0 0-0 #4c4f69 #eff1f5 -
 0 1-1 #1e66f5 #eff1f5 bold
 0 2-79 #4c4f69 #eff1f5 -
-1 0-3 #1650c0 #ccd0da bold
-1 4-4 #5c5f77 #ccd0da bold
-1 5-5 #4c4f69 #eff1f5 -
-1 6-14 #8839ef #eff1f5 bold
-1 15-15 #4c4f69 #ccd0da -
-1 16-25 #df8e1d #eff1f5 -
-1 26-26 #4c4f69 #ccd0da -
-1 27-28 #8839ef #eff1f5 bold
-1 29-79 #4c4f69 #eff1f5 -
-2 0-4 #5c5f77 #eff1f5 -
-2 5-7 #4c4f69 #eff1f5 -
-2 8-17 #7c7f93 #eff1f5 italic
-2 18-18 #fe640b #eff1f5 -
-2 19-69 #7c7f93 #eff1f5 italic
-2 70-79 #4c4f69 #eff1f5 -
-3 0-4 #5c5f77 #eff1f5 -
-3 5-79 #4c4f69 #eff1f5 -
-4 0-4 #5c5f77 #eff1f5 -
-4 5-7 #4c4f69 #eff1f5 -
-4 8-10 #8839ef #eff1f5 bold
-4 11-11 #4c4f69 #eff1f5 -
-4 12-16 #1e66f5 #eff1f5 -
-4 17-17 #8c8fa1 #eff1f5 -
-4 18-21 #4c4f69 #eff1f5 -
-4 22-22 #8c8fa1 #eff1f5 -
-4 23-23 #4c4f69 #eff1f5 -
-4 24-25 #8839ef #eff1f5 bold
-4 26-79 #4c4f69 #eff1f5 -
-5 0-4 #5c5f77 #eff1f5 -
-5 5-7 #4c4f69 #eff1f5 -
-5 8-8 #5c5f77 #eff1f5 -
-5 9-9 #4c4f69 #eff1f5 -
-5 10-18 #40a02b #eff1f5 -
-5 19-19 #4c4f69 #eff1f5 -
-5 20-21 #04a5e5 #eff1f5 -
-5 22-79 #4c4f69 #eff1f5 -
-6 0-4 #5c5f77 #eff1f5 -
-6 5-7 #4c4f69 #eff1f5 -
-6 8-10 #8839ef #eff1f5 bold
-6 11-79 #4c4f69 #eff1f5 -
+1 0-5 #5c5f77 #eff1f5 -
+1 6-6 #4c4f69 #eff1f5 -
+1 7-8 #7c7f93 #eff1f5 italic
+1 9-9 #5c5f77 #eff1f5 -
+1 10-10 #04a5e5 #eff1f5 -
+1 11-11 #5c5f77 #eff1f5 -
+1 12-12 #04a5e5 #eff1f5 -
+1 13-78 #40a02b #eff1f5 -
+1 79-79 #5c5f77 #eff1f5 -
+2 0-5 #5c5f77 #eff1f5 -
+2 6-78 #4c4f69 #eff1f5 -
+2 79-79 #5c5f77 #eff1f5 -
+3 0-5 #5c5f77 #eff1f5 -
+3 6-6 #4c4f69 #eff1f5 -
+3 7-8 #7c7f93 #eff1f5 italic
+3 9-9 #5c5f77 #eff1f5 -
+3 10-10 #40a02b #eff1f5 -
+3 11-11 #5c5f77 #eff1f5 -
+3 12-78 #40a02b #eff1f5 -
+3 79-79 #5c5f77 #eff1f5 -
+4 0-5 #5c5f77 #eff1f5 -
+4 6-6 #4c4f69 #eff1f5 -
+4 7-8 #7c7f93 #eff1f5 italic
+4 9-9 #5c5f77 #eff1f5 -
+4 10-10 #04a5e5 #eff1f5 -
+4 11-11 #5c5f77 #eff1f5 -
+4 12-12 #04a5e5 #eff1f5 -
+4 13-78 #40a02b #eff1f5 -
+4 79-79 #5c5f77 #eff1f5 -
+5 0-5 #5c5f77 #eff1f5 -
+5 6-78 #4c4f69 #eff1f5 -
+5 79-79 #5c5f77 #eff1f5 -
+6 0-5 #5c5f77 #eff1f5 -
+6 6-6 #4c4f69 #eff1f5 -
+6 7-8 #7c7f93 #eff1f5 italic
+6 9-9 #5c5f77 #eff1f5 -
+6 10-10 #40a02b #eff1f5 -
+6 11-11 #5c5f77 #eff1f5 -
+6 12-75 #40a02b #eff1f5 -
+6 76-78 #4c4f69 #eff1f5 -
+6 79-79 #5c5f77 #eff1f5 -
 7 0-0 #7c7f93 #ccd0da -
 7 1-1 #4c4f69 #ccd0da -
 7 2-4 #1e66f5 #ccd0da -
@@ -223,6 +224,6 @@
 23 1-1 #4c4f69 #1650c0 -
 23 2-7 #eff1f5 #1650c0 bold
 23 8-8 #4c4f69 #1650c0 -
-23 9-64 #4c4f69 #e6e9ef -
-23 65-67 #5c5f77 #e6e9ef -
-23 68-79 #4c4f69 #e6e9ef -
+23 9-61 #4c4f69 #e6e9ef -
+23 62-64 #5c5f77 #e6e9ef -
+23 65-79 #4c4f69 #e6e9ef -

@@ -12,23 +12,19 @@
       "macos-catppuccin_latte-1440.json": "e4ddf114b60a931ab6d47743f9fedc6122fc2e2021b93910498d7c07b871a3c9"
     }
   },
-  "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal progress line no longer ends in a dangling ' / ' separator when an agent has no activity text; macOS draws its progress as separate views and never had the separator"
-  },
   "scenario": "edit.working",
   "tui": {
-    "commit": "bf7e01b60c5c38374c2f7da7334efec0fe9c14d7",
+    "commit": "3ec381bfc428d7a343f32072bb4e8f57828c565d-dirty",
     "files": {
-      "tui-astrodark-120x40.txt": "bb885a742d9da1c6896a4baaede9b56cd4010841a1ca6d7fce04d25ffc210644",
-      "tui-astrodark-150x38.txt": "0f0e51449cea8552251f7f6b740bfa6dff89459be619542fcc492916586912cb",
-      "tui-astrodark-80x24.txt": "7b6d8cdbaabebabdba3cb1c8a3503df38f44dce1d36bad761bfd728a29ccca04",
-      "tui-catppuccin_frappe-120x40.txt": "d7aca98fa3bb71506e164b867a0de4c453b57ac58adf867f5b4673e4fc86d338",
-      "tui-catppuccin_frappe-150x38.txt": "dfb548d160b747480388484d756cfad5e495ec2695971dd4d77c28bcda2f0f2d",
-      "tui-catppuccin_frappe-80x24.txt": "814f1812989b2cf3464b4d00fc6b91d779d1771175fc722e16e100f40010b7da",
-      "tui-catppuccin_latte-120x40.txt": "4ddcf39a7a816545d95e7b954f0a7f257d02aaba0ceea26200e46dec2cdad8d7",
-      "tui-catppuccin_latte-150x38.txt": "fca036b268aeaa9819bf06bfa6f42c8401fecd0d81a5c323576a9a144d44ea22",
-      "tui-catppuccin_latte-80x24.txt": "b5d04e84d5a49208bed2dd3791cc4c58da156b92a0f76cb0d566154f4f00e0d1"
+      "tui-astrodark-120x40.txt": "8b6b68ae390086ecd3896125f62e1f064747cf766906788ff0855ff61208f6d7",
+      "tui-astrodark-150x38.txt": "433f900c0c0190c2c94d18a3ecb7fb37249985bd3058189157308f7fbeda2a0a",
+      "tui-astrodark-80x24.txt": "664a1f2aa4104b43f7a184018d84fa07732f611fe463b1f263739be5cf517f7e",
+      "tui-catppuccin_frappe-120x40.txt": "463b019e3f8818f1c1e82645a04e1f9efd2a9ad11fac3b80c7bca7aed54ea0e9",
+      "tui-catppuccin_frappe-150x38.txt": "78edffafb06d25a7ddfa8057540b619536e9865dd6ac31dc05fd8308e9d943ab",
+      "tui-catppuccin_frappe-80x24.txt": "28b6699e34b76e5c29559432e22f847eeeb0af3c12ced891ac2c6ccc8112604b",
+      "tui-catppuccin_latte-120x40.txt": "63196fa23304a4dcfd2a3ee72a2987b206347c8ab28c140fb10eaf08a3ec89cf",
+      "tui-catppuccin_latte-150x38.txt": "dd3c3a01cda09655b916fde57b2e55cb0733ee81492e7488b489f63fe9fe30c7",
+      "tui-catppuccin_latte-80x24.txt": "ef2d1c14bfaffae86a186638d059ea3d65b8b677a0688b482c4891e91afed08b"
     }
   }
 }

@@ -1,28 +1,28 @@
 # Screen: 80x23
-# Cursor: (3, 17) block
+# Cursor: (17, 22) block
 # Mode: normal
 ────────────────────────────────────────────────────────────────────────────────
-00│[storyboard.ex]
-01│    2 defmodule Example do
-02│    1   def load do
-03│!   3     name = fetch(:missing)  Expert: Undefined function fetch/1
-04│!   1     size = 1
-05│    2     name
-06│    3   end
-07│    4 end
-08│    5
-09│      ~
-10│      ~
-11│      ~
-12│      ~
-13│      ~
-14│      ~
-15│      ~
-16│      ~
-17│      ~
-18│      ~
-19│      ~
-20│      ~
-21│NORMAL storyboard.ex 3:12/8
+00│[project_search.ex]
+01│    16       iex> Ledger.Search.ProjectSearch.parse_grep_line("journal/café.ledg
+02│    15       {:ok, %{file: "journal/café.ledger", line: 7, col: 0, text: "2024-0
+03│    14
+04│    13       iex> Ledger.Search.ProjectSearch.parse_grep_line("not a match")
+05│    12       :skip
+06│    11   """
+07│    10   @spec parse_grep_line(String.t()) :: {:ok, match()} | :skip
+08│     9   def parse_grep_line(line) do
+09│     8     case String.split(line, ":", parts: 3) do
+10│     7       [file, line_str, text] ->
+11│     6         case Integer.parse(line_str) do
+12│     5           {line_num, _} ->
+13│     4             {:ok,
+14│     3              %{
+15│     2                file: normalize_path(file),
+16│     1                line: line_num,
+17│!  296                col: 0,  Expert: The pattern %{col: 0} can never match the
+18│     1                text: String.trim_trailing(text, "\n")
+19│     2              }}
+20│     3
+21│NORMAL project_search.ex 296:16/408
 22│
 ────────────────────────────────────────────────────────────────────────────────

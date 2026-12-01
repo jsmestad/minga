@@ -5,7 +5,7 @@
 # size: 120x40
 # cursor: 1,6
 ## text
-  storyboard.ex   ▌  *file-list*
+  project_search.ex   ▌  *file-list*
  1    lib/retry_1.ex
  1    lib/retry_2.ex
  2    lib/retry_3.ex
@@ -46,10 +46,10 @@
       ~
   NORMAL  *file-list* [RO]                            12 results · Find file: retry                            Text 1:1
 ## styles (row start-end fg bg attrs)
-0 0-16 #adb0bb #111317 -
-0 17-18 #adb0bb #1a1d23 -
-0 19-19 #50a4e9 #1a1d23 bold
-0 20-119 #adb0bb #1a1d23 -
+0 0-20 #adb0bb #111317 -
+0 21-22 #adb0bb #1a1d23 -
+0 23-23 #50a4e9 #1a1d23 bold
+0 24-119 #adb0bb #1a1d23 -
 1 0-4 #adb0bb #1e222a bold
 1 5-5 #adb0bb #1a1d23 -
 1 6-19 #adb0bb #1e222a -

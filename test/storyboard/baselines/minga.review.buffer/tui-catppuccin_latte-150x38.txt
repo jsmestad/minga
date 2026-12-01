@@ -5,43 +5,43 @@
 # size: 150x38
 # cursor: 8,6
 ## text
- ▌  storyboard.ex
- 7    Clarify the plan limit message                                      │ 3    defmodule UsageLimit do
- 6    Starting · 1 file                                                   │ 2   ▚  def label, do: "Your plan limit applies"
- 5    y Keep  n Reject  = Diff  Y Keep all                                │ 1   ▐  def window, do: 45
- 4    ]h Next  [h Previous  ↩ Go to  q Close                              │ 4   ▐  def retry?, do: true
- 3                                                                        │ 1    end
- 2    Unreviewed                                                          │ 2
- 1      lib/storyboard.ex                                                 │      ~
- 8      › Change at 2:19                                                  │      ~
- 1      │ Change at 3:19                                                  │      ~
- 2      │ Change at 4:19                                                  │      ~
- 3                                                                        │      ~
- 4    Kept                                                                │      ~
- 5                                                                        │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
-      ~                                                                   │      ~
+ ▌  project_search.ex
+ 7    Clarify the plan limit message                                      │261    defmodule Ledger.Search.ProjectSearch do                           ▐
+ 6    Starting · 1 file                                                   │260      @moduledoc """                                                   ▐
+ 5    y Keep  n Reject  = Diff  Y Keep all                                │259      Searches across project files using `ripgrep` or `grep`.         ▐
+ 4    ]h Next  [h Previous  ↩ Go to  q Close                              │258
+ 3                                                                        │257      Shells out to the fastest available tool and parses its output, l
+ 2    Unreviewed                                                          │256      into a flat list of match results.
+ 1      lib/ledger/search/project_search.ex                               │255
+ 8      › Change at 260:18                                                │254      The subprocess is driven through an Erlang `Port` in `{:line, _}`
+ 1      │ Change at 261:17                                                │253      is collected and parsed incrementally. The result cap is enforced
+ 2      │ Change at 262:50                                                │252      collecting: once #{10_000} matches have been gathered the port is
+ 3                                                                        │251      terminates the still-running scan instead of letting it walk the
+ 4    Kept                                                                │250      buffer megabytes of output we would only throw away. This keeps m
+ 5                                                                        │249      bounded on large repositories, where `rg`/`grep` can otherwise em
+      ~                                                                   │248      the cap.
+      ~                                                                   │247
+      ~                                                                   │246      This is line collection, not a streaming JSON Port protocol; stru
+      ~                                                                   │245      of `rg --json` results into the picker as they arrive is a separa
+      ~                                                                   │244
+      ~                                                                   │243      ## Flags after `--`
+      ~                                                                   │242
+      ~                                                                   │241      Text after ` -- ` is ripgrep options, not part of the pattern. Fo
+      ~                                                                   │240
+      ~                                                                   │239      Ledger does not load `RIPGREP_CONFIG_PATH` because it owns the re
+      ~                                                                   │238
+      ~                                                                   │237      ## Tool preference
+      ~                                                                   │236
+      ~                                                                   │235      1. `rg` (ripgrep) — preferred, fast, respects `.gitignore`, JSON
+      ~                                                                   │234      2. `grep -rn` — universally available fallback, slower, no column
+      ~                                                                   │233      """
+      ~                                                                   │232
+      ~                                                                   │231      alias Ledger.Workspace.Root
+      ~                                                                   │230
+      ~                                                                   │229      @max_results 10_000
+      ~                                                                   │228
+      ~                                                                   │227      # Upper bound on subprocess wall-clock time. A pathological scan
+      ~                                                                   │226      # reaches the cap (e.g. a huge tree with few matches) still retur
   NORMAL  *minga-review* [RO]                                                                                                                Text 8:1
 ## styles (row start-end fg bg attrs)
 0 0-0 #4c4f69 #eff1f5 -
@@ -50,171 +50,277 @@
 1 0-4 #5c5f77 #eff1f5 -
 1 5-73 #4c4f69 #eff1f5 -
 1 74-74 #7c7f93 #eff1f5 -
-1 75-79 #5c5f77 #eff1f5 -
-1 80-80 #4c4f69 #eff1f5 -
-1 81-89 #8839ef #eff1f5 bold
-1 90-90 #4c4f69 #eff1f5 -
-1 91-100 #df8e1d #eff1f5 -
-1 101-101 #4c4f69 #eff1f5 -
-1 102-103 #8839ef #eff1f5 bold
-1 104-149 #4c4f69 #eff1f5 -
+1 75-80 #5c5f77 #eff1f5 -
+1 81-81 #4c4f69 #eff1f5 -
+1 82-90 #8839ef #eff1f5 bold
+1 91-91 #4c4f69 #eff1f5 -
+1 92-118 #df8e1d #eff1f5 -
+1 119-119 #4c4f69 #eff1f5 -
+1 120-121 #8839ef #eff1f5 bold
+1 122-148 #4c4f69 #eff1f5 -
+1 149-149 #8c8fa1 #eff1f5 -
 2 0-4 #5c5f77 #eff1f5 -
 2 5-73 #4c4f69 #eff1f5 -
 2 74-74 #7c7f93 #eff1f5 -
-2 75-79 #5c5f77 #eff1f5 -
-2 80-80 #8839ef #d5c3f4 -
-2 81-82 #4c4f69 #eff1f5 -
-2 83-85 #8839ef #eff1f5 bold
-2 86-86 #4c4f69 #eff1f5 -
-2 87-91 #1e66f5 #eff1f5 -
-2 92-92 #8c8fa1 #eff1f5 -
-2 93-93 #4c4f69 #eff1f5 -
-2 94-97 #d20f39 #eff1f5 -
-2 98-122 #40a02b #eff1f5 -
-2 123-149 #4c4f69 #eff1f5 -
+2 75-80 #5c5f77 #eff1f5 -
+2 81-83 #4c4f69 #eff1f5 -
+2 84-93 #7c7f93 #eff1f5 italic
+2 94-94 #fe640b #eff1f5 -
+2 95-97 #7c7f93 #eff1f5 italic
+2 98-148 #4c4f69 #eff1f5 -
+2 149-149 #8c8fa1 #eff1f5 -
 3 0-4 #5c5f77 #eff1f5 -
 3 5-73 #4c4f69 #eff1f5 -
 3 74-74 #7c7f93 #eff1f5 -
-3 75-79 #5c5f77 #eff1f5 -
-3 80-80 #8839ef #d5c3f4 -
-3 81-82 #4c4f69 #eff1f5 -
-3 83-85 #8839ef #eff1f5 bold
-3 86-86 #4c4f69 #eff1f5 -
-3 87-92 #1e66f5 #eff1f5 -
-3 93-93 #8c8fa1 #eff1f5 -
-3 94-94 #4c4f69 #eff1f5 -
-3 95-98 #d20f39 #eff1f5 -
-3 99-100 #fe640b #eff1f5 -
-3 101-149 #4c4f69 #eff1f5 -
+3 75-80 #5c5f77 #eff1f5 -
+3 81-81 #4c4f69 #eff1f5 -
+3 82-119 #7c7f93 #eff1f5 italic
+3 120-128 #40a02b #eff1f5 -
+3 129-132 #7c7f93 #eff1f5 italic
+3 133-138 #40a02b #eff1f5 -
+3 139-139 #7c7f93 #eff1f5 italic
+3 140-148 #4c4f69 #eff1f5 -
+3 149-149 #8c8fa1 #eff1f5 -
 4 0-4 #5c5f77 #eff1f5 -
 4 5-73 #4c4f69 #eff1f5 -
 4 74-74 #7c7f93 #eff1f5 -
-4 75-79 #1650c0 #eff1f5 bold
-4 80-80 #8839ef #d5c3f4 -
-4 81-82 #4c4f69 #eff1f5 -
-4 83-85 #8839ef #eff1f5 bold
-4 86-86 #4c4f69 #eff1f5 -
-4 87-92 #1e66f5 #eff1f5 -
-4 93-93 #8c8fa1 #eff1f5 -
-4 94-94 #4c4f69 #eff1f5 -
-4 95-98 #d20f39 #eff1f5 -
-4 99-102 #fe640b #eff1f5 bold
-4 103-149 #4c4f69 #eff1f5 -
+4 75-80 #5c5f77 #eff1f5 -
+4 81-148 #4c4f69 #eff1f5 -
+4 149-149 #5c5f77 #eff1f5 -
 5 0-4 #5c5f77 #eff1f5 -
 5 5-73 #4c4f69 #eff1f5 -
 5 74-74 #7c7f93 #eff1f5 -
-5 75-79 #5c5f77 #eff1f5 -
-5 80-80 #4c4f69 #eff1f5 -
-5 81-83 #8839ef #eff1f5 bold
-5 84-149 #4c4f69 #eff1f5 -
+5 75-80 #5c5f77 #eff1f5 -
+5 81-81 #4c4f69 #eff1f5 -
+5 82-148 #7c7f93 #eff1f5 italic
+5 149-149 #5c5f77 #eff1f5 -
 6 0-4 #5c5f77 #eff1f5 -
 6 5-73 #4c4f69 #eff1f5 -
 6 74-74 #7c7f93 #eff1f5 -
-6 75-79 #5c5f77 #eff1f5 -
-6 80-149 #4c4f69 #eff1f5 -
+6 75-80 #5c5f77 #eff1f5 -
+6 81-81 #4c4f69 #eff1f5 -
+6 82-117 #7c7f93 #eff1f5 italic
+6 118-148 #4c4f69 #eff1f5 -
+6 149-149 #5c5f77 #eff1f5 -
 7 0-4 #5c5f77 #eff1f5 -
 7 5-73 #4c4f69 #eff1f5 -
 7 74-74 #7c7f93 #eff1f5 -
-7 75-149 #5c5f77 #eff1f5 -
+7 75-80 #5c5f77 #eff1f5 -
+7 81-148 #4c4f69 #eff1f5 -
+7 149-149 #5c5f77 #eff1f5 -
 8 0-4 #1650c0 #ccd0da bold
 8 5-5 #4c4f69 #eff1f5 -
-8 6-23 #4c4f69 #ccd0da -
-8 24-73 #4c4f69 #eff1f5 -
+8 6-25 #4c4f69 #ccd0da -
+8 26-73 #4c4f69 #eff1f5 -
 8 74-74 #7c7f93 #eff1f5 -
-8 75-149 #5c5f77 #eff1f5 -
+8 75-80 #5c5f77 #eff1f5 -
+8 81-81 #4c4f69 #eff1f5 -
+8 82-126 #7c7f93 #eff1f5 italic
+8 127-132 #40a02b #eff1f5 -
+8 133-136 #7c7f93 #eff1f5 italic
+8 137-148 #40a02b #eff1f5 -
+8 149-149 #5c5f77 #eff1f5 -
 9 0-4 #5c5f77 #eff1f5 -
 9 5-7 #4c4f69 #eff1f5 -
 9 8-8 #5c5f77 #eff1f5 -
 9 9-73 #4c4f69 #eff1f5 -
 9 74-74 #7c7f93 #eff1f5 -
-9 75-149 #5c5f77 #eff1f5 -
+9 75-80 #5c5f77 #eff1f5 -
+9 81-81 #4c4f69 #eff1f5 -
+9 82-148 #7c7f93 #eff1f5 italic
+9 149-149 #5c5f77 #eff1f5 -
 10 0-4 #5c5f77 #eff1f5 -
 10 5-7 #4c4f69 #eff1f5 -
 10 8-8 #5c5f77 #eff1f5 -
 10 9-73 #4c4f69 #eff1f5 -
 10 74-74 #7c7f93 #eff1f5 -
-10 75-149 #5c5f77 #eff1f5 -
+10 75-80 #5c5f77 #eff1f5 -
+10 81-81 #4c4f69 #eff1f5 -
+10 82-100 #7c7f93 #eff1f5 italic
+10 101-109 #fe640b #eff1f5 -
+10 110-148 #7c7f93 #eff1f5 italic
+10 149-149 #5c5f77 #eff1f5 -
 11 0-4 #5c5f77 #eff1f5 -
 11 5-73 #4c4f69 #eff1f5 -
 11 74-74 #7c7f93 #eff1f5 -
-11 75-149 #5c5f77 #eff1f5 -
+11 75-80 #5c5f77 #eff1f5 -
+11 81-81 #4c4f69 #eff1f5 -
+11 82-148 #7c7f93 #eff1f5 italic
+11 149-149 #5c5f77 #eff1f5 -
 12 0-4 #5c5f77 #eff1f5 -
 12 5-73 #4c4f69 #eff1f5 -
 12 74-74 #7c7f93 #eff1f5 -
-12 75-149 #5c5f77 #eff1f5 -
+12 75-80 #5c5f77 #eff1f5 -
+12 81-81 #4c4f69 #eff1f5 -
+12 82-148 #7c7f93 #eff1f5 italic
+12 149-149 #5c5f77 #eff1f5 -
 13 0-4 #5c5f77 #eff1f5 -
 13 5-73 #4c4f69 #eff1f5 -
 13 74-74 #7c7f93 #eff1f5 -
-13 75-149 #5c5f77 #eff1f5 -
+13 75-80 #5c5f77 #eff1f5 -
+13 81-81 #4c4f69 #eff1f5 -
+13 82-120 #7c7f93 #eff1f5 italic
+13 121-124 #40a02b #eff1f5 -
+13 125-125 #7c7f93 #eff1f5 italic
+13 126-131 #40a02b #eff1f5 -
+13 132-148 #7c7f93 #eff1f5 italic
+13 149-149 #5c5f77 #eff1f5 -
 14 0-73 #5c5f77 #eff1f5 -
 14 74-74 #7c7f93 #eff1f5 -
-14 75-149 #5c5f77 #eff1f5 -
+14 75-80 #5c5f77 #eff1f5 -
+14 81-81 #4c4f69 #eff1f5 -
+14 82-91 #7c7f93 #eff1f5 italic
+14 92-148 #4c4f69 #eff1f5 -
+14 149-149 #5c5f77 #eff1f5 -
 15 0-73 #5c5f77 #eff1f5 -
 15 74-74 #7c7f93 #eff1f5 -
-15 75-149 #5c5f77 #eff1f5 -
+15 75-80 #5c5f77 #eff1f5 -
+15 81-148 #4c4f69 #eff1f5 -
+15 149-149 #5c5f77 #eff1f5 -
 16 0-73 #5c5f77 #eff1f5 -
 16 74-74 #7c7f93 #eff1f5 -
-16 75-149 #5c5f77 #eff1f5 -
+16 75-80 #5c5f77 #eff1f5 -
+16 81-81 #4c4f69 #eff1f5 -
+16 82-148 #7c7f93 #eff1f5 italic
+16 149-149 #5c5f77 #eff1f5 -
 17 0-73 #5c5f77 #eff1f5 -
 17 74-74 #7c7f93 #eff1f5 -
-17 75-149 #5c5f77 #eff1f5 -
+17 75-80 #5c5f77 #eff1f5 -
+17 81-81 #4c4f69 #eff1f5 -
+17 82-86 #7c7f93 #eff1f5 italic
+17 87-97 #40a02b #eff1f5 -
+17 98-148 #7c7f93 #eff1f5 italic
+17 149-149 #5c5f77 #eff1f5 -
 18 0-73 #5c5f77 #eff1f5 -
 18 74-74 #7c7f93 #eff1f5 -
-18 75-149 #5c5f77 #eff1f5 -
+18 75-80 #5c5f77 #eff1f5 -
+18 81-148 #4c4f69 #eff1f5 -
+18 149-149 #5c5f77 #eff1f5 -
 19 0-73 #5c5f77 #eff1f5 -
 19 74-74 #7c7f93 #eff1f5 -
-19 75-149 #5c5f77 #eff1f5 -
+19 75-80 #5c5f77 #eff1f5 -
+19 81-81 #4c4f69 #eff1f5 -
+19 82-83 #7c7f93 #eff1f5 italic
+19 84-98 #fe640b #eff1f5 bold
+19 99-102 #40a02b #eff1f5 -
+19 103-148 #4c4f69 #eff1f5 -
+19 149-149 #5c5f77 #eff1f5 -
 20 0-73 #5c5f77 #eff1f5 -
 20 74-74 #7c7f93 #eff1f5 -
-20 75-149 #5c5f77 #eff1f5 -
+20 75-80 #5c5f77 #eff1f5 -
+20 81-148 #4c4f69 #eff1f5 -
+20 149-149 #5c5f77 #eff1f5 -
 21 0-73 #5c5f77 #eff1f5 -
 21 74-74 #7c7f93 #eff1f5 -
-21 75-149 #5c5f77 #eff1f5 -
+21 75-80 #5c5f77 #eff1f5 -
+21 81-81 #4c4f69 #eff1f5 -
+21 82-94 #7c7f93 #eff1f5 italic
+21 95-100 #40a02b #eff1f5 -
+21 101-148 #7c7f93 #eff1f5 italic
+21 149-149 #5c5f77 #eff1f5 -
 22 0-73 #5c5f77 #eff1f5 -
 22 74-74 #7c7f93 #eff1f5 -
-22 75-149 #5c5f77 #eff1f5 -
+22 75-80 #5c5f77 #eff1f5 -
+22 81-148 #4c4f69 #eff1f5 -
+22 149-149 #5c5f77 #eff1f5 -
 23 0-73 #5c5f77 #eff1f5 -
 23 74-74 #7c7f93 #eff1f5 -
-23 75-149 #5c5f77 #eff1f5 -
+23 75-80 #5c5f77 #eff1f5 -
+23 81-81 #4c4f69 #eff1f5 -
+23 82-104 #7c7f93 #eff1f5 italic
+23 105-125 #40a02b #eff1f5 -
+23 126-148 #7c7f93 #eff1f5 italic
+23 149-149 #5c5f77 #eff1f5 -
 24 0-73 #5c5f77 #eff1f5 -
 24 74-74 #7c7f93 #eff1f5 -
-24 75-149 #5c5f77 #eff1f5 -
+24 75-80 #5c5f77 #eff1f5 -
+24 81-148 #4c4f69 #eff1f5 -
+24 149-149 #5c5f77 #eff1f5 -
 25 0-73 #5c5f77 #eff1f5 -
 25 74-74 #7c7f93 #eff1f5 -
-25 75-149 #5c5f77 #eff1f5 -
+25 75-80 #5c5f77 #eff1f5 -
+25 81-81 #4c4f69 #eff1f5 -
+25 82-83 #7c7f93 #eff1f5 italic
+25 84-101 #fe640b #eff1f5 bold
+25 102-148 #4c4f69 #eff1f5 -
+25 149-149 #5c5f77 #eff1f5 -
 26 0-73 #5c5f77 #eff1f5 -
 26 74-74 #7c7f93 #eff1f5 -
-26 75-149 #5c5f77 #eff1f5 -
+26 75-80 #5c5f77 #eff1f5 -
+26 81-148 #4c4f69 #eff1f5 -
+26 149-149 #5c5f77 #eff1f5 -
 27 0-73 #5c5f77 #eff1f5 -
 27 74-74 #7c7f93 #eff1f5 -
-27 75-149 #5c5f77 #eff1f5 -
+27 75-80 #5c5f77 #eff1f5 -
+27 81-81 #4c4f69 #eff1f5 -
+27 82-83 #7c7f93 #eff1f5 italic
+27 84-86 #d20f39 #eff1f5 -
+27 87-90 #40a02b #eff1f5 -
+27 91-129 #7c7f93 #eff1f5 italic
+27 130-141 #40a02b #eff1f5 -
+27 142-148 #7c7f93 #eff1f5 italic
+27 149-149 #5c5f77 #eff1f5 -
 28 0-73 #5c5f77 #eff1f5 -
 28 74-74 #7c7f93 #eff1f5 -
-28 75-149 #5c5f77 #eff1f5 -
+28 75-80 #5c5f77 #eff1f5 -
+28 81-81 #4c4f69 #eff1f5 -
+28 82-83 #7c7f93 #eff1f5 italic
+28 84-86 #d20f39 #eff1f5 -
+28 87-96 #40a02b #eff1f5 -
+28 97-148 #7c7f93 #eff1f5 italic
+28 149-149 #5c5f77 #eff1f5 -
 29 0-73 #5c5f77 #eff1f5 -
 29 74-74 #7c7f93 #eff1f5 -
-29 75-149 #5c5f77 #eff1f5 -
+29 75-80 #5c5f77 #eff1f5 -
+29 81-81 #4c4f69 #eff1f5 -
+29 82-86 #7c7f93 #eff1f5 italic
+29 87-148 #4c4f69 #eff1f5 -
+29 149-149 #5c5f77 #eff1f5 -
 30 0-73 #5c5f77 #eff1f5 -
 30 74-74 #7c7f93 #eff1f5 -
-30 75-149 #5c5f77 #eff1f5 -
+30 75-80 #5c5f77 #eff1f5 -
+30 81-148 #4c4f69 #eff1f5 -
+30 149-149 #5c5f77 #eff1f5 -
 31 0-73 #5c5f77 #eff1f5 -
 31 74-74 #7c7f93 #eff1f5 -
-31 75-149 #5c5f77 #eff1f5 -
+31 75-80 #5c5f77 #eff1f5 -
+31 81-83 #4c4f69 #eff1f5 -
+31 84-88 #8839ef #eff1f5 bold
+31 89-89 #4c4f69 #eff1f5 -
+31 90-110 #df8e1d #eff1f5 -
+31 111-148 #4c4f69 #eff1f5 -
+31 149-149 #5c5f77 #eff1f5 -
 32 0-73 #5c5f77 #eff1f5 -
 32 74-74 #7c7f93 #eff1f5 -
-32 75-149 #5c5f77 #eff1f5 -
+32 75-80 #5c5f77 #eff1f5 -
+32 81-148 #4c4f69 #eff1f5 -
+32 149-149 #5c5f77 #eff1f5 -
 33 0-73 #5c5f77 #eff1f5 -
 33 74-74 #7c7f93 #eff1f5 -
-33 75-149 #5c5f77 #eff1f5 -
+33 75-80 #5c5f77 #eff1f5 -
+33 81-83 #4c4f69 #eff1f5 -
+33 84-84 #fe640b #eff1f5 -
+33 85-95 #1e66f5 #eff1f5 -
+33 96-102 #fe640b #eff1f5 -
+33 103-148 #4c4f69 #eff1f5 -
+33 149-149 #5c5f77 #eff1f5 -
 34 0-73 #5c5f77 #eff1f5 -
 34 74-74 #7c7f93 #eff1f5 -
-34 75-149 #5c5f77 #eff1f5 -
+34 75-80 #5c5f77 #eff1f5 -
+34 81-148 #4c4f69 #eff1f5 -
+34 149-149 #5c5f77 #eff1f5 -
 35 0-73 #5c5f77 #eff1f5 -
 35 74-74 #7c7f93 #eff1f5 -
-35 75-149 #5c5f77 #eff1f5 -
+35 75-80 #5c5f77 #eff1f5 -
+35 81-83 #4c4f69 #eff1f5 -
+35 84-148 #7c7f93 #eff1f5 italic
+35 149-149 #5c5f77 #eff1f5 -
 36 0-73 #5c5f77 #eff1f5 -
 36 74-74 #7c7f93 #eff1f5 -
-36 75-149 #5c5f77 #eff1f5 -
+36 75-80 #5c5f77 #eff1f5 -
+36 81-83 #4c4f69 #eff1f5 -
+36 84-148 #7c7f93 #eff1f5 italic
+36 149-149 #5c5f77 #eff1f5 -
 37 0-0 #8c8fa1 #e6e9ef -
 37 1-1 #4c4f69 #1650c0 -
 37 2-7 #eff1f5 #1650c0 bold
