@@ -756,6 +756,17 @@ defmodule Minga.Buffer do
           {:ok, Document.position()} | :unavailable
   defdelegate move_to_review_unit(server, unit), to: BufferProcess
 
+  @doc "Moves to a still-pending unit in its exact local backing file and returns the placed cursor."
+  @spec move_to_local_review_unit(
+          t(),
+          Minga.Buffer.UndoHistory.review_location(),
+          String.t(),
+          timeout()
+        ) ::
+          {:ok, Document.position()}
+          | {:error, :review_source_unavailable | :review_source_timeout}
+  defdelegate move_to_local_review_unit(server, unit, path, timeout \\ 5_000), to: BufferProcess
+
   @doc "Requests Keep without waiting for Git or checkpoint publication."
   @spec request_keep(t(), BufferProcess.review_target()) :: :gen_server.request_id()
   defdelegate request_keep(server, target), to: BufferProcess
@@ -1039,6 +1050,10 @@ defmodule Minga.Buffer do
   @spec batch_decorations(t(), (Minga.Core.Decorations.t() -> Minga.Core.Decorations.t())) ::
           :ok
   defdelegate batch_decorations(server, fun), to: BufferProcess
+
+  @doc "Opens all buffer-owned decoration folds that would hide this line."
+  @spec open_decoration_folds_at(t(), non_neg_integer()) :: :ok
+  defdelegate open_decoration_folds_at(server, line), to: BufferProcess
 
   @doc "Replace buffer content and apply decorations in one atomic operation."
   @spec replace_content_with_decorations(t(), String.t(), function(), keyword()) :: :ok

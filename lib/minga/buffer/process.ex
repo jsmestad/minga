@@ -1515,6 +1515,25 @@ defmodule Minga.Buffer.Process do
           {:ok, Document.position()} | :unavailable
   def move_to_review_unit(server, unit), do: GenServer.call(server, {:move_to_review_unit, unit})
 
+  @doc "Checks local backing and places the live review unit before the call deadline."
+  @spec move_to_local_review_unit(
+          GenServer.server(),
+          UndoHistory.review_location(),
+          String.t(),
+          timeout()
+        ) ::
+          {:ok, Document.position()}
+          | {:error, :review_source_unavailable | :review_source_timeout}
+  def move_to_local_review_unit(server, unit, path, timeout) do
+    deadline =
+      if timeout == :infinity, do: :infinity, else: System.monotonic_time(:millisecond) + timeout
+
+    GenServer.call(server, {:move_to_local_review_unit, unit, path, deadline}, timeout)
+  catch
+    :exit, {:timeout, _call} -> {:error, :review_source_timeout}
+    :exit, _reason -> {:error, :review_source_unavailable}
+  end
+
   @doc "Requests Keep without blocking the caller on a Git read or checkpoint."
   @spec request_keep(GenServer.server(), review_target()) :: :gen_server.request_id()
   def request_keep(server, target),
@@ -1677,6 +1696,12 @@ defmodule Minga.Buffer.Process do
   @spec batch_decorations(GenServer.server(), (Decorations.t() -> Decorations.t())) :: :ok
   def batch_decorations(server, fun) when is_function(fun, 1) do
     GenServer.call(server, {:batch_decorations, fun})
+  end
+
+  @doc "Opens the shared decoration folds at the given buffer line."
+  @spec open_decoration_folds_at(GenServer.server(), non_neg_integer()) :: :ok
+  def open_decoration_folds_at(server, line) when is_integer(line) and line >= 0 do
+    GenServer.call(server, {:open_decoration_folds_at, line})
   end
 
   @doc """
@@ -2171,15 +2196,21 @@ defmodule Minga.Buffer.Process do
     {:reply, :ok, %{state | document: new_buf}}
   end
 
-  def handle_call({:move_to_review_unit, unit}, _from, state) do
-    case UndoHistory.locate_review_unit(state.undo_history, unit) do
-      {:ok, offset} ->
-        position = Position.from_point(state.document, offset)
-        document = Cursor.place(state.document, position)
-        {:reply, {:ok, position}, %{state | document: document}}
+  def handle_call({:move_to_review_unit, unit}, _from, state),
+    do: move_to_pending_review_unit(state, unit)
 
-      :unavailable ->
-        {:reply, :unavailable, state}
+  def handle_call({:move_to_local_review_unit, unit, path, deadline}, _from, state) do
+    with :ok <- review_move_before_deadline(deadline),
+         {:ok, position} <- review_unit_position(state, unit),
+         :ok <- validate_local_review_backing(state, path),
+         document = Cursor.place(state.document, position),
+         {line, _} = position = Document.cursor(document),
+         decorations = Decorations.open_fold_regions_at(state.decorations, line),
+         :ok <- review_move_before_deadline(deadline) do
+      {:reply, {:ok, position}, %{state | document: document, decorations: decorations}}
+    else
+      :unavailable -> {:reply, {:error, :review_source_unavailable}, state}
+      {:error, _} = error -> {:reply, error, state}
     end
   end
 
@@ -2887,23 +2918,12 @@ defmodule Minga.Buffer.Process do
     {:reply, state.storage, state}
   end
 
-  def handle_call(
-        {:validate_local_file_navigation, identity},
-        _from,
-        %BufState{storage: :local, buffer_type: :file, file_path: path} = state
-      )
-      when is_binary(path) do
-    with {:ok, ^identity} <- Minga.Project.Root.canonical_path(path),
-         {:ok, %File.Stat{type: :regular}} <- File.stat(identity),
-         {_, _} = visit <- registered_local_file_visit() do
-      {:reply, {:ok, path, visit}, state}
-    else
-      _missing_or_changed -> {:reply, {:error, :file_changed}, state}
+  def handle_call({:validate_local_file_navigation, identity}, _from, state) do
+    case local_file_navigation(state) do
+      {:ok, ^identity, path, visit} -> {:reply, {:ok, path, visit}, state}
+      _ -> {:reply, {:error, :file_changed}, state}
     end
   end
-
-  def handle_call({:validate_local_file_navigation, _identity}, _from, state),
-    do: {:reply, {:error, :file_changed}, state}
 
   def handle_call(:unlisted?, _from, state) do
     {:reply, state.unlisted, state}
@@ -3318,6 +3338,11 @@ defmodule Minga.Buffer.Process do
   def handle_call({:batch_decorations, fun}, _from, state) do
     decs = Decorations.batch(state.decorations, fun)
     {:reply, :ok, %{state | decorations: decs}}
+  end
+
+  def handle_call({:open_decoration_folds_at, line}, _from, state) do
+    decorations = Decorations.open_fold_regions_at(state.decorations, line)
+    {:reply, :ok, %{state | decorations: decorations}}
   end
 
   def handle_call({:replace_content_with_decorations, content, decoration_fn, opts}, _from, state) do
@@ -4611,6 +4636,21 @@ defmodule Minga.Buffer.Process do
   end
 
   defp put_swap_path(_path, nil), do: :ok
+
+  @spec local_file_navigation(BufState.t()) ::
+          {:ok, String.t(), String.t(), local_file_visit()} | :unavailable
+  defp local_file_navigation(%BufState{storage: :local, buffer_type: :file, file_path: path})
+       when is_binary(path) do
+    with {:ok, identity} <- Minga.Project.Root.canonical_path(path),
+         {:ok, %File.Stat{type: :regular}} <- File.stat(identity),
+         {_, _} = visit <- registered_local_file_visit() do
+      {:ok, identity, path, visit}
+    else
+      _ -> :unavailable
+    end
+  end
+
+  defp local_file_navigation(%BufState{}), do: :unavailable
 
   # A direct entry's exact path is its key; an indirect entry carries its
   # backing spelling even when it shares the same canonical key.
@@ -7248,6 +7288,54 @@ defmodule Minga.Buffer.Process do
       end
 
     pending ++ GitAuthorship.project(strands, current_git_authorship(state))
+  end
+
+  @spec move_to_pending_review_unit(BufState.t(), UndoHistory.review_location()) ::
+          {:reply, {:ok, Document.position()} | :unavailable, BufState.t()}
+  defp move_to_pending_review_unit(state, unit) do
+    case review_unit_position(state, unit) do
+      {:ok, position} ->
+        {:reply, {:ok, position}, %{state | document: Cursor.place(state.document, position)}}
+
+      :unavailable ->
+        {:reply, :unavailable, state}
+    end
+  end
+
+  @spec review_move_before_deadline(integer() | :infinity) ::
+          :ok | {:error, :review_source_timeout}
+  defp review_move_before_deadline(deadline) do
+    # A call timeout does not remove a queued request from the buffer mailbox.
+    if deadline == :infinity or System.monotonic_time(:millisecond) < deadline,
+      do: :ok,
+      else: {:error, :review_source_timeout}
+  end
+
+  @spec validate_local_review_backing(state(), String.t()) ::
+          :ok | {:error, :review_source_unavailable}
+  defp validate_local_review_backing(
+         %BufState{storage: :local, buffer_type: :file, file_path: path},
+         path
+       ) do
+    with {identity, _} <- registered_local_file_visit(),
+         {:ok, ^identity} <- Minga.Project.Root.canonical_path(path),
+         {:ok, %File.Stat{type: :regular}} <- File.lstat(identity),
+         {:ok, ^identity} <- Minga.Project.Root.canonical_path(path) do
+      :ok
+    else
+      _unavailable -> {:error, :review_source_unavailable}
+    end
+  end
+
+  defp validate_local_review_backing(_state, _path), do: {:error, :review_source_unavailable}
+
+  @spec review_unit_position(state(), UndoHistory.review_location()) ::
+          {:ok, Document.position()} | :unavailable
+  defp review_unit_position(state, unit) do
+    case UndoHistory.locate_review_unit(state.undo_history, unit) do
+      {:ok, offset} -> {:ok, Position.from_point(state.document, offset)}
+      :unavailable -> :unavailable
+    end
   end
 
   @spec move_to_review_change_at_cursor(state(), :next | :previous, pos_integer()) ::

@@ -324,10 +324,14 @@ The cumulative file comparison in the agent view is read-only. Use the task revi
 | `y` / `n` | Keep or reject the selected change |
 | `=` | Show or hide its inline diff |
 | `]h` / `[h` | Move to the next or previous change |
-| `↩` | Jump to the change in its file, or return to the conversation once all changes are decided |
+| `↩` | Jump to the selected change without deciding it, or return to the conversation once all changes are decided |
 | `Y` | Keep all pending changes after confirmation |
 | `q` | Close the review and return to the file |
 | `Esc` | Dismiss the inline diff if it is open, otherwise close the review |
+
+If you opened the review from a conversation, `↩` on a pending local change takes you to the ordinary editor. It focuses the file's existing split if one is open. Press `SPC a v` to return to the conversation and its draft. If you opened the review from a file, `↩` jumps to the change beside the review instead.
+
+A jump from a conversation opens any folds covering the change. Window folds open only in the destination pane. Buffer decoration folds open in every pane showing that buffer.
 
 Use `:Minga review` to also put the unreviewed changes in the shared quickfix list. After you close the review, `]q` and `[q` still visit those changes. For example, `:cdo normal x` deletes the first character on each listed line. Quickfix stops rather than running the command at a stale location.
 

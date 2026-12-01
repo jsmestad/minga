@@ -28,6 +28,7 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
   alias MingaEditor.State.Tab.File
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
+  alias MingaEditor.State.Windows
   alias MingaEditor.State.Workspace
   alias MingaAgent.Session
 
@@ -309,18 +310,39 @@ defmodule MingaEditor.Agent.FileEventWorkflow do
     with pid when is_pid(pid) <- session,
          {:ok, file_ref} <- file_ref_for_path(state, path),
          %Workspace{id: workspace_id} <- TabBar.find_workspace_by_session(tab_bar, pid),
-         %Tab{id: tab_id} <-
+         %Tab{id: tab_id} = tab <-
            find_unassociated_file_tab(tab_bar, file_ref, workspace_id, state) do
+      # A task may own file membership without taking over its editor presentation.
       tab_bar =
-        tab_bar
-        |> TabBar.move_tab_to_workspace(tab_id, workspace_id)
-        |> TabBar.retarget_workspace_file(workspace_id, nil, file_ref)
+        if retain_ordinary_presentation?(tab_bar, tab, state),
+          do: tab_bar,
+          else: TabBar.move_tab_to_workspace(tab_bar, tab_id, workspace_id)
 
-      install_tab_bar(state, tab_bar)
+      install_tab_bar(state, TabBar.retarget_workspace_file(tab_bar, workspace_id, nil, file_ref))
     else
       _unavailable -> state
     end
   end
+
+  @spec retain_ordinary_presentation?(TabBar.t(), Tab.t(), EditorState.t()) :: boolean()
+  defp retain_ordinary_presentation?(
+         _tabs,
+         %Tab{group_id: 0, payload: %File{conversation_return: {_, _, _}}},
+         _state
+       ),
+       do: true
+
+  defp retain_ordinary_presentation?(%TabBar{active_id: id}, %Tab{id: id, group_id: 0}, state),
+    do: Windows.split?(state.workspace.windows)
+
+  defp retain_ordinary_presentation?(
+         _tabs,
+         %Tab{group_id: 0, context: %{windows: %Windows{} = windows}},
+         _state
+       ),
+       do: Windows.split?(windows)
+
+  defp retain_ordinary_presentation?(_tabs, _tab, _state), do: false
 
   @spec traditional_tab_bar(EditorState.t()) :: TabBar.t() | nil
   defp traditional_tab_bar(state), do: Runtime.traditional_tab_bar(state.shell_runtime)

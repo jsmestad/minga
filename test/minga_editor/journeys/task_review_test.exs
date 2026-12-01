@@ -3,13 +3,24 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
   alias Minga.Buffer
   alias Minga.Buffer.FileMutation
+  alias Minga.Config.Options
+  alias Minga.Core.Decorations
+  alias Minga.Editing.Fold.Range, as: FoldRange
+  alias Minga.Project.FileRef
+  alias MingaAgent.Session
   alias MingaAgent.Session.{ConnectionSnapshot, ConnectionTarget}
   alias MingaAgent.Tool.{Context, Invocation}
   alias MingaEditor.Agent.UIState
+  alias MingaEditor.DisplayMap
   alias MingaEditor.Effect.Outcome
+  alias MingaEditor.FoldMap
+  alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Traditional.{TaskReviewWorkflow, Workflow}
+  alias MingaEditor.Shell.Traditional.{NoticeWorkflow, TaskReviewWorkflow, Workflow}
+  alias MingaEditor.Shell.Runtime
   alias MingaEditor.State.Buffers
+  alias MingaEditor.State.{Tab, TabBar, Windows}
+  alias MingaEditor.{Window, WorkspaceWorkflow}
 
   @task "task-review-journey"
   @original "first\nsecond\nthird"
@@ -59,6 +70,224 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     send_keys_sync(ctx, "q")
     assert active_window_buffer(ctx) == ctx.buffer
+  end
+
+  @tag :tmp_dir
+  test "Enter from a conversation review focuses the original dirty split and returns to draft B",
+       %{tmp_dir: dir} do
+    ctx = start_conversation_editor(dir, "sibling.ex")
+    {ctx, ordinary, source_window, sibling_window, sibling, tree} = open_review_split(ctx, dir)
+    a = open_task(ctx, "Draft A")
+    send_keys_sync(ctx, "<Esc><SPC>av")
+    b = open_task(ctx, "Draft B, unsent")
+    refute a.id == b.id
+    edited = task_change(ctx, b, "first\nsecond\nTHIRD", "c")
+    tabs = Runtime.traditional_tab_bar(edited.shell_runtime)
+    assert %Tab{group_id: 0} = TabBar.get(tabs, ordinary)
+
+    assert Enum.any?(
+             TabBar.get_workspace(tabs, b.group_id).files,
+             &match?(%FileRef{relative_path: "review.ex"}, &1)
+           )
+
+    review = open_conversation_review(ctx)
+    assert %Tab{kind: :file, group_id: group} = active_tab(editor_state(ctx))
+    assert group == b.group_id
+    assert Buffer.content(review) =~ "Change at 3:1"
+
+    send_keys_sync(ctx, "<SPC>ar")
+    assert ^review = await_review(ctx, :open)
+    assert :ok = Buffer.move_to(ctx.buffer, {0, 0})
+    assert :ok = Buffer.insert_text(ctx.buffer, "new first line\n")
+    assert Buffer.content(review) =~ "Change at 3:1"
+
+    folded = fold_ordinary_panes(ctx, ordinary, [{source_window, 0, 3}, {sibling_window, 0, 2}])
+    assert FoldMap.folded?(folded.map[source_window].fold_map, 3)
+    sibling_fold = folded.map[sibling_window].fold_map
+    assert FoldMap.folded?(sibling_fold, 1)
+
+    jumped = send_keys_sync(ctx, "<CR>")
+    assert %Tab{id: ^ordinary, kind: :file, group_id: 0} = active_tab(jumped)
+    assert jumped.workspace.keymap_scope == :editor
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert active_buffer(ctx) == ctx.buffer
+    assert buffer_cursor(ctx) == {3, 0}
+    assert %{active: ^source_window, tree: ^tree, map: windows} = jumped.workspace.windows
+    assert %Window{cursor: {3, 0}, fold_map: source_fold} = windows[source_window]
+    refute FoldMap.folded?(source_fold, 3)
+
+    assert %Window{content: {:buffer, ^sibling}, cursor: {0, 2}, fold_map: ^sibling_fold} =
+             windows[sibling_window]
+
+    assert Buffer.content(sibling) == @original
+    assert Buffer.content(ctx.buffer) == "new first line\nfirst\nsecond\nTHIRD"
+    assert Buffer.dirty?(ctx.buffer)
+    assert {[_], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, b.task)
+
+    returned = send_keys_sync(ctx, "<SPC>av")
+    assert active_tab(returned).id == b.id
+    assert returned.workspace.agent_ui.panel.prompt_buffer == b.prompt
+    assert Buffer.content(b.prompt) == "Draft B, unsent"
+    assert Buffer.content(a.prompt) == "Draft A"
+    refute Enum.any?(Session.messages(b.session), &match?({:user, _}, &1))
+  end
+
+  @tag :tmp_dir
+  test "Enter reveals nested decoration folds in both views without changing sibling window state",
+       %{tmp_dir: dir} do
+    ctx = start_conversation_editor(dir)
+    buffer = ctx.buffer
+    assert :ok = Buffer.move_to(buffer, {2, 5})
+    assert :ok = Buffer.insert_text(buffer, "\nfourth\nfifth\nsixth")
+    split = send_keys_sync(ctx, "gg02l:vsplit<CR>")
+    ordinary = active_tab(split).id
+    %Windows{active: source, tree: tree, map: map} = split.workspace.windows
+    [sibling] = Map.keys(Map.delete(map, source))
+
+    task = open_task(ctx, "Review these folds")
+    task_change(ctx, task, "first\nsecond\nTHIRD\nfourth\nfifth\nsixth", "folds")
+    review = open_conversation_review(ctx)
+    assert Buffer.content(review) =~ "Change at 3:1"
+
+    folded = fold_ordinary_panes(ctx, ordinary, [{source, 0, 2}, {sibling, 3, 4}])
+    sibling_fold = folded.map[sibling].fold_map
+    assert FoldMap.folded?(sibling_fold, 4)
+
+    assert :ok =
+             Buffer.batch_decorations(buffer, fn decs ->
+               {_, decs} = Decorations.add_fold_region(decs, 0, 3)
+               {_, decs} = Decorations.add_fold_region(decs, 2, 3)
+               {_, decs} = Decorations.add_fold_region(decs, 4, 5)
+               decs
+             end)
+
+    refute {2, :normal} in projected_rows(folded.map[sibling], buffer)
+
+    jumped = send_keys_sync(ctx, "<CR>")
+    assert %Tab{id: ^ordinary, group_id: 0} = active_tab(jumped)
+    assert {2, 0} = Buffer.cursor(buffer)
+    assert %{active: ^source, tree: ^tree, map: windows} = jumped.workspace.windows
+    assert %Window{content: {:buffer, ^buffer}, cursor: {2, 0}} = windows[source]
+
+    assert %Window{content: {:buffer, ^buffer}, cursor: {0, 2}, fold_map: ^sibling_fold} =
+             windows[sibling]
+
+    assert {2, :normal} in projected_rows(windows[source], buffer)
+    assert {2, :normal} in projected_rows(windows[sibling], buffer)
+
+    assert [%{start_line: 4, end_line: 5}] =
+             buffer |> Buffer.decorations() |> Decorations.closed_fold_regions()
+  end
+
+  @tag :tmp_dir
+  test "a review source without an ordinary pane opens its exact buffer only while file-backed",
+       %{tmp_dir: dir} do
+    ctx = start_conversation_editor(dir)
+    ordinary = active_tab(editor_state(ctx)).id
+    b = open_task(ctx, "Back to this draft")
+    edited = task_change(ctx, b, "first\nsecond\nTHIRD", "c")
+    tabs = Runtime.traditional_tab_bar(edited.shell_runtime)
+    assert %Tab{group_id: group} = TabBar.get(tabs, ordinary)
+    assert group == b.group_id
+
+    review = open_conversation_review(ctx)
+    before = active_tab(editor_state(ctx))
+
+    path = Buffer.file_path(ctx.buffer)
+    backup = Path.join(dir, "backup.ex")
+    File.rename!(path, backup)
+    File.mkdir!(path)
+    assert :ok = Buffer.move_to(ctx.buffer, {0, 2})
+
+    refused = send_keys_sync(ctx, "<CR>")
+    assert active_tab(refused).id == before.id
+    assert active_window_buffer(ctx) == review
+    assert buffer_cursor(ctx) == {0, 2}
+    assert NoticeWorkflow.message(refused) == "The review location is unavailable"
+
+    File.rmdir!(path)
+    File.rename!(backup, path)
+
+    opened = send_keys_sync(ctx, "<CR>")
+
+    assert %Tab{
+             id: file_tab,
+             kind: :file,
+             group_id: 0,
+             payload: %Tab.File{conversation_return: {_, _, _} = receipt}
+           } = active_tab(opened)
+
+    assert map_size(opened.workspace.windows.map) == 1
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert buffer_cursor(ctx) == {2, 0}
+    assert {[_], _, {0, 0}} = Buffer.task_review_entries(ctx.buffer, b.task)
+    assert active_tab(send_keys_sync(ctx, "<SPC>av")).id == b.id
+
+    edited_again = task_change(ctx, b, "first\nSECOND\nTHIRD", "next")
+    tabs = Runtime.traditional_tab_bar(edited_again.shell_runtime)
+
+    assert %Tab{group_id: 0, payload: %Tab.File{conversation_return: ^receipt}} =
+             TabBar.get(tabs, file_tab)
+
+    assert active_tab(send_keys_sync(ctx, "<Esc><SPC>av")).id == file_tab
+    returned = send_keys_sync(ctx, "<SPC>av")
+    assert active_tab(returned).id == b.id
+    assert returned.workspace.agent_ui.panel.prompt_buffer == b.prompt
+    assert Buffer.content(b.prompt) == "Back to this draft"
+  end
+
+  @tag :tmp_dir
+  test "a pending row with a stale unit refuses before moving either focus or cursor",
+       %{tmp_dir: dir} do
+    ctx = start_conversation_editor(dir)
+    b = open_task(ctx, "Still a draft")
+    change(ctx.buffer, "first\nsecond\nTHIRD", "c", b.task)
+    review = open_conversation_review(ctx)
+    before = active_tab(editor_state(ctx))
+
+    # A snapshot edit can leave the original unit pending at a provenance anchor.
+    # Reopening the same file retires that history while keeping its backing path.
+    assert :ok = Buffer.open(ctx.buffer, Buffer.file_path(ctx.buffer))
+    assert {[], nil, {0, 0}} = Buffer.task_review_entries(ctx.buffer, b.task)
+    assert :ok = Buffer.move_to(ctx.buffer, {0, 2})
+    assert Buffer.content(review) =~ "Change at 3:1"
+
+    refused = send_keys_sync(ctx, "<CR>")
+    assert active_tab(refused).id == before.id
+    assert active_window_buffer(ctx) == review
+    assert buffer_cursor(ctx) == {0, 2}
+    assert NoticeWorkflow.message(refused) == "The review location is unavailable"
+  end
+
+  @tag :tmp_dir
+  test "a missing conversation is not substituted, and closing clears its review origin", %{
+    tmp_dir: dir
+  } do
+    ctx = start_conversation_editor(dir)
+    a = open_task(ctx, "Not this draft")
+    send_keys_sync(ctx, "<Esc><SPC>av")
+    b = open_task(ctx, "The original draft")
+    change(ctx.buffer, "first\nsecond\nTHIRD", "c", b.task)
+    review = open_conversation_review(ctx)
+    before = active_tab(editor_state(ctx))
+    drop_inactive_tab(ctx, b.id)
+    assert :ok = Buffer.move_to(ctx.buffer, {0, 2})
+
+    refused = send_keys_sync(ctx, "<CR>")
+    assert active_tab(refused).id == before.id
+    assert active_window_buffer(ctx) == review
+    assert buffer_cursor(ctx) == {0, 2}
+    assert Buffer.content(a.prompt) == "Not this draft"
+    assert NoticeWorkflow.message(refused) == "That task's conversation is no longer available"
+
+    send_keys_sync(ctx, "q<SPC>ar")
+    manual_review = await_review(ctx, :open)
+    refute manual_review == review
+    assert Buffer.content(manual_review) =~ "Change at 3:1"
+    jumped = send_keys_sync(ctx, "<CR>")
+    assert active_tab(jumped).id == before.id
+    assert active_window_buffer(ctx) == ctx.buffer
+    assert buffer_cursor(ctx) == {2, 0}
   end
 
   @tag :tmp_dir
@@ -144,8 +373,10 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
 
     send_keys_sync(ctx, "<SPC>ar")
     review = await_review(ctx, :open)
+    manual_tab = active_tab(editor_state(ctx)).id
     send_keys_sync(ctx, "<CR>")
     assert active_window_buffer(ctx) == ctx.buffer
+    assert active_tab(editor_state(ctx)).id == manual_tab
 
     :ok = :sys.suspend(other)
 
@@ -211,6 +442,143 @@ defmodule MingaEditor.Journeys.TaskReviewTest do
     wait_until_screen(ctx, fn -> screen_contains?(ctx, "The quickfix list is empty") end)
     assert buffer_cursor(ctx) == before
   end
+
+  defp start_conversation_editor(dir, file_name \\ "review.ex") do
+    path = Path.join(dir, file_name)
+    File.write!(path, @original)
+    options = start_supervised!({Options, name: nil})
+
+    ctx =
+      start_editor(@original,
+        file_path: path,
+        project_root: dir,
+        shell: :traditional,
+        options_server: options,
+        capabilities: %Capabilities{frontend_type: :native_gui, semantic_ui: true},
+        agent_provider_module: Minga.Test.StubProvider,
+        agent_arrival_budget_ms: 4_000
+      )
+
+    :erlang.trace(ctx.editor, true, [:receive])
+    ctx
+  end
+
+  defp open_task(ctx, draft) do
+    send_keys_sync(ctx, "<SPC>aSn")
+
+    ready =
+      wait_until(ctx, fn state ->
+        session = Runtime.active_session(state.shell_runtime)
+
+        is_pid(session) and
+          match?(
+            %{
+              connection: %{provider_phase: :running, target: %{session: ^session}},
+              draft_save: %{target: {^session, _}, request: {:ready, _, _}}
+            },
+            state.workspace.agent_ui
+          )
+      end)
+
+    session = Runtime.active_session(ready.shell_runtime)
+    %Tab{kind: :agent, id: id, group_id: group_id} = active_tab(ready)
+    prompt = ready.workspace.agent_ui.panel.prompt_buffer
+
+    send_keys_sync(ctx, draft)
+    assert Buffer.content(prompt) == draft
+
+    %{
+      id: id,
+      group_id: group_id,
+      prompt: prompt,
+      task: Session.session_id(session),
+      session: session
+    }
+  end
+
+  defp open_conversation_review(ctx) do
+    send_gui_action(ctx, {:execute_command, "task_review"})
+    review = await_review(ctx, :open)
+    assert Buffer.buffer_name(review) == "*minga-review*"
+    review
+  end
+
+  defp open_review_split(ctx, dir) do
+    path = Path.join(dir, "review.ex")
+    File.write!(path, @original)
+    assert :ok = MingaEditor.open_file(ctx.editor, path)
+    buffer = active_window_buffer(ctx)
+    sibling = ctx.buffer
+    split = send_keys_sync(ctx, ":vsplit<CR>")
+    %Windows{active: source, tree: tree, map: map} = split.workspace.windows
+    [other] = Map.keys(Map.delete(map, source))
+
+    send_gui_action(ctx, {:focus_window, other, map[other].accessibility_generation})
+    send_keys_sync(ctx, "<SPC>bbsibling<CR>2l")
+    assert active_window_buffer(ctx) == sibling
+
+    state = editor_state(ctx)
+    generation = state.workspace.windows.map[source].accessibility_generation
+    send_gui_action(ctx, {:focus_window, source, generation})
+    state = send_keys_sync(ctx, "<SPC>bbreview<CR>")
+
+    assert %Tab{id: id, payload: %Tab.File{file_ref: %FileRef{relative_path: "review.ex"}}} =
+             active_tab(state)
+
+    assert id == active_tab(split).id
+    assert active_window_buffer(ctx) == buffer
+    {%{ctx | buffer: buffer}, id, source, other, sibling, tree}
+  end
+
+  defp fold_ordinary_panes(ctx, tab, ranges) do
+    state =
+      :sys.replace_state(ctx.editor, fn state ->
+        tabs = Runtime.traditional_tab_bar(state.shell_runtime)
+        context = Tab.Context.to_workspace_map(TabBar.get(tabs, tab).context)
+
+        windows =
+          Enum.reduce(ranges, context.windows, fn {window, first, last}, windows ->
+            windows
+            |> Windows.set_extension_fold_ranges(window, [FoldRange.new!(first, last)], [])
+            |> Windows.fold_at(window, first, [])
+          end)
+
+        WorkspaceWorkflow.install_tab_bar(
+          state,
+          TabBar.update_context(tabs, tab, %{context | windows: windows})
+        )
+      end)
+
+    tabs = Runtime.traditional_tab_bar(state.shell_runtime)
+    TabBar.get(tabs, tab).context.windows
+  end
+
+  defp projected_rows(window, buffer) do
+    window.fold_map
+    |> DisplayMap.compute(Buffer.decorations(buffer), 0, 20, Buffer.line_count(buffer))
+    |> DisplayMap.to_visible_line_map()
+  end
+
+  defp task_change(ctx, task, text, step) do
+    path = Buffer.file_path(ctx.buffer)
+    before = Buffer.content(ctx.buffer)
+    change(ctx.buffer, text, step, task.task)
+    %{connection: %{conversation: generation}} = Session.editor_snapshot(task.session)
+    event = {:file_changed, generation, path, before, text, step, "edit"}
+    send(ctx.editor, {:agent_event, task.session, event})
+    editor_state(ctx)
+  end
+
+  defp drop_inactive_tab(ctx, tab_id) do
+    :sys.replace_state(ctx.editor, fn state ->
+      tabs = Runtime.traditional_tab_bar(state.shell_runtime)
+      refute tabs.active_id == tab_id
+      {:ok, tabs} = TabBar.remove(tabs, tab_id)
+      WorkspaceWorkflow.install_tab_bar(state, tabs)
+    end)
+  end
+
+  defp active_tab(state), do: Runtime.active_tab(state.shell_runtime)
 
   defp start_review_editor(dir) do
     path = Path.join(dir, "review.ex")
