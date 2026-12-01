@@ -913,7 +913,7 @@ jobs:
         run: python3 scripts/go_tui_boot_smoke.py
 
   swift-tests:
-    name: Swift (macOS correctness)
+    name: Swift (macOS worker)
     needs: [changes, test]
     if: >-
       ${{ !cancelled() && (github.event_name != 'pull_request' || needs.test.result == 'success') &&
@@ -1144,6 +1144,7 @@ jobs:
       - test-zig
       - test-go-tui
       - swift
+      - swift-tests
       - swift-integration
       - dialyzer
       - release-prerequisites
@@ -1168,6 +1169,7 @@ jobs:
           no_release = native_valid and decisions.get("release") == "false"
           skippable = {
               "chrome-preview-gate": not pull_request,
+              "swift-tests": no_swift,
               "swift-integration": no_swift,
               "release-prerequisites": no_release,
               "release-prerequisites-macos": no_release,
