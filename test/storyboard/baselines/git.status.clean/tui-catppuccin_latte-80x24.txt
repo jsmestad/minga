@@ -3,7 +3,7 @@
 # frontend: tui
 # theme: catppuccin_latte
 # size: 80x24
-# cursor: 1,6
+# cursor: 1,27
 ## text
  ▌  storyboard.ex
 git main  ahead 2   │ 1  ▾ defmodule Storyboard do

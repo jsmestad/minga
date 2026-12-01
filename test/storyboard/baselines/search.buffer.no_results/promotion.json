@@ -1,22 +1,22 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "2346927174881b8ea544a45041a67b11f734c59bfc6ae66d3a73a356cb5ba5cb",
-      "macos-catppuccin_frappe-1440.json": "932652e274c05abe69a65f9d37d995b33df27f8ba54bc0f092f61659d921755c",
-      "macos-catppuccin_frappe-480.json": "82b7b47dda5a1fa96431dc351f7b8b29b8a5d79c8d33e576fb9f8bdb2270f571",
-      "macos-catppuccin_latte-1440.json": "5387bdbd616d6cb6403d8621c6f359992da1d0918fdd6c5ceacc1c0372882473"
+      "macos-astrodark-1440.json": "9575a460637e17245f23e00d4f1bcc52fd8323f438ae7e9f362d25e5a0f40a44",
+      "macos-catppuccin_frappe-1440.json": "b4db9a903a6a8a06c9dcc6b15f669614c18fb49ccf195f0f9ab88e4f0984e866",
+      "macos-catppuccin_frappe-480.json": "71c84aad74d10fb7cbe5e221e0f3810d903019a1eec7972494fef05b72130f10",
+      "macos-catppuccin_latte-1440.json": "a0e8d68dfbc6e54d757555df9ccb991a77e7238c2bbfe447fff8dea2f0c2bece"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "72573144fd636b988332da78a33ced4fafd1b8dc8b9731f956bb04c605b3f16e",
-      "macos-catppuccin_frappe-1440.json": "be891ac2649880dda8c5f51ac6f5063a8a6c0ece26edd3d3e4a1f48d8d6bf766",
-      "macos-catppuccin_frappe-480.json": "ffe7a01e358aacaf2b66b534113f8619745ead14db760c82f1d7d467ee68240b",
-      "macos-catppuccin_latte-1440.json": "52c76995347ea0af0868fb704bf2784956678928877427dc65971bde092ed9ee"
+      "macos-astrodark-1440.json": "9f8aa5a0b6df04fb5321e9b691fed778173cc71b2a7452030f88d14eda274ed5",
+      "macos-catppuccin_frappe-1440.json": "c47c0dbc74dfbbcd2c2b9cfb24b6e5e979dc70ffd0fe2f8fa95a0dd16c7f1ba4",
+      "macos-catppuccin_frappe-480.json": "19cab22b2b023e5811d17ecfb4f6bbc96c897783d0169560f17946b6211726d2",
+      "macos-catppuccin_latte-1440.json": "e94533102ff97b380ed0364d95915e45f1c920d10c42cf5d0de3070ee925085e"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "The hosted macOS replay adds the 480-point search target and records the four-point window and modeline shift at 1440 points. The TUI targets and grids are unchanged."
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "search.buffer.no_results",
   "tui": {

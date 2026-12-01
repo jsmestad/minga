@@ -2,9 +2,9 @@
  "elements": [
   {
    "frame": [
-    79,
+    47,
     38,
-    1338.5,
+    1369.5,
     864
    ],
    "label": "*file-list* [RO], pane 1",
@@ -13,7 +13,7 @@
   }
  ],
  "grid": {
-  "cols": 177,
+  "cols": 181,
   "rows": 45
  },
  "parts": [

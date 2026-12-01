@@ -3,7 +3,7 @@
 # frontend: tui
 # theme: catppuccin_latte
 # size: 120x40
-# cursor: 2,6
+# cursor: 2,36
 ## text
  󰙅 notes                     │ ▌  storyboard.ex
                              │  / ❯ tmp ❯ minga-storyboard ❯ tui-120x40 ❯ files.tree.empty ❯ lib ❯ storyboard.ex

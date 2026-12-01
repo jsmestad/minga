@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "8a7b40941651907a072719b5907f571d92b9a089",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "695abc9d0b9a658ee506f55d167efec1fcba19a52536a2c9882b6245bb0c62b4",
-      "macos-catppuccin_frappe-1440.json": "d22cd7a4d18405201579489ddbaa99a8b03efea2eab54c980316adb21cec99b2",
-      "macos-catppuccin_latte-1440.json": "983ea649bee0bf2fb46f22e6b598a3308efa6f73b9227e28b66f5a49374c11c9"
+      "macos-astrodark-1440.json": "c1ef3eb6d451a425b2cace039211c418ccb90d9a31f50eb486d6c417bc15bda9",
+      "macos-catppuccin_frappe-1440.json": "3cd1bc89688625b0eaaaad93200366232fe24adbcb561017d877fa81637522a2",
+      "macos-catppuccin_latte-1440.json": "1f3876863c5d5a864c5198c22856acc732d8857e10d0224452dc88e92276a942"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "ba7a6008dd2179904933423fc9dc3eacbce47fa60a54a723a13a4007978daf18",
-      "macos-catppuccin_frappe-1440.json": "3b496c135abd3a53359a7bb8592f3d04d8cc9b7e1249432e6aa026af88fabc00",
-      "macos-catppuccin_latte-1440.json": "54c6913b101aee959f32ef38b7fa769c07505d2bd8535f9b4b07b4fc91ca8c3d"
+      "macos-astrodark-1440.json": "14700b23c62e8983ce0a70027e53c6eb779f15809b2e3332995f1146381745d7",
+      "macos-catppuccin_frappe-1440.json": "3c72f9f504723dd5856165c5fa3c9e4158ba1471ce8b8fdb014a7cc92a409d9d",
+      "macos-catppuccin_latte-1440.json": "07e9fa1625b8d09a9f834f4c33f1726ef41f73978c735a5ac7258397016fb4e5"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "native window row fit, fixed capture color space, and Tasks drawer contrast"
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "start.empty",
   "tui": {

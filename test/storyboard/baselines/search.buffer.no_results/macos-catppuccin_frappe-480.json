@@ -2,18 +2,18 @@
  "elements": [
   {
    "frame": [
-    79,
+    47,
     65,
-    375.5,
+    407,
     729.5
    ],
    "label": "storyboard.ex, pane 1",
    "role": "AXTextArea",
-   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scen\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
+   "value": "defmodule Storyboard do\n  @moduledoc \"A small file every storyboard scenario\n\n  def greet(name) do\n    \"Hello, \" <> name\n  end\nend\n"
   }
  ],
  "grid": {
-  "cols": 54,
+  "cols": 58,
   "rows": 38
  },
  "parts": [
@@ -31,7 +31,7 @@
   {
    "baseline": 55,
    "frame": [
-    40,
+    8,
     43.5,
     4,
     15
@@ -42,7 +42,7 @@
   {
    "baseline": 55,
    "frame": [
-    58,
+    26,
     43.5,
     23,
     15
@@ -53,9 +53,9 @@
   {
    "baseline": 55,
    "frame": [
-    95,
+    63,
     43.5,
-    61,
+    72,
     15
    ],
    "part": "breadcrumb.segment",
@@ -64,7 +64,7 @@
   {
    "baseline": 55,
    "frame": [
-    170,
+    149,
     43.5,
     66,
     15
@@ -75,9 +75,9 @@
   {
    "baseline": 55,
    "frame": [
-    250,
+    229,
     43.5,
-    71,
+    81,
     15
    ],
    "part": "breadcrumb.segment",
@@ -86,7 +86,7 @@
   {
    "baseline": 55,
    "frame": [
-    335,
+    324,
     43.5,
     14,
     15
@@ -97,9 +97,9 @@
   {
    "baseline": 55,
    "frame": [
-    363,
+    352,
     43.5,
-    64,
+    75,
     15
    ],
    "part": "breadcrumb.segment",

@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "f52510764b4ddba3585d96a751bd9019cd3c3898340e19fe715ae084a0f12363",
-      "macos-catppuccin_frappe-1440.json": "675a281603d260a30ee9483fa4b2868db173c1ee5d932212af592fd908d2f0cd",
-      "macos-catppuccin_latte-1440.json": "d43073edd30e1d05a351ce1204b3b96ce6c34191561f63b59ad1fee67b05941d"
+      "macos-astrodark-1440.json": "0ab3fbfdde9df91604267c7c4d32ad9cd946b5a98244c1486050b859a05dccde",
+      "macos-catppuccin_frappe-1440.json": "c4069113a3e08c7447d70e0600ef086221a7c57837ccf7d797467189f9ce05a2",
+      "macos-catppuccin_latte-1440.json": "2c85a070f1bc6d302c8e8485a64b06ef05dcd9f88acf1ae47ea83a5bf01944d1"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "6fddad3f0bd247aee38c9cb9d9da23cf158e20b3ee4d77d1ba04787be11272bc",
-      "macos-catppuccin_frappe-1440.json": "357d5f4640733b5b7152b7cea70b71c4328281dbfc7a8ebffd6daac4a3d6ee56",
-      "macos-catppuccin_latte-1440.json": "641cf21294c55b601415255b82744cae503f39d9d5382aa33cc0e5ce43a4eeca"
+      "macos-astrodark-1440.json": "b5cab9dac87792094083a2ab01fad708e3f2d418ea0db61433071dde68c9917e",
+      "macos-catppuccin_frappe-1440.json": "6fe1e8691a2d6e51e51d29408c3660bf0b9954f0f69aa9ba1c8c0be3bbfd2c63",
+      "macos-catppuccin_latte-1440.json": "9c8f7b89ae4bf4a9021ae8107d4f9addd16359a8270b4b99b46ef3c6c61d7c6f"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "Native Tasks drawer count labels use semibold text and the hosted replay records the resulting header metrics. The TUI grids are unchanged."
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "minga.tasks.list",
   "tui": {

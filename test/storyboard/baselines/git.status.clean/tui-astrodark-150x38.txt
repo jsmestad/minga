@@ -3,7 +3,7 @@
 # frontend: tui
 # theme: astrodark
 # size: 150x38
-# cursor: 2,6
+# cursor: 2,37
 ## text
  ▌  storyboard.ex
   / ❯ tmp ❯ minga-storyboard ❯ tui-150x38 ❯ git.status.clean ❯ lib ❯ storyboard.ex  ·  git main  ahead 2

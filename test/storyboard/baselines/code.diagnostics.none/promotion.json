@@ -1,16 +1,20 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "53045e9b1768b1bd633ee3a1b5ae0ca0975c6d7afc4a79b84eafe7512176ec3d",
-      "macos-catppuccin_frappe-1440.json": "47dc4a3aecd363d23e0a7807c9be18d9c18fe2dd983a20daacf5d697fe428b49",
-      "macos-catppuccin_latte-1440.json": "48c112d429ab9ebc14d106037ad12d25477449f286dcf0b5765a274f5ab8b059"
+      "macos-astrodark-1440.json": "4941c74f095f2f6d78dca3cc0601b03d68e67967227372cbe7c05f5fe42c7f58",
+      "macos-catppuccin_frappe-1440.json": "bd15e4363eb2521f5a0d924ecc561b98e504d379e32d0ce8935d9ae585ae4b7c",
+      "macos-catppuccin_latte-1440.json": "8068b6923d795a44126614655a1ae6685b17392e7ec357c4014ef666e42571b1"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "1b17ae0e9713dfe882fe583e8d0f0e5c15f29449ee8fddedc205ef726dfc9065",
-      "macos-catppuccin_frappe-1440.json": "6e0d48114c4b8d7a6ef0380fd975e27b3e979fa322fe27b03751a1c3489eee37",
-      "macos-catppuccin_latte-1440.json": "0f711df35b926e010e86d7e42338fa9d9ad53f2ab4402a9530d7202ebce92505"
+      "macos-astrodark-1440.json": "7c52839a63945f6c8d4b83b6c63b240f874c34dcb342311d6982b8fcbbe7ff92",
+      "macos-catppuccin_frappe-1440.json": "50de8275cd99160e74f1f1400156c1f20b1517eb0a3fe627f7d013ad9a3f1d9a",
+      "macos-catppuccin_latte-1440.json": "05e7191978072e1029c9d1e0c77f03fcffb923c6b74ee5c34db5dc9842f8d71b"
     }
+  },
+  "platform_specific": {
+    "frontend": "macos",
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "code.diagnostics.none",
   "tui": {

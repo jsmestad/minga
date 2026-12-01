@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "47d2178ecf42f4c32b07f96747831528693b11ebf35d58e4175cdd9b31c133b3",
-      "macos-catppuccin_frappe-1440.json": "78b437d74a49313beb5119713131dc27fbea203461be340108283b13c0aec09e",
-      "macos-catppuccin_latte-1440.json": "12cf7f23e5e52f9ea4019c035e9afaf0fb8b2b790aee54bde64118e08061cbe6"
+      "macos-astrodark-1440.json": "c845e4df1123653b95016b195ff29ee60e366783cef320dd8be3535c99a87d3e",
+      "macos-catppuccin_frappe-1440.json": "86941426acefb895ff29fb54a5257023e4a0d9ba079fd198cb86af432db6ef8b",
+      "macos-catppuccin_latte-1440.json": "5627ce6476c60084034595ab7869d0475e624200e9f1447f86c12e9e1646c135"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "025f060094814ca0ebfcf69f468317c3a436a47322d02fb523afe858e514b3e8",
-      "macos-catppuccin_frappe-1440.json": "0539a2ef08b67b25c26a448c5bc01181b7694ff15d42a3765f67174d2071e951",
-      "macos-catppuccin_latte-1440.json": "11cb45860e2e007c8f0dc2a644e807eaac52bace9b916080a983a21400d5caec"
+      "macos-astrodark-1440.json": "16a8d067e6e373758e5005fa07b1feaccb6f09b8263c835504bdb8b404c420be",
+      "macos-catppuccin_frappe-1440.json": "f88d40970fabfbcc912b3c905fd8fd5bcd97214a02f873b54c0e4114e95913c1",
+      "macos-catppuccin_latte-1440.json": "e1dab5760e7790a39d457eb63e730ef492d8545e31b7b158e4a4e49cd2bc40f9"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "search.project.no_results",
   "tui": {

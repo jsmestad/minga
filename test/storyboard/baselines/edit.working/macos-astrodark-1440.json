@@ -25,9 +25,9 @@
  "elements": [
   {
    "frame": [
-    79,
+    47,
     67,
-    1338.5,
+    1369.5,
     825.5
    ],
    "label": "storyboard.ex, pane 1",
@@ -36,7 +36,7 @@
   }
  ],
  "grid": {
-  "cols": 177,
+  "cols": 181,
   "rows": 43
  },
  "parts": [

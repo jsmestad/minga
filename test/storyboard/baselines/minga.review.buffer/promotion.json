@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
+    "commit": "6310e4d706cbc0fd800bdac20130347d59389c43-dirty",
     "files": {
-      "macos-astrodark-1440.json": "7abcb539d38d101945cc41f98a2b0e4ce1f41b7d5f0becdf3ebfeab78535d72c",
-      "macos-catppuccin_frappe-1440.json": "554606752a68fa2c1214fb96cd34d5b48e3eb7d7380344b416b7890bce6163be",
-      "macos-catppuccin_latte-1440.json": "9ce00e70334c96a6410fbb7d5c3b751fc515befc6612af06a0a95dfcc000fccd"
+      "macos-astrodark-1440.json": "823c66d39b08e3dbc92fa1f6d9b211440ef6def8f3347e2778818909b7516124",
+      "macos-catppuccin_frappe-1440.json": "adf1a96a96a51c9f2beb23d222956828580d8468a374190cf3bd2a804fe78607",
+      "macos-catppuccin_latte-1440.json": "4b6ff2912446ac8a7400caf03b7b80b9212efa266619a768211841103cc257a1"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "783d79dec6717c9c11e20fa25541bae648bc3cd8e5b2cf4af9bfd554b0a7ae95",
-      "macos-catppuccin_frappe-1440.json": "b00f1bb5dff88d541886ed477bd65ff25c0eb99ea9db714af36a8194798a3f96",
-      "macos-catppuccin_latte-1440.json": "0fe38715bb6eb244ac9572e38ef87c5f1c25688f729dee116219fc49872cd0d0"
+      "macos-astrodark-1440.json": "228a18eed7125325c57b179f7d2e56ad4d300a96e689fac28009d6dfd7032514",
+      "macos-catppuccin_frappe-1440.json": "3329b38e965574c9835f1a6d5199985232072a2dee23507be60e61cf966bcbf5",
+      "macos-catppuccin_latte-1440.json": "a34ca31a1034a0233b81140e818617307891034072e7d4f477d31d94eeb53d9c"
     }
   },
   "platform_specific": {
     "frontend": "macos",
-    "reason": "Hosted macOS replay records native tab-label positions and text widths at the same window size. The TUI grids are unchanged."
+    "reason": "Removing the fixed 32-point activity rail gives the native content its width. With no sidebar selector showing, the terminal grid does not change."
   },
   "scenario": "minga.review.buffer",
   "tui": {

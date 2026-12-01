@@ -2,9 +2,9 @@
  "elements": [
   {
    "frame": [
-    79,
+    47,
     38,
-    642,
+    657.5,
     864
    ],
    "label": "*minga-review* [RO], pane 2",
@@ -13,9 +13,9 @@
   },
   {
    "frame": [
-    775.5,
+    759,
     38,
-    642,
+    657.5,
     864
    ],
    "label": "storyboard.ex, pane 1",
@@ -24,7 +24,7 @@
   }
  ],
  "grid": {
-  "cols": 177,
+  "cols": 181,
   "rows": 45
  },
  "parts": [

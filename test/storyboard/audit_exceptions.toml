@@ -409,7 +409,7 @@ issue = 4137
 # ---- macOS ---------------------------------------------------------------------------------------------------
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.in_file"]
+scenario = ["edit.plain", "edit.visual", "edit.whichkey.leader", "minga.whichkey", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results"]
 frontend = "macos"
 part = "editor.code"
 rule = "contrast"
@@ -422,7 +422,7 @@ reason = "Syntax colours, comments and line numbers in the editor miss 4.5:1 in 
 issue = 4137
 
 [[exception]]
-scenario = ["edit.plain", "edit.visual", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "start.open_dir.restored", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
+scenario = ["edit.plain", "edit.visual", "code.actions.none", "code.references.none", "files.tree.empty", "git.status.clean", "search.buffer.no_results", "code.diagnostics.none", "code.diagnostics.in_file", "files.switcher.no_match", "search.project.no_results", "settings.extensions.none"]
 frontend = "macos"
 part = "editor.code"
 rule = "contrast"
@@ -433,6 +433,57 @@ pairs = [
   "#df8e1d on #eff1f5",
 ]
 reason = "Syntax colours, comments and line numbers in the editor miss 4.5:1 in this theme (a thin band such as the cursor line can sample as an ink; it is listed so the pair stays visible)."
+issue = 4137
+
+# The wider rail-free editor exposes these pairs in the paired renders for #4641.
+[[exception]]
+scenario = ["start.open_dir.restored"]
+frontend = "macos"
+part = "editor.code"
+rule = "contrast"
+theme = "astrodark"
+pairs = ["#696c76 on #1a1d23"]
+reason = "Muted ink in the restored editor is below the text target. Recheck the shared ink at Spine closeout."
+issue = 4137
+
+[[exception]]
+scenario = ["start.open_dir.restored"]
+frontend = "macos"
+part = "editor.code"
+rule = "contrast"
+theme = "catppuccin_frappe"
+pairs = ["#838ba7 on #303446"]
+reason = "Muted ink in the restored editor is below the text target. Recheck the shared ink at Spine closeout."
+issue = 4137
+
+[[exception]]
+scenario = ["start.open_dir.restored"]
+frontend = "macos"
+part = "editor.code"
+rule = "contrast"
+theme = "catppuccin_latte"
+pairs = ["#7c7f93 on #eff1f5"]
+reason = "Muted ink in the restored editor is below the text target. Recheck the shared ink at Spine closeout."
+issue = 4137
+
+[[exception]]
+scenario = ["code.diagnostics.in_file"]
+frontend = "macos"
+part = "editor.code"
+rule = "contrast"
+theme = "catppuccin_latte"
+pairs = ["#04a5e5 on #eff1f5", "#fe640b on #eff1f5"]
+reason = "The syntax ink in the diagnostics example is below the text target. Review these syntax roles at Spine closeout."
+issue = 4137
+
+[[exception]]
+scenario = ["minga.tasks.needs_you"]
+frontend = "macos"
+part = "listRow.title"
+rule = "contrast"
+theme = "catppuccin_latte"
+pairs = ["#d0d3dc on #e6e9ef"]
+reason = "The sampled title is beyond the clipped task drawer, not visible title ink. Verify sampling at the drawer boundary during Spine closeout."
 issue = 4137
 
 [[exception]]

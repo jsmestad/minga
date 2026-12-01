@@ -1,21 +1,21 @@
 {
  "authorship": [
   {
-   "column": 89,
+   "column": 91,
    "head": true,
    "role": 0,
    "row": 1,
    "shared": false
   },
   {
-   "column": 89,
+   "column": 91,
    "head": false,
    "role": 0,
    "row": 2,
    "shared": false
   },
   {
-   "column": 89,
+   "column": 91,
    "head": false,
    "role": 0,
    "row": 3,
@@ -25,9 +25,9 @@
  "elements": [
   {
    "frame": [
-    79,
+    47,
     38,
-    642,
+    657.5,
     864
    ],
    "label": "*minga-review* [RO], pane 2",
@@ -36,9 +36,9 @@
   },
   {
    "frame": [
-    775.5,
+    759,
     38,
-    642,
+    657.5,
     864
    ],
    "label": "storyboard.ex, pane 1",
@@ -47,7 +47,7 @@
   }
  ],
  "grid": {
-  "cols": 177,
+  "cols": 181,
   "rows": 45
  },
  "parts": [
