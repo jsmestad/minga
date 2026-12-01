@@ -76,7 +76,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         ))
         let header = minimumWidth(NativeSidebarHeader(
             input: gui.shellInput, item: item, sendAction: nil,
-            projectName: "minga", gitBranch: "main", leadingPadding: Spacing.windowControlClearance
+            projectName: "minga", gitBranch: "main", leadingPadding: TitleBarMetrics.windowControlClearance
         ))
         let body = minimumWidth(NativeSidebarBody(input: gui.shellInput, item: item, sendAction: nil, frameProbe: nil))
 
@@ -91,7 +91,7 @@ struct AgentWorkspaceNarrowLayoutTests {
         PreviewFixtures.populateFileTree(fileTree)
         let header = FileTreeHeaderView(
             fileTreeState: fileTree, sendAction: recorder.handler, branchName: "main",
-            leadingPadding: Spacing.windowControlClearance
+            leadingPadding: TitleBarMetrics.windowControlClearance
         )
             .environment(\.themeColors, ThemeColors())
         let menus = try header.inspect().findAll(ViewType.Menu.self) { menu in

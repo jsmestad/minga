@@ -239,7 +239,7 @@ struct GitStatusViewBranchHeaderTests {
         publishGitStatus(state, branchName: "feat/sidebar-polish")
 
         let header = GitStatusHeaderView(
-            state: state, projectName: "minga", leadingPadding: Spacing.windowControlClearance
+            state: state, projectName: "minga", leadingPadding: TitleBarMetrics.windowControlClearance
         )
         let body = try header.environment(\.themeColors, ThemeColors()).inspect()
         let strings = body.findAll(ViewInspectorQuery.text).compactMap { try? $0.string() }
@@ -367,7 +367,7 @@ struct FileTreeViewTests {
         state.treeState = .empty
         let header = FileTreeHeaderView(
             fileTreeState: state, sendAction: nil, branchName: "",
-            leadingPadding: Spacing.windowControlClearance
+            leadingPadding: TitleBarMetrics.windowControlClearance
         )
 
         #expect(header.accessibilityLabelText == "File tree for notes, Empty")
