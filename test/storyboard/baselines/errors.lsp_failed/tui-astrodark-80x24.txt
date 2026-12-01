@@ -1,0 +1,118 @@
+# minga storyboard frame v1
+# scenario: errors.lsp_failed
+# frontend: tui
+# theme: astrodark
+# size: 80x24
+# cursor: 1,6
+## text
+ ▌  storyboard.ex
+ 1  ▾ defmodule Storyboard do
+ 1      @moduledoc "A small file every storyboard scenario starts in."
+ 2
+ 3      def greet(name) do
+ 4      │ "Hello, " <> name
+ 5      end
+ 6    end
+ 7
+      ~
+      ~
+      ~
+      ~
+      ~
+      ~
+      ~
+      ~
+╭──────────────────────────────────────────────────────────────────────────────╮
+│  Notifications                                                               │
+│  expert failed                                                             x │
+│    Editing continues. expert is not checking errors.lsp_failed.              │
+│    [Restart · SPC c l r]  [Details · SPC c l i]  [Manage tools · SPC c l I]  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  NORMAL  storyboard.ex expert failed                                Elixir 1:1
+## styles (row start-end fg bg attrs)
+0 0-0 #adb0bb #1a1d23 -
+0 1-1 #50a4e9 #1a1d23 bold
+0 2-79 #adb0bb #1a1d23 -
+1 0-3 #adb0bb #1e222a bold
+1 4-4 #858892 #1e222a bold
+1 5-5 #adb0bb #1a1d23 -
+1 6-14 #dd97f1 #1a1d23 bold
+1 15-15 #adb0bb #1e222a -
+1 16-25 #dfab25 #1a1d23 -
+1 26-26 #adb0bb #1e222a -
+1 27-28 #dd97f1 #1a1d23 bold
+1 29-79 #adb0bb #1a1d23 -
+2 0-4 #858892 #1a1d23 -
+2 5-7 #adb0bb #1a1d23 -
+2 8-17 #696c76 #1a1d23 italic
+2 18-18 #f5983a #1a1d23 -
+2 19-69 #696c76 #1a1d23 italic
+2 70-79 #adb0bb #1a1d23 -
+3 0-4 #858892 #1a1d23 -
+3 5-79 #adb0bb #1a1d23 -
+4 0-4 #858892 #1a1d23 -
+4 5-7 #adb0bb #1a1d23 -
+4 8-10 #dd97f1 #1a1d23 bold
+4 11-11 #adb0bb #1a1d23 -
+4 12-16 #5eb7ff #1a1d23 -
+4 17-17 #595c66 #1a1d23 -
+4 18-21 #adb0bb #1a1d23 -
+4 22-22 #595c66 #1a1d23 -
+4 23-23 #adb0bb #1a1d23 -
+4 24-25 #dd97f1 #1a1d23 bold
+4 26-79 #adb0bb #1a1d23 -
+5 0-4 #858892 #1a1d23 -
+5 5-7 #adb0bb #1a1d23 -
+5 8-8 #858892 #1a1d23 -
+5 9-9 #adb0bb #1a1d23 -
+5 10-18 #87c05f #1a1d23 -
+5 19-79 #adb0bb #1a1d23 -
+6 0-4 #858892 #1a1d23 -
+6 5-7 #adb0bb #1a1d23 -
+6 8-10 #dd97f1 #1a1d23 bold
+6 11-79 #adb0bb #1a1d23 -
+7 0-4 #858892 #1a1d23 -
+7 5-5 #adb0bb #1a1d23 -
+7 6-8 #dd97f1 #1a1d23 bold
+7 9-79 #adb0bb #1a1d23 -
+8 0-4 #858892 #1a1d23 -
+8 5-79 #adb0bb #1a1d23 -
+9 0-79 #858892 #1a1d23 -
+10 0-79 #858892 #1a1d23 -
+11 0-79 #858892 #1a1d23 -
+12 0-79 #858892 #1a1d23 -
+13 0-79 #858892 #1a1d23 -
+14 0-79 #858892 #1a1d23 -
+15 0-79 #858892 #1a1d23 -
+16 0-79 #858892 #1a1d23 -
+17 0-79 #696c76 #14161b -
+18 0-0 #696c76 #14161b -
+18 1-1 #adb0bb #14161b -
+18 2-77 #50a4e9 #111317 bold
+18 78-78 #adb0bb #14161b -
+18 79-79 #696c76 #14161b -
+19 0-0 #696c76 #14161b -
+19 1-1 #adb0bb #14161b -
+19 2-77 #adb0bb #14161b bold
+19 78-78 #adb0bb #14161b -
+19 79-79 #696c76 #14161b -
+20 0-0 #696c76 #14161b -
+20 1-78 #adb0bb #14161b -
+20 79-79 #696c76 #14161b -
+21 0-0 #696c76 #14161b -
+21 1-4 #adb0bb #14161b -
+21 5-25 #50a4e9 #14161b bold
+21 26-27 #adb0bb #14161b -
+21 28-48 #50a4e9 #14161b bold
+21 49-50 #adb0bb #14161b -
+21 51-76 #50a4e9 #14161b bold
+21 77-78 #adb0bb #14161b -
+21 79-79 #696c76 #14161b -
+22 0-79 #696c76 #14161b -
+23 0-0 #595c66 #111317 -
+23 1-1 #adb0bb #50a4e9 -
+23 2-7 #1a1d23 #50a4e9 bold
+23 8-8 #adb0bb #50a4e9 -
+23 9-23 #adb0bb #111317 -
+23 24-36 #f8747e #111317 bold
+23 37-79 #adb0bb #111317 -
