@@ -41,7 +41,7 @@ Do not skip a failing check because your diff did not cause it. Fix it as a smal
 
 Open one PR that says `Closes #N` and gives the outcome, the changes, the checks, and the dropped findings. Push when the candidate is ready, not after every small fix, because each push restarts slow shared CI.
 
-If the diff changes a Storyboard render, promote the baselines as `AGENTS.md` describes. The visual review recipe does not run on this PR; the epic runner runs it once after a major ticket merges.
+If the diff changes a Storyboard render, list each changed scenario and its reason under `Render changes` in the PR description, as `AGENTS.md` describes. Do not commit baselines; `main` records them after the merge. The visual review recipe does not run on this PR; the epic runner runs it once after a major ticket merges.
 
 Watch CI on the PR head. When a job fails, read its log, fix the cause, and push. Merge only when the request includes merging; green CI alone is not permission.
 
