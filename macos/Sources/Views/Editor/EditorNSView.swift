@@ -1332,7 +1332,11 @@ final class EditorNSView: MTKView {
 
     private func presentationPreflightDiscardReason() -> LatencyRecorder.DiscardReason? {
         let hidden = isHiddenOrHasHiddenAncestor || window?.isVisible == false || window?.isMiniaturized == true
-        let occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+        var occluded = window.map { !$0.occlusionState.contains(.visible) } ?? false
+#if DEBUG
+        // A driven instance (#4656) draws while other windows cover it, so a capture never waits on the screen.
+        if presentsWhileOccluded { occluded = false }
+#endif
         return PresentationSamplePreflight.discardReason(
             screenAsleep: isScreenAsleep, hidden: hidden, occluded: occluded
         )
@@ -2471,6 +2475,12 @@ final class EditorNSView: MTKView {
     }
 
 #if DEBUG
+    /// Set by the debug control socket (#4656): draw and present while other windows cover this one.
+    var presentsWhileOccluded = false
+
+    /// The row height the editor scrolls by: the cell height times the committed line spacing.
+    var scrollRowHeightForDriver: CGFloat { effectiveCellHeight }
+
     struct InteractionSnapshot {
         let hasMarkedText: Bool
         let markedRange: NSRange

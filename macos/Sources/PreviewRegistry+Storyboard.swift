@@ -678,17 +678,8 @@ enum StoryboardCapture {
                                    folds: [FoldSummaryFrame], pixels: StoryboardPixels?, scale: CGFloat,
                                    fontManager: FontManager,
                                    snapshot: CommittedEditorSnapshot, nativeTooltip: NativeTooltip?) -> Data {
-        var elements: [[String: Any]] = []
-        walk(host, depth: 0, window: window, into: &elements)
-        var measured: [[String: Any]] = parts.filter { $0.name != "picker.panel" }.map { part in
-            var entry: [String: Any] = [
-                "part": part.name,
-                "frame": [half(part.frame.minX), half(part.frame.minY), half(part.frame.width), half(part.frame.height)],
-            ]
-            if let text = part.text { entry["text"] = text }
-            if let baseline = part.baseline { entry["baseline"] = half(baseline) }
-            return entry
-        }
+        let elements = AnatomyExport.elements(of: host, in: window)
+        var measured = AnatomyExport.parts(parts)
         for fold in folds {
             let tail: [(String, CGRect?, String?)] = [("editor.foldCapsule", fold.capsule, fold.capsuleText),
                                                       ("editor.foldCloser", fold.closer, fold.closerText),
@@ -734,41 +725,5 @@ enum StoryboardCapture {
         return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
 
-    private static func walk(_ element: Any, depth: Int, window: NSWindow, into elements: inout [[String: Any]]) {
-        guard depth < 64, let node = element as? NSAccessibilityProtocol else { return }
-        if let entry = describe(node, depth: depth, window: window) {
-            elements.append(entry)
-        }
-        let children = node.accessibilityChildren() ?? []
-        for child in children {
-            walk(child, depth: depth + 1, window: window, into: &elements)
-        }
-        // Views that expose no accessibility children still host subviews that do (the Metal editor, AppKit controls).
-        if children.isEmpty, let view = node as? NSView {
-            for subview in view.subviews {
-                walk(subview, depth: depth + 1, window: window, into: &elements)
-            }
-        }
-    }
-
-    /// AppKit elements that say something: the Metal editor's text area and native controls. Identifiers carry
-    /// per-run presentation ids, so the export keeps the role, label, value and frame.
-    private static func describe(_ node: NSAccessibilityProtocol, depth: Int, window: NSWindow) -> [String: Any]? {
-        let label = node.accessibilityLabel() ?? ""
-        let value = node.accessibilityValue() as? String ?? ""
-        let screen = node.accessibilityFrame()
-        guard screen.width > 1, screen.height > 1, !(label.isEmpty && value.isEmpty) else { return nil }
-        let origin = window.frame.origin
-        let x = screen.minX - origin.x
-        let y = window.frame.height - (screen.maxY - origin.y)
-        var entry: [String: Any] = [
-            "role": node.accessibilityRole()?.rawValue ?? "",
-            "frame": [half(x), half(y), half(screen.width), half(screen.height)],
-        ]
-        if !label.isEmpty { entry["label"] = label }
-        if !value.isEmpty { entry["value"] = value }
-        return entry
-    }
-
-    private static func half(_ value: CGFloat) -> Double { (Double(value) * 2).rounded() / 2 }
+    private static func half(_ value: CGFloat) -> Double { AnatomyExport.half(value) }
 }
