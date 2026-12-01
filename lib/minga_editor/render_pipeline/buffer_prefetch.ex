@@ -1166,16 +1166,33 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   defp adjust_wrapped_viewport(%{follow_cursor: false} = params),
     do: detached_wrapped_viewport(params)
 
+  # A cursor that left the fetched lines puts its line at the top. A jump down then stops with the last visual row on
+  # the bottom row, as `G` does; a jump up cannot reach past the end.
   defp adjust_wrapped_viewport(
          %{
-           snapshot: %RenderSnapshot{first_line: first_line, lines: lines},
+           snapshot: %RenderSnapshot{first_line: first_line, lines: lines} = snapshot,
            cursor_line: cursor_line
          } = params
        ) do
-    if cursor_line < first_line or cursor_line >= first_line + length(lines) do
-      refetch_wrapped_viewport(Map.merge(params, %{top: cursor_line, offset: 0}))
-    else
-      adjust_wrapped_viewport_from_map(params)
+    cond do
+      cursor_line < first_line ->
+        refetch_wrapped_viewport(Map.merge(params, %{top: cursor_line, offset: 0}))
+
+      cursor_line >= first_line + length(lines) ->
+        snapshot =
+          fetch_at_version!(params.buf, snapshot.version, cursor_line, params.fetch_count)
+
+        viewport = Viewport.put_top(params.viewport, cursor_line)
+
+        follow_wrapped_viewport(
+          %{params | viewport: viewport, snapshot: snapshot},
+          0,
+          :above,
+          nil
+        )
+
+      true ->
+        adjust_wrapped_viewport_from_map(params)
     end
   end
 
@@ -1366,39 +1383,36 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
 
   defp rows_within_limit?(nil), do: false
 
-  # Validate a detached anchor against the current composition, not the old wheel
-  # echo. A reflow can move the last full page behind the fetched logical line.
+  # Validate a detached anchor against the current composition, not the old wheel echo. A scroll may leave it past the
+  # end of the file, as far as the last visual row at the top, and it stays there. An edit that removed the lines at
+  # and after the top moves it to the last line.
   @spec present_free_scroll_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
   defp present_free_scroll_wrapped_viewport(%{
          window: window,
          viewport: viewport,
-         snapshot: %RenderSnapshot{first_line: first_line, lines: lines} = snapshot,
+         snapshot: %RenderSnapshot{first_line: first_line} = snapshot,
          buf: buf,
          cursor_line: cursor_line,
          content_w: width,
-         visible_rows: visible_rows,
          oracle: oracle,
          preview: preview
        }) do
-    retained = retained_wrap_counts(window, snapshot, width, oracle, cursor_line, preview)
-    counts = wrapped_visible_counts(snapshot, width, oracle, cursor_line, preview, retained)
+    # A top past the last line measures the last line instead.
+    measured =
+      if first_line < snapshot.line_count,
+        do: snapshot,
+        else: fetch_at_version!(buf, snapshot.version, max(snapshot.line_count - 1, 0), 1)
 
-    {measured_first, counts} =
-      if first_line > 0 and first_line + length(lines) >= snapshot.line_count and
-           Enum.sum(counts) < visible_rows do
-        earlier = max(first_line - visible_rows + 1, 0)
-        prefix = fetch_at_version!(buf, snapshot.version, earlier, first_line - earlier)
-        preceding = wrapped_visible_counts(prefix, width, oracle, cursor_line, preview, retained)
-        {earlier, preceding ++ counts}
-      else
-        {first_line, counts}
-      end
+    retained = retained_wrap_counts(window, measured, width, oracle, cursor_line, preview)
 
-    counts = List.to_tuple(counts)
+    counts =
+      measured
+      |> wrapped_visible_counts(width, oracle, cursor_line, preview, retained)
+      |> List.to_tuple()
 
-    {viewport, _at_bottom?} =
+    {viewport, _shows_last_row?} =
       Viewport.scroll_visual_rows(viewport, 0, snapshot.line_count, fn line ->
-        elem(counts, line - measured_first)
+        elem(counts, line - measured.first_line)
       end)
 
     top = viewport.top
@@ -1448,8 +1462,7 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
            content_w: content_w,
            visible_rows: visible_rows,
            scroll_margin: scroll_margin,
-           oracle: oracle,
-           fetch_count: fetch_count
+           oracle: oracle
          } = params
        ) do
     wrap_map = compute_wrap_map(buf, lines, content_w, oracle)
@@ -1461,48 +1474,96 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
         entry -> entry |> WrapMap.row_at_byte(cursor_byte_col) |> elem(0)
       end
 
-    rows_before_cursor = wrap_map |> Enum.take(cursor_idx) |> WrapMap.visual_row_count()
+    counts = measure_wrapped_rows(params, snapshot)
+    rows_before_cursor = counts |> Tuple.to_list() |> Enum.take(cursor_idx) |> Enum.sum()
     cursor_abs = rows_before_cursor + cursor_visual_row
     effective_margin = min(scroll_margin, div(visible_rows - 1, 2))
+    current_start = min(viewport.visual_row_offset, elem(counts, 0) - 1)
 
     desired_start =
-      desired_visual_start(viewport.visual_row_offset, cursor_abs, visible_rows, effective_margin)
+      desired_visual_start(current_start, cursor_abs, visible_rows, effective_margin)
 
-    {new_top, new_offset, top_count} = visual_start_to_top(wrap_map, first_line, desired_start)
+    follow_wrapped_viewport(params, desired_start - current_start, :anchor, counts)
+  end
 
-    total_lines = Buffer.line_count(buf)
-    near_eof = new_top + visible_rows >= total_lines - 1
+  # Moves a followed wrapped view `delta` display rows from its anchor, the first fetched line, and stops it with the
+  # last visual row on the bottom row unless a scroll already put the view past there (`Viewport.follow_visual_rows/5`).
+  # `counts` holds the visual rows of the fetched lines, or nil to measure them.
+  @spec follow_wrapped_viewport(map(), integer(), :anchor | :above, tuple() | nil) ::
+          {Viewport.t(), RenderSnapshot.t()}
+  defp follow_wrapped_viewport(
+         %{
+           viewport: viewport,
+           snapshot: %RenderSnapshot{first_line: first_line, line_count: line_count} = snapshot,
+           buf: buf,
+           visible_rows: visible_rows
+         } = params,
+         delta,
+         from,
+         counts
+       ) do
+    # Every line is at least one row, so these lines hold the shift and the rows the view shows after it.
+    needed = min(max(delta, 0) + visible_rows + 2, line_count - first_line)
 
-    total_visual_rows_to_eof =
-      if near_eof do
-        visual_rows_to_eof(buf, snapshot.version, new_top, content_w, oracle)
-      else
-        top_count
-      end
+    measure = fn first, count ->
+      measure_wrapped_rows(params, fetch_at_version!(buf, snapshot.version, first, count))
+    end
 
-    new_offset =
-      if near_eof do
-        min(new_offset, Viewport.max_visual_row_offset(total_visual_rows_to_eof, visible_rows))
-      else
-        new_offset
-      end
+    counts =
+      if is_tuple(counts) and tuple_size(counts) >= needed,
+        do: counts,
+        else: measure.(first_line, needed)
 
-    top_count = max(top_count, total_visual_rows_to_eof)
-    new_viewport = Viewport.put_top_visual(viewport, new_top, new_offset, top_count)
+    # Stopping at the bottom row may move the view back up to a page, but only when the measured lines reach the end.
+    base =
+      if (delta > 0 or from == :above) and first_line + tuple_size(counts) >= line_count,
+        do: max(first_line - visible_rows, 0),
+        else: first_line
 
-    if new_top == first_line and not near_eof do
-      {new_viewport, snapshot}
+    counts =
+      if base < first_line,
+        do:
+          List.to_tuple(Tuple.to_list(measure.(base, first_line - base)) ++ Tuple.to_list(counts)),
+        else: counts
+
+    top_count = elem(counts, first_line - base)
+
+    {followed, _shows_last_row?} =
+      viewport
+      |> Viewport.put_top_visual(first_line, viewport.visual_row_offset, top_count)
+      |> Viewport.follow_visual_rows(delta, line_count, &elem(counts, &1 - base), from)
+
+    if followed.top == first_line do
+      {followed, snapshot}
     else
       refetch_wrapped_viewport(
         Map.merge(params, %{
-          viewport: new_viewport,
-          top: new_top,
-          offset: new_offset,
-          fetch_count:
-            if(near_eof, do: max(fetch_count, max(total_lines - new_top, 1)), else: fetch_count)
+          viewport: followed,
+          top: followed.top,
+          offset: followed.visual_row_offset
         })
       )
     end
+  end
+
+  # The visual rows of each fetched line, measured as the store lays them out: with inline decorations, conceals and
+  # a live substitution preview.
+  @spec measure_wrapped_rows(map(), RenderSnapshot.t()) :: tuple()
+  defp measure_wrapped_rows(
+         %{
+           window: window,
+           cursor_line: cursor_line,
+           content_w: width,
+           oracle: oracle,
+           preview: preview
+         },
+         snapshot
+       ) do
+    retained = retained_wrap_counts(window, snapshot, width, oracle, cursor_line, preview)
+
+    snapshot
+    |> wrapped_visible_counts(width, oracle, cursor_line, preview, retained)
+    |> List.to_tuple()
   end
 
   @spec refetch_wrapped_viewport(map()) :: {Viewport.t(), RenderSnapshot.t()}
@@ -1551,53 +1612,6 @@ defmodule MingaEditor.RenderPipeline.BufferPrefetch do
   end
 
   defp desired_visual_start(current_start, _cursor_abs, _visible_rows, _margin), do: current_start
-
-  @spec visual_start_to_top(WrapMap.t(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer(), pos_integer()}
-  defp visual_start_to_top(wrap_map, first_line, desired_start) do
-    do_visual_start_to_top(wrap_map, first_line, desired_start)
-  end
-
-  @spec do_visual_start_to_top(WrapMap.t(), non_neg_integer(), non_neg_integer()) ::
-          {non_neg_integer(), non_neg_integer(), pos_integer()}
-  defp do_visual_start_to_top([], first_line, _desired_start), do: {first_line, 0, 1}
-
-  defp do_visual_start_to_top([entry | rest], line, desired_start) do
-    count = max(Enum.count(entry), 1)
-
-    if desired_start < count do
-      {line, desired_start, count}
-    else
-      do_visual_start_to_top(rest, line + 1, desired_start - count)
-    end
-  end
-
-  @spec visual_rows_to_eof(
-          pid(),
-          non_neg_integer(),
-          non_neg_integer(),
-          pos_integer(),
-          Minga.Core.WidthOracle.t()
-        ) ::
-          pos_integer()
-  defp visual_rows_to_eof(buf, expected_version, start_line, content_w, oracle) do
-    total_lines = Buffer.line_count(buf)
-    fetch_count = max(total_lines - start_line, 1)
-    snapshot = fetch_at_version!(buf, expected_version, start_line, fetch_count)
-
-    opts = [
-      breakindent: wrap_option(buf, :breakindent),
-      linebreak: wrap_option(buf, :linebreak),
-      oracle: oracle,
-      tab_width: tab_width(buf)
-    ]
-
-    snapshot.lines
-    |> WrapMap.count_rows(content_w, opts)
-    |> max(1)
-  catch
-    :exit, _ -> 1
-  end
 
   @spec compute_wrap_map(pid(), [String.t()], pos_integer(), Minga.Core.WidthOracle.t()) ::
           WrapMap.t()

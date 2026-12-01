@@ -267,7 +267,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
     assert %{anchor_left: ^limit, horizontal_pan_ack: 2} = ScrollPresentation.from_window(panned)
   end
 
-  test "wrapped wheel reaches the final continuation without changing the cursor or resending rows" do
+  test "wrapped wheel goes past the end to the final continuation without changing the cursor or resending rows" do
     editor =
       gui_state(content: String.duplicate("x", 256) <> "TAIL", rows: 8, cols: 26, filetype: :text)
 
@@ -294,15 +294,17 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
     editor = Mouse.handle_scroll_batch(state.editor, id, 100, :down)
     {bottom, state} = build_frame(%{state | editor: editor})
+
+    # Like Neovim, Zed and VS Code, the wheel goes past the end until the last visual row is the top row.
     assert %{top: 0, visual_row_offset: offset} = bottom.geometry.viewport
-    assert offset == total_rows - fitted
+    assert offset == total_rows - 1
     assert %{splices: []} = bottom.row_delta
     assert state.output.caches.frame_render_path == :full
     assert state.output.caches.frame_rows_rasterized == 0
 
     editor = Mouse.handle_scroll_batch(state.editor, id, -1, :up)
     {reversed, _state} = build_frame(%{state | editor: editor})
-    assert reversed.geometry.viewport.visual_row_offset == total_rows - fitted - 1
+    assert reversed.geometry.viewport.visual_row_offset == total_rows - 2
     assert BufferProcess.cursor(buffer) == {0, 0}
   end
 
@@ -327,9 +329,10 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
       | render: EditorRender.connect_renderer(state.editor.render, self(), reader)
     }
 
+    # A drag past the end stops with the last visual row at the top, where the wheel stops.
     assert {:resident, rows} = frame.row_store_mode
-    bottom = rows - frame.geometry.viewport.rows
-    assert bottom > 0
+    bottom = rows - 1
+    assert bottom > frame.geometry.viewport.rows
 
     assert {:ok, action} =
              MingaEditor.Frontend.Protocol.GUI.decode_gui_action(
@@ -424,7 +427,8 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       editor = Mouse.handle_scroll_batch(state.editor, id, total, :down)
       {bottom, state} = publish_windowed_frame(%{state | editor: editor})
-      assert bottom.geometry.viewport.visual_row_offset == total - fitted
+      # The wheel goes past the end until the last visual row is the top row.
+      assert bottom.geometry.viewport.visual_row_offset == total - 1
       assert String.ends_with?(Enum.map_join(bottom.rows, & &1.text), "TAIL")
       assert BufferProcess.cursor(buffer) == {last_line, 0}
 
@@ -434,7 +438,7 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
         narrow + Gutter.total_width(:absolute, last_line + 1) -
           Gutter.total_width(:none, last_line + 1)
 
-      wide_bottom = ceil_div(byte_size(tail), wide) - fitted
+      wide_bottom = ceil_div(byte_size(tail), wide) - 1
 
       {editor, cold_wraps} =
         count_wraps(session, fn -> Mouse.handle_scroll_batch(state.editor, id, 1, :down) end)
@@ -451,14 +455,16 @@ defmodule MingaEditor.RenderPipeline.ResidentIncrementalTest do
 
       shorter = String.duplicate("s", wide * (fitted + 2)) <> "END"
       assert :ok = BufferProcess.replace_lines(buffer, last_line, last_line, shorter)
+      # The shorter line has `fitted + 3` rows, so its last row is offset `fitted + 2`.
       editor = Mouse.handle_scroll_batch(state.editor, id, 1, :down)
-      assert editor.workspace.windows.map[id].viewport.visual_row_offset == 3
+      assert editor.workspace.windows.map[id].viewport.visual_row_offset == fitted + 2
 
       {{edited, state}, edited_wraps} =
         count_wraps(session, fn -> publish_windowed_frame(%{state | editor: editor}) end)
 
       assert edited_wraps >= 2
-      assert %{top: ^last_line, visual_row_offset: 3} = edited.geometry.viewport
+      last_offset = fitted + 2
+      assert %{top: ^last_line, visual_row_offset: ^last_offset} = edited.geometry.viewport
       assert String.ends_with?(Enum.map_join(edited.rows, & &1.text), "END")
 
       source = BufferProcess.render_snapshot(buffer, 0, 0)

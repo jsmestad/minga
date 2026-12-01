@@ -6,6 +6,7 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
   alias MingaEditor.RenderModel.Window.ResidentStore
   alias MingaEditor.Renderer.TextPresentation
   alias MingaEditor.Renderer.WrapLayout
+  alias MingaEditor.Viewport
 
   @opaque t :: %__MODULE__{table: :ets.table()}
   @enforce_keys [:table]
@@ -148,11 +149,11 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
          line = min(line, lines - 1),
          {first, last} <- ResidentStore.group_ranks(root, line, {size, lines}, header),
          bottom = max(size - fitted, 0),
-         current = min(first + min(offset, last - first - 1), bottom),
-         target = current |> Kernel.+(delta) |> max(0) |> min(bottom),
+         current = first + min(offset, last - first - 1),
+         target = current |> Kernel.+(delta) |> max(0) |> min(Viewport.last_scroll_top(size)),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, header),
          {:ok, {^buffer, ^version, ^basis, ^root, _}} <- read(table, key) do
-      {:ok, anchor, target == bottom}
+      {:ok, anchor, target >= bottom}
     else
       _ -> :error
     end
@@ -188,11 +189,11 @@ defmodule MingaEditor.Renderer.TextInteractionIndex.Reader do
          {:ok, ^identity} <- read(table, key),
          {:ok, {size, _, _, _, _, _, _, _}} <- read(table, {:node_header, root}),
          bottom = max(size - fitted, 0),
-         target = min(rank, bottom),
+         target = min(rank, Viewport.last_scroll_top(size)),
          {_, _} = anchor <- ResidentStore.locate_anchor(root, target, &rank_header(table, &1)),
          {:ok, ^identity} <- read(table, key),
          :ok <- active_still_exact(table, window_id, presentation_id) do
-      {:ok, anchor, target == bottom}
+      {:ok, anchor, target >= bottom}
     else
       _ -> :error
     end
