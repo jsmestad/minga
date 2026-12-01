@@ -3239,15 +3239,12 @@ final class EditorNSView: MTKView {
         let payloadAfter: Int
         if let windowContent {
             let visibleRows = presentationPayloadVisibleRows(for: windowContent)
-            if visibleRows > 0 {
-                let rawAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
-                if rawAfter > 0 {
-                    payloadAfter = rawAfter
-                } else if let wholeDocument {
-                    payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
-                } else {
-                    payloadAfter = 0
-                }
+            if let wholeDocument {
+                // The pane holds the whole document, so the local scroll runs to the BEAM's last top, the last row at the top,
+                // from any committed top. Stopping at the last full page would let the BEAM's echo move the view on.
+                payloadAfter = max(wholeDocument.lastTop - wholeDocument.top, 0)
+            } else if visibleRows > 0 {
+                payloadAfter = max(windowContent.presentationRowCount - visibleRows - before, 0)
             } else {
                 payloadAfter = max(0, Int(scrollPresentation.overscanEndLine) - Int(scrollPresentation.visibleEndLine))
             }
