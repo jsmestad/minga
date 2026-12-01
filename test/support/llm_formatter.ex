@@ -31,7 +31,9 @@ defmodule Minga.Test.LLMFormatter do
       skipped_counter: 0,
       excluded_counter: 0,
       invalid_counter: 0,
-      test_counter: %{}
+      test_counter: %{},
+      timings_path: System.get_env("MINGA_TEST_TIMINGS"),
+      timings: []
     }
 
     {:ok, config}
@@ -42,6 +44,7 @@ defmodule Minga.Test.LLMFormatter do
   end
 
   def handle_cast({:suite_finished, times_us}, config) do
+    write_timings(config)
     IO.write("\n")
     print_module_summary(config.module_results)
     IO.write("\n")
@@ -67,6 +70,7 @@ defmodule Minga.Test.LLMFormatter do
   end
 
   def handle_cast({:test_finished, %ExUnit.Test{state: nil} = test}, config) do
+    config = record_timing(config, test, :passed)
     config = update_module_result(config, test, :passed)
     config = update_test_counter(config, test)
     {:noreply, config}
@@ -91,6 +95,7 @@ defmodule Minga.Test.LLMFormatter do
   end
 
   def handle_cast({:test_finished, %ExUnit.Test{state: {:failed, failures}} = test}, config) do
+    config = record_timing(config, test, :failed)
     # Print failure immediately (same as default formatter)
     formatted =
       format_test_failure(
@@ -172,6 +177,26 @@ defmodule Minga.Test.LLMFormatter do
   end
 
   ## Private
+
+  defp record_timing(%{timings_path: nil} = config, _test, _status), do: config
+
+  defp record_timing(config, test, status) do
+    row = %{
+      file: Path.relative_to_cwd(test.tags.file),
+      line: test.tags.line,
+      test: Atom.to_string(test.name),
+      status: Atom.to_string(status),
+      duration_us: test.time
+    }
+
+    %{config | timings: [[JSON.encode!(row), "\n"] | config.timings]}
+  end
+
+  defp write_timings(%{timings_path: nil}), do: :ok
+
+  defp write_timings(config) do
+    File.write!(config.timings_path, Enum.reverse(config.timings))
+  end
 
   defp update_module_result(config, %ExUnit.Test{module: module, time: time, tags: tags}, result) do
     file = Path.relative_to_cwd(tags.file)

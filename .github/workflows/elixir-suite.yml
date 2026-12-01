@@ -58,6 +58,7 @@ jobs:
         env:
           MIX_TEST_PARTITION: ${{ inputs.partition }}
         run: |
+          export MINGA_TEST_TIMINGS="$RUNNER_TEMP/elixir-test-timings.jsonl"
           status=0
           mix test --no-compile --partitions 4 --formatter Minga.Test.LLMFormatter --warnings-as-errors --timeout 120000 \
             --exclude system_clipboard --exclude conformance --exclude extension_compile_cache --exclude storyboard \
@@ -73,6 +74,14 @@ jobs:
           name: elixir-test-stderr-${{ inputs.partition }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/elixir-test-stderr.log
           if-no-files-found: ignore
+      - name: Upload per-test timings
+        if: ${{ !cancelled() && inputs.partition != 0 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: elixir-test-timings-${{ inputs.partition }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/elixir-test-timings.jsonl
+          if-no-files-found: warn
+          retention-days: 14
       - name: Run extension compile-cache tests in an isolated BEAM
         if: inputs.partition == 0
         run: mix test --no-compile --warnings-as-errors test/minga/extension/compile_cache_test.exs
