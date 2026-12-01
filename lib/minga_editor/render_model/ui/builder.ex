@@ -5,7 +5,7 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.RenderModel.UI.AgentChatBuilder
   alias MingaEditor.RenderModel.UI.QueueBuilder
   alias MingaEditor.RenderModel.UI.AgentHelpBuilder
-  alias MingaEditor.RenderModel.UI.BottomPanelBuilder
+
   alias MingaEditor.RenderModel.UI.CompletionBuilder
   alias MingaEditor.RenderModel.UI.CursorAnimationBuilder
   alias MingaEditor.RenderModel.UI.LineSpacingBuilder
@@ -37,18 +37,13 @@ defmodule MingaEditor.RenderModel.UI.Builder do
   alias MingaEditor.UI.WhichKey.Counts, as: WhichKeyCounts
   alias Minga.RenderModel
 
-  @spec build_ui(Context.t(), StatusBarData.t() | nil, term()) ::
-          {RenderModel.UI.t(), Context.t()}
+  @spec build_ui(Context.t(), StatusBarData.t() | nil, term()) :: RenderModel.UI.t()
   def build_ui(%Context{} = ctx, status_bar_data \\ nil, minibuffer_data \\ nil) do
     sb_data = status_bar_data || ctx.intent.frame.status_bar_data
 
-    # Bottom panel has a side effect: encoding may advance the message_store cursor.
-    {bottom_panel, new_message_store} = BottomPanelBuilder.build(ctx)
-
-    ctx = Context.accept_message_store(ctx, new_message_store)
     agent_chat = AgentChatBuilder.build(ctx)
 
-    ui = %RenderModel.UI{
+    %RenderModel.UI{
       theme: ThemeBuilder.build(ctx.intent.frame.theme),
       which_key: build_which_key(ctx, sb_data),
       focus_owner: build_focus_owner(ctx),
@@ -71,10 +66,10 @@ defmodule MingaEditor.RenderModel.UI.Builder do
       subagent_peek: SubagentPeekBuilder.build(ctx),
       agent_help: AgentHelpBuilder.build(ctx),
       empty_state: EmptyStateBuilder.build(ctx),
-      bottom_panel: bottom_panel,
       edit_timeline: EditTimelineBuilder.build(ctx),
       tasks_drawer: ctx.intent.frame.tasks_drawer || Minga.RenderModel.UI.TasksDrawer.hidden(),
       diagnostics_drawer: ctx.intent.frame.diagnostics_drawer,
+      output_drawer: ctx.intent.frame.output_drawer || RenderModel.UI.OutputDrawer.hidden(),
       extension_overlay: ExtensionOverlayBuilder.build(ctx),
       extension_panel: ExtensionPanelBuilder.build(ctx),
       hover_popup: HoverPopupBuilder.build(ctx),
@@ -89,8 +84,6 @@ defmodule MingaEditor.RenderModel.UI.Builder do
         CursorAnimationBuilder.build(gui_only(ctx, ctx.intent.frame.cursor_animate), ctx.gui?),
       config_state: gui_only(ctx, ctx.intent.frame.gui_config_state)
     }
-
-    {ui, ctx}
   end
 
   @spec build_git_status(Context.t()) :: Minga.RenderModel.UI.GitStatus.t()

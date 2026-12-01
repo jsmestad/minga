@@ -114,7 +114,6 @@ type ChromePayload struct {
 	Float               FloatPopup
 	Overlay             ExtensionOverlay
 	Notifications       Notifications
-	Bottom              BottomPanel
 	Extensions          ExtensionPanel
 	Sidebars            Sidebars
 	Observatory         Observatory
@@ -126,6 +125,7 @@ type ChromePayload struct {
 	Timeline            EditTimeline
 	TasksDrawer         generated.GuiTasksDrawerFields
 	DiagnosticsDrawer   generated.GuiDiagnosticsDrawerFields
+	OutputDrawer        generated.GuiOutputDrawerFields
 	Gutter              GutterSeparator
 	CursorlineChrome    CursorlineChrome
 	WindowGutter        Gutter

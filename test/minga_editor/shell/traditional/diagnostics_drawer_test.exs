@@ -52,7 +52,7 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerTest do
 
     assert state |> TraditionalState.drawers() |> Drawers.focused?(:diagnostics)
 
-    restored = state |> TraditionalState.close_diagnostics_drawer() |> TraditionalState.drawers()
+    restored = state |> TraditionalState.close_diagnostics_drawer(nil) |> TraditionalState.drawers()
     assert Drawers.focused?(restored, :tasks)
     assert restored.view == {:output, "task-1"}
     assert restored.offset == 5

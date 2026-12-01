@@ -31,7 +31,7 @@ const (
 	zonePrefixEmptyStateItem   = "empty-state:item:"
 	zoneIDGitRetry             = "git:retry"
 	reviewModelineCommand      = "next_minga_change_at:"
-	bottomPanelWheelLines      = 3
+	wheelListRows              = 3
 )
 
 // zoneIDEmptyStateItem tags one activatable launchpad row by its stable item
@@ -128,25 +128,15 @@ func (m Model) localMouse(msg tea.MouseMsg) (Model, bool) {
 		}
 		start := m.timelineFileStart(timeline)
 		if mouse.Button == tea.MouseWheelUp {
-			start -= bottomPanelWheelLines
+			start -= wheelListRows
 		} else {
-			start += bottomPanelWheelLines
+			start += wheelListRows
 		}
 		start = min(max(start, 0), max(len(timeline.Files)-rows, 0))
 		m.timelineFirstPath = timeline.Files[start].Path
 		return m, true
 	}
-	panel, ok := m.bottomPanel()
-	if !ok || !panel.Visible || !m.mouseInBottomPanel(mouse.X, mouse.Y) {
-		return m, false
-	}
-	if mouse.Button == tea.MouseWheelUp {
-		m.bottomPanelScrollback += bottomPanelWheelLines
-	} else {
-		m.bottomPanelScrollback -= bottomPanelWheelLines
-	}
-	m.clampBottomPanelScrollback(panel)
-	return m, true
+	return m, false
 }
 
 func (m *Model) scrollWindowByWheel(mouse tea.Mouse, delta int, horizontal bool) bool {
@@ -277,32 +267,6 @@ func (m Model) mouseInHoverPopup(x int, y int) bool {
 	return ok && rect.Contains(x, y)
 }
 
-func (m Model) mouseInBottomPanel(x, y int) bool {
-	// The placed band can start beside a sidebar or occupy less than the
-	// fitted grid. Only the band itself receives Messages scrollback.
-	if rect, ok := m.surfaceScreenRect(surfaceIDBottomPanel); ok {
-		return rect.Contains(x, y)
-	}
-	panel, ok := m.bottomPanel()
-	if !ok || !panel.Visible {
-		return false
-	}
-	height := m.bottomPanelHeight(panel)
-	start := m.height - height
-	return y >= start && y < m.height
-}
-
-func (m *Model) clampBottomPanelScrollback(panel protocol.BottomPanel) {
-	if !panel.Visible {
-		m.bottomPanelScrollback = 0
-		return
-	}
-	m.bottomPanelScrollback = min(max(m.bottomPanelScrollback, 0), m.maxBottomPanelScrollback(panel))
-}
-
-func (m Model) maxBottomPanelScrollback(panel protocol.BottomPanel) int {
-	return max(len(panel.Messages)-m.bottomPanelVisibleRows(panel), 0)
-}
 
 func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	click, ok := msg.(tea.MouseClickMsg)
@@ -597,6 +561,7 @@ func (m Model) completionMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 
 type presentedMouseClick struct {
 	packet        []byte
+	output        outputDrawerPress
 	claimed       bool
 	maskedGit     bool
 	epoch         *atomic.Uint64
@@ -618,7 +583,7 @@ func (c presentedMouseClick) publicationChanged() bool {
 
 // Bubble Tea invokes OnMouse from the last flushed View, synchronously before
 // Update receives the input. Each handler captures only what that view showed.
-func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPresentation, gutter []gutterActHit) (func(tea.MouseMsg) tea.Cmd, uint64) {
+func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPresentation, output outputDrawerPresentation, gutter []gutterActHit) (func(tea.MouseMsg) tea.Cmd, uint64) {
 	claim := m.presentedClick
 	if claim == nil {
 		return nil, 0
@@ -645,10 +610,13 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	peek := m.presentedSubagentPeekHandler(layers)
 	review := m.presentedReviewModelineHandler(layers)
 	diagnostics, diagnosticsStamp := m.presentedDiagnosticsHandler(layers)
+	if m.pickerVisible() || m.whichKeyVisible() {
+		output = outputDrawerPresentation{}
+	}
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil {
+	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil && output.layer == nil {
 		return nil, 0
 	}
 	return func(msg tea.MouseMsg) tea.Cmd {
@@ -683,6 +651,9 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && diagnostics != nil {
 				diagnostics(click)
 			}
+			if !claim.claimed && output.layer != nil {
+				claim.output, claim.claimed = output.press(click, layers)
+			}
 			if !claim.claimed && git != nil {
 				git(click)
 			}
@@ -700,7 +671,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ labelStamp
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ labelStamp ^ output.stamp()
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {

@@ -1,11 +1,23 @@
 defmodule Minga.Test.Storyboard.Scenarios.Files do
   @moduledoc "Registry entries for the `files` journey: the switcher, the file tree and file lists."
 
+  import ExUnit.Assertions
   import Minga.Test.Storyboard.Assertions
 
+  alias Minga.Events.LogMessageEvent
+  alias Minga.RenderModel.UI.OutputDrawer
   alias Minga.Test.Storyboard.Check
   alias Minga.Test.Storyboard.Entry
   alias Minga.Test.Storyboard.Model
+
+  @index_ready "Workspace index is ready."
+  @snippets_reloaded "Snippet definitions reloaded."
+  @git_warning "Could not refresh Git status. Try opening Git status again."
+  @index_ready_event %LogMessageEvent{
+    level: :info,
+    text: @index_ready,
+    occurred_at: ~U[2026-01-01 09:41:02Z]
+  }
 
   @doc "Every `files` entry."
   @spec entries() :: [Entry.t()]
@@ -61,6 +73,67 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
           )
         ]
       ),
+      Entry.built("files.messages",
+        start: [
+          initial_file: true,
+          log_messages: [
+            @index_ready_event,
+            %LogMessageEvent{
+              level: :debug,
+              text: "Reused the workspace index cache.",
+              occurred_at: ~U[2026-01-01 09:41:03Z]
+            },
+            %LogMessageEvent{
+              level: :info,
+              text: @snippets_reloaded,
+              occurred_at: ~U[2026-01-01 09:41:04Z]
+            },
+            %LogMessageEvent{
+              level: :warning,
+              text: @git_warning,
+              occurred_at: ~U[2026-01-01 09:41:09Z]
+            }
+          ]
+        ],
+        reach: "SPC b m",
+        click_reach: output_click_path(?m),
+        recognize: &output_title?(&1, "Messages"),
+        checks: [
+          Check.new(
+            "opens one focused list, excludes debug, and follows its newest row",
+            fn model ->
+              assert_focus(model, :output)
+              drawer = model.ui.output_drawer
+              assert %{focused: true, level_mask: 14, query: "", follow: true} = drawer
+
+              assert [
+                       %{text: @index_ready, level: 1, ts_secs: 34_862},
+                       %{text: @snippets_reloaded, level: 1, ts_secs: 34_864},
+                       %{text: @git_warning, level: 2, ts_secs: 34_869, id: latest}
+                     ] = OutputDrawer.rows_since(drawer, 0)
+
+              assert drawer.selected_id == latest
+            end
+          )
+        ]
+      ),
+      Entry.built("files.warnings",
+        start: [initial_file: true, log_messages: [@index_ready_event]],
+        reach: "SPC b W",
+        click_reach: output_click_path(?W),
+        recognize: &output_title?(&1, "Warnings"),
+        checks: [
+          Check.new(
+            "keeps focus in the empty warnings list and hides informational output",
+            fn model ->
+              assert_focus(model, :output)
+              drawer = model.ui.output_drawer
+              assert %{focused: true, level_mask: 12, query: "", selected_id: 0} = drawer
+              assert OutputDrawer.rows_since(drawer, 0) == []
+            end
+          )
+        ]
+      ),
       Entry.built("files.file_list",
         start: [file_picker_inventory: for(index <- 1..12, do: "lib/retry_#{index}.ex")],
         reach: "1 SPC SPC retry ⌃. E",
@@ -84,6 +157,21 @@ defmodule Minga.Test.Storyboard.Scenarios.Files do
       )
     ]
   end
+
+  @spec output_click_path(non_neg_integer()) :: [Minga.Test.Storyboard.Session.click()]
+  defp output_click_path(key) do
+    [
+      {:gui_action, {:execute_command, "which_key_open"}},
+      {:gui_action, {:which_key_press, "SPC", ?b, 0}},
+      {:gui_action, {:which_key_press, "SPC b", key, 0}}
+    ]
+  end
+
+  @spec output_title?(Model.t(), String.t()) :: boolean()
+  defp output_title?(%Model{ui: %{output_drawer: %{offer: offer, title: title}}}, title),
+    do: offer > 0
+
+  defp output_title?(%Model{}, _title), do: false
 
   @spec file_list?(Model.t()) :: boolean()
   defp file_list?(%Model{focus: %{surface: :editor}} = model) do

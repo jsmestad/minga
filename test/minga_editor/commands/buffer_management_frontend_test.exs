@@ -3,7 +3,8 @@ defmodule MingaEditor.Commands.BufferManagement.FrontendTest do
 
   alias MingaEditor.Commands.BufferManagement
   alias MingaEditor.Frontend.Capabilities
-  alias MingaEditor.Input.BottomPanel
+  alias MingaEditor.Input.OutputDrawer
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.State, as: ShellState
@@ -26,21 +27,43 @@ defmodule MingaEditor.Commands.BufferManagement.FrontendTest do
     test "#{label} switches output views in place and q returns to Tasks" do
       state = base_state(unquote(Macro.escape(caps)))
       tasks = ShellState.open_tasks_drawer(state.shell_runtime.state)
-      state = %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, tasks)}
+
+      state = %{
+        state
+        | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, tasks)
+      }
 
       messages = BufferManagement.execute(state, :view_messages)
-      assert Drawers.focused?(messages.shell_runtime.state.drawers, :messages)
-      assert messages.shell_runtime.state.bottom_panel.filter == nil
+      assert Drawers.focused?(messages.shell_runtime.state.drawers, :output)
+      assert %{title: "Messages", level_mask: 14, offer: messages_offer} = view(messages)
 
       warnings = BufferManagement.execute(messages, {:execute_ex_command, {:view_warnings, []}})
-      assert warnings.shell_runtime.state.bottom_panel.filter == :warnings
-      assert Drawers.hidden_under(warnings.shell_runtime.state.drawers, :messages) == :tasks
+      assert %{title: "Warnings", level_mask: 12, offer: warnings_offer} = view(warnings)
+
+      warnings =
+        OutputDrawerWorkflow.click(
+          warnings,
+          warnings_offer,
+          view(warnings).stream_instance,
+          {:query, "custom"}
+        )
+
+      assert view(warnings).query == "custom"
+      assert warnings_offer != messages_offer
+      assert Drawers.hidden_under(warnings.shell_runtime.state.drawers, :output) == :tasks
 
       messages = BufferManagement.execute(warnings, :view_messages)
-      assert messages.shell_runtime.state.bottom_panel.filter == nil
-      assert {:handled, returned} = BottomPanel.handle_key(messages, ?q, 0)
+
+      assert %{title: "Messages", level_mask: 14, query: "", offer: reopened_offer} =
+               view(messages)
+
+      assert reopened_offer not in [messages_offer, warnings_offer]
+      assert {:handled, returned} = OutputDrawer.handle_key(messages, ?q, 0)
       assert Drawers.focused?(returned.shell_runtime.state.drawers, :tasks)
-      refute returned.shell_runtime.state.bottom_panel.visible
+      assert view(returned) == nil
     end
   end
+
+  defp view(state),
+    do: ShellState.output_drawer(state.shell_runtime.state, state.render.message_store)
 end

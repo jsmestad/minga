@@ -3,7 +3,7 @@ defmodule MingaEditor.Input.ResultList do
   @behaviour MingaEditor.Input.Handler
 
   alias Minga.Keymap
-  alias MingaEditor.{BottomPanel, FocusOwner, Input, ResultListWorkflow, State}
+  alias MingaEditor.{FocusOwner, Input, ResultListWorkflow, State}
 
   @impl true
   @spec handle_key(State.t(), non_neg_integer(), non_neg_integer()) :: Input.Handler.result()
@@ -11,7 +11,6 @@ defmodule MingaEditor.Input.ResultList do
     with {_, _, _, _} <- ResultListWorkflow.focused(state),
          false <- Input.key_sequence_pending?(state),
          false <- Input.CUA.TUISpaceLeader.pending?(state),
-         false <- BottomPanel.focused?(state.shell_runtime.state.bottom_panel),
          %{surface: :editor} <- FocusOwner.derive(state),
          mode <- Minga.Editing.binding_state(state),
          {:command, command} <-

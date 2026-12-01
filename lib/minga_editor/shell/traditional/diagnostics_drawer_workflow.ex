@@ -9,6 +9,7 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.{DiagnosticsDrawer, NoticeWorkflow}
   alias MingaEditor.Shell.Traditional.Drawers
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.{Window, WindowFocus}
@@ -79,7 +80,8 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow do
   @doc "Closes the drawer and restores the drawer it covered."
   @spec close(EditorState.t()) :: EditorState.t()
   def close(%EditorState{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = state) do
-    install(state, TraditionalState.close_diagnostics_drawer(shell))
+    offer = OutputDrawerWorkflow.offer_on_uncover(shell, :diagnostics)
+    install(state, TraditionalState.close_diagnostics_drawer(shell, offer))
   end
 
   @doc "Moves the visible diagnostics selection by one row."

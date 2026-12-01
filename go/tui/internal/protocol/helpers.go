@@ -115,8 +115,6 @@ func opcodeName(opcode byte) string {
 		return "status"
 	case generated.OPGuiWhichKey:
 		return "which-key"
-	case generated.OPGuiBottomPanel:
-		return "panel"
 	case generated.OPGuiExtensionPanel:
 		return "extension"
 	case generated.OPGuiNotifications:
@@ -153,6 +151,8 @@ func opcodeName(opcode byte) string {
 		return "tasks drawer"
 	case generated.OPGuiDiagnosticsDrawer:
 		return "diagnostics drawer"
+	case generated.OPGuiOutputDrawer:
+		return "output drawer"
 	case generated.OPGuiGutterSep:
 		return "gutter separator"
 	case generated.OPGuiCursorline:

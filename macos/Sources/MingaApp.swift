@@ -536,7 +536,9 @@ struct MingaMenuCommands: Commands {
             // The modeline carries state, not panel toggles; these panels open from here by mouse and from their leader keys.
             Button("Toggle Git Status") { encoder?.send(.togglePanel(panel: 2)) }
                 .disabled(!connected)
-            Button("Toggle Messages") { encoder?.send(.togglePanel(panel: 1)) }
+            Button("Show Messages") { encoder?.send(.executeCommand(name: "view_messages")) }
+                .disabled(!connected)
+            Button("Show Warnings") { encoder?.send(.executeCommand(name: "view_warnings")) }
                 .disabled(!connected)
             Button("Toggle Conversation") { encoder?.send(.togglePanel(panel: 3)) }
                 .disabled(!connected)

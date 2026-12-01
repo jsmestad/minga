@@ -28,7 +28,6 @@ defmodule MingaEditor.Renderer.State do
   alias MingaEditor.Renderer.WindowCache
   alias MingaEditor.Renderer.TextInteractionIndex.Reader
   alias MingaEditor.UI.FontRegistry
-  alias MingaEditor.UI.Panel.MessageStore
   alias MingaEditor.Window
 
   @type editor_ref :: pid() | atom() | nil
@@ -54,7 +53,6 @@ defmodule MingaEditor.Renderer.State do
           ack_timeout_ms: pos_integer(),
           font_registry: FontRegistry.t(),
           caches: Caches.t(),
-          message_store: MessageStore.t() | nil,
           resident_windows: %{optional(Window.id()) => ResidentWindowState.t()},
           review_windows: review_windows(),
           text_presentations: TextPresentations.t(),
@@ -76,7 +74,6 @@ defmodule MingaEditor.Renderer.State do
             ack_timeout_ms: 2_000,
             font_registry: FontRegistry.new(),
             caches: Caches.new(),
-            message_store: nil,
             resident_windows: %{},
             review_windows: %{},
             text_presentations: nil,
@@ -584,7 +581,6 @@ defmodule MingaEditor.Renderer.State do
       state
       | caches: Caches.reset_frontend_state(state.caches, recovery_generation),
         font_registry: FontRegistry.require_reregistration(state.font_registry),
-        message_store: reset_message_cursor(state.message_store),
         resident_windows: residents,
         review_windows:
           Map.new(state.review_windows, fn {id, {generation, cache}} ->
@@ -648,7 +644,4 @@ defmodule MingaEditor.Renderer.State do
        do: ResourcePolicy.advertised?(policy, dimension)
 
   defp advertised_dimension?(%Intent{}, _dimension), do: false
-
-  defp reset_message_cursor(%MessageStore{} = store), do: MessageStore.reset_sent_cursor(store)
-  defp reset_message_cursor(nil), do: nil
 end

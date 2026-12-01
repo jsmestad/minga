@@ -16,7 +16,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
   alias MingaEditor.State.TabBar
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.FontRegistry
-  alias MingaEditor.UI.Panel.MessageStore
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
 
   @type t :: %__MODULE__{
@@ -25,7 +24,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
           windows: Windows.t(MingaEditor.Renderer.RenderWindow.t()),
           layout: Layout.t(),
           font_registry: FontRegistry.t(),
-          message_store: MessageStore.t(),
           title: String.t(),
           completion: Completion.t() | nil,
           tab_bar: TabBar.t() | nil,
@@ -38,14 +36,13 @@ defmodule MingaEditor.Frontend.Emit.Context do
           link_cursor: boolean()
         }
 
-  @enforce_keys [:intent, :workspace, :windows, :layout, :font_registry, :message_store, :title]
+  @enforce_keys [:intent, :workspace, :windows, :layout, :font_registry, :title]
   defstruct [
     :intent,
     :workspace,
     :windows,
     :layout,
     :font_registry,
-    :message_store,
     :title,
     :completion,
     :tab_bar,
@@ -71,7 +68,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
       windows: input.windows,
       layout: MingaEditor.Layout.get(input),
       font_registry: input.font_registry,
-      message_store: input.message_store,
       title: compute_title(input, frame.shell, shell_state),
       completion: MingaEditor.Shell.Traditional.ModalWorkflow.completion(input),
       tab_bar: tab_bar(shell_state),
@@ -123,16 +119,6 @@ defmodule MingaEditor.Frontend.Emit.Context do
       if tb && TabBar.any_attention?(tb), do: "[!] " <> title, else: title
     end
   end
-
-  @doc "Accepts message-store write-back produced while building UI models."
-  @spec accept_message_store(t(), MessageStore.t()) :: t()
-  def accept_message_store(%__MODULE__{} = ctx, %MessageStore{} = message_store),
-    do: %{ctx | message_store: message_store}
-
-  @doc "Returns the context with the renderer-owned font registry produced by emission."
-  @spec with_font_registry(t(), FontRegistry.t()) :: t()
-  def with_font_registry(%__MODULE__{} = ctx, %FontRegistry{} = font_registry),
-    do: %{ctx | font_registry: font_registry}
 
   @spec tab_bar(term()) :: TabBar.t() | nil
   defp tab_bar(%TraditionalState{} = shell_state), do: TraditionalState.tab_bar(shell_state)

@@ -1096,12 +1096,10 @@ defmodule Minga.Integration.GUIProtocolTest do
 
   describe "hidden GUI chrome commands" do
     test "round-trip visible false for hidden overlays", %{harness: harness} do
-      alias Minga.Frontend.Adapter.GUI.BottomPanelEncoder
-      alias Minga.Frontend.Adapter.GUI.Caches
-      alias Minga.RenderModel.UI.BottomPanel
+      alias Minga.Frontend.Adapter.GUI.OutputDrawerEncoder
+      alias Minga.RenderModel.UI.OutputDrawer
 
-      {bottom_panel_cmd, _caches} =
-        BottomPanelEncoder.encode(%BottomPanel{visible?: false}, Caches.new())
+      {output_cmd, _caches} = OutputDrawerEncoder.encode(OutputDrawer.hidden(), Caches.new())
 
       {which_key_cmd, _caches} =
         WhichKeyEncoder.encode(%Minga.RenderModel.UI.WhichKey{visible: false}, Caches.new())
@@ -1111,7 +1109,7 @@ defmodule Minga.Integration.GUIProtocolTest do
         {"gui_completion", CompletionEncoder.encode_command(%Completion{})},
         {"gui_which_key", which_key_cmd},
         {"gui_picker", <<Opcodes.gui_picker(), 0::8>>},
-        {"gui_bottom_panel", bottom_panel_cmd}
+        {"gui_output_drawer", output_cmd}
       ]
 
       for {type, command} <- cases do
@@ -1701,37 +1699,51 @@ defmodule Minga.Integration.GUIProtocolTest do
     end
   end
 
-  describe "gui_bottom_panel visible" do
-    test "round-trips visible bottom panel with tabs and entries", %{harness: harness} do
-      # Tab: type=0 (messages), name="Messages"
-      tab = <<0::8, 8::8, "Messages"::binary>>
+  describe "gui_output_drawer" do
+    test "retains message identity and the source affordance without sending a path", %{
+      harness: harness
+    } do
+      fields = %{
+        offer: 21,
+        stream_instance: 7,
+        focused: 1,
+        title: "Warnings",
+        level_mask: 12,
+        subsystem_mask: 255,
+        query: "",
+        selected_id: 42,
+        follow: 0,
+        height_percent: 30,
+        replace_rows: 1,
+        first_retained_id: 25,
+        anchor_id: 30,
+        resume_generation: 3,
+        scroll_sequence: 4,
+        rows: [
+          %{id: 30, level: 2, subsystem: 0, ts_secs: 3660, has_source: 0, text: "Reading"},
+          %{id: 42, level: 2, subsystem: 0, ts_secs: 3661, has_source: 1, text: "Save failed"}
+        ]
+      }
 
-      # Content: stream_instance(4) + entry_count(2) + entries...
-      # Entry: id(4) + level(1) + subsystem(1) + timestamp(4) + path_len(2) + path + text_len(2) + text
-      path = "lib/editor.ex"
-      text = "File opened"
+      payload =
+        fields |> Minga.Protocol.Encode.encode_gui_output_drawer() |> IO.iodata_to_binary()
 
-      entry =
-        <<42::32, 1::8, 0::8, 3661::32, byte_size(path)::16, path::binary, byte_size(text)::16,
-          text::binary>>
+      cmd = <<Opcodes.gui_output_drawer(), byte_size(payload)::32, payload::binary>>
+      decoded = round_trip(harness, cmd, "gui_output_drawer")
+      assert decoded["offer"] == 21
+      assert decoded["stream_instance"] == 7
+      assert decoded["title"] == "Warnings"
+      assert decoded["selected_id"] == 42
+      assert decoded["first_retained_id"] == 25
+      assert decoded["anchor_id"] == 30
+      assert decoded["resume_generation"] == 3
+      assert decoded["scroll_sequence"] == 4
 
-      cmd =
-        <<0x7C, 1::8, 0::8, 30::8, 0::8, 1::8, tab::binary, 7::32, 1::16, entry::binary>>
-
-      decoded = round_trip(harness, cmd, "gui_bottom_panel")
-
-      assert decoded["type"] == "gui_bottom_panel"
-      assert decoded["visible"] == true
-      assert decoded["active_tab_index"] == 0
-      assert decoded["height_percent"] == 30
-      assert Enum.count(decoded["tabs"]) == 1
-      assert hd(decoded["tabs"])["name"] == "Messages"
-      assert Enum.count(decoded["entries"]) == 1
-
-      entry_decoded = hd(decoded["entries"])
-      assert entry_decoded["id"] == 42
-      assert entry_decoded["level"] == 1
-      assert entry_decoded["text"] == "File opened"
+      assert [
+               %{"id" => 30, "text" => "Reading", "has_source" => false},
+               %{"id" => 42, "text" => "Save failed", "level" => 2, "has_source" => true}
+             ] =
+               decoded["rows"]
     end
   end
 

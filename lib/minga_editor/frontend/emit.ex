@@ -26,13 +26,11 @@ defmodule MingaEditor.Frontend.Emit do
 
   Also sends title and window background color when they change
   (side-channel writes). Returns updated caches, the renderer-owned font
-  registry, the message store for write-back to the Editor process, and the
-  frontend's admission of the frame batch. The admission is `nil` when no frame
-  was submitted because encoding failed.
+  registry, and the frontend's admission of the frame batch. The admission is
+  `nil` when no frame was submitted because encoding failed.
   """
   @spec emit(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t()) ::
-          {Caches.t(), FontRegistry.t(), MingaEditor.UI.Panel.MessageStore.t(),
-           frame_admission() | nil}
+          {Caches.t(), FontRegistry.t(), frame_admission() | nil}
   def emit(frame, ctx, chrome \\ nil, caches \\ %Caches{}) do
     base =
       frame_base(caches, ctx.intent.frame.force_keyframe?, ctx.acknowledgement_required?, fn id ->
@@ -99,7 +97,7 @@ defmodule MingaEditor.Frontend.Emit do
       {:error, error} ->
         Minga.Log.warning(:render, "Discarded invalid GUI frame: #{Exception.message(error)}")
 
-        {Caches.reset_frontend_state(caches, caches.recovery_generation), ctx, nil}
+        {Caches.reset_frontend_state(caches, caches.recovery_generation), ctx.font_registry, nil}
 
       {:ok, encoded_frame} ->
         emit_encoded_frame(
@@ -136,7 +134,7 @@ defmodule MingaEditor.Frontend.Emit do
           non_neg_integer(),
           non_neg_integer(),
           boolean()
-        ) :: {Caches.t(), ctx(), frame_admission() | nil}
+        ) :: {Caches.t(), FontRegistry.t(), frame_admission() | nil}
   defp emit_encoded_frame(
          encoded_frame,
          render_model,
@@ -155,8 +153,6 @@ defmodule MingaEditor.Frontend.Emit do
 
     {font_registration_commands, font_registry} =
       flush_font_registration_commands(ctx.font_registry)
-
-    ctx = Context.with_font_registry(ctx, font_registry)
 
     commands =
       [Protocol.encode_begin_frame(frame_seq, base_frame_seq, caches.recovery_generation)] ++
@@ -191,14 +187,14 @@ defmodule MingaEditor.Frontend.Emit do
         admission = MingaEditor.Frontend.send_render_commands(port_manager, commands)
         caches = send_title(render_model, port_manager, caches)
         caches = send_window_bg(render_model, port_manager, caches)
-        {send_link_cursor(ctx, port_manager, caches), ctx, admission}
+        {send_link_cursor(ctx, port_manager, caches), font_registry, admission}
       end
     )
   rescue
     error in [Minga.Protocol.EncodingError, Minga.Frontend.Adapter.GUI.EncodingError] ->
       Minga.Log.warning(:render, "Discarded invalid GUI frame: #{Exception.message(error)}")
 
-      {Caches.reset_frontend_state(caches, caches.recovery_generation), ctx, nil}
+      {Caches.reset_frontend_state(caches, caches.recovery_generation), ctx.font_registry, nil}
   end
 
   # Ownership is chrome state, but must precede window content on the wire.

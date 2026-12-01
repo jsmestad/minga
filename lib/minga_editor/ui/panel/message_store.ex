@@ -1,18 +1,20 @@
 defmodule MingaEditor.UI.Panel.MessageStore do
   @moduledoc """
-  Structured log entry store for the GUI Messages tab.
+  Per-editor bounded output history. Rendered rows contain no actionable paths;
+  source targets are retained separately and evicted with their owning row.
 
-  Holds up to 1000 structured log entries with level, subsystem, timestamp,
-  text, and optional file path. The GUI protocol encoder reads from this store
-  to send incremental entries to the frontend.
-
-  The TUI uses the `*Messages*` gap buffer, written by `MessagesBuffer`.
-  Both are fed from `:log_message` event broadcasts via `Minga.Log`.
+  At admission each display row is limited to 8 KiB of UTF-8 text, including
+  an ellipsis if shortened. All 1,000 rows together use less than 8 MiB of
+  text, leaving room for the rest of a 64 MiB frontend frame.
+  This limit does not change the independently managed raw `*Messages*` archive.
   """
 
-  alias __MODULE__.Entry
+  alias Minga.RenderModel.UI.OutputDrawer
 
   @max_entries 1000
+  @max_row_bytes 8_192
+  @ellipsis "…"
+  @prefix_bytes @max_row_bytes - byte_size(@ellipsis)
 
   @type level :: :debug | :info | :warning | :error
 
@@ -22,16 +24,13 @@ defmodule MingaEditor.UI.Panel.MessageStore do
   @type stream_instance :: 1..0xFFFF_FFFF
 
   @type t :: %__MODULE__{
-          entries: [Entry.t()],
+          rows: OutputDrawer.rows(),
+          sources: %{optional(pos_integer()) => String.t()},
           next_id: pos_integer(),
-          last_sent_id: non_neg_integer(),
           stream_instance: 0 | stream_instance()
         }
 
-  defstruct entries: [],
-            next_id: 1,
-            last_sent_id: 0,
-            stream_instance: 0
+  defstruct rows: :gb_trees.empty(), sources: %{}, next_id: 1, stream_instance: 0
 
   @doc "Creates a message stream with a producer-assigned restart instance."
   @spec new() :: t()
@@ -50,91 +49,102 @@ defmodule MingaEditor.UI.Panel.MessageStore do
     %{store | stream_instance: next_stream_instance()}
   end
 
-  @doc "Append a structured log entry. Trims to #{@max_entries} entries."
-  @spec append(t(), String.t(), level(), subsystem()) :: t()
-  def append(%__MODULE__{} = store, text, level \\ :info, subsystem \\ :editor) do
-    store = ensure_stream_instance(store)
-    file_path = extract_file_path(text)
+  @doc "Appends a structured row and evicts the oldest at the #{@max_entries} row cap."
+  @spec append(t(), String.t(), level(), subsystem(), String.t() | nil, DateTime.t() | nil) :: t()
+  def append(store, text, level \\ :info, subsystem \\ :editor, source \\ nil, occurred_at \\ nil)
 
-    entry = %Entry{
-      id: store.next_id,
-      level: level,
-      subsystem: subsystem,
-      timestamp: NaiveDateTime.utc_now(),
-      text: text,
-      file_path: file_path
+  def append(%__MODULE__{} = store, text, level, subsystem, source, occurred_at) do
+    store = ensure_stream_instance(store)
+    id = store.next_id
+
+    row = %{
+      id: id,
+      level: level_byte(level),
+      subsystem: subsystem_byte(subsystem),
+      ts_secs: seconds_after_midnight(occurred_at),
+      has_source: is_binary(source),
+      text: display_text(text)
     }
 
-    entries = Enum.concat(store.entries, [entry])
-
-    trimmed =
-      if Enum.count(entries) > @max_entries,
-        do: Enum.drop(entries, Enum.count(entries) - @max_entries),
-        else: entries
-
-    %{store | entries: trimmed, next_id: store.next_id + 1}
+    rows = :gb_trees.insert(id, row, store.rows)
+    sources = if source, do: Map.put(store.sources, id, source), else: store.sources
+    {rows, sources} = evict(rows, sources, id - @max_entries)
+    %{store | rows: rows, sources: sources, next_id: id + 1}
   end
 
-  @doc "Returns entries with id > `since_id` (for incremental protocol sends)."
-  @spec entries_since(t(), non_neg_integer()) :: [Entry.t()]
-  def entries_since(%__MODULE__{entries: entries}, since_id) do
-    Enum.filter(entries, fn e -> e.id > since_id end)
+  @spec display_text(binary()) :: String.t()
+  defp display_text(text) when byte_size(text) <= @max_row_bytes do
+    cond do
+      not String.valid?(text) -> text |> String.replace_invalid() |> display_text()
+      :binary.referenced_byte_size(text) > @max_row_bytes -> :binary.copy(text)
+      true -> text
+    end
   end
 
-  @doc "Mark the last sent ID (called after protocol encode)."
-  @spec mark_sent(t(), non_neg_integer()) :: t()
-  def mark_sent(%__MODULE__{} = store, id) do
-    %{store | last_sent_id: id}
+  defp display_text(text) do
+    prefix = String.byte_slice(text, 0, @prefix_bytes)
+
+    prefix =
+      if String.valid?(prefix),
+        do: prefix,
+        else: prefix |> String.replace_invalid() |> String.byte_slice(0, @prefix_bytes)
+
+    IO.iodata_to_binary([prefix, @ellipsis])
   end
 
-  @doc "Resets the consumer send cursor after frontend state is lost."
-  @spec reset_sent_cursor(t()) :: t()
-  def reset_sent_cursor(%__MODULE__{} = store), do: %{store | last_sent_id: 0}
+  @doc "Returns the oldest retained row ID (of any level/subsystem), or zero."
+  @spec first_retained_id(t()) :: non_neg_integer()
+  def first_retained_id(%__MODULE__{next_id: 1}), do: 0
+  def first_retained_id(%__MODULE__{next_id: id}), do: max(1, id - @max_entries)
 
-  @doc "Merges the producer's sent cursor without replacing newer entries."
-  @spec merge_sent_cursor(t(), t()) :: t()
-  def merge_sent_cursor(
-        %__MODULE__{stream_instance: instance} = current,
-        %__MODULE__{
-          stream_instance: instance
-        } = emitted
-      ) do
-    %{current | last_sent_id: max(current.last_sent_id, emitted.last_sent_id)}
-  end
+  @doc "Fetches a retained source-free row by identity."
+  @spec row(t(), pos_integer()) :: :none | {:value, OutputDrawer.row()}
+  def row(%__MODULE__{rows: rows}, id), do: :gb_trees.lookup(id, rows)
 
-  def merge_sent_cursor(%__MODULE__{} = current, %__MODULE__{}), do: current
+  @doc "Returns the privately captured source for this retained row."
+  @spec source(t(), pos_integer()) :: String.t() | nil
+  def source(%__MODULE__{sources: sources}, id), do: Map.get(sources, id)
+
+  @spec evict(OutputDrawer.rows(), %{optional(pos_integer()) => String.t()}, integer()) ::
+          {OutputDrawer.rows(), %{optional(pos_integer()) => String.t()}}
+  defp evict(rows, sources, id) when id > 0,
+    do: {:gb_trees.delete(id, rows), Map.delete(sources, id)}
+
+  defp evict(rows, sources, _id), do: {rows, sources}
+
+  @spec seconds_after_midnight(DateTime.t() | nil) :: 0..86_399
+  defp seconds_after_midnight(nil), do: Integer.mod(System.os_time(:second), 86_400)
+
+  defp seconds_after_midnight(%DateTime{} = occurred_at),
+    do: Integer.mod(DateTime.to_unix(occurred_at), 86_400)
 
   @doc "Parse level and subsystem from a log message text prefix."
   @spec parse_prefix(String.t()) :: {level(), subsystem(), String.t()}
+  def parse_prefix("[debug] " <> rest), do: envelope(:debug, rest)
+  def parse_prefix("[info] " <> rest), do: envelope(:info, rest)
+  def parse_prefix("[warning] " <> rest), do: envelope(:warning, rest)
+  def parse_prefix("[error] " <> rest), do: envelope(:error, rest)
+  def parse_prefix("[port/debug] " <> rest), do: envelope(:debug, rest)
+  def parse_prefix("[port/info] " <> rest), do: envelope(:info, rest)
+  def parse_prefix("[port/warning] " <> rest), do: envelope(:warning, rest)
+  def parse_prefix("[port/error] " <> rest), do: envelope(:error, rest)
+
   def parse_prefix(text) do
     cond_parse(text)
   end
 
-  # ── File path extraction ──
-
-  @file_path_patterns [
-    # "Opened: lib/minga/editor.ex"
-    ~r/(?:Opened|Saved|Closed|Created):\s+(.+)/,
-    # "External change detected: lib/minga/editor.ex"
-    ~r/External change detected:\s+(.+)/,
-    # "Format on save: lib/minga/editor.ex"
-    ~r/Format on save:\s+(.+)/
-  ]
-
-  @spec extract_file_path(String.t()) :: String.t() | nil
-  defp extract_file_path(text) do
-    Enum.find_value(@file_path_patterns, fn pattern ->
-      case Regex.run(pattern, text) do
-        [_, path] -> String.trim(path)
-        _ -> nil
-      end
-    end)
+  @spec envelope(level(), String.t()) :: {level(), subsystem(), String.t()}
+  defp envelope(level, text) do
+    {_level, subsystem, clean_text} = cond_parse(text)
+    {level, subsystem, clean_text}
   end
 
   # ── Prefix parsing (multi-clause instead of cond) ──
 
   @spec cond_parse(String.t()) :: {level(), subsystem(), String.t()}
   defp cond_parse("[ZIG/err] " <> rest), do: {:error, :zig, rest}
+  defp cond_parse("[ZIG/error] " <> rest), do: {:error, :zig, rest}
+  defp cond_parse("[ZIG/warning] " <> rest), do: {:warning, :zig, rest}
   defp cond_parse("[ZIG/warn] " <> rest), do: {:warning, :zig, rest}
   defp cond_parse("[ZIG/info] " <> rest), do: {:info, :zig, rest}
   defp cond_parse("[ZIG/debug] " <> rest), do: {:debug, :zig, rest}
@@ -147,7 +157,15 @@ defmodule MingaEditor.UI.Panel.MessageStore do
   defp cond_parse("[PARSER/err] " <> rest), do: {:error, :parser, rest}
   defp cond_parse("[PARSER/warn] " <> rest), do: {:warning, :parser, rest}
   defp cond_parse("[PARSER/info] " <> rest), do: {:info, :parser, rest}
+  defp cond_parse("[PARSER/error] " <> rest), do: {:error, :parser, rest}
+  defp cond_parse("[PARSER/warning] " <> rest), do: {:warning, :parser, rest}
   defp cond_parse("[PARSER/debug] " <> rest), do: {:debug, :parser, rest}
+  defp cond_parse("[editor/" <> rest), do: parse_level(rest, :editor)
+  defp cond_parse("[lsp/" <> rest), do: parse_level(rest, :lsp)
+  defp cond_parse("[git/" <> rest), do: parse_level(rest, :git)
+  defp cond_parse("[render/" <> rest), do: parse_level(rest, :render)
+  defp cond_parse("[agent/" <> rest), do: parse_level(rest, :agent)
+  defp cond_parse("[git] " <> rest), do: {:info, :git, rest}
   defp cond_parse("[LSP] " <> rest), do: {:info, :lsp, rest}
 
   defp cond_parse("[render:" <> _ = text) do
@@ -157,6 +175,13 @@ defmodule MingaEditor.UI.Panel.MessageStore do
   defp cond_parse("[agent] " <> rest), do: {:info, :agent, rest}
 
   defp cond_parse(text), do: {:info, :editor, text}
+
+  @spec parse_level(String.t(), subsystem()) :: {level(), subsystem(), String.t()}
+  defp parse_level("debug] " <> rest, subsystem), do: {:debug, subsystem, rest}
+  defp parse_level("info] " <> rest, subsystem), do: {:info, subsystem, rest}
+  defp parse_level("warning] " <> rest, subsystem), do: {:warning, subsystem, rest}
+  defp parse_level("error] " <> rest, subsystem), do: {:error, subsystem, rest}
+  defp parse_level(rest, subsystem), do: {:info, subsystem, rest}
 
   # ── Protocol encoding helpers ──
 

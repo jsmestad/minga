@@ -152,14 +152,18 @@ defmodule MingaEditor.Handlers.EventDispatcher do
     |> MingaEditor.schedule_render(16)
   end
 
+  def dispatch(state, :log_message, %Events.LogMessageEvent{stored_by: pid}, _msg)
+      when pid == self(),
+      do: state
+
   def dispatch(
         state,
         :log_message,
-        %Events.LogMessageEvent{text: text, level: level},
+        %Events.LogMessageEvent{} = event,
         _msg
       ) do
     state
-    |> MessageLog.append_to_store(text, level)
+    |> MessageLog.append_to_store(event.text, event.level, event.occurred_at, event.subsystem)
     |> MingaEditor.schedule_render(16)
   end
 

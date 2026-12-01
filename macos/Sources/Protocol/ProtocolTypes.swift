@@ -355,6 +355,87 @@ public enum Wire {
         )
     }
 
+    /// Rendered log text and row identity; source authority never leaves the editor.
+    public struct OutputDrawerRow: Identifiable, Equatable, Sendable {
+        public let id: UInt32
+        public let level: MessageLevel
+        public let subsystem: MessageSubsystem
+        public let tsSecs: UInt32
+        public let hasSource: Bool
+        public let text: String
+
+        public init(id: UInt32, level: MessageLevel, subsystem: MessageSubsystem, tsSecs: UInt32, hasSource: Bool, text: String) {
+            self.id = id
+            self.level = level
+            self.subsystem = subsystem
+            self.tsSecs = tsSecs
+            self.hasSource = hasSource
+            self.text = text
+        }
+    }
+
+    /// One committed output update. Rows are a replacement or append, never a local filter.
+    public struct OutputDrawer: Equatable, Sendable {
+        public let offer: UInt64
+        public let streamInstance: UInt32
+        public let focused: Bool
+        public let title: String
+        public let levelMask: UInt8
+        public let subsystemMask: UInt8
+        public let query: String
+        public let selectedID: UInt32
+        public let follow: Bool
+        public let heightPercent: UInt8
+        public let replaceRows: Bool
+        public let firstRetainedID: UInt32
+        public let rows: [OutputDrawerRow]
+        public let anchorID: UInt32
+        public let resumeGeneration: UInt32
+        public let scrollSequence: UInt32
+
+        public init(
+            offer: UInt64, streamInstance: UInt32, focused: Bool, title: String, levelMask: UInt8,
+            subsystemMask: UInt8, query: String, selectedID: UInt32, follow: Bool, heightPercent: UInt8,
+            replaceRows: Bool, firstRetainedID: UInt32, rows: [OutputDrawerRow],
+            anchorID: UInt32, resumeGeneration: UInt32, scrollSequence: UInt32
+        ) {
+            self.offer = offer
+            self.streamInstance = streamInstance
+            self.focused = focused
+            self.title = title
+            self.levelMask = levelMask
+            self.subsystemMask = subsystemMask
+            self.query = query
+            self.selectedID = selectedID
+            self.follow = follow
+            self.heightPercent = heightPercent
+            self.replaceRows = replaceRows
+            self.firstRetainedID = firstRetainedID
+            self.rows = rows
+            self.anchorID = anchorID
+            self.resumeGeneration = resumeGeneration
+            self.scrollSequence = scrollSequence
+        }
+    }
+
+    /// Typed input payload following the exact displayed offer and stream.
+    public enum OutputDrawerIntent: Equatable, Sendable {
+        case close
+        case visit(UInt32)
+        case toggleLevel(UInt8)
+        case toggleSubsystem(UInt8)
+        case query(String)
+        case resetFilters
+        case scrolledAway(UInt32, sequence: UInt32)
+        case latest
+        case resize(UInt8)
+        case select(UInt32)
+        case openQuery
+        case openLevels
+        case openSubsystems
+        case viewport(UInt32, resumeGeneration: UInt32)
+    }
+
     /// The tasks drawer (`*minga-tasks*`): every task Minga is working on, as the BEAM wrote it (gui_tasks_drawer).
     public struct TasksDrawer: Sendable, Equatable {
         /// A key and what it does.
@@ -1830,40 +1911,6 @@ public enum Wire {
                 lineNumberWidth: lineNumberWidth, signColWidth: signColWidth,
                 entries: entries, authorship: authorship, cursorDiagnostic: cursorDiagnostic
             )
-        }
-    }
-
-    // MARK: - Bottom panel
-
-    /// A tab definition from gui_bottom_panel.
-    public struct BottomPanelTab: Sendable {
-        public let tabType: UInt8
-        public let name: String
-
-        public init(tabType: UInt8, name: String) {
-            self.tabType = tabType
-            self.name = name
-        }
-    }
-
-    /// A structured log entry from the Messages tab content.
-    public struct MessageEntry: Sendable {
-        public let streamInstance: UInt32
-        public let id: UInt32
-        public let level: MessageLevel
-        public let subsystem: MessageSubsystem
-        public let timestampSecs: UInt32
-        public let filePath: String
-        public let text: String
-
-        public init(streamInstance: UInt32, id: UInt32, level: UInt8, subsystem: UInt8, timestampSecs: UInt32, filePath: String, text: String) {
-            self.streamInstance = streamInstance
-            self.id = id
-            self.level = MessageLevel(rawValue: level)
-            self.subsystem = MessageSubsystem(rawValue: subsystem)
-            self.timestampSecs = timestampSecs
-            self.filePath = filePath
-            self.text = text
         }
     }
 

@@ -184,7 +184,6 @@ defmodule MingaEditor.Shell.Traditional do
       act_menu,
       ShellState.modal(shell_state),
       ShellState.agent(shell_state),
-      shell_state.bottom_panel,
       ShellState.git_status_panel(shell_state)
     }
   end
@@ -217,9 +216,8 @@ defmodule MingaEditor.Shell.Traditional do
   end
 
   @impl true
-  @spec blur_bottom_panel(ShellState.t()) :: ShellState.t()
-  def blur_bottom_panel(%ShellState{} = shell_state),
-    do: ShellState.blur_bottom_panel(shell_state)
+  @spec blur_drawer(ShellState.t()) :: ShellState.t()
+  def blur_drawer(%ShellState{} = shell_state), do: ShellState.blur_drawer(shell_state)
 
   # -------------------------------------------------------------------
   # Buffer lifecycle callbacks

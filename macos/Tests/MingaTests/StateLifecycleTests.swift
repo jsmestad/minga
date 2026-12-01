@@ -942,36 +942,12 @@ struct AgentChatTranscriptTests {
 }
 
 
-// MARK: - BottomPanelState
+// MARK: - Native window profile
 
-@Suite("BottomPanelState Lifecycle")
-struct BottomPanelStateLifecycleTests {
-    @Test("update() sets filter preset on visibility transition")
-    @MainActor func filterPresetOnShow() {
-        let state = BottomPanelState()
-        // Hidden -> visible with filter preset 1 should set activeLevels
-        state.update(visible: true, activeTabIndex: 0, heightPercent: 30,
-                     filterPreset: 1, tabs: [BottomPanelTab(id: 0, tabType: 0, name: "Messages")])
-
-        #expect(state.visible == true)
-        #expect(state.messagesState.activeLevels == [.warning, .error])
-    }
-
-    @Test("hide() only hides, keeps messages")
-    @MainActor func hideKeepsMessages() {
-        let state = BottomPanelState()
-        state.messagesState.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 1, level: 1, subsystem: 0,
-                           timestampSecs: 0, filePath: "", text: "test")
-        ])
-        state.hide()
-
-        #expect(state.visible == false)
-        #expect(state.messagesState.entries.count == 1) // preserved
-    }
-
+@Suite("Native window profile")
+struct NativeWindowProfileTests {
 #if DEBUG
-    @Test("source panel height and window frame restore only in their own worktree and reset together")
+    @Test("Source window geometry restores only for its own worktree and clears with the profile")
     @MainActor func nativeProfileStateIsolation() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -996,18 +972,12 @@ struct BottomPanelStateLifecycleTests {
         }
 
         let firstProfile = profile(in: first)
-        let resized = firstProfile.gui.bottomPanelState
-        #expect(resized.userHeight == 200)
-        resized.userHeight = 380
-        resized.persistUserHeight()
         let resizedWindow = window(size: NSSize(width: 600, height: 400))
         let firstWindowFrame = try #require(firstProfile.editorWindowFrame)
         firstWindowFrame.save(resizedWindow)
 
         let relaunched = profile(in: first)
         let other = profile(in: second)
-        #expect(relaunched.gui.bottomPanelState.userHeight == 380)
-        #expect(other.gui.bottomPanelState.userHeight == 200)
         let restoredWindow = window(size: NSSize(width: 400, height: 300))
         let defaultFrame = restoredWindow.frame
         try #require(other.editorWindowFrame).restore(restoredWindow)
@@ -1018,184 +988,11 @@ struct BottomPanelStateLifecycleTests {
         try FileManager.default.removeItem(at: first)
         try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
         let reset = profile(in: first)
-        #expect(reset.gui.bottomPanelState.userHeight == 200)
         restoredWindow.setFrame(defaultFrame, display: false)
         try #require(reset.editorWindowFrame).restore(restoredWindow)
         #expect(restoredWindow.frame == defaultFrame)
     }
 #endif
-}
-
-// MARK: - MessagesContentState
-
-@Suite("MessagesContentState Lifecycle")
-struct MessagesContentStateLifecycleTests {
-    @Test("appendEntries adds and caps at 1000")
-    @MainActor func appendAndCap() {
-        let state = MessagesContentState()
-
-        // Add 5 entries
-        let entries = (0..<5).map {
-            Wire.MessageEntry(streamInstance: 1, id: UInt32($0), level: 1, subsystem: 0,
-                           timestampSecs: UInt32($0), filePath: "", text: "msg \($0)")
-        }
-        state.appendEntries(entries)
-        #expect(state.entries.count == 5)
-    }
-
-    @Test("filteredEntries respects level and subsystem filters")
-    @MainActor func filteringWorks() {
-        let state = MessagesContentState()
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 0, level: 0, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "debug msg"),
-            Wire.MessageEntry(streamInstance: 1, id: 1, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "info msg"),
-            Wire.MessageEntry(streamInstance: 1, id: 2, level: 3, subsystem: 1, timestampSecs: 0,
-                           filePath: "", text: "error in LSP"),
-        ])
-
-        // Default levels are [1, 2, 3] (no debug)
-        #expect(state.filteredEntries.count == 2) // info + error
-
-        // Filter to only LSP subsystem
-        state.activeSubsystems = [.lsp]
-        #expect(state.filteredEntries.count == 1)
-        #expect(state.filteredEntries[0].text == "error in LSP")
-    }
-
-    @Test("searchText filters by substring")
-    @MainActor func searchFilters() {
-        let state = MessagesContentState()
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 0, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "File opened: editor.ex"),
-            Wire.MessageEntry(streamInstance: 1, id: 1, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "File saved: buffer.ex"),
-        ])
-
-        state.searchText = "editor"
-        #expect(state.filteredEntries.count == 1)
-        #expect(state.filteredEntries[0].text.contains("editor"))
-    }
-
-    @Test("toggleLevel and toggleSubsystem work correctly")
-    @MainActor func toggleFunctions() {
-        let state = MessagesContentState()
-
-        // Default has level 1 (info) active
-        #expect(state.activeLevels.contains(.info))
-        state.toggleLevel(.info)
-        #expect(!state.activeLevels.contains(.info))
-        state.toggleLevel(.info)
-        #expect(state.activeLevels.contains(.info))
-
-        // Toggle subsystem
-        #expect(state.activeSubsystems.contains(.editor))
-        state.toggleSubsystem(.editor)
-        #expect(!state.activeSubsystems.contains(.editor))
-    }
-
-    @Test("resetFilters restores defaults")
-    @MainActor func resetFilters() {
-        let state = MessagesContentState()
-        state.activeLevels = [.error]
-        state.activeSubsystems = [.lsp]
-        state.searchText = "foo"
-
-        state.resetFilters()
-        #expect(state.activeLevels == MessagesContentState.defaultLevels)
-        #expect(state.activeSubsystems == MessagesContentState.allSubsystems)
-        #expect(state.searchText == "")
-    }
-
-    @Test("auto-scroll state tracking")
-    @MainActor func autoScrollTracking() {
-        let state = MessagesContentState()
-        #expect(state.isAutoScrolling == true)
-
-        state.scrolledUp()
-        #expect(state.isAutoScrolling == false)
-
-        // New entries while scrolled up show "new entries" indicator
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 0, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "new")
-        ])
-        #expect(state.hasNewEntries == true)
-
-        state.jumpToLatest()
-        #expect(state.isAutoScrolling == true)
-        #expect(state.hasNewEntries == false)
-    }
-
-    @Test("MessageEntry timestamp formatting")
-    @MainActor func timestampFormatting() {
-        let entry = MessageEntry(id: 1, level: .info, subsystem: .editor,
-                                timestampSecs: 3661, filePath: "", text: "")
-        #expect(entry.timestamp == "01:01:01")
-    }
-
-    @Test("MessageEntry level and subsystem names")
-    @MainActor func levelAndSubsystemNames() {
-        let entry = MessageEntry(id: 1, level: .warning, subsystem: .agent,
-                                timestampSecs: 0, filePath: "", text: "")
-        #expect(entry.levelName == "WARN")
-        #expect(entry.subsystemName == "AGENT")
-    }
-
-    @Test("appendEntries while tailing does not flag new entries")
-    @MainActor func appendWhileTailing() {
-        let state = MessagesContentState()
-        #expect(state.isAutoScrolling == true)
-
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 0, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "tailing")
-        ])
-        // At the bottom, new entries follow the tail rather than raising the
-        // "jump to latest" affordance.
-        #expect(state.hasNewEntries == false)
-    }
-
-    @Test("scrolledToBottom re-enables auto-scroll and clears the indicator")
-    @MainActor func scrolledToBottomResets() {
-        let state = MessagesContentState()
-        state.scrolledUp()
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 0, level: 1, subsystem: 0, timestampSecs: 0,
-                           filePath: "", text: "new")
-        ])
-        #expect(state.hasNewEntries == true)
-
-        state.scrolledToBottom()
-        #expect(state.isAutoScrolling == true)
-        #expect(state.hasNewEntries == false)
-    }
-
-    @Test("isFiltering reflects deviation from defaults")
-    @MainActor func isFilteringReflectsState() {
-        let state = MessagesContentState()
-        #expect(state.isFiltering == false)
-
-        state.toggleLevel(.debug)
-        #expect(state.isFiltering == true)
-
-        state.resetFilters()
-        #expect(state.isFiltering == false)
-    }
-
-    @Test("MessageEntry static level lookups")
-    @MainActor func staticLevelLookups() {
-        #expect(MessageEntry.levelColor(for: .info) == .green)
-        #expect(MessageEntry.levelColor(for: .warning) == .yellow)
-        #expect(MessageEntry.levelColor(for: .error) == .red)
-        #expect(MessageEntry.levelColor(for: .unknown(rawValue: 99)) == .gray)
-
-        #expect(MessageEntry.levelTooltip(for: .debug) == "Debug")
-        #expect(MessageEntry.levelTooltip(for: .warning) == "Warning")
-        #expect(MessageEntry.levelTooltip(for: .unknown(rawValue: 99)) == "Unknown")
-    }
 }
 
 // MARK: - GitStatusState

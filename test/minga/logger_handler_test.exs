@@ -63,6 +63,28 @@ defmodule Minga.LoggerHandlerTest do
       assert_messages_buffer_contains(tag)
     end
 
+    test "fans out recorded prose without adding the owner to archived text" do
+      Events.subscribe(:log_message)
+      on_exit(fn -> Events.unsubscribe(:log_message) end)
+      owner = self()
+      tag = "logger-handler-origin-#{System.unique_integer([:positive])}"
+
+      LoggerHandler.log(
+        %{
+          level: :info,
+          msg: {:string, tag},
+          meta: %{minga_stored_by: owner, minga_subsystem: :editor}
+        },
+        %{}
+      )
+
+      assert_receive {:minga_event, :log_message,
+                      %LogMessageEvent{text: text, subsystem: :editor, stored_by: ^owner}}
+
+      assert text == "[info] " <> tag
+      assert_messages_buffer_contains(text)
+    end
+
     test "reports critical logger events as error severity" do
       Events.subscribe(:log_message)
 

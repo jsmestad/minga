@@ -203,7 +203,6 @@ defmodule Minga.Keymap.Defaults do
 
     # ── Toggle ────────────────────────────────────────────────────────────────
     {~k(t l), :cycle_line_numbers, "Toggle line numbers"},
-    {~k(t p), :toggle_bottom_panel, "Toggle bottom panel"},
     {~k(t i), :toggle_invisible, "Toggle invisible chars"},
     {~k(t w), :toggle_wrap, "Toggle word wrap"}
   ]

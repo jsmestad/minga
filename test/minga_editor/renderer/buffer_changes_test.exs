@@ -94,6 +94,7 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
     {_state, input} = BufferChanges.prepare(State.new([]), intent)
 
+
     for field <- [
           :theme,
           :capabilities,
@@ -196,8 +197,8 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
                :last_input_seq,
                :layout,
                :line_spacing,
-               :message_store,
                :notifications,
+               :output_drawer,
                :port_manager,
                :presentation_target,
                :semantic_token_revisions,

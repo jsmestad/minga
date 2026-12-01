@@ -77,7 +77,7 @@ struct GUIFrameRoutingTests {
             ("sidebar", .guiFileTree(version: 1, treeFlags: 0, treeState: 0, selectedId: "", treeWidth: 0, rootPath: "", errorReason: "", entries: []), .shell),
             ("status", .guiStatusBar(status()), [.shell, .editor]),
             ("independent agent help", .guiAgentHelp(visible: true, groups: []), .editor),
-            ("bottom panel inset", .guiBottomPanel(visible: false, activeTabIndex: 0, heightPercent: 0, filterPreset: 0, tabs: [], entries: []), [.shell, .windowOverlay]),
+            ("output drawer inset", .guiOutputDrawer(OutputDrawerFixture.update(offer: 0, stream: 0)), [.shell, .windowOverlay]),
             ("extension panels", .guiExtensionPanel([]), [.shell, .windowOverlay]),
             ("resync overlay", .protocolError(message: "mismatch"), .windowOverlay),
             ("frame marker", .beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1), []),

@@ -21,7 +21,9 @@ defmodule Minga.Test.EditorCase do
   alias MingaEditor.GenerationSupervisor
   alias MingaEditor.MinibufferData
   alias MingaEditor.Shell.Traditional.Modeline
+  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.StatusBar.Data, as: StatusBarData
+  alias MingaEditor.UI.Panel.MessageStore
   alias MingaEditor.Window.Content
 
   using options do
@@ -676,16 +678,28 @@ defmodule Minga.Test.EditorCase do
     get_editor_state(editor)
   end
 
-  @doc "Returns MessageStore entries after synchronizing with the editor process."
+  @doc "Returns retained semantic message rows in order after synchronizing with the editor."
   @spec message_store_entries(editor_ctx()) :: [map()]
   def message_store_entries(%{editor: editor}) do
-    get_editor_state(editor).render.message_store.entries
+    %{next_id: next_id} = store = get_editor_state(editor).render.message_store
+
+    case next_id do
+      1 ->
+        []
+
+      _ ->
+        for id <- MessageStore.first_retained_id(store)..(next_id - 1) do
+          {:value, row} = MessageStore.row(store, id)
+          row
+        end
+    end
   end
 
-  @doc "Returns the bottom-panel lifecycle value after synchronizing with the editor process."
-  @spec bottom_panel(editor_ctx()) :: MingaEditor.BottomPanel.t()
-  def bottom_panel(%{editor: editor}) do
-    get_editor_state(editor).shell_runtime.state.bottom_panel
+  @doc "Returns the open output drawer's semantic view after synchronizing with the editor."
+  @spec output_drawer(editor_ctx()) :: Minga.RenderModel.UI.OutputDrawer.t() | nil
+  def output_drawer(%{editor: editor}) do
+    state = get_editor_state(editor)
+    TraditionalState.output_drawer(state.shell_runtime.state, state.render.message_store)
   end
 
   @doc "Returns the number of open buffers."

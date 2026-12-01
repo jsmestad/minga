@@ -8,7 +8,7 @@ defmodule Minga.Frontend.Adapter.GUI do
   alias Minga.Frontend.Adapter.GUI.AgentTranscriptEncoder
   alias Minga.Frontend.Adapter.GUI.SubagentPeekEncoder
   alias Minga.Frontend.Adapter.GUI.SubagentPeekTranscriptEncoder
-  alias Minga.Frontend.Adapter.GUI.BottomPanelEncoder
+  alias Minga.Frontend.Adapter.GUI.OutputDrawerEncoder
   alias Minga.Frontend.Adapter.GUI.Caches
   alias Minga.Frontend.Adapter.GUI.CompletionEncoder
   alias Minga.Frontend.Adapter.GUI.ConfigStateEncoder
@@ -74,7 +74,7 @@ defmodule Minga.Frontend.Adapter.GUI do
     {:agent_chat, AgentTranscriptEncoder},
     {:subagent_peek, SubagentPeekEncoder},
     {:subagent_peek, SubagentPeekTranscriptEncoder},
-    {:bottom_panel, BottomPanelEncoder},
+    {:output_drawer, OutputDrawerEncoder},
     {:edit_timeline, EditTimelineEncoder},
     {:tasks_drawer, TasksDrawerEncoder},
     {:diagnostics_drawer, DiagnosticsDrawerEncoder},

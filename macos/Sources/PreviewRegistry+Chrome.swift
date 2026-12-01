@@ -331,117 +331,42 @@ extension PreviewRegistry {
             .environment(theme)
     }
 
-    // MARK: - BottomPanelView
+    // MARK: - Output drawer
 
-    static func bottomPanelPreview() -> some View {
-        let state = BottomPanelState()
+    static func outputDrawerPreview(title: String, empty: Bool = false, narrow: Bool = false) -> some View {
+        let state = OutputDrawerState()
         let theme = PreviewFixtures.theme()
-        state.update(
-            visible: true,
-            activeTabIndex: 0,
-            heightPercent: 30,
-            filterPreset: 0,
-            tabs: [
-                BottomPanelTab(id: 0, tabType: 0x01, name: "Messages"),
-                BottomPanelTab(id: 1, tabType: 0x02, name: "Diagnostics"),
-                BottomPanelTab(id: 2, tabType: 0x03, name: "Terminal"),
+        let warnings = title == "Warnings"
+        let rows: [Wire.OutputDrawerRow] = if empty {
+            []
+        } else if warnings {
+            [
+                .init(id: 3, level: .warning, subsystem: .git, tsSecs: 34869, hasSource: true,
+                      text: "Could not refresh Git status. Try opening Git status again."),
+                .init(id: 4, level: .error, subsystem: .parser, tsSecs: 34872, hasSource: false,
+                      text: "Tree-sitter parser failed to start"),
             ]
-        )
-        populateMessages(state.messagesState)
-
-        return BottomPanelView(state: state, sendAction: { _ in }, availableHeight: 600)
-            .frame(width: 800, height: 250)
-            .background(theme.editorBg)
-            .environment(theme)
-    }
-
-    static func bottomPanelEmptyPreview() -> some View {
-        let state = BottomPanelState()
-        let theme = PreviewFixtures.theme()
-        state.update(
-            visible: true,
-            activeTabIndex: 0,
-            heightPercent: 30,
-            filterPreset: 0,
-            tabs: [
-                BottomPanelTab(id: 0, tabType: 0x01, name: "Messages"),
-                BottomPanelTab(id: 1, tabType: 0x02, name: "Diagnostics"),
+        } else {
+            [
+                .init(id: 1, level: .info, subsystem: .editor, tsSecs: 34862, hasSource: false,
+                      text: "Workspace index is ready."),
+                .init(id: 2, level: .info, subsystem: .editor, tsSecs: 34864, hasSource: false,
+                      text: "Snippet definitions reloaded."),
+                .init(id: 3, level: .warning, subsystem: .git, tsSecs: 34869, hasSource: true,
+                      text: "Could not refresh Git status. Try opening Git status again."),
             ]
-        )
-
-        return BottomPanelView(state: state, sendAction: { _ in }, availableHeight: 600)
-            .frame(width: 800, height: 250)
+        }
+        let height: CGFloat = 250
+        state.update(.init(
+            offer: 1, streamInstance: 1, focused: true, title: title, levelMask: warnings ? 12 : 14,
+            subsystemMask: 255, query: empty ? "ownership" : "", selectedID: rows.last?.id ?? 0,
+            follow: !narrow, heightPercent: 50, replaceRows: true, firstRetainedID: 1, rows: rows,
+            anchorID: narrow ? rows.first?.id ?? 0 : 0, resumeGeneration: 0, scrollSequence: 0
+        ))
+        return OutputDrawerView(state: state, sendAction: { _ in }, availableHeight: height * 2)
+            .frame(width: narrow ? 180 : 800, height: height)
             .background(theme.editorBg)
-            .environment(theme)
-    }
-
-    // MARK: - BottomPanelDiagnostics
-
-    static func bottomPanelDiagnosticsPreview() -> some View {
-        let theme = PreviewFixtures.theme()
-        let state = BottomPanelState()
-
-        state.update(
-            visible: true,
-            activeTabIndex: 1,
-            heightPercent: 30,
-            filterPreset: 1,
-            tabs: [
-                BottomPanelTab(id: 0, tabType: 0x00, name: "Terminal"),
-                BottomPanelTab(id: 1, tabType: 0x01, name: "Diagnostics"),
-                BottomPanelTab(id: 2, tabType: 0x02, name: "Output"),
-            ]
-        )
-
-        state.messagesState.entries = [
-            MessageEntry(id: 1, level: .error, subsystem: .lsp, timestampSecs: 36_061, filePath: "lib/minga/editor.ex", text: "function head/2 is undefined or private"),
-            MessageEntry(id: 2, level: .error, subsystem: .lsp, timestampSecs: 36_062, filePath: "lib/minga/buffer/process.ex", text: "pattern can never match: the types <<_::binary>> and :error are incompatible"),
-            MessageEntry(id: 3, level: .warning, subsystem: .lsp, timestampSecs: 36_063, filePath: "lib/minga/editor.ex", text: "unused variable `opts`"),
-            MessageEntry(id: 4, level: .error, subsystem: .parser, timestampSecs: 36_064, filePath: "lib/minga/mode/normal.ex", text: "missing @spec for public function handle_key/2"),
-            MessageEntry(id: 5, level: .warning, subsystem: .lsp, timestampSecs: 36_065, filePath: "lib/minga/buffer/document.ex", text: "this clause cannot match because a previous clause always matches"),
-            MessageEntry(id: 6, level: .warning, subsystem: .parser, timestampSecs: 36_066, filePath: "lib/minga/editor/render_pipeline.ex", text: "unused alias Buffer"),
-            MessageEntry(id: 7, level: .error, subsystem: .lsp, timestampSecs: 36_067, filePath: "test/minga/editor_test.exs", text: "undefined function assert_received/1 (expected MingaTest.EditorTest to define such a function)"),
-            MessageEntry(id: 8, level: .warning, subsystem: .editor, timestampSecs: 36_068, filePath: "lib/minga/editor.ex", text: "variable `state` is unused (if the variable is not meant to be used, prefix it with an underscore)"),
-        ]
-
-        state.messagesState.activeLevels = [.warning, .error]
-
-        return BottomPanelView(state: state, sendAction: { _ in }, availableHeight: 600)
-            .frame(width: 800, height: 250)
-            .background(theme.editorBg)
-            .environment(theme)
-    }
-
-    // MARK: - MessagesContentView
-
-    static func messagesContentPreview() -> some View {
-        let state = MessagesContentState()
-        let theme = PreviewFixtures.theme()
-        populateMessages(state)
-
-        return MessagesContentView(
-            state: state,
-            sendAction: { _ in },
-            usesPreviewEagerLayout: PreviewSnapshotPolicy.shouldUseEagerLayout(for: "MessagesContentView")
-        )
-        .frame(width: 800, height: 360)
-        .background(theme.editorBg)
-            .environment(theme)
-        .preferredColorScheme(.dark)
-    }
-
-    static func populateMessages(_ state: MessagesContentState) {
-        let baseTime: UInt32 = 43200  // 12:00:00
-        state.appendEntries([
-            Wire.MessageEntry(streamInstance: 1, id: 1, level: 1, subsystem: 0, timestampSecs: baseTime, filePath: "lib/minga/editor.ex", text: "Buffer opened: editor.ex (1250 lines)"),
-            Wire.MessageEntry(streamInstance: 1, id: 2, level: 0, subsystem: 1, timestampSecs: baseTime + 1, filePath: "", text: "ElixirLS initialized in 340ms"),
-            Wire.MessageEntry(streamInstance: 1, id: 3, level: 2, subsystem: 2, timestampSecs: baseTime + 3, filePath: "lib/minga/buffer/document.ex", text: "Tree-sitter parse timeout (>50ms) on large file"),
-            Wire.MessageEntry(streamInstance: 1, id: 4, level: 1, subsystem: 3, timestampSecs: baseTime + 5, filePath: "", text: "Branch switched: feat/preview-host (2 ahead)"),
-            Wire.MessageEntry(streamInstance: 1, id: 5, level: 3, subsystem: 4, timestampSecs: baseTime + 8, filePath: "", text: "Metal shader compilation failed: fragment_main"),
-            Wire.MessageEntry(streamInstance: 1, id: 6, level: 1, subsystem: 5, timestampSecs: baseTime + 12, filePath: "", text: "Agent session started (claude-sonnet-4, medium thinking)"),
-            Wire.MessageEntry(streamInstance: 1, id: 7, level: 0, subsystem: 6, timestampSecs: baseTime + 14, filePath: "", text: "TUI grid resized to 112x36"),
-            Wire.MessageEntry(streamInstance: 1, id: 8, level: 2, subsystem: 7, timestampSecs: baseTime + 18, filePath: "", text: "SwiftUI layout cycle detected in NotificationCard"),
-        ])
+            .environment(\.themeColors, theme)
     }
 
     // MARK: - SettingsView

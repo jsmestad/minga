@@ -142,17 +142,33 @@ defmodule MingaEditor.State.Render do
   def accept_correlation(%__MODULE__{} = render, correlation),
     do: %{render | render_correlation: correlation}
 
-  @doc "Appends a structured editor log message to the semantic message store."
-  @spec append_message(t(), String.t(), MessageStore.level(), atom() | nil) :: t()
-  def append_message(%__MODULE__{} = render, text, level, subsystem) do
-    message_store = MessageStore.append(render.message_store, text, level, subsystem)
+  @doc "Appends a structured editor log message to the per-editor message store."
+  @spec append_message(
+          t(),
+          String.t(),
+          MessageStore.level(),
+          MessageStore.subsystem(),
+          String.t() | nil,
+          DateTime.t() | nil
+        ) :: t()
+  def append_message(
+        %__MODULE__{} = render,
+        text,
+        level,
+        subsystem,
+        source \\ nil,
+        occurred_at \\ nil
+      ) do
+    message_store =
+      MessageStore.append(render.message_store, text, level, subsystem, source, occurred_at)
+
     %{render | message_store: message_store}
   end
 
-  @doc "Commits a semantic message store transition."
-  @spec accept_message_store(t(), MessageStore.t()) :: t()
-  def accept_message_store(%__MODULE__{} = render, %MessageStore{} = message_store),
-    do: %{render | message_store: message_store}
+  @doc "Assigns a stream instance before an empty store is offered to a frontend."
+  @spec ensure_message_stream(t()) :: t()
+  def ensure_message_stream(%__MODULE__{} = render),
+    do: %{render | message_store: MessageStore.ensure_stream_instance(render.message_store)}
 
   @doc "Stages a layout while its focus tree is derived from the full editor state."
   @spec stage_layout(t(), Layout.t()) :: t()

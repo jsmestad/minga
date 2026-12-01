@@ -1,27 +1,28 @@
 defmodule MingaEditor.Shell.Traditional.StateTest do
   use ExUnit.Case, async: true
 
-  alias MingaEditor.BottomPanel
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.Shell.Traditional.Notice
   alias MingaEditor.Shell.Traditional.State
   alias MingaEditor.SignatureHelp
   alias MingaEditor.State.Tab
   alias MingaEditor.State.TabBar
+  alias MingaEditor.OutputDrawer
+  alias MingaEditor.UI.Panel.MessageStore
 
   test "exact child installers replace only their owned Traditional fields" do
     original_notice = Notice.publish(%Notice{}, "keep")
     state = %State{notice: original_notice}
-    panel = %BottomPanel{visible: true}
+    store = MessageStore.new()
     tab_bar = TabBar.new(Tab.new_file(1, "one.ex"))
 
-    state = State.install_bottom_panel(state, panel)
-    assert State.bottom_panel(state) == panel
+    state = State.open_output(state, 1, :messages, store)
+    assert %{title: "Messages", offer: offer} = State.output_drawer(state, store)
     assert state.notice == original_notice
 
     state = State.install_tab_bar(state, tab_bar)
     assert State.tab_bar(state) == tab_bar
-    assert state.bottom_panel == panel
+    assert %{offer: ^offer} = State.output_drawer(state, store)
 
     cleared = State.install_tab_bar(state, nil)
     assert State.tab_bar(cleared) == nil
@@ -29,15 +30,15 @@ defmodule MingaEditor.Shell.Traditional.StateTest do
   end
 
   test "child installers reject foreign roots and legacy map-shaped values" do
-    panel = %BottomPanel{}
+    drawer = OutputDrawer.open(1, :messages, 30, MessageStore.new())
     tab_bar = TabBar.new(Tab.new_file(1, "one.ex"))
 
     assert_raise FunctionClauseError, fn ->
-      invoke(State, :install_bottom_panel, [%{}, panel])
+      invoke(State, :update_output, [%{}, drawer])
     end
 
     assert_raise FunctionClauseError, fn ->
-      invoke(State, :install_bottom_panel, [%State{}, %{}])
+      invoke(State, :update_output, [%State{}, %{}])
     end
 
     assert_raise FunctionClauseError, fn ->
@@ -48,7 +49,7 @@ defmodule MingaEditor.Shell.Traditional.StateTest do
       invoke(State, :install_tab_bar, [%State{}, %{tabs: []}])
     end
 
-    refute function_exported?(State, :set_bottom_panel, 2)
+    refute function_exported?(State, :install_bottom_panel, 2)
     refute function_exported?(State, :set_tab_bar, 2)
   end
 

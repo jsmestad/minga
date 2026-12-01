@@ -159,7 +159,7 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
           | :agent_panel
           | :status_bar
           | :minibuffer
-          | :bottom_panel
+          | :output_drawer
           | :picker_backdrop
           | :picker
           | :completion_backdrop
@@ -206,7 +206,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
 
   @z_base_chrome 0
   @z_editor_area 100
-  @z_floating_chrome 200
   @z_floating_overlay 280
   @z_overlay 300
 
@@ -416,7 +415,7 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   def surface_id(:agent_panel), do: :agent_panel
   def surface_id(:status_bar), do: :status_bar
   def surface_id(:minibuffer), do: :minibuffer
-  def surface_id(:bottom_panel), do: :bottom_panel
+  def surface_id(:output_drawer), do: :output_drawer
   def surface_id(:picker_backdrop), do: :picker_backdrop
   def surface_id(:picker), do: :picker
   def surface_id(:completion_backdrop), do: :completion_backdrop
@@ -455,7 +454,7 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   def surface_id_u16(:agent_panel), do: 9
   def surface_id_u16(:status_bar), do: 10
   def surface_id_u16(:minibuffer), do: 11
-  def surface_id_u16(:bottom_panel), do: 12
+  def surface_id_u16(:output_drawer), do: 12
   def surface_id_u16(:picker_backdrop), do: 13
   def surface_id_u16(:picker), do: 14
   def surface_id_u16(:completion_backdrop), do: 15
@@ -498,7 +497,6 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   defp z_for(:editor_area), do: @z_editor_area
   defp z_for(:buffer_content), do: @z_editor_area + 1
   defp z_for(:agent_chat_content), do: @z_editor_area + 1
-  defp z_for(:bottom_panel), do: @z_floating_chrome
   # Cursor-anchored floating popups, above floating chrome and below the modal
   # overlay band. hover (z=290) paints in front of signature help (z=280),
   # reproducing the historical Go transitional order exactly (#2281).
@@ -510,7 +508,10 @@ defmodule MingaEditor.Layout.SurfaceRegistry do
   defp z_for(:extension_panel), do: @z_extension_panel
   defp z_for(:observatory), do: @z_observatory
   defp z_for(:edit_timeline), do: @z_edit_timeline
-  defp z_for(id) when id in [:tasks_drawer, :diagnostics_drawer], do: @z_tasks_drawer
+
+  defp z_for(id) when id in [:tasks_drawer, :diagnostics_drawer, :output_drawer],
+    do: @z_tasks_drawer
+
   defp z_for(:notifications), do: @z_notifications
   defp z_for(:extension_overlay), do: @z_extension_overlay
   defp z_for(:agent_help), do: @z_overlay

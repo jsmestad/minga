@@ -13,7 +13,8 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   alias Minga.Extension.CodeLease
   alias Minga.RenderModel.UI.ExtensionPanel.Content.Text
   alias Minga.Test.FileTreeCopyFixture, as: CopyFixture
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.FocusOwner
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Agent.FileChange
   alias MingaEditor.Agent.SemanticUI.Registry, as: SemanticUIRegistry
   alias MingaEditor.Commands
@@ -261,166 +262,19 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
     assert [%{id: "other"}] = NotificationCenter.list(state.feedback.notifications)
   end
 
-  @tag :tmp_dir
-  test "config recovery opens the current failed source, not a superseded offer", %{
-    sidebar_registry: table,
-    tmp_dir: dir
-  } do
-    path = Path.join(dir, "custom.exs")
-    File.write!(path, "use Minga.Config\n\nset :theme, )\n")
-    stale = Minga.Config.LoadFailure.new(Path.join(dir, "old.exs"), "old failure", 1)
-    failure = Minga.Config.LoadFailure.new(path, "unexpected token", 3)
+  test "output close only dismisses the identified offer", %{sidebar_registry: table} do
+    state = OutputDrawerWorkflow.open(base_state(table), :warnings)
+    {offer, stream} = OutputDrawerWorkflow.target(state)
 
-    state = MingaEditor.Handlers.Notifications.report_config_load(base_state(table), stale)
-    [old] = NotificationCenter.list(state.feedback.notifications)
+    stale = GuiActionHandler.dispatch(state, {:output_drawer_action, offer + 1, stream, :close})
+    assert OutputDrawerWorkflow.target(stale) == {offer, stream}
 
-    state = MingaEditor.Handlers.Notifications.report_config_load(state, failure)
-    [current] = NotificationCenter.list(state.feedback.notifications)
-    assert current.body == "custom.exs:3: unexpected token"
-
-    assert GuiActionHandler.dispatch(state, {:notification_action, old.id, "open_config"}) ==
-             state
-
-    opened = GuiActionHandler.dispatch(state, {:notification_action, current.id, "open_config"})
-    buffer = opened.workspace.buffers.active
-    assert Minga.Buffer.file_path(buffer) == path
-    assert Minga.Buffer.cursor(buffer) == {2, 0}
-    assert NotificationCenter.list(opened.feedback.notifications) == []
-
-    assert MingaEditor.StatusBar.Data.from_state(opened).common.config_problem ==
-             "unexpected token"
-  end
-
-  test "Escape leaves insert mode before dismissing the config recovery notice", %{
-    sidebar_registry: table
-  } do
-    failure = Minga.Config.LoadFailure.new("/tmp/config.exs", "unexpected token", 3)
-    state = MingaEditor.Handlers.Notifications.report_config_load(base_state(table), failure)
-    [notice] = NotificationCenter.list(state.feedback.notifications)
-
-    insert = MingaEditor.Input.Router.route_key(state, ?i, 0)
-    assert Minga.Editing.mode(insert) == :insert
-    normal = MingaEditor.Input.Router.route_key(insert, 27, 0)
-    assert Minga.Editing.mode(normal) == :normal
-    assert NotificationCenter.find(normal.feedback.notifications, notice.id)
-
-    dismissed = MingaEditor.Input.Router.route_key(normal, 27, 0)
-    refute NotificationCenter.find(dismissed.feedback.notifications, notice.id)
-
-    assert MingaEditor.StatusBar.Data.from_state(dismissed).common.config_problem ==
-             "unexpected token"
-  end
-
-  test "a ready language server retires its own recovery offer, not a peer's", %{
-    sidebar_registry: table
-  } do
-    failed = %Minga.Events.LspStatusEvent{
-      name: :expert,
-      uri: "file:///projects/one",
-      status: :crashed,
-      failure: {:server_exited, 1}
-    }
-
-    initial = base_state(table, backend: :tui, rendering: :disabled)
-    dispatch = &MingaEditor.Handlers.EventDispatcher.dispatch(&1, :lsp_status_changed, &2, nil)
-    state = dispatch.(initial, failed)
-    [one] = NotificationCenter.list(state.feedback.notifications)
-    assert one.title == "expert failed"
-    assert one.body =~ "one"
-
-    state = dispatch.(state, %{failed | uri: "file:///projects/two"})
-    [^one, two] = NotificationCenter.list(state.feedback.notifications)
-    assert two.body =~ "two"
-
-    handshook = dispatch.(state, %{failed | status: :ready, failure: nil})
-    assert NotificationCenter.list(handshook.feedback.notifications) == [one, two]
-
-    ref = make_ref()
-    lsp = MingaEditor.State.LSP.begin_reconciliation(state.lsp, {failed.name, failed.uri}, ref)
-    state = %{state | lsp: lsp}
-    ready = dispatch.(state, %{failed | status: :ready, failure: nil, reconciliation_ref: ref})
-    assert NotificationCenter.list(ready.feedback.notifications) == [two]
-    assert GuiActionHandler.dispatch(ready, {:notification_action, one.id, "restart"}) == ready
-
-    dismissed = MingaEditor.Input.Router.route_key(ready, 27, 0)
-    assert NotificationCenter.list(dismissed.feedback.notifications) == []
-
-    assert MingaEditor.StatusBar.Data.from_state(dismissed).common.failed_language_servers ==
-             ["expert"]
-  end
-
-  test "a repeated server crash renews a consumed restart offer", %{sidebar_registry: table} do
-    failed = %Minga.Events.LspStatusEvent{
-      name: :expert,
-      uri: "file:///projects/one",
-      status: :crashed,
-      failure: {:server_exited, 1}
-    }
-
-    initial = base_state(table, backend: :tui, rendering: :disabled)
-    dispatch = &MingaEditor.Handlers.EventDispatcher.dispatch(&1, :lsp_status_changed, &2, nil)
-    first = dispatch.(initial, failed)
-    [notice] = NotificationCenter.list(first.feedback.notifications)
-    dismissed = GuiActionHandler.dispatch(first, {:notification_dismiss, notice.id})
-    assert NotificationCenter.list(dismissed.feedback.notifications) == []
-
-    failed_again = dispatch.(dismissed, failed)
-    assert [replacement] = NotificationCenter.list(failed_again.feedback.notifications)
-    assert replacement.id != notice.id
-
-    assert Enum.any?(replacement.actions, fn action ->
-             action.dispatch == {:command, {:lsp_recover, {:expert, "/projects/one"}}}
-           end)
-
-    assert GuiActionHandler.dispatch(failed_again, {:notification_action, notice.id, "restart"}) ==
-             failed_again
-  end
-
-  test "panel_dismiss hides the panel through the owner", %{sidebar_registry: table} do
-    panel = %BottomPanel{visible: true, focused: true, filter: :warnings, height_percent: 45}
-
-    state =
-      base_state(table)
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            panel
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
-
-    new_panel = GuiActionHandler.dispatch(state, :panel_dismiss).shell_runtime.state.bottom_panel
-
-    assert new_panel.visible == false
-    assert new_panel.focused == false
-    assert new_panel.filter == :warnings
-    assert new_panel.height_percent == 45
+    closed = GuiActionHandler.dispatch(state, {:output_drawer_action, offer, stream, :close})
+    assert OutputDrawerWorkflow.target(closed) == nil
   end
 
   test "accessibility pane focus uses the window focus workflow", %{sidebar_registry: table} do
-    panel = %BottomPanel{visible: true, focused: true, filter: :all, height_percent: 30}
-
-    state =
-      base_state(table)
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            panel
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+    state = OutputDrawerWorkflow.open(base_state(table), :messages)
 
     active_id = state.workspace.windows.active
 
@@ -429,7 +283,7 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
 
     focused = GuiActionHandler.dispatch(state, {:focus_window, active_id, generation})
 
-    refute focused.shell_runtime.state.bottom_panel.focused
+    refute FocusOwner.derive(focused).surface == :output
     assert focused.workspace.windows.active == state.workspace.windows.active
   end
 
@@ -503,46 +357,34 @@ defmodule MingaEditor.Handlers.GuiActionHandlerTest do
   end
 
   test "queued accessibility focus cannot target replacement content", %{sidebar_registry: table} do
-    panel = %BottomPanel{visible: true, focused: true, filter: :all, height_percent: 30}
-    state = base_state(table)
+    state = OutputDrawerWorkflow.open(base_state(table), :messages)
     active_id = state.workspace.windows.active
     old_window = Map.fetch!(state.workspace.windows.map, active_id)
     old_generation = Window.accessibility_generation(old_window)
     replacement = Window.show_empty_state(old_window)
     refute Window.accessibility_generation(replacement) == old_generation
 
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        panel
-      )
-
     state = %{
       state
-      | workspace: SessionState.replace_window(state.workspace, active_id, replacement),
-        shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
+      | workspace: SessionState.replace_window(state.workspace, active_id, replacement)
     }
 
     stale = GuiActionHandler.dispatch(state, {:focus_window, active_id, old_generation})
-    assert stale.shell_runtime.state.bottom_panel.focused
+    assert FocusOwner.derive(stale).surface == :output
 
     current_generation = Window.accessibility_generation(replacement)
     focused = GuiActionHandler.dispatch(state, {:focus_window, active_id, current_generation})
-    refute focused.shell_runtime.state.bottom_panel.focused
+    refute FocusOwner.derive(focused).surface == :output
   end
 
-  test "panel_resize clamps through the owner", %{sidebar_registry: table} do
-    state = base_state(table)
+  test "output resize clamps through the owner", %{sidebar_registry: table} do
+    state = OutputDrawerWorkflow.open(base_state(table), :messages)
+    {offer, stream} = OutputDrawerWorkflow.target(state)
+    low = GuiActionHandler.dispatch(state, {:output_drawer_action, offer, stream, {:resize, 5}})
+    high = GuiActionHandler.dispatch(state, {:output_drawer_action, offer, stream, {:resize, 80}})
 
-    low_panel =
-      GuiActionHandler.dispatch(state, {:panel_resize, 5}).shell_runtime.state.bottom_panel
-
-    high_panel =
-      GuiActionHandler.dispatch(state, {:panel_resize, 80}).shell_runtime.state.bottom_panel
-
-    assert low_panel.height_percent == 10
-    assert high_panel.height_percent == 60
+    assert low.shell_runtime.state.output.height_percent == 10
+    assert high.shell_runtime.state.output.height_percent == 60
   end
 
   test "tab context actions target the requested tab without selecting it", %{

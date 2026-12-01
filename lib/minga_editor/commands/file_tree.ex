@@ -12,6 +12,7 @@ defmodule MingaEditor.Commands.FileTree do
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.Commands.FileTree.NewFileBackend
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.MessageLog
   alias MingaEditor.Layout
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Workflow, as: ShellWorkflow
@@ -542,8 +543,14 @@ defmodule MingaEditor.Commands.FileTree do
   @spec create_new_file(state(), NewFileBackend.t(), String.t()) :: state()
   defp create_new_file(state, backend, full_path) do
     case backend.touch(full_path) do
-      :ok -> open_created_file(clear_editing_and_refresh(state), backend, full_path)
-      {:error, reason} -> new_file_creation_failed(state, :create_file, full_path, reason)
+      :ok ->
+        state
+        |> MessageLog.record_file("New file", full_path)
+        |> clear_editing_and_refresh()
+        |> open_created_file(backend, full_path)
+
+      {:error, reason} ->
+        new_file_creation_failed(state, :create_file, full_path, reason)
     end
   end
 

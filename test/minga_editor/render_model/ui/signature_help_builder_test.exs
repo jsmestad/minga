@@ -22,7 +22,6 @@ defmodule MingaEditor.RenderModel.UI.SignatureHelpBuilderTest do
       windows: state.workspace.windows,
       layout: MingaEditor.Layout.compute(state),
       font_registry: FontRegistry.new(),
-      message_store: intent.frame.message_store,
       title: "Minga"
     }
   end
@@ -38,7 +37,6 @@ defmodule MingaEditor.RenderModel.UI.SignatureHelpBuilderTest do
           windows: %MingaEditor.State.Windows{},
           layout: MingaEditor.Layout.compute(TestHelpers.base_state()),
           font_registry: FontRegistry.new(),
-          message_store: intent.frame.message_store,
           title: "Minga"
         })
 

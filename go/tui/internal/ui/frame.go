@@ -14,12 +14,12 @@ import (
 
 func (m Model) composeFrameWithLayers(content string, menu *lipgloss.Layer) (string, []*lipgloss.Layer, []gutterActHit) {
 	_, covers := frameLines(content, m.width, m.height)
-	return m.composeFrameCovering(content, menu, covers)
+	return m.composeFrameCovering(content, menu, covers, m.presentOutputDrawer().layer)
 }
 
 // composeFrameCovering composes content over the window background and any overlay layers. covers says content has exactly
 // one full-width line per row, so it paints every cell of the frame.
-func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers bool) (string, []*lipgloss.Layer, []gutterActHit) {
+func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers bool, output *lipgloss.Layer) (string, []*lipgloss.Layer, []gutterActHit) {
 	var overlays []*lipgloss.Layer
 	if timeline := m.timelineLayer(); timeline != nil {
 		overlays = append(overlays, timeline)
@@ -29,6 +29,9 @@ func (m Model) composeFrameCovering(content string, menu *lipgloss.Layer, covers
 	}
 	if drawer := m.diagnosticsDrawerLayer(); drawer != nil {
 		overlays = append(overlays, drawer)
+	}
+	if output != nil {
+		overlays = append(overlays, output)
 	}
 	overlays = append(overlays, m.floatingOverlayLayers()...)
 	if covers && len(overlays) == 0 && menu == nil && frameFastPath {

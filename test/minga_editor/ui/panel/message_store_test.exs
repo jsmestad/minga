@@ -13,145 +13,80 @@ defmodule MingaEditor.UI.Panel.MessageStoreTest do
     end
   end
 
-  describe "append/4" do
-    test "adds an entry with auto-incrementing id" do
-      store =
-        %MessageStore{}
-        |> MessageStore.append("Hello world")
+  test "appends wire-safe rows by identity and stores private sources separately" do
+    time = ~U[2026-11-30 00:01:12Z]
+    source = "/private/project/folder/file.ex"
 
-      assert store.stream_instance > 0
-      assert Enum.count(store.entries) == 1
-      [entry] = store.entries
-      assert entry.id == 1
-      assert entry.level == :info
-      assert entry.subsystem == :editor
-      assert entry.text == "Hello world"
-      assert store.next_id == 2
-    end
+    store =
+      %MessageStore{}
+      |> MessageStore.append("Opened: #{source}")
+      |> MessageStore.append("Saved: file.ex", :warning, :lsp, source, time)
 
-    test "appends multiple entries in order" do
-      store =
-        %MessageStore{}
-        |> MessageStore.append("First")
-        |> MessageStore.append("Second")
-        |> MessageStore.append("Third")
+    assert store.stream_instance > 0
+    assert store.next_id == 3
+    assert MessageStore.first_retained_id(store) == 1
 
-      assert Enum.count(store.entries) == 3
-      assert Enum.map(store.entries, & &1.id) == [1, 2, 3]
-      assert Enum.map(store.entries, & &1.text) == ["First", "Second", "Third"]
-    end
+    assert {:value, %{id: 1, level: 1, text: "Opened: " <> _, has_source: false}} =
+             MessageStore.row(store, 1)
 
-    test "trims to 1000 entries" do
-      store =
-        Enum.reduce(1..1005, %MessageStore{}, fn i, acc ->
-          MessageStore.append(acc, "Entry #{i}")
-        end)
+    assert MessageStore.source(store, 1) == nil
 
-      assert Enum.count(store.entries) == 1000
-      # Oldest entries trimmed
-      assert hd(store.entries).id == 6
-      assert Enum.at(store.entries, -1).id == 1005
-    end
+    assert MessageStore.row(store, 2) ==
+             {:value,
+              %{
+                id: 2,
+                level: 2,
+                subsystem: 1,
+                text: "Saved: file.ex",
+                ts_secs: 72,
+                has_source: true
+              }}
 
-    test "preserves level and subsystem" do
-      store = MessageStore.append(%MessageStore{}, "Warning!", :warning, :lsp)
-      [entry] = store.entries
-      assert entry.level == :warning
-      assert entry.subsystem == :lsp
-    end
-
-    test "sets timestamp" do
-      store = MessageStore.append(%MessageStore{}, "timestamped")
-      [entry] = store.entries
-      assert %NaiveDateTime{} = entry.timestamp
-    end
+    assert MessageStore.source(store, 2) == source
   end
 
-  describe "entries_since/2" do
-    test "returns entries after given id" do
-      store =
-        %MessageStore{}
-        |> MessageStore.append("A")
-        |> MessageStore.append("B")
-        |> MessageStore.append("C")
-
-      result = MessageStore.entries_since(store, 1)
-      assert Enum.count(result) == 2
-      assert Enum.map(result, & &1.text) == ["B", "C"]
-    end
-
-    test "returns all entries when since_id is 0" do
-      store =
-        %MessageStore{}
-        |> MessageStore.append("A")
-        |> MessageStore.append("B")
-
-      result = MessageStore.entries_since(store, 0)
-      assert Enum.count(result) == 2
-    end
-
-    test "returns empty list when since_id is current" do
-      store = MessageStore.append(%MessageStore{}, "A")
-      result = MessageStore.entries_since(store, 1)
-      assert result == []
-    end
+  test "limits long Unicode rows at a codepoint boundary without retaining the input binary" do
+    input = String.duplicate("💾", 25_000)
+    store = MessageStore.append(MessageStore.new(), input)
+    assert {:value, %{text: text}} = MessageStore.row(store, 1)
+    assert text == String.duplicate("💾", 2047) <> "…"
+    assert byte_size(text) == 8191
+    assert :binary.referenced_byte_size(text) == byte_size(text)
   end
 
-  describe "mark_sent/2" do
-    test "updates last_sent_id" do
-      store = MessageStore.mark_sent(%MessageStore{}, 42)
-      assert store.last_sent_id == 42
-    end
+  test "detaches a short row from its oversized backing binary and repairs invalid UTF-8" do
+    input = String.duplicate("é", 50_000)
+    short = binary_part(input, 0, 128)
+    assert :binary.referenced_byte_size(short) > 8_192
+
+    store =
+      MessageStore.new()
+      |> MessageStore.append(short)
+      |> MessageStore.append(:binary.copy(<<"a", 255>>, 4_096))
+
+    assert {:value, %{text: text}} = MessageStore.row(store, 1)
+    assert text == short
+    assert :binary.referenced_byte_size(text) == byte_size(text)
+
+    assert {:value, %{text: repaired}} = MessageStore.row(store, 2)
+    assert String.valid?(repaired)
+    assert byte_size(repaired) <= 8_192
+    assert String.ends_with?(repaired, "…")
   end
 
-  describe "consumer cursor helpers" do
-    test "reset_sent_cursor keeps entries and rewinds the consumer cursor" do
-      store = %MessageStore{} |> MessageStore.append("A") |> MessageStore.mark_sent(1)
+  test "prunes both row and private source at the 1,000-row cap" do
+    initial =
+      MessageStore.new()
+      |> MessageStore.append("one", :info, :editor, "/private/project/one")
 
-      reset = MessageStore.reset_sent_cursor(store)
+    store =
+      Enum.reduce(2..1001, initial, fn i, acc -> MessageStore.append(acc, "Entry #{i}") end)
 
-      assert reset.last_sent_id == 0
-      assert reset.stream_instance == store.stream_instance
-      assert Enum.map(reset.entries, & &1.text) == ["A"]
-    end
-
-    test "merge_sent_cursor never rewinds or crosses streams" do
-      current = %MessageStore{} |> MessageStore.append("A") |> MessageStore.mark_sent(2)
-      stale = MessageStore.mark_sent(current, 1)
-      other_stream = %MessageStore{} |> MessageStore.append("B") |> MessageStore.mark_sent(10)
-
-      assert MessageStore.merge_sent_cursor(current, stale).last_sent_id == 2
-      assert MessageStore.merge_sent_cursor(current, other_stream).last_sent_id == 2
-
-      assert Enum.map(MessageStore.merge_sent_cursor(current, other_stream).entries, & &1.text) ==
-               ["A"]
-    end
-  end
-
-  describe "file path extraction" do
-    test "extracts path from Opened: messages" do
-      store = MessageStore.append(%MessageStore{}, "Opened: lib/minga/editor.ex")
-      [entry] = store.entries
-      assert entry.file_path == "lib/minga/editor.ex"
-    end
-
-    test "extracts path from Saved: messages" do
-      store = MessageStore.append(%MessageStore{}, "Saved: lib/minga/buffer.ex")
-      [entry] = store.entries
-      assert entry.file_path == "lib/minga/buffer.ex"
-    end
-
-    test "extracts path from External change detected: messages" do
-      store = MessageStore.append(%MessageStore{}, "External change detected: lib/foo.ex")
-      [entry] = store.entries
-      assert entry.file_path == "lib/foo.ex"
-    end
-
-    test "returns nil for messages without file paths" do
-      store = MessageStore.append(%MessageStore{}, "Editor started")
-      [entry] = store.entries
-      assert entry.file_path == nil
-    end
+    assert MessageStore.first_retained_id(store) == 2
+    assert MessageStore.row(store, 1) == :none
+    assert MessageStore.source(store, 1) == nil
+    assert {:value, %{id: 1001}} = MessageStore.row(store, 1001)
+    assert :gb_trees.size(store.rows) == 1000
   end
 
   describe "parse_prefix/1" do

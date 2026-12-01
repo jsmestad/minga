@@ -2,7 +2,7 @@ defmodule MingaEditor.Input.PasteEventTest do
   use Minga.Test.EditorCase, async: true, rendering: :disabled
 
   alias Minga.Buffer
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.UIState
@@ -468,32 +468,14 @@ defmodule MingaEditor.Input.PasteEventTest do
       assert Buffer.content(ctx.buffer) == "document"
     end
 
-    test "focused bottom panel claims paste without mutating the background document" do
+    test "focused output drawer claims paste without mutating the background document" do
       ctx = start_editor("document")
 
-      :sys.replace_state(ctx.editor, fn state ->
-        panel =
-          state.shell_runtime.state.bottom_panel |> BottomPanel.show() |> BottomPanel.focus()
-
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            state.shell_runtime.state,
-            panel
-          )
-
-        %{
-          state
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(
-                state.shell_runtime,
-                shell_state
-              )
-        }
-      end)
+      :sys.replace_state(ctx.editor, &OutputDrawerWorkflow.open(&1, :messages))
 
       state = paste(ctx, "ignored")
 
-      assert state.shell_runtime.state.bottom_panel.focused
+      assert MingaEditor.FocusOwner.derive(state).surface == :output
       assert Buffer.content(ctx.buffer) == "document"
     end
 

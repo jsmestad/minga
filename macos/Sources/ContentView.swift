@@ -89,8 +89,7 @@ public struct AnchoredOverlayPlacement: Equatable {
 }
 
 /// Preference key for measuring the right pane's total height.
-/// Used by BottomPanelView to cap its height at a fraction of
-/// available space without needing a greedy GeometryReader.
+/// Basis for the output drawer's committed height, without a greedy GeometryReader.
 private struct PaneHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 600
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -620,9 +619,8 @@ public struct ContentView<EditorSurface: View>: View {
         let statusBarHeight: CGFloat = 24
         let panelHeight: CGFloat
 
-        if input.bottomPanelState.visible {
-            let maxPanelHeight = rightPaneHeight * 0.6
-            panelHeight = min(max(input.bottomPanelState.userHeight, 100), maxPanelHeight)
+        if let drawer = input.outputDrawerState.presentation {
+            panelHeight = OutputDrawerView.height(percent: drawer.heightPercent, available: rightPaneHeight)
         } else {
             panelHeight = 0
         }
@@ -943,9 +941,9 @@ public struct ContentView<EditorSurface: View>: View {
                 )
             }
 
-            if input.bottomPanelState.visible {
-                BottomPanelView(
-                    state: input.bottomPanelState,
+            if input.outputDrawerState.presentation != nil {
+                OutputDrawerView(
+                    state: input.outputDrawerState,
                     sendAction: translatedAction(FrontendActionComposition.outbound),
                     availableHeight: rightPaneHeight
                 )

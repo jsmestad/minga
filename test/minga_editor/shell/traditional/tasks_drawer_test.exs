@@ -126,20 +126,71 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     assert_receive {:fake_task_answered, ^asking, :approve}
   end
 
-  test "one drawer at a time: Messages hides beneath the tasks drawer and q brings it back", %{
-    ctx: ctx
-  } do
-    send_keys_sync(ctx, "<Space>tp")
-    assert messages_visible?(ctx)
+  for {keys, title} <- [{"<Space>bm", "Messages"}, {"<Space>bW", "Warnings"}] do
+    test "Tasks covers #{title} by name and q reoffers it with focus", %{ctx: ctx} do
+      title = unquote(title)
+
+      for text <- ["Older output to keep reading", "Newer output to keep selected"] do
+        Minga.Events.broadcast(
+          :log_message,
+          %Minga.Events.LogMessageEvent{text: text, level: :warning},
+          ctx.events_registry
+        )
+      end
+
+      entries = message_store_entries(ctx)
+      anchor = Enum.find(entries, &(&1.text == "Older output to keep reading")).id
+      selected = Enum.find(entries, &(&1.text == "Newer output to keep selected")).id
+      send_keys_sync(ctx, unquote(keys))
+
+      assert %{title: ^title, focused: true, offer: old_offer, stream_instance: stream} =
+               output_drawer(ctx)
+
+      send_gui_action(ctx, {:output_drawer_action, old_offer, stream, {:viewport, anchor, 0}})
+      send_keys_sync(ctx, "H")
+
+      assert %{anchor_id: ^anchor, follow: false} = output_drawer(ctx)
+
+      send_gui_action(ctx, {:output_drawer_action, old_offer, stream, {:select, selected}})
+
+      assert %{anchor_id: ^anchor, selected_id: ^selected, follow: false} = output_drawer(ctx)
+
+      send_keys_sync(ctx, "<Space>aa")
+      assert %{visible?: true, focused?: true, note: note} = drawer(ctx)
+      assert note == "#{title} hidden · q returns"
+      assert output_drawer(ctx) == nil
+
+      send_keys_sync(ctx, "q")
+      refute drawer(ctx).visible?
+
+      assert %{
+               title: ^title,
+               focused: true,
+               offer: new_offer,
+               anchor_id: ^anchor,
+               selected_id: ^selected,
+               follow: false
+             } = output_drawer(ctx)
+
+      refute new_offer == old_offer
+
+      send_gui_action(ctx, {:output_drawer_action, old_offer, stream, :close})
+      assert %{offer: ^new_offer, focused: true} = output_drawer(ctx)
+    end
+  end
+
+  test "Tasks names covered Diagnostics and restores the same offer with focus", %{ctx: ctx} do
+    send_keys_sync(ctx, "<Space>cx")
+    assert %{offer: offer, focused?: true} = diagnostics_drawer(ctx)
+    assert offer > 0
 
     send_keys_sync(ctx, "<Space>aa")
-    assert drawer(ctx).visible?
-    assert drawer(ctx).note == "Messages hidden · q returns"
-    refute messages_visible?(ctx)
+    assert %{visible?: true, focused?: true, note: "Diagnostics hidden · q returns"} = drawer(ctx)
+    assert diagnostics_drawer(ctx).offer == 0
 
     send_keys_sync(ctx, "q")
     refute drawer(ctx).visible?
-    assert messages_visible?(ctx)
+    assert %{offer: ^offer, focused?: true} = diagnostics_drawer(ctx)
   end
 
   test "an empty drawer says no one's at the table yet, offers New task first, and closes", %{
@@ -206,8 +257,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerTest do
     assert %TasksDrawer{visible?: true, rows: [], counts: [], empty: %EmptyList{}} = drawer(ctx)
   end
 
-  defp messages_visible?(ctx),
-    do: editor_state(ctx).shell_runtime.state.bottom_panel.visible
+  defp diagnostics_drawer(ctx), do: StoryboardSession.model(session(ctx)).ui.diagnostics_drawer
 
   describe "row actions" do
     test "= shows the request's diff, which still answers it; esc steps back to the list", %{

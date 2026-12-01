@@ -101,6 +101,7 @@ var minimalBodyOverrides = map[byte][]byte{
 	// gui_tasks_drawer (len32): a hidden drawer is twenty zero bytes: flags, empty strings, empty lists and a zero offset.
 	generated.OPGuiTasksDrawer:       append([]byte{generated.OPGuiTasksDrawer, 0, 0, 0, 28}, make([]byte, 28)...),
 	generated.OPGuiDiagnosticsDrawer: append([]byte{generated.OPGuiDiagnosticsDrawer, 0, 0, 0, 32}, make([]byte, 32)...),
+	generated.OPGuiOutputDrawer:      append([]byte{generated.OPGuiOutputDrawer, 0, 0, 0, 44}, make([]byte, 44)...),
 	// gui_agent_queue (len32): hidden visibility is the entire one-byte body.
 	generated.OPGuiAgentQueue: {generated.OPGuiAgentQueue, 0, 0, 0, 1, 0},
 	// gui_act_menu (len32): hidden visibility is the entire one-byte body.

@@ -2,6 +2,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
   use ExUnit.Case, async: true
 
   alias Minga.Test.EffectProbe
+  alias Minga.RenderModel.UI.OutputDrawer
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.Policy
   alias MingaEditor.Effect.Request
@@ -12,17 +13,19 @@ defmodule MingaEditor.RenderPipeline.InputTest do
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.FocusTree.Node, as: FocusNode
   alias MingaEditor.RenderPipeline.Chrome
+  alias MingaEditor.RenderModel.UI.Builder, as: UIBuilder
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.TestHelpers
   alias MingaEditor.Shell.Entry
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.ClickRegions
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias Minga.Buffer.Process, as: BufferProcess
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Buffers
-  alias MingaEditor.UI.Panel.MessageStore
+  alias MingaEditor.State.Render, as: RenderState
   alias MingaEditor.State.LSP, as: LSPState
 
   setup do
@@ -51,6 +54,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
 
     test "exposes nested render input fields and rejects invalid render models", %{state: state} do
       input = Input.from_editor_state(state)
+
 
       for field <- [
             :theme,
@@ -165,20 +169,9 @@ defmodule MingaEditor.RenderPipeline.InputTest do
   end
 
   describe "EditorState.reset_frontend_render_state/1" do
-    test "resets frontend cursors and fences pre-reset receipts without discarding message history",
-         %{
-           state: state
-         } do
-      message_store =
-        state.render.message_store
-        |> MessageStore.append("first", :info, :editor)
-        |> MessageStore.mark_sent(1)
-
-      state =
-        %{
-          state
-          | render: MingaEditor.State.Render.accept_message_store(state.render, message_store)
-        }
+    test "fences pre-reset receipts without discarding message history", %{state: state} do
+      render = RenderState.append_message(state.render, "first", :info, :editor, nil)
+      state = %{state | render: render}
 
       {correlation, revision} =
         MingaEditor.State.RenderCorrelation.submit(state.render.render_correlation)
@@ -190,9 +183,7 @@ defmodule MingaEditor.RenderPipeline.InputTest do
 
       result = EditorState.reset_frontend_render_state(state)
 
-      assert result.render.message_store.last_sent_id == 0
-      assert result.render.message_store.stream_instance == message_store.stream_instance
-      assert Enum.map(result.render.message_store.entries, & &1.text) == ["first"]
+      assert result.render.message_store == state.render.message_store
       assert result.render.render_correlation.keyframe_pending?
 
       assert MingaEditor.State.RenderCorrelation.classify_receipt(
@@ -223,6 +214,28 @@ defmodule MingaEditor.RenderPipeline.InputTest do
 
       refute Map.has_key?(intent.frame, :caches)
       refute Map.has_key?(intent.frame, :font_registry)
+    end
+
+    test "captures output rows without exposing the store or source path", %{state: state} do
+      path = "/private/source-only.ex"
+      render = RenderState.append_message(state.render, "warning", :warning, :editor, path)
+      state = %{state | render: render}
+
+      assert Intent.from_editor_state(state).frame.output_drawer == nil
+
+      state = OutputDrawerWorkflow.open(state, :messages)
+      intent = Intent.from_editor_state(state)
+      assert %OutputDrawer{} = view = intent.frame.output_drawer
+
+      assert [%{id: 1, text: "warning", has_source: true}] = OutputDrawer.rows_since(view, 0)
+
+      packed = :erlang.term_to_binary(intent)
+      refute packed =~ path
+      refute packed =~ "MingaEditor.UI.Panel.MessageStore"
+
+      {_renderer, input} = BufferChanges.prepare(RendererState.new([]), intent)
+      ui = input |> Context.from_input() |> UIBuilder.build_ui()
+      assert ui.output_drawer == view
     end
 
     test "carries Git syncing data through intent materialization and emit context", %{

@@ -34,7 +34,7 @@ defmodule MingaEditor.WindowFocus do
         target_id
       )
       when target_id == active,
-      do: {:ok, blur_bottom_panel(state)}
+      do: {:ok, blur_drawer(state)}
 
   def focus_result(%EditorState{} = state, target_id) do
     windows = state.workspace.windows
@@ -46,8 +46,7 @@ defmodule MingaEditor.WindowFocus do
          :ok <- restore_target_cursor(target_window) do
       focused = apply_workspace_focus(state, target_id, target_window.content, outgoing_cursor)
 
-      {:ok,
-       blur_bottom_panel(focused) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
+      {:ok, blur_drawer(focused) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
     end
   end
 
@@ -87,7 +86,7 @@ defmodule MingaEditor.WindowFocus do
         %EditorState{} = accepted_state
       ) do
     accepted_state
-    |> NavigationFinalizer.run(:pane_presentation, &blur_bottom_panel/1)
+    |> NavigationFinalizer.run(:pane_presentation, &blur_drawer/1)
     |> NavigationFinalizer.run(
       :pane_highlight,
       &HighlightSync.ensure_active_buffer_presentation(&1, old_buffer)
@@ -195,8 +194,7 @@ defmodule MingaEditor.WindowFocus do
         | workspace: SessionState.focus_window(state.workspace, target_id, nil)
       }
 
-      {:ok,
-       blur_bottom_panel(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
+      {:ok, blur_drawer(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
     else
       _failure -> :error
     end
@@ -225,7 +223,7 @@ defmodule MingaEditor.WindowFocus do
         | workspace: SessionState.focus_surviving_window(state.workspace, windows, target_id)
       }
 
-      blur_bottom_panel(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)
+      blur_drawer(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)
     else
       _failure -> state
     end
@@ -329,19 +327,19 @@ defmodule MingaEditor.WindowFocus do
     workspace = SessionState.focus_window(state.workspace, target_id, nil)
     state = %{state | workspace: SessionState.activate_buffer(workspace, buffers)}
 
-    {:ok, blur_bottom_panel(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
+    {:ok, blur_drawer(state) |> HighlightSync.ensure_active_buffer_presentation(old_buffer)}
   end
 
   @spec repair_focus_with_empty_surface(state(), Window.id()) :: {:ok, state()}
   defp repair_focus_with_empty_surface(%EditorState{} = state, target_id) do
     workspace = SessionState.focus_window(state.workspace, target_id, nil)
     state = %{state | workspace: SessionState.enter_empty_state(workspace)}
-    repaired = blur_bottom_panel(state)
+    repaired = blur_drawer(state)
 
     {:ok, repaired}
   end
 
-  @spec blur_bottom_panel(state()) :: state()
-  defp blur_bottom_panel(%EditorState{} = state),
-    do: %{state | shell_runtime: Runtime.blur_bottom_panel(state.shell_runtime)}
+  @spec blur_drawer(state()) :: state()
+  defp blur_drawer(%EditorState{} = state),
+    do: %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)}
 end

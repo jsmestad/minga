@@ -115,7 +115,7 @@ func (m *Model) agentHelpWheel(mouse tea.Mouse) bool {
 	if !ok || !rect.Contains(mouse.X, mouse.Y) {
 		return false
 	}
-	delta := bottomPanelWheelLines
+	delta := wheelListRows
 	if mouse.Button == tea.MouseWheelUp {
 		delta = -delta
 	}

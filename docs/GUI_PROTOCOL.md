@@ -78,6 +78,7 @@ The BEAM-side encoder must use a documented length-prefixed envelope for all new
 | 0xB1 | gui_act_menu | Shared menu offer and its current filter, selection, and rows. |
 | 0xB2 | gui_file_location_action | macOS-only effect, outside frame transactions. Reveals a path in Finder or opens a directory in Terminal after validating the exact file-tree offer. |
 | 0xB3 | gui_diagnostics_drawer | The Diagnostics drawer's offered rows, selection and recovery actions. |
+| 0xB4 | gui_output_drawer | Messages or Warnings with matching retained rows and an exact source action. |
 
 ### 0xA3 — gui_extension_runtime
 
@@ -627,6 +628,22 @@ With `replace_rows = 1`, install all rows for the named offer. A keyframe always
 
 Focus surface 17 uses the editor responder. The terminal placement has surface ID 29. The `diagnostics_drawer_action` GUI action (0x7B) carries `offer(u64) + kind(u8) + target(u64)`. Kind 0 closes, 1 visits the exact row ID, and 2, 3 and 4 choose Restart language server, Install a language server and Show what ran. Only a visit carries a nonzero target. The BEAM rejects stale offers and unavailable remedies.
 
+### 0xB4 `gui_output_drawer`
+
+Open Messages to see editor activity, or Warnings to see warnings and errors. Both commands focus the same drawer. Log traffic never opens it. Closing it returns to the surface it covered without changing the daemon's raw message history.
+
+The first packet for an offer, a keyframe, or a filter change replaces the matching rows. Later packets remove IDs older than `first_retained_id` and append only newly matching rows. An offer of zero hides the drawer. A selection of zero means no row is selected.
+
+`anchor_id` is the first visible retained row reported by the frontend, distinct from selection. The packet uses zero while following or when no visible anchor has been measured. A new offer restores a held anchor by ID. While an offer is visible, the frontend owns the actual viewport and reports its first visible row without changing follow or selection. When a row disappears, the viewport clamps to the next matching row, or the last if there is no next row.
+
+`resume_generation` changes on each explicit resume, even if a hold and resume coalesce and the follow flag never appears to change. A following packet with a new generation releases a local hold only if `scroll_sequence` acknowledges the frontend's newest scroll-away intent. Sequences are per offer; earlier acknowledgements cannot clear a later hold. An observation from a previous resume generation cannot overwrite the new viewport.
+
+The `len32` packet carries `offer`, `stream_instance`, keyboard focus, title, level and subsystem masks, query, selected ID, follow flag, height percent, replacement flag, first retained ID, rows, anchor ID, resume generation, and scroll sequence. [The schema](protocol_schema.toml) specifies the order and widths. Each row supplies its ID, severity, subsystem, timestamp in seconds since midnight UTC, whether it offers a source, and text. It does not expose the source path as an activation target.
+
+Focus surface 18 uses the editor responder. Placement ID 12 identifies the output drawer in the terminal grid. Every pointer action includes the displayed offer and stream. A source action adds the row ID. The editor checks that the row still belongs to the offered view and resolves its own source. If the row expired, nothing opens. The generic bottom-panel opcode and its dismiss/resize actions are retired.
+
+The `output_drawer_action` GUI action (0x7C) starts with `offer(u64) + stream_instance(u32) + kind(u8)`. Close (0), reset filters (5), follow latest (7), open query (10), open level chooser (11), and open subsystem chooser (12) have no payload. Visit (1) and select (9) carry a row ID (`u32`). Scroll away (6) carries the first visible row ID and a positive scroll sequence (`u32` each). Observe viewport (13) carries the first visible row ID and the committed resume generation (`u32` each); it never changes follow state. Toggle level (2) and toggle subsystem (3) carry a zero-based index (`u8`). Set query (4) carries a `string16`. Resize (8) carries a height percentage (`u8`, 10 to 60).
+
 ### 0xAC: gui_tasks_drawer
 
 `*minga-tasks*` lists every task Minga is working on, so one place can show and answer all of them. The BEAM decides every word, the order (needs-you first), the selection, each row's actions and the drawer's views; frontends lay it out by the "Drawer" and "List row" anatomy in `docs/design/anatomy.md` and draw the state marks from the design tokens.
@@ -770,43 +787,6 @@ Sign type values:
 Diagnostics take priority over git signs (same line shows only the highest-priority sign). The GUI frontend renders line numbers natively using its font engine, computing relative/absolute display from `buf_line` and `cursor_line`. Git added, modified, and deleted signs are drawn as colored bars; git removed signs are rendered as `-` text for diff-view removed lines. Fold indicators render in the dedicated fold column: a solid `▸` on every `fold_start` entry, and a solid `▾` on a `fold_open` entry only when its `buf_line` is `cursor_line` (macOS also shows it while the pointer is over the gutter). A `fold_open` entry keeps its click target whether or not its mark shows. Both frontends order the gutter number, sign, fold column. On macOS the fold column is the last of the `sign_col_width` cells, after the line numbers and the sign, and it is the cell the window geometry's `fold_control` hit region names; the TUI spends the gutter's last cell on the padding before the text (where the authorship twist draws), so its fold column is one cell earlier, right after the sign, whose glyph keeps the same cell as on macOS. Blank gutter rows and wrap continuations do not render line numbers.
 
 This opcode carries the authoritative semantic line-number, sign, and fold-entry path. The BEAM builds and encodes that model and retains shared gutter geometry helpers; the macOS GUI and Go TUI render the entries directly, with no gutter cell draws emitted.
-
-### 0x7C — gui_bottom_panel
-
-Bottom panel container state (resizable, tabbed panel below editor surface).
-
-```
-When visible:
-  opcode(1) + 1(1) + active_tab_index(1) + height_percent(1) + filter_preset(1) + tab_count(1) + tab_defs... + content_payload
-
-Per tab_def:
-  tab_type(1) + name_len(1) + name(name_len)
-
-Tab type values:
-  0x01 = messages, 0x02 = diagnostics (future), 0x03 = terminal (future)
-
-Filter preset values:
-  0x00 = none (user controls filters), 0x01 = warnings (preset to warnings+errors)
-
-Messages content_payload (when active tab is messages):
-  stream_instance(4) + entry_count(2) + entries...
-
-Per entry:
-  id(4) + level(1) + subsystem(1) + timestamp_secs(4) + path_len(2) + path(path_len) + text_len(2) + text(text_len)
-
-Level bytes: 0=debug, 1=info, 2=warning, 3=error
-Subsystem bytes: 0=editor, 1=lsp, 2=parser, 3=git, 4=render, 5=agent, 6=zig, 7=gui
-
-Entries are sent incrementally: the BEAM tracks the last sent ID and only sends new entries each frame. `stream_instance` is a producer-assigned u32 that changes when the Messages producer is recreated, and frontends compose row identity from `(stream_instance, id)`. On first connection (or reconnect), all entries are sent.
-
-When hidden:
-  opcode(1) + 0(1)
-```
-
-`height_percent` is the BEAM's default/initial height (10-60). The frontend may override with a user-dragged height stored locally.
-
-`filter_preset` is a hint for the Messages tab. When the panel auto-opens for warnings, the BEAM sets `filter_preset=1`. The frontend should apply a warnings+errors level filter on the visibility transition (hidden to visible). If the user has already changed filters manually, don't override.
-
 
 ### 0x7F — gui_minibuffer
 
@@ -1407,8 +1387,6 @@ Scrolling changes only the BEAM-owned logical/continuation viewport anchor, neve
 | 0x02 | close_tab | id(4) | User closed a tab |
 | 0x07 | toggle_panel | panel(1) | User toggled a panel |
 | 0x08 | new_tab | (empty) | User requested a new tab |
-| 0x0A | panel_dismiss | (empty) | User dismissed the bottom panel |
-| 0x0B | panel_resize | height_percent(1) | User resized the bottom panel |
 | 0x0C | open_file | path_len(2) + path(path_len) | Open or switch to a file |
 | 0x0F | file_tree_collapse_all | (empty) | Collapse all directories in tree |
 | 0x10 | file_tree_refresh | (empty) | Refresh file tree |

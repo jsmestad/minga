@@ -54,9 +54,9 @@ defmodule MingaEditor.Test.FakeShellAlt do
   def input_handlers(_editor_state), do: %{overlay: [], surface: []}
 
   @impl true
-  @spec blur_bottom_panel(map()) :: map()
-  def blur_bottom_panel(shell_state) do
-    Map.update(shell_state, :events, [:bottom_panel_blurred], &[:bottom_panel_blurred | &1])
+  @spec blur_drawer(map()) :: map()
+  def blur_drawer(shell_state) do
+    Map.update(shell_state, :events, [:drawer_blurred], &[:drawer_blurred | &1])
   end
 
   @impl true

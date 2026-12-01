@@ -136,8 +136,7 @@ defmodule MingaEditor.Renderer.FrameHandler do
     %{
       state
       | font_registry: output.font_registry,
-        caches: output.caches,
-        message_store: output.message_store
+        caches: output.caches
     }
   end
 

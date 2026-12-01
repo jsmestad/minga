@@ -922,7 +922,7 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
       "MingaEditor.State.Tab",
       "MingaEditor.State.Tab.Context",
       "MingaEditor.State.Workspace",
-      "MingaEditor.BottomPanel",
+      "MingaEditor.OutputDrawer",
       "MingaEditor.State.ModalOverlay",
       "MingaEditor.State.ModalOverlay.Picker",
       "MingaEditor.State.ModalOverlay.Prompt",

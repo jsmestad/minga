@@ -97,6 +97,7 @@ defmodule Minga.Events do
     defstruct [:buffer, :path, history_attribution: :active_workspace, author: :you]
 
     @type history_attribution :: :active_workspace | :caller_managed
+    @type save_origin :: :manual | :auto
 
     @typedoc "Who wrote the file: you, Minga without a task, or Minga's task and step."
     @type author :: :you | :minga | Minga.Buffer.Author.key()
@@ -335,12 +336,21 @@ defmodule Minga.Events do
     Sent by Layer 0/1 modules (LSP, Git, Agent) when they want to log to
     `*Messages*` without importing `MingaEditor`. The Editor subscribes
     to this topic and routes the message through `MessageLog`.
+    `stored_by` suppresses an echo only in the process that recorded the row.
+    It carries no private actionable metadata. `occurred_at` is optional; an
+    absent time means the receiving editor stamps the row on arrival.
     """
     @enforce_keys [:text, :level]
-    defstruct [:text, :level]
+    defstruct [:text, :level, :subsystem, :stored_by, :occurred_at]
 
     @type level :: :debug | :info | :warning | :error
-    @type t :: %__MODULE__{text: String.t(), level: level()}
+    @type t :: %__MODULE__{
+            text: String.t(),
+            level: level(),
+            subsystem: atom() | nil,
+            stored_by: pid() | nil,
+            occurred_at: DateTime.t() | nil
+          }
   end
 
   defmodule ExtensionRestartRequiredEvent do

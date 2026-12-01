@@ -1865,7 +1865,8 @@ final class EditorNSView: MTKView {
             return
         }
 
-        let ownsActMenu = focusPolicy.focusOwnerState.decodedOwner?.ownsActMenu == true
+        let focusOwner = focusPolicy.focusOwnerState.decodedOwner
+        let ownsActMenu = focusOwner?.ownsActMenu == true
 
         // ── Space leader key-chord interception ──
         // When SPC is pending or held, intercept chord keys before any other processing.
@@ -1917,7 +1918,9 @@ final class EditorNSView: MTKView {
             return
         }
 
-        if !ownsActMenu { dispatcher.previewAgentHelpNavigation(event, in: window) }
+        if !ownsActMenu, focusOwner?.ownsOutputDrawer != true {
+            dispatcher.previewAgentHelpNavigation(event, in: window)
+        }
 
         // Special keys outside composition bypass IME.
         if let codepoint = KeyPressIdentity.namedCodepoint(event.keyCode) {
@@ -3713,6 +3716,7 @@ final class EditorNSView: MTKView {
     private func sendKeyPress(codepoint: UInt32, modifiers: UInt8) {
         let focusOwner = focusPolicy.focusOwnerState.decodedOwner
         let localEditorKeys = focusOwner?.ownsAgentQueue != true && focusOwner?.ownsActMenu != true
+            && focusOwner?.ownsOutputDrawer != true
         if focusOwner?.ownsPicker == true,
            let preview = dispatcher.guiState.pickerState.previewActivation(codepoint: codepoint, modifiers: modifiers) {
             recoveryManager?.onKeySent()

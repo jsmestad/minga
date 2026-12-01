@@ -18,7 +18,6 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.ActMenu
   alias MingaEditor.Input.AgentNav
   alias MingaEditor.Input.AgentPanel
-  alias MingaEditor.Input.BottomPanel
   alias MingaEditor.Input.Completion
   alias MingaEditor.Input.ConflictPrompt
   alias MingaEditor.Input.EmptyState
@@ -30,6 +29,7 @@ defmodule MingaEditor.Input do
   alias MingaEditor.Input.Interrupt
   alias MingaEditor.Input.MentionCompletion
   alias MingaEditor.Input.OperationCancellation
+  alias MingaEditor.Input.OutputDrawer
   alias MingaEditor.Input.Picker
   alias MingaEditor.Input.Popup
   alias MingaEditor.Input.Prompt
@@ -66,6 +66,7 @@ defmodule MingaEditor.Input do
     # The drawer answers the task it selects, so it runs ahead of the conversation's approval keys.
     {TasksDrawer, 15},
     {DiagnosticsDrawer, 15},
+    {OutputDrawer, 15},
     {SubagentPeek, 16},
     {TaskReview, 17},
     {ResultList, 18},
@@ -79,8 +80,8 @@ defmodule MingaEditor.Input do
     {MingaEditor.Input.CUA.TUISpaceLeader, 90},
     {Scoped, 100},
     {GlobalBindings, 120},
-    {BottomPanel, 125},
-    # Editor-wide chords must run before agent chat navigation consumes them.
+    # Last surface handler: agent chat navigation consumes keys the chat does
+    # not own, so editor-wide chords must already have had their turn.
     {AgentNav, 130},
     {RecoveryNotice, 135}
   ]

@@ -83,7 +83,7 @@ func panelSeparatorLine(theme palette, width int, bg color.Color) string {
 // The BEAM registry supplies the geometry and z for footer bands and cursor-anchored popups.
 // There is no transitional fallback table any more; ordering and positioning are placement data end to end (see overlayCandidates / overlayLayer).
 const (
-	surfaceIDBottomPanel      uint16 = 12
+	surfaceIDOutputDrawer     uint16 = 12
 	surfaceIDCompletionMenu   uint16 = 16
 	surfaceIDHoverPopup       uint16 = 17
 	surfaceIDSignatureHelp    uint16 = 18
@@ -156,7 +156,7 @@ func (m Model) overlayCandidates() []overlayCandidate {
 	hover, hoverOK := m.hoverPopup()
 	sig, sigOK := m.signatureHelp()
 	float, floatOK := m.floatPopup()
-	bottom, bottomOK := m.bottomPanel()
+
 	ext, extOK := m.extensionPanel()
 	obs, obsOK := m.observatory()
 	notes, notesOK := m.notifications()
@@ -185,13 +185,6 @@ func (m Model) overlayCandidates() []overlayCandidate {
 				return nil
 			}
 			return m.renderFloat(float, rect.Width)
-		}),
-		m.candidate(surfaceIDBottomPanel, bottomOK && bottom.Visible, func() []string {
-			rect, _ := m.surfaceScreenRect(surfaceIDBottomPanel)
-			if rect.Width == 0 {
-				return nil
-			}
-			return m.renderBottomPanel(bottom, rect.Width)
 		}),
 		m.candidate(surfaceIDExtensionPanel, extOK && visiblePanelCount(ext) > 0, func() []string { return m.renderExtensionPanels(ext) }),
 		m.candidate(surfaceIDObservatory, obsOK && obs.Visible, func() []string { return m.renderObservatory(obs) }),
@@ -454,106 +447,6 @@ func (m Model) renderFloat(float protocol.FloatPopup, width int) []string {
 	return lines
 }
 
-func (m Model) renderBottomPanel(panel protocol.BottomPanel, width int) []string {
-	title := "Panel"
-	if len(panel.Tabs) > int(panel.ActiveTab) {
-		title = panel.Tabs[panel.ActiveTab].Name
-	}
-	messages := m.visibleBottomPanelMessages(panel)
-	height := m.bottomPanelHeight(panel)
-	p := m.palette()
-	headerLeft := fmt.Sprintf(" %s", title)
-	headerRight := pluralCount(len(panel.Messages), "message")
-	if m.bottomPanelScrollback > 0 {
-		headerRight += gap(spaceXL) + fmt.Sprintf("↑%d", m.bottomPanelScrollback)
-	}
-	leftText := lipgloss.NewStyle().Bold(true).Foreground(p.Accent()).Background(p.PopupChrome()).Render(headerLeft)
-	rightText := lipgloss.NewStyle().Foreground(p.PopupMutedText()).Background(p.PopupChrome()).Render(headerRight)
-	spacer := strings.Repeat(" ", max(width-lipgloss.Width(leftText)-lipgloss.Width(rightText), 0))
-	lines := []string{lipgloss.NewStyle().Background(p.PopupChrome()).Width(width).Render(fitStyled(leftText+spacer+rightText, width))}
-	rowBudget := max(height-1, 0)
-	pathWidth := min(max(width/4, 12), max(width-18, 1))
-	messageWidth := max(width-pathWidth-8, 1)
-	for _, msg := range messages[:min(len(messages), rowBudget)] {
-		lines = append(lines, m.renderBottomPanelMessage(msg, pathWidth, messageWidth, width))
-	}
-	lineStyle := m.popupLineStyle(width)
-	for len(lines) < height {
-		lines = append(lines, lineStyle.Render(strings.Repeat(" ", width)))
-	}
-	return takeLines(lines, height)
-}
-
-func (m Model) renderBottomPanelMessage(msg protocol.PanelMessage, pathWidth int, messageWidth int, width int) string {
-	p := m.palette()
-	badge := bottomPanelLevelBadge(msg.Level)
-	badgeColor := bottomPanelLevelColor(p, msg.Level)
-	badgeText := lipgloss.NewStyle().Bold(true).Foreground(p.EditorSurface()).Background(badgeColor).Padding(padding(spaceHairline, spaceSM)).Render(badge)
-	path := msg.Path
-	if strings.TrimSpace(path) == "" {
-		path = "messages"
-	}
-	pathText := lipgloss.NewStyle().Foreground(p.PopupMutedText()).Background(p.PopupSurface()).Width(pathWidth).Render(fit(path, pathWidth))
-	messageText := lipgloss.NewStyle().Foreground(p.PopupText()).Background(p.PopupSurface()).Width(messageWidth).Render(fit(msg.Text, messageWidth))
-	row := " " + badgeText + " " + pathText + " " + messageText
-	return lipgloss.NewStyle().Background(p.PopupSurface()).Width(width).Render(fitStyled(row, width))
-}
-
-// Messages use the protocol's debug, info, warning, and error severities, not job statuses.
-func bottomPanelLevelBadge(level byte) string {
-	switch level {
-	case 0:
-		return "DBG"
-	case 1:
-		return "INF"
-	case 2:
-		return "WRN"
-	case 3:
-		return "ERR"
-	default:
-		return "INF"
-	}
-}
-
-func bottomPanelLevelColor(p palette, level byte) color.Color {
-	switch level {
-	case 0:
-		return p.Muted()
-	case 1:
-		return p.Info()
-	case 2:
-		return p.Warning()
-	case 3:
-		return p.Error()
-	default:
-		return p.Info()
-	}
-}
-
-func (m Model) visibleBottomPanelMessages(panel protocol.BottomPanel) []protocol.PanelMessage {
-	visibleRows := m.bottomPanelVisibleRows(panel)
-	if len(panel.Messages) <= visibleRows {
-		return panel.Messages
-	}
-	start := max(len(panel.Messages)-visibleRows-m.bottomPanelScrollback, 0)
-	end := min(start+visibleRows, len(panel.Messages))
-	return panel.Messages[start:end]
-}
-
-func (m Model) bottomPanelVisibleRows(panel protocol.BottomPanel) int {
-	return max(m.bottomPanelHeight(panel)-1, 1)
-}
-
-func (m Model) bottomPanelHeight(panel protocol.BottomPanel) int {
-	rows := max(m.layout.grid.Height, 1)
-	maxHeight := max(rows-1, 1)
-	percent := int(panel.HeightPercent)
-	if percent <= 0 {
-		percent = 30
-	}
-	percent = min(max(percent, 1), 100)
-	return min(max(rows*percent/100, 4), maxHeight)
-}
 
 // visiblePanelCount counts only Visible extension panels, matching what
 // renderExtensionPanels actually draws (it skips !Visible panels) and the BEAM's

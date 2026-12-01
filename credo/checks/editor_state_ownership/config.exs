@@ -320,11 +320,11 @@ defmodule Minga.Credo.EditorStateOwnership.Config do
       workflow: "a focused workspace workflow"
     ],
     [
-      struct: "MingaEditor.BottomPanel",
-      owners: ["MingaEditor.BottomPanel"],
-      paths: [[:bottom_panel]],
-      boundary: "MingaEditor.BottomPanel transition API",
-      workflow: "a focused Traditional panel workflow"
+      struct: "MingaEditor.OutputDrawer",
+      owners: ["MingaEditor.OutputDrawer"],
+      paths: [[:output]],
+      boundary: "MingaEditor.OutputDrawer transition API",
+      workflow: "MingaEditor.Shell.Traditional.OutputDrawerWorkflow"
     ],
     [
       struct: "MingaEditor.State.ModalOverlay",

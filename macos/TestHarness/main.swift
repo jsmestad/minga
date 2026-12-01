@@ -443,19 +443,21 @@ func commandToJSON(_ command: RenderCommand) -> [String: Any]? {
     case .guiCursorline(let row, let r, let g, let b):
         return ["type": "gui_cursorline", "row": Int(row), "r": Int(r), "g": Int(g), "b": Int(b)]
 
-    case .guiBottomPanel(let visible, let activeTabIndex, let heightPercent, let filterPreset, let tabs, let entries):
-        var tabList: [[String: Any]] = []
-        for tab in tabs {
-            tabList.append(["tab_type": Int(tab.tabType), "name": tab.name])
-        }
-        var entryList: [[String: Any]] = []
-        for entry in entries {
-            entryList.append(["id": Int(entry.id), "level": Int(entry.level.rawValue), "subsystem": Int(entry.subsystem.rawValue),
-                              "timestamp_secs": Int(entry.timestampSecs), "file_path": entry.filePath, "text": entry.text])
-        }
-        return ["type": "gui_bottom_panel", "visible": visible, "active_tab_index": Int(activeTabIndex),
-                "height_percent": Int(heightPercent), "filter_preset": Int(filterPreset),
-                "tabs": tabList, "entries": entryList]
+    case .guiOutputDrawer(let drawer):
+        return [
+            "type": "gui_output_drawer", "visible": drawer.offer != 0,
+            "offer": drawer.offer, "stream_instance": drawer.streamInstance,
+            "focused": drawer.focused, "title": drawer.title, "level_mask": drawer.levelMask,
+            "subsystem_mask": drawer.subsystemMask, "query": drawer.query, "selected_id": drawer.selectedID,
+            "follow": drawer.follow, "height_percent": drawer.heightPercent, "replace_rows": drawer.replaceRows,
+            "first_retained_id": drawer.firstRetainedID,
+            "anchor_id": drawer.anchorID, "resume_generation": drawer.resumeGeneration,
+            "scroll_sequence": drawer.scrollSequence,
+            "rows": drawer.rows.map { row -> [String: Any] in
+                ["id": row.id, "level": row.level.rawValue, "subsystem": row.subsystem.rawValue,
+                 "ts_secs": row.tsSecs, "has_source": row.hasSource, "text": row.text]
+            }
+        ]
 
     case .beginFrame(let frameSeq, let baseFrameSeq, let generation):
         return ["type": "begin_frame", "frame_seq": Int(frameSeq), "base_frame_seq": Int(baseFrameSeq), "generation": Int(generation)]

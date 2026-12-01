@@ -1367,28 +1367,26 @@ struct CommandDispatcherRoutingTests {
         #expect(gui.agentChatState.messages.isEmpty)
     }
 
-    @Test("guiBottomPanel visible updates bottomPanelState and appends entries")
-    @MainActor func guiBottomPanelVisible() throws {
+    @Test("Output appends and metadata in the same commit keep the retained rows")
+    @MainActor func outputDrawerCommitsInOrder() {
         let (dispatcher, gui) = makeDispatcher()
-        let tabs = [Wire.BottomPanelTab(tabType: 0, name: "Messages")]
-        let entries = [Wire.MessageEntry(streamInstance: 1, id: 1, level: 1, subsystem: 0,
-                                       timestampSecs: 3600, filePath: "", text: "test")]
-        dispatcher.applyForTesting(.guiBottomPanel(visible: true, activeTabIndex: 0,
-                                             heightPercent: 30, filterPreset: 0,
-                                             tabs: tabs, entries: entries))
+        let state = gui.outputDrawerState
 
-        #expect(gui.bottomPanelState.visible == true)
-        #expect(gui.bottomPanelState.tabs.count == 1)
-        #expect(gui.bottomPanelState.messagesState.entries.count == 1)
-    }
+        dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
+        dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
+        dispatcher.dispatch(.guiOutputDrawer(OutputDrawerFixture.update(selected: 1, rows: [OutputDrawerFixture.row(1)])))
+        dispatcher.dispatch(.guiOutputDrawer(OutputDrawerFixture.update(selected: 2, replace: false, rows: [OutputDrawerFixture.row(2)])))
+        dispatcher.dispatch(.guiOutputDrawer(OutputDrawerFixture.update(selected: 2, follow: false, replace: false)))
+        #expect(state.presentation == nil)
+        dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
-    @Test("guiBottomPanel hidden hides bottomPanelState")
-    @MainActor func guiBottomPanelHidden() throws {
-        let (dispatcher, gui) = makeDispatcher()
-        dispatcher.applyForTesting(.guiBottomPanel(visible: false, activeTabIndex: 0,
-                                             heightPercent: 30, filterPreset: 0,
-                                             tabs: [], entries: []))
-        #expect(gui.bottomPanelState.visible == false)
+        #expect(state.rows.map(\.id) == [1, 2])
+        #expect(state.presentation?.selectedID == 2)
+        #expect(state.presentation?.follow == false)
+
+        dispatcher.applyForTesting(.guiOutputDrawer(OutputDrawerFixture.update(offer: 0, stream: 0)))
+        #expect(state.presentation == nil)
+        #expect(state.rows.isEmpty)
     }
 
 
@@ -4433,22 +4431,11 @@ struct CommandDispatcherStagingTests {
         )
         var results: [FrameTransactionResult] = []
         dispatcher.onTransactionResult = { results.append($0) }
-        let tabs = [Wire.BottomPanelTab(tabType: 0, name: "Messages")]
-        let entry = Wire.MessageEntry(
-            streamInstance: 1, id: 1, level: 1, subsystem: 0,
-            timestampSecs: 0, filePath: "", text: "entry"
-        )
 
         dispatcher.dispatch(.beginFrame(frameSeq: 1, baseFrameSeq: 0, generation: 1))
         dispatcher.dispatch(.guiTheme(slots: completeThemeSlots()))
-        dispatcher.dispatch(.guiBottomPanel(
-            visible: true, activeTabIndex: 0, heightPercent: 30,
-            filterPreset: 0, tabs: tabs, entries: [entry]
-        ))
-        dispatcher.dispatch(.guiBottomPanel(
-            visible: true, activeTabIndex: 0, heightPercent: 30,
-            filterPreset: 0, tabs: tabs, entries: [entry]
-        ))
+        dispatcher.dispatch(.guiOutputDrawer(OutputDrawerFixture.update(rows: [OutputDrawerFixture.row(1)])))
+        dispatcher.dispatch(.guiOutputDrawer(OutputDrawerFixture.update(replace: false, rows: [OutputDrawerFixture.row(2)])))
         dispatcher.dispatch(.commitFrame(frameSeq: 1, seq: 0))
 
         #expect(dispatcher.publicationCount == 0)

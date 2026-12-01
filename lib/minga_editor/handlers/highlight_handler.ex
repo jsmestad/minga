@@ -15,6 +15,7 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   alias MingaEditor.State.Parser, as: ParserState
   alias MingaEditor.UI.Highlight
   alias MingaEditor.UI.PrettifySymbolsEffect
+  alias MingaEditor.UI.Panel.MessageStore
 
   @typedoc "Effects that the highlight handler may return."
   @type highlight_effect ::
@@ -148,7 +149,8 @@ defmodule MingaEditor.Handlers.HighlightHandler do
   defp apply_effect(state, :render), do: MingaEditor.schedule_render(state, 16)
 
   defp apply_effect(state, {:log_message, message}) do
-    Minga.Log.info(:editor, message)
+    {level, subsystem, _text} = MessageStore.parse_prefix(message)
+    log(if(subsystem == :editor, do: :editor, else: :port), level, message)
     state
   end
 
@@ -168,9 +170,11 @@ defmodule MingaEditor.Handlers.HighlightHandler do
     state
   end
 
-  @spec log(atom(), :info | :warning, String.t()) :: :ok
+  @spec log(atom(), MessageStore.level(), String.t()) :: :ok
+  defp log(subsystem, :debug, message), do: Minga.Log.debug(subsystem, message)
   defp log(subsystem, :info, message), do: Minga.Log.info(subsystem, message)
   defp log(subsystem, :warning, message), do: Minga.Log.warning(subsystem, message)
+  defp log(subsystem, :error, message), do: Minga.Log.error(subsystem, message)
 
   # An adopted store that changed draws a frame. Prettification follows the active buffer's spans, and clears the
   # prettify conceals of any buffer whose syntax was withdrawn.

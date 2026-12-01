@@ -7,14 +7,11 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
   - `{:buffer, pid}`: the focused file window takes the space as text.
   - `{:composer, pid}`: the focused Agent composer takes the space into that prompt buffer (nil before the composer has one).
   - `:overlay`: a picker, prompt, search, completion or other overlay owns the key and its text.
-  - `:no_text`: the focused surface takes no text (Agent chat navigation, a focused bottom panel, a focused sidebar such as the BEAM Observatory, the file tree, Git status, the empty state).
+  - `:no_text`: the focused surface takes no text (Agent chat navigation, a focused drawer, a focused sidebar such as the BEAM Observatory, the file tree, Git status, the empty state).
   """
 
-  alias MingaEditor.BottomPanel
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.FocusOwner
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.State, as: EditorState
 
   @type t :: {:buffer, pid()} | {:composer, pid() | nil} | :overlay | :no_text
@@ -23,7 +20,17 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
   @type held :: {t(), Minga.Buffer.position() | nil}
 
   # FocusOwner surfaces that own their keys below the overlays.
-  @surfaces [:editor, :agent, :file_tree, :git_status, :empty_state, :queue, :tasks, :diagnostics]
+  @surfaces [
+    :editor,
+    :agent,
+    :file_tree,
+    :git_status,
+    :empty_state,
+    :queue,
+    :tasks,
+    :diagnostics,
+    :output
+  ]
 
   @doc """
   Resolves where a space typed now would go.
@@ -37,14 +44,13 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
     cond do
       surface not in @surfaces -> :overlay
       # The focused list drawers take keys ahead of other surfaces and do not take text.
-      surface in [:tasks, :diagnostics] -> :no_text
+      surface in [:tasks, :diagnostics, :output] -> :no_text
       surface == :queue -> :no_text
       workspace.keymap_scope == :subagent_peek -> :no_text
       side_panel_composer?(workspace) -> {:composer, workspace.agent_ui.panel.prompt_buffer}
       generic_sidebar_focused?(state) -> :no_text
       surface == :empty_state -> :no_text
       agent_composer?(workspace) -> {:composer, workspace.agent_ui.panel.prompt_buffer}
-      bottom_panel_focused?(state) -> :no_text
       true -> file_target(workspace)
     end
   end
@@ -68,15 +74,6 @@ defmodule MingaEditor.Input.CUA.SpaceTarget do
   @spec agent_composer?(MingaEditor.Session.State.t()) :: boolean()
   defp agent_composer?(%{keymap_scope: scope, agent_ui: %{panel: panel}}),
     do: scope == :agent and panel.input_focused
-
-  # Input.BottomPanel (priority 125) swallows keys while the panel has focus.
-  @spec bottom_panel_focused?(EditorState.t()) :: boolean()
-  defp bottom_panel_focused?(state) do
-    case Runtime.state(state.shell_runtime) do
-      %TraditionalState{bottom_panel: panel} -> BottomPanel.focused?(panel)
-      _extension_state -> false
-    end
-  end
 
   # The mode FSM types into the active buffer only when the file window has focus.
   @spec file_target(MingaEditor.Session.State.t()) :: t()

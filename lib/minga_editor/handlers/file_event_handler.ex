@@ -19,6 +19,8 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.GuiSearchWorkflow
   alias MingaEditor.HighlightSync
   alias MingaEditor.LspActions
+  alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.MessageLog
   alias MingaEditor.PickerUI
   alias MingaEditor.Shell.Runtime
   alias MingaEditor.Shell.Traditional.CodeHoverWorkflow
@@ -57,21 +59,16 @@ defmodule MingaEditor.Handlers.FileEventHandler do
 
   def handle(
         state,
-        {:minga_event, :buffer_saved, %Minga.Events.BufferEvent{buffer: buf, author: author}}
+        {:minga_event, :buffer_saved,
+         %Minga.Events.BufferEvent{buffer: buf, author: author} = event}
       ) do
+    state =
+      if BufferRegistry.buffer_tracked?(state, buf),
+        do: MessageLog.record_save(state, event),
+        else: state
+
     handle_buffer_saved(state, buf, author)
   end
-
-  def handle(
-        state,
-        {:minga_event, :buffer_path_changed, %Minga.Events.BufferEvent{buffer: buf, path: path}}
-      ) do
-    if BufferLifecycle.monitored?(state.buffer_lifecycle, buf) do
-      next = BufferFileIdentity.rebind(state, buf, path)
-      if next == state, do: {state, []}, else: {next, [{:render, 16}]}
-    else
-      {state, []}
-    end
   end
 
   def handle(

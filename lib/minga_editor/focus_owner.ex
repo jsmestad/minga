@@ -105,7 +105,7 @@ defmodule MingaEditor.FocusOwner do
     drawers = ShellState.drawers(shell)
 
     case Drawers.top(drawers) do
-      kind when kind in [:tasks, :diagnostics] ->
+      kind when kind in [:tasks, :diagnostics, :output] ->
         if Drawers.focused?(drawers, kind) and
              (kind != :diagnostics or MingaEditor.Layout.GUI.diagnostics_available?(state)),
            do: drawer_owner(state, kind),

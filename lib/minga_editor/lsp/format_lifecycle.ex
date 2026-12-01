@@ -17,10 +17,11 @@ defmodule MingaEditor.LSP.FormatLifecycle do
           pid(),
           non_neg_integer(),
           PositionEncoding.encoding(),
-          BufferManagement.save_continuation() | nil
+          BufferManagement.save_continuation() | nil,
+          String.t() | nil
         ) ::
           FormatOperation.t()
-  def arm(client, ref, buffer, version, encoding, continuation \\ nil)
+  def arm(client, ref, buffer, version, encoding, continuation, path)
       when is_pid(client) and is_reference(ref) and is_pid(buffer) and is_integer(version) and
              version >= 0 and encoding in [:utf8, :utf16, :utf32] do
     FormatOperation.new(
@@ -30,6 +31,7 @@ defmodule MingaEditor.LSP.FormatLifecycle do
       version: version,
       encoding: encoding,
       continuation: continuation,
+      file_path: path,
       spinner_timer: Process.send_after(self(), {:lsp_format_spinner, ref}, @spinner_delay),
       cancellable_timer:
         Process.send_after(self(), {:lsp_format_cancellable, ref}, @cancel_delay),

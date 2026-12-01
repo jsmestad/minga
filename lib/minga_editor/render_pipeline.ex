@@ -177,13 +177,7 @@ defmodule MingaEditor.RenderPipeline do
       {updated_caches, updated_font_registry, updated_message_store, admission} =
         Emit.emit(frame, ctx, chrome, input.caches, base_frame_seq)
 
-      Input.accept_emit_results(
-        input,
-        updated_caches,
-        updated_font_registry,
-        updated_message_store,
-        admission
-      )
+      Input.accept_emit_results(input, caches, font_registry, admission)
     end)
   end
 

@@ -2,16 +2,18 @@ defmodule Minga.DebugLog do
   @moduledoc """
   Crash-safe debug log writer for `*Messages*` and `*Warnings*` entries.
 
-  The process subscribes to `:log_message` events and appends each event to a file. Writes are buffered for a short debounce window so bursts only force one disk sync, while isolated messages still reach disk quickly.
+  The process appends log messages and successful auto-saves to a file. Writes are buffered for a short debounce window so bursts only force one disk sync, while isolated messages still reach disk quickly.
   """
 
   use GenServer
 
   alias Minga.Events
+  alias Minga.Events.BufferEvent
   alias Minga.Events.LogMessageEvent
 
   @default_flush_after 50
   @default_registry_retry_after 50
+  @topics [:log_message, :buffer_saved]
 
   @typedoc "Registry process name that the debug log subscribes to."
   @type registry :: Events.registry()
@@ -187,8 +189,14 @@ defmodule Minga.DebugLog do
   @impl true
   @spec handle_info(term(), t()) :: {:noreply, t()} | {:stop, term(), t()}
   def handle_info({:minga_event, :log_message, %LogMessageEvent{} = event}, state) do
-    state = append_event(state, event)
-    {:noreply, reset_flush_timer(state)}
+    {:noreply, append_entry(state, format_event(event))}
+  end
+
+  def handle_info(
+        {:minga_event, :buffer_saved, %BufferEvent{save_origin: :auto, path: path}},
+        state
+      ) do
+    {:noreply, append_entry(state, lines("Auto-saved: #{Path.relative_to_cwd(path)}", ""))}
   end
 
   def handle_info(
@@ -309,7 +317,7 @@ defmodule Minga.DebugLog do
 
   @spec subscribe_to_registry(registry(), pid()) :: {:ok, pid(), reference()} | {:error, term()}
   defp subscribe_to_registry(registry, pid) do
-    Events.subscribe(:log_message, registry)
+    Enum.each(@topics, &Events.subscribe(&1, registry))
 
     if subscribed_to_registry?(registry) do
       {:ok, pid, Process.monitor(pid)}
@@ -324,7 +332,7 @@ defmodule Minga.DebugLog do
 
   @spec subscribed_to_registry?(registry()) :: boolean()
   defp subscribed_to_registry?(registry) do
-    Enum.any?(Events.subscribers(:log_message, registry), &(&1 == self()))
+    Enum.all?(@topics, fn topic -> self() in Events.subscribers(topic, registry) end)
   end
 
   @spec retry_registry_subscription(t()) :: {:noreply, t()} | {:stop, term(), t()}
@@ -452,9 +460,9 @@ defmodule Minga.DebugLog do
     end
   end
 
-  @spec append_event(t(), LogMessageEvent.t()) :: t()
-  defp append_event(%__MODULE__{buffer: buffer} = state, %LogMessageEvent{} = event) do
-    %{state | buffer: [buffer, format_event(event)]}
+  @spec append_entry(t(), iodata()) :: t()
+  defp append_entry(%__MODULE__{buffer: buffer} = state, entry) do
+    reset_flush_timer(%{state | buffer: [buffer, entry]})
   end
 
   @spec reset_flush_timer(t()) :: t()

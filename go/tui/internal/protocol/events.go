@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/binary"
+	"unicode/utf8"
 
 	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/terminal"
@@ -361,6 +362,89 @@ func EncodeGUIDiagnosticsDrawerAction(offer uint64, kind byte, row uint64) []byt
 	binary.BigEndian.PutUint64(packet[2:10], offer)
 	packet[10] = kind
 	binary.BigEndian.PutUint64(packet[11:19], row)
+	return packet[:]
+}
+
+type OutputDrawerAction byte
+
+const (
+	OutputClose OutputDrawerAction = iota
+	OutputVisit
+	OutputToggleLevel
+	OutputToggleSubsystem
+	OutputQuery
+	OutputResetFilters
+	OutputScrolledAway
+	OutputLatest
+	OutputResize
+	OutputSelect
+	OutputOpenQuery
+	OutputOpenLevels
+	OutputOpenSubsystems
+	OutputObserveViewport
+)
+
+// EncodeGUIOutputDrawerAction addresses the exact offer and stream. Row
+// actions carry a retained ID, never a path or a position in the viewport.
+func EncodeGUIOutputDrawerAction(offer uint64, stream uint32, action OutputDrawerAction, value uint32, query string) []byte {
+	if offer == 0 || stream == 0 {
+		return nil
+	}
+	size := 15
+	switch action {
+	case OutputClose, OutputResetFilters, OutputLatest, OutputOpenQuery, OutputOpenLevels, OutputOpenSubsystems:
+	case OutputVisit, OutputSelect:
+		if value == 0 {
+			return nil
+		}
+		size += 4
+	case OutputToggleLevel, OutputToggleSubsystem, OutputResize:
+		if action == OutputToggleLevel && value >= OutputLevelCount ||
+			action == OutputToggleSubsystem && value >= OutputSubsystemCount ||
+			action == OutputResize && (value == 0 || value > 100) {
+			return nil
+		}
+		size++
+	case OutputQuery:
+		if len(query) > 65535 || !utf8.ValidString(query) {
+			return nil
+		}
+		size += 2 + len(query)
+	default:
+		return nil
+	}
+	packet := make([]byte, size)
+	packet[0], packet[1] = generated.OPGuiAction, generated.GUIActionOutputDrawerAction
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	binary.BigEndian.PutUint32(packet[10:14], stream)
+	packet[14] = byte(action)
+	switch action {
+	case OutputVisit, OutputSelect:
+		binary.BigEndian.PutUint32(packet[15:], value)
+	case OutputToggleLevel, OutputToggleSubsystem, OutputResize:
+		packet[15] = byte(value)
+	case OutputQuery:
+		binary.BigEndian.PutUint16(packet[15:17], uint16(len(query)))
+		copy(packet[17:], query)
+	}
+	return packet
+}
+
+// EncodeOutputViewport reports a measured top row or requests a local wheel hold.
+// The stamp is the scroll sequence for a hold and the observed resume generation otherwise.
+func EncodeOutputViewport(offer uint64, stream uint32, action OutputDrawerAction, row, stamp uint32) []byte {
+	if offer == 0 || stream == 0 || row == 0 ||
+		(action != OutputScrolledAway && action != OutputObserveViewport) ||
+		(action == OutputScrolledAway && stamp == 0) {
+		return nil
+	}
+	var packet [23]byte
+	packet[0], packet[1] = generated.OPGuiAction, generated.GUIActionOutputDrawerAction
+	binary.BigEndian.PutUint64(packet[2:10], offer)
+	binary.BigEndian.PutUint32(packet[10:14], stream)
+	packet[14] = byte(action)
+	binary.BigEndian.PutUint32(packet[15:19], row)
+	binary.BigEndian.PutUint32(packet[19:23], stamp)
 	return packet[:]
 }
 

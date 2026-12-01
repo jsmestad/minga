@@ -168,9 +168,12 @@ func chromeFrameScenarios() []chromeFrameScenario {
 		{"signature", func(m Model) []string {
 			return m.renderSignature(protocol.SignatureHelp{Visible: true, Signatures: []protocol.Signature{{Label: "Println(a ...any)", Doc: "Println formats.", Parameters: []protocol.SignatureParameter{{Label: "a", Doc: "values"}}}}}, m.width, m.maxOverlayHeight())
 		}},
-		{"bottom_panel", func(m Model) []string {
-			m.bottomPanelScrollback = 2
-			return m.renderBottomPanel(protocol.BottomPanel{Visible: true, HeightPercent: 30, Messages: []protocol.PanelMessage{{ID: 1, Level: 1, Text: "LSP: elixir-ls connected"}, {ID: 2, Level: 3, Text: "format failed"}}}, m.width)
+		{"output_drawer", func(m Model) []string {
+			m.layout.drawer = uiRect{Width: m.width, Height: max(m.height/3, 4)}
+			m.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 18}}
+			m.output.apply(outputDrawerFixture())
+			return one(m.presentOutputDrawer().layer.GetContent())
+		}
 		}},
 		{"observatory", func(m Model) []string {
 			return m.renderObservatory(protocol.Observatory{Visible: true, Count: 2, Nodes: []protocol.ObservatoryNode{{PID: "<0.1.0>", Name: "Minga.Supervisor"}, {PID: "<0.2.0>", Name: "Minga.Buffer", Depth: 2}}})

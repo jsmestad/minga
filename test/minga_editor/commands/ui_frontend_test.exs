@@ -2,7 +2,6 @@ defmodule MingaEditor.Commands.UI.FrontendTest do
   use ExUnit.Case, async: true
 
   alias Minga.Test.RecordingFrontend
-  alias MingaEditor.BottomPanel
   alias MingaEditor.Commands
   alias MingaEditor.Frontend.Capabilities
   alias MingaEditor.Observatory
@@ -13,10 +12,7 @@ defmodule MingaEditor.Commands.UI.FrontendTest do
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.State, as: EditorState
 
-  # The bottom-panel and observatory commands no longer branch on the frontend.
-  # Both the macOS GUI and the Go TUI advertise `semantic_ui` and share the same
-  # behaviour; only the legacy Zig cell-grid frontend (no `semantic_ui`) is
-  # excluded. These tests drive the collapsed dispatch through `Commands.execute/2`.
+  # Both semantic frontends share the Observatory sidebar; the legacy grid is excluded.
   @gui %Capabilities{frontend_type: :native_gui, semantic_ui: true}
   @go_tui %Capabilities{frontend_type: :tui, semantic_ui: true}
   @zig %Capabilities{frontend_type: :tui, semantic_ui: false}
@@ -52,41 +48,9 @@ defmodule MingaEditor.Commands.UI.FrontendTest do
       shell_runtime:
         Runtime.new(
           Runtime.default_entry(),
-          %MingaEditor.Shell.Traditional.State{bottom_panel: %BottomPanel{}}
+          %MingaEditor.Shell.Traditional.State{}
         )
     }
-  end
-
-  describe "bottom panel commands" do
-    for {label, caps} <- [{"GUI", @gui}, {"Go TUI", @go_tui}] do
-      test "#{label} toggle_bottom_panel opens panel when hidden" do
-        state = Commands.execute(base_state(unquote(Macro.escape(caps))), :toggle_bottom_panel)
-        assert state.shell_runtime.state.bottom_panel.visible == true
-      end
-
-      test "#{label} toggle_bottom_panel closes panel when visible" do
-        state =
-          then(base_state(unquote(Macro.escape(caps))), fn root ->
-            shell_state =
-              MingaEditor.Shell.Traditional.State.install_bottom_panel(
-                MingaEditor.Shell.Runtime.state(root.shell_runtime),
-                %BottomPanel{visible: true}
-              )
-
-            %{
-              root
-              | shell_runtime:
-                  MingaEditor.Shell.Runtime.install_traditional_state(
-                    root.shell_runtime,
-                    shell_state
-                  )
-            }
-          end)
-
-        state = Commands.execute(state, :toggle_bottom_panel)
-        assert state.shell_runtime.state.bottom_panel.visible == false
-      end
-    end
   end
 
   describe "toggle_beam_observatory command" do

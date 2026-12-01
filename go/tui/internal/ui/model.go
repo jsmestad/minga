@@ -89,8 +89,8 @@ type Model struct {
 	// opaque: we store it keyed by extension id and surface a diagnostic line
 	// (footerLines) so the envelope is consumed rather than silently dropped.
 	// Once an extension ships a terminal runtime decoder, it reads from here.
-	extensionRuntimes     map[string]protocol.ExtensionRuntimePayload
-	bottomPanelScrollback int
+	extensionRuntimes map[string]protocol.ExtensionRuntimePayload
+	output            outputDrawerState
 	// timelineFirstPath is a discardable reading anchor in the BEAM-ordered file list.
 	// New offers and review-status changes never select or reveal a file.
 	timelineFirstPath string
@@ -430,6 +430,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// for the old geometry.
 		m.lineCache.reset()
 		m.layout = m.computeLayout()
+		m.fitOutputDrawer()
 		m.reportGridResize()
 	case tea.KeyPressMsg:
 		component, _ := m.focusedComponent()
@@ -538,6 +539,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break // The press could belong to either side of the terminal write.
 		}
 		if hit.claimed && !hit.maskedGit {
+			if hit.output.target.offer != 0 {
+				m.outputDrawerIntent(hit.output.target, hit.output.intent)
+			}
 			if hit.packet != nil {
 				m.send(hit.packet)
 			}
@@ -579,6 +583,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.layout.body.Contains(mouse.X, mouse.Y) && !m.editorTextOccluded(mouse.X, mouse.Y) {
 					m.scrollWindowByWheel(mouse, delta, true)
 				}
+				break
+			}
+			if m.outputDrawerWheel(mouse, delta) {
 				break
 			}
 			if m.scrollAgentQueue(mouse, delta) {
@@ -641,6 +648,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case port.PacketMsg:
 		cmd = m.applyCommands(msg.Commands)
 		m.layout = m.computeLayout()
+		m.fitOutputDrawer()
 		m.publishTextPresentationInputModel()
 		m.reportGridResize()
 	case port.LogMsg:
@@ -866,10 +874,12 @@ func (m Model) View() tea.View {
 	}
 	var menu *lipgloss.Layer
 	var paintedMenu actMenuPresentation
+	var paintedOutput outputDrawerPresentation
 	if m.protocolError == "" {
 		menu, paintedMenu = m.floatingActMenu()
+		paintedOutput = m.presentOutputDrawer()
 	}
-	frame, layers, gutterHits := m.composeFrameCovering(content, menu, coversFrame)
+	frame, layers, gutterHits := m.composeFrameCovering(content, menu, coversFrame, paintedOutput.layer)
 	out := m.cursorStyleSequence() + frame + m.latencyHUDSequence()
 	if m.zones != nil && len(m.zones.approvalMarkers) != 0 {
 		if m.transcriptRenderer != nil {
@@ -905,7 +915,7 @@ func (m Model) View() tea.View {
 	var onMouse func(tea.MouseMsg) tea.Cmd
 	if m.protocolError == "" {
 		var targetStamp uint64
-		onMouse, targetStamp = m.presentedMouseHandler(layers, paintedMenu, gutterHits)
+		onMouse, targetStamp = m.presentedMouseHandler(layers, paintedMenu, paintedOutput, gutterHits)
 		if targetStamp != 0 {
 			out += fmt.Sprintf("\x1b[0:%d:%dm", targetStamp>>24&0xffffff, targetStamp&0xffffff)
 		}
@@ -921,6 +931,9 @@ func (m Model) View() tea.View {
 	view.OnMouse = onMouse
 	if paintedMenu.offer != 0 {
 		return view // The modal presents its committed filter; no caret behind it.
+	}
+	if m.outputDrawerFocused() {
+		return view
 	}
 	if chat, ok := m.agentChat(); ok && chat.Visible {
 		if _, focused := m.focusedSubagentPeek(); !focused {
@@ -1258,7 +1271,14 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 	if len(windowSnapshot.updated) > 0 {
 		m.refreshCursorFromWindows()
 	}
+	resetOutput := m.staging.base == 0
 	for _, staged := range m.staging.commands {
+		if staged.Kind == protocol.CommandChrome && staged.Chrome.Opcode == generated.OPGuiOutputDrawer {
+			if m.staging.base == 0 && staged.Chrome.OutputDrawer.Offer != 0 && staged.Chrome.OutputDrawer.ReplaceRows == 0 {
+				continue // A keyframe cannot extend the preceding row base.
+			}
+			resetOutput = false
+		}
 		if staged.Kind == protocol.CommandWindowDelta {
 			m.renderWork.rowUpdates += len(staged.Window.RowSplices)
 		}
@@ -1266,6 +1286,9 @@ func (m *Model) commitStaging(cmds []tea.Cmd, command protocol.Command) []tea.Cm
 			continue
 		}
 		m.applyMutation(staged)
+	}
+	if resetOutput {
+		m.output = outputDrawerState{}
 	}
 	if pending := m.pickerPendingInputSeq; pending != 0 && command.InputSeq != 0 && int32(command.InputSeq-pending) >= 0 {
 		m.pickerPendingInputSeq = 0
@@ -1700,8 +1723,9 @@ func (m *Model) applyMutation(command protocol.Command) {
 		if command.Chrome.Opcode == generated.OPGuiSubagentPeek {
 			m.reconcilePeekMetadata(command.Chrome.SubagentPeek)
 		}
-		if command.Chrome.Opcode == generated.OPGuiBottomPanel {
-			command.Chrome.Bottom = m.mergedBottomPanel(command.Chrome.Bottom)
+		if command.Chrome.Opcode == generated.OPGuiOutputDrawer {
+			m.output.apply(command.Chrome.OutputDrawer)
+			return
 		}
 		if command.Chrome.Opcode == generated.OPGuiStatusBar {
 			previous, _ := reviewModelineTarget(m.chrome[generated.OPGuiStatusBar].Status)
@@ -1757,8 +1781,6 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.reconcilePicker(command.Chrome.Picker)
 		case generated.OPGuiPickerSelection:
 			m.applyPickerSelection(command.Chrome.PickerSelection)
-		case generated.OPGuiBottomPanel:
-			m.clampBottomPanelScrollback(command.Chrome.Bottom)
 		case generated.OPGuiEmptyState:
 			// The launchpad frame's focused_id is authoritative (#2689): a fresh
 			// frame reconciles any locally-echoed focus movement.
@@ -1770,37 +1792,6 @@ func (m *Model) applyMutation(command protocol.Command) {
 			m.surfacePlacements = command.Chrome.Placements
 		}
 	}
-}
-
-func (m *Model) mergedBottomPanel(next protocol.BottomPanel) protocol.BottomPanel {
-	currentPayload, ok := m.chrome[generated.OPGuiBottomPanel]
-	if !next.Visible {
-		if ok {
-			next.StreamInstance = currentPayload.Bottom.StreamInstance
-			next.Messages = currentPayload.Bottom.Messages
-		}
-		return next
-	}
-
-	if !ok || currentPayload.Bottom.StreamInstance != next.StreamInstance {
-		return next
-	}
-
-	seen := make(map[uint32]struct{}, len(currentPayload.Bottom.Messages)+len(next.Messages))
-	messages := make([]protocol.PanelMessage, 0, len(currentPayload.Bottom.Messages)+len(next.Messages))
-	for _, msg := range currentPayload.Bottom.Messages {
-		seen[msg.ID] = struct{}{}
-		messages = append(messages, msg)
-	}
-	for _, msg := range next.Messages {
-		if _, ok := seen[msg.ID]; ok {
-			continue
-		}
-		seen[msg.ID] = struct{}{}
-		messages = append(messages, msg)
-	}
-	next.Messages = messages
-	return next
 }
 
 // applyExtensionRuntime stores the latest gui_extension_runtime (0xA3) envelope

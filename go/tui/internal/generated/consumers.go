@@ -21,7 +21,6 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiGutterSep:              "gui_gutter_sep",
 	OPGuiCursorline:             "gui_cursorline",
 	OPGuiGutter:                 "gui_gutter",
-	OPGuiBottomPanel:            "gui_bottom_panel",
 	OPGuiPickerPreview:          "gui_picker_preview",
 	OPGuiMinibuffer:             "gui_minibuffer",
 	OPGuiWindowContent:          "gui_window_content",
@@ -62,6 +61,7 @@ var GoRequiredOpcodes = map[byte]string{
 	OPGuiSubagentPeekTranscript: "gui_subagent_peek_transcript",
 	OPGuiActMenu:                "gui_act_menu",
 	OPGuiDiagnosticsDrawer:      "gui_diagnostics_drawer",
+	OPGuiOutputDrawer:           "gui_output_drawer",
 }
 
 var GoSkippedOpcodes = map[byte]string{

@@ -28,10 +28,10 @@ defmodule Minga.Test.Storyboard.Model do
           | :agent_queue
           | :subagent_peek
           | :empty_state
-          | :bottom_panel
           | :edit_timeline
           | :tasks_drawer
           | :diagnostics_drawer
+          | :output_drawer
           | :task_review
           | :observatory
           | :extension_overlay
@@ -128,7 +128,8 @@ defmodule Minga.Test.Storyboard.Model do
     :float_popup,
     :extension_overlay,
     :tasks_drawer,
-    :diagnostics_drawer
+    :diagnostics_drawer,
+    :output_drawer
   ]
 
   @doc """
@@ -292,10 +293,10 @@ defmodule Minga.Test.Storyboard.Model do
       agent_queue: visible?(ui.agent_queue),
       subagent_peek: match?(%{pane: pane} when not is_nil(pane), ui.subagent_peek),
       empty_state: visible?(ui.empty_state),
-      bottom_panel: visible?(ui.bottom_panel),
       edit_timeline: visible?(ui.edit_timeline),
       tasks_drawer: visible?(ui.tasks_drawer),
       diagnostics_drawer: match?(%{offer: offer} when offer > 0, ui.diagnostics_drawer),
+      output_drawer: match?(%{offer: offer} when offer > 0, ui.output_drawer),
       observatory: visible?(ui.observatory),
       extension_overlay: visible?(ui.extension_overlay)
     ]

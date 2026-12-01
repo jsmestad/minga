@@ -7,7 +7,7 @@ defmodule Minga.Protocol.Opcodes do
 
   # Protocol version
   @spec protocol_version() :: non_neg_integer()
-  def protocol_version, do: 70
+  def protocol_version, do: 71
 
   # Input
   @spec key_press() :: non_neg_integer()
@@ -192,8 +192,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_cursorline, do: 0x7A
   @spec gui_gutter() :: non_neg_integer()
   def gui_gutter, do: 0x7B
-  @spec gui_bottom_panel() :: non_neg_integer()
-  def gui_bottom_panel, do: 0x7C
   @spec gui_picker_preview() :: non_neg_integer()
   def gui_picker_preview, do: 0x7D
   @spec gui_minibuffer() :: non_neg_integer()
@@ -288,6 +286,8 @@ defmodule Minga.Protocol.Opcodes do
   def gui_file_location_action, do: 0xB2
   @spec gui_diagnostics_drawer() :: non_neg_integer()
   def gui_diagnostics_drawer, do: 0xB3
+  @spec gui_output_drawer() :: non_neg_integer()
+  def gui_output_drawer, do: 0xB4
 
 
   # GUI action sub-opcodes (Frontend to BEAM)
@@ -299,10 +299,6 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_toggle_panel, do: 0x07
   @spec gui_action_new_tab() :: non_neg_integer()
   def gui_action_new_tab, do: 0x08
-  @spec gui_action_panel_dismiss() :: non_neg_integer()
-  def gui_action_panel_dismiss, do: 0x0A
-  @spec gui_action_panel_resize() :: non_neg_integer()
-  def gui_action_panel_resize, do: 0x0B
   @spec gui_action_open_file() :: non_neg_integer()
   def gui_action_open_file, do: 0x0C
   @spec gui_action_file_tree_collapse_all() :: non_neg_integer()
@@ -481,5 +477,7 @@ defmodule Minga.Protocol.Opcodes do
   def gui_action_act_menu_target, do: 0x7A
   @spec gui_action_diagnostics_drawer_action() :: non_neg_integer()
   def gui_action_diagnostics_drawer_action, do: 0x7B
+  @spec gui_action_output_drawer_action() :: non_neg_integer()
+  def gui_action_output_drawer_action, do: 0x7C
 
 end

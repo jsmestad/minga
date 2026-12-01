@@ -2031,69 +2031,97 @@ struct GUIGutterDecoderTests {
     }
 }
 
-// MARK: - gui_bottom_panel (0x7C)
+// MARK: - gui_output_drawer (0xB4)
 
-@Suite("GUI Bottom Panel Decoder")
-struct GUIBottomPanelDecoderTests {
-    @Test("Decode gui_bottom_panel visible with tabs and entries")
-    func decodeVisible() throws {
-        var data = Data()
-        data.append(OP_GUI_BOTTOM_PANEL)
-        data.append(1) // visible
-        data.append(0) // activeTabIndex
-        data.append(30) // heightPercent
-        data.append(0) // filterPreset
-        data.append(1) // tabCount
-
-        // Tab: Messages
-        data.append(0) // tabType
-        appendString8(&data, "Messages")
-
-        // Entries
-        appendU32(&data, 7) // streamInstance
-        appendU16(&data, 1) // entryCount
-
-        // Entry 1
-        appendU32(&data, 42) // id
-        data.append(1) // level = info
-        data.append(0) // subsystem = editor
-        appendU32(&data, 3661) // timestampSecs (1:01:01)
-        appendString16(&data, "lib/minga/editor.ex") // filePath
-        appendString16(&data, "File opened: editor.ex") // text
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == data.count)
-
-        guard case .guiBottomPanel(let visible, let activeTabIndex, let heightPercent, let filterPreset, let tabs, let entries) = cmd else {
-            Issue.record("Expected .guiBottomPanel"); return
+@Suite("GUI output drawer decoder")
+struct GUIOutputDrawerDecoderTests {
+    private func packet(offer: UInt64 = 258, validRow: Bool = true, level: UInt8 = 2, subsystem: UInt8 = 2, trailingPayloadByte: Bool = false) -> Data {
+        let visible = offer != 0
+        var fields = Data()
+        withUnsafeBytes(of: offer.bigEndian) { fields.append(contentsOf: $0) }
+        appendU32(&fields, visible ? 7 : 0)
+        fields.append(visible ? 1 : 0)
+        appendString16(&fields, visible ? "Warnings" : "")
+        fields.append(contentsOf: [visible ? 12 : 0, visible ? 4 : 0])
+        appendString16(&fields, visible ? "Parse" : "")
+        appendU32(&fields, visible ? 42 : 0)
+        fields.append(contentsOf: [0, 30, 1])
+        appendU32(&fields, visible ? 40 : 0)
+        appendU16(&fields, visible ? 1 : 0)
+        if visible {
+            appendU32(&fields, 42)
+            fields.append(contentsOf: [level, subsystem])
+            appendU32(&fields, 3661)
+            fields.append(validRow ? 1 : 2)
+            let text = "Échec du parseur"
+            appendU32(&fields, UInt32(text.utf8.count))
+            fields.append(contentsOf: text.utf8)
         }
-
-        #expect(visible == true)
-        #expect(activeTabIndex == 0)
-        #expect(heightPercent == 30)
-        #expect(filterPreset == 0)
-        #expect(tabs.count == 1)
-        #expect(tabs[0].name == "Messages")
-        #expect(entries.count == 1)
-        #expect(entries[0].streamInstance == 7)
-        #expect(entries[0].id == 42)
-        #expect(entries[0].level == .info)
-        #expect(entries[0].subsystem == .editor)
-        #expect(entries[0].timestampSecs == 3661)
-        #expect(entries[0].text == "File opened: editor.ex")
+        appendU32(&fields, visible ? 42 : 0)
+        appendU32(&fields, visible ? 3 : 0)
+        appendU32(&fields, visible ? 4 : 0)
+        if trailingPayloadByte { fields.append(0) }
+        var data = Data([OP_GUI_OUTPUT_DRAWER])
+        appendU32(&data, UInt32(fields.count))
+        data.append(fields)
+        return data
     }
 
-    @Test("Decode gui_bottom_panel hidden")
-    func decodeHidden() throws {
-        let data = Data([OP_GUI_BOTTOM_PANEL, 0])
-
-        let (cmd, size) = try decodeCommand(data: data, offset: 0)
-        #expect(size == 2)
-
-        guard case .guiBottomPanel(let visible, _, _, _, _, _) = cmd else {
-            Issue.record("Expected .guiBottomPanel"); return
+    @Test("Decodes filter metadata and rendered UTF-8 rows with source flags, not paths")
+    func decodeOutputDrawer() throws {
+        let data = packet()
+        let (command, bytes) = try decodeCommand(data: data, offset: 0)
+        #expect(bytes == data.count)
+        guard case .guiOutputDrawer(let drawer) = command else {
+            Issue.record("Expected gui_output_drawer")
+            return
         }
-        #expect(visible == false)
+        #expect(drawer == Wire.OutputDrawer(
+            offer: 258, streamInstance: 7, focused: true, title: "Warnings",
+            levelMask: 12, subsystemMask: 4, query: "Parse", selectedID: 42, follow: false,
+            heightPercent: 30, replaceRows: true, firstRetainedID: 40,
+            rows: [.init(id: 42, level: .warning, subsystem: .parser, tsSecs: 3661,
+                         hasSource: true, text: "Échec du parseur")],
+            anchorID: 42, resumeGeneration: 3, scrollSequence: 4
+        ))
+    }
+
+    @Test("Rejects output rows that no advertised filter can represent")
+    func rejectUnsupportedCategories() {
+        for data in [packet(level: 9), packet(subsystem: 10)] {
+            #expect(throws: ProtocolDecodeError.self) { try decodeCommand(data: data, offset: 0) }
+        }
+    }
+
+    @Test("A hidden output drawer consumes its whole envelope only")
+    func decodeHidden() throws {
+        var framed = Data([0xFF])
+        let data = packet(offer: 0)
+        framed.append(data)
+        framed.append(OP_SET_CURSOR_SHAPE)
+        framed.append(CURSOR_BLOCK)
+        let (command, bytes) = try decodeCommand(data: framed, offset: 1)
+        #expect(bytes == data.count)
+        guard case .guiOutputDrawer(let drawer) = command else {
+            Issue.record("Expected hidden gui_output_drawer")
+            return
+        }
+        #expect(drawer.offer == 0)
+        #expect(drawer.rows.isEmpty)
+        let (next, _) = try decodeCommand(data: framed, offset: 1 + bytes)
+        guard case .setCursorShape = next else {
+            Issue.record("Output drawer consumed its following command")
+            return
+        }
+    }
+
+    @Test("An invalid source flag or bytes trailing the generated payload are rejected")
+    func rejectInvalidRowsAndOverlongBody() {
+        for data in [packet(validRow: false), packet(trailingPayloadByte: true)] {
+            #expect(throws: ProtocolDecodeError.self) {
+                _ = try decodeCommand(data: data, offset: 0)
+            }
+        }
     }
 }
 

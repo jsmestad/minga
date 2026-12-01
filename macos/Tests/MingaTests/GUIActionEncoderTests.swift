@@ -105,9 +105,9 @@ struct GUIActionEncoderTests {
         let spy = SpyEncoder()
         let encoder: OutboundActionEncoding = spy
         encoder.send(.togglePanel(panel: 0))
-        encoder.send(.togglePanel(panel: 1))
+        encoder.send(.togglePanel(panel: 2))
 
-        #expect(spy.actions == [.togglePanel(panel: 0), .togglePanel(panel: 1)])
+        #expect(spy.actions == [.togglePanel(panel: 0), .togglePanel(panel: 2)])
     }
 
     @Test("sendSidebarAction records semantic action")
@@ -117,19 +117,6 @@ struct GUIActionEncoderTests {
         encoder.send(.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle"))
 
         #expect(spy.actions == [.sidebarAction(sidebarID: "git_status", kind: "git_status", action: "toggle")])
-    }
-
-    @Test("panel actions record correctly")
-    func panelActions() {
-        let spy = SpyEncoder()
-        let encoder: OutboundActionEncoding = spy
-        encoder.send(.panelDismiss)
-        encoder.send(.panelResize(heightPercent: 40))
-
-        #expect(spy.actions == [
-            .panelDismiss,
-            .panelResize(heightPercent: 40)
-        ])
     }
 
     @Test("file tree management actions record correctly")

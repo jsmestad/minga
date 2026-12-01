@@ -644,6 +644,21 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
+  @spec encode_output_drawer_row(map()) :: iodata()
+  def encode_output_drawer_row(model), do: encode_output_drawer_row(model, :output_drawer_row, [])
+
+  @spec encode_output_drawer_row(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_output_drawer_row(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :id)),
+      (fn value -> validate_uint!(command, [:level | path], value, 255); <<value::8>> end).(Map.fetch!(model, :level)),
+      (fn value -> validate_uint!(command, [:subsystem | path], value, 255); <<value::8>> end).(Map.fetch!(model, :subsystem)),
+      (fn value -> validate_uint!(command, [:ts_secs | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :ts_secs)),
+      (fn value -> validate_uint!(command, [:has_source | path], value, 255); <<value::8>> end).(Map.fetch!(model, :has_source)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:text | path], byte_size(bin), 4294967295); <<byte_size(bin)::32, bin::binary>> end).(Map.fetch!(model, :text)),
+    ]
+  end
+
   @spec encode_tasks_drawer_line(map()) :: iodata()
   def encode_tasks_drawer_line(model), do: encode_tasks_drawer_line(model, :tasks_drawer_line, [])
 
@@ -1754,16 +1769,6 @@ defmodule Minga.Protocol.Encode do
     ]
   end
 
-  @spec encode_gui_bottom_panel(map()) :: iodata()
-  def encode_gui_bottom_panel(model), do: encode_gui_bottom_panel(model, :gui_bottom_panel, [])
-
-  @spec encode_gui_bottom_panel(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
-  defp encode_gui_bottom_panel(model, command, path) do
-    [
-      (fn value -> validate_uint!(command, [:visible | path], value, 255); <<value::8>> end).(Map.fetch!(model, :visible)),
-    ]
-  end
-
   @spec encode_gui_gutter_sep(map()) :: iodata()
   def encode_gui_gutter_sep(model), do: encode_gui_gutter_sep(model, :gui_gutter_sep, [])
 
@@ -1841,6 +1846,31 @@ defmodule Minga.Protocol.Encode do
       encode_empty_list(Map.fetch!(model, :empty), command, [:empty | path]),
       (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
       (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 4294967295); [<<count::32>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_diagnostics_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
+    ]
+  end
+
+  @spec encode_gui_output_drawer(map()) :: iodata()
+  def encode_gui_output_drawer(model), do: encode_gui_output_drawer(model, :gui_output_drawer, [])
+
+  @spec encode_gui_output_drawer(map(), atom(), [atom() | non_neg_integer()]) :: iodata()
+  defp encode_gui_output_drawer(model, command, path) do
+    [
+      (fn value -> validate_uint!(command, [:offer | path], value, 18446744073709551615); <<value::64>> end).(Map.fetch!(model, :offer)),
+      (fn value -> validate_uint!(command, [:stream_instance | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :stream_instance)),
+      (fn value -> validate_uint!(command, [:focused | path], value, 255); <<value::8>> end).(Map.fetch!(model, :focused)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:title | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :title)),
+      (fn value -> validate_uint!(command, [:level_mask | path], value, 255); <<value::8>> end).(Map.fetch!(model, :level_mask)),
+      (fn value -> validate_uint!(command, [:subsystem_mask | path], value, 255); <<value::8>> end).(Map.fetch!(model, :subsystem_mask)),
+      (fn value -> bin = :erlang.iolist_to_binary([value]); validate_uint!(command, [:query | path], byte_size(bin), 65535); <<byte_size(bin)::16, bin::binary>> end).(Map.fetch!(model, :query)),
+      (fn value -> validate_uint!(command, [:selected_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :selected_id)),
+      (fn value -> validate_uint!(command, [:follow | path], value, 255); <<value::8>> end).(Map.fetch!(model, :follow)),
+      (fn value -> validate_uint!(command, [:height_percent | path], value, 255); <<value::8>> end).(Map.fetch!(model, :height_percent)),
+      (fn value -> validate_uint!(command, [:replace_rows | path], value, 255); <<value::8>> end).(Map.fetch!(model, :replace_rows)),
+      (fn value -> validate_uint!(command, [:first_retained_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :first_retained_id)),
+      (fn items -> count = Enum.count(items); validate_uint!(command, [:rows | path], count, 65535); [<<count::16>> | Enum.map(Stream.with_index(items), fn {value, index} -> encode_output_drawer_row(value, command, [index | [:rows | path]]) end)] end).(Map.fetch!(model, :rows)),
+      (fn value -> validate_uint!(command, [:anchor_id | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :anchor_id)),
+      (fn value -> validate_uint!(command, [:resume_generation | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :resume_generation)),
+      (fn value -> validate_uint!(command, [:scroll_sequence | path], value, 4294967295); <<value::32>> end).(Map.fetch!(model, :scroll_sequence)),
     ]
   end
 

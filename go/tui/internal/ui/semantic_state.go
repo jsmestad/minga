@@ -80,6 +80,8 @@ func (m *Model) focusedComponent() (string, bool) {
 		return "agent_queue", true
 	case 16:
 		return "act_menu", true
+	case 18:
+		return "output_drawer", true
 	default:
 		return "", false
 	}

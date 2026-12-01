@@ -12,10 +12,8 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
   alias Minga.Config.Options
   alias MingaEditor.Agent.PromptBuffer
   alias MingaEditor.Agent.UIState
-  alias MingaEditor.BottomPanel
   alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.Workflow
 
   @moduletag :tmp_dir
@@ -40,16 +38,13 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
     end
   end
 
-  for {surface, focus} <- [
-        agent_chat: &__MODULE__.focus_agent_chat/1,
-        bottom_panel: &__MODULE__.focus_bottom_panel/1
-      ] do
+  for surface <- [:agent_chat, :output_drawer] do
     describe "a focused #{surface}" do
-      @focus focus
+      @surface surface
 
       test "a lone SPC leaves the hidden file unchanged", %{tmp_dir: dir} do
         ctx = cua_tui_editor(dir)
-        :sys.replace_state(ctx.editor, @focus)
+        :sys.replace_state(ctx.editor, &focus_surface(&1, @surface))
 
         send_keys_sync(ctx, "<SPC>")
 
@@ -59,7 +54,7 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
 
       test "SPC f f opens find-file without editing the hidden file", %{tmp_dir: dir} do
         ctx = cua_tui_editor(dir)
-        :sys.replace_state(ctx.editor, @focus)
+        :sys.replace_state(ctx.editor, &focus_surface(&1, @surface))
 
         send_keys_sync(ctx, "<SPC>ff")
 
@@ -81,22 +76,12 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
     end
   end
 
-  @doc false
-  # Agent chat navigation: the Agent scope has keyboard focus and the composer does not.
-  @spec focus_agent_chat(MingaEditor.State.t()) :: MingaEditor.State.t()
-  def focus_agent_chat(state) do
+  defp focus_surface(state, :agent_chat) do
     refute state.workspace.agent_ui.panel.input_focused
     %{state | workspace: SessionState.set_keymap_scope(state.workspace, :agent)}
   end
 
-  @doc false
-  @spec focus_bottom_panel(MingaEditor.State.t()) :: MingaEditor.State.t()
-  def focus_bottom_panel(state) do
-    shell_state = Runtime.state(state.shell_runtime)
-    panel = shell_state.bottom_panel |> BottomPanel.show() |> BottomPanel.focus()
-    shell_state = TraditionalState.install_bottom_panel(shell_state, panel)
-    %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)}
-  end
+  defp focus_surface(state, :output_drawer), do: OutputDrawerWorkflow.open(state, :messages)
 
   # The side panel composer is visible over the editor; an Agent tab's composer
   # has the Agent scope without the side panel.
@@ -106,7 +91,7 @@ defmodule MingaEditor.Input.CUA.TUISpaceLeaderFocusTest do
     agent_ui = PromptBuffer.set_input_focused(agent_ui, true)
 
     state
-    |> focus_agent_chat()
+    |> focus_surface(:agent_chat)
     |> Workflow.install_agent_ui(agent_ui)
   end
 

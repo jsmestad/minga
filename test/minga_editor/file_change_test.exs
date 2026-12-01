@@ -9,6 +9,7 @@ defmodule MingaEditor.FileChangeTest do
   alias Minga.FileWatcher
   alias Minga.FileWatcher.ReadyEvent
   alias Minga.Project.FileTree
+  alias Minga.Test.HeadlessPort
   alias MingaEditor.FileWatcherHelpers
   alias MingaEditor.Handlers.EventDispatcher
   alias MingaEditor.State, as: EditorState
@@ -50,17 +51,26 @@ defmodule MingaEditor.FileChangeTest do
   end
 
   @tag :tmp_dir
-  test "modified buffer shows conflict prompt on file change", %{tmp_dir: tmp_dir} do
+  test "a watcher notification renders the conflict with the tree closed and no further input",
+       %{tmp_dir: tmp_dir} do
     path = Path.join(tmp_dir, "conflict.txt")
     File.write!(path, "original")
-    ctx = start_editor("original", file_path: path)
-    send_keys_sync(ctx, "ix<Esc>")
+    ctx = start_editor("original", file_path: path, rendering: :enabled)
+    send_keys(ctx, "ix<Esc>")
+    refute file_tree_open?(ctx)
 
     File.write!(path, "external change that is longer")
-    notify_file_changed(ctx, path)
+    frame = HeadlessPort.prepare_await(ctx.port)
+    send(ctx.editor, {:file_changed_on_disk, path})
 
-    assert notice_message(ctx) =~ "[r]eload"
-    assert notice_message(ctx) =~ "[k]eep"
+    assert {:ok, %{grid: grid}} = HeadlessPort.collect_frame(frame)
+    assert Enum.any?(grid, &(Enum.map_join(&1, fn cell -> cell.char end) =~ "[r]eload / [k]eep"))
+
+    assert [%{text: "External change detected: conflict.txt", has_source: true}] =
+             Enum.filter(
+               message_store_entries(ctx),
+               &String.starts_with?(&1.text, "External change detected: ")
+             )
   end
 
   @tag :tmp_dir

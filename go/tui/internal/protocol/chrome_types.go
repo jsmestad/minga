@@ -404,30 +404,6 @@ type NotificationAction struct {
 	Label string
 }
 
-type BottomPanel struct {
-	Visible        bool
-	ActiveTab      byte
-	HeightPercent  byte
-	Filter         byte
-	StreamInstance uint32
-	Tabs           []PanelTab
-	Messages       []PanelMessage
-}
-
-type PanelTab struct {
-	Type byte
-	Name string
-}
-
-type PanelMessage struct {
-	ID        uint32
-	Level     byte
-	Subsystem byte
-	Timestamp uint32
-	Path      string
-	Text      string
-}
-
 type ExtensionPanel struct {
 	Panels []ExtensionPanelEntry
 }
