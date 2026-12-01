@@ -3,7 +3,7 @@
   {
    "frame": [
     56,
-    798,
+    802,
     1354,
     19
    ],
@@ -12,70 +12,70 @@
   },
   {
    "frame": [
-    662,
-    300,
-    166,
-    16
+    663,
+    305,
+    164,
+    14
    ],
    "role": "AXStaticText",
    "value": "Session started \u00b7 09:41:00 UTC"
   },
   {
    "frame": [
-    59,
-    359,
-    381,
-    18
+    60,
+    364,
+    379,
+    16
    ],
    "role": "AXStaticText",
    "value": "Show the plan limit and when it resets instead of \"rate limited\"."
   },
   {
    "frame": [
-    59,
-    417,
-    619,
-    18
+    60,
+    422,
+    617,
+    16
    ],
    "role": "AXStaticText",
    "value": "A 429 with usage_limit_reached is its own case. I'll carry the plan, window and reset time on the error."
   },
   {
    "frame": [
-    448,
-    532,
-    595,
-    16
+    449,
+    537,
+    593,
+    14
    ],
    "role": "AXStaticText",
    "value": "Saved the retry notes to lib/native/usage_limit/notes.md; open that file to review the plan, window and reset time."
   },
   {
    "frame": [
-    59,
-    591,
-    251,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Also show the reset time in the modeline."
-  },
-  {
-   "frame": [
-    59,
-    649,
-    251,
-    18
-   ],
-   "role": "AXStaticText",
-   "value": "Also show the reset time in the modeline."
-  },
-  {
-   "frame": [
-    682,
-    683,
-    126,
+    60,
+    596,
+    249,
     16
+   ],
+   "role": "AXStaticText",
+   "value": "Also show the reset time in the modeline."
+  },
+  {
+   "frame": [
+    60,
+    654,
+    249,
+    16
+   ],
+   "role": "AXStaticText",
+   "value": "Also show the reset time in the modeline."
+  },
+  {
+   "frame": [
+    683,
+    688,
+    124,
+    14
    ],
    "role": "AXStaticText",
    "value": "Agent UI registry online"
@@ -87,10 +87,10 @@
  },
  "parts": [
   {
-   "baseline": 730.5,
+   "baseline": 734.5,
    "frame": [
     52,
-    720,
+    724,
     89,
     14
    ],
@@ -98,10 +98,10 @@
    "text": "*minga-queue*"
   },
   {
-   "baseline": 730.5,
+   "baseline": 734.5,
    "frame": [
     149,
-    720,
+    724,
     55,
     14
    ],
@@ -109,10 +109,10 @@
    "text": "1 queued"
   },
   {
-   "baseline": 755.5,
+   "baseline": 759.5,
    "frame": [
     56,
-    745,
+    749,
     18,
     14
    ],
@@ -120,10 +120,10 @@
    "text": "1"
   },
   {
-   "baseline": 755.5,
+   "baseline": 759.5,
    "frame": [
     80,
-    745,
+    749,
     313,
     14
    ],
@@ -133,7 +133,7 @@
   {
    "frame": [
     0,
-    904,
+    908,
     1440,
     24
    ],
@@ -142,7 +142,7 @@
   {
    "frame": [
     6,
-    904,
+    908,
     53,
     24
    ],
@@ -152,7 +152,7 @@
   {
    "frame": [
     67,
-    904,
+    908,
     41,
     24
    ],
@@ -162,7 +162,7 @@
   {
    "frame": [
     116,
-    904,
+    908,
     90,
     24
    ],
@@ -172,7 +172,7 @@
   {
    "frame": [
     1390,
-    904,
+    908,
     22,
     24
    ],
@@ -182,7 +182,7 @@
   {
    "frame": [
     1420,
-    904,
+    908,
     14,
     24
    ],
@@ -192,7 +192,7 @@
   {
    "frame": [
     6,
-    907,
+    911,
     53,
     18
    ],
@@ -200,10 +200,10 @@
    "text": "INSERT"
   },
   {
-   "baseline": 919.5,
+   "baseline": 923.5,
    "frame": [
     12,
-    909,
+    913,
     41,
     14
    ],
@@ -215,7 +215,7 @@
  "size": "1440",
  "theme": "catppuccin_latte",
  "window": {
-  "height": 928,
+  "height": 932,
   "width": 1440
  }
 }

@@ -166,7 +166,7 @@ public struct TasksDrawerView: View {
                         StateMark(state: count.state)
                             .frame(width: TasksDrawerMetrics.countMarkSize, height: TasksDrawerMetrics.countMarkSize)
                         Text("\(count.count)")
-                            .font(Typography.font(.small))
+                            .font(Typography.font(.small, weight: .semibold))
                             .foregroundStyle(theme.editorFg)
                             .anatomyPart("drawer.count", text: "\(count.count)", font: .small)
                     }

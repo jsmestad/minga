@@ -1,20 +1,22 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "01edf213d88211e76d83bc045915e5622697d12c8da79dc65185e4546e2342a0",
-      "macos-catppuccin_frappe-1440.json": "0d0ecb401f9de6189cc54f26f9e637e5a51b40a8e2dff26aee7d47eba3d0c34e",
-      "macos-catppuccin_latte-1440.json": "84a14406966cba330aaff6148622c7d8a68b135a1fd1ccff4dea37101d6792c6"
+      "macos-astrodark-1440.json": "2346927174881b8ea544a45041a67b11f734c59bfc6ae66d3a73a356cb5ba5cb",
+      "macos-catppuccin_frappe-1440.json": "932652e274c05abe69a65f9d37d995b33df27f8ba54bc0f092f61659d921755c",
+      "macos-catppuccin_frappe-480.json": "82b7b47dda5a1fa96431dc351f7b8b29b8a5d79c8d33e576fb9f8bdb2270f571",
+      "macos-catppuccin_latte-1440.json": "5387bdbd616d6cb6403d8621c6f359992da1d0918fdd6c5ceacc1c0372882473"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "e51d4150f0848b009702175c446627d6766815f78c16ef4c03f1237aeacdf4b2",
-      "macos-catppuccin_frappe-1440.json": "db93001ea59157d575ffbb89e9ff60ac621ca7f79beb9bd97f4dd985a3e3b2d1",
-      "macos-catppuccin_latte-1440.json": "6e666b90a6526f6288ffc8285aab34f69e11ea05c11eb2f4f08939ab12f8bcd0"
+      "macos-astrodark-1440.json": "72573144fd636b988332da78a33ced4fafd1b8dc8b9731f956bb04c605b3f16e",
+      "macos-catppuccin_frappe-1440.json": "be891ac2649880dda8c5f51ac6f5063a8a6c0ece26edd3d3e4a1f48d8d6bf766",
+      "macos-catppuccin_frappe-480.json": "ffe7a01e358aacaf2b66b534113f8619745ead14db760c82f1d7d467ee68240b",
+      "macos-catppuccin_latte-1440.json": "52c76995347ea0af0868fb704bf2784956678928877427dc65971bde092ed9ee"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "The hosted macOS replay adds the 480-point search target and records the four-point window and modeline shift at 1440 points. The TUI targets and grids are unchanged."
   },
   "scenario": "search.buffer.no_results",
   "tui": {
