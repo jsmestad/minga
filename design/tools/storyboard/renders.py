@@ -72,13 +72,27 @@ def load_manifest(out):
 # -- render ------------------------------------------------------------------
 
 
+def extra_filenames(scenario, frontend, suffix):
+    return {f"{frontend}-{target['theme']}-{target['size']}.{suffix}"
+            for target in scenario.get("extra_targets", []) if target["frontend"] == frontend}
+
+
+def target_filenames(manifest, scenario, frontend, suffix):
+    return extra_filenames(scenario, frontend, suffix) | {
+        f"{frontend}-{theme}-{target['size']}.{suffix}"
+        for target in manifest["targets"] if target["frontend"] == frontend
+        for theme in manifest["themes"]
+    }
+
+
 def check_scenario_transcripts(out):
     manifest = load_manifest(out)
-    expected = {f"{target['frontend']}-{theme}-{target['size']}.json"
-                for target in manifest["targets"] for theme in manifest["themes"]}
+    # Capture both frontends even for scenarios whose baseline is platform-specific.
     for scenario in manifest["scenarios"]:
         if scenario["status"] != "built":
             continue
+        expected = {name for frontend in FRONTENDS
+                    for name in target_filenames(manifest, scenario, frontend, "json")}
         directory = out / "transcripts" / scenario["id"]
         actual = {path.name for path in directory.iterdir()} if directory.is_dir() else set()
         missing = sorted(name for name in expected if not (directory / name).is_file())
@@ -121,9 +135,9 @@ def cmd_render_macos(args):
     jobs = [{"transcript": str(path), "output": str(renders / path.parent.name / path.stem)} for path in transcripts]
     tooltip_jobs = [job for job in jobs if Path(job["transcript"]).parent.name == "chrome.tooltip"]
     passive_jobs = [job for job in jobs if Path(job["transcript"]).parent.name != "chrome.tooltip"]
-    if tooltip_jobs and not args.interactive_tooltip:
-        print(f"warning: skipping {len(tooltip_jobs)} native tooltip frames; pass --interactive-tooltip on a dedicated desktop",
-              file=sys.stderr)
+    if tooltip_jobs and (args.quarantine_native_tooltip or not args.interactive_tooltip):
+        reason = "quarantined until #4614" if args.quarantine_native_tooltip else "requires --interactive-tooltip on a dedicated desktop"
+        print(f"warning: skipping {len(tooltip_jobs)} native chrome.tooltip frames: {reason}", file=sys.stderr)
         jobs = passive_jobs
         tooltip_jobs = []
         if not jobs:
@@ -236,9 +250,7 @@ MACOS_INPUT_PATHS = ("design/tools/storyboard", "test/storyboard/macos_geometry.
 
 
 def macos_required(out, manifest, base):
-    """True when macOS must draw: a macOS transcript differs from the one its baseline was promoted from, a built
-    scenario has no macOS baseline yet, or a macOS-only input changed against the base revision. Native sources are
-    decided by the CI path detector."""
+    """Replay when a baseline target is added or removed, a transcript changes, or a macOS-only input changes."""
     if base is None:
         return True
     changed = subprocess.run(["git", "diff", "--quiet", base, "HEAD", "--", *MACOS_INPUT_PATHS], cwd=ROOT).returncode != 0
@@ -247,8 +259,12 @@ def macos_required(out, manifest, base):
     for scenario in manifest["scenarios"]:
         if scenario["status"] != "built" or "macos" not in expected_frontends(scenario):
             continue
-        promoted = load_promotion(scenario["id"]).get("macos", {}).get("transcripts", {})
-        for path in sorted((out / "transcripts" / scenario["id"]).glob("macos-*.json")):
+        sid = scenario["id"]
+        expected = target_filenames(manifest, scenario, "macos", "json")
+        if set(render_files(BASELINES / sid, "macos")) != expected:
+            return True
+        promoted = load_promotion(sid).get("macos", {}).get("transcripts", {})
+        for path in (out / "transcripts" / sid).glob("macos-*.json"):
             if promoted.get(path.name) != json.loads(path.read_text()).get("digest"):
                 return True
     return False
@@ -261,25 +277,35 @@ def cmd_diff(args):
     frontends = [frontend for frontend in args.frontends.split(",") if frontend]
     base = resolve_ref(args.base)
     report = {"base": base, "frontends": frontends, "stale": [], "missing_baseline": [], "missing_render": [],
+              "unexpected_render": [],
               "orphan_baseline": [], "changed": [], "parity_violations": [], "platform_specific": [], "pending": [],
               "macos_required": macos_required(out, manifest, base)}
+    report["quarantined"] = []
     built = [scenario for scenario in manifest["scenarios"] if scenario["status"] == "built"]
     report["pending"] = [{"scenario": s["id"], "issue": s.get("issue"), "reason": s.get("reason")}
                          for s in manifest["scenarios"] if s["status"] != "built"]
     for scenario in built:
         sid = scenario["id"]
         changed_on = {}
+        parity_changed_on = set()
         for frontend in expected_frontends(scenario):
             if frontend not in frontends:
                 continue
-            rendered = render_files(renders / sid, frontend)
-            if not rendered:
-                report["missing_render"].append({"scenario": sid, "frontend": frontend})
+            rendered = set(render_files(renders / sid, frontend))
+            if not rendered and args.quarantine_native_tooltip and (sid, frontend) == ("chrome.tooltip", "macos"):
+                report["quarantined"].append({"scenario": sid, "frontend": frontend, "reason": "Vision OCR, #4614"})
                 continue
-            for orphan in sorted(set(render_files(BASELINES / sid, frontend)) - set(rendered)):
+            suffix = "txt" if frontend == "tui" else "json"
+            extra = extra_filenames(scenario, frontend, suffix)
+            expected = target_filenames(manifest, scenario, frontend, suffix)
+            for name in sorted(expected - rendered):
+                report["missing_render"].append({"scenario": sid, "frontend": frontend, "file": name})
+            for name in sorted(rendered - expected):
+                report["unexpected_render"].append({"scenario": sid, "frontend": frontend, "file": name})
+            for orphan in sorted(set(render_files(BASELINES / sid, frontend)) - expected):
                 report["orphan_baseline"].append({"scenario": sid, "frontend": frontend, "file": orphan})
             targets = []
-            for name in rendered:
+            for name in sorted(rendered & expected):
                 current = comparable(frontend, (renders / sid / name).read_text())
                 baseline_path = BASELINES / sid / name
                 if not baseline_path.is_file():
@@ -289,8 +315,12 @@ def cmd_diff(args):
                 previous = git_show(base, baseline_path) if base else None
                 if previous is None:
                     targets.append({"file": name, "kind": "new"})
+                    # A new compact capture adds coverage, not a change to an existing layout.
+                    if name not in extra:
+                        parity_changed_on.add(frontend)
                 elif comparable(frontend, previous) != current:
                     targets.append({"file": name, "kind": "changed"})
+                    parity_changed_on.add(frontend)
             if targets:
                 changed_on[frontend] = targets
         if changed_on:
@@ -298,8 +328,8 @@ def cmd_diff(args):
         # A frontend CI did not draw because none of its inputs changed is unchanged by construction.
         judged = set(frontends) | set(args.assume_unchanged.split(",") if args.assume_unchanged else [])
         both = set(expected_frontends(scenario)) == set(FRONTENDS) and judged >= set(FRONTENDS)
-        if both and len(changed_on) == 1:
-            (only,) = changed_on
+        if both and len(parity_changed_on) == 1:
+            (only,) = parity_changed_on
             tag = load_promotion(sid).get("platform_specific")
             if tag and tag.get("frontend") == only and tag.get("reason"):
                 report["platform_specific"].append({"scenario": sid, "frontend": only, "reason": tag["reason"]})
@@ -315,10 +345,8 @@ def cmd_diff(args):
             handle.write(f"ui_changed={'true' if ui_changed else 'false'}\n")
             handle.write(f"macos_required={'true' if report['macos_required'] else 'false'}\n")
             handle.write(f"changed_count={len(report['changed'])}\n")
-    failed = report["stale"] or report["missing_baseline"] or report["orphan_baseline"] or report["parity_violations"]
-    if args.check and failed:
-        return 1
-    if args.check and report["missing_render"]:
+    if args.check and any(report[key] for key in ("stale", "missing_baseline", "missing_render", "unexpected_render",
+                                                 "orphan_baseline", "parity_violations")):
         return 1
     return 0
 
@@ -336,12 +364,14 @@ def diff_markdown(report):
         ("stale", "Renders that do not match the committed baseline (accept with `renders.py promote`)"),
         ("missing_baseline", "Built scenarios without a baseline (promote them once the layout audit and visual review pass)"),
         ("missing_render", "Expected renders that were not produced"),
+        ("unexpected_render", "Renders outside the scenario's targets"),
         ("orphan_baseline", "Baselines with no render (a target or scenario went away; promote to remove them)"),
         ("parity_violations", "Changed on one frontend only, without a platform-specific reason"),
         ("platform_specific", "Changed on one frontend only, tagged platform-specific"),
+        ("quarantined", "Explicitly skipped, not verified"),
     ]
     for key, title in sections:
-        if report[key]:
+        if report.get(key):
             lines += ["", f"**{title}: {len(report[key])}**"]
             for entry in report[key]:
                 detail = entry.get("file") or entry.get("reason") or ""
@@ -383,6 +413,28 @@ def audit_blockers(out, sources, wanted):
             for f in findings if f["exception"] is None and (not wanted or f["scenario"] in wanted)]
 
 
+def promotion_inputs(manifest, sources, wanted):
+    inputs = []
+    for scenario in manifest["scenarios"]:
+        sid = scenario["id"]
+        if scenario["status"] != "built" or (wanted and sid not in wanted):
+            continue
+        frames = {}
+        for frontend in expected_frontends(scenario):
+            source = sources[frontend]
+            if source is None:
+                continue
+            names = set(render_files(source / sid, frontend))
+            suffix = "txt" if frontend == "tui" else "json"
+            expected = target_filenames(manifest, scenario, frontend, suffix)
+            if names != expected:
+                raise Failure(f"{sid} {frontend} promotion targets: missing {sorted(expected - names)}; "
+                              f"unexpected {sorted(names - expected)}")
+            frames[frontend] = (source, sorted(names))
+        inputs.append((sid, frames))
+    return inputs
+
+
 def cmd_promote(args):
     out = args.out
     if not args.no_render:
@@ -397,28 +449,20 @@ def cmd_promote(args):
         if frontend not in FRONTENDS or not reason.strip():
             raise Failure("--platform-specific takes FRONTEND:REASON, for example 'macos:the hosting view now clips to the safe area'")
         tag = {"frontend": frontend, "reason": reason.strip()}
-    blocked = audit_blockers(out, sources, set(args.scenario or []))
+    wanted = set(args.scenario or [])
+    inputs = promotion_inputs(manifest, sources, wanted)
+    blocked = audit_blockers(out, sources, wanted)
     if blocked:
         raise Failure("these renders fail the layout audit, so they cannot become baselines; fix them or add an "
                       "exception with its reason and issue to test/storyboard/audit_exceptions.toml:\n  "
                       + "\n  ".join(blocked))
     commit = commit_identity()
-    wanted = set(args.scenario or [])
     promoted = 0
-    for scenario in manifest["scenarios"]:
-        sid = scenario["id"]
-        if scenario["status"] != "built" or (wanted and sid not in wanted):
-            continue
+    for sid, frames in inputs:
         target = BASELINES / sid
         promotion = load_promotion(sid)
         changed = False
-        for frontend in expected_frontends(scenario):
-            source = sources[frontend]
-            if source is None:
-                continue
-            names = render_files(source / sid, frontend)
-            if not names:
-                continue
+        for frontend, (source, names) in frames.items():
             target.mkdir(parents=True, exist_ok=True)
             for stale in render_files(target, frontend):
                 if stale not in names:
@@ -439,7 +483,7 @@ def cmd_promote(args):
             if {k: v for k, v in promotion.get(frontend, {}).items() if k != "commit"} != {k: v for k, v in entry.items() if k != "commit"}:
                 promotion[frontend] = entry
                 changed = True
-        if tag is not None and (not wanted or sid in wanted):
+        if tag is not None:
             promotion["platform_specific"] = tag
             changed = True
         elif changed:
@@ -617,11 +661,16 @@ def cmd_page(args):
             if target["frontend"] not in expected_frontends(scenario):
                 parts.append(f'<td class="pending">{html.escape(scenario.get("platform_only_reason") or "not on this frontend")}</td>')
                 continue
-            cells = "".join(
-                f'<div class="frame" data-theme="{theme}">'
-                f'{frame_cell(sid, target["frontend"], theme, target["size"], renders, page_dir)}</div>'
-                for theme in themes)
-            parts.append(f"<td>{cells}</td>")
+            cells = []
+            for theme in themes:
+                cell = frame_cell(sid, target["frontend"], theme, target["size"], renders, page_dir)
+                if target["frontend"] == "macos":
+                    for compact in scenario.get("extra_targets", []):
+                        if compact["theme"] == theme and compact["frontend"] == "macos":
+                            size = compact["size"]
+                            cell += f'<figure>{frame_cell(sid, "macos", theme, size, renders, page_dir)}<figcaption>Compact, {size} pt</figcaption></figure>'
+                cells.append(f'<div class="frame" data-theme="{theme}">{cell}</div>')
+            parts.append(f'<td>{"".join(cells)}</td>')
         parts.append("</tr>")
     parts.append("</table>")
 
@@ -697,6 +746,8 @@ def main(argv=None):
     diff.add_argument("--check", action="store_true", help="exit 1 on a stale render, a missing baseline or a parity violation")
     diff.add_argument("--github-output", default=None)
     diff.add_argument("--assume-unchanged", default="", help="frontends CI skipped because none of their inputs changed")
+    for command in (macos, diff):
+        command.add_argument("--quarantine-native-tooltip", action="store_true", help="skip only the native chrome.tooltip replay pending #4614")
     add("page")
     promote = add("promote")
     promote.add_argument("--macos", default=None, help="directory with macOS renders, such as the downloaded storyboard-macos artifact")

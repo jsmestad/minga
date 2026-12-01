@@ -9,7 +9,7 @@ defmodule Minga.Test.Storyboard.Render do
 
   Every capture runs the real tree-sitter parser (see `Minga.Test.Storyboard.Session`), so frames show the syntax colours a user sees.
 
-  Every scenario renders in each theme in `themes/0`, at each terminal size in `tui_sizes/0`, and at each macOS window width in `test/storyboard/macos_geometry.json`. The editor is told the frontend's capabilities, so each frontend gets the packets it would get in production. Journeys render as frame strips in the default theme at one size per frontend.
+  Standard targets cover all themes at every terminal size and one macOS window size. A scenario can add a compact target to exercise a distinct presentation. The editor is told the frontend's capabilities, so each frontend gets the packets it would get in production. Journeys render as frame strips in the default theme at one size per frontend.
 
   `export!/1` writes the transcripts and a manifest that `design/tools/storyboard/renders.py` reads to diff renders against the baselines and to build the storyboard page. See `docs/design/storyboard.md`, "Renders and baselines".
   """
@@ -30,7 +30,9 @@ defmodule Minga.Test.Storyboard.Render do
   # The Go renderer checks its own grid against the transcript's `grid_rows` and fails when they differ.
   @tui_breadcrumb_min_cols 100
   @strip_tui_size "120x40"
-  @strip_macos_size "1440"
+  @standard_macos_size "1440"
+  @compact_macos_size "480"
+  @compact_macos_scenario "search.buffer.no_results"
   @macos_geometry_path "test/storyboard/macos_geometry.json"
   @external_resource @macos_geometry_path
   @macos_geometry @macos_geometry_path |> File.read!() |> JSON.decode!()
@@ -67,18 +69,22 @@ defmodule Minga.Test.Storyboard.Render do
   @spec tui_sizes() :: [{pos_integer(), pos_integer()}]
   def tui_sizes, do: @tui_sizes
 
-  @doc "Every target a scenario renders at: each frontend, theme and size."
+  @doc "The standard render targets for every scenario."
   @spec targets() :: [target()]
   def targets do
-    for theme <- @themes, target <- size_targets(), do: Map.put(target, :theme, theme)
+    for theme <- @themes, target <- standard_sizes(), do: %{target | theme: theme}
   end
+
+  @doc "The standard targets and any extra targets that exercise a distinct layout in this scenario."
+  @spec targets(String.t()) :: [target()]
+  def targets(id), do: targets() ++ extra_targets(id)
 
   @doc "The targets a journey strip renders at: the default theme, one size per frontend."
   @spec strip_targets() :: [target()]
   def strip_targets do
-    for target <- size_targets(),
-        target.size in [@strip_tui_size, @strip_macos_size],
-        do: Map.put(target, :theme, @strip_theme)
+    for target <- standard_sizes(),
+        target.size in [@strip_tui_size, @standard_macos_size],
+        do: target
   end
 
   @doc "The capabilities each frontend reports in its ready handshake, matching `EncodeReady` in Go and `encodeReady` in Swift."
@@ -225,7 +231,7 @@ defmodule Minga.Test.Storyboard.Render do
   """
   @spec export!(Path.t()) :: :ok
   def export!(dir) do
-    Enum.each(exported_scenarios(), &export_scenario!(dir, &1))
+    Enum.each(exported_scenarios(), &export_scenario!(dir, &1, targets(&1.id)))
     export_journeys!(dir)
   end
 
@@ -239,7 +245,7 @@ defmodule Minga.Test.Storyboard.Render do
 
   @doc "Writes one scenario's transcripts for the given targets under `dir/transcripts/<id>/`."
   @spec export_scenario!(Path.t(), Entry.t(), [target()]) :: :ok
-  def export_scenario!(dir, %Entry{} = entry, targets \\ targets()) do
+  def export_scenario!(dir, %Entry{} = entry, targets) do
     transcripts = Path.join(dir, "transcripts")
 
     source =
@@ -447,7 +453,7 @@ defmodule Minga.Test.Storyboard.Render do
       "version" => 1,
       "themes" => Enum.map(@themes, &Atom.to_string/1),
       "strip_theme" => Atom.to_string(@strip_theme),
-      "targets" => Enum.map(size_targets(), &target_json/1),
+      "targets" => Enum.map(standard_sizes(), &target_json/1),
       "scenarios" => Enum.map(Inventory.designed_ids(), &scenario_json/1),
       "journeys" => journeys
     }
@@ -470,6 +476,10 @@ defmodule Minga.Test.Storyboard.Render do
       "journey" => scenario["journey"],
       "title" => scenario["title"],
       "frontends" => Map.get(scenario, "frontends", ["macos", "tui"]),
+      "extra_targets" =>
+        Enum.map(extra_targets(id), fn target ->
+          Map.put(target_json(target), "theme", Atom.to_string(target.theme))
+        end),
       "platform_only_reason" => scenario["platform_only_reason"],
       "boards" => Map.get(scenario, "boards", %{})
     })
@@ -481,12 +491,18 @@ defmodule Minga.Test.Storyboard.Render do
   @spec designed?(String.t()) :: boolean()
   defp designed?(id), do: id in Inventory.designed_ids()
 
-  @spec size_targets() :: [target()]
-  defp size_targets do
+  @spec extra_targets(String.t()) :: [target()]
+  defp extra_targets(@compact_macos_scenario), do: [macos_target(@compact_macos_size)]
+
+  defp extra_targets(_id), do: []
+
+  @spec standard_sizes() :: [target()]
+  defp standard_sizes do
     tui =
       for {cols, rows} <- @tui_sizes do
         %{
           frontend: :tui,
+          theme: @strip_theme,
           size: "#{cols}x#{rows}",
           cols: cols,
           rows: rows,
@@ -497,22 +513,25 @@ defmodule Minga.Test.Storyboard.Render do
         }
       end
 
-    macos =
-      for %{"width" => width, "height" => height, "cols" => cols, "rows" => rows} = window <-
-            @macos_geometry["windows"] do
-        %{
-          frontend: :macos,
-          size: "#{width}",
-          cols: cols,
-          rows: rows,
-          grid_rows: rows,
-          window: {width, height},
-          chrome_grid: Map.get(window, "chrome_grid", %{}),
-          prompt_fit: nil
-        }
-      end
+    tui ++ [macos_target(@standard_macos_size)]
+  end
 
-    tui ++ macos
+  @spec macos_target(String.t()) :: target()
+  defp macos_target(size) do
+    %{"width" => width, "height" => height, "cols" => cols, "rows" => rows} =
+      window = Enum.find(@macos_geometry["windows"], &(Integer.to_string(&1["width"]) == size))
+
+    %{
+      frontend: :macos,
+      theme: @strip_theme,
+      size: size,
+      cols: cols,
+      rows: rows,
+      grid_rows: rows,
+      window: {width, height},
+      chrome_grid: Map.get(window, "chrome_grid", %{}),
+      prompt_fit: nil
+    }
   end
 
   @spec tui_header_rows(pos_integer()) :: pos_integer()
