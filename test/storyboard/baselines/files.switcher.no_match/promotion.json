@@ -1,20 +1,20 @@
 {
   "macos": {
-    "commit": "eb547624177a0d552278ee1f3aab0bef599dd543",
+    "commit": "17e33245723495466e4601e770c46fe81e1756f4",
     "files": {
-      "macos-astrodark-1440.json": "af79713cebf3bf8d3b7537c04a9ed8afa77bd42e5b2b20344d9242bc1eb4a1b2",
-      "macos-catppuccin_frappe-1440.json": "775418a892a2647960fb20a55c4ef32640a56e581340096b9c6fa9ca2c52ce87",
-      "macos-catppuccin_latte-1440.json": "984cc1d0e7085480daf6954ecb3fc41c44bd31f2d618aa9cef917caea0fc6c79"
+      "macos-astrodark-1440.json": "e1a9c8ba6abe169e5137cb75d4945238dac648591385b924deffcb75f1f7ed2c",
+      "macos-catppuccin_frappe-1440.json": "459d74256d7fffbe9bcb9029f7c50a123d12cc886e10bcaebd4e4f6f6023d980",
+      "macos-catppuccin_latte-1440.json": "ba99a7d46ca17630ce7c4d62ef81ff80a996ef751012be5f47bc3c0657f0438b"
     },
     "transcripts": {
-      "macos-astrodark-1440.json": "0bb5c1cb0554bf3094c400f39e70f29541c91302f9d6062a606f2d1a5810faaa",
-      "macos-catppuccin_frappe-1440.json": "6633faa6c6cd414f5cb3e054dedf3ffb7fa073b9c5ecf075e82cd845eeaa54b4",
-      "macos-catppuccin_latte-1440.json": "dbf2f734501131ddedd8e1946ffc4796824666ba0d220a5381e6e7d46a3e209a"
+      "macos-astrodark-1440.json": "dae1c4a207660a128c0bd3ace8bf51b5a2c1ca98f6438b3fc10845a868248189",
+      "macos-catppuccin_frappe-1440.json": "f0983b1b7f923fa7635e7354e22ff676d104f25e326f0a0d0c78f509255d498d",
+      "macos-catppuccin_latte-1440.json": "538ef206078562e8a1173a15684cda7c4c075928a747475b7391ce9e17b7a0e6"
     }
   },
   "platform_specific": {
-    "frontend": "tui",
-    "reason": "the terminal gutter now draws number, sign, then fold mark; an open fold's mark shows only on the cursor's row; fold marks use the line-number colour. macOS draws the same, but its accessibility-export baseline does not record gutter marks"
+    "frontend": "macos",
+    "reason": "Hosted Xcode 27 replay records the taller native window and the resulting chrome and part positions. The TUI grids are unchanged."
   },
   "scenario": "files.switcher.no_match",
   "tui": {
