@@ -499,6 +499,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes]
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # Reads main's recorded renders (the storyboard-baselines artifact).
+      actions: read
     env:
       MINGA_SKIP_GO_TUI_BUILD: "1"
     outputs:
@@ -506,7 +510,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The render diff compares with the baselines on the base revision.
+          # The render diff compares with main's renders for the base revision and judges base...HEAD.
           fetch-depth: 0
 
       - uses: erlef/setup-beam@v1
@@ -531,13 +535,23 @@ jobs:
       - name: Run the storyboard suite, record transcripts, and draw the TUI frames
         run: python3 design/tools/storyboard/renders.py render --check --out "$RUNNER_TEMP/storyboard"
 
+      # The newest renders main has recorded on the base revision's history. Never waits: if main has not recorded the
+      # base revision yet and changed a UI path since the one it uses, macOS draws to be safe.
+      - name: Fetch main's renders for the base revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" \
+            --ref "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+
       # Never fails: storyboard-renders judges the diff once the macOS frames exist. This decides whether macOS must draw:
-      # a macOS transcript differs from the one its baseline was promoted from, or a macOS-only input changed.
-      - name: Diff the TUI frames against the baselines
+      # a macOS transcript differs from the one main's renders were drawn from, or a macOS-only input changed.
+      - name: Diff the TUI frames against main's renders
         id: tui-diff
         run: |
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends tui \
-            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}" --github-output "$GITHUB_OUTPUT"
+            --baseline "$RUNNER_TEMP/baseline" --github-output "$GITHUB_OUTPUT" \
+            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
 
       - name: Select native replay from source and transcript changes
         id: macos-selection
@@ -638,16 +652,24 @@ jobs:
                                         ( "$REQUIRED" == false && "$EVIDENCE" == skipped ) ) ]]
 
   storyboard-renders:
-    # The hard render gate (#4036): every frame matches its committed baseline, every built scenario has one, and a
-    # scenario that changed against the base revision changed on both frontends or carries a platform-specific reason.
-    # It also publishes the storyboard page. Visual review never blocks here; see docs/design/visual_rubric.md.
+    # The render gate (#4036, #4663). Every frame is compared with main's renders for the base revision. A pull request
+    # passes when each changed scenario is listed with a reason under "Render changes" in its description, a one-frontend
+    # change says why, and its renders change only when it touches a UI path. Missing renders, crashes and layout-audit
+    # findings always fail. Main's run records its renders as the next baseline. Visual review never blocks here.
     name: Storyboard renders
     needs: [changes, storyboard, storyboard-macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Main's run for the base revision usually records first; the wait below covers the rest.
+    timeout-minutes: 60
     permissions:
       contents: read
+      actions: read
+      # The sticky comment that links the before-and-after page.
+      pull-requests: write
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -669,7 +691,7 @@ jobs:
           [[ "$RENDER" == success ]] || exit 1
           [[ ( "$MACOS_SELECTED" == true && "$MACOS" == success ) ||
              ( "$MACOS_SELECTED" == false && "$MACOS" == skipped ) ]] || exit 1
-          # Only an explicit no-render decision permits assuming the macOS baselines are unchanged.
+          # Only an explicit no-render decision permits assuming the macOS renders are unchanged.
           if [[ "$MACOS" == success ]]; then
             echo "FRONTENDS=tui,macos" >> "$GITHUB_ENV"; echo "UNCHANGED=" >> "$GITHUB_ENV"
           else
@@ -689,13 +711,25 @@ jobs:
           name: storyboard-macos
           path: ${{ runner.temp }}/storyboard/renders
 
-      - name: Diff every frame against its baseline and check parity
+      - name: Fetch main's renders for the base revision
+        run: python3 design/tools/storyboard/renders.py baseline --dest "$RUNNER_TEMP/baseline" --ref "$BASE_SHA" --wait 45
+
+      # The current description, not the one in the event payload, so rerunning this job picks up an edit.
+      - name: Read the pull request description
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
+          echo "DESCRIPTION=--description=$RUNNER_TEMP/description.md" >> "$GITHUB_ENV"
+
+      - name: Compare every frame with main's renders and judge the pull request rules
         id: diff
         run: |
           set +e
           python3 design/tools/storyboard/renders.py diff --out "$RUNNER_TEMP/storyboard" --frontends "$FRONTENDS" --check \
             ${STORYBOARD_TOOLTIP_ARG:+"$STORYBOARD_TOOLTIP_ARG"} --assume-unchanged "$UNCHANGED" \
-            --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+            --baseline "$RUNNER_TEMP/baseline" --base "$BASE_SHA" ${DESCRIPTION:+"$DESCRIPTION"}
           status=$?
           cat "$RUNNER_TEMP/storyboard/diff.md" >> "$GITHUB_STEP_SUMMARY"
           echo "status=$status" >> "$GITHUB_OUTPUT"
@@ -711,9 +745,10 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Build the storyboard page
-        run: python3 design/tools/storyboard/renders.py page --out "$RUNNER_TEMP/storyboard"
+        run: python3 design/tools/storyboard/renders.py page --out "$RUNNER_TEMP/storyboard" --baseline "$RUNNER_TEMP/baseline"
 
       - name: Publish the storyboard page
+        id: page
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-page
@@ -727,10 +762,43 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Fail on a stale render, a missing baseline, a parity violation or a layout violation
+      # Fork pull requests get a read-only token, so the comment is best effort; the job summary has the same link.
+      - name: Link the before-and-after page on the pull request
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          PAGE: ${{ steps.page.outputs.artifact-url }}
+          DIFF: ${{ steps.diff.outputs.status }}
+          AUDIT: ${{ steps.audit.outputs.status }}
+        run: |
+          printf '\n[Before-and-after page](%s) (download, then open `page/index.html`).\n' "$PAGE" >> "$GITHUB_STEP_SUMMARY"
+          python3 design/tools/storyboard/renders.py comment --out "$RUNNER_TEMP/storyboard" --pr "$PR" --page "$PAGE" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --diff-status "$DIFF" --audit-status "$AUDIT"
+
+      # Main records whenever every render exists, even with an audit finding, so the next pull request compares with
+      # what main really draws. A frontend this run did not draw keeps the previous frames.
+      - name: Record this run's renders as main's baseline
+        if: github.event_name != 'pull_request' && steps.diff.outputs.status == '0'
+        run: |
+          python3 design/tools/storyboard/renders.py record --out "$RUNNER_TEMP/storyboard" --baseline "$RUNNER_TEMP/baseline" \
+            --dest "$RUNNER_TEMP/next-baseline" --commit "$GITHUB_SHA" --frontends "$FRONTENDS"
+
+      - name: Publish main's baseline
+        if: github.event_name != 'pull_request' && steps.diff.outputs.status == '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-baselines
+          overwrite: true
+          path: ${{ runner.temp }}/next-baseline
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Fail on a missing render, an unexplained render change or a layout violation
         if: steps.diff.outputs.status != '0' || steps.audit.outputs.status != '0'
         run: |
-          echo "See the job summary. Accept intended changes with design/tools/storyboard/renders.py promote (docs/design/storyboard.md)."
+          echo "See the job summary. List each changed scenario with its reason under \"Render changes\" in the pull request"
+          echo "description, then rerun this job (docs/design/storyboard.md, \"Renders and baselines\")."
           echo "Fix layout violations, or list them in test/storyboard/audit_exceptions.toml with a reason and an issue."
           exit 1
 
