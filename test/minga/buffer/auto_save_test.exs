@@ -16,11 +16,13 @@ defmodule Minga.Buffer.AutoSaveTest do
   @event_timeout 5_000
   @no_event_timeout 150
 
-  test "dirty file-backed buffer auto-saves after the debounce", %{tmp_dir: dir} do
+  test "a debounced auto-save archives the notice once in both logs", %{tmp_dir: dir} do
     path = Path.join(dir, "auto-save.txt")
     File.write!(path, "hello")
     pid = start_buffer(file_path: path)
     assert {:ok, @delay_ms} = BufferProcess.set_option(pid, :auto_save_delay_ms, @delay_ms)
+    debug_path = Path.join(dir, "debug.log")
+    debug_log = start_supervised!({Minga.DebugLog, path: debug_path, name: nil})
 
     Events.subscribe(:buffer_saved)
 
@@ -30,6 +32,20 @@ defmodule Minga.Buffer.AutoSaveTest do
       assert_buffer_saved(path)
       assert File.read!(path) == "!hello"
       refute BufferProcess.dirty?(pid)
+
+      :sys.get_state(Minga.Log.MessagesBuffer)
+      archive = Minga.Log.messages_buffer() |> Minga.Buffer.content()
+
+      entry = "Auto-saved: #{Path.relative_to_cwd(path)}\n"
+      assert [_] = :binary.matches(archive, entry)
+
+      assert :ok = Minga.DebugLog.flush(debug_log)
+      assert [_] = :binary.matches(File.read!(debug_path), entry)
+
+      assert :ok = BufferProcess.insert_text(pid, "?")
+      assert :ok = BufferProcess.save(pid)
+      assert :ok = Minga.DebugLog.flush(debug_log)
+      assert [_] = :binary.matches(File.read!(debug_path), entry)
     after
       Events.unsubscribe(:buffer_saved)
     end
@@ -213,7 +229,8 @@ defmodule Minga.Buffer.AutoSaveTest do
 
   defp assert_buffer_saved(path) do
     receive do
-      {:minga_event, :buffer_saved, %Events.BufferEvent{buffer: buffer, path: ^path}}
+      {:minga_event, :buffer_saved,
+       %Events.BufferEvent{buffer: buffer, path: ^path, save_origin: :auto}}
       when is_pid(buffer) ->
         :ok
     after

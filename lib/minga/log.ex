@@ -85,6 +85,12 @@ defmodule Minga.Log do
     maybe_log(:info, subsystem, message_or_fun)
   end
 
+  @doc "Logs a message already accounted for in the caller's local editor history."
+  @spec info_recorded(subsystem(), String.t()) :: :ok
+  def info_recorded(subsystem, message) when is_binary(message) do
+    maybe_log(:info, subsystem, message, self())
+  end
+
   @doc "Logs a warning message for the given subsystem (if its level permits)."
   @spec warning(subsystem(), String.t() | (-> String.t())) :: :ok
   def warning(subsystem, message_or_fun) do
@@ -115,8 +121,8 @@ defmodule Minga.Log do
 
   # ── Private ─────────────────────────────────────────────────────────────────
 
-  @spec maybe_log(level(), subsystem(), String.t() | (-> String.t())) :: :ok
-  defp maybe_log(level, subsystem, message_or_fun) do
+  @spec maybe_log(level(), subsystem(), String.t() | (-> String.t()), pid() | nil) :: :ok
+  defp maybe_log(level, subsystem, message_or_fun, stored_by \\ nil) do
     min_level = effective_level(subsystem)
     msg_priority = Map.fetch!(@level_priority, level)
     min_priority = Map.fetch!(@level_priority, min_level)
@@ -132,8 +138,10 @@ defmodule Minga.Log do
       # would suppress this message (e.g., :info suppressed by level: :warning).
       # For levels that pass the OTP filter, Minga.LoggerHandler already
       # routes to *Messages* so we stay out of the way to avoid duplicates.
-      maybe_route_to_messages(level, subsystem, message)
-      metadata = if subsystem == :gui, do: [minga_gui: true], else: []
+      maybe_route_to_messages(level, subsystem, message, stored_by)
+      metadata = [minga_subsystem: subsystem]
+      metadata = if subsystem == :gui, do: [{:minga_gui, true} | metadata], else: metadata
+      metadata = if stored_by, do: [{:minga_stored_by, stored_by} | metadata], else: metadata
 
       case level do
         :debug -> Logger.debug(message, metadata)
@@ -146,8 +154,8 @@ defmodule Minga.Log do
     :ok
   end
 
-  @spec maybe_route_to_messages(level(), subsystem(), String.t()) :: :ok
-  defp maybe_route_to_messages(level, subsystem, message) do
+  @spec maybe_route_to_messages(level(), subsystem(), String.t(), pid() | nil) :: :ok
+  defp maybe_route_to_messages(level, subsystem, message, stored_by) do
     otp_level = Logger.level()
     otp_priority = Map.fetch!(@level_priority, otp_level)
     msg_priority = Map.fetch!(@level_priority, level)
@@ -157,7 +165,9 @@ defmodule Minga.Log do
 
       Minga.Events.broadcast(:log_message, %Minga.Events.LogMessageEvent{
         text: "[#{prefix}/#{level}] " <> message,
-        level: level
+        level: level,
+        subsystem: subsystem,
+        stored_by: stored_by
       })
     end
 

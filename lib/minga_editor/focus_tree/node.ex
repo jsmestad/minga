@@ -26,7 +26,7 @@ defmodule MingaEditor.FocusTree.Node do
           | :agent_panel
           | :agent_chat_window
           | :agent_chat_content
-          | :bottom_panel
+          | :output_drawer
           | :minibuffer
           | :modal_overlay
           | :picker_backdrop

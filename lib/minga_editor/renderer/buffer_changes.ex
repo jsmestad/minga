@@ -182,20 +182,8 @@ defmodule MingaEditor.Renderer.BufferChanges do
         map
       )
 
-    message_store = merge_message_store(intent.frame.message_store, state.message_store)
-
     intent
-    |> Input.from_intent(windows, state.caches, state.font_registry, message_store, highlights)
+    |> Input.from_intent(windows, state.caches, state.font_registry, highlights)
     |> Input.with_edit_histories(state.edit_histories)
-  end
-
-  @spec merge_message_store(
-          MingaEditor.UI.Panel.MessageStore.t(),
-          MingaEditor.UI.Panel.MessageStore.t() | nil
-        ) :: MingaEditor.UI.Panel.MessageStore.t()
-  defp merge_message_store(current, nil), do: current
-
-  defp merge_message_store(current, latest) do
-    MingaEditor.UI.Panel.MessageStore.merge_sent_cursor(current, latest)
   end
 end

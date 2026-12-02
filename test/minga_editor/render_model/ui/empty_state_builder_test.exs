@@ -23,7 +23,6 @@ defmodule MingaEditor.RenderModel.UI.EmptyStateBuilderTest do
       windows: %Windows{tree: {:leaf, 1}, map: %{1 => window}, active: 1, next_id: 2},
       layout: input.layout,
       font_registry: input.font_registry,
-      message_store: input.message_store,
       title: "Minga"
     }
   end

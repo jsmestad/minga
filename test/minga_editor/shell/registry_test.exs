@@ -566,7 +566,9 @@ defmodule MingaEditor.Shell.RegistryTest do
     fake = TestHelpers.base_state() |> Workflow.switch(:fake)
     updated = NoticeWorkflow.publish(fake, "durable notice")
 
-    assert [%{text: "durable notice"}] = updated.render.message_store.entries
+    assert {:value, %{text: "durable notice"}} =
+             MingaEditor.UI.Panel.MessageStore.row(updated.render.message_store, 1)
+
     assert updated.shell_runtime.state == fake.shell_runtime.state
   end
 

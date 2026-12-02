@@ -1197,6 +1197,9 @@ final class CommandDispatcher {
         case .guiDiagnosticsDrawer(let drawer):
             guiState.diagnosticsDrawerState.update(drawer)
 
+        case .guiOutputDrawer(let drawer):
+            guiState.outputDrawerState.update(drawer)
+
         case .guiTheme(let slots):
             guiState.replaceTheme(slots: slots)
             let tc = guiState.themeColors
@@ -1382,26 +1385,6 @@ final class CommandDispatcher {
             if shouldResetScrollPresentation(previous: current, next: updated) {
                 effects.append(.application(.scrollPresentationReset(windowID: delta.windowId)))
             }
-
-        case .guiBottomPanel(let visible, let activeTabIndex, let heightPercent, let filterPreset, let tabs, let entries):
-            if visible {
-                let panelTabs = tabs.enumerated().map { (i, t) in
-                    BottomPanelTab(id: i, tabType: t.tabType, name: t.name)
-                }
-                guiState.bottomPanelState.update(
-                    visible: true,
-                    activeTabIndex: Int(activeTabIndex),
-                    heightPercent: Int(heightPercent),
-                    filterPreset: filterPreset,
-                    tabs: panelTabs
-                )
-                if !entries.isEmpty {
-                    guiState.bottomPanelState.messagesState.appendEntries(entries)
-                }
-            } else {
-                guiState.bottomPanelState.hide()
-            }
-
 
         case .guiMinibuffer(let visible, let mode, let cursorPos, let prompt,
                              let input, let context, let selectedIndex,

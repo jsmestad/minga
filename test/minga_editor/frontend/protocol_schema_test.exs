@@ -156,7 +156,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_gutter_sep: 0x79,
       gui_cursorline: 0x7A,
       gui_gutter: 0x7B,
-      gui_bottom_panel: 0x7C,
       gui_picker_preview: 0x7D,
       gui_minibuffer: 0x7F,
       clipboard_write: 0x90,
@@ -207,7 +206,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       gui_subagent_peek_transcript: 0xB0,
       gui_act_menu: 0xB1,
       gui_file_location_action: 0xB2,
-      gui_diagnostics_drawer: 0xB3
+      gui_diagnostics_drawer: 0xB3,
+      gui_output_drawer: 0xB4
     )
   end
 
@@ -217,8 +217,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       close_tab: 0x02,
       toggle_panel: 0x07,
       new_tab: 0x08,
-      panel_dismiss: 0x0A,
-      panel_resize: 0x0B,
       open_file: 0x0C,
       file_tree_collapse_all: 0x0F,
       file_tree_refresh: 0x10,
@@ -306,7 +304,8 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       act_menu_action: 0x78,
       review_ribbon_act: 0x79,
       act_menu_target: 0x7A,
-      diagnostics_drawer_action: 0x7B
+      diagnostics_drawer_action: 0x7B,
+      output_drawer_action: 0x7C
     )
   end
 

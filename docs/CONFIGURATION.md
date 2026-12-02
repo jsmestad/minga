@@ -499,7 +499,7 @@ Fonts without ligature tables (like Menlo or SF Mono) are unaffected by this set
 
 ## Logging
 
-Minga logs to `*Messages*` (viewable with `SPC b m`) and to `~/.local/share/minga/minga.log`. By default, the log level is `:info`, which suppresses noisy debug output like render pipeline timing.
+Press `SPC b m` to read editor output in Messages. Press `SPC b W` to see just warnings and errors. Both commands focus the same drawer. Press `q` to return to the pane or drawer you were using. Minga also writes to `~/.local/share/minga/minga.log` by default. The default log level, `:info`, suppresses debug output such as render timings.
 
 ```elixir
 # Set the global floor (suppresses :debug by default)
@@ -537,7 +537,7 @@ set :log_level, :warning         # quiet everything else
 set :log_level_render, :debug    # but show render pipeline details
 ```
 
-Open `*Messages*` with `SPC b m` to see the per-stage timing output in real time.
+Open Messages with `SPC b m` to see the per-stage timing output as it arrives.
 
 ## Window title
 
@@ -1155,7 +1155,7 @@ Project-local config is code: `.minga.exs` is Elixir that runs, a plugin is code
 - Minga started without a terminal (from Finder or the Dock, or as a service) has no directory you chose, so it opens no project and loads no project config. Open a folder, then reload config (`SPC h r`), and the folder's config loads.
 - A reload reads the project you have open at that moment.
 
-`*Messages*` (`SPC b m`) says what happened: "Project config loaded from ~/code/app: .minga.exs, .minga/mcp.json", or why a folder's config was not loaded. With no project there is nothing to say.
+Messages (`SPC b m`) says what happened: "Project config loaded from ~/code/app: .minga.exs, .minga/mcp.json", or why Minga did not load a folder's config. With no project there is nothing to report.
 
 A relative path in a config file, as in `extension :my_ext, path: "ext"` or the source folder you give `Minga.Language.register_grammar/3`, means next to that file. It does not depend on where you started Minga.
 
@@ -1466,7 +1466,7 @@ The confirmation dialog supports three keys:
 
 Pinned extensions (`ref: "v1.0.0"`) are shown as "pinned, skipped" and cannot be updated.
 
-After you confirm, accepted updates are staged in the background by fast-forwarding their Git checkouts. Running modules and processes are not replaced. Minga emits a restart-required event and reports the staged revision in `*Messages*` (`SPC b m`); restart Minga to compile and activate it.
+After you confirm, Minga stages accepted updates in the background by fast-forwarding their Git checkouts. It does not replace running modules or processes. Minga emits a restart-required event and reports the staged revision in Messages (`SPC b m`); restart Minga to compile and activate it.
 
 **Update a single extension:** Press `SPC h e U` (or run `:ExtUpdate`). A picker opens listing all extensions. Select one to check and update just that extension.
 

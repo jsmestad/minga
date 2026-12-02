@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Output drawer · Messages and Warnings</title>
+  <style>
+    :root {
+      /* Catppuccin Frappé illustration, not renderer measurements. */
+      --base: #303446; --mantle: #292c3c; --crust: #232634;
+      --text: #c6d0f5; --subtext: #a5adce; --surface: #414559;
+      --accent: #8caaee; --warning: #e5c890;
+      font: 13px system-ui, sans-serif; color: var(--text); background: var(--crust);
+    }
+    body { margin: 24px; }
+    h1 { margin: 0 0 6px; font-size: 23px; }
+    p { margin: 0 0 18px; color: var(--subtext); }
+    main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    h2 { margin: 0 0 8px; font-size: 13px; }
+    .frame { overflow: hidden; background: var(--base); border: 1px solid var(--surface); border-radius: 6px; }
+    .tab, .status { padding: 6px 12px; background: var(--mantle); color: var(--subtext); }
+    pre, kbd, .terminal { font-family: ui-monospace, Menlo, monospace; }
+    pre { margin: 0; padding: 10px 12px; min-height: 74px; line-height: 18px; }
+    .drawer { border-top: 1px solid var(--accent); background: var(--mantle); }
+    .header, .filters, .footer { display: flex; align-items: center; gap: 16px; padding: 0 12px; min-height: 24px; }
+    .filters, .footer, .following, time { color: var(--subtext); }
+    .trailing { margin-left: auto; }
+    .body { min-height: 82px; padding: 6px 0; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 0 12px; min-height: 24px; }
+    .selected { background: var(--surface); box-shadow: inset 3px 0 var(--warning); }
+    .warning { color: var(--warning); }
+    .empty { margin: 0; padding: 0 12px; }
+    .terminal .drawer { min-height: 128px; }
+    .terminal .header, .terminal .filters, .terminal .row, .terminal .footer { min-height: 18px; }
+    .terminal .body { min-height: 60px; }
+    .terminal .selected { box-shadow: inset 1ch 0 var(--warning); }
+    kbd { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>One output drawer, two views</h1>
+  <p>The file stays above the drawer. Messages selects the newest visible row; Warnings opens the same list with only warnings and errors enabled. <kbd>q</kbd> and Close return focus to the file.</p>
+  <main>
+    <section>
+      <h2>macOS · Messages · <kbd>SPC b m</kbd></h2>
+      <div class="frame">
+        <div class="tab">storyboard.ex</div>
+        <pre> 1  defmodule Storyboard do
+ 2    @moduledoc "A small file every storyboard scenario starts in."
+ 3
+ 4    def greet(name) do</pre>
+        <div class="drawer">
+          <div class="header"><strong>Messages</strong><span class="following">Following</span><span class="trailing" title="Close Messages" aria-label="Close Messages">×</span></div>
+          <div class="filters"><span>Severity 3/4</span><span>Subsystem 8/8</span><span>Query…</span><span>Reset</span></div>
+          <div class="body">
+            <div class="row"><span>Info</span><span>Editor</span><time>09:41:02</time><span>Workspace index is ready.</span></div>
+            <div class="row"><span>Info</span><span>Editor</span><time>09:41:04</time><span>Snippet definitions reloaded.</span></div>
+            <div class="row selected"><span class="warning">Warning</span><span>Editor</span><time>09:41:09</time><span>Could not refresh Git status. Try opening Git status again.</span></div>
+          </div>
+        </div>
+        <div class="status">NORMAL · storyboard.ex</div>
+      </div>
+    </section>
+    <section>
+      <h2>macOS · Warnings · <kbd>SPC b W</kbd> or <kbd>:warnings</kbd></h2>
+      <div class="frame">
+        <div class="tab">storyboard.ex</div>
+        <pre> 1  defmodule Storyboard do
+ 2    @moduledoc "A small file every storyboard scenario starts in."
+ 3
+ 4    def greet(name) do</pre>
+        <div class="drawer">
+          <div class="header"><strong>Warnings</strong><span class="following">Following</span><span class="trailing" title="Close Warnings" aria-label="Close Warnings">×</span></div>
+          <div class="filters"><span>Severity 2/4</span><span>Subsystem 8/8</span><span>Query…</span><span>Reset</span></div>
+          <div class="body"><p class="empty">No matching messages</p></div>
+        </div>
+        <div class="status">NORMAL · storyboard.ex</div>
+      </div>
+    </section>
+    <section>
+      <h2>TUI · Messages · <kbd>SPC b m</kbd></h2>
+      <div class="frame terminal">
+        <div class="tab">storyboard.ex</div>
+        <pre> 1  defmodule Storyboard do
+ 2    @moduledoc "A small file every storyboard scenario starts in."
+ 3
+ 4    def greet(name) do</pre>
+        <div class="drawer">
+          <div class="header"><strong>Messages</strong><span class="following">Following</span><span class="trailing"><kbd>q</kbd> Close</span></div>
+          <div class="filters"><span><kbd>/</kbd> Search</span><span><kbd>l</kbd> Levels</span><span><kbd>s</kbd> Subsystems</span><span><kbd>r</kbd> Reset</span><span><kbd>H</kbd> Hold</span></div>
+          <div class="body">
+            <div class="row"><time>09:41:02</time><span>INFO</span><span>editor</span><span>Workspace index is ready.</span></div>
+            <div class="row"><time>09:41:04</time><span>INFO</span><span>editor</span><span>Snippet definitions reloaded.</span></div>
+            <div class="row selected"><time>09:41:09</time><span class="warning">WARN</span><span>editor</span><span>Could not refresh Git status…</span></div>
+          </div>
+          <div class="footer"><span><kbd>j/k</kbd> Move</span></div>
+        </div>
+        <div class="status">NORMAL · storyboard.ex</div>
+      </div>
+    </section>
+    <section>
+      <h2>TUI · Warnings · <kbd>SPC b W</kbd> or <kbd>:warnings</kbd></h2>
+      <div class="frame terminal">
+        <div class="tab">storyboard.ex</div>
+        <pre> 1  defmodule Storyboard do
+ 2    @moduledoc "A small file every storyboard scenario starts in."
+ 3
+ 4    def greet(name) do</pre>
+        <div class="drawer">
+          <div class="header"><strong>Warnings</strong><span class="following">Following</span><span class="trailing"><kbd>q</kbd> Close</span></div>
+          <div class="filters"><span><kbd>/</kbd> Search</span><span><kbd>l</kbd> Levels</span><span><kbd>s</kbd> Subsystems</span><span><kbd>r</kbd> Reset</span></div>
+          <div class="body"><p class="empty">No matching messages</p></div>
+        </div>
+        <div class="status">NORMAL · storyboard.ex</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -14,6 +14,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias Minga.Buffer
   alias Minga.Mode.CommandState
   alias MingaEditor.Shell.Traditional.DiagnosticsDrawerWorkflow
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
   alias MingaEditor.Shell.Traditional.Observatory, as: ObservatoryState
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
@@ -42,6 +43,7 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Commands.AgentSubStates
   alias MingaEditor.Extension.EventWorkflow, as: ExtensionEventWorkflow
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.MessageLog
   alias MingaEditor.Layout
   alias MingaEditor.Input.Observatory
   alias MingaEditor.Mouse.BufferScroll
@@ -185,6 +187,9 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:diagnostics_drawer_action, offer, action}),
     do: DiagnosticsDrawerWorkflow.click(state, offer, action)
+
+  defp dispatch_action(state, {:output_drawer_action, offer, stream, action}),
+    do: OutputDrawerWorkflow.click(state, offer, stream, action)
 
   defp dispatch_action(state, {:agent_notification_open, alert}),
     do: MingaEditor.Shell.Traditional.TasksDrawerWorkflow.open_alert(state, alert)
@@ -443,20 +448,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     Commands.FileTree.toggle(state)
   end
 
-  defp dispatch_action(state, {:toggle_panel, 1}) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        MingaEditor.BottomPanel.toggle(state.shell_runtime.state.bottom_panel)
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
   defp dispatch_action(state, {:toggle_panel, 2}), do: SidebarWorkflow.toggle_git_status(state)
 
   defp dispatch_action(state, {:toggle_panel, 3}) do
@@ -475,37 +466,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, :new_tab) do
     Commands.BufferManagement.execute(state, :new_buffer)
-  end
-
-  defp dispatch_action(state, :panel_dismiss) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        MingaEditor.BottomPanel.hide(state.shell_runtime.state.bottom_panel)
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  defp dispatch_action(state, {:panel_resize, height_percent}) do
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        MingaEditor.BottomPanel.resize(
-          state.shell_runtime.state.bottom_panel,
-          height_percent
-        )
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
   end
 
   defp dispatch_action(state, {:open_file, path}) do

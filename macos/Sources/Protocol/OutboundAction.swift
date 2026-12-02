@@ -106,6 +106,7 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case tasksDrawerAction(rowID: String, action: String)
     /// A visit, dismissal or recovery from the exact Diagnostics offer.
     case diagnosticsDrawerAction(offer: UInt64, kind: UInt8, row: UInt64)
+    case outputDrawerAction(offer: UInt64, streamInstance: UInt32, intent: Wire.OutputDrawerIntent)
     /// A click on a "needs you" notification: the BEAM opens the tasks drawer on the alert's task.
     case agentNotificationOpen(alert: UUID)
     case tabCopyPath(id: UInt32)
@@ -137,8 +138,6 @@ nonisolated public enum OutboundAction: Equatable, Sendable {
     case powerThermalState(lowPowerMode: Bool, thermalState: UInt8)
     case commandCopy
     case commandCut
-    case panelDismiss
-    case panelResize(heightPercent: UInt8)
     /// Resolves only the immutable approval displayed by the originating control.
     case agentToolApproval(sessionId: String, requestId: String, toolCallId: String, decision: AgentApprovalDecision)
     case agentToolToggle(messageID: UInt32)

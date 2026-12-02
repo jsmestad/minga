@@ -7,7 +7,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   transitions remain in their focused workflows and handlers.
   """
 
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.OutputDrawer
   alias MingaEditor.HoverPopup
   alias MingaEditor.SignatureHelp
   alias MingaEditor.Shell.Traditional.AgentSurfaces
@@ -35,6 +35,7 @@ defmodule MingaEditor.Shell.Traditional.State do
   alias MingaEditor.State.WhichKey
   alias MingaEditor.GitStatus.Panel, as: GitStatusPanel
   alias MingaEditor.GitStatus.TUIState
+  alias MingaEditor.UI.Panel.MessageStore
 
   @type git_status_panel :: GitStatusPanel.t()
   @type git_status_tui_state :: Sidebars.git_status_tui_state()
@@ -50,7 +51,7 @@ defmodule MingaEditor.Shell.Traditional.State do
           notice: Notice.t(),
           blocked_review: blocked_review() | nil,
           whichkey: WhichKey.t(),
-          bottom_panel: BottomPanel.t(),
+          output: OutputDrawer.t() | nil,
           drawers: Drawers.t(),
           diagnostics_drawer: DiagnosticsDrawer.t() | nil,
           sidebars: Sidebars.t(),
@@ -71,7 +72,7 @@ defmodule MingaEditor.Shell.Traditional.State do
             notice: %Notice{},
             blocked_review: nil,
             whichkey: %WhichKey{},
-            bottom_panel: %BottomPanel{},
+            output: nil,
             drawers: %Drawers{},
             diagnostics_drawer: nil,
             sidebars: %Sidebars{},
@@ -341,44 +342,62 @@ defmodule MingaEditor.Shell.Traditional.State do
   def dismiss_whichkey(%__MODULE__{} = state),
     do: %{state | whichkey: WhichKey.dismiss(state.whichkey)}
 
-  # ── Bottom panel ───────────────────────────────────────────────────────────
+  # ── Output drawer ──────────────────────────────────────────────────────────
 
-  @doc "Returns the bottom panel state."
-  @spec bottom_panel(t()) :: BottomPanel.t()
-  def bottom_panel(%__MODULE__{bottom_panel: panel}), do: panel
+  @doc "Projects the visible offer without materializing rows or exposing source paths."
+  @spec output_drawer(t(), MessageStore.t()) :: Minga.RenderModel.UI.OutputDrawer.t() | nil
+  def output_drawer(%__MODULE__{output: %OutputDrawer{} = drawer} = state, store) do
+    if Drawers.showing?(state.drawers, :output) do
+      OutputDrawer.view(drawer, store, Drawers.focused?(state.drawers, :output))
+    end
+  end
 
-  @doc "Blurs the shell-owned bottom panel and the drawer: the keyboard went back to a window."
-  @spec blur_bottom_panel(t()) :: t()
-  def blur_bottom_panel(%__MODULE__{} = state) do
-    %{
+  def output_drawer(%__MODULE__{}, _store), do: nil
+
+  @doc "Shows a fresh preset with keyboard focus, preserving the drawer underneath it."
+  @spec open_output(t(), OutputDrawer.offer(), OutputDrawer.preset(), MessageStore.t()) :: t()
+  def open_output(%__MODULE__{} = state, offer, preset, store) do
+    height = if state.output, do: state.output.height_percent, else: 30
+    %{open_drawer(state, :output) | output: OutputDrawer.open(offer, preset, height, store)}
+  end
+
+  @doc "Closes output and reveals the covered drawer; history is not modified."
+  @spec close_output(t()) :: t()
+  def close_output(%__MODULE__{} = state), do: close_drawer(state, :output, nil)
+
+  @doc "Maintains selection and reading position for open or covered output."
+  @spec output_appended(t(), MessageStore.t()) :: t()
+  def output_appended(%__MODULE__{output: %OutputDrawer{} = drawer} = state, store) do
+    if :output in state.drawers.stack do
+      {:value, row} = MessageStore.row(store, store.next_id - 1)
+      %{state | output: OutputDrawer.appended(drawer, store, row)}
+    else
       state
-      | bottom_panel: BottomPanel.blur(state.bottom_panel),
-        drawers: Drawers.blur(state.drawers)
-    }
+    end
   end
 
-  @doc """
-  Installs an exact bottom-panel value.
+  def output_appended(%__MODULE__{} = state, _store), do: state
 
-  The Messages panel is a drawer: showing it hides the drawer on screen beneath it, and hiding it brings that drawer back (`MingaEditor.Shell.Traditional.Drawers`).
-  """
-  @spec install_bottom_panel(t(), BottomPanel.t()) :: t()
-  def install_bottom_panel(%__MODULE__{bottom_panel: old} = state, %BottomPanel{} = panel) do
-    drawers =
-      case {old.visible, panel.visible} do
-        {false, true} -> state.drawers |> Drawers.open(:messages) |> elem(0)
-        {true, false} -> state.drawers |> Drawers.close(:messages) |> elem(0)
-        _unchanged -> state.drawers
-      end
-
-    %{state | bottom_panel: panel, drawers: drawers}
-  end
+  @doc "Installs a transition for the visible output drawer without modifying the stack."
+  @spec update_output(t(), OutputDrawer.t()) :: t()
+  def update_output(%__MODULE__{} = state, %OutputDrawer{} = drawer),
+    do: %{state | output: drawer}
 
   # ── Drawers ────────────────────────────────────────────────────────────────
 
   @doc "Returns the bottom drawers."
   @spec drawers(t()) :: Drawers.t()
   def drawers(%__MODULE__{drawers: drawers}), do: drawers
+
+  @doc "Returns the title owned by the drawer immediately underneath visible Tasks."
+  @spec tasks_cover_title(t()) :: String.t() | nil
+  def tasks_cover_title(%__MODULE__{} = state) do
+    case Drawers.hidden_under(state.drawers, :tasks) do
+      :output -> OutputDrawer.title(state.output)
+      :diagnostics -> DiagnosticsDrawer.title(state.diagnostics_drawer)
+      nil -> nil
+    end
+  end
 
   @doc "Returns the offered diagnostics only while their drawer is on screen."
   @spec diagnostics_drawer(t()) :: DiagnosticsDrawer.t() | nil
@@ -398,9 +417,9 @@ defmodule MingaEditor.Shell.Traditional.State do
   end
 
   @doc "Closes the diagnostics drawer and restores the drawer it covered."
-  @spec close_diagnostics_drawer(t()) :: t()
-  def close_diagnostics_drawer(%__MODULE__{} = state) do
-    %{close_drawer(state, :diagnostics) | diagnostics_drawer: nil}
+  @spec close_diagnostics_drawer(t(), OutputDrawer.offer() | nil) :: t()
+  def close_diagnostics_drawer(%__MODULE__{} = state, revealed_offer) do
+    %{close_drawer(state, :diagnostics, revealed_offer) | diagnostics_drawer: nil}
   end
 
   @doc "Moves the selection in the visible diagnostics drawer."
@@ -412,37 +431,31 @@ defmodule MingaEditor.Shell.Traditional.State do
     end
   end
 
-  @doc "Opens the tasks drawer with the keyboard, hiding the Messages panel beneath it when that was showing."
+  @doc "Opens the tasks drawer with keyboard focus."
   @spec open_tasks_drawer(t()) :: t()
   def open_tasks_drawer(%__MODULE__{} = state), do: open_drawer(state, :tasks)
 
   @spec open_drawer(t(), Drawers.kind()) :: t()
   defp open_drawer(state, kind) do
-    case Drawers.open(state.drawers, kind) do
-      {drawers, :messages} ->
-        %{state | drawers: drawers, bottom_panel: BottomPanel.hide(state.bottom_panel)}
-
-      {drawers, _hidden} ->
-        %{state | drawers: drawers}
-    end
+    {drawers, _hidden} = Drawers.open(state.drawers, kind)
+    %{state | drawers: drawers}
   end
 
-  @doc "Closes the tasks drawer; the Messages panel comes back when the drawer had replaced it."
-  @spec close_tasks_drawer(t()) :: t()
-  def close_tasks_drawer(%__MODULE__{} = state), do: close_drawer(state, :tasks)
+  @doc "Closes the tasks drawer and brings back the drawer it covered."
+  @spec close_tasks_drawer(t(), OutputDrawer.offer() | nil) :: t()
+  def close_tasks_drawer(%__MODULE__{} = state, revealed_offer),
+    do: close_drawer(state, :tasks, revealed_offer)
 
-  @spec close_drawer(t(), Drawers.kind()) :: t()
-  defp close_drawer(state, kind) do
-    case Drawers.close(state.drawers, kind) do
-      {drawers, :messages} ->
-        panel =
-          state.bottom_panel |> BottomPanel.show(state.bottom_panel.filter) |> BottomPanel.focus()
+  @spec close_drawer(t(), Drawers.kind(), OutputDrawer.offer() | nil) :: t()
+  defp close_drawer(state, kind, revealed_offer) do
+    {drawers, revealed} = Drawers.close(state.drawers, kind)
 
-        %{state | drawers: drawers, bottom_panel: panel}
+    output =
+      if revealed == :output,
+        do: OutputDrawer.reveal(state.output, revealed_offer),
+        else: state.output
 
-      {drawers, _revealed} ->
-        %{state | drawers: drawers}
-    end
+    %{state | drawers: drawers, output: output}
   end
 
   @doc "Gives the keyboard back to the editor while the drawer stays on screen."

@@ -31,7 +31,7 @@ type uiLayout struct {
 	body     uiRect
 	footer   uiRect
 	timeline uiRect            // persistent BEAM-authored chrome, never an overlay candidate
-	drawer   uiRect            // the tasks drawer's BEAM-reserved rows, a real split above the timeline and footer
+	drawer   uiRect            // the active drawer's BEAM-reserved rows above the timeline and footer
 	leftPane uiRect            // file tree or sidebar; zero when neither is visible
 	sidebar  *protocol.Sidebar // selected committed metadata; Observatory uses a separate placement
 }
@@ -60,7 +60,9 @@ func (m Model) computeLayout() uiLayout {
 	}
 	var drawer uiRect
 	var drawerID uint16
-	if _, visible := m.diagnosticsDrawer(); visible {
+	if m.output.Offer != 0 {
+		drawerID = surfaceIDOutputDrawer
+	} else if _, visible := m.diagnosticsDrawer(); visible {
 		drawerID = surfaceIDDiagnostics
 	} else if _, visible := m.tasksDrawer(); visible {
 		drawerID = surfaceIDTasksDrawer

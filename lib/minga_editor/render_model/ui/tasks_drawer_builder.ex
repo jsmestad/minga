@@ -2,7 +2,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @moduledoc """
   Builds the tasks drawer's semantic model (`Minga.RenderModel.UI.TasksDrawer`) from the editor's tasks and the drawer's presentation state.
 
-  Pure: the caller passes the tasks, the drawers and the wall-clock time the frame is for, so ages and retry countdowns are words the BEAM wrote.
+  Pure: the caller supplies the tasks, drawer state, covered title and frame time.
   """
 
   alias Minga.Design.Tokens
@@ -47,8 +47,6 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   ]
   @output_hints [{"r", "retry"}, {"j/k", "scroll"}, {"q", "back"}]
 
-  @hidden_names %{messages: "Messages"}
-
   # The empty state (docs/design/surfaces.md, "Tasks"; board Batch1_minga_tasks_empty): what happened, why, next steps.
   @empty_title "No one's at the table yet."
   @empty_why "Give Minga a task. Each one gets its own conversation, review and place in the modeline."
@@ -67,9 +65,10 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   @max_view_lines 5_000
   @max_line_bytes 16_384
 
-  @doc "Builds the drawer with the frame's effective keyboard focus."
-  @spec build(Tasks.t(), Drawers.t(), integer(), boolean()) :: TasksDrawer.t()
-  def build(%Tasks{} = tasks, %Drawers{} = drawers, now, focused?) when is_integer(now) do
+  @doc "Builds the drawer with the frame's effective keyboard focus and covered title."
+  @spec build(Tasks.t(), Drawers.t(), integer(), boolean(), String.t() | nil) :: TasksDrawer.t()
+  def build(%Tasks{} = tasks, %Drawers{} = drawers, now, focused?, covered_title)
+      when is_integer(now) do
     if Drawers.showing?(drawers, :tasks) do
       nodes = Tasks.tree(tasks)
       selected = selected_id(nodes, drawers.selected)
@@ -79,7 +78,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
       %TasksDrawer{
         visible?: true,
         focused?: focused?,
-        note: note(Drawers.hidden_under(drawers, :tasks)),
+        note: note(covered_title),
         counts: counts(tasks),
         rows: rows(nodes, selected, now),
         hints: if(focused?, do: hints(drawers.view, empty), else: []),
@@ -371,9 +370,9 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilder do
   defp more_lines(0), do: []
   defp more_lines(count), do: ["… #{count} more lines, in the conversation"]
 
-  @spec note(Drawers.kind() | nil) :: String.t()
+  @spec note(String.t() | nil) :: String.t()
   defp note(nil), do: ""
-  defp note(kind), do: "#{Map.fetch!(@hidden_names, kind)} hidden · q returns"
+  defp note(title) when is_binary(title), do: "#{title} hidden · q returns"
 
   @spec last_children([Tasks.node_t()]) :: MapSet.t(String.t())
   defp last_children(nodes) do

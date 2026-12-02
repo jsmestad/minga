@@ -46,7 +46,7 @@ extension GUIFrameImpact {
         case .guiStatusBar, .guiAgentChat, .guiEmptyState:
             return [.shell, .editor]
 
-        case .guiBottomPanel, .guiExtensionPanel:
+        case .guiOutputDrawer, .guiExtensionPanel:
             return [.shell, .windowOverlay]
 
         case .beginFrame, .commitFrame, .presentationOperation, .setTitle, .setWindowBg,
@@ -624,7 +624,7 @@ struct PreparedFrameTransactionBuilder {
                 trimFront: Int(trimFront), baseCount: Int(baseCount), messages: messages, child: true
             )
 
-        case .guiBottomPanel, .guiExtensionRuntime, .guiDiagnosticsDrawer:
+        case .guiOutputDrawer, .guiExtensionRuntime, .guiDiagnosticsDrawer:
             // Appends, upserts and same-offer retains depend on earlier payloads in the frame.
             stageAppending(command, weight: resourceWeight, domain: .chrome)
 
@@ -1126,7 +1126,7 @@ private extension RenderCommand {
         case .guiGutterSeparator: 24
         case .guiCursorline: 25
         case .guiGutter: 26
-        case .guiBottomPanel: 27
+        case .guiOutputDrawer: 27
         case .guiWindowContent: 28
         case .guiWindowOverlayDelta: 29
         case .guiWindowViewportDelta: 30

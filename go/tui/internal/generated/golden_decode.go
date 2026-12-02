@@ -37,9 +37,6 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 	case "GuiAgentQueueFields":
 		v, n, err := DecodeGuiAgentQueueFields(payload, 0, len(payload))
 		return v, n, err
-	case "GuiBottomPanelFields":
-		v, n, err := DecodeGuiBottomPanelFields(payload, 0, len(payload))
-		return v, n, err
 	case "GuiCompletionFields":
 		v, n, err := DecodeGuiCompletionFields(payload, 0, len(payload))
 		return v, n, err
@@ -108,6 +105,9 @@ func GoldenDecode(name string, payload []byte) (any, int, error) {
 		return v, n, err
 	case "GuiNotificationsFields":
 		v, n, err := DecodeGuiNotificationsFields(payload, 0, len(payload))
+		return v, n, err
+	case "GuiOutputDrawerFields":
+		v, n, err := DecodeGuiOutputDrawerFields(payload, 0, len(payload))
 		return v, n, err
 	case "GuiPickerEmpty":
 		v, n, err := DecodeGuiPickerEmpty(payload, 0, len(payload))

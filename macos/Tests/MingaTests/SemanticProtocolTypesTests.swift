@@ -234,18 +234,6 @@ struct SemanticProtocolTypesTests {
         let completion = Wire.CompletionItem(kind: 7, label: "when", detail: "keyword")
         #expect(completion.kind == .keyword)
 
-        let message = Wire.MessageEntry(
-            streamInstance: 3,
-            id: 4,
-            level: 9,
-            subsystem: 10,
-            timestampSecs: 0,
-            filePath: "",
-            text: "future"
-        )
-        #expect(message.level == .unknown(rawValue: 9))
-        #expect(message.subsystem == .unknown(rawValue: 10))
-
         let workspace = Wire.WorkspaceEntry(
             id: 1,
             kind: 9,

@@ -9,15 +9,9 @@ defmodule MingaEditor.FocusTreeTest do
 
   use ExUnit.Case, async: true
 
-  alias MingaEditor.BottomPanel
   alias MingaEditor.FocusTree
   alias MingaEditor.FocusTree.Node, as: TreeNode
   alias MingaEditor.Layout
-  alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Registry
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.State, as: ShellState
-  alias MingaEditor.VimState
 
   defp single_window_layout do
     %Layout{
@@ -175,23 +169,14 @@ defmodule MingaEditor.FocusTreeTest do
     end
   end
 
-  describe "bottom panel" do
-    test "visible bottom panel is a focusable frontmost hit target" do
-      state = %MingaEditor.State{
-        frontend: %MingaEditor.State.Frontend{port_manager: self()},
-        workspace: %SessionState{editing: VimState.new()},
-        render: %MingaEditor.State.Render{layout: single_window_layout()},
-        shell_runtime:
-          Runtime.new(
-            Registry.get(:traditional),
-            %ShellState{bottom_panel: %BottomPanel{visible: true, height_percent: 25}}
-          )
-      }
+  describe "output drawer" do
+    test "the placed output drawer is a focusable semantic hit target" do
+      layout = %{single_window_layout() | output_drawer: {18, 0, 80, 4}}
 
-      tree = FocusTree.from_state(state)
+      tree = FocusTree.from_layout(layout)
       hit = FocusTree.hit_test(tree, 20, 10)
 
-      assert hit.content_type == :bottom_panel
+      assert hit.content_type == :output_drawer
       assert hit.focusable?
     end
   end

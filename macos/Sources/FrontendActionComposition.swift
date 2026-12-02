@@ -116,12 +116,8 @@ nonisolated public enum FrontendActionComposition {
         }
     }
 
-    public static func outbound(_ action: BottomPanelView.Action) -> OutboundAction {
-        switch action {
-        case .dismiss: .panelDismiss
-        case .resize(let heightPercent): .panelResize(heightPercent: heightPercent)
-        case .openFile(let path): .openFile(path: path)
-        }
+    public static func outbound(_ action: OutputDrawerView.Action) -> OutboundAction {
+        .outputDrawerAction(offer: action.offer, streamInstance: action.streamInstance, intent: action.intent)
     }
 
     public static func outbound(_ action: TasksDrawerView.Action) -> OutboundAction {

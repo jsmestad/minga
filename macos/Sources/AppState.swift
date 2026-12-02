@@ -43,13 +43,7 @@ final class AppState {
             nil
         }
         editorWindowFrame = stateDirectory.map(ProfileEditorWindowFrame.init(stateDirectory:))
-        let storage: BottomPanelState.HeightStorage
-        if let stateDirectory {
-            storage = .file(stateDirectory.appendingPathComponent("macos-bottom-panel-height"))
-        } else {
-            storage = applicationEnvironment == nil || usesDevelopmentProfile ? .transient : .applicationPreferences
-        }
-        gui = GUIState(bottomPanelState: BottomPanelState(heightStorage: storage))
+        gui = GUIState()
     }
 }
 

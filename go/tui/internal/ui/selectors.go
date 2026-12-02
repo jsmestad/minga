@@ -172,15 +172,6 @@ func (m Model) notifications() (protocol.Notifications, bool) {
 	return protocol.Notifications{}, false
 }
 
-func (m Model) bottomPanel() (protocol.BottomPanel, bool) {
-	for _, payload := range m.chrome {
-		if payload.Bottom.Visible {
-			return payload.Bottom, true
-		}
-	}
-	return protocol.BottomPanel{}, false
-}
-
 func (m Model) extensionPanel() (protocol.ExtensionPanel, bool) {
 	for _, payload := range m.chrome {
 		if len(payload.Extensions.Panels) > 0 {

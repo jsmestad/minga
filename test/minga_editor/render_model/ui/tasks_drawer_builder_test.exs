@@ -1,7 +1,5 @@
 defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
-  @moduledoc """
-  The drawer's text comes from goals, previews and provider errors, so its size is not the drawer's to choose. The builder bounds it in words the user can read, and the encoder never meets a field it cannot carry.
-  """
+  @moduledoc "Keeps task text within display and wire bounds without losing the truncation reason."
 
   use ExUnit.Case, async: true
 
@@ -63,7 +61,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
     {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
     [row_id] = TasksDrawerBuilder.row_ids(tasks)
 
-    list = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true)
+    list = TasksDrawerBuilder.build(tasks, Drawers.select(drawers, row_id), 1, true, nil)
     assert [%{title: title, detail: [detail]}] = list.rows
     assert String.length(title) == 400
     assert String.length(detail) <= 400
@@ -74,7 +72,7 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
     assert Enum.at(lines, 5_000) =~ "more lines"
     assert Enum.at(lines, 5_001) == nil
 
-    diff = TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:diff, row_id}), 1, true)
+    diff = TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:diff, row_id}), 1, true, nil)
     assert diff.view_lines == lines
     assert is_binary(TasksDrawerEncoder.encode_command(diff))
   end
@@ -111,7 +109,9 @@ defmodule MingaEditor.RenderModel.UI.TasksDrawerBuilderTest do
 
     {drawers, _hidden} = Drawers.open(%Drawers{}, :tasks)
     [row_id] = TasksDrawerBuilder.row_ids(tasks)
-    output = TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:output, row_id}), 3, true)
+
+    output =
+      TasksDrawerBuilder.build(tasks, Drawers.show(drawers, {:output, row_id}), 3, true, nil)
 
     assert Enum.all?(output.view_lines, &(byte_size(&1) <= 16_384 + 3))
     assert is_binary(TasksDrawerEncoder.encode_command(output))

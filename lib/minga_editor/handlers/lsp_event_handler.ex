@@ -14,6 +14,7 @@ defmodule MingaEditor.Handlers.LspEventHandler do
   alias MingaEditor.CompletionHandling
   alias MingaEditor.CompletionTrigger
   alias MingaEditor.Commands.BufferManagement
+  alias MingaEditor.MessageLog
   alias MingaEditor.LSP.FormatLifecycle
   alias MingaEditor.LspActions
   alias MingaEditor.SemanticTokenSync
@@ -168,6 +169,16 @@ defmodule MingaEditor.Handlers.LspEventHandler do
         operation.version,
         operation.encoding
       )
+
+    state =
+      case terminal do
+        {:committed, _version} ->
+          label = if operation.continuation, do: "Format on save", else: "Formatted (LSP)"
+          MessageLog.record_file(state, label, operation.file_path)
+
+        _other ->
+          state
+      end
 
     continue_format_save(state, operation.continuation, terminal)
   end

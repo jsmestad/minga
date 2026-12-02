@@ -69,8 +69,6 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 		chrome.Overlay, chrome.Summary, chrome.Bytes = decodeExtensionOverlay(payload)
 	case generated.OPGuiNotifications:
 		chrome.Notifications, chrome.Summary, chrome.Bytes = decodeNotifications(payload)
-	case generated.OPGuiBottomPanel:
-		chrome.Bottom, chrome.Summary, chrome.Bytes = decodeBottomPanel(payload)
 	case generated.OPGuiExtensionPanel:
 		chrome.Extensions, chrome.Summary, chrome.Bytes = decodeExtensionPanel(payload)
 	case generated.OPGuiSidebars:
@@ -160,6 +158,12 @@ func decodeChrome(payload []byte) (ChromePayload, bool, error) {
 			last = row.ID
 		}
 		chrome.DiagnosticsDrawer, chrome.Summary, chrome.Bytes = drawer, "diagnostics drawer", size
+	case generated.OPGuiOutputDrawer:
+		drawer, size, err := decodeOutputDrawer(payload)
+		if err != nil {
+			return ChromePayload{}, true, err
+		}
+		chrome.OutputDrawer, chrome.Summary, chrome.Bytes = drawer, "output drawer", size
 	case generated.OPGuiGutterSep:
 		chrome.Gutter, chrome.Summary, chrome.Bytes = decodeGutterSeparator(payload)
 	case generated.OPGuiCursorline:

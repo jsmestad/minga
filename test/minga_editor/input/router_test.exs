@@ -4,7 +4,7 @@ defmodule MingaEditor.Input.RouterTest do
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Test.InputRouterMouseProbe
   alias Minga.Test.RecordingFrontend
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.FocusTree
   alias MingaEditor.FocusTree.Node, as: FocusNode
@@ -127,7 +127,7 @@ defmodule MingaEditor.Input.RouterTest do
     })
   end
 
-  defp bottom_panel_tree do
+  defp output_drawer_tree do
     FocusTree.link_tree(%FocusNode{
       id: :viewport,
       content_type: :viewport,
@@ -137,9 +137,8 @@ defmodule MingaEditor.Input.RouterTest do
           handler: InputRouterMouseProbe,
           ref: :editor
         ),
-        FocusNode.new(:bottom_panel, {7, 0, 20, 3},
-          handler: MingaEditor.Input.BottomPanel,
-          scrollable?: true,
+        FocusNode.new(:output_drawer, {7, 0, 20, 3},
+          handler: MingaEditor.Input.OverlaySink,
           focusable?: true
         )
       ]
@@ -266,87 +265,18 @@ defmodule MingaEditor.Input.RouterTest do
       assert elem(cursor, 0) == 0
     end
 
-    test "focused bottom panel handles Vim normal q" do
-      state =
-        then(base_state(), fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_bottom_panel(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %BottomPanel{
-                visible: true,
-                focused: true
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      new_state = Router.dispatch(state, ?q, 0)
-
-      refute new_state.shell_runtime.state.bottom_panel.visible
-    end
-
-    test "focused bottom panel handles CUA Escape" do
-      state =
-        then(base_state(editing_model: :cua), fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_bottom_panel(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %BottomPanel{
-                visible: true,
-                focused: true
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
-      new_state = Router.dispatch(state, 27, 0)
-
-      refute new_state.shell_runtime.state.bottom_panel.visible
-    end
-
-    test "focused bottom panel consumes CUA q without closing or editing the buffer" do
-      state =
-        then(base_state(editing_model: :cua), fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_bottom_panel(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %BottomPanel{
-                visible: true,
-                focused: true
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
+    test "focused output handles Vim q without editing the background buffer" do
+      state = OutputDrawerWorkflow.open(base_state(), :messages)
       before_content = BufferProcess.content(state.workspace.buffers.active)
       new_state = Router.dispatch(state, ?q, 0)
 
-      assert new_state.shell_runtime.state.bottom_panel.visible
+      assert OutputDrawerWorkflow.target(new_state) == nil
       assert BufferProcess.content(new_state.workspace.buffers.active) == before_content
+    end
+
+    test "focused output handles CUA Escape" do
+      state = OutputDrawerWorkflow.open(base_state(editing_model: :cua), :messages)
+      assert state |> Router.dispatch(27, 0) |> OutputDrawerWorkflow.target() == nil
     end
   end
 
@@ -472,32 +402,11 @@ defmodule MingaEditor.Input.RouterTest do
       refute_receive {:mouse_probe, :buffer_content, :editor}, 20
     end
 
-    test "clicking the bottom panel focuses it instead of the underlying editor" do
-      state = state_with_focus_tree(bottom_panel_tree())
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_bottom_panel(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %BottomPanel{
-                visible: true
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
-
+    test "a raw output click stops at the drawer; only semantic actions select rows" do
+      state = state_with_focus_tree(output_drawer_tree())
       new_state = Router.dispatch_mouse(state, 8, 10, :left, 0, :press, 1)
 
-      assert BottomPanel.focused?(new_state.shell_runtime.state.bottom_panel)
+      assert new_state.workspace.windows.active == state.workspace.windows.active
       refute_receive {:mouse_probe, :buffer_content, :editor}, 20
     end
 
@@ -528,32 +437,11 @@ defmodule MingaEditor.Input.RouterTest do
 
     test "handled mouse actions preserve an ordinary notice" do
       state = base_state() |> NoticeWorkflow.publish("keep me")
-      render = Render.cache_layout(state.render, state.render.layout, bottom_panel_tree())
+      render = Render.cache_layout(state.render, state.render.layout, output_drawer_tree())
       state = %{state | render: render}
-
-      state =
-        then(state, fn root ->
-          shell_state =
-            MingaEditor.Shell.Traditional.State.install_bottom_panel(
-              MingaEditor.Shell.Runtime.state(root.shell_runtime),
-              %BottomPanel{
-                visible: true
-              }
-            )
-
-          %{
-            root
-            | shell_runtime:
-                MingaEditor.Shell.Runtime.install_traditional_state(
-                  root.shell_runtime,
-                  shell_state
-                )
-          }
-        end)
 
       new_state = Router.dispatch_mouse(state, 8, 10, :left, 0, :press, 1)
 
-      assert BottomPanel.focused?(new_state.shell_runtime.state.bottom_panel)
       assert new_state.shell_runtime.state.notice == state.shell_runtime.state.notice
     end
   end

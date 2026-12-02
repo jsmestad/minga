@@ -11,15 +11,10 @@ defmodule MingaEditor.Layout.SurfaceRegistryTest do
 
   use ExUnit.Case, async: true
 
-  alias MingaEditor.BottomPanel
   alias MingaEditor.FocusTree
   alias MingaEditor.Layout
   alias MingaEditor.Layout.SurfaceRegistry
   alias MingaEditor.Layout.SurfaceRegistry.Placement
-  alias MingaEditor.Session.State, as: SessionState
-  alias MingaEditor.Shell.Runtime
-  alias MingaEditor.Shell.Traditional.State, as: ShellState
-  alias MingaEditor.VimState
 
   defp single_window_layout do
     %Layout{
@@ -224,23 +219,14 @@ defmodule MingaEditor.Layout.SurfaceRegistryTest do
   # ── Scope honesty: single active overlay only ───────────────────────────────
 
   describe "single active overlay (AC-4)" do
-    test "with a bottom panel visible, the panel is placed as floating chrome above the editor" do
-      state = %MingaEditor.State{
-        frontend: %MingaEditor.State.Frontend{port_manager: self()},
-        workspace: %SessionState{editing: VimState.new()},
-        render: %MingaEditor.State.Render{layout: single_window_layout()},
-        shell_runtime:
-          Runtime.new(
-            Runtime.default_entry(),
-            %ShellState{bottom_panel: %BottomPanel{visible: true, height_percent: 25}}
-          )
-      }
+    test "output is placed at its drawer rectangle above the editor in z order" do
+      layout = %{single_window_layout() | output_drawer: {18, 0, 80, 4}}
+      by_id = Map.new(placements_from_layout(layout), &{&1.surface_id, &1})
 
-      placements = SurfaceRegistry.placements(state)
-      by_id = Map.new(placements, &{&1.surface_id, &1})
-
-      assert panel = by_id[:bottom_panel]
-      assert panel.z > by_id[:editor_area].z
+      assert drawer = by_id[:output_drawer]
+      assert drawer.rect == layout.output_drawer
+      assert drawer.z > by_id[:editor_area].z
+      assert SurfaceRegistry.surface_id_u16(:output_drawer) == 12
     end
 
     test "no modal active: no overlay surfaces are placed" do
@@ -265,7 +251,7 @@ defmodule MingaEditor.Layout.SurfaceRegistryTest do
         agent_panel: 9,
         status_bar: 10,
         minibuffer: 11,
-        bottom_panel: 12,
+        output_drawer: 12,
         picker_backdrop: 13,
         picker: 14,
         completion_backdrop: 15,

@@ -250,6 +250,17 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
     end)
   end
 
+  test "distinguishes the shell output drawer from the renderer lease output" do
+    """
+    defmodule MingaEditor.ForeignOutputWriter do
+      def pin(editor), do: %{editor.shell_runtime.state.output | follow: false}
+      def acknowledge(lease, caches), do: %{lease.output | caches: caches}
+    end
+    """
+    |> check()
+    |> assert_issue(fn issue -> assert issue.trigger == "MingaEditor.OutputDrawer" end)
+  end
+
   test "does not infer an owned type from an unknown variable" do
     """
     defmodule MingaEditor.UnknownValue do
@@ -922,7 +933,7 @@ defmodule Minga.Credo.EditorStateOwnershipCheckTest do
       "MingaEditor.State.Tab",
       "MingaEditor.State.Tab.Context",
       "MingaEditor.State.Workspace",
-      "MingaEditor.BottomPanel",
+      "MingaEditor.OutputDrawer",
       "MingaEditor.State.ModalOverlay",
       "MingaEditor.State.ModalOverlay.Picker",
       "MingaEditor.State.ModalOverlay.Prompt",

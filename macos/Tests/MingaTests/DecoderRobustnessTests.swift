@@ -196,15 +196,9 @@ struct DecoderTruncatedGUIChromeTests {
         }
     }
 
-    @Test("gui_bottom_panel visible but truncated tabs")
-    func truncatedBottomPanel() {
-        var data = Data([OP_GUI_BOTTOM_PANEL])
-        data.append(1) // visible
-        data.append(0) // activeTabIndex
-        data.append(30) // heightPercent
-        data.append(0) // filterPreset
-        data.append(3) // tabCount=3
-        // No tab data
+    @Test("gui_output_drawer fails closed on a truncated len32 envelope")
+    func truncatedOutputDrawer() {
+        let data = Data([OP_GUI_OUTPUT_DRAWER, 0, 0, 0, 44, 0])
 
         #expect(throws: ProtocolDecodeError.self) {
             try decodeCommand(data: data, offset: 0)
@@ -546,7 +540,6 @@ struct DecoderEdgeCaseTests {
             (Data([OP_GUI_PICKER, 0]), "picker"),
             (Data([OP_GUI_PICKER_PREVIEW, 0]), "picker_preview"),
             (Data([OP_GUI_AGENT_CHAT, 0]), "agent_chat"),
-            (Data([OP_GUI_BOTTOM_PANEL, 0]), "bottom_panel"),
         ]
 
         for (payload, name) in hiddenPayloads {

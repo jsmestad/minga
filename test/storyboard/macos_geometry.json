@@ -53,6 +53,9 @@
           "rows": 31,
           "prompt": {"cols": 177, "rows": 8}
         },
+        "output_drawer": {
+          "rows": 34
+        },
         "tasks_drawer+minibuffer": {
           "rows": 28
         }

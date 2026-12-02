@@ -124,7 +124,7 @@ struct ProtocolDecoderTests {
         #expect(PROTOCOL_VERSION >= 30, "Hover and launchpad owners require the v30 handshake")
         #expect(OP_GUI_FOCUS_OWNER == 0xAA)
         for responder in UInt8(0)...3 {
-            for surface in UInt8(0)...Wire.FocusOwner.diagnosticsSurface
+            for surface in UInt8(0)...Wire.FocusOwner.outputSurface
                 where surface < Wire.FocusOwner.actMenuSurface || responder == 0 {
                 var packet = Data([0xFF, OP_GUI_FOCUS_OWNER, 0, 10, responder, surface])
                 appendWireU32(&packet, 0xA1B2_C3D4)
@@ -164,7 +164,7 @@ struct ProtocolDecoderTests {
                 _ = try decodeCommand(data: Data(complete.prefix(count)), offset: 0)
             }
         }
-        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 18), (1, 16), (2, 17), (255, 255)]
+        let invalidValues: [(UInt8, UInt8)] = [(4, 0), (0, 19), (1, 16), (2, 17), (3, 18), (255, 255)]
         for (responder, surface) in invalidValues {
             var packet = complete
             packet[3] = responder

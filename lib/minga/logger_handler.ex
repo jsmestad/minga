@@ -196,7 +196,9 @@ defmodule Minga.LoggerHandler do
     if has_subscribers?() do
       Minga.Events.broadcast(:log_message, %Minga.Events.LogMessageEvent{
         text: text,
-        level: event_level(level)
+        level: event_level(level),
+        subsystem: Map.get(meta, :minga_subsystem),
+        stored_by: Map.get(meta, :minga_stored_by)
       })
     else
       buffer_message(text, level)

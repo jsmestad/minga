@@ -17,6 +17,7 @@ defmodule MingaEditor.Effects.ExternalFormat do
   alias MingaEditor.Effect.Request
   alias MingaEditor.Effects.ExternalFormatResult
   alias MingaEditor.Effects.Feedback, as: EffectFeedback
+  alias MingaEditor.MessageLog
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Operation
   @enforce_keys [:buffer, :formatter]
@@ -67,8 +68,8 @@ defmodule MingaEditor.Effects.ExternalFormat do
   @impl true
   @spec run(t()) :: {:ok, ExternalFormatResult.t()} | {:error, term()}
   def run(%__MODULE__{buffer: buffer, formatter: formatter, directory: directory}) do
-    {content, version} = Buffer.content_with_version(buffer)
-    file_name = (Buffer.file_path(buffer) || "scratch") |> Path.basename()
+    {path, content, _cursor, version} = Buffer.file_observation(buffer)
+    file_name = Path.basename(path || "scratch")
 
     # The formatter acts on the project, so it runs in the open project's root.
     case Minga.Editing.format(content, formatter, directory) do
@@ -79,7 +80,8 @@ defmodule MingaEditor.Effects.ExternalFormat do
            version,
            formatted.content,
            file_name,
-           formatted.diagnostics
+           formatted.diagnostics,
+           path
          )}
 
       {:error, reason} ->
@@ -165,7 +167,10 @@ defmodule MingaEditor.Effects.ExternalFormat do
 
     with :ok <- admit_worker_result(outcome.request.effect.continuation, result),
          {:ok, committed_version} <- replace_if_current(result) do
-      Minga.Log.info(:editor, "Formatted: #{result.file_name}")
+      operation = if outcome.request.effect.continuation, do: "Format on save", else: "Formatted"
+
+      state =
+        MessageLog.log_file(state, operation, "Formatted: #{result.file_name}", result.file_path)
 
       terminalize(
         EffectFeedback.finished(

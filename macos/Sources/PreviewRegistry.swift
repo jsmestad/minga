@@ -116,12 +116,12 @@ enum PreviewRegistry {
             notificationPreview()
         case "NotificationStack":
             notificationStackPreview()
-        case "BottomPanelView":
-            bottomPanelPreview()
-        case "MessagesContentView":
-            messagesContentPreview()
-        case "BottomPanelEmpty":
-            bottomPanelEmptyPreview()
+        case "OutputDrawer":
+            outputDrawerPreview(title: "Messages")
+        case "OutputDrawerEmpty":
+            outputDrawerPreview(title: "Messages", empty: true)
+        case "OutputDrawerNarrow":
+            outputDrawerPreview(title: "Messages", narrow: true)
         case "SettingsView":
             settingsPreview()
         case "ObservatoryView":
@@ -164,8 +164,8 @@ enum PreviewRegistry {
             hoverEditorPreview()
         case "SignatureHelpEditorView":
             signatureHelpEditorPreview()
-        case "BottomPanelDiagnostics":
-            bottomPanelDiagnosticsPreview()
+        case "OutputDrawerWarnings":
+            outputDrawerPreview(title: "Warnings")
         case "NotificationOverflow":
             notificationOverflowPreview()
         case "FileTreeRename":

@@ -60,6 +60,7 @@ defmodule MingaEditor do
   alias MingaEditor.Viewport
 
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.MessageLog
   alias MingaEditor.Handlers.EventDispatcher
   alias MingaEditor.Handlers.FileEventHandler
   alias MingaEditor.Handlers.GuiActionHandler
@@ -545,7 +546,7 @@ defmodule MingaEditor do
     result = Buffer.save(buf)
 
     if result == :ok do
-      Log.info(:editor, "Saved: #{Commands.Helpers.buffer_display_name(buf)}")
+      Log.info_recorded(:editor, "Saved: #{Commands.Helpers.buffer_display_name(buf)}")
     end
 
     new_state = Renderer.render_or_async(state)
@@ -1019,8 +1020,19 @@ defmodule MingaEditor do
   # ── File watcher notification ──
   def handle_info({:file_changed_on_disk, path} = msg, state) do
     new_state = FileWatcherHelpers.handle_file_change(state, path)
-    Log.info(:editor, "External change detected: #{path}")
-    {:noreply, FileEventHandler.dispatch(new_state, msg)}
+    expanded = Path.expand(path)
+    source = if BufferRegistry.find_buffer_by_path(state, expanded), do: expanded
+
+    new_state =
+      MessageLog.log_file(
+        new_state,
+        "External change detected",
+        "External change detected: #{path}",
+        source
+      )
+
+    new_state = FileEventHandler.dispatch(new_state, msg)
+    {:noreply, if(source, do: schedule_render(new_state, 16), else: new_state)}
   end
 
   def handle_info(

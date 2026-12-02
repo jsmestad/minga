@@ -54,8 +54,8 @@ Press `SPC` in Normal mode. These sequences also work from the agent view, the f
 | `SPC b X` | Close the buffer and drop unsaved changes |
 | `SPC b D` | Close the other buffers |
 | `SPC b K` | Close all buffers |
-| `SPC b m` | Open `*Messages*`, the editor's log |
-| `SPC b W` | Open the warnings log |
+| `SPC b m` | Focus Messages to read editor output |
+| `SPC b W` | Focus Warnings to read warnings and errors |
 | `SPC b l` | Set the buffer's language |
 
 Help pages open below the current pane. Press `q`, `Esc`, or `SPC b d` in Help to return to the pane you opened it from.
@@ -207,7 +207,6 @@ Click a **Started** row in the parent conversation to inspect that child. From t
 | `SPC t l` | Cycle line number styles |
 | `SPC t w` | Word wrap |
 | `SPC t i` | Invisible characters |
-| `SPC t p` | Bottom panel |
 
 **Help (`SPC h`) and Quit (`SPC q`)**
 
@@ -520,7 +519,21 @@ You are here after `SPC a a`, or after clicking the modeline's needs-you segment
 
 Click a row to select it and give the drawer the keyboard, or click an action on a row to run it on that task. A click on the drawer's empty space gives it the keyboard without moving the selection. An answer in the drawer and an answer in the conversation are the same answer: whichever comes second says "Already answered in Minga".
 
-One drawer shows at a time. Opening the tasks drawer while `*Messages*` is open hides Messages, and the drawer's header says "Messages hidden · q returns"; `q` brings Messages back.
+One drawer shows at a time. Opening Tasks while Messages is open covers Messages. Press `q` in Tasks to return to Messages.
+
+## In Messages or Warnings
+
+Press `SPC b m` to read recent editor output. Press `SPC b W` or run `:warnings` to see only warnings and errors. Both open the same drawer. New output follows the last matching row but never opens the drawer on its own.
+
+| Keys | Action |
+|------|--------|
+| `j` / `k` or the arrows | Move between matching messages |
+| `↩` | Visit the selected message's source, when it has one |
+| `/` | Search the message text |
+| `l` / `s` | Choose which severity levels or subsystems to show |
+| `r` | Restore this view's default filters |
+| `H` / `G` | Hold your reading position or follow the latest matching message |
+| `q` | Return to the pane or drawer you were using |
 
 ## In a list or picker
 

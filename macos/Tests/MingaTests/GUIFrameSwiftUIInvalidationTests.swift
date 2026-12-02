@@ -145,7 +145,7 @@ private struct ProductionFrameProbe: View {
 
 private enum ObservationOwnerProbePoint: CaseIterable {
     case shellChrome
-    case bottomPanel
+    case outputDrawer
     case sidebar
     case editorOverlay
     case windowOverlay
@@ -153,7 +153,6 @@ private enum ObservationOwnerProbePoint: CaseIterable {
     case extensionOverlay
     case extensionRuntime
     case gitStatus
-    case messages
     case feedbackPending
     case feedbackSpinner
 }
@@ -243,7 +242,7 @@ private struct ObservationOwnerProbe<Owner: AnyObject>: View {
 
 private struct ObservationOwnerProbeMatrix: View {
     let statusBar: StatusBarState
-    let bottomPanel: BottomPanelState
+    let outputDrawer: OutputDrawerState
     let sidebar: SidebarHostState
     let completion: CompletionState
     let picker: PickerState
@@ -251,14 +250,15 @@ private struct ObservationOwnerProbeMatrix: View {
     let extensionOverlay: ExtensionOverlayState
     let extensionRuntime: FrontendExtensionRuntimeRegistry
     let gitStatus: GitStatusState
-    let messages: MessagesContentState
     let feedback: FeedbackState
     let recorder: ObservationOwnerProbeRecorder
 
     var body: some View {
         VStack {
             ObservationOwnerProbe(point: .shellChrome, owner: statusBar, materialize: { $0.message }, recorder: recorder)
-            ObservationOwnerProbe(point: .bottomPanel, owner: bottomPanel, materialize: { "\($0.userHeight)" }, recorder: recorder)
+            ObservationOwnerProbe(point: .outputDrawer, owner: outputDrawer, materialize: {
+                "\($0.presentation?.heightPercent ?? 0)|\($0.rows.last?.text ?? "")|\($0.presentation?.follow == true)"
+            }, recorder: recorder)
             ObservationOwnerProbe(point: .sidebar, owner: sidebar, materialize: { $0.activeId }, recorder: recorder)
             ObservationOwnerProbe(point: .editorOverlay, owner: completion, materialize: { $0.content?.items.first?.label ?? "" }, recorder: recorder)
             ObservationOwnerProbe(point: .windowOverlay, owner: picker, materialize: { $0.items.first?.label ?? "" }, recorder: recorder)
@@ -266,9 +266,6 @@ private struct ObservationOwnerProbeMatrix: View {
             ObservationOwnerProbe(point: .extensionOverlay, owner: extensionOverlay, materialize: { $0.entries.first?.content ?? "" }, recorder: recorder)
             ObservationOwnerProbe(point: .extensionRuntime, owner: extensionRuntime, materialize: { $0.activeExtensionIDs.joined(separator: ",") }, recorder: recorder)
             ObservationOwnerProbe(point: .gitStatus, owner: gitStatus, materialize: { "\($0.snapshot.branchName)|\($0.snapshot.totalCount)" }, recorder: recorder)
-            ObservationOwnerProbe(point: .messages, owner: messages, materialize: {
-                "\($0.filteredEntries.last?.text ?? "")|\($0.isAutoScrolling)|\($0.hasNewEntries)"
-            }, recorder: recorder)
             ObservationOwnerProbe(point: .feedbackPending, owner: feedback, materialize: { String($0.isPending) }, recorder: recorder)
             ObservationOwnerProbe(point: .feedbackSpinner, owner: feedback, materialize: { String($0.showingSpinner) }, recorder: recorder)
         }
@@ -671,7 +668,7 @@ struct GUIFrameSwiftUIInvalidationTests {
     )
     func directObservationUpdatesPresentationOwnerMatrix() async throws {
         let statusBar = StatusBarState()
-        let bottomPanel = BottomPanelState()
+        let outputDrawer = OutputDrawerState()
         let sidebar = SidebarHostState()
         let completion = CompletionState()
         let picker = PickerState()
@@ -679,14 +676,13 @@ struct GUIFrameSwiftUIInvalidationTests {
         let extensionOverlay = ExtensionOverlayState()
         let extensionRuntime = FrontendExtensionRuntimeRegistry()
         let gitStatus = GitStatusState()
-        let messages = MessagesContentState()
         let feedback = FeedbackState()
         defer { feedback.cancel() }
 
         let recorder = ObservationOwnerProbeRecorder()
         let root = ObservationOwnerProbeMatrix(
             statusBar: statusBar,
-            bottomPanel: bottomPanel,
+            outputDrawer: outputDrawer,
             sidebar: sidebar,
             completion: completion,
             picker: picker,
@@ -694,7 +690,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             extensionOverlay: extensionOverlay,
             extensionRuntime: extensionRuntime,
             gitStatus: gitStatus,
-            messages: messages,
             feedback: feedback,
             recorder: recorder
         )
@@ -704,7 +699,7 @@ struct GUIFrameSwiftUIInvalidationTests {
 
         let initialValues: [ObservationOwnerProbePoint: String] = [
             .shellChrome: "",
-            .bottomPanel: "\(bottomPanel.userHeight)",
+            .outputDrawer: "0||false",
             .sidebar: "file_tree",
             .editorOverlay: "",
             .windowOverlay: "",
@@ -712,7 +707,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             .extensionOverlay: "",
             .extensionRuntime: "",
             .gitStatus: "|0",
-            .messages: "|true|false",
             .feedbackPending: "false",
             .feedbackSpinner: "false",
         ]
@@ -723,9 +717,8 @@ struct GUIFrameSwiftUIInvalidationTests {
         await expectOnlyOwnerProbeUpdate(.shellChrome, value: "Formatting…", recorder: recorder) {
             statusBar.update(from: Self.statusBarUpdate(message: "Formatting…"))
         }
-        let nextBottomPanelHeight: CGFloat = bottomPanel.userHeight == 321 ? 322 : 321
-        await expectOnlyOwnerProbeUpdate(.bottomPanel, value: "\(nextBottomPanelHeight)", recorder: recorder) {
-            bottomPanel.userHeight = nextBottomPanelHeight
+        await expectOnlyOwnerProbeUpdate(.outputDrawer, value: "40||true", recorder: recorder) {
+            outputDrawer.update(OutputDrawerFixture.update(height: 40))
         }
         await expectOnlyOwnerProbeUpdate(.sidebar, value: "git_status", recorder: recorder) {
             sidebar.update(activeId: "git_status", sidebars: [Self.sidebarMetadata(id: "git_status", kind: "git_status")])
@@ -779,19 +772,11 @@ struct GUIFrameSwiftUIInvalidationTests {
                 commitTargetID: 101
             )
         }
-        await expectOnlyOwnerProbeUpdate(.messages, value: "message-entry|false|true", recorder: recorder) {
-            messages.scrolledUp()
-            messages.appendEntries([
-                Wire.MessageEntry(
-                    streamInstance: 1,
-                    id: 1,
-                    level: 1,
-                    subsystem: 0,
-                    timestampSecs: 0,
-                    filePath: "",
-                    text: "message-entry"
-                ),
-            ])
+        await expectOnlyOwnerProbeUpdate(.outputDrawer, value: "40|message-entry|false", recorder: recorder) {
+            outputDrawer.update(OutputDrawerFixture.update(
+                selected: 1, follow: false, height: 40, replace: false,
+                rows: [OutputDrawerFixture.row(1, text: "message-entry")]
+            ))
         }
         let feedbackBaseline = recorder.updateCounts()
         feedback.update(message: "Formatting…")
@@ -922,7 +907,7 @@ struct GUIFrameSwiftUIInvalidationTests {
             .deletingLastPathComponent()
         let owners: [(name: String, path: String, ignored: Set<String>)] = [
             ("AgentChatState", "Sources/Views/Agent/AgentChatState.swift", []),
-            ("BottomPanelState", "Sources/Views/EditorChrome/BottomPanelState.swift", []),
+            ("OutputDrawerState", "Sources/Views/EditorChrome/OutputDrawerState.swift", []),
             ("EmptyStateState", "Sources/Views/EditorChrome/EmptyStateState.swift", []),
             ("SearchState", "Sources/Views/EditorChrome/SearchState.swift", []),
             ("StatusBarState", "Sources/Views/EditorChrome/StatusBarState.swift", [
@@ -959,7 +944,6 @@ struct GUIFrameSwiftUIInvalidationTests {
             ("NotificationCenterState", "Sources/Views/Overlays/NotificationCenterState.swift", []),
             ("ProtocolErrorState", "Sources/Views/Overlays/ProtocolErrorState.swift", []),
             ("ResyncState", "Sources/Views/Overlays/ResyncState.swift", []),
-            ("MessagesContentState", "Sources/Views/Overlays/MessagesContentState.swift", []),
             ("ExtensionOverlayState", "Sources/Views/Extensions/ExtensionOverlayState.swift", []),
             ("ExtensionPanelState", "Sources/Views/Extensions/ExtensionPanelState.swift", []),
             ("FeedbackState", "Sources/Views/EditorChrome/FeedbackState.swift", [

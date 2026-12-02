@@ -7,6 +7,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
 
   alias Minga.Buffer
   alias Minga.Buffer.UndoHistory
+  alias MingaEditor.MessageLog
   alias Minga.Project.FileRef
   alias Minga.Project.Root
   alias Minga.Project.WorkspaceSnapshot
@@ -605,14 +606,21 @@ defmodule MingaEditor.Handlers.BufferRegistry do
     state = %{state | workspace: workspace}
 
     state = MingaEditor.Handlers.BufferRegistry.monitor_buffer(state, buffer_pid)
-    Minga.Log.info(:editor, "Opened (agent): #{file_path}")
-    state
+
+    MessageLog.log_file(
+      state,
+      "Opened (agent)",
+      "Opened (agent): #{file_path}",
+      Buffer.file_path(buffer_pid)
+    )
   end
 
   @spec register_buffer(state(), pid(), String.t(), keyword()) :: state()
   def register_buffer(state, buffer_pid, file_path, opts \\ []) do
     state = Commands.add_buffer(state, buffer_pid)
-    Minga.Log.info(:editor, "Opened: #{file_path}")
+
+    state =
+      MessageLog.log_file(state, "Opened", "Opened: #{file_path}", Buffer.file_path(buffer_pid))
 
     if state.frontend.backend != :headless and Keyword.get(opts, :schedule_lsp_refresh?, true) do
       Process.send_after(self(), :request_code_lens_and_inlay_hints, 800)
@@ -1041,8 +1049,14 @@ defmodule MingaEditor.Handlers.BufferRegistry do
   @spec open_new_path_buffer(state(), String.t(), term(), keyword()) :: open_or_activate_result()
   defp open_new_path_buffer(state, abs_path, options_server, start_opts) do
     case Commands.start_buffer(abs_path, options_server, start_opts) do
-      {:ok, pid} -> {:ok, add_buffer(state, pid), pid, :opened}
-      {:error, reason} -> {:error, reason}
+      {:ok, pid} ->
+        opened =
+          state |> add_buffer(pid) |> MessageLog.record_file("Opened", Buffer.file_path(pid))
+
+        {:ok, opened, pid, :opened}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

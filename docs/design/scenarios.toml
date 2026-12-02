@@ -326,8 +326,9 @@ exits = [
   { key = "SPC ,", click = "title bar file name", to = "files.switcher" },
   { key = "SPC SPC", click = "", to = "files.project_find" },
   { key = "SPC o p", click = "mode pill › Open › File tree (macOS: also the menu bar)", to = "files.tree" },
-  { key = "SPC b m", click = "mode pill › Buffers › *Messages* (macOS: also the menu bar)", to = "files.messages" },
-  { key = "SPC b W", click = "mode pill › Buffers › Warnings (macOS: also the menu bar)", to = "files.warnings" },
+  { key = "SPC b m", click = "mode pill › Buffers › View messages (macOS: also the menu bar)", to = "files.messages" },
+  { key = "SPC b W", click = "mode pill › Buffers › View warnings (macOS: also the menu bar)", to = "files.warnings" },
+  { key = ":warnings", click = "mode pill › Buffers › View warnings (macOS: also the menu bar)", to = "files.warnings" },
   { key = "SPC p p", click = "mode pill › Project › Switch project (macOS: also the menu bar)", to = "start.project_switcher" },
   { key = "SPC p r", click = "mode pill › Project › Recent files in project (macOS: also the menu bar)", to = "start.recent_files" },
   { key = "insert mode typing", click = "", to = "code.completion" },
@@ -1934,9 +1935,9 @@ exits = [
   { key = "SPC o t", click = "drawer close", to = "edit.plain" },
   { key = "⌃\\ ⌃N", click = "", to = "terminal.drawer.normal", keyboard_only = "terminal mode passes every key to the shell", back = true },
   { key = "q (Normal mode)", click = "", to = "edit.plain" },
-  { key = "SPC b m", click = "mode pill › Buffers › *Messages* (macOS: also the menu bar)", to = "files.messages", note = "the one-time hint" },
+  { key = "SPC b m", click = "mode pill › Buffers › View messages (macOS: also the menu bar)", to = "files.messages", note = "the one-time hint" },
 ]
-notes = "No command blocks; a one-time hint in *Messages* explains how to enable them. q in Normal mode hides the drawer and leaves the shell running."
+notes = "No command blocks; a one-time hint in Messages explains how to enable them. q in Normal mode hides the drawer and leaves the shell running."
 
 # ---- files -----------------------------------------------------------------
 
@@ -2027,26 +2028,34 @@ exits = [
 [[scenario]]
 id = "files.messages"
 journey = "files"
-title = "SPC b m: *Messages*"
-surfaces = ["buffer:messages"]
+title = "Messages drawer with recent output"
+surfaces = ["drawer:output"]
 states = []
 frontends = ["macos", "tui"]
-status = "existing-only"
+status = "designed"
+boards = { macos = "Output_Drawer.dc.html", tui = "Output_Drawer.dc.html" }
+transient = true
+list = true
+empty_state = "files.warnings"
 exits = [
-  { key = "q", click = "close", to = "edit.plain" },
+  { key = "q", click = "Close", to = "edit.plain" },
 ]
+notes = "SPC b m opens and focuses one output list while the file stays on screen. The latest row is selected; Debug is off by default. The Warnings scenario shows this same drawer's empty-list treatment. Closing restores the pane or drawer it covered."
 
 [[scenario]]
 id = "files.warnings"
 journey = "files"
-title = "SPC b W: warnings"
-surfaces = ["buffer:warnings"]
+title = "Warnings drawer with nothing to report"
+surfaces = ["drawer:output"]
 states = []
 frontends = ["macos", "tui"]
-status = "existing-only"
+status = "designed"
+boards = { macos = "Output_Drawer.dc.html", tui = "Output_Drawer.dc.html" }
+transient = true
 exits = [
-  { key = "q", click = "close", to = "edit.plain" },
+  { key = "q", click = "Close", to = "edit.plain" },
 ]
+notes = "SPC b W and :warnings open the same drawer with only warnings and errors enabled. Informational output alone leaves the list empty. The list says No matching messages and still offers Close."
 
 [[scenario]]
 id = "files.buffers"
@@ -2398,7 +2407,7 @@ boards = { macos = "Batch3_errors_crash_reconnect.dc.html", tui = "Batch3_errors
 reached_by = "a supervised part of the core restarts"
 exits = [
   { key = "(reconnected)", click = "", to = "edit.plain", keyboard_only = "happens on its own when the frontend reconnects" },
-  { key = "SPC b m", click = "mode pill › Buffers › *Messages* (macOS: also the menu bar)", to = "files.messages" },
+  { key = "SPC b m", click = "mode pill › Buffers › View messages (macOS: also the menu bar)", to = "files.messages" },
   { key = "esc", click = "dismiss", to = "edit.plain", note = "Normal mode only" },
 ]
 notes = "Your work stays on screen while it reconnects. The notice names what restarted: \"Minga's session restarted after a crash; your files and tasks are intact.\" or the editor core. The BEAM reports which supervised part restarted."

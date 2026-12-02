@@ -5,7 +5,6 @@ defmodule MingaEditor.Input.TaskReview do
 
   alias Minga.Keymap
   alias Minga.Keymap.Bindings
-  alias MingaEditor.BottomPanel
   alias MingaEditor.FocusOwner
   alias MingaEditor.Input
   alias MingaEditor.Session.State, as: SessionState
@@ -33,7 +32,6 @@ defmodule MingaEditor.Input.TaskReview do
   defp review_keys?(state) do
     Minga.Editing.mode(state) == :normal and
       not state.workspace.agent_ui.panel.input_focused and
-      not BottomPanel.focused?(state.shell_runtime.state.bottom_panel) and
       match?(%{surface: :editor}, FocusOwner.derive(state))
   end
 

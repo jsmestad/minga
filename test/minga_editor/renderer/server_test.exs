@@ -2276,13 +2276,7 @@ defmodule MingaEditor.Renderer.ServerTest do
           last_frame_keyframe?: keyframe?
       }
 
-      Input.accept_emit_results(
-        input,
-        caches,
-        input.font_registry,
-        input.message_store,
-        admission
-      )
+      Input.accept_emit_results(input, caches, input.font_registry, admission)
     end
   end
 
@@ -2382,13 +2376,7 @@ defmodule MingaEditor.Renderer.ServerTest do
       next_id: intent.window_layout.next_id
     }
 
-    Input.from_intent(
-      intent,
-      windows,
-      %Caches{},
-      MingaEditor.UI.FontRegistry.new(),
-      intent.frame.message_store
-    )
+    Input.from_intent(intent, windows, %Caches{}, MingaEditor.UI.FontRegistry.new())
   end
 
   defp manual_intent do
@@ -2459,7 +2447,6 @@ defmodule MingaEditor.Renderer.ServerTest do
       shell: ShellRuntime.module(shell_runtime),
       shell_identity: ShellRuntime.identity(shell_runtime),
       shell_state: ShellRuntime.state(shell_runtime),
-      message_store: MingaEditor.UI.Panel.MessageStore.new(),
       notifications: [],
       sidebar_registry: extension_surfaces.sidebar_registry,
       extension_surfaces: extension_surfaces,

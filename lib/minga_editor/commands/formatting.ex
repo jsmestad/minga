@@ -145,7 +145,7 @@ defmodule MingaEditor.Commands.Formatting do
       end
 
     ref = Client.request(client, "textDocument/formatting", params)
-    operation = FormatLifecycle.arm(client, ref, buf, version, encoding, continuation)
+    operation = FormatLifecycle.arm(client, ref, buf, version, encoding, continuation, file_path)
     %{state | lsp: (&LSPState.track_format(&1, operation)).(state.lsp)}
   end
 

@@ -201,6 +201,26 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
                 return .invalidPayload("Diagnostics actions need a displayed offer and visits need a row")
             }
             return nil
+        case .outputDrawerAction(let offer, let stream, let intent):
+            guard offer != 0, stream != 0 else {
+                return .invalidPayload("Output actions need a displayed offer and stream")
+            }
+            switch intent {
+            case .visit(let id), .select(let id), .viewport(let id, _):
+                return id > 0 ? nil : .invalidPayload("Output actions require a row")
+            case .scrolledAway(let id, let sequence):
+                return id > 0 && sequence > 0 ? nil : .invalidPayload("Output scroll requires a row and sequence")
+            case .toggleLevel(let index):
+                return index < 4 ? nil : .invalidPayload("Unknown output level")
+            case .toggleSubsystem(let index):
+                return index < 8 ? nil : .invalidPayload("Unknown output subsystem")
+            case .query(let text):
+                return oversizedString(text, limit: Int(UInt16.max))
+            case .resize(let percent):
+                return (10...60).contains(percent) ? nil : .invalidPayload("Invalid output height")
+            case .close, .resetFilters, .latest, .openQuery, .openLevels, .openSubsystems:
+                return nil
+            }
         case .pickerQueryChanged(_, _, let text):
             return oversizedString(text, limit: Int(UInt16.max))
         case .fileTreeEditConfirm(_, let text):
@@ -322,7 +342,7 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
              .fileTreeEditCancel, .fileTreeCollapseAll,
              .fileTreeRefresh, .togglePanel, .newTab, .systemWillSleep,
              .systemDidWake, .powerThermalState, .commandCopy, .commandCut,
-             .panelDismiss, .panelResize, .agentToolToggle,
+             .agentToolToggle,
              .workspaceClose, .spaceLeaderChord, .spaceLeaderRetract, .chatScrolledAwayFromBottom,
              .chatReturnedToBottom, .scrollToLine, .scrollToVisualRank, .foldToggleAtLine, .focusWindow,
              .configQuery, .fontSizeAdjust, .searchFocus, .searchNext, .agentStartRemedy,
@@ -396,6 +416,8 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .tasksDrawerAction(let rowID, let action): encodeTasksDrawerAction(rowID: rowID, action: action)
         case .diagnosticsDrawerAction(let offer, let kind, let row):
             encodeDiagnosticsDrawerAction(offer: offer, kind: kind, row: row)
+        case .outputDrawerAction(let offer, let stream, let intent):
+            encodeOutputDrawerAction(offer: offer, streamInstance: stream, intent: intent)
         case .agentNotificationOpen(let alert): encodeAgentNotificationOpen(alert: alert)
         case .tabCopyPath(let id): encodeTabCopyPath(id: id)
         case .tabReorder(let id, let newIndex): encodeTabReorder(id: id, newIndex: newIndex)
@@ -444,8 +466,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         case .powerThermalState(let lowPowerMode, let thermalState): encodePowerThermalState(lowPowerMode: lowPowerMode, thermalState: thermalState)
         case .commandCopy: encodeCmdCopy()
         case .commandCut: encodeCmdCut()
-        case .panelDismiss: encodePanelDismiss()
-        case .panelResize(let heightPercent): encodePanelResize(heightPercent: heightPercent)
         case .agentToolApproval(let sessionId, let requestId, let toolCallId, let decision):
             let wireDecision: GeneratedProtocol.AgentApprovalDecision = switch decision {
             case .approve: .approve
@@ -964,6 +984,33 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         writeFrame(buf)
     }
 
+    private func encodeOutputDrawerAction(offer: UInt64, streamInstance: UInt32, intent: Wire.OutputDrawerIntent) {
+        var buf = Data(count: 14)
+        buf[0] = OP_GUI_ACTION
+        buf[1] = GUI_ACTION_OUTPUT_DRAWER_ACTION
+        writeU64(&buf, 2, offer)
+        writeU32(&buf, 10, streamInstance)
+        switch intent {
+        case .close: buf.append(0)
+        case .visit(let id): buf.append(1); appendU32(&buf, id)
+        case .toggleLevel(let index): buf.append(2); buf.append(index)
+        case .toggleSubsystem(let index): buf.append(3); buf.append(index)
+        case .query(let query): buf.append(4); appendString16(&buf, query)
+        case .resetFilters: buf.append(5)
+        case .scrolledAway(let id, let sequence):
+            buf.append(6); appendU32(&buf, id); appendU32(&buf, sequence)
+        case .latest: buf.append(7)
+        case .resize(let percent): buf.append(8); buf.append(percent)
+        case .select(let id): buf.append(9); appendU32(&buf, id)
+        case .openQuery: buf.append(10)
+        case .openLevels: buf.append(11)
+        case .openSubsystems: buf.append(12)
+        case .viewport(let id, let generation):
+            buf.append(13); appendU32(&buf, id); appendU32(&buf, generation)
+        }
+        writeFrame(buf)
+    }
+
     private func encodeAgentNotificationOpen(alert: UUID) {
         var buf = Data([OP_GUI_ACTION, GUI_ACTION_AGENT_NOTIFICATION_OPEN])
         withUnsafeBytes(of: alert.uuid) { buf.append(contentsOf: $0) }
@@ -1237,24 +1284,6 @@ final class ProtocolEncoder: OutboundActionEncoding, @unchecked Sendable {
         buf[1] = GUI_ACTION_CMD_CUT
         writeFrame(buf)
     }
-
-    /// Send a gui_action: panel_dismiss. Layout: opcode(1) + action_type(1).
-    private func encodePanelDismiss() {
-        var buf = Data(count: 2)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_PANEL_DISMISS
-        writeFrame(buf)
-    }
-
-    /// Send a gui_action: panel_resize. Layout: opcode(1) + action_type(1) + height_percent(1).
-    private func encodePanelResize(heightPercent: UInt8) {
-        var buf = Data(count: 3)
-        buf[0] = OP_GUI_ACTION
-        buf[1] = GUI_ACTION_PANEL_RESIZE
-        buf[2] = heightPercent
-        writeFrame(buf)
-    }
-
 
     /// Send a gui_action: agent_tool_toggle. Layout: opcode(1) + action_type(1) + message_id(4).
     private func encodeAgentToolToggle(messageID: UInt32) {

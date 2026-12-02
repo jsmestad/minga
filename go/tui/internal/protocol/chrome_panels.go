@@ -3,7 +3,6 @@ package protocol
 import (
 	"encoding/binary"
 	"fmt"
-	"strings"
 )
 
 func decodeExtensionOverlay(payload []byte) (ExtensionOverlay, string, int) {
@@ -110,59 +109,6 @@ func decodeNotification(payload []byte, offset int) (Notification, int, bool) {
 		note.Actions = append(note.Actions, action)
 	}
 	return note, offset, true
-}
-
-func decodeBottomPanel(payload []byte) (BottomPanel, string, int) {
-	if len(payload) < 2 || payload[1] == 0 {
-		return BottomPanel{}, "", min(len(payload), 2)
-	}
-	if len(payload) < 7 {
-		return BottomPanel{Visible: true}, "", len(payload)
-	}
-	panel := BottomPanel{Visible: true, ActiveTab: payload[2], HeightPercent: payload[3], Filter: payload[4]}
-	count := int(payload[5])
-	offset := 6
-	panel.Tabs = make([]PanelTab, 0, count)
-	for i := 0; i < count && len(payload) >= offset+2; i++ {
-		tab := PanelTab{Type: payload[offset]}
-		offset++
-		var ok bool
-		tab.Name, offset, ok = readString8(payload, offset)
-		if !ok {
-			break
-		}
-		panel.Tabs = append(panel.Tabs, tab)
-	}
-	if len(payload) < offset+6 {
-		return panel, bottomPanelSummary(panel), offset
-	}
-	panel.StreamInstance = u32(payload, offset)
-	msgCount := int(u16(payload, offset+4))
-	offset += 6
-	panel.Messages = make([]PanelMessage, 0, msgCount)
-	for i := 0; i < msgCount && len(payload) >= offset+14; i++ {
-		msg := PanelMessage{ID: u32(payload, offset), Level: payload[offset+4], Subsystem: payload[offset+5], Timestamp: u32(payload, offset+6)}
-		offset += 10
-		var ok bool
-		msg.Path, offset, ok = readString16(payload, offset)
-		if !ok {
-			break
-		}
-		msg.Text, offset, ok = readString16(payload, offset)
-		if !ok {
-			break
-		}
-		panel.Messages = append(panel.Messages, msg)
-	}
-	return panel, bottomPanelSummary(panel), offset
-}
-
-func bottomPanelSummary(panel BottomPanel) string {
-	tab := ""
-	if len(panel.Tabs) > int(panel.ActiveTab) {
-		tab = panel.Tabs[panel.ActiveTab].Name
-	}
-	return strings.TrimSpace(fmt.Sprintf("%s %d messages", tab, len(panel.Messages)))
 }
 
 func decodeExtensionPanel(payload []byte) (ExtensionPanel, string, int) {

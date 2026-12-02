@@ -21,6 +21,7 @@ defmodule MingaEditor.State.LSP.FormatOperation do
     :version,
     :encoding,
     :continuation,
+    :file_path,
     :spinner_timer,
     :cancellable_timer,
     :timeout_timer
@@ -33,6 +34,7 @@ defmodule MingaEditor.State.LSP.FormatOperation do
           version: non_neg_integer(),
           encoding: PositionEncoding.encoding(),
           continuation: BufferManagement.save_continuation() | nil,
+          file_path: String.t() | nil,
           spinner_timer: reference(),
           cancellable_timer: reference(),
           timeout_timer: reference()

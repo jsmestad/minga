@@ -64,5 +64,30 @@ defmodule Minga.LogMessagesRoutingTest do
       assert text =~ "startup aborted"
       assert text =~ "[editor/error]"
     end
+
+    test "OTP fallback preserves the identity of a locally recorded row" do
+      Options.set(:log_level, :info)
+      Options.set(:log_level_editor, :default)
+      Events.subscribe(:log_message)
+
+      previous_level = Logger.level()
+      Logger.configure(level: :warning)
+
+      on_exit(fn ->
+        Logger.configure(level: previous_level)
+        Events.unsubscribe(:log_message)
+      end)
+
+      owner = self()
+      Minga.Log.info_recorded(:editor, "Opened: a file")
+
+      assert_receive {:minga_event, :log_message,
+                      %LogMessageEvent{
+                        text: "[editor/info] Opened: a file",
+                        level: :info,
+                        subsystem: :editor,
+                        stored_by: ^owner
+                      }}
+    end
   end
 end

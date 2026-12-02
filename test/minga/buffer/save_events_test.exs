@@ -124,6 +124,6 @@ defmodule Minga.Buffer.SaveEventsTest do
 
   defp assert_saved(buffer, path) do
     assert_receive {:minga_event, :buffer_saved,
-                    %Events.BufferEvent{buffer: ^buffer, path: ^path}}
+                    %Events.BufferEvent{buffer: ^buffer, path: ^path, save_origin: :manual}}
   end
 end

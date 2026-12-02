@@ -16,7 +16,6 @@ defmodule MingaEditor.Commands.Movement do
   alias Minga.Parser.StructuralNavResult
 
   alias MingaEditor.Agent.SubagentPeekWorkflow
-  alias MingaEditor.BottomPanel
   alias MingaEditor.DisplayMap
   alias MingaEditor.Renderer.Gutter
   alias MingaEditor.Commands.Agent, as: AgentCommands
@@ -25,6 +24,9 @@ defmodule MingaEditor.Commands.Movement do
   alias MingaEditor.Layout
   alias MingaEditor.Mouse.BufferScroll
   alias MingaEditor.RenderModel.Window.RowLayout
+  alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Shell.Traditional.Drawers
+  alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.FileTree, as: FileTreeState
@@ -642,25 +644,13 @@ defmodule MingaEditor.Commands.Movement do
   @spec navigate_window(state(), WindowTree.nav_direction()) :: state()
   defp navigate_window(%{workspace: %{windows: %{tree: nil}}} = state, _direction), do: state
 
-  defp navigate_window(state, :up) do
-    if BottomPanel.focused?(state.shell_runtime.state.bottom_panel) do
-      panel = state.shell_runtime.state.bottom_panel |> BottomPanel.blur()
-
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_bottom_panel(
-          MingaEditor.Shell.Runtime.state(state.shell_runtime),
-          panel
-        )
-
-      state = %{
-        state
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-      }
-
-      scope = MingaEditor.Session.State.scope_for_active_window(state.workspace)
-      workspace = MingaEditor.Session.State.set_keymap_scope(state.workspace, scope)
-      %{state | workspace: workspace}
+  defp navigate_window(
+         %{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = state,
+         :up
+       ) do
+    if Drawers.focused?(shell.drawers, :output) do
+      state = %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)}
+      restore_window_scope(state)
     else
       navigate_window_to_neighbor(state, :up)
     end
@@ -714,32 +704,32 @@ defmodule MingaEditor.Commands.Movement do
   end
 
   @spec maybe_focus_edge_panel(state(), :left | :right | :up | :down) :: state()
-  defp maybe_focus_edge_panel(state, :down) do
-    panel = state.shell_runtime.state.bottom_panel
-
-    if panel.visible do
-      shell_state =
-        MingaEditor.Shell.Traditional.State.install_bottom_panel(
-          MingaEditor.Shell.Runtime.state(state.shell_runtime),
-          MingaEditor.BottomPanel.focus(panel)
+  defp maybe_focus_edge_panel(
+         %{shell_runtime: %Runtime{state: %TraditionalState{} = shell}} = state,
+         :down
+       ) do
+    if Drawers.showing?(shell.drawers, :output) do
+      runtime =
+        Runtime.install_traditional_state(
+          state.shell_runtime,
+          TraditionalState.focus_drawer(shell)
         )
 
-      state = %{
-        state
-        | shell_runtime:
-            MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-      }
-
-      state = update_file_tree(state, &FileTreeState.unfocus/1)
-      scope = MingaEditor.Session.State.scope_for_active_window(state.workspace)
-      workspace = MingaEditor.Session.State.set_keymap_scope(state.workspace, scope)
-      %{state | workspace: workspace}
+      %{state | shell_runtime: runtime}
+      |> update_file_tree(&FileTreeState.unfocus/1)
+      |> restore_window_scope()
     else
       state
     end
   end
 
   defp maybe_focus_edge_panel(state, direction), do: maybe_focus_file_tree(state, direction)
+
+  @spec restore_window_scope(state()) :: state()
+  defp restore_window_scope(state) do
+    scope = MingaEditor.Session.State.scope_for_active_window(state.workspace)
+    %{state | workspace: MingaEditor.Session.State.set_keymap_scope(state.workspace, scope)}
+  end
 
   @spec maybe_focus_file_tree(state(), :left | :right | :up | :down) :: state()
   defp maybe_focus_file_tree(state, :left) do

@@ -25,7 +25,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x79   | gui_gutter_sep  | Gutter separator col + color   |
   | 0x7A   | gui_cursorline  | Cursorline row + bg color      |
   | 0x7B   | gui_gutter      | Structured gutter data         |
-  | 0x7C   | gui_bottom_panel| Bottom panel container state   |
+  | 0xB4   | gui_output_drawer | Messages or Warnings and retained matching rows |
   | 0x7D   | gui_picker_preview | Picker preview content      |
   | 0x7F   | gui_minibuffer  | Native minibuffer + candidates|
   | 0x81   | gui_hover_popup | Native hover tooltip popup    |
@@ -51,9 +51,6 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   | 0x05       | completion_select    |
   | 0x07       | toggle_panel         |
   | 0x08       | new_tab              |
-  | 0x09       | panel_switch_tab     |
-  | 0x0A       | panel_dismiss        |
-  | 0x0B       | panel_resize         |
   | 0x0C       | open_file            |
   | 0x0D       | file_tree_new_file   |
   | 0x0E       | file_tree_new_folder |
@@ -137,8 +134,7 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   @gui_action_empty_state_activate Opcodes.gui_action_empty_state_activate()
   @gui_action_toggle_panel Opcodes.gui_action_toggle_panel()
   @gui_action_new_tab Opcodes.gui_action_new_tab()
-  @gui_action_panel_dismiss Opcodes.gui_action_panel_dismiss()
-  @gui_action_panel_resize Opcodes.gui_action_panel_resize()
+  @gui_action_output_drawer_action Opcodes.gui_action_output_drawer_action()
   @gui_action_open_file Opcodes.gui_action_open_file()
   @gui_action_file_tree_collapse_all Opcodes.gui_action_file_tree_collapse_all()
   @gui_action_file_tree_refresh Opcodes.gui_action_file_tree_refresh()
@@ -261,15 +257,30 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   # ── Types ──
 
-  @typedoc "A semantic GUI action from the Swift/GTK frontend."
+  @typedoc "An operation on one offered output drawer and its retained rows."
+  @type output_action ::
+          :close
+          | :reset_filters
+          | :latest
+          | :open_query
+          | :open_levels
+          | :open_subsystems
+          | {:visit | :select, pos_integer()}
+          | {:scrolled_away, pos_integer(), pos_integer()}
+          | {:viewport, pos_integer(), non_neg_integer()}
+          | {:toggle_level, 0..3}
+          | {:toggle_subsystem, 0..7}
+          | {:query, String.t()}
+          | {:resize, 10..60}
+
+  @typedoc "A semantic GUI action from the frontend."
   @type gui_action ::
           {:select_tab, id :: pos_integer()}
           | {:close_tab, id :: pos_integer()}
           | {:empty_state_activate, item_id :: String.t()}
           | {:toggle_panel, panel :: non_neg_integer()}
           | :new_tab
-          | :panel_dismiss
-          | {:panel_resize, height_percent :: non_neg_integer()}
+          | {:output_drawer_action, pos_integer(), pos_integer(), output_action()}
           | {:open_file, path :: String.t()}
           | {:file_tree_edit_confirm, token :: non_neg_integer(), text :: String.t()}
           | :file_tree_edit_cancel
@@ -759,10 +770,15 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
 
   def decode_gui_action(@gui_action_new_tab, <<>>), do: {:ok, :new_tab}
 
-  def decode_gui_action(@gui_action_panel_dismiss, <<>>), do: {:ok, :panel_dismiss}
-
-  def decode_gui_action(@gui_action_panel_resize, <<height_percent::8>>),
-    do: {:ok, {:panel_resize, height_percent}}
+  def decode_gui_action(
+        @gui_action_output_drawer_action,
+        <<offer::64, stream::32, payload::binary>>
+      )
+      when offer > 0 and stream > 0 do
+    with {:ok, action} <- decode_output_action(payload) do
+      {:ok, {:output_drawer_action, offer, stream, action}}
+    end
+  end
 
   def decode_gui_action(@gui_action_open_file, <<path_len::16, path::binary-size(path_len)>>),
     do: {:ok, {:open_file, path}}
@@ -1245,6 +1261,35 @@ defmodule MingaEditor.Frontend.Protocol.GUI do
   end
 
   def decode_gui_action(_, _), do: :error
+
+  @spec decode_output_action(binary()) :: {:ok, output_action()} | :error
+  defp decode_output_action(<<0>>), do: {:ok, :close}
+  defp decode_output_action(<<1, id::32>>) when id > 0, do: {:ok, {:visit, id}}
+  defp decode_output_action(<<2, level>>) when level in 0..3, do: {:ok, {:toggle_level, level}}
+
+  defp decode_output_action(<<3, subsystem>>) when subsystem in 0..7,
+    do: {:ok, {:toggle_subsystem, subsystem}}
+
+  defp decode_output_action(<<4, size::16, query::binary-size(size)>>) do
+    if String.valid?(query), do: {:ok, {:query, query}}, else: :error
+  end
+
+  defp decode_output_action(<<5>>), do: {:ok, :reset_filters}
+
+  defp decode_output_action(<<6, id::32, sequence::32>>) when id > 0 and sequence > 0,
+    do: {:ok, {:scrolled_away, id, sequence}}
+
+  defp decode_output_action(<<7>>), do: {:ok, :latest}
+  defp decode_output_action(<<8, percent>>) when percent in 10..60, do: {:ok, {:resize, percent}}
+  defp decode_output_action(<<9, id::32>>) when id > 0, do: {:ok, {:select, id}}
+  defp decode_output_action(<<10>>), do: {:ok, :open_query}
+  defp decode_output_action(<<11>>), do: {:ok, :open_levels}
+  defp decode_output_action(<<12>>), do: {:ok, :open_subsystems}
+
+  defp decode_output_action(<<13, id::32, generation::32>>) when id > 0,
+    do: {:ok, {:viewport, id, generation}}
+
+  defp decode_output_action(_), do: :error
 
   @spec decode_peek_intent(byte(), binary(), binary(), {non_neg_integer(), non_neg_integer()}) ::
           MingaEditor.Agent.SubagentPeekWorkflow.click() | :error

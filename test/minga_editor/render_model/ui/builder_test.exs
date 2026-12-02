@@ -15,7 +15,7 @@ defmodule MingaEditor.RenderModel.UI.BuilderTest do
 
     test "returns a UI struct with theme, notifications, search and Git status populated" do
       ctx = build_minimal_context()
-      {ui, _ctx} = Builder.build_ui(ctx)
+      ui = Builder.build_ui(ctx)
 
       assert %RenderModel.UI{} = ui
       assert %Minga.RenderModel.UI.Theme{} = ui.theme
@@ -27,6 +27,7 @@ defmodule MingaEditor.RenderModel.UI.BuilderTest do
       assert ui.search_state.active == false
       assert %Minga.RenderModel.UI.GitStatus{} = ui.git_status
       assert ui.git_status.repo_state == :not_a_repo
+      assert ui.output_drawer == RenderModel.UI.OutputDrawer.hidden()
     end
 
     # The builder fills UI fields from the emit context; values are stubs here.

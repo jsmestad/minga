@@ -179,7 +179,7 @@ defmodule MingaEditor.Frontend.Emit.AdapterGUIChromeCacheTest do
   defp encode_via_adapter(state, adapter_caches \\ AdapterCaches.new(), status_bar_data \\ nil) do
     ctx = Context.from_editor_state(state)
     sb_data = status_bar_data || StatusBarData.from_state(state)
-    {ui_model, ctx} = Builder.build_ui(ctx, sb_data)
+    ui_model = Builder.build_ui(ctx, sb_data)
     {cmds, adapter_caches} = AdapterGUI.encode_ui(ui_model, adapter_caches)
 
     {ctx, adapter_caches, cmds}

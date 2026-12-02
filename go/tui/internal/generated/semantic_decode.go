@@ -1185,6 +1185,47 @@ func DecodeDiagnosticsDrawerRow(data []byte, offset int, windowEnd int) (Diagnos
 	}, pos, nil
 }
 
+func DecodeOutputDrawerRow(data []byte, offset int, windowEnd int) (OutputDrawerRow, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+4, "id"); err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	id := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "level"); err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	level := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "subsystem"); err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	subsystem := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "ts_secs"); err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	tsSecs := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "has_source"); err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	hasSource := data[pos]
+	pos++
+	text, pos, err := decodeString32Window(data, pos, windowEnd)
+	if err != nil {
+		return OutputDrawerRow{}, offset, err
+	}
+	return OutputDrawerRow{
+		ID:        id,
+		Level:     level,
+		Subsystem: subsystem,
+		TsSecs:    tsSecs,
+		HasSource: hasSource,
+		Text:      text,
+	}, pos, nil
+}
+
 func DecodeTasksDrawerLine(data []byte, offset int, windowEnd int) (TasksDrawerLine, int, error) {
 	pos := offset
 	text, pos, err := decodeString16Window(data, pos, windowEnd)
@@ -3835,20 +3876,6 @@ func DecodeGuiGitStatusFields(data []byte, offset int, windowEnd int) (GuiGitSta
 	}, pos, nil
 }
 
-// Command field decoder for gui_bottom_panel
-
-func DecodeGuiBottomPanelFields(data []byte, offset int, windowEnd int) (GuiBottomPanelFields, int, error) {
-	pos := offset
-	if err := decodeRequireWindow(windowEnd, pos+1, "visible"); err != nil {
-		return GuiBottomPanelFields{}, offset, err
-	}
-	visible := data[pos]
-	pos++
-	return GuiBottomPanelFields{
-		Visible: visible,
-	}, pos, nil
-}
-
 // Command field decoder for gui_gutter_sep
 
 func DecodeGuiGutterSepFields(data []byte, offset int, windowEnd int) (GuiGutterSepFields, int, error) {
@@ -4159,6 +4186,120 @@ func DecodeGuiDiagnosticsDrawerFields(data []byte, offset int, windowEnd int) (G
 		Empty:       empty,
 		ReplaceRows: replaceRows,
 		Rows:        rows,
+	}, pos, nil
+}
+
+// Command field decoder for gui_output_drawer
+
+func DecodeGuiOutputDrawerFields(data []byte, offset int, windowEnd int) (GuiOutputDrawerFields, int, error) {
+	pos := offset
+	if err := decodeRequireWindow(windowEnd, pos+8, "offer"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	offer := decodeU64(data, pos)
+	pos += 8
+	if err := decodeRequireWindow(windowEnd, pos+4, "stream_instance"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	streamInstance := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "focused"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	focused := data[pos]
+	pos++
+	title, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+1, "level_mask"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	levelMask := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "subsystem_mask"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	subsystemMask := data[pos]
+	pos++
+	query, pos, err := decodeString16Window(data, pos, windowEnd)
+	if err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	if err := decodeRequireWindow(windowEnd, pos+4, "selected_id"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	selectedID := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+1, "follow"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	follow := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "height_percent"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	heightPercent := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+1, "replace_rows"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	replaceRows := data[pos]
+	pos++
+	if err := decodeRequireWindow(windowEnd, pos+4, "first_retained_id"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	firstRetainedID := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+2, "rows count"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	rowsCount := int(decodeU16(data, pos))
+	pos += 2
+	if rowsCount < 0 || rowsCount > (windowEnd-pos)/15 {
+		return GuiOutputDrawerFields{}, offset, fmt.Errorf("rows count exceeds decode window")
+	}
+	rows := make([]OutputDrawerRow, 0, rowsCount)
+	for i := 0; i < rowsCount; i++ {
+		item, nextPos, err := DecodeOutputDrawerRow(data, pos, windowEnd)
+		if err != nil {
+			return GuiOutputDrawerFields{}, offset, err
+		}
+		pos = nextPos
+		rows = append(rows, item)
+	}
+	if err := decodeRequireWindow(windowEnd, pos+4, "anchor_id"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	anchorID := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "resume_generation"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	resumeGeneration := decodeU32(data, pos)
+	pos += 4
+	if err := decodeRequireWindow(windowEnd, pos+4, "scroll_sequence"); err != nil {
+		return GuiOutputDrawerFields{}, offset, err
+	}
+	scrollSequence := decodeU32(data, pos)
+	pos += 4
+	return GuiOutputDrawerFields{
+		Offer:            offer,
+		StreamInstance:   streamInstance,
+		Focused:          focused,
+		Title:            title,
+		LevelMask:        levelMask,
+		SubsystemMask:    subsystemMask,
+		Query:            query,
+		SelectedID:       selectedID,
+		Follow:           follow,
+		HeightPercent:    heightPercent,
+		ReplaceRows:      replaceRows,
+		FirstRetainedID:  firstRetainedID,
+		Rows:             rows,
+		AnchorID:         anchorID,
+		ResumeGeneration: resumeGeneration,
+		ScrollSequence:   scrollSequence,
 	}, pos, nil
 }
 

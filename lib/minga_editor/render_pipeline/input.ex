@@ -2,7 +2,7 @@ defmodule MingaEditor.RenderPipeline.Input do
   @moduledoc """
   Renderer-local frame wrapper.
 
-  The accepted Editor-to-Renderer value is `intent`. Materialization attaches only renderer-owned working values beside it: materialized windows, mutable frame-local workspace, composed highlights, caches, font registry, message store, layout, focus tree, frame sequence, and the frontend's admission of the emitted frame.
+  The accepted Editor-to-Renderer value is `intent`. Materialization attaches only renderer-owned working values beside it: materialized windows, mutable frame-local workspace, composed highlights, caches, font registry, layout, focus tree, frame sequence, and the frontend's admission of the emitted frame.
   """
 
   alias MingaEditor.Extension.Sidebar
@@ -17,7 +17,6 @@ defmodule MingaEditor.RenderPipeline.Input do
   alias MingaEditor.State.FileTree, as: FileTreeState
   alias MingaEditor.State.Windows
   alias MingaEditor.UI.FontRegistry
-  alias MingaEditor.UI.Panel.MessageStore
 
   @enforce_keys [
     :intent,
@@ -25,7 +24,6 @@ defmodule MingaEditor.RenderPipeline.Input do
     :windows,
     :caches,
     :font_registry,
-    :message_store,
     :composed_highlights
   ]
   defstruct [
@@ -36,7 +34,6 @@ defmodule MingaEditor.RenderPipeline.Input do
     :focus_tree,
     :caches,
     :font_registry,
-    :message_store,
     :frame_seq,
     :base_frame_seq,
     :composed_highlights,
@@ -53,7 +50,6 @@ defmodule MingaEditor.RenderPipeline.Input do
           focus_tree: FocusTree.t() | nil,
           caches: Caches.t(),
           font_registry: FontRegistry.t(),
-          message_store: MessageStore.t(),
           frame_seq: non_neg_integer() | nil,
           base_frame_seq: non_neg_integer() | nil,
           composed_highlights: Intent.displayed_highlights(),
@@ -68,12 +64,11 @@ defmodule MingaEditor.RenderPipeline.Input do
           Intent.t(),
           Windows.t(RenderWindow.t()),
           Caches.t(),
-          FontRegistry.t(),
-          MessageStore.t()
+          FontRegistry.t()
         ) :: t()
-  def from_intent(intent, windows, caches, font_registry, message_store) do
+  def from_intent(intent, windows, caches, font_registry) do
     highlights = Intent.displayed_highlights(intent)
-    from_intent(intent, windows, caches, font_registry, message_store, highlights)
+    from_intent(intent, windows, caches, font_registry, highlights)
   end
 
   @spec from_intent(
@@ -81,7 +76,6 @@ defmodule MingaEditor.RenderPipeline.Input do
           Windows.t(RenderWindow.t()),
           Caches.t(),
           FontRegistry.t(),
-          MessageStore.t(),
           Intent.displayed_highlights()
         ) :: t()
   def from_intent(
@@ -89,7 +83,6 @@ defmodule MingaEditor.RenderPipeline.Input do
         %Windows{} = windows,
         %Caches{} = caches,
         %FontRegistry{} = font_registry,
-        %MessageStore{} = message_store,
         highlights
       ) do
     %__MODULE__{
@@ -100,7 +93,6 @@ defmodule MingaEditor.RenderPipeline.Input do
       focus_tree: intent.frame.focus_tree,
       caches: caches,
       font_registry: font_registry,
-      message_store: message_store,
       frame_seq: nil,
       composed_highlights: highlights
     }
@@ -131,8 +123,7 @@ defmodule MingaEditor.RenderPipeline.Input do
         windows
       ),
       %Caches{},
-      FontRegistry.new(),
-      intent.frame.message_store
+      FontRegistry.new()
     )
   end
 
@@ -207,21 +198,18 @@ defmodule MingaEditor.RenderPipeline.Input do
           t(),
           Caches.t(),
           FontRegistry.t(),
-          MessageStore.t(),
           MingaEditor.Frontend.Adapter.frame_admission() | nil
         ) :: t()
   def accept_emit_results(
         %__MODULE__{} = input,
         %Caches{} = caches,
         %FontRegistry{} = font_registry,
-        %MessageStore{} = message_store,
         admission
       ) do
     %{
       input
       | caches: caches,
         font_registry: font_registry,
-        message_store: message_store,
         frame_admission: admission
     }
   end

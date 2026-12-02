@@ -20,7 +20,6 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   alias MingaEditor.Agent.DraftWorkflow
   alias MingaEditor.Agent.EditPublication
-  alias MingaEditor.BottomPanel
   alias MingaEditor.Commands
   alias MingaEditor.Commands.Helpers
   alias MingaEditor.ConfigReloadEffect
@@ -31,6 +30,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   alias MingaEditor.Frontend.Capabilities, as: FrontendCapabilities
   alias MingaEditor.Frontend.Protocol
   alias MingaEditor.Handlers.BufferRegistry
+  alias MingaEditor.MessageLog
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.HighlightSync
   alias MingaEditor.PickerUI
   alias MingaEditor.State, as: EditorState
@@ -319,7 +320,10 @@ defmodule MingaEditor.Commands.BufferManagement do
     case Buffer.reload(buf) do
       :ok ->
         name = Helpers.buffer_display_name(buf)
-        NoticeWorkflow.publish(state, "Reloaded #{name}")
+
+        state
+        |> MessageLog.record_file("Reloaded", Buffer.file_path(buf))
+        |> NoticeWorkflow.publish("Reloaded #{name}")
 
       {:error, :no_file_path} ->
         NoticeWorkflow.publish(state, "No file to reload")
@@ -420,8 +424,8 @@ defmodule MingaEditor.Commands.BufferManagement do
     end
   end
 
-  def execute(state, :view_messages), do: view_messages(state)
-  def execute(state, :view_warnings), do: view_warnings(state)
+  def execute(state, :view_messages), do: OutputDrawerWorkflow.open(state, :messages)
+  def execute(state, :view_warnings), do: OutputDrawerWorkflow.open(state, :warnings)
 
   def execute(state, {:open_special_buffer, buffer_name, buffer_pid})
       when is_binary(buffer_name) and is_pid(buffer_pid) do
@@ -1239,7 +1243,9 @@ defmodule MingaEditor.Commands.BufferManagement do
            events_registry: state.extension_surfaces.events_registry
          ) do
       {:ok, pid} ->
-        Commands.add_buffer(state, pid)
+        state
+        |> Commands.add_buffer(pid)
+        |> MessageLog.record_file("Opened", Buffer.file_path(pid))
 
       {:error, reason} ->
         Minga.Log.error(:editor, "Failed to open file: #{inspect(reason)}")
@@ -1650,19 +1656,14 @@ defmodule MingaEditor.Commands.BufferManagement do
 
   @spec destroy_released_buffer(state(), pid(), Tab.id() | nil) :: state()
   defp destroy_released_buffer(state, buf, replacement_id) do
-    buf_name =
-      try do
-        Helpers.buffer_display_name(buf)
-      catch
-        :exit, _ -> "[unknown]"
-      end
+    {buf_name, source} = close_source(buf)
 
     :ok = complete_active_wait_on_close(state)
 
     try do
       Minga.Events.broadcast(
         :buffer_closed,
-        %Minga.Events.BufferClosedEvent{buffer: buf, path: Buffer.file_path(buf) || :scratch},
+        %Minga.Events.BufferClosedEvent{buffer: buf, path: source || :scratch},
         state.extension_surfaces.events_registry
       )
 
@@ -1673,7 +1674,7 @@ defmodule MingaEditor.Commands.BufferManagement do
 
     state = HighlightSync.close_buffer(state, buf)
 
-    Minga.Log.info(:editor, "Closed: #{buf_name}")
+    state = MessageLog.log_file(state, "Closed", "Closed: #{buf_name}", source)
 
     state = EditorState.remove_buffer(state, buf)
 
@@ -3265,13 +3266,23 @@ defmodule MingaEditor.Commands.BufferManagement do
         (active_tab && replacement_tab_id(tb, active_tab))
 
     :ok = complete_retained_wait_on_close(state)
-    Minga.Log.info(:editor, "Closed: #{label}")
+    {_name, source} = close_source(closed_buffer)
+    state = MessageLog.log_file(state, "Closed", "Closed: #{label}", source)
 
     state
     |> remove_current_tab(replacement_id)
     |> restore_after_tab_close(preferred_replacement_id)
     |> MingaEditor.Agent.QueuedInputEdit.retire_closed_buffer(closed_buffer)
   end
+
+  @spec close_source(pid() | nil) :: {String.t(), String.t() | nil}
+  defp close_source(buffer) when is_pid(buffer) do
+    {Helpers.buffer_display_name(buffer), Buffer.file_path(buffer)}
+  catch
+    :exit, _reason -> {"[unknown]", nil}
+  end
+
+  defp close_source(nil), do: {"[unknown]", nil}
 
   @spec has_neighbor_tab?(state()) :: boolean()
   defp has_neighbor_tab?(%{shell_runtime: %{state: %{tab_bar: %TabBar{tabs: [_, _ | _]}}}}),
@@ -3829,8 +3840,8 @@ defmodule MingaEditor.Commands.BufferManagement do
   command(:buffer_prev, "Previous buffer", requires_buffer: true)
   command(:kill_buffer, "Kill current buffer", requires_buffer: true)
   command(:force_kill_buffer, "Force kill current buffer", requires_buffer: true)
-  command(:view_messages, "Show messages in bottom panel", requires_buffer: false)
-  command(:view_warnings, "Show warnings in bottom panel", requires_buffer: false)
+  command(:view_messages, "Show messages", requires_buffer: false)
+  command(:view_warnings, "Show warnings and errors", requires_buffer: false)
   command(:open_config, "Open config file", requires_buffer: false)
   command(:tab_next, "Next tab", requires_buffer: true)
   command(:tab_prev, "Previous tab", requires_buffer: true)
@@ -3877,42 +3888,6 @@ defmodule MingaEditor.Commands.BufferManagement do
     requires_buffer: true,
     option_toggle: :show_invisible
   )
-
-  # ── Message panel commands ────────────────────────────────────────────────
-
-  @spec view_messages(state()) :: state()
-  defp view_messages(state) do
-    new_panel = state.shell_runtime.state.bottom_panel |> BottomPanel.show()
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        new_panel
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
-
-  @spec view_warnings(state()) :: state()
-  defp view_warnings(state) do
-    new_panel = state.shell_runtime.state.bottom_panel |> BottomPanel.show(:warnings)
-
-    shell_state =
-      MingaEditor.Shell.Traditional.State.install_bottom_panel(
-        MingaEditor.Shell.Runtime.state(state.shell_runtime),
-        new_panel
-      )
-
-    %{
-      state
-      | shell_runtime:
-          MingaEditor.Shell.Runtime.install_traditional_state(state.shell_runtime, shell_state)
-    }
-  end
 
   # In headless mode, apply highlight setup synchronously; otherwise defer.
   @spec setup_highlight_or_defer(state()) :: state()

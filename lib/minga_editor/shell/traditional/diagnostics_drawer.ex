@@ -47,6 +47,10 @@ defmodule MingaEditor.Shell.Traditional.DiagnosticsDrawer do
     }
   end
 
+  @doc "Returns the user-facing title of the offered drawer."
+  @spec title(t()) :: String.t()
+  def title(%__MODULE__{}), do: "Diagnostics"
+
   @doc "Returns the offer ID and the ordered resident rows. Neither changes when selection moves."
   @spec publication(t()) :: {offer_id(), tuple()}
   def publication(%__MODULE__{id: id, rows: rows}), do: {id, rows}

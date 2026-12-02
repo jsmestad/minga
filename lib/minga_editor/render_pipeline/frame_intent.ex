@@ -1,6 +1,7 @@
 defmodule MingaEditor.RenderPipeline.FrameIntent do
   @moduledoc "Explicit allowlisted top-level Editor-to-Renderer frame boundary."
 
+  alias Minga.RenderModel.UI.OutputDrawer
   alias MingaEditor.Agent.TaskWorkflow
   alias MingaEditor.EffectScheduler
   alias MingaEditor.RenderPipeline.WorkspaceIntent
@@ -19,7 +20,6 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
     :shell,
     :shell_identity,
     :shell_state,
-    :message_store,
     :notifications,
     :sidebar_registry,
     :extension_surfaces,
@@ -47,15 +47,16 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
   ]
 
   @enforce_keys @fields
-  # The project home's task rows and the tasks drawer are derived here, like the status bar data. A frame without the
-  # home has no home rows; the drawer is built from the tasks and the drawers.
+  # Drawer and project home models are derived from editor-owned state at capture time.
   # The quit prompt rides beside them so the minibuffer can show it.
-  defstruct [
-    {:home_tasks, []},
-    {:tasks_drawer, nil},
-    {:diagnostics_drawer, nil},
-    {:quit_prompt, nil} | @fields
-  ]
+  defstruct @fields ++
+              [
+                home_tasks: [],
+                tasks_drawer: nil,
+                diagnostics_drawer: nil,
+                output_drawer: nil,
+                quit_prompt: nil
+              ]
 
   @type t :: %__MODULE__{
           port_manager: GenServer.server() | nil,
@@ -65,7 +66,6 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           shell: module(),
           shell_identity: term(),
           shell_state: term(),
-          message_store: term(),
           notifications: term(),
           sidebar_registry: term(),
           extension_surfaces: MingaEditor.State.ExtensionSurfaces.t(),
@@ -93,6 +93,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
           home_tasks: [MingaEditor.State.Launchpad.task()],
           tasks_drawer: Minga.RenderModel.UI.TasksDrawer.t() | nil,
           diagnostics_drawer: Minga.RenderModel.UI.DiagnosticsDrawer.t() | nil,
+          output_drawer: OutputDrawer.t() | nil,
           quit_prompt: MingaEditor.State.QuitPrompt.t() | nil
         }
 
@@ -109,7 +110,6 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       shell: Runtime.module(state.shell_runtime),
       shell_identity: Runtime.identity(state.shell_runtime),
       shell_state: Runtime.render_snapshot(state.shell_runtime),
-      message_store: state.render.message_store,
       notifications: state.feedback.notifications,
       sidebar_registry: state.extension_surfaces.sidebar_registry,
       extension_surfaces: state.extension_surfaces,
@@ -138,6 +138,7 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       home_tasks: home_tasks(state),
       tasks_drawer: tasks_drawer(state, focus_owner.surface == :tasks),
       diagnostics_drawer: diagnostics_drawer(state, focus_owner.surface == :diagnostics),
+      output_drawer: output_drawer(state),
       quit_prompt: state.session.pending_quit
     }
   end
@@ -172,7 +173,8 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
       state.agent_connection.tasks,
       ShellState.drawers(shell),
       TaskWorkflow.task_time(state),
-      focused?
+      focused?,
+      ShellState.tasks_cover_title(shell)
     )
   end
 
@@ -190,6 +192,12 @@ defmodule MingaEditor.RenderPipeline.FrameIntent do
 
   defp diagnostics_drawer(%EditorState{}, _focused?),
     do: %Minga.RenderModel.UI.DiagnosticsDrawer{}
+
+  @spec output_drawer(EditorState.t()) :: OutputDrawer.t() | nil
+  defp output_drawer(%EditorState{shell_runtime: %Runtime{state: %ShellState{} = shell}} = state),
+    do: ShellState.output_drawer(shell, state.render.message_store)
+
+  defp output_drawer(%EditorState{}), do: nil
 
   @doc "Replaces only the bulk highlight payload while preserving frame metadata."
   @spec with_highlight_payload(t(), %{pid() => MingaEditor.UI.Highlight.t()}, map()) :: t()

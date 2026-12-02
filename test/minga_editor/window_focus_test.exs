@@ -3,11 +3,12 @@ defmodule MingaEditor.WindowFocusTest do
 
   alias Minga.Parser.Manager
   alias Minga.Buffer.Process, as: BufferProcess
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.FocusOwner
   alias MingaEditor.HighlightSync
   alias MingaEditor.Session.State, as: SessionState
   alias MingaEditor.Shell.Entry
   alias MingaEditor.Shell.Runtime
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.State.Buffers
   alias MingaEditor.State.Windows
   alias MingaEditor.Window
@@ -16,26 +17,11 @@ defmodule MingaEditor.WindowFocusTest do
 
   import MingaEditor.RenderPipeline.TestHelpers
 
-  test "focus saves the outgoing cursor, restores the target, updates session state, and blurs the panel" do
+  test "focus saves the outgoing cursor, restores the target, updates session state, and blurs output" do
     {state, first_buffer, second_buffer} = split_state()
     :ok = BufferProcess.move_to(first_buffer, {2, 0})
 
-    panel = %BottomPanel{} |> BottomPanel.show() |> BottomPanel.focus()
-
-    state =
-      then(state, fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            panel
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+    state = OutputDrawerWorkflow.open(state, :messages)
 
     focused = WindowFocus.focus(state, 2)
 
@@ -44,7 +30,7 @@ defmodule MingaEditor.WindowFocusTest do
     assert focused.workspace.buffers.active_index == 1
     assert Map.fetch!(focused.workspace.windows.map, 1).cursor == {2, 0}
     assert BufferProcess.cursor(second_buffer) == {0, 1}
-    refute BottomPanel.focused?(focused.shell_runtime.state.bottom_panel)
+    refute FocusOwner.derive(focused).surface == :output
   end
 
   test "focus restores parser presentation for an evicted inactive split buffer", %{test: test} do
@@ -107,23 +93,10 @@ defmodule MingaEditor.WindowFocusTest do
   test "focusing a surviving split commits the same session and presentation invariant" do
     {state, _first_buffer, second_buffer} = split_state()
     {:ok, remaining_windows} = Windows.remove_window(state.workspace.windows, 1)
-    panel = %BottomPanel{} |> BottomPanel.show() |> BottomPanel.focus()
 
     state =
       state
-      |> then(fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            panel
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+      |> OutputDrawerWorkflow.open(:messages)
       |> then(fn state ->
         %{
           state
@@ -152,7 +125,7 @@ defmodule MingaEditor.WindowFocusTest do
     assert focused.workspace.hover_observation.link == nil
     assert focused.workspace.hover_observation.cell == nil
     assert BufferProcess.cursor(second_buffer) == {0, 1}
-    refute BottomPanel.focused?(focused.shell_runtime.state.bottom_panel)
+    refute FocusOwner.derive(focused).surface == :output
   end
 
   test "focus_surviving_window restores parser presentation for an evicted surviving buffer", %{
@@ -199,33 +172,18 @@ defmodule MingaEditor.WindowFocusTest do
     state = %{state | shell_runtime: Runtime.new(entry, %{events: []})}
     focused = WindowFocus.focus(state, state.workspace.windows.active)
 
-    assert Runtime.state(focused.shell_runtime).events == [:bottom_panel_blurred]
+    assert Runtime.state(focused.shell_runtime).events == [:drawer_blurred]
     assert focused.workspace == state.workspace
   end
 
-  test "focusing the active window only blurs Traditional bottom-panel presentation" do
-    state = base_state()
-    panel = %BottomPanel{} |> BottomPanel.show() |> BottomPanel.focus()
-
-    state =
-      then(state, fn root ->
-        shell_state =
-          MingaEditor.Shell.Traditional.State.install_bottom_panel(
-            MingaEditor.Shell.Runtime.state(root.shell_runtime),
-            panel
-          )
-
-        %{
-          root
-          | shell_runtime:
-              MingaEditor.Shell.Runtime.install_traditional_state(root.shell_runtime, shell_state)
-        }
-      end)
+  test "focusing the active window blurs Traditional output without closing it" do
+    state = OutputDrawerWorkflow.open(base_state(), :messages)
 
     focused = WindowFocus.focus(state, state.workspace.windows.active)
 
     assert focused.workspace == state.workspace
-    refute BottomPanel.focused?(focused.shell_runtime.state.bottom_panel)
+    refute FocusOwner.derive(focused).surface == :output
+    assert OutputDrawerWorkflow.target(focused) == OutputDrawerWorkflow.target(state)
   end
 
   test "missing windows and dead buffer processes leave focus state unchanged" do

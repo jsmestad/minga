@@ -280,6 +280,7 @@ defmodule Minga.Test.Storyboard.Render do
   # The grid a frontend reports depends on the chrome around the editor (ADR-0001): on macOS the file tree and
   # Git status are a native sidebar beside the editor. Drawers and the minibuffer are native views below it,
   # so the grid shrinks while they are open. The Diagnostics split uses the same initial height as Tasks.
+  # Output uses the same native below-editor band as the other drawers.
   # The native project home has no file tabs, so its grid can differ from an editor window's.
   # A target's `chrome_grid` maps the grid-changing chrome open at the reached frame, joined with "+", to the grid the
   # frontend reports then. The capture does what that report does in production: it resizes the editor to that grid.
@@ -289,6 +290,7 @@ defmodule Minga.Test.Storyboard.Render do
     :git_status,
     :tasks_drawer,
     :diagnostics_drawer,
+    :output_drawer,
     :minibuffer,
     :agent_chat,
     :subagent_peek,
@@ -300,6 +302,7 @@ defmodule Minga.Test.Storyboard.Render do
     :git_status,
     :tasks_drawer,
     :diagnostics_drawer,
+    :output_drawer,
     :minibuffer,
     :agent_chat,
     :task_review,

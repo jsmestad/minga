@@ -24,6 +24,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
   alias MingaEditor.Shell.Traditional.ActMenuWorkflow
   alias MingaEditor.Shell.Traditional.Drawers
   alias MingaEditor.Shell.Traditional.NoticeWorkflow
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Shell.Traditional.State, as: TraditionalState
   alias MingaEditor.Shell.Traditional.TaskReviewWorkflow
   alias MingaEditor.State, as: EditorState
@@ -163,7 +164,12 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
 
   @doc "Closes the drawer; the drawer it replaced comes back, or the keyboard returns to the window."
   @spec close(EditorState.t()) :: EditorState.t()
-  def close(%EditorState{} = state), do: update(state, &TraditionalState.close_tasks_drawer/1)
+  def close(%EditorState{} = state) do
+    update(state, fn shell ->
+      offer = OutputDrawerWorkflow.offer_on_uncover(shell, :tasks)
+      TraditionalState.close_tasks_drawer(shell, offer)
+    end)
+  end
 
   @doc "Remembers the start of a two-key binding (`]h`), or clears it with nil."
   @spec await_key(EditorState.t(), Minga.Keymap.Bindings.node_t() | nil) :: EditorState.t()
@@ -244,7 +250,16 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
     drawer = drawers(state)
 
     if Drawers.showing?(drawer, :tasks) and drawer.view == :list and is_nil(drawer.pending) do
-      model = TasksDrawerBuilder.build(state.agent_connection.tasks, drawer, now(), false)
+      shell = Runtime.state(state.shell_runtime)
+
+      model =
+        TasksDrawerBuilder.build(
+          state.agent_connection.tasks,
+          drawer,
+          now(),
+          false,
+          TraditionalState.tasks_cover_title(shell)
+        )
 
       case Enum.find(model.rows, &(&1.id == id)) do
         nil -> NoticeWorkflow.publish(state, "The task changed. Open the act menu again.")
@@ -683,7 +698,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
         ) :: EditorState.t()
   defp open_selected_child(state, child, :ready) do
     case SubagentPeekWorkflow.inspect_current(state, child) do
-      {:ok, opened} -> opened |> close() |> update(&TraditionalState.blur_bottom_panel/1)
+      {:ok, opened} -> opened |> close() |> update(&TraditionalState.blur_drawer/1)
       {:error, :unavailable} -> child_parent_unavailable(state)
     end
   end
@@ -724,7 +739,7 @@ defmodule MingaEditor.Shell.Traditional.TasksDrawerWorkflow do
       %Workspace{id: id} ->
         state
         |> close()
-        |> update(&TraditionalState.blur_bottom_panel/1)
+        |> update(&TraditionalState.blur_drawer/1)
         |> MingaEditor.Commands.Workspace.workspace_goto_by_id(id)
 
       nil ->

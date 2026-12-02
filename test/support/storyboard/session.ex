@@ -11,6 +11,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
   alias Minga.Buffer.Syntax
+  alias Minga.Events.LogMessageEvent
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Keys
@@ -92,6 +93,8 @@ defmodule Minga.Test.Storyboard.Session do
 
   Every project is a copy of the fixture project (`fixture_project/0`). Without `:file_name` and `:content`, the start file opens mid-file at `default_cursor/0`; otherwise it opens at `:cursor`, or on the first line when none is given.
 
+  `:initial_file` starts with the fixture file already open, as when launching with a file argument. `:log_messages` delivers typed events on the editor's private registry before the first input.
+
   `:place` says where `minga` was started: `:project` (default, the project home), `:folder` (a directory without project markers) or `:outside` (no project; the home lists the project as a recent project). `:restored` (default false) gives the project a saved session that shows the file in a vertical split, so the start is `minga .` picking up where you left off.
 
   Every session runs the real tree-sitter parser, and `settle/1` returns only once an open file's highlights are applied, so parser-dependent keys (structural motions, text objects, folds) behave as in the app and every frame is highlighted. The parser is the suite's shared one (`shared_parser/0`) unless `:parser_manager` names another running `Minga.Parser.Pool` or `Minga.Parser.Worker`.
@@ -136,6 +139,7 @@ defmodule Minga.Test.Storyboard.Session do
     parser = Keyword.get_lazy(opts, :parser_manager, &shared_parser!/0)
 
     place = Keyword.get(opts, :place, :project)
+    initial_file? = Keyword.get(opts, :initial_file, false)
 
     {conversation_opts, conversation_children} =
       conversation_editor_opts(Keyword.get(opts, :conversation), root)
@@ -143,7 +147,8 @@ defmodule Minga.Test.Storyboard.Session do
     editor_opts =
       [
         child_id: child_id,
-        empty: true,
+        empty: not initial_file?,
+        file_path: if(initial_file?, do: file),
         project_root: if(place == :outside, do: nil, else: root),
         home: home_opts(place, root, file_name),
         width: Keyword.get(opts, :width, 120),
@@ -213,7 +218,20 @@ defmodule Minga.Test.Storyboard.Session do
     |> seed_hover_source(Keyword.get(opts, :hover_source))
     |> seed_recovery_problem(Keyword.get(opts, :recovery_problem))
     |> seed_file_picker(project_opts[:project_server], inventory)
+    |> seed_log_messages(Keyword.get(opts, :log_messages, []))
     |> open_start_file(Keyword.get(opts, :open, false))
+  end
+
+  @spec seed_log_messages(t(), [LogMessageEvent.t()]) :: t()
+  defp seed_log_messages(session, []), do: session
+
+  defp seed_log_messages(%__MODULE__{ctx: ctx} = session, events) do
+    Enum.each(events, fn %LogMessageEvent{} = event ->
+      :ok = Minga.Events.broadcast(:log_message, event, ctx.events_registry)
+    end)
+
+    _ = EditorCase.editor_state(ctx)
+    session
   end
 
   @spec seed_recovery_problem(t(), :config | :lsp | nil) :: t()
@@ -1313,11 +1331,10 @@ defmodule Minga.Test.Storyboard.Session do
   The event goes through this session's private events registry, never the global bus.
   """
   @spec interrupt(t(), String.t()) :: t()
-  def interrupt(%__MODULE__{ctx: ctx} = session, text) do
-    event = %Minga.Events.LogMessageEvent{text: text, level: :warning}
-    :ok = Minga.Events.broadcast(:log_message, event, ctx.events_registry)
-    _ = EditorCase.editor_state(ctx)
-    record(session, "interrupt #{inspect(text)}")
+  def interrupt(%__MODULE__{} = session, text) do
+    session
+    |> seed_log_messages([%LogMessageEvent{text: text, level: :warning}])
+    |> record("interrupt #{inspect(text)}")
   end
 
   @doc """
@@ -1536,10 +1553,7 @@ defmodule Minga.Test.Storyboard.Session do
     status_bar = StatusBarData.from_state(state)
     minibuffer = MinibufferData.from_state(state)
 
-    {ui, _context} =
-      state |> Context.from_editor_state() |> UIBuilder.build_ui(status_bar, minibuffer)
-
-    ui
+    state |> Context.from_editor_state() |> UIBuilder.build_ui(status_bar, minibuffer)
   end
 
   # The conversation's resident transcript belongs to the renderer, so a model

@@ -13,6 +13,8 @@ defmodule Minga.Log.MessagesBuffer do
     `Minga.Buffer.Supervisor` with `buffer_name: "*Messages*"`.
   - Subscribes to the `:log_message` Events topic and appends every
     broadcast entry to that buffer with a timestamp prefix.
+  - Archives the successful auto-save notice from the same save event as the
+    editor drawer. Manual saves keep their existing log producers.
   - Drains any entries the `Minga.LoggerHandler` ETS pre-subscribe
     buffer captured before this process was up.
   - Trims the buffer to `@max_lines` lines and `@max_bytes` total bytes
@@ -79,6 +81,7 @@ defmodule Minga.Log.MessagesBuffer do
   @spec init(keyword()) :: {:ok, %{buffer: pid(), monitor: reference()}}
   def init(_opts) do
     Events.subscribe(:log_message)
+    Events.subscribe(:buffer_saved)
 
     buffer = start_buffer()
     :persistent_term.put(__MODULE__, buffer)

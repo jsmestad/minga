@@ -104,7 +104,6 @@ const (
 	OPGuiGutterSep         byte = 0x79
 	OPGuiCursorline        byte = 0x7A
 	OPGuiGutter            byte = 0x7B
-	OPGuiBottomPanel       byte = 0x7C
 	OPGuiPickerPreview     byte = 0x7D
 	OPGuiMinibuffer        byte = 0x7F
 	OPClipboardWrite       byte = 0x90
@@ -153,13 +152,12 @@ const (
 	OPGuiActMenu                byte = 0xB1
 	OPGuiFileLocationAction     byte = 0xB2
 	OPGuiDiagnosticsDrawer      byte = 0xB3
+	OPGuiOutputDrawer           byte = 0xB4
 
 	GUIActionSelectTab                  byte = 0x01
 	GUIActionCloseTab                   byte = 0x02
 	GUIActionTogglePanel                byte = 0x07
 	GUIActionNewTab                     byte = 0x08
-	GUIActionPanelDismiss               byte = 0x0A
-	GUIActionPanelResize                byte = 0x0B
 	GUIActionOpenFile                   byte = 0x0C
 	GUIActionFileTreeCollapseAll        byte = 0x0F
 	GUIActionFileTreeRefresh            byte = 0x10
@@ -248,4 +246,5 @@ const (
 	GUIActionReviewRibbonAct            byte = 0x79
 	GUIActionActMenuTarget              byte = 0x7A
 	GUIActionDiagnosticsDrawerAction    byte = 0x7B
+	GUIActionOutputDrawerAction         byte = 0x7C
 )

@@ -34,11 +34,7 @@ public final class GUIState {
         return true
     }
 
-    public init(
-        windowContents: [UInt16: GUIWindowContent] = [:],
-        bottomPanelState: BottomPanelState = BottomPanelState()
-    ) {
-        self.bottomPanelState = bottomPanelState
+    public init(windowContents: [UInt16: GUIWindowContent] = [:]) {
         windowContentBacking = GUIWindowContentBacking(windowContents)
         localPresentationStore = LocalPresentationStore()
         fileTreeState = FileTreeState(localPresentationStore: localPresentationStore)
@@ -54,7 +50,7 @@ public final class GUIState {
         fileTreeState: fileTreeState, gitStatusState: gitStatusState,
         observatoryState: observatoryState,
         statusBarState: statusBarState, feedbackState: feedbackState,
-        agentChatState: agentChatState, bottomPanelState: bottomPanelState,
+        agentChatState: agentChatState, outputDrawerState: outputDrawerState,
         minibufferState: minibufferState,
         editTimelineState: editTimelineState, extensionPanelState: extensionPanelState,
         searchState: searchState, tasksDrawerState: tasksDrawerState,
@@ -82,7 +78,7 @@ public final class GUIState {
     @ObservationIgnored public lazy private(set) var windowOverlayInput = WindowOverlayHostInput(
         theme: themeBacking, notificationCenterState: notificationCenterState,
         whichKeyState: whichKeyState, pickerState: pickerState,
-        bottomPanelState: bottomPanelState, floatPopupState: floatPopupState,
+        outputDrawerState: outputDrawerState, floatPopupState: floatPopupState,
         extensionPanelState: extensionPanelState,
         frontendExtensions: frontendExtensions, protocolErrorState: protocolErrorState,
         latencyHUDState: latencyHUDState, resyncState: resyncState
@@ -121,7 +117,7 @@ public final class GUIState {
         agentChatState.hide()
         agentQueueState.update(nil)
         agentHelpState.hide()
-        bottomPanelState.hide()
+        outputDrawerState.hide()
         minibufferState.hide()
         hoverPopupState.hide()
         signatureHelpState.hide()
@@ -195,9 +191,8 @@ public final class GUIState {
 
     public let subagentPeekState = SubagentPeekState()
 
-    /// Bottom panel container state.
-    public let bottomPanelState: BottomPanelState
-
+    /// Structured Messages or Warnings drawer.
+    public let outputDrawerState = OutputDrawerState()
 
     /// Native minibuffer state (0x7F).
     public let minibufferState = MinibufferState()
@@ -271,7 +266,7 @@ public final class ShellHostInput {
     public let statusBarState: StatusBarState
     public let feedbackState: FeedbackState
     public let agentChatState: AgentChatState
-    public let bottomPanelState: BottomPanelState
+    public let outputDrawerState: OutputDrawerState
     public let minibufferState: MinibufferState
     public let editTimelineState: EditTimelineState
     public let extensionPanelState: ExtensionPanelState
@@ -288,7 +283,7 @@ public final class ShellHostInput {
         fileTreeState: FileTreeState, gitStatusState: GitStatusState,
         observatoryState: ObservatoryState,
         statusBarState: StatusBarState, feedbackState: FeedbackState,
-        agentChatState: AgentChatState, bottomPanelState: BottomPanelState,
+        agentChatState: AgentChatState, outputDrawerState: OutputDrawerState,
         minibufferState: MinibufferState,
         editTimelineState: EditTimelineState, extensionPanelState: ExtensionPanelState,
         searchState: SearchState, tasksDrawerState: TasksDrawerState,
@@ -305,7 +300,7 @@ public final class ShellHostInput {
         self.statusBarState = statusBarState
         self.feedbackState = feedbackState
         self.agentChatState = agentChatState
-        self.bottomPanelState = bottomPanelState
+        self.outputDrawerState = outputDrawerState
         self.minibufferState = minibufferState
         self.editTimelineState = editTimelineState
         self.extensionPanelState = extensionPanelState
@@ -382,7 +377,7 @@ public final class WindowOverlayHostInput {
     public let notificationCenterState: NotificationCenterState
     public let whichKeyState: WhichKeyState
     public let pickerState: PickerState
-    public let bottomPanelState: BottomPanelState
+    public let outputDrawerState: OutputDrawerState
     public let floatPopupState: FloatPopupState
     public let extensionPanelState: ExtensionPanelState
     public let frontendExtensions: FrontendExtensionRuntimeRegistry
@@ -395,7 +390,7 @@ public final class WindowOverlayHostInput {
     fileprivate init(
         theme: GUIThemeBacking, notificationCenterState: NotificationCenterState,
         whichKeyState: WhichKeyState, pickerState: PickerState,
-        bottomPanelState: BottomPanelState, floatPopupState: FloatPopupState,
+        outputDrawerState: OutputDrawerState, floatPopupState: FloatPopupState,
         extensionPanelState: ExtensionPanelState,
         frontendExtensions: FrontendExtensionRuntimeRegistry,
         protocolErrorState: ProtocolErrorState, latencyHUDState: LatencyHUDState,
@@ -405,7 +400,7 @@ public final class WindowOverlayHostInput {
         self.notificationCenterState = notificationCenterState
         self.whichKeyState = whichKeyState
         self.pickerState = pickerState
-        self.bottomPanelState = bottomPanelState
+        self.outputDrawerState = outputDrawerState
         self.floatPopupState = floatPopupState
         self.extensionPanelState = extensionPanelState
         self.frontendExtensions = frontendExtensions

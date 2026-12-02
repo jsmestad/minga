@@ -10,23 +10,20 @@ defmodule MingaEditor.RenderModel.Builder do
   alias MingaEditor.RenderPipeline.Chrome
   alias MingaEditor.RenderPipeline.ComposedFrame
 
-  @spec build(ComposedFrame.t(), Context.t(), Chrome.t() | nil) :: {RenderModel.t(), Context.t()}
+  @spec build(ComposedFrame.t(), Context.t(), Chrome.t() | nil) :: RenderModel.t()
   def build(%ComposedFrame{} = frame, %Context{} = ctx, chrome \\ nil) do
     status_bar_data = chrome && chrome.status_bar_data
     minibuffer_data = chrome && chrome.minibuffer_data
 
-    {ui, ctx} = UIBuilder.build_ui(ctx, status_bar_data, minibuffer_data)
+    ui = UIBuilder.build_ui(ctx, status_bar_data, minibuffer_data)
 
-    model =
-      RenderModel.new(
-        frame.windows,
-        ui,
-        frame.cursor,
-        ctx.title,
-        ctx.intent.frame.theme.editor.bg
-      )
-
-    {model, ctx}
+    RenderModel.new(
+      frame.windows,
+      ui,
+      frame.cursor,
+      ctx.title,
+      ctx.intent.frame.theme.editor.bg
+    )
   end
 
   @doc "Builds a render model with window content and frame side-channel fields only."

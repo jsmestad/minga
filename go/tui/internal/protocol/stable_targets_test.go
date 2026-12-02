@@ -34,6 +34,7 @@ func TestGUISendersUseOnlyRemainingActions(t *testing.T) {
 		"GUIActionAgentStartRemedy":           false,
 		"GUIActionTasksDrawerAction":          false,
 		"GUIActionDiagnosticsDrawerAction":    false,
+		"GUIActionOutputDrawerAction":         false,
 		"GUIActionSemanticItemActivate":       false,
 		"GUIActionHoverOpenAction":            false,
 		"GUIActionGitOpenDiff":                false,

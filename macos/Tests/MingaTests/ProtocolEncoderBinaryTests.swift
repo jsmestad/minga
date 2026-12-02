@@ -8,6 +8,7 @@
 import Testing
 import Foundation
 import MingaUI
+import MingaProtocol
 
 /// Captures every framed byte written by the encoder.
 private func captureWire(_ action: (ProtocolEncoder) -> Void) -> Data {
@@ -745,11 +746,11 @@ struct EncoderGUIActionTests {
 
     @Test("toggle_panel encodes panel ID")
     func togglePanelLayout() {
-        let payload = captureFrame { $0.send(.togglePanel(panel: 1)) }
+        let payload = captureFrame { $0.send(.togglePanel(panel: 2)) }
 
         #expect(payload.count == 3)
         #expect(payload[1] == GUI_ACTION_TOGGLE_PANEL)
-        #expect(payload[2] == 1)
+        #expect(payload[2] == 2)
     }
 
     @Test("new_tab is just opcode + action_type")
@@ -807,13 +808,51 @@ struct EncoderGUIActionTests {
         #expect(String(data: payload[4..<payload.count], encoding: .utf8) == pid)
     }
 
-    @Test("panel_resize encodes height percent")
-    func panelResizeLayout() {
-        let payload = captureFrame { $0.send(.panelResize(heightPercent: 40)) }
+    @Test("Output actions write exact typed payloads after the shared offer and stream")
+    func outputDrawerActionLayout() {
+        let cases: [(Wire.OutputDrawerIntent, [UInt8])] = [
+            (.close, [0]), (.visit(0x0102_0304), [1, 1, 2, 3, 4]), (.toggleLevel(3), [2, 3]),
+            (.toggleSubsystem(7), [3, 7]), (.query("é"), [4, 0, 2, 0xC3, 0xA9]),
+            (.resetFilters, [5]), (.scrolledAway(17, sequence: 2), [6, 0, 0, 0, 17, 0, 0, 0, 2]), (.latest, [7]),
+            (.resize(40), [8, 40]), (.select(9), [9, 0, 0, 0, 9]),
+            (.openQuery, [10]), (.openLevels, [11]), (.openSubsystems, [12]),
+            (.viewport(13, resumeGeneration: 3), [13, 0, 0, 0, 13, 0, 0, 0, 3])
+        ]
+        let prefix: [UInt8] = [OP_GUI_ACTION, 0x7C, 1, 2, 3, 4, 5, 6, 7, 8, 0x12, 0x34, 0x56, 0x78]
+        for (intent, payload) in cases {
+            let frame = captureFrame { encoder in
+                #expect(encoder.send(.outputDrawerAction(
+                    offer: 0x0102_0304_0506_0708, streamInstance: 0x1234_5678, intent: intent
+                )).wasAccepted)
+            }
+            #expect(frame == Data(prefix + payload))
+        }
+    }
 
-        #expect(payload.count == 3)
-        #expect(payload[1] == GUI_ACTION_PANEL_RESIZE)
-        #expect(payload[2] == 40)
+    @Test("Invalid output actions emit a rejection log, not a GUI action")
+    func invalidOutputDrawerActionWritesNothing() {
+        let invalid: [OutboundAction] = [
+            .outputDrawerAction(offer: 0, streamInstance: 1, intent: .close),
+            .outputDrawerAction(offer: 1, streamInstance: 0, intent: .close),
+            .outputDrawerAction(offer: 1, streamInstance: 1, intent: .visit(0)),
+            .outputDrawerAction(offer: 1, streamInstance: 1, intent: .scrolledAway(17, sequence: 0)),
+            .outputDrawerAction(offer: 1, streamInstance: 1, intent: .toggleLevel(4)),
+            .outputDrawerAction(offer: 1, streamInstance: 1, intent: .toggleSubsystem(8)),
+            .outputDrawerAction(offer: 1, streamInstance: 1, intent: .resize(9))
+        ]
+        for action in invalid {
+            let wire = captureWire { #expect(!$0.send(action).wasAccepted) }
+            let payloadSize = wire.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            #expect(wire.count == 4 + payloadSize)
+            #expect(wire.dropFirst(4).first == OP_LOG_MESSAGE)
+        }
+        let oversized = captureWire { encoder in
+            let result = encoder.send(.outputDrawerAction(
+                offer: 1, streamInstance: 1, intent: .query(String(repeating: "é", count: 32_768))
+            ))
+            #expect(!result.wasAccepted)
+        }
+        #expect(oversized.isEmpty)
     }
 
     @Test("open_file encodes path with length prefix")

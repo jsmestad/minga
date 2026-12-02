@@ -1,0 +1,30 @@
+{
+  "macos": {
+    "commit": "bbf3d5e01a86c6148e23487d1ad03aedf1dd1401",
+    "files": {
+      "macos-astrodark-1440.json": "70a577e11cab7eddc4965a85b6f2534642145f96a0a559d348207da46a67e7e1",
+      "macos-catppuccin_frappe-1440.json": "037217cb1864634d100fb5e619b39d3283bcf03dafdd2f2d56a2744c7deee764",
+      "macos-catppuccin_latte-1440.json": "3dc7c83631902c2a43168752cf950f7acbcdf11144162afdbb795a9e6bb525dc"
+    },
+    "transcripts": {
+      "macos-astrodark-1440.json": "b9100630a02a4d1420b70c886dd7afa2f07c81ac90990344ded3d23fa4eaf170",
+      "macos-catppuccin_frappe-1440.json": "126e7a3672f6d8e344d7c671966328178eb8a7578ab9c5d3b4484ace6c64bbeb",
+      "macos-catppuccin_latte-1440.json": "ab69f7ef541c49330481894a38c76076734f654683cbf5dd6dc889400fd9ed00"
+    }
+  },
+  "scenario": "files.messages",
+  "tui": {
+    "commit": "bbf3d5e01a86c6148e23487d1ad03aedf1dd1401",
+    "files": {
+      "tui-astrodark-120x40.txt": "52be28204def36bd4201c24d41b15effee1d1fcfeaa51536ea7178564cc8c274",
+      "tui-astrodark-150x38.txt": "864d4f6a5a17a529da359ea7cebc68b15d634ac6aff7808cfb983c882507fcf5",
+      "tui-astrodark-80x24.txt": "d8ad347a6b237e710a46e574fb18de953e9df4e08396c67adee02bd3fc1ea0a3",
+      "tui-catppuccin_frappe-120x40.txt": "33feb348c125e431e4bf564cfbc0fceada51762d81eec3fc6c2e6092dff48b26",
+      "tui-catppuccin_frappe-150x38.txt": "cdc793815d073d0ec15b64f9aff84617f81b3539c8755ae9df6103abb5add7dd",
+      "tui-catppuccin_frappe-80x24.txt": "29c587aba1da1a14480d0cf67e10b4623472eef5e50936f6c4afe470f1933203",
+      "tui-catppuccin_latte-120x40.txt": "a9e932b0a340949413e6b78de5b521d0227aaecf857d36328abb1861a8829188",
+      "tui-catppuccin_latte-150x38.txt": "d26bd39e6694185ccfc9b7b9423ef336d52b9279aff5ec0e9a309b748d6214f8",
+      "tui-catppuccin_latte-80x24.txt": "17b49208d7405d0f5b260abc35cc122e3047378fa6a8f774f921663e379484b7"
+    }
+  }
+}

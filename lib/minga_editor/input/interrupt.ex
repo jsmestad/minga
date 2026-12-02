@@ -72,7 +72,6 @@ defmodule MingaEditor.Input.Interrupt do
     new_state =
       state
       |> maybe_cancel_space_leader()
-      |> maybe_blur_bottom_panel()
       |> maybe_blur_drawer()
       |> QueueWorkflow.blur()
       |> maybe_blur_agent_prompt()
@@ -93,16 +92,9 @@ defmodule MingaEditor.Input.Interrupt do
 
   defp maybe_cancel_space_leader(state), do: state
 
-  defp maybe_blur_bottom_panel(
-         %{shell_runtime: %{state: %TraditionalState{bottom_panel: %{focused: true}}}} = state
-       ),
-       do: %{state | shell_runtime: Runtime.blur_bottom_panel(state.shell_runtime)}
-
-  defp maybe_blur_bottom_panel(state), do: state
-
   defp maybe_blur_drawer(%{shell_runtime: %{state: %TraditionalState{} = shell_state}} = state) do
     if TraditionalState.drawers(shell_state).focused?,
-      do: %{state | shell_runtime: Runtime.blur_bottom_panel(state.shell_runtime)},
+      do: %{state | shell_runtime: Runtime.blur_drawer(state.shell_runtime)},
       else: state
   end
 

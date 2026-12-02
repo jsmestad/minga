@@ -38,7 +38,6 @@ defmodule MingaEditor.State do
   alias MingaEditor.State.Tab
   alias MingaEditor.State.Tab.Context, as: TabContext
   alias MingaEditor.State.TabBar
-  alias MingaEditor.UI.Panel.MessageStore
   alias MingaEditor.UI.Theme
 
   @typedoc "Line number display style."
@@ -490,12 +489,15 @@ defmodule MingaEditor.State do
   @doc "Clears render observations after frontend state loss."
   @spec reset_frontend_render_state(t()) :: t()
   def reset_frontend_render_state(%__MODULE__{} = state) do
-    message_store = MessageStore.reset_sent_cursor(state.render.message_store)
-    render = RenderState.accept_message_store(state.render, message_store)
-    correlation = RenderCorrelation.frontend_ready(render.render_correlation)
-    render = RenderState.accept_correlation(render, correlation)
+    correlation = RenderCorrelation.frontend_ready(state.render.render_correlation)
+    render = RenderState.accept_correlation(state.render, correlation)
     %{state | render: render}
   end
+
+  @doc "Ensures the per-editor message stream has an identity before it is offered."
+  @spec ensure_message_stream(t()) :: t()
+  def ensure_message_stream(%__MODULE__{} = state),
+    do: %{state | render: RenderState.ensure_message_stream(state.render)}
 
   @doc "Purely adds or activates a buffer across workspace and lifecycle owners."
   @spec register_buffer(t(), pid(), MingaEditor.Shell.buffer_add_context()) ::

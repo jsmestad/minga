@@ -122,7 +122,6 @@ pub const OP_GUI_AGENT_CHAT = opcodes.OP_GUI_AGENT_CHAT;
 pub const OP_GUI_GUTTER_SEP = opcodes.OP_GUI_GUTTER_SEP;
 pub const OP_GUI_CURSORLINE = opcodes.OP_GUI_CURSORLINE;
 pub const OP_GUI_GUTTER = opcodes.OP_GUI_GUTTER;
-pub const OP_GUI_BOTTOM_PANEL = opcodes.OP_GUI_BOTTOM_PANEL;
 pub const OP_GUI_PICKER_PREVIEW = opcodes.OP_GUI_PICKER_PREVIEW;
 pub const OP_GUI_MINIBUFFER = opcodes.OP_GUI_MINIBUFFER;
 pub const OP_CLIPBOARD_WRITE = opcodes.OP_CLIPBOARD_WRITE;
@@ -171,13 +170,12 @@ pub const OP_GUI_SUBAGENT_PEEK_TRANSCRIPT = opcodes.OP_GUI_SUBAGENT_PEEK_TRANSCR
 pub const OP_GUI_ACT_MENU = opcodes.OP_GUI_ACT_MENU;
 pub const OP_GUI_FILE_LOCATION_ACTION = opcodes.OP_GUI_FILE_LOCATION_ACTION;
 pub const OP_GUI_DIAGNOSTICS_DRAWER = opcodes.OP_GUI_DIAGNOSTICS_DRAWER;
+pub const OP_GUI_OUTPUT_DRAWER = opcodes.OP_GUI_OUTPUT_DRAWER;
 
 pub const GUI_ACTION_SELECT_TAB = opcodes.GUI_ACTION_SELECT_TAB;
 pub const GUI_ACTION_CLOSE_TAB = opcodes.GUI_ACTION_CLOSE_TAB;
 pub const GUI_ACTION_TOGGLE_PANEL = opcodes.GUI_ACTION_TOGGLE_PANEL;
 pub const GUI_ACTION_NEW_TAB = opcodes.GUI_ACTION_NEW_TAB;
-pub const GUI_ACTION_PANEL_DISMISS = opcodes.GUI_ACTION_PANEL_DISMISS;
-pub const GUI_ACTION_PANEL_RESIZE = opcodes.GUI_ACTION_PANEL_RESIZE;
 pub const GUI_ACTION_OPEN_FILE = opcodes.GUI_ACTION_OPEN_FILE;
 pub const GUI_ACTION_FILE_TREE_COLLAPSE_ALL = opcodes.GUI_ACTION_FILE_TREE_COLLAPSE_ALL;
 pub const GUI_ACTION_FILE_TREE_REFRESH = opcodes.GUI_ACTION_FILE_TREE_REFRESH;
@@ -266,6 +264,7 @@ pub const GUI_ACTION_ACT_MENU_ACTION = opcodes.GUI_ACTION_ACT_MENU_ACTION;
 pub const GUI_ACTION_REVIEW_RIBBON_ACT = opcodes.GUI_ACTION_REVIEW_RIBBON_ACT;
 pub const GUI_ACTION_ACT_MENU_TARGET = opcodes.GUI_ACTION_ACT_MENU_TARGET;
 pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION = opcodes.GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION;
+pub const GUI_ACTION_OUTPUT_DRAWER_ACTION = opcodes.GUI_ACTION_OUTPUT_DRAWER_ACTION;
 // END GENERATED OPCODE EXPORTS.
 
 // Log levels
@@ -1454,7 +1453,7 @@ fn customCommandSize(payload: []const u8) usize {
         OP_GUI_SIGNATURE_HELP => guiSignatureHelpSize(payload),
         OP_GUI_FLOAT_POPUP => guiFloatPopupSize(payload),
         OP_GUI_GIT_STATUS => guiGitStatusSize(payload),
-        OP_GUI_BOTTOM_PANEL => guiBottomPanelSize(payload),
+        OP_GUI_OUTPUT_DRAWER => len32CommandSize(payload),
         OP_GUI_SPLIT_SEPARATORS => guiSplitSeparatorsSize(payload),
         OP_GUI_SEARCH_STATE => len16CommandSize(payload),
         OP_GUI_NOTIFICATIONS => len16CommandSize(payload),
@@ -1728,35 +1727,6 @@ fn guiGitStatusSize(payload: []const u8) usize {
     // stash_count, terminal cursor and collapse mask, panel and commit target identities.
     if (payload.len < offset + 23) return payload.len;
     return offset + 23;
-}
-
-fn guiBottomPanelSize(payload: []const u8) usize {
-    if (payload.len < 2) return payload.len;
-    if (payload[1] == 0) return 2;
-    if (payload.len < 6) return payload.len;
-
-    var offset: usize = 6;
-    const tab_count = payload[5];
-    var tab_index: u8 = 0;
-    while (tab_index < tab_count) : (tab_index += 1) {
-        if (payload.len < offset + 1) return payload.len;
-        offset += 1;
-        if (!readString8Size(payload, &offset)) return payload.len;
-    }
-
-    if (payload.len < offset + 6) return payload.len;
-    const entry_count = std.mem.readInt(u16, payload[offset + 4 ..][0..2], .big);
-    offset += 6;
-
-    var entry_index: u16 = 0;
-    while (entry_index < entry_count) : (entry_index += 1) {
-        if (payload.len < offset + 10) return payload.len;
-        offset += 10;
-        _ = readString16Size(payload, &offset) orelse return payload.len;
-        _ = readString16Size(payload, &offset) orelse return payload.len;
-    }
-
-    return offset;
 }
 
 fn guiSplitSeparatorsSize(payload: []const u8) usize {
@@ -2298,7 +2268,7 @@ test "all generated GUI render opcodes are accounted for by TUI semantic noops" 
         &[_]u8{ OP_GUI_GUTTER_SEP, 0, 0, 0, 0, 0 },
         &[_]u8{ OP_GUI_CURSORLINE, 0xFF, 0xFF, 0, 0, 0 },
         &[_]u8{ OP_GUI_GUTTER, 0 },
-        &[_]u8{ OP_GUI_BOTTOM_PANEL, 0 },
+        &[_]u8{ OP_GUI_OUTPUT_DRAWER, 0, 0, 0, 0 },
         &[_]u8{ OP_GUI_PICKER_PREVIEW, 0 },
         &[_]u8{ OP_GUI_MINIBUFFER, 0 },
         &[_]u8{ OP_GUI_WINDOW_CONTENT, 0, 0, 0, 1, 0 },
@@ -2935,41 +2905,9 @@ test "commandSize: minimal gui_git_status packet" {
     try std.testing.expectEqual(data.len - 1, commandSize(&data));
 }
 
-test "commandSize: gui_bottom_panel packet" {
-    const data = [_]u8{
-        OP_GUI_BOTTOM_PANEL, 1,
-        1,                   30,
-        2,                   2,
-        1,                   4,
-        'L',                 'o',
-        'g',                 's',
-        2,                   5,
-        'T',                 'e',
-        's',                 't',
-        's',                 0,
-        0,                   0,
-        7,                   0,
-        1,                   0,
-        0,                   0,
-        7,                   3,
-        4,                   0,
-        0,                   0,
-        42,                  0,
-        8,                   'l',
-        'i',                 'b',
-        '/',                 'a',
-        '.',                 'e',
-        'x',                 0,
-        4,                   'b',
-        'o',                 'o',
-        'm',                 OP_COMMIT_FRAME,
-    };
+test "commandSize: an output drawer update stops before the next frame command" {
+    const data = [_]u8{ OP_GUI_OUTPUT_DRAWER, 0, 0, 0, 2, 0, 0, OP_COMMIT_FRAME };
     try std.testing.expectEqual(data.len - 1, commandSize(&data));
-}
-
-test "commandSize: hidden gui_bottom_panel is two bytes" {
-    const data = [_]u8{ OP_GUI_BOTTOM_PANEL, 0, OP_COMMIT_FRAME };
-    try std.testing.expectEqual(@as(usize, 2), commandSize(&data));
 }
 
 test "commandSize: gui_window_content len32 packet" {

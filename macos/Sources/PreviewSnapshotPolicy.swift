@@ -9,7 +9,7 @@ enum PreviewSnapshotPolicy {
         "AgentChatView", "AgentChatStreaming", "AgentChatApproval",
         "AgentChatError", "AgentChatCompletion", "AgentChatSummary"
     ])
-    private static let eagerLayoutViews: Set<String> = ["GitStatusView", "FileTreeView", "FileTreeEmpty", "FileTreeError", "FileTreeDeep", "GitStatusClean", "GitStatusConflict", "GitStatusDense", "FileTreeRename", "MessagesContentView"]
+    private static let eagerLayoutViews: Set<String> = ["GitStatusView", "FileTreeView", "FileTreeEmpty", "FileTreeError", "FileTreeDeep", "GitStatusClean", "GitStatusConflict", "GitStatusDense", "FileTreeRename"]
 
     enum CaptureError: Error {
         case unsupportedAgentWidth
@@ -50,8 +50,8 @@ enum PreviewSnapshotPolicy {
         case "TabBarView": CGSize(width: 800, height: 36)
         case "EmptyStateView", "EmptyStateFirstRun": CGSize(width: 900, height: 640)
         case "NotificationCenterView", "NotificationStack": CGSize(width: 800, height: 600)
-        case "BottomPanelView", "BottomPanelEmpty": CGSize(width: 800, height: 250)
-        case "MessagesContentView": CGSize(width: 800, height: 360)
+        case "OutputDrawer", "OutputDrawerEmpty", "OutputDrawerWarnings": CGSize(width: 800, height: 250)
+        case "OutputDrawerNarrow": CGSize(width: 180, height: 250)
         case "SettingsView": CGSize(width: 600, height: 480)
         case "ObservatoryView": CGSize(width: 320, height: 640)
         case "AgentChatView", "AgentChatStreaming", "AgentChatApproval", "AgentChatError", "AgentChatCompletion", "AgentChatSummary": CGSize(width: 760, height: 600)
@@ -66,7 +66,6 @@ enum PreviewSnapshotPolicy {
         case "SignatureHelpOverlay": CGSize(width: 500, height: 200)
         case "DiagnosticsEditorView": CGSize(width: 1200, height: 704)
         case "TabBarOverflow": CGSize(width: 1200, height: 36)
-        case "BottomPanelDiagnostics": CGSize(width: 800, height: 250)
         case "NotificationOverflow": CGSize(width: 800, height: 600)
         case "FileTreeRename": CGSize(width: 280, height: 600)
         // BEGIN chrome migration preview sizes

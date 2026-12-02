@@ -111,6 +111,7 @@ version = "2.0.0"
 # protocol_version 69 appends a subgroup (string16) to picker_item: a sub-header inside a section, such as one Minga task's files under Changed in the SPC , switcher (#4727).
 # protocol_version 69 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
 # protocol_version 70 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
+# protocol_version 71 replaces the tabbed bottom panel with the editor-owned output drawer (0xB4) and its targeted actions (0x7C).
 # protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
 protocol_version = 71
 description = "Minga port protocol opcode registry"
@@ -825,15 +826,6 @@ direction = "beam_to_frontend"
 consumers = ["swift", "go"]
 framing = "sectioned"
 
-# Custom payload includes the Messages stream header stream_instance:u32 before entry_count when visible.
-[[opcodes]]
-category = "gui_chrome"
-name = "gui_bottom_panel"
-value = 0x7C
-direction = "beam_to_frontend"
-consumers = ["swift", "go"]
-framing = "custom"
-
 [[opcodes]]
 category = "gui_chrome"
 name = "gui_picker_preview"
@@ -1268,6 +1260,14 @@ direction = "beam_to_frontend"
 consumers = ["swift", "go"]
 framing = "len32"
 
+[[opcodes]]
+category = "gui_semantic"
+name = "gui_output_drawer"
+value = 0xB4
+direction = "beam_to_frontend"
+consumers = ["swift", "go"]
+framing = "len32"
+
 # Sub-opcodes inside gui_action (0x07).
 [[gui_actions]]
 name = "select_tab"
@@ -1284,14 +1284,6 @@ value = 0x07
 [[gui_actions]]
 name = "new_tab"
 value = 0x08
-
-[[gui_actions]]
-name = "panel_dismiss"
-value = 0x0A
-
-[[gui_actions]]
-name = "panel_resize"
-value = 0x0B
 
 [[gui_actions]]
 name = "open_file"
@@ -1748,6 +1740,11 @@ value = 0x7A
 [[gui_actions]]
 name = "diagnostics_drawer_action"
 value = 0x7B
+
+# offer:u64, stream_instance:u32, kind:u8, then a kind-specific target.
+[[gui_actions]]
+name = "output_drawer_action"
+value = 0x7C
 
 # ── Versioned frontend resource policy (#2801) ─────────────────────────────
 #
@@ -2392,6 +2389,17 @@ fields = [
   { name = "message", type = "string32" },
   { name = "location", type = "string16" },
   { name = "producer", type = "string32" },
+]
+
+[[structures]]
+name = "output_drawer_row"
+fields = [
+  { name = "id", type = "u32" },
+  { name = "level", type = "u8" },
+  { name = "subsystem", type = "u8" },
+  { name = "ts_secs", type = "u32" },
+  { name = "has_source", type = "u8" },
+  { name = "text", type = "string32" },
 ]
 
 [[structures]]
@@ -3358,11 +3366,6 @@ fields = [
 ]
 
 [[command_fields]]
-opcode = "gui_bottom_panel"
-fields = [{ name = "visible", type = "u8" }]
-
-
-[[command_fields]]
 opcode = "gui_gutter_sep"
 fields = [{ name = "col", type = "u16" }, { name = "bg", type = "rgb" }]
 
@@ -3421,6 +3424,28 @@ fields = [
   { name = "empty", type = "struct", element = "empty_list" },
   { name = "replace_rows", type = "u8" },
   { name = "rows", type = "counted_array", count_type = "u32", element = "diagnostics_drawer_row" },
+]
+
+# Offer zero hides the drawer. Replacement rows are complete for that filter. An update prunes expired IDs before appending matching rows.
+[[command_fields]]
+opcode = "gui_output_drawer"
+fields = [
+  { name = "offer", type = "u64" },
+  { name = "stream_instance", type = "u32" },
+  { name = "focused", type = "u8" },
+  { name = "title", type = "string16" },
+  { name = "level_mask", type = "u8" },
+  { name = "subsystem_mask", type = "u8" },
+  { name = "query", type = "string16" },
+  { name = "selected_id", type = "u32" },
+  { name = "follow", type = "u8" },
+  { name = "height_percent", type = "u8" },
+  { name = "replace_rows", type = "u8" },
+  { name = "first_retained_id", type = "u32" },
+  { name = "rows", type = "counted_array", count_type = "u16", element = "output_drawer_row" },
+  { name = "anchor_id", type = "u32" },
+  { name = "resume_generation", type = "u32" },
+  { name = "scroll_sequence", type = "u32" },
 ]
 
 # gui_agent_queue: hide is exactly one zero byte. EmptyList with an empty title is absent.

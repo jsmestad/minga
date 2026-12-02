@@ -109,7 +109,6 @@ pub const OP_GUI_AGENT_CHAT: u8 = 0x78;
 pub const OP_GUI_GUTTER_SEP: u8 = 0x79;
 pub const OP_GUI_CURSORLINE: u8 = 0x7A;
 pub const OP_GUI_GUTTER: u8 = 0x7B;
-pub const OP_GUI_BOTTOM_PANEL: u8 = 0x7C;
 pub const OP_GUI_PICKER_PREVIEW: u8 = 0x7D;
 pub const OP_GUI_MINIBUFFER: u8 = 0x7F;
 pub const OP_CLIPBOARD_WRITE: u8 = 0x90;
@@ -159,6 +158,7 @@ pub const OP_GUI_SUBAGENT_PEEK_TRANSCRIPT: u8 = 0xB0;
 pub const OP_GUI_ACT_MENU: u8 = 0xB1;
 pub const OP_GUI_FILE_LOCATION_ACTION: u8 = 0xB2;
 pub const OP_GUI_DIAGNOSTICS_DRAWER: u8 = 0xB3;
+pub const OP_GUI_OUTPUT_DRAWER: u8 = 0xB4;
 
 // GUI action sub-opcodes.
 
@@ -166,8 +166,6 @@ pub const GUI_ACTION_SELECT_TAB: u8 = 0x01;
 pub const GUI_ACTION_CLOSE_TAB: u8 = 0x02;
 pub const GUI_ACTION_TOGGLE_PANEL: u8 = 0x07;
 pub const GUI_ACTION_NEW_TAB: u8 = 0x08;
-pub const GUI_ACTION_PANEL_DISMISS: u8 = 0x0A;
-pub const GUI_ACTION_PANEL_RESIZE: u8 = 0x0B;
 pub const GUI_ACTION_OPEN_FILE: u8 = 0x0C;
 pub const GUI_ACTION_FILE_TREE_COLLAPSE_ALL: u8 = 0x0F;
 pub const GUI_ACTION_FILE_TREE_REFRESH: u8 = 0x10;
@@ -256,3 +254,4 @@ pub const GUI_ACTION_ACT_MENU_ACTION: u8 = 0x78;
 pub const GUI_ACTION_REVIEW_RIBBON_ACT: u8 = 0x79;
 pub const GUI_ACTION_ACT_MENU_TARGET: u8 = 0x7A;
 pub const GUI_ACTION_DIAGNOSTICS_DRAWER_ACTION: u8 = 0x7B;
+pub const GUI_ACTION_OUTPUT_DRAWER_ACTION: u8 = 0x7C;

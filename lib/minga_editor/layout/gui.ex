@@ -99,6 +99,7 @@ defmodule MingaEditor.Layout.GUI do
       edit_timeline: edit_timeline,
       tasks_drawer: if(drawer_kind == :tasks, do: drawer),
       diagnostics_drawer: if(drawer_kind == :diagnostics, do: drawer),
+      output_drawer: if(match?({:output, _}, drawer_kind), do: drawer),
       minibuffer: minibuffer
     }
   end
@@ -157,7 +158,9 @@ defmodule MingaEditor.Layout.GUI do
   # A drawer is a real split along the bottom (docs/design/surfaces.md "Drawers"): the terminal gives it 40% of the rows
   # above the footer, at least a header, two rows and a hint border, and never the editor's last three rows.
   # Native drawers sit outside the reported grid.
-  @spec reserve_drawer(non_neg_integer(), pos_integer(), boolean(), Drawers.kind() | nil) ::
+  @typep drawer_geometry :: Drawers.kind() | {:output, 10..60} | nil
+
+  @spec reserve_drawer(non_neg_integer(), pos_integer(), boolean(), drawer_geometry()) ::
           {non_neg_integer(), Layout.rect() | nil}
   defp reserve_drawer(height, _cols, true, _drawer), do: {height, nil}
 
@@ -179,16 +182,33 @@ defmodule MingaEditor.Layout.GUI do
       else: {height, nil}
   end
 
+  defp reserve_drawer(height, cols, false, {:output, percent}) do
+    rows = height |> Kernel.*(percent) |> div(100) |> max(@drawer_min_rows)
+    rows = min(rows, height - @editor_min_rows)
+
+    if rows > 0,
+      do: {height - rows, {height - rows, 0, cols, rows}},
+      else: {height, nil}
+  end
+
   defp reserve_drawer(height, _cols, false, _drawer), do: {height, nil}
 
-  @spec drawer_kind(EditorState.t() | RenderInput.t()) :: Drawers.kind() | nil
+  @spec drawer_kind(EditorState.t() | RenderInput.t()) :: drawer_geometry()
   defp drawer_kind(%EditorState{shell_runtime: %{state: %ShellState{} = shell}}),
-    do: shell |> ShellState.drawers() |> Drawers.top()
+    do: drawer_geometry(shell)
 
   defp drawer_kind(%RenderInput{intent: %{frame: %{shell_state: %ShellState{} = shell}}}),
-    do: shell |> ShellState.drawers() |> Drawers.top()
+    do: drawer_geometry(shell)
 
   defp drawer_kind(_state), do: nil
+
+  @spec drawer_geometry(ShellState.t()) :: drawer_geometry()
+  defp drawer_geometry(shell) do
+    case Drawers.top(ShellState.drawers(shell)) do
+      :output -> {:output, shell.output.height_percent}
+      kind -> kind
+    end
+  end
 
   @spec timeline_rect(non_neg_integer(), pos_integer(), non_neg_integer()) :: Layout.rect() | nil
   defp timeline_rect(_row, _cols, 0), do: nil

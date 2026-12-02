@@ -7,7 +7,7 @@ defmodule MingaEditor.Input.InterruptTest do
   alias Minga.Project.FileTree
   alias MingaEditor.Agent.UIState
   alias MingaEditor.Agent.UIState.View
-  alias MingaEditor.BottomPanel
+  alias MingaEditor.Shell.Traditional.OutputDrawerWorkflow
   alias MingaEditor.Extension.Sidebar
   alias MingaEditor.HoverPopup
   alias MingaEditor.Input
@@ -64,11 +64,6 @@ defmodule MingaEditor.Input.InterruptTest do
 
   defp install_shell_state(state, shell_state) do
     %{state | shell_runtime: Runtime.install_traditional_state(state.shell_runtime, shell_state)}
-  end
-
-  defp install_bottom_panel(state, panel) do
-    shell_state = TraditionalState.install_bottom_panel(Runtime.state(state.shell_runtime), panel)
-    install_shell_state(state, shell_state)
   end
 
   defp with_active_buffer_window(state) do
@@ -233,26 +228,23 @@ defmodule MingaEditor.Input.InterruptTest do
   end
 
   describe "focus owner reset" do
-    test "blurs focused bottom panel without hiding or changing panel settings" do
-      panel = %BottomPanel{visible: true, focused: true, filter: :warnings, height_percent: 45}
-      state = base_state() |> install_bottom_panel(panel)
+    test "blurs focused output without hiding it or resetting the preset or height" do
+      state = OutputDrawerWorkflow.open(base_state(), :warnings)
+      {offer, stream} = OutputDrawerWorkflow.target(state)
+      state = OutputDrawerWorkflow.click(state, offer, stream, {:resize, 45})
 
       assert {:handled, new_state} = Interrupt.handle_key(state, @ctrl_g, 0)
-      new_panel = Runtime.state(new_state.shell_runtime).bottom_panel
-      assert new_panel.visible == true
-      assert new_panel.filter == :warnings
-      assert new_panel.height_percent == 45
-      refute BottomPanel.focused?(new_panel)
+
+      assert %{title: "Warnings", height_percent: 45, focused: false} =
+               TraditionalState.output_drawer(
+                 Runtime.state(new_state.shell_runtime),
+                 new_state.render.message_store
+               )
     end
 
-    test "normalizes hidden bottom panel focus without showing it" do
-      panel = %BottomPanel{visible: false, focused: true}
-      state = base_state() |> install_bottom_panel(panel)
-
-      assert {:handled, new_state} = Interrupt.handle_key(state, @ctrl_g, 0)
-
-      assert %BottomPanel{visible: false, focused: false} =
-               Runtime.state(new_state.shell_runtime).bottom_panel
+    test "does not open hidden output" do
+      assert {:handled, new_state} = Interrupt.handle_key(base_state(), @ctrl_g, 0)
+      assert OutputDrawerWorkflow.target(new_state) == nil
     end
 
     test "blurs focused agent prompt without clearing draft text" do

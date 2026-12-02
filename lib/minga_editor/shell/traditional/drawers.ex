@@ -4,13 +4,11 @@ defmodule MingaEditor.Shell.Traditional.Drawers do
 
   Opening a drawer while another is open hides the open one beneath it; closing the top drawer brings back the one it replaced. `stack` is ordered top first, so the head is the drawer on screen.
 
-  The Messages panel (`MingaEditor.BottomPanel`) keeps its own visibility for the frontends that draw it; it joins the stack as `:messages`, and the shell keeps the two in step (`MingaEditor.Shell.Traditional.State.install_bottom_panel/2`).
-
   The tasks drawer's own presentation state lives here too: the selected row, by identity; what the drawer shows (`view`: the list, or the diff or the output of one row's task, scrolled to `offset`); a stop waiting for confirmation (`pending`); and the moment before which single-letter keys are ignored after the drawer opened on its own.
   """
 
   @typedoc "A kind of drawer."
-  @type kind :: :tasks | :messages | :diagnostics
+  @type kind :: :tasks | :output | :diagnostics
 
   @typedoc "What the tasks drawer shows: its list, or one row's request diff or output."
   @type view :: :list | {:diff, String.t()} | {:output, String.t()}

@@ -52,8 +52,8 @@ defmodule MingaEditor.Shell do
               surface: [MingaEditor.Input.dispatch_handler()]
             }
 
-  @doc "Blurs shell-owned bottom-panel presentation during a window focus transition."
-  @callback blur_bottom_panel(shell_state()) :: shell_state()
+  @doc "Blurs the active drawer during a window focus transition."
+  @callback blur_drawer(shell_state()) :: shell_state()
 
   @doc "Handles a shell-specific event."
   @callback handle_event(shell_state(), workspace(), event :: term()) ::

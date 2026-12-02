@@ -56,4 +56,5 @@ defmodule Minga.Frontend.Adapter.GUI.FocusOwnerEncoder do
   defp surface_byte(:queue), do: 15
   defp surface_byte(:act_menu), do: 16
   defp surface_byte(:diagnostics), do: 17
+  defp surface_byte(:output), do: 18
 end

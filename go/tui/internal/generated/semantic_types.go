@@ -490,6 +490,15 @@ type DiagnosticsDrawerRow struct {
 	Producer string
 }
 
+type OutputDrawerRow struct {
+	ID        uint32
+	Level     uint8
+	Subsystem uint8
+	TsSecs    uint32
+	HasSource uint8
+	Text      string
+}
+
 type TasksDrawerLine struct {
 	Text string
 }
@@ -999,10 +1008,6 @@ type GuiGitStatusFields struct {
 	Empty             EmptyList
 }
 
-type GuiBottomPanelFields struct {
-	Visible uint8
-}
-
 type GuiGutterSepFields struct {
 	Col uint16
 	BG  uint32
@@ -1051,6 +1056,25 @@ type GuiDiagnosticsDrawerFields struct {
 	Empty       EmptyList
 	ReplaceRows uint8
 	Rows        []DiagnosticsDrawerRow
+}
+
+type GuiOutputDrawerFields struct {
+	Offer            uint64
+	StreamInstance   uint32
+	Focused          uint8
+	Title            string
+	LevelMask        uint8
+	SubsystemMask    uint8
+	Query            string
+	SelectedID       uint32
+	Follow           uint8
+	HeightPercent    uint8
+	ReplaceRows      uint8
+	FirstRetainedID  uint32
+	Rows             []OutputDrawerRow
+	AnchorID         uint32
+	ResumeGeneration uint32
+	ScrollSequence   uint32
 }
 
 type GuiAgentQueueFields struct {
