@@ -2,12 +2,13 @@ defmodule Minga.Project.FileFind.Worker do
   @moduledoc """
   Owns one external project-file discovery process.
 
-  The worker monitors its requester and terminates the external process tree when cancelled or when the requester exits. Port output is accumulated asynchronously with byte and file-count bounds so project discovery cannot exhaust the VM.
+  The worker monitors its requester and terminates the external process tree when cancelled or when the requester exits. `kill` returns as soon as a signal is queued, and the target exits only when the scheduler next runs it, so the worker waits up to two seconds until every signalled process is gone or a zombie before it reports cancellation or exits. Port output is accumulated asynchronously with byte and file-count bounds so project discovery cannot exhaust the VM.
   """
 
   use GenServer
 
   @cancel_timeout_ms 5_000
+  @exit_wait_ms 2_000
   @default_max_output_bytes 16 * 1024 * 1024
   @default_max_file_count 1_000_000
 
@@ -202,8 +203,9 @@ defmodule Minga.Project.FileFind.Worker do
   defp terminate_os_processes(root_pid) do
     with {:ok, descendants} <- descendant_pids(root_pid),
          pids = [root_pid | descendants],
-         :ok <- signal_processes("-TERM", pids) do
-      signal_processes("-KILL", pids)
+         :ok <- signal_processes("-TERM", pids),
+         :ok <- signal_processes("-KILL", pids) do
+      await_exit(pids, System.monotonic_time(:millisecond) + @exit_wait_ms)
     end
   end
 
@@ -262,6 +264,75 @@ defmodule Minga.Project.FileFind.Worker do
   defp collect_descendants(table, [parent | pending], descendants) do
     children = Map.get(table, parent, [])
     collect_descendants(table, children ++ pending, children ++ descendants)
+  end
+
+  # Each pass runs `ps`, which paces the loop; a SIGKILLed process exits as soon as it is scheduled.
+  @spec await_exit([pos_integer()], integer()) :: cancel_result()
+  defp await_exit(pids, deadline) do
+    case running_pids(pids) do
+      {:ok, []} -> :ok
+      {:ok, running} -> retry_await_exit(running, deadline, System.monotonic_time(:millisecond))
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @spec retry_await_exit([pos_integer()], integer(), integer()) :: cancel_result()
+  defp retry_await_exit(running, deadline, now) when now >= deadline do
+    {:error,
+     "Discovery processes still running #{@exit_wait_ms}ms after SIGKILL: #{Enum.join(running, ", ")}"}
+  end
+
+  defp retry_await_exit(running, deadline, _now), do: await_exit(running, deadline)
+
+  @spec running_pids([pos_integer()]) :: {:ok, [pos_integer()]} | {:error, String.t()}
+  defp running_pids(pids) do
+    case System.find_executable("ps") do
+      nil -> {:error, "Cannot confirm discovery processes exited: ps not found"}
+      ps -> running_pids_from_ps(ps, pids)
+    end
+  end
+
+  # `ps -p` exits non-zero with no output when none of the listed processes exist.
+  @spec running_pids_from_ps(String.t(), [pos_integer()]) ::
+          {:ok, [pos_integer()]} | {:error, String.t()}
+  defp running_pids_from_ps(ps, pids) do
+    args = ["-o", "pid=,stat=", "-p", Enum.map_join(pids, ",", &Integer.to_string/1)]
+
+    case System.cmd(ps, args, stderr_to_stdout: true) do
+      {output, 0} ->
+        {:ok, parse_running_pids(output)}
+
+      {output, status} ->
+        running_pids_from_failed_ps(String.trim(output), status)
+    end
+  rescue
+    error -> {:error, "Cannot confirm discovery processes exited: #{Exception.message(error)}"}
+  end
+
+  @spec running_pids_from_failed_ps(String.t(), non_neg_integer()) ::
+          {:ok, []} | {:error, String.t()}
+  defp running_pids_from_failed_ps("", _status), do: {:ok, []}
+
+  defp running_pids_from_failed_ps(output, status) do
+    {:error, "Cannot confirm discovery processes exited (ps status #{status}): #{output}"}
+  end
+
+  # A zombie (`Z`) or dead (`X`) process has exited and only waits to be reaped.
+  @spec parse_running_pids(String.t()) :: [pos_integer()]
+  defp parse_running_pids(output) do
+    output
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(&running_pid_row/1)
+  end
+
+  @spec running_pid_row(String.t()) :: [pos_integer()]
+  defp running_pid_row(row) do
+    case String.split(row, ~r/\s+/, trim: true) do
+      [_pid, "Z" <> _rest] -> []
+      [_pid, "X" <> _rest] -> []
+      [pid, _state] -> [String.to_integer(pid)]
+      _other -> []
+    end
   end
 
   @spec signal_processes(String.t(), [pos_integer()]) :: cancel_result()

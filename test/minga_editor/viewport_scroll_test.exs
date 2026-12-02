@@ -75,10 +75,10 @@ defmodule MingaEditor.ViewportScrollTest do
       assert new_vp.top == 0
     end
 
-    test "does not scroll past end of file" do
+    test "centers the last line past the end of the file, like Neovim" do
       vp = Viewport.new(20, 80, 0)
       new_vp = Viewport.center_on(vp, 99, 100)
-      assert new_vp.top == 80
+      assert new_vp.top == 89
     end
 
     test "handles small files shorter than viewport" do
@@ -101,10 +101,10 @@ defmodule MingaEditor.ViewportScrollTest do
       assert new_vp.top == 47
     end
 
-    test "does not scroll past end of file" do
+    test "brings the last line to the top, past the end of the file, like Neovim" do
       vp = Viewport.new(20, 80, 0)
       new_vp = Viewport.top_on(vp, 99, 100)
-      assert new_vp.top == 80
+      assert new_vp.top == 99
     end
 
     test "clamps margin for small viewports" do

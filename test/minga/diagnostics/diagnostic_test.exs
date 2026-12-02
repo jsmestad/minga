@@ -14,6 +14,49 @@ defmodule Minga.Diagnostics.DiagnosticTest do
     }
   end
 
+  describe "covers?/3" do
+    test "covers positions inside the range on the hovered line, end exclusive" do
+      diag = make_diag(range: %{start_line: 0, start_col: 6, end_line: 0, end_col: 11})
+      line = "hello world"
+
+      for {col, expected} <- [{0, false}, {5, false}, {6, true}, {10, true}, {11, false}] do
+        assert Diagnostic.covers?(diag, {0, col}, line) == expected
+      end
+
+      refute Diagnostic.covers?(diag, {1, 6}, line)
+    end
+
+    test "a multi-line range covers its interior lines and stops at its end column" do
+      diag = make_diag(range: %{start_line: 1, start_col: 4, end_line: 3, end_col: 2})
+
+      refute Diagnostic.covers?(diag, {1, 3}, "    body")
+      assert Diagnostic.covers?(diag, {1, 4}, "    body")
+      assert Diagnostic.covers?(diag, {2, 0}, "middle")
+      assert Diagnostic.covers?(diag, {3, 1}, "end")
+      refute Diagnostic.covers?(diag, {3, 2}, "end")
+    end
+
+    test "an empty range covers only its own position" do
+      diag = make_diag(range: %{start_line: 0, start_col: 3, end_line: 0, end_col: 3})
+
+      assert Diagnostic.covers?(diag, {0, 3}, "abcdef")
+      refute Diagnostic.covers?(diag, {0, 4}, "abcdef")
+    end
+
+    test "columns convert from the diagnostic's encoding using the line text" do
+      # "🙂" is 2 UTF-16 units and 4 bytes, so UTF-16 column 2 is byte 4.
+      diag =
+        make_diag(
+          range: %{start_line: 0, start_col: 2, end_line: 0, end_col: 5},
+          encoding: :utf16
+        )
+
+      refute Diagnostic.covers?(diag, {0, 0}, "🙂abc")
+      assert Diagnostic.covers?(diag, {0, 4}, "🙂abc")
+      refute Diagnostic.covers?(diag, {0, 7}, "🙂abc")
+    end
+  end
+
   describe "compare_severity/2" do
     test "error is more severe than warning" do
       assert Diagnostic.compare_severity(:error, :warning) == :lt

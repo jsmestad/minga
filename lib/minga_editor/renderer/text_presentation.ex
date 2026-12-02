@@ -189,6 +189,42 @@ defmodule MingaEditor.Renderer.TextPresentation do
     end
   end
 
+  @doc "Resolves one located row hit only when it lands on displayed source text, never wrap indentation or past the row end."
+  @spec resolve_row_character(
+          Window.id(),
+          pid(),
+          non_neg_integer(),
+          VisualRow.t(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: {:ok, TextTarget.t()} | {:error, :row_id_mismatch | :no_character}
+  def resolve_row_character(
+        window_id,
+        buffer,
+        source_version,
+        %VisualRow{row: %Row{row_id: row_id}} = row,
+        row_id,
+        utf16_offset
+      ) do
+    case VisualRow.source_character_under(row, utf16_offset) do
+      {:ok, {line, byte}} ->
+        {:ok,
+         TextTarget.new(%{
+           window_id: window_id,
+           buffer: buffer,
+           source_version: source_version,
+           line: line,
+           byte: byte
+         })}
+
+      :none ->
+        {:error, :no_character}
+    end
+  end
+
+  def resolve_row_character(_window_id, _buffer, _version, %VisualRow{}, _row_id, _offset),
+    do: {:error, :row_id_mismatch}
+
   @spec resolve_character(Window.id(), pid(), non_neg_integer(), VisualRow.t(), non_neg_integer()) ::
           {:ok, TextTarget.t()} | {:error, :not_source_backed}
   defp resolve_character(window_id, buffer, source_version, row, utf16_offset) do

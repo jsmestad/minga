@@ -127,6 +127,25 @@ defmodule Minga.Config.LoaderTest do
       assert note =~ ":agent_notify_terminal"
     end
 
+    test "a config that still sets the removed :startup_view loads, and says so once in *Messages*" do
+      {_dir, config_home, cleanup} =
+        make_config_dir("""
+        use Minga.Config
+        set :startup_view, :agent
+        set :tab_width, 3
+        """)
+
+      on_exit(cleanup)
+      name = :"loader_startup_view_#{System.unique_integer([:positive])}"
+      {:ok, pid} = Loader.start_link(name: name, config_home: config_home)
+
+      assert Loader.load_error(pid) == nil
+      assert Options.get(test_options_server(), :tab_width) == 3
+      assert [note] = Loader.migration_notices(pid)
+      assert note =~ ":startup_view is retired and ignored"
+      assert note =~ "always opens into the editor"
+    end
+
     test "the retired git porcelain declaration warns and the rest of the config still applies" do
       ExtRegistry.reset()
       on_exit(&ExtRegistry.reset/0)
@@ -2524,7 +2543,6 @@ defmodule Minga.Config.LoaderTest do
 
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{
-        view_mode: :auto,
         no_context: false,
         config_file: custom_path
       })
@@ -2552,7 +2570,6 @@ defmodule Minga.Config.LoaderTest do
 
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{
-        view_mode: :auto,
         no_context: false,
         config_file: custom_path
       })
@@ -2594,7 +2611,6 @@ defmodule Minga.Config.LoaderTest do
 
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{
-        view_mode: :auto,
         no_context: false,
         config_file: custom_path
       })
@@ -2643,7 +2659,6 @@ defmodule Minga.Config.LoaderTest do
 
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{
-        view_mode: :auto,
         no_context: false,
         config_file: custom_path
       })
@@ -2706,7 +2721,6 @@ defmodule Minga.Config.LoaderTest do
 
       # credo:disable-for-next-line Minga.Credo.NoGlobalStateInTestCheck
       Application.put_env(:minga, :cli_startup_flags, %{
-        view_mode: :auto,
         no_context: false,
         config_file: custom_path
       })

@@ -205,8 +205,9 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       editor = prepared_wrapped_wheel_state()
       buffer = editor.workspace.buffers.active
       id = editor.workspace.windows.active
-      assert {0, old_bottom} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
-      assert old_bottom > 0
+      # The wheel went past the end until the line's last row is the top row.
+      assert {0, last_row} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
+      assert last_row > 0
 
       file = %FileRef{kind: :buffer, display_name: "scratch", buffer_pid: buffer}
       ask = InlineAsk.new(buffer, file, "scratch", 0, nil, "context")
@@ -214,16 +215,17 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       runtime = Runtime.new(Runtime.default_entry(), shell)
       editor = %{editor | shell_runtime: runtime}
 
-      next = old_bottom + 1
-      editor = Mouse.handle_scroll_batch(editor, id, 1, :down)
-      assert {0, ^next} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
-
       {scrolls, input, _layout} = run_through_scroll(editor)
       assert %{wrap_on: true, full_residence: false, viewport: viewport} = scrolls[id]
-      assert Viewport.vertical_anchor(viewport) == {0, next}
+      assert Viewport.vertical_anchor(viewport) == {0, last_row}
       {[%{models: [model]}], nil, _input} = Content.build_content(input, scrolls)
-      assert [%{row_type: :wrap_continuation, visual_index: ^next} | _] = model.rows
-      assert Enum.at(model.rows, Viewport.content_rows(viewport) - 1).row_type == :block
+      assert [%{row_type: :wrap_continuation, visual_index: ^last_row} | _] = model.rows
+      assert Enum.at(model.rows, 1).row_type == :block
+
+      # The Ask block's rows follow the line's last row, so the wheel goes on into them.
+      next = last_row + 1
+      editor = Mouse.handle_scroll_batch(editor, id, 1, :down)
+      assert {0, ^next} = Viewport.vertical_anchor(editor.workspace.windows.map[id].viewport)
 
       at_bottom = Mouse.handle_scroll_batch(editor, id, 100, :down)
       {0, bottom} = Viewport.vertical_anchor(at_bottom.workspace.windows.map[id].viewport)
@@ -234,7 +236,8 @@ defmodule MingaEditor.RenderPipeline.ScrollTest do
       {scrolls, input, _layout} = run_through_scroll(reversed)
       {[%{models: [model]}], nil, _input} = Content.build_content(input, scrolls)
       assert Viewport.vertical_anchor(scrolls[id].viewport) == {0, bottom - 1}
-      assert hd(model.rows).visual_index == bottom - 1
+      # The view shows the Ask block's last two rows at its top.
+      assert [%{row_type: :block}, %{row_type: :block}] = Enum.take(model.rows, 2)
       refute reversed.workspace.windows.map[id].pinned
       assert BufferProcess.cursor(buffer) == {0, 0}
     end

@@ -86,7 +86,7 @@ defmodule Minga.Core.Face do
   @doc """
   The default face. All inheritance chains terminate here.
 
-  Doom One colors, no decorations, fully opaque.
+  Doom One foreground, no background override, no decorations, fully opaque.
   """
   @spec default() :: t()
   def default do
@@ -94,7 +94,6 @@ defmodule Minga.Core.Face do
       name: "default",
       inherit: nil,
       fg: 0xBBC2CF,
-      bg: 0x282C34,
       bold: false,
       italic: false,
       underline: false,
@@ -114,9 +113,9 @@ defmodule Minga.Core.Face do
   Resolves a face's effective attributes by walking the inheritance chain.
 
   Takes a face and a lookup function `(String.t() -> t() | nil)` that
-  retrieves parent faces by name. Returns a fully resolved face with no
-  `nil` attribute values (every field has a concrete value from the
-  nearest ancestor that defines it, bottoming out at `default/0`).
+  retrieves parent faces by name. Each attribute takes the value from the
+  nearest ancestor that defines it. A resolved `nil` background leaves
+  the underlying surface visible.
 
   ## Examples
 
@@ -163,13 +162,11 @@ defmodule Minga.Core.Face do
     end
   end
 
-  # A face is fully resolved when all required fields are non-nil.
-  # Fields like underline_color, font_family, font_features use nil
-  # as a legitimate terminal value ("no override"), so they are not
-  # checked here.
+  # A root face can leave the background to the surface. A child must
+  # still resolve an unset background, since its parent can override it.
   defp fully_resolved?(%__MODULE__{} = face) do
     Enum.all?(@required_fields, fn field ->
-      Map.get(face, field) != nil
+      Map.get(face, field) != nil or (field == :bg and is_nil(face.inherit))
     end)
   end
 
