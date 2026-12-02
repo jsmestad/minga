@@ -11,6 +11,8 @@ A pull request that changes one of these protocols updates its model in the same
 | Protocol | Model | Contract |
 | --- | --- | --- |
 | Frame transactions, acknowledgements, rejections, keyframe recovery and frontend output back-pressure | `specs/frame-protocol/` | `docs/PROTOCOL.md`, "Frame Transactions" |
+| Merge queue cleanup and Actions attempts | `specs/merge-queue-cleanup/` | [CI safety](#ci-safety) |
+| Coverage before landing and publishing | `specs/ci-coverage/` | [CI safety](#ci-safety) |
 
 "Changes the protocol" means it changes what a message carries, when a party sends or accepts one, what state a crash or restart resets, or a check that decides whether a status is current. A refactor that keeps all of that the same leaves the model alone. If the code and the model disagree, one of them is wrong, so find out which before you merge.
 
@@ -64,3 +66,24 @@ Then check the trace against the code. Either the code really can do this, which
 - `NoRecoveryLoop` and `Progress`: recovery always ends, and once faults and intents stop, the frontend shows the latest intent and the BEAM knows it.
 
 `SlowReaderKeepsConnection` (a stall alone never ends the connection) is the back-pressure rule from #4666 and #4695. Today's design fails it by design, so only `variants/back-pressure-4695.cfg` checks it, with `SlowReaderIsBackPressure = TRUE`. When #4695 merges, set that constant in the main config, add the property there, and turn today's behavior into a bug config.
+
+## CI safety
+
+A discarded merge-group build can outlive its ref, while a rerun can use the same Actions run ID with a new attempt. The cleanup model records the exact attempt at the decision and again when the cancellation takes effect. It checks that no cancellation hits a live consumer, work whose SHA landed on main, or a different attempt. A later merge group can still need an earlier SHA as a prefix.
+
+The read-only sweep passes those invariants. The conditional-cancellation design also passes, assuming a writer that can atomically check the attempt and its live consumers. GitHub's run-ID cancellation endpoint has no such precondition. The review variants show one live attempt cancelled after two stale absence reads, a second attempt cancelled after a retirement notice for the first, and a queued attempt cancelled after its SHA lands through another group. Run these variants when evaluating a new cancellation design.
+
+Coverage is a different decision. Each SHA added to the first-parent history must have trusted passing evidence for every applicable lane at the moment it lands. The publisher needs matching evidence for its candidate too. A result can count across two trees only when a complete lane fingerprint matches, including the test definition, toolchain and comparison base where applicable. The fixture uses two lanes and treats a trusted whole-tree match as the fallback when a narrower input list is unknown.
+
+A green HEADGREEN tail can still land a red prefix, as #4630 did. A direct push followed by a green successor can also release a native change that predates the successor's changed-path filter. Both counterexamples are expected findings for the current policies. The main configuration checks the proposed exact-coverage policy and that a qualified candidate can advance. The review variants exercise a skipped required status and reuse by feature revision despite changed validation inputs.
+
+```bash
+scripts/tlc --models merge-queue-cleanup ci-coverage
+scripts/tlc merge-queue-cleanup --config specs/merge-queue-cleanup/variants/repeated-ref-misses.cfg
+scripts/tlc merge-queue-cleanup --config specs/merge-queue-cleanup/variants/retired-run-id-races-rerun.cfg
+scripts/tlc merge-queue-cleanup --config specs/merge-queue-cleanup/variants/retired-before-landing.cfg
+scripts/tlc ci-coverage --config specs/ci-coverage/variants/skipped-is-green.cfg
+scripts/tlc ci-coverage --config specs/ci-coverage/variants/feature-only-reuse.cfg
+```
+
+The exact policy and conditional cancellation are specifications for proposed behavior. The models abstract trust in completed lane execution and the completeness of a lane fingerprint. A workflow change must still test artifact and check provenance, input selection, and matching the integrated revision. Release packaging verification remains a separate proof.

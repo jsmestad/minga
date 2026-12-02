@@ -1,0 +1,3 @@
+# The existing trusted-metadata cancellation pattern and the workflow it would sweep.
+.github/workflows/cancel-merged-pr.yml
+.github/workflows/ci.yml
