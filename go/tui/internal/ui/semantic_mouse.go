@@ -178,13 +178,11 @@ func (m *Model) previewVerticalScroll(window protocol.WindowContent, delta int) 
 		if !window.WrappedResidentRows {
 			return
 		}
-		gutter, hasGutter := m.windowGutter(window.ID)
-		_, height := m.windowRenderDimensions(window, hasGutter, gutter)
 		anchor := m.presentationPayloadStart(window)
 		if !scroll.keysMatch(window.Scroll) {
 			scroll = capturePresentationScroll(window, anchor)
 		}
-		maxTop := m.wrappedResidentMaxTop(window, height)
+		maxTop := m.wrappedResidentMaxTop(window)
 		start := clampInt(anchor+scroll.rowOffset, 0, maxTop)
 		top := clampInt(start+delta, 0, maxTop)
 		if top != start {

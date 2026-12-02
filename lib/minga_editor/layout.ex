@@ -250,17 +250,14 @@ defmodule MingaEditor.Layout do
   # and the [RO] suffix in a single round-trip.
   @spec first_window_filename(WindowTree.t(), map()) :: String.t()
   defp first_window_filename({:leaf, id}, window_map) do
-    case Map.get(window_map, id) do
-      %{buffer: buf} when is_pid(buf) ->
-        try do
-          Buffer.display_name(buf)
-        catch
-          :exit, _ -> "[no file]"
-        end
-
-      _ ->
-        "[no file]"
+    with %{content: content} <- Map.get(window_map, id),
+         buf when is_pid(buf) <- Window.Content.buffer_pid(content) do
+      Buffer.display_name(buf)
+    else
+      _ -> "[no file]"
     end
+  catch
+    :exit, _ -> "[no file]"
   end
 
   defp first_window_filename({:split, _, left, _right, _size}, window_map) do

@@ -50,35 +50,39 @@ defmodule MingaEditor.WindowTree do
 
   The new window follows the existing window by default. With `:before`, it takes the left/top child of this split, without reordering other panes.
 
+  `first_size` sizes only the inserted split's first pane in cells. Zero divides its available area evenly.
+
   Returns `{:ok, new_tree}` or `:error` if `window_id` is not found.
   """
-  @spec split(t(), Window.id(), direction(), Window.id(), :before | :after) :: {:ok, t()} | :error
-  def split(tree, target_id, direction, new_id, order \\ :after)
+  @spec split(t(), Window.id(), direction(), Window.id(), :before | :after, non_neg_integer()) ::
+          {:ok, t()} | :error
+  def split(tree, target_id, direction, new_id, order \\ :after, first_size \\ 0)
       when direction in [:vertical, :horizontal] and order in [:before, :after] and
-             is_integer(target_id) and is_integer(new_id) do
-    case do_split(tree, target_id, direction, new_id, order) do
+             is_integer(target_id) and is_integer(new_id) and is_integer(first_size) and
+             first_size >= 0 do
+    case do_split(tree, target_id, direction, new_id, order, first_size) do
       {:ok, _} = result -> result
       :not_found -> :error
     end
   end
 
-  defp do_split({:leaf, id}, id, direction, new_id, :before) do
-    {:ok, {:split, direction, {:leaf, new_id}, {:leaf, id}, 0}}
+  defp do_split({:leaf, id}, id, direction, new_id, :before, first_size) do
+    {:ok, {:split, direction, {:leaf, new_id}, {:leaf, id}, first_size}}
   end
 
-  defp do_split({:leaf, id}, id, direction, new_id, :after) do
-    {:ok, {:split, direction, {:leaf, id}, {:leaf, new_id}, 0}}
+  defp do_split({:leaf, id}, id, direction, new_id, :after, first_size) do
+    {:ok, {:split, direction, {:leaf, id}, {:leaf, new_id}, first_size}}
   end
 
-  defp do_split({:leaf, _other}, _target, _dir, _new_id, _order), do: :not_found
+  defp do_split({:leaf, _other}, _target, _dir, _new_id, _order, _first_size), do: :not_found
 
-  defp do_split({:split, dir, left, right, ratio}, target, split_dir, new_id, order) do
-    case do_split(left, target, split_dir, new_id, order) do
+  defp do_split({:split, dir, left, right, ratio}, target, split_dir, new_id, order, first_size) do
+    case do_split(left, target, split_dir, new_id, order, first_size) do
       {:ok, new_left} ->
         {:ok, {:split, dir, new_left, right, ratio}}
 
       :not_found ->
-        case do_split(right, target, split_dir, new_id, order) do
+        case do_split(right, target, split_dir, new_id, order, first_size) do
           {:ok, new_right} -> {:ok, {:split, dir, left, new_right, ratio}}
           :not_found -> :not_found
         end

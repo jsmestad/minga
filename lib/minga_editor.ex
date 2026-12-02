@@ -99,7 +99,6 @@ defmodule MingaEditor do
           | {:width, pos_integer()}
           | {:height, pos_integer()}
           | {:editing_model, :vim | :cua}
-          | {:view_mode, Minga.CLI.view_mode()}
           | {:shell, :traditional | module()}
           | {:project_root, String.t() | nil}
           | {:swap_dir, String.t()}
@@ -371,6 +370,9 @@ defmodule MingaEditor do
     EventBus.subscribe(:buffer_saved, events_registry)
     EventBus.subscribe(:buffer_changed, events_registry)
     EventBus.subscribe(:buffer_review_changed, events_registry)
+
+    # The modeline's unreviewed count and which-key's "Review · N" read the project's review index.
+    EventBus.subscribe(:review_index_changed, events_registry)
     EventBus.subscribe(:file_written, events_registry)
     EventBus.subscribe(:project_rebuilt, events_registry)
     EventBus.subscribe(:project_rebuild_failed, events_registry)
@@ -427,7 +429,7 @@ defmodule MingaEditor do
     end
 
     state = state |> Startup.open_startup_file(opts) |> Startup.open_startup_directory(opts)
-    :ok = Startup.announce_retired_startup_choices(state.interaction.options_server)
+    :ok = Startup.announce_retired_startup_choices()
 
     StartupTimer.mark(:editor_init_done)
     StartupTimer.schedule_fallback_report()
@@ -1429,6 +1431,12 @@ defmodule MingaEditor do
       do: {:noreply, schedule_render(state, 16)},
       else: {:noreply, state}
   end
+
+  def handle_info(
+        {:minga_event, :review_index_changed, %Minga.Session.ReviewIndex.ChangedEvent{}},
+        state
+      ),
+      do: {:noreply, schedule_render(state, 16)}
 
   def handle_info({:minga_event, event, payload} = msg, state) do
     {:noreply, EventDispatcher.dispatch(state, event, payload, msg)}

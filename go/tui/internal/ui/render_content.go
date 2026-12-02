@@ -449,7 +449,7 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 			if scroll, ok := m.localPresentation.scrolls[window.ID]; ok && scroll.keysMatch(window.Scroll) {
 				start += scroll.rowOffset
 			}
-			return clampInt(start, 0, m.wrappedResidentMaxTop(window, height))
+			return clampInt(start, 0, m.wrappedResidentMaxTop(window))
 		}
 		return start
 	}
@@ -475,8 +475,11 @@ func (m Model) presentationSourceStart(window protocol.WindowContent, height int
 	return min(max(start, 0), maxStart)
 }
 
-func (m Model) wrappedResidentMaxTop(window protocol.WindowContent, height int) int {
-	return max(m.windowVisibleRowCount(window)-max(height, 1), 0)
+// wrappedResidentMaxTop is the last visual rank local motion may bring to the top of a wrapped resident store.
+// Like Neovim, Zed and VS Code, a scroll may go past the end until the last visual row is the top row; the BEAM stops
+// a scroll at the same row (Viewport.last_scroll_top/1), so its echo never moves the view.
+func (m Model) wrappedResidentMaxTop(window protocol.WindowContent) int {
+	return max(m.windowVisibleRowCount(window)-1, 0)
 }
 
 // residentScroll holds the local scroll bounds of an unwrapped resident store, in visible ranks.
@@ -684,8 +687,10 @@ func (m Model) computeScrollbar(window protocol.WindowContent, viewportHeight, s
 		if total <= viewportHeight {
 			return scrollbarState{}
 		}
+		// The view may scroll past the end until the last row is the top row, so the thumb travels with the top over
+		// every row and stops at the bottom of the track.
 		thumbSize := max(viewportHeight*viewportHeight/total, 1)
-		thumbTop := sourceStart * (viewportHeight - thumbSize) / (total - viewportHeight)
+		thumbTop := min(sourceStart*viewportHeight/total, viewportHeight-thumbSize)
 		return scrollbarState{active: true, thumbTop: thumbTop, thumbBot: thumbTop + thumbSize}
 	}
 	totalRows := int(window.Geometry.TotalLines)

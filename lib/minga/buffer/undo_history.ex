@@ -317,6 +317,10 @@ defmodule Minga.Buffer.UndoHistory do
   @spec review_history?(t()) :: boolean()
   def review_history?(%__MODULE__{review_seen: seen}), do: seen
 
+  @doc "Whether Minga has changes in this buffer that nobody has kept or rejected yet."
+  @spec unreviewed?(t()) :: boolean()
+  def unreviewed?(%__MODULE__{pending_groups: pending}), do: map_size(pending) > 0
+
   @doc "Starts the saved namespace and captures the review checkpoint for the exact saved bytes."
   @spec checkpoint(t(), binary()) :: {t(), saved_checkpoint()}
   def checkpoint(%__MODULE__{} = history, content) when is_binary(content) do

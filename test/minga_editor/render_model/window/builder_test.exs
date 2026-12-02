@@ -1700,7 +1700,7 @@ defmodule MingaEditor.RenderModel.Window.BuilderTest do
       assert fold_row.buf_line == 1
       assert fold_row.row_id == Row.stable_id(:fold_start, 1)
       assert fold_row.text == "def f  ⋯ "
-      assert has_span?(fold_row, 0, 3)
+      assert Enum.any?(fold_row.spans, &match?(%{start_col: 0, end_col: 3, bg: 0}, &1))
       assert last_span(fold_row) == expected_capsule_span(state, 6)
 
       assert visible_row.buf_line == 4

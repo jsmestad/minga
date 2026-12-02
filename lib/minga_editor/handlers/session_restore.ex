@@ -41,7 +41,8 @@ defmodule MingaEditor.Handlers.SessionRestore do
           recovered: [recovered_entry()],
           held_back: [Session.swap_entry()],
           waiting_elsewhere: non_neg_integer(),
-          waiting_projects: [Session.waiting_project()]
+          waiting_projects: [Session.waiting_project()],
+          lost_review_marks: non_neg_integer()
         }
 
   # ── Public functions ──────────────────────────────────────────────────
@@ -72,6 +73,7 @@ defmodule MingaEditor.Handlers.SessionRestore do
     {state, recovered_count} = recover_entries(state, recovered)
     :ok = announce_held_back(resume.held_back)
     :ok = announce_waiting_elsewhere(resume.waiting_elsewhere)
+    :ok = announce_lost_review_marks(resume.lost_review_marks)
 
     state
     |> EditorState.mark_home_waiting(resume.waiting_projects)
@@ -348,6 +350,25 @@ defmodule MingaEditor.Handlers.SessionRestore do
       line -> Minga.API.message(line)
     end
   end
+
+  @doc """
+  Says once in `*Messages*` how many files lost their review marks at this start, or nothing for zero.
+
+  A start whose other results no longer apply still calls this, because the startup scan already made those changes untracked.
+  """
+  @spec announce_lost_review_marks(non_neg_integer()) :: :ok
+  def announce_lost_review_marks(0), do: :ok
+
+  def announce_lost_review_marks(count) when is_integer(count) and count > 0,
+    do: Minga.API.message(lost_review_marks_line(count))
+
+  @doc "The `*Messages*` line, said once per start, for files whose review marks could not come back."
+  @spec lost_review_marks_line(pos_integer()) :: String.t()
+  def lost_review_marks_line(1),
+    do: "Could not restore review marks for 1 file; its changes are now untracked."
+
+  def lost_review_marks_line(count) when is_integer(count) and count > 1,
+    do: "Could not restore review marks for #{count} files; their changes are now untracked."
 
   @doc """
   The `*Messages*` line for unsaved text that a start held back because its file changed afterwards.

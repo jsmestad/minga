@@ -261,7 +261,7 @@ defmodule MingaEditor.Commands.MovementCommandTest do
   end
 
   describe "Layer 1 command/state handler — wrap-aware scroll positioning" do
-    test "scroll_cursor_top keeps offset 0 when the wrapped file fits" do
+    test "scroll_cursor_top brings the cursor's row to the top even when the wrapped file fits" do
       penultimate = "    " <> String.duplicate("alpha beta ", 4)
       last_line = "tail"
 
@@ -289,11 +289,12 @@ defmodule MingaEditor.Commands.MovementCommandTest do
       state = Movement.execute(state, :scroll_cursor_top)
       win = MingaEditor.Session.State.active_window_struct(state.workspace)
 
+      # Like Neovim, zt scrolls even when the file fits, so the cursor's row is the top row.
       assert win.viewport.top == 0
-      assert win.viewport.visual_row_offset == 0
+      assert win.viewport.visual_row_offset == Enum.count(hd(wrap_map)) - 1
     end
 
-    test "scroll_cursor_top uses rows remaining to eof for penultimate wrapped lines" do
+    test "scroll_cursor_top puts the cursor's row at the top near the end of the file" do
       penultimate = "    " <> String.duplicate("alpha beta ", 4)
       last_line = String.duplicate("omega psi ", 12)
       state = TestHelpers.base_state(content: penultimate <> "\n" <> last_line, rows: 5, cols: 24)
@@ -326,8 +327,35 @@ defmodule MingaEditor.Commands.MovementCommandTest do
 
       assert win.viewport.top == 0
 
-      assert win.viewport.visual_row_offset ==
-               min(cursor_visual_row, max(total_visual_rows - visible, 0))
+      assert win.viewport.visual_row_offset == cursor_visual_row
+    end
+
+    test "scroll_cursor_top on the last line of a wrapped buffer brings its row to the top" do
+      last_line = String.duplicate("omega psi ", 12)
+      content = Enum.map_join(0..29, "\n", &"line #{&1}") <> "\n" <> last_line
+      state = TestHelpers.base_state(content: content, rows: 10, cols: 24)
+      buffer = state.workspace.buffers.active
+      _ = BufferProcess.set_option(buffer, :wrap, true)
+      _ = BufferProcess.set_option(buffer, :line_numbers, :none)
+      _ = BufferProcess.set_option(buffer, :linebreak, false)
+      _ = BufferProcess.set_option(buffer, :breakindent, true)
+
+      [entry] =
+        WrapMap.compute([last_line], wrapped_content_width(state, buffer),
+          breakindent: true,
+          linebreak: false,
+          tab_width: 2
+        )
+
+      # The cursor is on the last line's last row, so zt leaves only that row on screen.
+      last_row = Enum.count(entry) - 1
+      assert last_row > 1
+      BufferProcess.move_to(buffer, {30, Enum.at(entry, last_row).byte_offset})
+
+      state = Movement.execute(state, :scroll_cursor_top)
+      win = MingaEditor.Session.State.active_window_struct(state.workspace)
+
+      assert {win.viewport.top, win.viewport.visual_row_offset} == {30, last_row}
     end
   end
 

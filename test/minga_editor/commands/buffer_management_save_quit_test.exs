@@ -125,6 +125,9 @@ defmodule MingaEditor.Commands.BufferManagementSaveQuitTest do
 
     assert :ok = Buffer.replace_content(buffer, "reviewed later", :agent)
     save = Task.async(fn -> Buffer.save(buffer) end)
+    # The save writes its pending review checkpoint before the file, then promotes it.
+    assert_receive {:swap_prepare, ^buffer, generation, ^path, "reviewed later"}
+    send(buffer, {:swap_prepare_result, generation, :ok})
     assert_receive {:swap_prepare, ^buffer, generation, ^path, ""}
     send(buffer, {:swap_prepare_result, generation, :ok})
     assert :ok = Task.await(save)

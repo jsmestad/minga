@@ -15,6 +15,10 @@ enum DriverCommand: Equatable, Sendable {
     case scroll(DriverScrollGesture)
     /// A left, right or middle click.
     case click(DriverClick)
+    /// Moves the pointer to a point, as a mouse does, without pressing a button.
+    case hover(DriverPoint)
+    /// Lists every target a pointer reaches by name (#4664); with `all`, the covered ones too, each with what covers it.
+    case targets(all: Bool)
     /// Sets the window's content size in points.
     case resize(width: Double, height: Double)
     /// Waits until the BEAM has drained this instance's input and the last committed frame is on screen.
@@ -25,12 +29,14 @@ enum DriverCommand: Equatable, Sendable {
     case quit
 }
 
-/// Where a pointer action lands: a point in the window, or a cell of the active editor pane.
+/// Where a pointer action lands: a point in the window, a cell of the active editor pane, or a named target.
 enum DriverPoint: Equatable, Sendable {
     /// Window points with a top-left origin.
     case window(x: Double, y: Double)
     /// Text-area cell of the active editor pane: `row` counts visible rows from the pane's top, `col` display columns.
     case cell(row: Int, col: Int)
+    /// The centre of the target `list_targets` names, such as `filetree/row:lib/ledger` (#4664). It resolves against the frame on screen when the action runs, and the action fails without sending an event when nothing has the name or something else covers its centre.
+    case target(String)
 }
 
 /// The phase of one scroll event, named as `NSEvent.Phase` names them.
@@ -241,7 +247,7 @@ extension DriverCommand {
             return .scroll(gesture)
         case "click":
             guard let at = try fields.point() else {
-                throw DriverParseError.invalid("click: give x and y (window points) or row and col (editor cells)")
+                throw DriverParseError.invalid("click: give target, x and y (window points), or row and col (editor cells)")
             }
             var click = DriverClick(at: at)
             if let button = try fields.optionalString("button") {
@@ -254,6 +260,13 @@ extension DriverCommand {
             guard (1...3).contains(click.count) else { throw DriverParseError.invalid("click: count is 1, 2 or 3") }
             click.modifiers = try DriverModifiers(names: fields.optionalStrings("modifiers") ?? [])
             return .click(click)
+        case "hover":
+            guard let at = try fields.point() else {
+                throw DriverParseError.invalid("hover: give target, x and y (window points), or row and col (editor cells)")
+            }
+            return .hover(at)
+        case "targets":
+            return .targets(all: try fields.optionalBool("all") ?? false)
         case "resize":
             let width = try fields.double("width")
             let height = try fields.double("height")
@@ -334,10 +347,17 @@ private struct Fields {
         return phase
     }
 
-    /// `x` and `y` in window points, or `row` and `col` in editor cells; nil when the action gives neither.
+    /// A `target` name, `x` and `y` in window points, or `row` and `col` in editor cells; nil when the action gives none.
     func point() throws -> DriverPoint? {
         let x = try optionalDouble("x"), y = try optionalDouble("y")
         let row = try optionalInt("row"), col = try optionalInt("col")
+        if let target = try optionalString("target") {
+            guard x == nil, y == nil, row == nil, col == nil else {
+                throw DriverParseError.invalid("\(action): give target, or a position, not both")
+            }
+            guard !target.isEmpty else { throw DriverParseError.invalid("\(action): \"target\" is empty") }
+            return .target(target)
+        }
         switch (x, y, row, col) {
         case (nil, nil, nil, nil):
             return nil

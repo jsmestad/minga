@@ -495,6 +495,32 @@ defmodule Minga.DiagnosticsTest do
     end
   end
 
+  describe "at/4" do
+    test "returns only diagnostics whose range covers the position, real and most severe first",
+         %{server: s} do
+      Diagnostics.publish(s, :server_a, @uri, [
+        make_diag(line: 2, col: 0, end_col: 3, message: "start of line"),
+        make_diag(line: 2, col: 6, end_col: 11, message: "hint", severity: :hint),
+        make_diag(line: 2, col: 6, end_col: 11, message: "advisory error", advisory: true)
+      ])
+
+      Diagnostics.publish(s, :server_b, @uri, [
+        make_diag(line: 1, col: 0, end_line: 2, end_col: 8, message: "spans", severity: :warning)
+      ])
+
+      line = "hello world"
+      assert Enum.map(Diagnostics.at(s, @uri, {2, 4}, line), & &1.message) == ["spans"]
+
+      assert Enum.map(Diagnostics.at(s, @uri, {2, 7}, line), & &1.message) ==
+               ["spans", "hint", "advisory error"]
+
+      assert Enum.map(Diagnostics.at(s, @uri, {2, 9}, line), & &1.message) ==
+               ["hint", "advisory error"]
+
+      assert Diagnostics.at(s, @uri, {3, 0}, line) == []
+    end
+  end
+
   describe "event bus notifications" do
     # Use per-test unique URIs to avoid cross-contamination via the global
     # event bus when running async: true.

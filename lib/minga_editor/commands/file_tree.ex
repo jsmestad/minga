@@ -903,7 +903,7 @@ defmodule MingaEditor.Commands.FileTree do
   # to the new buffer (garbled text on first render).
   @spec open_file_from_tree(state(), String.t(), FileTree.t()) :: state()
   defp open_file_from_tree(state, path, tree) do
-    case BufferRegistry.find_buffer_by_path(state, path) do
+    case BufferRegistry.find_open_path_buffer(state, path) do
       nil ->
         case Commands.start_buffer(path, state.interaction.options_server,
                events_registry: state.extension_surfaces.events_registry

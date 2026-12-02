@@ -1,0 +1,21 @@
+# Named targets (#4664): open a file by clicking its file-tree row by name, then pick a file from the picker by name.
+# Each click resolves its name against the frame on screen and sends a real mouse event through Minga's hit testing.
+{"action": "launch", "copy": {"mix.exs": "test/drive/fixtures/mix.exs.fixture", "lib/ledger/report.ex": "test/drive/fixtures/project_search.ex.fixture", "lib/ledger/search/project_search.ex": "test/drive/fixtures/project_search.ex.fixture"}, "config": ["set :lsp_auto_start, false"], "width": 1100, "height": 760}
+{"action": "key", "keys": "<Space>op"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:lib"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:lib/ledger"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "click", "target": "filetree/row:lib/ledger/report.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "tree"}
+{"action": "assert", "capture": "tree", "that": "buffer", "op": "==", "value": "report.ex", "message": "clicking the file-tree row opens its file"}
+{"action": "click", "target": "editor/pane:report.ex, pane 1"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "key", "keys": "<Space><Space>"}
+{"action": "waitFrame", "quietMs": 2000}
+{"action": "click", "target": "picker/item:project_search.ex"}
+{"action": "waitFrame", "quietMs": 300}
+{"action": "capture", "name": "picked"}
+{"action": "assert", "capture": "picked", "that": "buffer", "op": "==", "value": "project_search.ex", "message": "clicking the picker item opens its file"}

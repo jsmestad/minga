@@ -74,7 +74,7 @@ Focus reporting does two jobs: when the terminal window loses focus, the borders
 
 `:checkhealth terminal` opens a page listing each feature: whether this terminal has it, how Minga found out (the terminal answered, it is a terminal known to have it, the terminal did not answer, or you forced it), and what Minga uses instead when it does not. Users should never have to guess why two terminals behave differently. A feature Minga does not use in a terminal yet reads "not used yet", never "missing". In the macOS app the page says in one sentence that this is not a terminal. `:checkhealth` on its own lists the pages that exist.
 
-The page is the shared Help buffer: it is read-only and scrolls with the usual motions and the wheel. Today you leave it as you leave any buffer, with `SPC b p` or `SPC b b` back to your file; closing it with `q` or a click, as the scenario is designed, is not built yet. It binds no key of its own.
+The page opens below the current pane in the read-only Help buffer. Scroll with the usual motions or the wheel. Press `q`, `Esc`, or `SPC b d` to return to the pane you opened it from. Running another Help command reuses the open split.
 
 ### Keys
 

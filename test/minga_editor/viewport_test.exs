@@ -344,12 +344,13 @@ defmodule MingaEditor.ViewportTest do
       assert vp.visual_row_offset == 2
     end
 
-    test "scroll_visual_row_down clamps the final wrapped line to a full viewport" do
-      vp = Viewport.new(5, 80, 0) |> Viewport.put_top_visual(4, 9, 10)
+    test "scroll_visual_row_down goes past the end until the last visual row is the top row" do
+      vp = Viewport.new(5, 80, 0) |> Viewport.put_top_visual(4, 5, 10)
       vp = Viewport.scroll_visual_row_down(vp, 10, 5, 0)
+      assert {vp.top, vp.visual_row_offset} == {4, 6}
 
-      assert vp.top == 4
-      assert vp.visual_row_offset == 5
+      vp = vp |> Viewport.put_top_visual(4, 9, 10) |> Viewport.scroll_visual_row_down(10, 5, 0)
+      assert {vp.top, vp.visual_row_offset} == {4, 9}
     end
 
     test "scroll_visual_row_up moves to previous logical line last visual row" do
@@ -359,26 +360,70 @@ defmodule MingaEditor.ViewportTest do
       assert vp.visual_row_offset == 3
     end
 
-    test "wheel moves within one logical line, clamps at the last full screen, and reverses" do
+    test "wheel moves within one logical line, stops with the last visual row at the top, and reverses" do
       vp = Viewport.new(4, 80, 0)
       count_rows = fn 0 -> 6 end
 
       assert {%{top: 0, visual_row_offset: 1} = vp, false} =
                Viewport.scroll_visual_rows(vp, 1, 1, count_rows)
 
-      assert {%{top: 0, visual_row_offset: 2} = vp, true} =
+      # Rows 2 to 5 fill the pane at offset 2; the wheel goes on past the end to the last row at offset 5.
+      assert {%{top: 0, visual_row_offset: 2}, true} =
+               Viewport.scroll_visual_rows(vp, 1, 1, count_rows)
+
+      assert {%{top: 0, visual_row_offset: 5} = vp, true} =
                Viewport.scroll_visual_rows(vp, 9, 1, count_rows)
 
-      assert {%{top: 0, visual_row_offset: 1}, false} =
+      assert {%{top: 0, visual_row_offset: 4}, true} =
                Viewport.scroll_visual_rows(vp, -1, 1, count_rows)
     end
 
-    test "the first upward wheel tick after reflow moves away from the new bottom" do
+    test "after a reflow the wheel moves from the row the anchor names, not from the last full screen" do
       vp = Viewport.new(4, 80, 0) |> Viewport.put_top_visual(0, 8, 9)
       count_rows = fn 0 -> 6 end
 
-      assert {%{top: 0, visual_row_offset: 1}, false} =
+      assert {%{top: 0, visual_row_offset: 4}, true} =
                Viewport.scroll_visual_rows(vp, -1, 1, count_rows)
+    end
+
+    test "following the cursor down stops with the last visual row on the bottom row" do
+      # Lines of 3, 1, 3 and 1 rows: eight rows, so the bottom page of four starts at line 2.
+      vp = Viewport.new(4, 80, 0) |> Viewport.put_top_visual(0, 0, 3)
+      count_rows = &elem({3, 1, 3, 1}, &1)
+
+      assert {%{top: 2, visual_row_offset: 0}, true} =
+               Viewport.follow_visual_rows(vp, 6, 4, count_rows)
+    end
+
+    test "following the cursor keeps a view a scroll put past the end, and may move it up" do
+      vp = Viewport.new(4, 80, 0) |> Viewport.put_top_visual(2, 2, 3)
+      count_rows = &elem({3, 1, 3, 1}, &1)
+
+      assert {%{top: 2, visual_row_offset: 2}, true} =
+               Viewport.follow_visual_rows(vp, 1, 4, count_rows)
+
+      assert {%{top: 2, visual_row_offset: 0}, true} =
+               Viewport.follow_visual_rows(vp, -2, 4, count_rows)
+    end
+
+    test "following a cursor that jumped down from a view above stops at the bottom row" do
+      # The anchor moved to the cursor's line, past the bottom page, from a view above it.
+      vp = Viewport.new(4, 80, 0) |> Viewport.put_top_visual(3, 0, 1)
+      count_rows = &elem({3, 1, 3, 1}, &1)
+
+      assert {%{top: 2, visual_row_offset: 0}, true} =
+               Viewport.follow_visual_rows(vp, 0, 4, count_rows, :above)
+
+      assert {%{top: 3, visual_row_offset: 0}, true} =
+               Viewport.follow_visual_rows(vp, 0, 4, count_rows, :anchor)
+    end
+
+    test "following in a file shorter than the pane stays at the first row" do
+      vp = Viewport.new(10, 80, 0)
+      count_rows = &elem({3, 1}, &1)
+
+      assert {%{top: 0, visual_row_offset: 0}, true} =
+               Viewport.follow_visual_rows(vp, 3, 2, count_rows)
     end
 
     test "wheel uses cumulative wrap lengths across logical line boundaries" do
