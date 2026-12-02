@@ -44,6 +44,28 @@ defmodule Minga.Session.Swap.RecoveryTest do
     Swap.swap_path(file, write_opts)
   end
 
+  # A save that wrote its pending checkpoint, unreviewed, and stopped before promoting it.
+  defp pending_record(dir, file) do
+    pending = %{
+      saved: {:crypto.hash(:sha256, "pending bytes"), "pending review"},
+      text: nil,
+      unreviewed: true
+    }
+
+    review = %{
+      kind: :clean,
+      dirty: nil,
+      saved: nil,
+      text: nil,
+      unreviewed: false,
+      pending: pending
+    }
+
+    opts = [swap_dir: dir, os_pid: 99_999, incarnation: 1, generation: 1, review: review]
+    :ok = Swap.write(file, "", opts)
+    Swap.swap_path(file, opts)
+  end
+
   defp scan_opts(tmp_dir, pid_alive? \\ fn _ -> false end) do
     [swap_dir: tmp_dir, pid_alive?: pid_alive?]
   end
@@ -249,6 +271,58 @@ defmodule Minga.Session.Swap.RecoveryTest do
       opts = Keyword.put(scan_opts(swap_dir), :scope, {:project, Path.join(dir, "project")})
       assert Recovery.lost_review_marks(opts) == 1
       assert File.exists?(outside_swap)
+    end
+  end
+
+  describe "unreviewed_files/1 and unreviewed_file?/2" do
+    test "list the files in scope whose latest record holds unreviewed changes", %{tmp_dir: dir} do
+      project = Path.join(dir, "project")
+      swap_dir = Path.join(dir, "swap")
+      File.mkdir_p!(project)
+
+      unreviewed = Path.join(project, "b_unreviewed.txt")
+      pending_only = Path.join(project, "a_pending.txt")
+      kept = Path.join(project, "kept.txt")
+      live = Path.join(project, "live.txt")
+      outside = Path.join(dir, "outside.txt")
+
+      unreviewed_record(swap_dir, unreviewed, described: "minga")
+      unreviewed_record(swap_dir, kept, described: "kept", unreviewed: false)
+      unreviewed_record(swap_dir, live, described: "minga", os_pid: 4242)
+      unreviewed_record(swap_dir, outside, described: "minga")
+      pending_record(swap_dir, pending_only)
+
+      opts = Keyword.put(scan_opts(swap_dir, &(&1 == 4242)), :scope, {:project, project})
+
+      assert Recovery.unreviewed_files(opts) == [pending_only, unreviewed]
+      assert Recovery.unreviewed_file?(unreviewed, opts)
+      assert Recovery.unreviewed_file?(pending_only, opts)
+      refute Recovery.unreviewed_file?(kept, opts)
+      refute Recovery.unreviewed_file?(live, opts)
+      refute Recovery.unreviewed_file?(Path.join(project, "never_recorded.txt"), opts)
+    end
+
+    test "follow the record once nothing is unreviewed any more", %{tmp_dir: dir} do
+      file = Path.join(dir, "reviewed.txt")
+      swap_dir = Path.join(dir, "swap")
+      unreviewed_record(swap_dir, file, described: "minga")
+      assert Recovery.unreviewed_files(scan_opts(swap_dir)) == [file]
+
+      unreviewed_record(swap_dir, file, described: "minga", unreviewed: false)
+
+      assert Recovery.unreviewed_files(scan_opts(swap_dir)) == []
+      refute Recovery.unreviewed_file?(file, scan_opts(swap_dir))
+    end
+
+    test "ignore a record that cannot be read", %{tmp_dir: dir} do
+      file = Path.join(dir, "damaged.txt")
+      swap_dir = Path.join(dir, "swap")
+      swap = unreviewed_record(swap_dir, file, described: "minga")
+      bytes = File.read!(swap)
+      File.write!(swap, binary_part(bytes, 0, byte_size(bytes) - 1))
+
+      assert Recovery.unreviewed_files(scan_opts(swap_dir)) == []
+      refute Recovery.unreviewed_file?(file, scan_opts(swap_dir))
     end
   end
 

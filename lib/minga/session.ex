@@ -184,6 +184,10 @@ defmodule Minga.Session do
   @spec lost_review_marks(keyword()) :: non_neg_integer()
   defdelegate lost_review_marks(opts \\ []), to: Minga.Session.Swap.Recovery
 
+  @doc "Lists the files whose review records say Minga's changes in them are unreviewed. See `Minga.Session.Swap.Recovery.unreviewed_files/1`."
+  @spec unreviewed_files(keyword()) :: [String.t()]
+  defdelegate unreviewed_files(opts \\ []), to: Minga.Session.Swap.Recovery
+
   @doc """
   Deletes a swap file because the user decided against its text. This cannot be undone.
 

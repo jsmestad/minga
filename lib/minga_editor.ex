@@ -371,6 +371,9 @@ defmodule MingaEditor do
     EventBus.subscribe(:buffer_saved, events_registry)
     EventBus.subscribe(:buffer_changed, events_registry)
     EventBus.subscribe(:buffer_review_changed, events_registry)
+
+    # The modeline's unreviewed count and which-key's "Review · N" read the project's review index.
+    EventBus.subscribe(:review_index_changed, events_registry)
     EventBus.subscribe(:file_written, events_registry)
     EventBus.subscribe(:project_rebuilt, events_registry)
     EventBus.subscribe(:project_rebuild_failed, events_registry)
@@ -1429,6 +1432,12 @@ defmodule MingaEditor do
       do: {:noreply, schedule_render(state, 16)},
       else: {:noreply, state}
   end
+
+  def handle_info(
+        {:minga_event, :review_index_changed, %Minga.Session.ReviewIndex.ChangedEvent{}},
+        state
+      ),
+      do: {:noreply, schedule_render(state, 16)}
 
   def handle_info({:minga_event, event, payload} = msg, state) do
     {:noreply, EventDispatcher.dispatch(state, event, payload, msg)}

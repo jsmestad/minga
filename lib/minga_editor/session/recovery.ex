@@ -22,6 +22,7 @@ defmodule MingaEditor.Session.Recovery do
   @behaviour MingaEditor.Effect
 
   alias Minga.Session
+  alias Minga.Session.ReviewIndex
   alias Minga.Session.Snapshot
   alias MingaEditor.Effect.Outcome
   alias MingaEditor.Effect.Policy
@@ -64,7 +65,8 @@ defmodule MingaEditor.Session.Recovery do
     :swap_enabled?,
     :session_enabled?,
     :swap_scope,
-    :startup_identity
+    :startup_identity,
+    events_registry: Minga.Events.default_registry()
   ]
 
   @type t :: %__MODULE__{
@@ -73,7 +75,8 @@ defmodule MingaEditor.Session.Recovery do
           swap_enabled?: boolean(),
           session_enabled?: boolean(),
           swap_scope: swap_scope(),
-          startup_identity: startup_identity()
+          startup_identity: startup_identity(),
+          events_registry: Minga.Events.registry()
         }
 
   @doc "Builds a bounded latest-wins request for the configured recovery files."
@@ -87,7 +90,8 @@ defmodule MingaEditor.Session.Recovery do
       swap_enabled?: swap_enabled?,
       session_enabled?: session_enabled?,
       swap_scope: swap_scope(state),
-      startup_identity: startup_identity(state)
+      startup_identity: startup_identity(state),
+      events_registry: state.extension_surfaces.events_registry
     }
 
     Request.new(effect, resource(effect), Policy.latest_wins())
@@ -127,6 +131,9 @@ defmodule MingaEditor.Session.Recovery do
       effect |> recoverable_entries(scope) |> Enum.split_with(& &1.changed_since?)
 
     waiting = waiting_projects(effect, scope)
+    lost_review_marks = lost_review_marks(effect, scope)
+    # After the records whose marks are lost are retired, so the index never lists them.
+    :ok = start_review_index(effect)
 
     resume = %{
       snapshot: snapshot,
@@ -134,7 +141,7 @@ defmodule MingaEditor.Session.Recovery do
       held_back: held_back,
       waiting_elsewhere: count_files(waiting),
       waiting_projects: waiting,
-      lost_review_marks: lost_review_marks(effect, scope)
+      lost_review_marks: lost_review_marks
     }
 
     case resume do
@@ -247,6 +254,32 @@ defmodule MingaEditor.Session.Recovery do
 
   defp lost_review_marks(%__MODULE__{swap_opts: opts}, scope),
     do: Session.lost_review_marks(Keyword.put(opts, :scope, scope))
+
+  # The project's index of files with unreviewed Minga changes, so the review and the modeline list unopened files.
+  @spec start_review_index(t()) :: :ok
+  defp start_review_index(%__MODULE__{swap_enabled?: true, swap_scope: {:project, root}} = effect) do
+    case ReviewIndex.ensure_started(root,
+           swap_opts: effect.swap_opts,
+           events_registry: effect.events_registry
+         ) do
+      {:ok, _index} ->
+        :ok
+
+      {:error, reason} ->
+        Minga.Log.warning(
+          :editor,
+          "Could not list the files with unreviewed changes: #{inspect(reason)}"
+        )
+    end
+  catch
+    :exit, reason ->
+      Minga.Log.warning(
+        :editor,
+        "Could not list the files with unreviewed changes: #{inspect(reason)}"
+      )
+  end
+
+  defp start_review_index(%__MODULE__{}), do: :ok
 
   @spec waiting_projects(t(), Session.Swap.Recovery.scope() | nil) :: [Session.waiting_project()]
   defp waiting_projects(%__MODULE__{swap_enabled?: false}, _scope), do: []

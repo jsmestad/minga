@@ -5,6 +5,7 @@ defmodule MingaEditor.Session.RecoveryTest do
 
   alias MingaEditor.Session.State, as: SessionState
   alias Minga.Session
+  alias Minga.Session.ReviewIndex
   alias Minga.Session.Snapshot
   alias Minga.Session.Swap
   alias MingaEditor.Effect.Outcome
@@ -153,7 +154,13 @@ defmodule MingaEditor.Session.RecoveryTest do
           %{root: root, file: file, swap: leftover_swap(swap_dir, file, "unsaved #{name}")}
         end
 
-      %{swap_dir: swap_dir, here: here, there: there}
+      # A run for a project starts that project's review index under the shared supervisor; stop it with the test.
+      # It listens and announces on this test's own event bus.
+      on_exit(fn -> Enum.each([here.root, there.root], &stop_review_index/1) end)
+      events = :"recovery_test_events_#{System.unique_integer([:positive])}"
+      start_supervised!({Minga.Events, name: events})
+
+      %{swap_dir: swap_dir, here: here, there: there, events: events}
     end
 
     test "an editor that opened a project gets that project's text and learns that more waits",
@@ -228,6 +235,24 @@ defmodule MingaEditor.Session.RecoveryTest do
       assert File.exists?(elsewhere_swap)
     end
 
+    test "the start lists the project's files with unreviewed changes, after retiring the lost ones",
+         ctx do
+      unopened = Path.join(ctx.here.root, "unopened.txt")
+      File.write!(unopened, "minga wrote this")
+      unrestorable_review(ctx.swap_dir, unopened)
+      lost = Path.join(ctx.here.root, "lost.txt")
+      File.write!(lost, "changed outside")
+      unrestorable_review(ctx.swap_dir, lost)
+
+      assert ReviewIndex.files(ctx.here.root) == []
+
+      assert {:ok, {:resume, %{lost_review_marks: 1}}} =
+               Recovery.run(effect(ctx, {:project, ctx.here.root}))
+
+      assert ReviewIndex.files(ctx.here.root) == [unopened]
+      assert ReviewIndex.files(ctx.there.root) == []
+    end
+
     test "the saved session and the unsaved text arrive together", ctx do
       session_opts = [
         session_dir: Path.join(ctx.swap_dir, "sessions"),
@@ -278,7 +303,8 @@ defmodule MingaEditor.Session.RecoveryTest do
       swap_enabled?: true,
       session_enabled?: false,
       swap_scope: swap_scope,
-      startup_identity: {:traditional, nil, nil, buffers, List.first(buffers)}
+      startup_identity: {:traditional, nil, nil, buffers, List.first(buffers)},
+      events_registry: ctx.events
     }
   end
 
@@ -304,6 +330,16 @@ defmodule MingaEditor.Session.RecoveryTest do
     opts = [swap_dir: swap_dir, os_pid: 4242, incarnation: 1, generation: 1, review: review]
     :ok = Swap.write(path, "", opts)
     Swap.swap_path(path, opts)
+  end
+
+  defp stop_review_index(root) do
+    case Registry.lookup(Minga.Session.ReviewIndex.Registry, Path.expand(root)) do
+      [{index, _table}] ->
+        DynamicSupervisor.terminate_child(Minga.Session.ReviewIndex.Supervisor, index)
+
+      [] ->
+        :ok
+    end
   end
 
   defp snapshot(clean_shutdown?) do
