@@ -179,6 +179,86 @@ defmodule Minga.Session.Swap.Recovery do
   end
 
   @doc """
+  Counts the files in scope whose review marks cannot come back, and leaves their changes untracked.
+
+  A file's marks cannot come back when its review record, left by a run that is no longer alive, has unreviewed Minga changes but neither of its checkpoints describes the bytes on disk and it kept no text to rebase them onto, or when the record's review data cannot be read. The first kind is removed, so a later start does not count it again and the file simply opens without those marks. The second kind is moved aside unchanged (`Minga.Session.Swap.hold/1`) for the same reason. Records with unsaved text are never touched. The caller says it once per start: "Could not restore review marks for N files; their changes are now untracked."
+  """
+  @spec lost_review_marks([option()]) :: non_neg_integer()
+  def lost_review_marks(opts \\ []) do
+    dir = Swap.swap_dir(opts)
+    owner_alive? = owner_check(opts)
+    scope = Keyword.get(opts, :scope, :all)
+
+    case File.ls(dir) do
+      {:ok, files} ->
+        files
+        |> Enum.filter(&String.ends_with?(&1, ".swap"))
+        |> Enum.flat_map(&lost_review(Path.join(dir, &1), owner_alive?, scope))
+        |> Enum.uniq()
+        |> length()
+
+      {:error, _reason} ->
+        0
+    end
+  end
+
+  @spec lost_review(String.t(), owner_check(), scope()) :: [String.t()]
+  defp lost_review(swap_path, owner_alive?, scope) do
+    case Swap.read(swap_path) do
+      {:ok, %{kind: :clean, path: path} = meta, ""} ->
+        if not Map.get(meta, :held?, false) and in_scope?(path, scope) and not owner_alive?.(meta),
+          do: retire_lost_review(review_lost(meta), swap_path, path),
+          else: []
+
+      _unsaved_text_or_unreadable ->
+        []
+    end
+  end
+
+  @spec review_lost(Swap.metadata()) :: :remove | :hold | :restorable
+  defp review_lost(%{review: :invalid}), do: :hold
+
+  defp review_lost(%{path: path, review: %{text: nil} = review}) do
+    if unreviewed_record?(review), do: disk_lost(path, review), else: :restorable
+  end
+
+  defp review_lost(_restorable_legacy_or_unknown), do: :restorable
+
+  @spec unreviewed_record?(Swap.review()) :: boolean()
+  defp unreviewed_record?(%{unreviewed: true}), do: true
+  defp unreviewed_record?(%{pending: %{unreviewed: true}}), do: true
+  defp unreviewed_record?(_review), do: false
+
+  # Neither checkpoint describes the bytes on disk. A file that is gone or unreadable is left for later.
+  @spec disk_lost(String.t(), Swap.review()) :: :remove | :restorable
+  defp disk_lost(path, review) do
+    case File.read(path) do
+      {:ok, disk} ->
+        digest = :crypto.hash(:sha256, disk)
+
+        if match?({^digest, _}, review.saved) or pending_checkpoint(review, digest) != nil,
+          do: :restorable,
+          else: :remove
+
+      {:error, _reason} ->
+        :restorable
+    end
+  end
+
+  @spec retire_lost_review(:remove | :hold | :restorable, String.t(), String.t()) :: [String.t()]
+  defp retire_lost_review(:restorable, _swap_path, _path), do: []
+
+  defp retire_lost_review(:remove, swap_path, path) do
+    _result = File.rm(swap_path)
+    [path]
+  end
+
+  defp retire_lost_review(:hold, swap_path, path) do
+    _result = Swap.hold(swap_path)
+    [path]
+  end
+
+  @doc """
   Reads the exact publication and unsaved bytes of a swap file, and leaves the swap where it is.
 
   The reader does not own the text yet. The swap leaves the disk when a buffer takes the text over (`Minga.Buffer.adopt_recovered_text/3`), so a failure between reading and showing the text loses nothing.
@@ -192,9 +272,14 @@ defmodule Minga.Session.Swap.Recovery do
     end
   end
 
-  @doc "Finds the latest eligible clean review checkpoint for bytes already loaded from disk."
+  @doc """
+  Finds the latest eligible review checkpoint for bytes already loaded from disk.
+
+  `{:ok, checkpoint, meta}` is a checkpoint, committed or pending, that describes exactly these bytes. `{:rebase, checkpoint, text, meta}` is the committed checkpoint of a file that changed outside Minga since, with the text it describes, so the caller can restore it against `text` and record the difference to the bytes on disk as untracked changes. `:none` means no checkpoint applies.
+  """
   @spec clean_for(String.t(), binary(), [option()]) ::
           {:ok, Swap.saved_review(), Swap.metadata()}
+          | {:rebase, Swap.saved_review(), binary(), Swap.metadata()}
           | :none
           | {:error, :invalid_review, String.t()}
   def clean_for(path, disk, opts \\ []) when is_binary(path) and is_binary(disk) do
@@ -214,20 +299,120 @@ defmodule Minga.Session.Swap.Recovery do
           integer(),
           owner_check()
         ) :: {Swap.metadata(), binary()} | nil
-  defp latest_review(swap_path, path, previous, own_pid, owner_alive?) do
-    case Swap.read(swap_path) do
-      {:ok, %{held?: true, kind: :dirty}, _content} ->
-        previous
+  defp latest_review(swap_path, path, previous, own_pid, owner_alive?),
+    do: newer_record(Swap.read(swap_path), path, previous, own_pid, owner_alive?)
 
-      {:ok, %{path: ^path, revision: {_, _, _}, os_pid: pid} = meta, content} ->
-        if (pid == own_pid or not owner_alive?.(meta)) and newer_review?(meta, previous),
-          do: {meta, content},
-          else: previous
+  # A record this run wrote, or one of a run that has ended, replaces `previous` when it was written later.
+  @spec newer_record(
+          {:ok, Swap.metadata(), binary()} | {:error, term()},
+          String.t(),
+          {Swap.metadata(), binary()} | nil,
+          integer(),
+          owner_check()
+        ) :: {Swap.metadata(), binary()} | nil
+  defp newer_record(
+         {:ok, %{held?: true, kind: :dirty}, _content},
+         _path,
+         previous,
+         _own,
+         _alive?
+       ),
+       do: previous
 
-      _legacy_or_unavailable ->
-        previous
+  defp newer_record(
+         {:ok, %{path: path, revision: {_, _, _}, os_pid: pid} = meta, content},
+         path,
+         previous,
+         own_pid,
+         owner_alive?
+       ) do
+    if (pid == own_pid or not owner_alive?.(meta)) and newer_review?(meta, previous),
+      do: {meta, content},
+      else: previous
+  end
+
+  defp newer_record(_legacy_or_unavailable, _path, previous, _own_pid, _owner_alive?),
+    do: previous
+
+  @doc """
+  The files whose latest review record says Minga's changes in them are unreviewed, sorted.
+
+  This is what a project's index of unreviewed files is rebuilt from (`Minga.Session.ReviewIndex`). A record counts when this run wrote it or its run has ended, and the latest such record for a file decides, as it does when the file is opened (`clean_for/3`). `:scope` limits the files, as in `scan/1`. Records moved aside because they could not be read do not count.
+  """
+  @spec unreviewed_files([option()]) :: [String.t()]
+  def unreviewed_files(opts \\ []) do
+    dir = Swap.swap_dir(opts)
+    own_pid = Swap.os_pid()
+    owner_alive? = owner_check(opts)
+    scope = Keyword.get(opts, :scope, :all)
+
+    case File.ls(dir) do
+      {:ok, names} ->
+        names
+        |> Enum.filter(&String.ends_with?(&1, ".swap"))
+        |> Enum.reduce(
+          %{},
+          &latest_in_scope(Path.join(dir, &1), &2, own_pid, owner_alive?, scope)
+        )
+        |> Enum.flat_map(&unreviewed_path/1)
+        |> Enum.sort()
+
+      {:error, _reason} ->
+        []
     end
   end
+
+  @doc "Whether `path` is inside the project at `root`, both resolved through symlinks, as a `{:project, root}` scope decides."
+  @spec in_project?(String.t(), String.t()) :: boolean()
+  def in_project?(path, root) when is_binary(path) and is_binary(root),
+    do: in_scope?(path, {:project, root})
+
+  @spec unreviewed_path({String.t(), {Swap.metadata(), binary()}}) :: [String.t()]
+  defp unreviewed_path({path, {meta, _no_text}}),
+    do: if(unreviewed_meta?(meta), do: [path], else: [])
+
+  @doc "Whether the latest review record of `path` says Minga's changes in it are unreviewed, by the rules of `unreviewed_files/1`."
+  @spec unreviewed_file?(String.t(), [option()]) :: boolean()
+  def unreviewed_file?(path, opts \\ []) when is_binary(path) do
+    own_pid = Swap.os_pid()
+    owner_alive? = owner_check(opts)
+
+    path
+    |> Swap.paths_for_file(opts)
+    |> Enum.reduce(nil, &latest_review(&1, path, &2, own_pid, owner_alive?))
+    |> case do
+      {meta, _content} -> unreviewed_meta?(meta)
+      nil -> false
+    end
+  end
+
+  # Keeps only the metadata: a scan of every record must not hold every file's text at once.
+  @spec latest_in_scope(String.t(), map(), integer(), owner_check(), scope()) :: map()
+  defp latest_in_scope(swap_path, latest, own_pid, owner_alive?, scope) do
+    case Swap.read(swap_path) do
+      {:ok, %{path: path} = meta, content} ->
+        if in_scope?(path, scope),
+          do: keep_newer(latest, path, {:ok, meta, content}, own_pid, owner_alive?),
+          else: latest
+
+      _unreadable ->
+        latest
+    end
+  end
+
+  @spec keep_newer(map(), String.t(), {:ok, Swap.metadata(), binary()}, integer(), owner_check()) ::
+          map()
+  defp keep_newer(latest, path, {:ok, meta, _content} = read, own_pid, owner_alive?) do
+    case newer_record(read, path, latest[path], own_pid, owner_alive?) do
+      {^meta, _content} -> Map.put(latest, path, {meta, ""})
+      _previous -> latest
+    end
+  end
+
+  @spec unreviewed_meta?(Swap.metadata()) :: boolean()
+  defp unreviewed_meta?(%{held?: true}), do: false
+  defp unreviewed_meta?(%{review: %{} = review}), do: unreviewed_record?(review)
+  defp unreviewed_meta?(_no_review), do: false
 
   @spec newer_review?(Swap.metadata(), {Swap.metadata(), binary()} | nil) :: boolean()
   defp newer_review?(_meta, nil), do: true
@@ -237,19 +422,42 @@ defmodule Minga.Session.Swap.Recovery do
 
   @spec attachable_review({Swap.metadata(), binary()} | nil, binary()) ::
           {:ok, Swap.saved_review(), Swap.metadata()}
+          | {:rebase, Swap.saved_review(), binary(), Swap.metadata()}
           | :none
           | {:error, :invalid_review, String.t()}
-  defp attachable_review(
-         {%{kind: :clean, review: %{saved: {digest, _} = saved}} = meta, ""},
-         disk
-       ) do
-    if :crypto.hash(:sha256, disk) == digest, do: {:ok, saved, meta}, else: :none
+  defp attachable_review({%{kind: :clean, review: %{} = review} = meta, ""}, disk) do
+    digest = :crypto.hash(:sha256, disk)
+    pending = pending_checkpoint(review, digest)
+
+    cond do
+      match?({^digest, _}, review.saved) ->
+        {:ok, review.saved, meta}
+
+      pending != nil ->
+        {:ok, pending, meta}
+
+      review.saved != nil and is_binary(review[:text]) ->
+        {:rebase, review.saved, review.text, meta}
+
+      true ->
+        :none
+    end
   end
 
-  defp attachable_review({%{kind: :dirty, review: %{dirty: snapshot}} = meta, disk}, disk)
-       when is_binary(snapshot) do
+  defp attachable_review({%{kind: :dirty, review: %{} = review} = meta, disk}, disk) do
     digest = :crypto.hash(:sha256, disk)
-    if Swap.matches_disk_base?(meta, digest), do: {:ok, {digest, snapshot}, meta}, else: :none
+    pending = pending_checkpoint(review, digest)
+
+    cond do
+      is_binary(review.dirty) and Swap.matches_disk_base?(meta, digest) ->
+        {:ok, {digest, review.dirty}, meta}
+
+      pending != nil ->
+        {:ok, pending, meta}
+
+      true ->
+        :none
+    end
   end
 
   defp attachable_review({%{kind: :clean, review: :invalid, swap_path: path}, ""}, _disk),
@@ -259,6 +467,12 @@ defmodule Minga.Session.Swap.Recovery do
     do: {:error, :invalid_review, path}
 
   defp attachable_review(_no_match, _disk), do: :none
+
+  # A save or a Minga write records its checkpoint as pending before it writes the file.
+  # When the file holds those bytes, the write happened and the run stopped before it promoted the checkpoint.
+  @spec pending_checkpoint(Swap.review(), <<_::256>>) :: Swap.saved_review() | nil
+  defp pending_checkpoint(%{pending: %{saved: {digest, _} = saved}}, digest), do: saved
+  defp pending_checkpoint(_review, _digest), do: nil
 
   @doc """
   Removes unsaved text because the user decided against it. Keeps its last saved review checkpoint, if any.

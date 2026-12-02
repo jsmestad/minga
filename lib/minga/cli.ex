@@ -12,7 +12,7 @@ defmodule Minga.CLI do
   - `minga <file>` opens the file in its project.
   - `--headless` starts only the services and agent runtime, plus the JSON-RPC Gateway.
 
-  `--editor` and `--no-context` steered between the editor and the agentic view. They are accepted and ignored for one release, and say so in `*Messages*`.
+  `--editor` and `--no-context` steered between the editor and a separate agent view that no longer exists. They are accepted and ignored for one release, and say so in `*Messages*`.
   """
 
   alias Minga.Distribution.Cookie
@@ -29,12 +29,8 @@ defmodule Minga.CLI do
           | {:login, flags()}
           | {:error, String.t()}
 
-  @typedoc "Startup view mode requested by CLI flags."
-  @type view_mode :: :auto | :editor | :agentic
-
   @typedoc "CLI flags that override config options."
   @type flags :: %{
-          view_mode: view_mode(),
           no_context: boolean(),
           deprecated_flags: [String.t()],
           config_file: String.t() | nil,
@@ -50,7 +46,6 @@ defmodule Minga.CLI do
         }
 
   @default_flags %{
-    view_mode: :auto,
     no_context: false,
     deprecated_flags: [],
     config_file: nil,
@@ -1068,24 +1063,14 @@ defmodule Minga.CLI do
     end
   end
 
-  @doc "Applies flag implications to a flags map."
-  @spec apply_flag_implications(flags()) :: flags()
-  def apply_flag_implications(flags), do: apply_flag_implications(flags, nil)
-
-  @doc "Applies flag implications with file-aware startup view resolution."
-  @spec apply_flag_implications(flags(), String.t() | nil) :: flags()
-  # Every start is in the editor: no argument and a directory open the project, a file opens in its project.
-  def apply_flag_implications(flags, _file), do: %{flags | view_mode: :editor}
-
   @spec store_startup_flags(flags(), startup_target()) :: :ok
   defp store_startup_flags(flags, target) do
-    effective = apply_flag_implications(flags)
-    Application.put_env(:minga, :cli_startup_flags, effective)
+    Application.put_env(:minga, :cli_startup_flags, flags)
     store_startup_project_root(target)
     store_startup_target(target)
-    store_debug_log_path(effective.debug_log)
-    Minga.SafeMode.put(effective.safe_mode)
-    if effective.minimal, do: Application.put_env(:minga, :minimal_mode, true)
+    store_debug_log_path(flags.debug_log)
+    Minga.SafeMode.put(flags.safe_mode)
+    if flags.minimal, do: Application.put_env(:minga, :minimal_mode, true)
     :ok
   end
 

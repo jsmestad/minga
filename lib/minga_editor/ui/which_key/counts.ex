@@ -25,7 +25,8 @@ defmodule MingaEditor.UI.WhichKey.Counts do
             {non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil,
           optional(:git_diff_summary) =>
             {non_neg_integer(), non_neg_integer(), non_neg_integer()} | nil,
-          optional(:pending_review_count) => non_neg_integer()
+          optional(:pending_review_count) => non_neg_integer(),
+          optional(:unreviewed_count) => non_neg_integer()
         }
 
   @doc """
@@ -48,7 +49,8 @@ defmodule MingaEditor.UI.WhichKey.Counts do
       needs_you(Map.get(facts, :needs_you_count, 0)),
       errors(Map.get(facts, :diagnostic_counts)),
       changed(Map.get(facts, :git_diff_summary)),
-      reviews(Map.get(facts, :pending_review_count, 0))
+      reviews(Map.get(facts, :pending_review_count, 0)),
+      unreviewed(Map.get(facts, :unreviewed_count, 0))
     ]
     |> List.flatten()
     |> Map.new()
@@ -91,6 +93,13 @@ defmodule MingaEditor.UI.WhichKey.Counts do
     do: [{{:command, :workspace_pending_reviews}, %{text: "· #{count}", tone: :muted}}]
 
   defp reviews(_count), do: []
+
+  # "Review · 3": the project's files with unreviewed Minga changes, open or not.
+  @spec unreviewed(non_neg_integer()) :: [{target(), count()}]
+  defp unreviewed(count) when is_integer(count) and count > 0,
+    do: [{{:command, :task_review}, %{text: "· #{count}", tone: :muted}}]
+
+  defp unreviewed(_count), do: []
 
   @spec plural(non_neg_integer(), String.t(), String.t()) :: String.t()
   defp plural(1, one, _many), do: one
