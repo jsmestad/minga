@@ -110,6 +110,8 @@ Project-specific Credo checks in `credo/checks/` (EX9001 to EX9016) enforce the 
 
 Before publishing a PR, review the diff and run the smallest focused checks that prove the change, including applicable native, protocol, and visual checks. Fix known failures and get one acceptance review before publishing. Prove any pre-existing failure on `main`. Fix a small pre-existing failure in a separate commit on the same PR and report larger failures to the owner. Diagnose failures before rerunning checks. In a fresh worktree, run `mix native.build.support` before tests that need the parser or other native helpers.
 
+Run [Storyboard locally on a Mac](docs/design/storyboard.md#run-storyboard-on-a-mac) before opening a PR that affects a Storyboard scenario or its render. Check the affected frames against their design boards and describe visible changes in the PR.
+
 Verify all required hosted checks on the current PR head before merging. Read the [validation guide](docs/agents/validation.md) before publishing or handling a failure.
 
 ### Elixir Testing

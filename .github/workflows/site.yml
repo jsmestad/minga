@@ -67,9 +67,6 @@ jobs:
       - name: Test site copy check
         run: python3 -m unittest discover -s test/scripts -p 'site_check_test.py' -v
 
-      - name: Check storyboard flow invariants
-        run: python3 design/tools/storyboard/check.py --final
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

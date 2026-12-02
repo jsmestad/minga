@@ -87,6 +87,20 @@ class RenderGateTest(unittest.TestCase):
             status = renders.cmd_diff(args)
         return status, json.loads((self.out / "diff.json").read_text())
 
+    def test_local_frame_check_requires_complete_targets_and_sidecars_without_a_baseline(self):
+        (self.baseline / "baseline.json").unlink()
+        self.both("grid", "NORMAL")
+        args = argparse.Namespace(out=self.out, quarantine_native_tooltip=False)
+        with self.assertRaisesRegex(renders.Failure, "missing render sidecar"):
+            renders.cmd_check_frames(args)
+        self.write(self.out / "renders", "tui-a-80x24.parts.json", "{}")
+        self.write(self.out / "renders", "macos-a-1440.png", "pixels")
+        with contextlib.redirect_stdout(io.StringIO()):
+            renders.cmd_check_frames(args)
+        self.add_compact_target()
+        with self.assertRaisesRegex(renders.Failure, "missing .*macos-a-480.json"):
+            renders.cmd_check_frames(args)
+
     # -- the comparison
 
     def test_unchanged_renders_pass_and_pending_scenarios_are_listed_not_failed(self):
