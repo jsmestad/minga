@@ -8,8 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/generated"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 	"github.com/rivo/uniseg"
 )
 

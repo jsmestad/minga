@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 const (
@@ -248,6 +248,27 @@ func TestStoryboardWheelViewSurvivesTheEcho(t *testing.T) {
 		t.Fatalf("an unrelated frame snapped the view from line %d to %d", scrolled, storyTop(model))
 	}
 	assertStoryRows(t, model, window, scrolled)
+}
+
+// Bugs 2 and 3, at the end of the file: like Neovim, Zed and VS Code, the BEAM lets a scroll go past the end until
+// the last line is the top row. A TUI that stops anywhere else disagrees with the BEAM's echo, which then moves the
+// view the user is reading.
+func TestStoryboardWheelStopsWhereTheBeamStops(t *testing.T) {
+	lines := storyFileLines(t)
+	out := make(chan []byte, 512)
+	window := storyWindow(lines, 0, storyStartTop, 0, 5)
+	model, _ := storyWheel(t, storyModel(t, window, out), out, 400)
+	shown := storyTop(model)
+	bottom := len(lines) - 1
+	if shown != bottom {
+		t.Errorf("a long wheel scroll shows line %d at the top; the BEAM's last top is line %d, the last line", shown, bottom)
+	}
+
+	// The BEAM's echo: the same scroll sequence, the view at the bottom window.
+	model = storyCommit(t, model, 2, storyWindow(lines, 0, uint32(bottom), 0, 5))
+	if storyTop(model) != shown {
+		t.Errorf("the BEAM's echo moved the view from line %d to %d without a key press", shown, storyTop(model))
+	}
 }
 
 // Bug 4: with wrap on, both the wheel and G reach the last visual row of the file.

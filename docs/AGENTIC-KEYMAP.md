@@ -662,4 +662,4 @@ Minga does not ship a built-in terminal pane yet. The keys planned for one are i
 
 ## Keeping this page honest
 
-A key belongs on this page only when it works in the build you can install. The [design keymap](design/keys.md) is the plan: it lists where keys are going, and some of its rows are not built. The same pull request that ships a key, moves one or removes one updates this reference. If a key here does something else on your machine, that is a bug in Minga or in this page; please [report it](https://github.com/jsmestad/minga/issues).
+A key belongs on this page only when it works in the build you can install. The [design keymap](design/keys.md) is the plan: it lists where keys are going, and some of its rows are not built. The same pull request that ships a key, moves one or removes one updates this reference. If a key here does something else on your machine, that is a bug in Minga or in this page; please [report it](https://github.com/getminga/minga/issues).

@@ -3,7 +3,7 @@ package ui
 import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/jsmestad/minga/go/tui/internal/protocol"
+	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
 // pickerItemWindow chooses which picker items a list of rowBudget rows draws, counting the section header rows that the drawn items need.

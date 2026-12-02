@@ -31,7 +31,7 @@ class StageHomebrewPublicationTest(unittest.TestCase):
         self.output = self.root / "bundle"
         self.downloads = self.root / "downloads"
         self.context = {
-            "repository": "jsmestad/minga", "source_sha": "a" * 40, "workflow_sha": "a" * 40,
+            "repository": "getminga/minga", "source_sha": "a" * 40, "workflow_sha": "a" * 40,
             "workflow_path": ".github/workflows/release.yml", "channel": "homebrew",
             "version": "0.1.0-dev.123", "run_id": 42, "run_attempt": 2,
             "run_started_at": datetime.now(timezone.utc).isoformat(),
@@ -70,7 +70,7 @@ class StageHomebrewPublicationTest(unittest.TestCase):
             if args[0] != "gh":
                 return real_run(args, **kwargs)
             self.assertEqual(args[:2], ["gh", "api"])
-            self.assertIn(args[2], [f"repos/jsmestad/minga/actions/artifacts/{n}/zip" for n in range(1, len(PAYLOADS) + 1)])
+            self.assertIn(args[2], [f"repos/getminga/minga/actions/artifacts/{n}/zip" for n in range(1, len(PAYLOADS) + 1)])
             identity = args[2].split("/")[-2]
             kwargs["stdout"].write((self.root / f"{identity}.zip").read_bytes())
 

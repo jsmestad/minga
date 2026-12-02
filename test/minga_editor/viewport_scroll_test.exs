@@ -21,10 +21,13 @@ defmodule MingaEditor.ViewportScrollTest do
       assert clamped == 5
     end
 
-    test "does not scroll past end of file" do
+    test "scrolls past the end of the file until the last line is the top row, as in Vim" do
       vp = %{Viewport.new(10, 80, 0) | top: 90}
       {new_vp, _cursor} = Viewport.scroll_line_down(vp, 95, 100)
-      assert new_vp.top == 90
+      assert new_vp.top == 91
+
+      {last, _cursor} = Viewport.scroll_line_down(%{vp | top: 99}, 99, 100)
+      assert last.top == 99
     end
 
     test "cursor stays in place when still visible" do

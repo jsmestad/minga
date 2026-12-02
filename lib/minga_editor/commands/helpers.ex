@@ -15,7 +15,7 @@ defmodule MingaEditor.Commands.Helpers do
   alias MingaEditor.Editing
   alias MingaEditor.State, as: EditorState
   alias MingaEditor.State.Registers
-  alias MingaEditor.Viewport
+  alias MingaEditor.FoldMap
   alias Minga.Mode.State, as: ModeState
   alias Minga.Parser.Manager, as: ParserManager
 
@@ -666,24 +666,40 @@ defmodule MingaEditor.Commands.Helpers do
 
   def compute_text_object_range(_buf, _pos, _modifier, _spec, _buffer_pid, _manager), do: nil
 
-  @doc "Scrolls the buffer cursor by `delta` lines, clamping to bounds."
-  @spec page_move(pid(), Viewport.t(), integer()) :: :ok
-  def page_move(buf, _vp, delta) do
+  @doc """
+  Moves the buffer cursor by `delta` visible lines, clamping to the first and last line.
+
+  A closed fold in `folds` counts as one line, so the cursor lands on a line the window shows, never inside a fold.
+  The column stays, clamped to the target line's last grapheme.
+  """
+  @spec page_move(pid(), FoldMap.t(), integer()) :: :ok
+  def page_move(buf, %FoldMap{} = folds, delta) when is_integer(delta) do
     Buffer.apply_motion(buf, fn doc, {line, col} ->
-      total_lines = Document.line_count(doc)
-      target_line = max(0, min(line + delta, total_lines - 1))
+      last_visible = max(FoldMap.visible_line_count(folds, Document.line_count(doc)) - 1, 0)
+      visible = FoldMap.buffer_to_visible(folds, line)
 
-      target_col =
-        case Document.lines(doc, target_line, 1) do
-          [text] when byte_size(text) > 0 ->
-            min(col, Unicode.last_grapheme_byte_offset(text))
+      target_line =
+        FoldMap.visible_to_buffer(folds, (visible + delta) |> max(0) |> min(last_visible))
 
-          _ ->
-            0
-        end
-
-      {target_line, target_col}
+      {target_line, page_column(doc, target_line, col)}
     end)
+  end
+
+  @doc "Moves the buffer cursor to `line` for a page motion, keeping its column clamped to the line's last grapheme."
+  @spec page_move_to(pid(), non_neg_integer()) :: :ok
+  def page_move_to(buf, line) when is_integer(line) and line >= 0 do
+    Buffer.apply_motion(buf, fn doc, {_line, col} ->
+      target_line = min(line, max(Document.line_count(doc) - 1, 0))
+      {target_line, page_column(doc, target_line, col)}
+    end)
+  end
+
+  @spec page_column(Document.t(), non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  defp page_column(doc, line, col) do
+    case Document.lines(doc, line, 1) do
+      [text] when byte_size(text) > 0 -> min(col, Unicode.last_grapheme_byte_offset(text))
+      _ -> 0
+    end
   end
 
   @doc "Toggles the case of a single grapheme."

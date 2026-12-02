@@ -53,7 +53,7 @@ defmodule Minga.Extension do
 
       use Minga.Config
 
-      extension :minga_org, git: "https://github.com/jsmestad/minga-org",
+      extension :minga_org, git: "https://github.com/getminga/minga-org",
         conceal: false,
         pretty_bullets: true
 
