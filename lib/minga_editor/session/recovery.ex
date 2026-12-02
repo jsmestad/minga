@@ -276,11 +276,12 @@ defmodule MingaEditor.Session.Recovery do
 
   @spec start_review_index(t(), String.t()) :: :ok
   defp start_review_index(effect, root) do
-    case ReviewIndex.ensure_started(root,
+    # The project may already be indexed (opened before recovery ran), so its list is read again either way.
+    case ReviewIndex.rebuild(root,
            swap_opts: effect.swap_opts,
            events_registry: effect.events_registry
          ) do
-      {:ok, _index} ->
+      :ok ->
         :ok
 
       {:error, reason} ->

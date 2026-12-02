@@ -626,6 +626,8 @@ defmodule MingaEditor.StatusBar.DataTest do
         DynamicSupervisor.terminate_child(Minga.Session.ReviewIndex.Supervisor, index)
       end)
 
+      # The index reads its records after it starts; this waits for that read.
+      _ = :sys.get_state(index)
       state = state_with_tab_bar(TabBar.new(Tab.new_file(1, "a")))
       file_tree = MingaEditor.State.FileTree.set_project_root(state.workspace.file_tree, root)
       state = %{state | workspace: SessionState.set_file_tree(state.workspace, file_tree)}

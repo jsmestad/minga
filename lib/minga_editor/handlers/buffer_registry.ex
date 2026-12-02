@@ -580,6 +580,7 @@ defmodule MingaEditor.Handlers.BufferRegistry do
         ) ::
           TabWorkflow.staged_switch()
   defp stage_manual_switch(state, tabs, {ref, root}, buffer, :new_tab) do
+    state = MingaEditor.Handlers.SessionHandler.ensure_review_index(state, root)
     {tabs, tab} = TabBar.insert(tabs, :file, FileRef.display_label(ref))
     file_tree = FileTreeState.set_project_root(state.workspace.file_tree, root)
 

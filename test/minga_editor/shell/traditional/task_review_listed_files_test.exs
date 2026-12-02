@@ -81,6 +81,9 @@ defmodule MingaEditor.Shell.Traditional.TaskReviewListedFilesTest do
                swap_opts: [swap_dir: ctx.swap_dir]
              )
 
+    # The index reads its records after it starts; this waits for that read.
+    _ = :sys.get_state(index)
+
     on_exit(fn ->
       DynamicSupervisor.terminate_child(Minga.Session.ReviewIndex.Supervisor, index)
     end)

@@ -46,7 +46,7 @@ defmodule Minga.Session.ReviewIndex do
   end
 
   @doc """
-  Starts the index of the project at `root` unless it runs already, and waits until it has read the records.
+  Starts the index of the project at `root` unless it runs already. It reads the records right after it starts, and announces the list once it has.
   """
   @spec ensure_started(String.t(), [option()]) :: {:ok, pid()} | {:error, term()}
   def ensure_started(root, opts \\ []) when is_binary(root) do
@@ -65,6 +65,17 @@ defmodule Minga.Session.ReviewIndex do
           {:error, _reason} = error -> error
         end
     end
+  end
+
+  @doc """
+  Starts the index of the project at `root` unless it runs, and reads every record again before it returns.
+
+  Session recovery calls this after it retires the records whose marks are lost, so the list never keeps them.
+  """
+  @spec rebuild(String.t(), [option()]) :: :ok | {:error, term()}
+  def rebuild(root, opts \\ []) when is_binary(root) do
+    with {:ok, index} <- ensure_started(root, opts),
+         do: GenServer.call(index, :rebuild, :infinity)
   end
 
   @doc """
@@ -140,13 +151,20 @@ defmodule Minga.Session.ReviewIndex do
           swap_opts: Keyword.get(opts, :swap_opts, [])
         }
 
-        # Subscribed first, so a save during the rebuild is read again after it.
-        {:ok, rebuild(state)}
+        # Subscribed first, so a save during the rebuild is read again after it. The rebuild reads every record, so it
+        # runs after `init/1` returns and the caller that opened a project never waits on it.
+        {:ok, state, {:continue, :rebuild}}
 
       {:error, {:already_registered, pid}} ->
         {:stop, {:already_registered, pid}}
     end
   end
+
+  @impl true
+  def handle_continue(:rebuild, state), do: {:noreply, read_records(state)}
+
+  @impl true
+  def handle_call(:rebuild, _from, state), do: {:reply, :ok, read_records(state)}
 
   @impl true
   def handle_info({:minga_event, topic, %Events.BufferEvent{path: path}}, state)
@@ -163,13 +181,19 @@ defmodule Minga.Session.ReviewIndex do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  @spec rebuild(state()) :: state()
-  defp rebuild(state) do
+  @spec read_records(state()) :: state()
+  defp read_records(state) do
     files =
       Recovery.unreviewed_files(Keyword.put(state.swap_opts, :scope, {:project, state.root}))
 
-    :ets.insert(state.table, Enum.map(files, &{&1}))
-    if files != [], do: announce(state)
+    listed = :ets.select(state.table, [{{:"$1"}, [], [:"$1"]}])
+
+    if Enum.sort(listed) != files do
+      :ets.delete_all_objects(state.table)
+      :ets.insert(state.table, Enum.map(files, &{&1}))
+      announce(state)
+    end
+
     state
   end
 

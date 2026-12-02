@@ -43,6 +43,8 @@ defmodule Minga.Session.ReviewIndexTest do
 
     assert {:ok, pid} = ReviewIndex.ensure_started(ctx.project, ctx.opts)
     assert ReviewIndex.ensure_started(ctx.project, ctx.opts) == {:ok, pid}
+    # The index reads its records after it starts; this waits for that read.
+    _ = :sys.get_state(pid)
 
     assert ReviewIndex.files(ctx.project, ctx.opts) == [one, two]
     assert ReviewIndex.count(ctx.project, ctx.opts) == 2
@@ -101,6 +103,7 @@ defmodule Minga.Session.ReviewIndexTest do
     file = Path.join(ctx.project, "reloaded.ex")
     record(ctx.swap_dir, file, true)
     {:ok, index} = ReviewIndex.ensure_started(ctx.project, ctx.opts)
+    _ = :sys.get_state(index)
     assert ReviewIndex.files(ctx.project, ctx.opts) == [file]
 
     record(ctx.swap_dir, file, false)
