@@ -24,6 +24,7 @@ enum DriverCapture {
             "parts": AnatomyExport.parts(AnatomyPartRecorder.shared?.frames ?? []),
             "elements": elements(scan.tree.nodes),
             "targets": DriverTargets.listed(scan, in: window).map(\.json),
+            "warnings": scan.tree.swiftUIProblem.map { [$0] } ?? [],
             "editor": editorState,
         ]
         object["grid"] = ["cols": Int(editor.reportedGrid.cols), "rows": Int(editor.reportedGrid.rows)]

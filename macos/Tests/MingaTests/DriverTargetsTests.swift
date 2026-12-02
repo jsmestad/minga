@@ -91,6 +91,30 @@ struct DriverTargetsTests {
         }
     }
 
+    @Test("an open act menu covers every target outside its panel, though its click-catching layer is hidden from accessibility")
+    func modalCover() throws {
+        let nodes = nodes()
+        let panel = AnatomyPartFrame(name: "actMenu.panel", frame: CGRect(x: 280, y: 90, width: 640, height: 60), text: nil, baseline: nil)
+        let modals = DriverTargets.modals(nodes: nodes, parts: [panel])
+        #expect(modals.count == 1)
+        let listed = targets(parts: [panel])
+        // The hit test lands on the row itself, because the full-window layer that catches the click is no element.
+        let row = try target("filetree/row:lib/ledger", in: listed)
+        #expect(throws: DriverTargetError.covered(name: "filetree/row:lib/ledger",
+                                                   by: "the open act menu, which closes on a click outside its panel")) {
+            try DriverTargets.checkReachable(row, hit: 3, nodes: nodes, targets: listed, bounds: Self.bounds, modals: modals)
+        }
+        // A target inside the panel stays reachable.
+        let item = try target("picker/item:project_search.ex", in: listed)
+        try DriverTargets.checkReachable(item, hit: 4, nodes: nodes, targets: listed, bounds: Self.bounds, modals: modals)
+        // The panel's accessibility element marks the menu open when the anatomy recorder has no frame for it.
+        var withElement = nodes
+        withElement.append(DriverNode(parent: 0, role: "AXGroup", label: "Actions", identifier: "act-menu-42",
+                                      frame: CGRect(x: 280, y: 90, width: 640, height: 60)))
+        #expect(DriverTargets.modals(nodes: withElement, parts: []).map(\.panel) == [CGRect(x: 280, y: 90, width: 640, height: 60)])
+        #expect(DriverTargets.modals(nodes: nodes, parts: []).isEmpty)
+    }
+
     @Test("an actionable anatomy part that is no element of its own is a target, unless an element target covers it")
     func parts() throws {
         let segment = AnatomyPartFrame(name: "modeline.segment", frame: CGRect(x: 900, y: 676, width: 40, height: 24),

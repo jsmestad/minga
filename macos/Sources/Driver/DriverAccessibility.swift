@@ -2,6 +2,7 @@
 import AppKit
 import ApplicationServices
 import MingaUI
+import os
 
 /// Reads a driven window's accessibility tree in process, SwiftUI's own elements included (#4664).
 ///
@@ -12,11 +13,28 @@ enum DriverAccessibility {
     struct Tree {
         let nodes: [DriverNode]
         let objects: [AnyObject]
+
+        /// Why the tree is missing SwiftUI's elements, or nil when it has them or the window has no SwiftUI view. Without them, the chrome has no targets.
+        @MainActor var swiftUIProblem: String? {
+            let names = objects.map { NSStringFromClass(type(of: $0)) }
+            guard names.contains(where: { $0.contains("NSHostingView") }),
+                  !names.contains(where: { $0.contains("AccessibilityNode") }) else { return nil }
+            return "SwiftUI accessibility unavailable: the window's SwiftUI views expose no accessibility elements, so the chrome has no targets"
+                + " (the AXManualAccessibility request returned \(DriverAccessibility.enableResult.map(String.init) ?? "nothing, it was never made"),"
+                + " Accessibility trusted: \(AXIsProcessTrusted()))"
+        }
     }
 
-    /// Asks this process for accessibility the way an assistive app does, so SwiftUI builds its elements. Needs no Accessibility permission: the request never leaves the process. The attribute is the one Chromium and Electron honour; AppKit reports it unsupported and SwiftUI builds its tree all the same.
+    private static let logger = Logger(subsystem: "com.minga.editor", category: "driver")
+
+    /// The AXError code `enable()` got back, or nil before it runs.
+    private(set) static var enableResult: Int32?
+
+    /// Asks this process for accessibility the way an assistive app does, so SwiftUI builds its elements. Needs no Accessibility permission: the request never leaves the process, and an untrusted test host gets SwiftUI's elements too. The attribute is the one Chromium and Electron honour; AppKit answers `kAXErrorAttributeUnsupported` (-25205) and SwiftUI builds its tree all the same, so the code is logged, and a tree without SwiftUI's elements is reported where targets are listed (`Tree.swiftUIProblem`).
     static func enable() {
-        _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(getpid()), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let result = AXUIElementSetAttributeValue(AXUIElementCreateApplication(getpid()), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        enableResult = result.rawValue
+        logger.info("driver accessibility request returned AXError \(result.rawValue), trusted \(AXIsProcessTrusted())")
     }
 
     static func tree(of window: NSWindow) -> Tree {
@@ -84,14 +102,16 @@ extension DriverTargets {
         let targets: [DriverTarget]
         let tree: DriverAccessibility.Tree
         let bounds: CGRect
+        let modals: [DriverModal]
     }
 
     static func scan(_ window: NSWindow) -> Scan {
         window.contentView?.layoutSubtreeIfNeeded()
         let tree = DriverAccessibility.tree(of: window)
         let bounds = CGRect(origin: .zero, size: window.frame.size)
-        let targets = resolve(nodes: tree.nodes, parts: AnatomyPartRecorder.shared?.frames ?? [], bounds: bounds)
-        return Scan(targets: targets, tree: tree, bounds: bounds)
+        let parts = AnatomyPartRecorder.shared?.frames ?? []
+        let targets = resolve(nodes: tree.nodes, parts: parts, bounds: bounds)
+        return Scan(targets: targets, tree: tree, bounds: bounds, modals: modals(nodes: tree.nodes, parts: parts))
     }
 
     /// The targets a pointer at their centre lands on, so every listed name is one an action can use.
@@ -118,7 +138,8 @@ extension DriverTargets {
 
     private static func reachable(_ target: DriverTarget, scan: Scan, in window: NSWindow) throws {
         let hit = DriverAccessibility.hit(target.center, in: window, tree: scan.tree)
-        try checkReachable(target, hit: hit, nodes: scan.tree.nodes, targets: scan.targets, bounds: scan.bounds)
+        try checkReachable(target, hit: hit, nodes: scan.tree.nodes, targets: scan.targets, bounds: scan.bounds,
+                           modals: scan.modals)
     }
 }
 #endif

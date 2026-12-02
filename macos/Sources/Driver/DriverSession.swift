@@ -93,12 +93,18 @@ final class DriverSession {
         case .targets(let all):
             let window = try requireWindow()
             let scan = DriverTargets.scan(window)
-            guard all else { return ["targets": DriverTargets.listed(scan, in: window).map(\.json)] }
-            return ["targets": scan.targets.map { target in
-                var entry = target.json
-                if let problem = DriverTargets.problem(target, scan: scan, in: window) { entry["unreachable"] = problem }
-                return entry
-            }]
+            var reply: [String: Any]
+            if all {
+                reply = ["targets": scan.targets.map { target in
+                    var entry = target.json
+                    if let problem = DriverTargets.problem(target, scan: scan, in: window) { entry["unreachable"] = problem }
+                    return entry
+                }]
+            } else {
+                reply = ["targets": DriverTargets.listed(scan, in: window).map(\.json)]
+            }
+            if let problem = scan.tree.swiftUIProblem { reply["warning"] = problem }
+            return reply
         case .resize(let width, let height):
             let window = try requireWindow()
             window.setContentSize(NSSize(width: width, height: height))
@@ -200,6 +206,8 @@ final class DriverSession {
     /// Makes every view of `view`'s class accept the first click into an inactive window, as views do in the active window. Only a driven instance runs this.
     private static func acceptFirstMouse(_ view: NSView) {
         guard let viewClass = object_getClass(view), firstMouseClasses.insert(ObjectIdentifier(viewClass)).inserted else { return }
+        // Patch only the app's and SwiftUI's own view classes, never an AppKit base class every view inherits from.
+        guard Bundle(for: viewClass) != Bundle(for: NSView.self) else { return }
         let selector = #selector(NSView.acceptsFirstMouse(for:))
         guard let method = class_getInstanceMethod(viewClass, selector) else { return }
         let accepts: @convention(block) (NSView, NSEvent?) -> Bool = { _, _ in true }

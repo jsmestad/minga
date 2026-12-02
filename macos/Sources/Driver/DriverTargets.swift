@@ -13,6 +13,12 @@ struct DriverNode: Equatable, Sendable {
     var frame: CGRect
 }
 
+/// An open overlay that takes every click outside `panel`.
+struct DriverModal: Equatable, Sendable {
+    let panel: CGRect
+    let description: String
+}
+
 /// Something on screen that an action can name instead of a position (#4664).
 ///
 /// The name is `surface/role:label`, for example `filetree/row:lib/ledger` or `picker/item:project_search.ex`. It is built from what the element is, never from where it sits, so it stays the same across frames and window sizes. When several targets would share a name, each gets `#n` in visual order, top to bottom, then leading to trailing.
@@ -150,8 +156,12 @@ enum DriverTargets {
     ///
     /// The point passes when the hit element is the target or inside it, or is a container that holds the target, where the hit test stopped short of the target. Anything drawn over the target that is an element of its own is hit instead, so the point fails, naming it. An anatomy part that is not an element passes the same way by frame: the hit element lies within the part, or contains it without being some other target.
     static func checkReachable(_ target: DriverTarget, hit: Int?, nodes: [DriverNode], targets: [DriverTarget],
-                               bounds: CGRect) throws {
+                               bounds: CGRect, modals: [DriverModal] = []) throws {
         guard bounds.contains(target.center) else { throw DriverTargetError.outside(name: target.name) }
+        // A modal overlay's click-catching layer is hidden from accessibility, so the hit test cannot see it; the panel's frame says where it lets clicks through.
+        if let modal = modals.first(where: { !$0.panel.insetBy(dx: -0.5, dy: -0.5).contains(target.center) }) {
+            throw DriverTargetError.covered(name: target.name, by: modal.description)
+        }
         guard let hit else { throw DriverTargetError.covered(name: target.name, by: "nothing that takes a pointer") }
         let hitChain = ancestors(of: hit, in: nodes)
         if let node = target.node {
@@ -163,6 +173,25 @@ enum DriverTargets {
             if hitFrame.insetBy(dx: -0.5, dy: -0.5).contains(target.frame), !insideAnotherTarget { return }
         }
         throw DriverTargetError.covered(name: target.name, by: describe(hit, nodes: nodes, targets: targets))
+    }
+
+    // MARK: - Modal overlays
+
+    /// Overlays that catch every click outside their panel with a layer hidden from accessibility, so the hit test never reports it. `ActMenuOverlay` closes the menu on a click outside it; keep this list in step with such layers.
+    static let modalPanels: [(part: String, identifier: @Sendable (String) -> Bool, description: String)] = [
+        ("actMenu.panel", { identifier in
+            identifier.hasPrefix("act-menu-") && identifier.dropFirst("act-menu-".count).allSatisfy(\.isNumber)
+                && identifier.count > "act-menu-".count
+        }, "the open act menu, which closes on a click outside its panel"),
+    ]
+
+    /// The open modal overlays: their panel frames, from the anatomy part or else the panel's accessibility element.
+    static func modals(nodes: [DriverNode], parts: [AnatomyPartFrame]) -> [DriverModal] {
+        modalPanels.compactMap { modal in
+            let frame = parts.first { $0.name == modal.part }?.frame
+                ?? nodes.first { modal.identifier($0.identifier) }?.frame
+            return frame.map { DriverModal(panel: $0, description: modal.description) }
+        }
     }
 
     // MARK: - Naming

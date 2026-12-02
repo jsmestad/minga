@@ -249,6 +249,20 @@ def check(action, captures, file_lines):
 # ── One instance ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
+def check_project_path(path):
+    """Raises ScriptError unless `path` names a place inside the project copy: relative, with no `..`."""
+    if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ScriptError(f"launch: {path!r} is not a path inside the project")
+
+
+def inside(project, path):
+    """`path` resolved, once it is known to stay inside `project` after symlinks; otherwise ScriptError."""
+    resolved = path.resolve()
+    if not resolved.is_relative_to(project.resolve()):
+        raise ScriptError(f"launch: {path} leaves the project copy")
+    return resolved
+
+
 def check_launch(launch):
     """Raises ScriptError when a launch spec is malformed; scripts and the MCP server take the same spec."""
     known = {"action", "copy", "files", "open", "width", "height", "config"}
@@ -260,11 +274,11 @@ def check_launch(launch):
         if not isinstance(entries, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in entries.items()):
             raise ScriptError(f"launch: \"{key}\" maps project paths to strings")
         for dest in entries:
-            parts = Path(dest).parts
-            if not dest or Path(dest).is_absolute() or ".." in parts:
-                raise ScriptError(f"launch: {dest!r} is not a path inside the project")
-    if "open" in launch and not isinstance(launch["open"], str):
-        raise ScriptError("launch: \"open\" is a project path")
+            check_project_path(dest)
+    if "open" in launch:
+        if not isinstance(launch["open"], str):
+            raise ScriptError("launch: \"open\" is a project path")
+        check_project_path(launch["open"])
     if ("width" in launch) != ("height" in launch):
         raise ScriptError("launch: give width and height together")
     for key in ("width", "height"):
@@ -293,7 +307,10 @@ class Driven:
         self.transcript = None
         self.log = None
         self.quit_sent = False
+        self.stopped = False
         self.lock = threading.Lock()
+        # Orders start's Popen against stop, so an instance stopped mid-launch never starts a process nobody stops.
+        self.life = threading.Lock()
 
     def start(self, launch):
         """Builds the project copy, starts the instance and waits for its first frame, then sizes the window when launch gives a width and height. Returns the first frame's reply."""
@@ -302,18 +319,18 @@ class Driven:
         self.project.mkdir(parents=True)
         for dest, source in launch.get("copy", {}).items():
             origin = Path(source) if Path(source).is_absolute() else ROOT / source
-            target = self.project / dest
+            target = inside(self.project, self.project / dest)
             target.parent.mkdir(parents=True, exist_ok=True)
             if origin.is_dir():
                 shutil.copytree(origin, target, dirs_exist_ok=True)
             else:
                 shutil.copyfile(origin, target)
         for dest, text in launch.get("files", {}).items():
-            target = self.project / dest
+            target = inside(self.project, self.project / dest)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text)
         if "open" in launch:
-            self.opened = self.project / launch["open"]
+            self.opened = inside(self.project, self.project / launch["open"])
             if not self.opened.is_file():
                 raise ScriptError(f"launch: open names {launch['open']!r}, which the project copy does not have")
         env = instance_env(self.workspace / "profile", self.socket_path)
@@ -323,10 +340,13 @@ class Driven:
             config.write_text("use Minga.Config\n\n" + "\n".join(launch["config"]) + "\n")
         self.log = open(self.out / "minga.log", "wb")
         self.transcript = open(self.out / "transcript.jsonl", "w")
-        self.process = subprocess.Popen(
-            [str(ROOT / "bin" / "lib" / "minga-mac"), str(self.opened or self.project)], cwd=self.project, env=env,
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
-        )
+        with self.life:
+            if self.stopped:
+                raise RuntimeError("the instance was stopped while it launched")
+            self.process = subprocess.Popen(
+                [str(ROOT / "bin" / "lib" / "minga-mac"), str(self.opened or self.project)], cwd=self.project, env=env,
+                stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
         self.connection = self._connect()
         self.reader = self.connection.makefile("r")
         first = self.send({"action": "waitFrame", "timeoutMs": int(self.timeout * 1000), "quietMs": 500}, self.timeout + 5)
@@ -346,10 +366,17 @@ class Driven:
             timeout = request.get("timeoutMs", 15000) / 1000 + 30
         with self.lock:
             if self.connection is None:
-                raise ConnectionError("the instance is not running")
+                raise ConnectionError("the instance is not answering (it stopped, or an earlier action timed out); quit it and launch another")
             self.connection.settimeout(timeout)
-            self.connection.sendall((json.dumps(request) + "\n").encode())
-            line = self.reader.readline()
+            try:
+                self.connection.sendall((json.dumps(request) + "\n").encode())
+                line = self.reader.readline()
+            except socket.timeout:
+                # A late reply would answer the next request, so the connection is done.
+                self.connection.close()
+                self.connection = None
+                raise TimeoutError(f"the instance did not answer {request.get('action')} within {timeout:.0f} s and is unresponsive; "
+                                   "quit it and launch another") from None
             if not line:
                 raise ConnectionError("the instance closed its socket")
             reply = json.loads(line)
@@ -367,9 +394,13 @@ class Driven:
     def running(self):
         return self.process is not None and self.process.poll() is None
 
-    def stop(self):
-        """Quits the instance (asking first, then signalling), keeps its logs next to the captures and deletes its profile and project copy."""
-        if self.connection is not None and not self.quit_sent and self.running():
+    def stop(self, force=False):
+        """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs."""
+        with self.life:
+            self.stopped = True
+        if force and self.running():
+            os.killpg(self.process.pid, signal.SIGTERM)
+        if not force and self.connection is not None and not self.quit_sent and self.running():
             try:
                 self.send({"action": "quit"}, 10)
             except (OSError, ValueError):
@@ -593,6 +624,7 @@ class McpServer:
         self.write_lock = threading.Lock()
         self.build_lock = threading.Lock()
         self.closing = False
+        self.launching = set()
         self.workspace = Path(tempfile.mkdtemp(prefix="minga-drive-mcp-", dir="/tmp"))
 
     # Transport
@@ -617,11 +649,14 @@ class McpServer:
                 else:
                     self.dispatch(message)
         finally:
-            # Let calls in flight finish (a launch can take a while), then quit every instance, so none outlives the server.
+            # Stop launches in flight, let other calls finish, then quit every instance, so none outlives the server.
             with self.lock:
                 self.closing = True
+                launching = list(self.launching)
+            for driven in launching:
+                driven.stop(force=True)
             for worker in workers:
-                worker.join(timeout=self.timeout + 60)
+                worker.join(timeout=60)
             self.shutdown()
 
     def write(self, message):
@@ -682,14 +717,23 @@ class McpServer:
     def tool_launch(self, arguments):
         self.ensure_built()
         with self.lock:
+            if self.closing:
+                raise ToolError("the server is shutting down")
             instance = str(self.next_instance)
             self.next_instance += 1
-        driven = Driven(self.workspace / f"instance-{instance}", self.out_root / f"instance-{instance}", self.timeout)
+            driven = Driven(self.workspace / f"instance-{instance}", self.out_root / f"instance-{instance}", self.timeout)
+            # Known to shutdown before its process exists, so a server closing mid-launch stops it too.
+            self.launching.add(driven)
         try:
             first = driven.start(arguments)
-        except Exception:
-            driven.stop()
+        except Exception as error:
+            driven.stop(force=True)
+            if self.closing:
+                raise ToolError("the server is shutting down") from error
             raise
+        finally:
+            with self.lock:
+                self.launching.discard(driven)
         with self.lock:
             closing = self.closing
             if not closing:
@@ -701,9 +745,11 @@ class McpServer:
                            "frameSeq": first.get("frameSeq")})
 
     def tool_quit(self, arguments):
-        driven = self.instance(arguments)
+        key = arguments.get("instance")
         with self.lock:
-            self.instances.pop(str(arguments["instance"]), None)
+            driven = self.instances.pop(str(key), None) if key is not None else None
+        if driven is None:
+            raise ToolError(f"no instance {key!r}; launch one, or list_instances")
         driven.stop()
         return self.reply({"ok": True, "output": str(driven.out)})
 
