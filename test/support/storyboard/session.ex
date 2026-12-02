@@ -10,6 +10,7 @@ defmodule Minga.Test.Storyboard.Session do
   alias Minga.Buffer
   alias Minga.Buffer.EditSource
   alias Minga.Buffer.Process, as: BufferProcess
+  alias Minga.Buffer.Syntax
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias Minga.Test.EditorCase
   alias Minga.Test.Storyboard.Keys
@@ -1291,9 +1292,14 @@ defmodule Minga.Test.Storyboard.Session do
     end
   end
 
-  @doc "Waits for the headless frontend to show the frame the capture will measure."
+  @doc """
+  Waits for the headless frontend to show the frame the capture will measure.
+
+  Every file on screen must be highlighted from its current text first: an edit made after the last settle (the scripted agent's review edits, a key) is reparsed asynchronously, so without this wait the edited lines are sometimes captured without syntax.
+  """
   @spec await_frame(t()) :: t()
-  def await_frame(%__MODULE__{ctx: ctx} = session) do
+  def await_frame(%__MODULE__{ctx: ctx, parser: parser} = session) do
+    settle_highlights(ctx, parser)
     await_rendered!(ctx)
     session
   end
@@ -1339,7 +1345,7 @@ defmodule Minga.Test.Storyboard.Session do
   defp syntax_span_count(%MingaEditor.UI.Highlight{} = highlight) do
     highlight
     |> MingaEditor.UI.Highlight.syntax()
-    |> Minga.Buffer.Syntax.line_store()
+    |> Syntax.line_store()
     |> span_count()
   end
 
@@ -1757,17 +1763,45 @@ defmodule Minga.Test.Storyboard.Session do
           state.workspace.buffers.active
       end
 
-    case Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer)) do
-      :unsupported ->
-        true
+    focused_highlighted?(state, buffer) and
+      Enum.all?(MingaEditor.HighlightSync.shown_buffers(state), &highlight_current?(state, &1))
+  end
 
-      {:ok, _language} ->
-        highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+  # The focused file shows spans, so a scenario never passes on a parse that applied none.
+  @spec focused_highlighted?(MingaEditor.State.t(), pid()) :: boolean()
+  defp focused_highlighted?(state, buffer) do
+    not grammar?(buffer) or
+      MingaEditor.UI.Highlight.has_line_spans?(
+        MingaEditor.HighlightSync.get_highlight(state, buffer)
+      )
+  end
 
-        MingaEditor.UI.Highlight.has_line_spans?(highlight) and
-          MingaEditor.UI.Highlight.parse_settled?(highlight)
+  # A buffer's highlights are current when its newest parse is complete and read the buffer's text as it is now.
+  # A settled parse of older text is not enough: after an edit (a scripted agent's review edits, a key) the old parse
+  # stays settled until the reparse arrives, and the frame would show the edited lines without syntax.
+  @spec highlight_current?(MingaEditor.State.t(), pid()) :: boolean()
+  defp highlight_current?(state, buffer) do
+    if grammar?(buffer) do
+      highlight = MingaEditor.HighlightSync.get_highlight(state, buffer)
+      {_version, sequence} = Buffer.sync_revision(buffer)
+
+      MingaEditor.UI.Highlight.parse_settled?(highlight) and
+        match?(
+          {_, _, parsed} when parsed >= sequence,
+          Syntax.parse(MingaEditor.UI.Highlight.syntax(highlight))
+        )
+    else
+      true
     end
   end
+
+  @spec grammar?(pid()) :: boolean()
+  defp grammar?(buffer),
+    do:
+      match?(
+        {:ok, _language},
+        Minga.Language.Grammar.language_for_filetype(Buffer.filetype(buffer))
+      )
 
   # The relay is a supervised child of the test, stopped with the session.
   @spec start_relay(EditorCase.editor_ctx(), GenServer.server()) :: term()
