@@ -456,7 +456,9 @@ defmodule MingaAgent.SessionRecoveryTest do
 
     assert_snapshot_error(session, "Automatic restart stopped")
 
-    refute_receive {:crashable_provider_started, _provider4}, 50
+    state = await_provider_startup(session)
+    assert ProviderLifecycle.phase(state.provider) == :terminal_failure
+    assert ProviderLifecycle.retry_timer(state.provider) == nil
   end
 
   test "the running lifecycle owns the provider's only Session monitor" do
@@ -930,21 +932,22 @@ defmodule MingaAgent.SessionRecoveryTest do
     end
   end
 
-  defp assert_snapshot_error(session, expected_text, attempts \\ 20)
-
-  defp assert_snapshot_error(session, expected_text, attempts) when attempts > 0 do
+  # Checks the snapshot first, so an error set before the caller subscribed still counts, then re-checks after every
+  # event the session broadcasts. The caller has subscribed, so any later change to the error arrives as an event.
+  defp assert_snapshot_error(session, expected_text) do
     snapshot = Session.editor_snapshot(session)
 
     if is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text) do
       :ok
     else
-      assert_receive {:agent_event, ^session, _event}, 1_000
-      assert_snapshot_error(session, expected_text, attempts - 1)
+      receive do
+        {:agent_event, ^session, _event} -> assert_snapshot_error(session, expected_text)
+      after
+        1_000 ->
+          flunk(
+            "session never reported #{inspect(expected_text)}; last error: #{inspect(snapshot.error)}"
+          )
+      end
     end
-  end
-
-  defp assert_snapshot_error(session, expected_text, 0) do
-    snapshot = Session.editor_snapshot(session)
-    assert is_binary(snapshot.error) and String.contains?(snapshot.error, expected_text)
   end
 end
