@@ -36,10 +36,11 @@ public struct FileTreeHeaderView: View {
     }
 
     public var body: some View {
-        // Move New File into the menu before dropping context. Choose by ideal width so a secondary label is never reduced to an ellipsis.
+        // A narrow window presents the sidebar narrower (#3933). The row then drops the branch and moves New File into the overflow menu, and finally drops the project name, so every action stays reachable.
+        // The full row qualifies whenever its labels can truncate to fit; the name-only row qualifies only when the whole name fits, so a name is never cut to one glyph.
         ViewThatFits(in: .horizontal) {
             headerRow(showSecondary: true, separateNewFile: true)
-            headerRow(showSecondary: true, separateNewFile: false)
+                .minimumAsIdealWidth()
             headerRow(showSecondary: false, separateNewFile: false)
 
             HStack(spacing: Spacing.xs) {
@@ -69,6 +70,7 @@ public struct FileTreeHeaderView: View {
     private func headerRow(showSecondary: Bool, separateNewFile: Bool) -> some View {
         HStack(spacing: Spacing.md) {
             projectContext
+                .layoutPriority(2)
             if showSecondary {
                 secondaryContext
             }
@@ -108,7 +110,7 @@ public struct FileTreeHeaderView: View {
                 .font(Typography.font(.body, weight: .semibold))
                 .foregroundStyle(theme.tabActiveFg)
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .truncationMode(.tail)
         }
     }
 
@@ -134,7 +136,7 @@ public struct FileTreeHeaderView: View {
                 .font(Typography.font(.small, weight: .regular))
                 .foregroundStyle(theme.tabActiveFg.opacity(0.56))
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .truncationMode(.middle)
         }
     }
 

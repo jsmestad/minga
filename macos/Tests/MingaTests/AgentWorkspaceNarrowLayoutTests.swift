@@ -108,6 +108,21 @@ struct AgentWorkspaceNarrowLayoutTests {
         #expect(recorder.actions == [.newFile(generation: fileTree.generation, parentID: "")])
     }
 
+    @Test("Long project and branch names truncate so the default-width header keeps its full row")
+    func longHeaderNamesTruncateAtDefaultWidth() {
+        let fileTree = FileTreeState()
+        fileTree.projectRoot = "/tmp/an-exceptionally-long-project-directory-name-for-minga"
+        let header = FileTreeHeaderView(
+            fileTreeState: fileTree, sendAction: nil, branchName: "feature/an-exceptionally-long-branch-name",
+            leadingPadding: TitleBarMetrics.windowControlClearance
+        )
+
+        // `ViewThatFits` keeps the first row whose ideal width fits, and the full row reports its truncated minimum as its ideal.
+        let fullRow = width(header.fixedSize(horizontal: true, vertical: false), offered: 1)
+
+        #expect(fullRow <= SidebarSizing.defaultWidth + SidebarSizing.resizeHandleWidth, "full header row width \(fullRow)")
+    }
+
     @Test("The narrow tab bar menu dispatches both split commands",
           arguments: [("Split Right", "split_vertical"), ("Split Below", "split_horizontal")])
     func narrowTabBarMenuDispatchesSplits(label: String, command: String) throws {
