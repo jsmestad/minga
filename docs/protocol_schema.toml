@@ -110,7 +110,8 @@ version = "2.0.0"
 # protocol_version 68 adds input_barrier (0x5E), a frontend-to-BEAM event that asks for a frame echoing its sequence once the BEAM has handled every earlier event (#4656).
 # protocol_version 69 retires the Agent activity strip (0x88) and its unbound review actions (0x29 through 0x2B). Request-bound tool approvals remain unchanged.
 # protocol_version 70 adds pane-local file identity (window section 0x0E) and the split label hit region (7). It retires the file path bar (command 0x75) and separator filenames (0x84).
-protocol_version = 70
+# protocol_version 71 retires the activity rail's sidebar_action (0x57). The Sidebars picker uses normal picker activation.
+protocol_version = 71
 description = "Minga port protocol opcode registry"
 
 # Directions:
@@ -1528,9 +1529,7 @@ value = 0x55
 name = "search_dismiss"
 value = 0x56
 
-[[gui_actions]]
-name = "sidebar_action"
-value = 0x57
+# 0x57, formerly sidebar_action, is retired.
 
 [[gui_actions]]
 name = "extension_action"

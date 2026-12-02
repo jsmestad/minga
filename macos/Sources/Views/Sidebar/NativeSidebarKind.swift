@@ -19,7 +19,7 @@ public enum NativeSidebarKind: Equatable {
         }
     }
 
-    /// The original wire value used for actions, warnings, and fallback identity.
+    /// The original wire value used for warnings and fallback identity.
     public var wireValue: String {
         switch self {
         case .fileTree: "file_tree"
@@ -35,24 +35,6 @@ public enum NativeSidebarKind: Equatable {
         case .fileTree, .gitStatus, .observatory: true
         case .unsupported: false
         }
-    }
-
-    /// The SF Symbol used when metadata does not supply an icon.
-    public var fallbackIcon: String {
-        switch self {
-        case .fileTree: "folder"
-        case .gitStatus: "point.3.filled.connected.trianglepath.dotted"
-        case .observatory: "network"
-        case .unsupported: "questionmark.square.dashed"
-        }
-    }
-
-    /// Returns the activity-bar badge for this sidebar kind.
-    public func badgeText(metadataCount: UInt16?, gitStatusCount: Int) -> String? {
-        guard self == .gitStatus else { return nil }
-        let count = metadataCount.map(Int.init) ?? gitStatusCount
-        guard count > 0 else { return nil }
-        return count > 99 ? "99+" : String(count)
     }
 }
 
@@ -150,24 +132,40 @@ private struct ObservatorySidebarHeader: View {
     let leadingPadding: CGFloat
 
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            Image(systemName: item.icon.isEmpty ? "network" : item.icon)
-                .font(Typography.font(.emphasis, weight: .semibold))
-                .foregroundStyle(theme.treeDirFg.opacity(0.85))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.md) {
+                Image(systemName: item.icon.isEmpty ? "network" : item.icon)
+                    .font(Typography.font(.emphasis, weight: .semibold))
+                    .foregroundStyle(theme.treeDirFg.opacity(0.85))
 
-            VStack(alignment: .leading, spacing: Spacing.pixel) {
-                Text(item.displayName)
-                    .font(Typography.font(.body, weight: .semibold))
-                    .foregroundStyle(theme.tabActiveFg.opacity(0.85))
-                Text(state.processCount == 1 ? "1 process" : "\(state.processCount) processes")
-                    .font(Typography.font(.caption, weight: .regular))
-                    .foregroundStyle(theme.treeFg.opacity(0.55))
+                VStack(alignment: .leading, spacing: Spacing.pixel) {
+                    title
+                    Text(processSummary)
+                        .font(Typography.font(.caption, weight: .regular))
+                        .foregroundStyle(theme.treeFg.opacity(0.55))
+                        .lineLimit(1)
+                }
             }
 
-            Spacer(minLength: 0)
+            title
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, leadingPadding)
         .padding(.trailing, Spacing.lg)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.displayName)
+        .accessibilityValue(processSummary)
+    }
+
+    private var title: some View {
+        Text(item.displayName)
+            .font(Typography.font(.body, weight: .semibold))
+            .foregroundStyle(theme.tabActiveFg.opacity(0.85))
+            .lineLimit(1)
+    }
+
+    private var processSummary: String {
+        state.processCount == 1 ? "1 process" : "\(state.processCount) processes"
     }
 }
 
@@ -177,20 +175,28 @@ private struct GenericSidebarFallbackHeader: View {
     let leadingPadding: CGFloat
 
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            Image(systemName: "questionmark.square.dashed")
-                .font(Typography.font(.emphasis, weight: .semibold))
-                .foregroundStyle(theme.treeDirFg.opacity(0.85))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.md) {
+                Image(systemName: "questionmark.square.dashed")
+                    .font(Typography.font(.emphasis, weight: .semibold))
+                    .foregroundStyle(theme.treeDirFg.opacity(0.85))
+                title
+            }
 
-            Text(item.displayName)
-                .font(Typography.font(.body, weight: .semibold))
-                .foregroundStyle(theme.tabActiveFg.opacity(0.85))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
+            title
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, leadingPadding)
         .padding(.trailing, Spacing.lg)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.displayName)
+    }
+
+    private var title: some View {
+        Text(item.displayName)
+            .font(Typography.font(.body, weight: .semibold))
+            .foregroundStyle(theme.tabActiveFg.opacity(0.85))
+            .lineLimit(1)
     }
 }
 

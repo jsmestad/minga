@@ -22,17 +22,6 @@ struct NativeSidebarKindTests {
         #expect(!NativeSidebarKind("").isSupported)
     }
 
-    @Test("compiled-in kinds provide icon and badge choices")
-    func compiledInPresentationChoices() {
-        #expect(NativeSidebarKind.fileTree.fallbackIcon == "folder")
-        #expect(NativeSidebarKind.gitStatus.fallbackIcon == "point.3.filled.connected.trianglepath.dotted")
-        #expect(NativeSidebarKind.observatory.fallbackIcon == "network")
-        #expect(NativeSidebarKind.unsupported("custom").fallbackIcon == "questionmark.square.dashed")
-        #expect(NativeSidebarKind.gitStatus.badgeText(metadataCount: 7, gitStatusCount: 12) == "7")
-        #expect(NativeSidebarKind.gitStatus.badgeText(metadataCount: nil, gitStatusCount: 100) == "99+")
-        #expect(NativeSidebarKind.fileTree.badgeText(metadataCount: 7, gitStatusCount: 12) == nil)
-    }
-
     @Test("sidebar host selects highest-priority visible sidebar")
     func activeSidebarSelection() {
         let state = SidebarHostState()

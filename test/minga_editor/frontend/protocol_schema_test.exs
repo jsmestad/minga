@@ -273,7 +273,6 @@ defmodule MingaEditor.Frontend.ProtocolSchemaTest do
       search_replace: 0x54,
       search_replace_all: 0x55,
       search_dismiss: 0x56,
-      sidebar_action: 0x57,
       extension_action: 0x58,
       float_popup_dismiss: 0x59,
       system_will_unmount: 0x5A,

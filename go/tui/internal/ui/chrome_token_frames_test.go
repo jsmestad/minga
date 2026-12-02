@@ -187,7 +187,8 @@ func chromeFrameScenarios() []chromeFrameScenario {
 		{"file_tree", func(m Model) []string {
 			tree := protocol.FileTree{Visible: true, Root: "minga", Rows: []protocol.FileTreeRow{{ID: "1", Name: "lib", Directory: true, Expanded: true}, {ID: "2", Name: "minga.ex", Depth: 1}}}
 			m.chrome[generated.OPGuiFileTree] = protocol.ChromePayload{Opcode: generated.OPGuiFileTree, Tree: tree}
-			withTree, _ := m.withFileTree([]string{"main", "body"})
+			m.layout = m.computeLayout()
+			withTree, _ := m.withSelectedSidebar([]string{"main", "body"})
 			return append(m.renderFileTree(tree, 30, 6, false), withTree...)
 		}},
 		{"review_status", func(m Model) []string {

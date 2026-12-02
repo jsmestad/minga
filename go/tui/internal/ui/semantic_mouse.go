@@ -11,7 +11,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/getminga/minga/go/tui/internal/generated"
 	"github.com/getminga/minga/go/tui/internal/protocol"
 )
 
@@ -22,7 +21,6 @@ const (
 	zonePrefixEmptyListAction  = "empty-list:action:"
 	zonePrefixTab              = "tab:id:"
 	zonePrefixCompletionItem   = "completion:item:"
-	zonePrefixSidebarItem      = "sidebar:item:"
 	zonePrefixNotificationItem = "notification:dismiss:"
 	zonePrefixNotificationAct  = "notification:action:"
 	zonePrefixObservatoryNode  = "observatory:node:"
@@ -66,10 +64,6 @@ func zoneIDTab(id uint32) string {
 
 func zoneIDCompletionItem(index int) string {
 	return fmt.Sprintf("%s%d", zonePrefixCompletionItem, index)
-}
-
-func zoneIDSidebarItem(id string) string {
-	return zonePrefixSidebarItem + url.QueryEscape(id)
 }
 
 // Slots identify only painted rows. Panel IDs and paths never enter the zone registry.
@@ -348,8 +342,6 @@ func (m Model) semanticMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	switch {
 	case m.layout.header.Contains(mouse.X, mouse.Y):
 		return m.headerMousePacket(msg)
-	case m.layout.leftPane.Contains(mouse.X, mouse.Y):
-		return m.leftPaneMousePacket(msg)
 	case m.layout.footer.Contains(mouse.X, mouse.Y):
 		return m.footerMousePacket(msg)
 	}
@@ -382,22 +374,6 @@ func (m Model) overlayMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 
 func (m Model) headerMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	if packet, ok := m.tabMousePacket(msg); ok {
-		return packet, true
-	}
-	return nil, false
-}
-
-func (m Model) leftPaneMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	if packet, ok := m.fileTreeMousePacket(msg); ok {
-		return packet, true
-	}
-	mouse := msg.Mouse()
-	if m.gitStatusHits != nil && m.gitStatusHits.box.Contains(mouse.X, mouse.Y) {
-		// Only the flushed view may activate Git. Don't forward a raw click into
-		// the latest panel when it wasn't claimed by the displayed view.
-		return nil, true
-	}
-	if packet, ok := m.sidebarMousePacket(msg); ok {
 		return packet, true
 	}
 	return nil, false
@@ -596,11 +572,14 @@ func (m Model) completionMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 }
 
 type presentedMouseClick struct {
-	packet        []byte
-	claimed       bool
-	maskedGit     bool
-	epoch         *atomic.Uint64
-	observedEpoch uint64
+	packet         []byte
+	claimed        bool
+	maskedGit      bool
+	openSidebarHit bool // The published sidebar was not covered by a modal.
+	sidebarModal   bool
+	fileTreeRow    *fileTreeRowHit
+	epoch          *atomic.Uint64
+	observedEpoch  uint64
 }
 
 func (c *presentedMouseClick) take() presentedMouseClick {
@@ -634,6 +613,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	}
 	actTarget, targetStamp := m.presentedActMenuTargetHandler(layers, gutter)
 	git := m.presentedGitStatusHandler(layers)
+	sidebar, sidebarStamp := m.presentedSidebarHandler(layers)
 	var agent func(tea.MouseClickMsg)
 	if !m.pickerVisible() {
 		agent = m.presentedConflictHandler()
@@ -648,10 +628,18 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 	hover, hoverStamp := m.presentedHoverHandler()
 	hoverWheel := m.presentedHoverWheel(layers)
 	windowLabel, labelStamp := m.presentedWindowLabelHandler(layers)
-	if git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil {
+	if sidebar == nil && git == nil && agent == nil && queue == nil && peek == nil && review == nil && diagnostics == nil && actTarget == nil && hover == nil && hoverWheel == nil && windowLabel == nil {
 		return nil, 0
 	}
+	sidebarBox := m.layout.leftPane
+	uncoveredSidebar := sidebarBox.Width > 0 && !m.pickerVisible() && !m.whichKeyVisible()
 	return func(msg tea.MouseMsg) tea.Cmd {
+		if uncoveredSidebar && sidebarBox.Contains(msg.Mouse().X, msg.Mouse().Y) {
+			switch msg.(type) {
+			case tea.MouseClickMsg, tea.MouseReleaseMsg:
+				claim.openSidebarHit = true
+			}
+		}
 		if hoverWheel != nil {
 			if packet := hoverWheel(msg); packet != nil {
 				claim.claimed = true
@@ -686,6 +674,11 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			if !claim.claimed && git != nil {
 				git(click)
 			}
+		}
+		if !claim.claimed && sidebar != nil {
+			sidebar(msg)
+		}
+		if ok && click.Button == tea.MouseLeft {
 			if !claim.claimed && queue != nil {
 				queue(click)
 			}
@@ -700,7 +693,7 @@ func (m Model) presentedMouseHandler(layers []*lipgloss.Layer, menu actMenuPrese
 			}
 		}
 		return nil
-	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ labelStamp
+	}, targetStamp ^ hoverStamp ^ diagnosticsStamp ^ sidebarStamp ^ labelStamp
 }
 
 func (m Model) presentedHoverWheel(layers []*lipgloss.Layer) func(tea.MouseMsg) []byte {
@@ -748,7 +741,6 @@ type actMenuTargetKind uint8
 
 const (
 	actMenuTargetPicker actMenuTargetKind = iota
-	actMenuTargetTree
 	actMenuTargetApproval
 	actMenuTargetTask
 )
@@ -756,7 +748,7 @@ const (
 type actMenuChromeHit struct {
 	box      uiRect
 	kind     actMenuTargetKind
-	key      string // A file-tree item ID, approval zone identity, or task row ID.
+	key      string // An approval zone identity or task row ID.
 	pickerID uint32
 }
 
@@ -781,15 +773,6 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 		}
 		gutter = nil // The picker owns the full pointer surface while visible.
 	} else {
-		if tree, ok := m.fileTree(); ok && tree.Visible && tree.Generation != 0 && m.width >= 50 {
-			generation = tree.Generation
-			first := fileTreeScrollOffset(tree, m.layout.body.Height)
-			for index := first; index < min(first+m.layout.body.Height, len(tree.Rows)); index++ {
-				if zone := m.zones.Get(zoneIDFileTreeRow(index)); zone != nil && tree.Rows[index].ID != "" {
-					rows = append(rows, actMenuChromeHit{box: actMenuZoneRect(zone), kind: actMenuTargetTree, key: tree.Rows[index].ID})
-				}
-			}
-		}
 		if m.agentChatVisible() {
 			for id, zone := range m.zones.zones {
 				if strings.HasPrefix(id, zonePrefixAgentApproval) && m.layout.body.Contains(zone.StartX, zone.StartY) {
@@ -857,8 +840,6 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 				switch row.kind {
 				case actMenuTargetPicker:
 					return protocol.EncodeGUIActMenuPickerTarget(generation, row.pickerID), true
-				case actMenuTargetTree:
-					return protocol.EncodeGUIActMenuFileTreeTarget(uint64(generation), row.key), true
 				case actMenuTargetApproval:
 					target, _ := agentApprovalZoneTarget(row.key)
 					return protocol.EncodeGUIActMenuAgentApprovalTarget(target), true
@@ -873,6 +854,112 @@ func (m Model) presentedActMenuTargetHandler(layers []*lipgloss.Layer, gutter []
 
 func actMenuZoneRect(zone *zoneInfo) uiRect {
 	return uiRect{X: zone.StartX, Y: zone.StartY, Width: zone.EndX - zone.StartX + 1, Height: zone.EndY - zone.StartY + 1}
+}
+
+type fileTreeRowHit struct {
+	box        uiRect
+	generation uint32
+	index      int
+	id         string
+	path       string
+	pathHash   uint32
+	directory  bool
+}
+
+var sidebarHitSeed = maphash.MakeSeed()
+
+// Capture only scanned tree rows, not the potentially much larger tree. The
+// scanned zone bounds already reflect viewport clipping and local header rows.
+func (m Model) presentedSidebarHandler(layers []*lipgloss.Layer) (func(tea.MouseMsg), uint64) {
+	box := m.layout.leftPane
+	if box.Width == 0 || box.Height == 0 {
+		return nil, 0
+	}
+	modal := m.pickerVisible() || m.whichKeyVisible()
+	stamp := maphash.Comparable(sidebarHitSeed, box)
+	var rows []fileTreeRowHit
+	type emptyAction struct {
+		box     uiRect
+		command string
+	}
+	var actions []emptyAction
+	if tree, ok := m.presentedFileTree(); ok && tree.Visible && !modal {
+		for id, zone := range m.zones.zones {
+			if !box.Contains(zone.StartX, zone.StartY) {
+				continue
+			}
+			hitBox := actMenuZoneRect(zone)
+			hitBox.Width = min(hitBox.Width, box.X+box.Width-1-hitBox.X) // The trailing divider is not a row.
+			if slot, ok := strings.CutPrefix(id, zonePrefixFileTreeRow); ok {
+				index, err := strconv.Atoi(slot)
+				if err == nil && index >= 0 && index < len(tree.Rows) {
+					row := tree.Rows[index]
+					hit := fileTreeRowHit{hitBox, tree.Generation, index, row.ID, row.Path, row.PathHash, row.Directory}
+					rows = append(rows, hit)
+					stamp ^= maphash.Comparable(sidebarHitSeed, hit)
+				}
+			} else if slot, ok := strings.CutPrefix(id, zonePrefixEmptyListAction); ok && len(tree.Rows) == 0 && tree.Empty != nil {
+				index, err := strconv.Atoi(slot)
+				if err == nil && index >= 0 && index < len(tree.Empty.Actions) {
+					hit := emptyAction{hitBox, tree.Empty.Actions[index].ID}
+					actions = append(actions, hit)
+					stamp ^= maphash.Comparable(sidebarHitSeed, hit)
+				}
+			}
+		}
+	}
+	if modal {
+		stamp ^= maphash.Comparable(sidebarHitSeed, modal)
+	}
+	claim := m.presentedClick
+	return func(msg tea.MouseMsg) {
+		mouse := msg.Mouse()
+		if isWheelButton(mouse.Button) || !box.Contains(mouse.X, mouse.Y) {
+			return
+		}
+		_, press := msg.(tea.MouseClickMsg)
+		_, release := msg.(tea.MouseReleaseMsg)
+		if !press && (!release || (mouse.Button != tea.MouseLeft && mouse.Button != tea.MouseNone)) {
+			return
+		}
+		if press {
+			claim.claimed = true
+		}
+		if modal {
+			claim.sidebarModal = press
+			return // Update still runs its picker and which-key routes for modal presses.
+		}
+		for _, layer := range layers {
+			rect := uiRect{X: layer.GetX(), Y: layer.GetY(), Width: layer.Width(), Height: layer.Height()}
+			if rect.Contains(mouse.X, mouse.Y) {
+				return // Paint over the sidebar has no raw target.
+			}
+		}
+		for i := range rows {
+			hit := &rows[i]
+			if !hit.box.Contains(mouse.X, mouse.Y) {
+				continue
+			}
+			switch {
+			case release:
+				claim.fileTreeRow = hit
+			case mouse.Button == tea.MouseLeft:
+				claim.fileTreeRow = hit
+				claim.packet = protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, hit.generation, []byte(hit.id))
+			case mouse.Button == tea.MouseRight && hit.generation != 0 && hit.id != "":
+				claim.packet = protocol.EncodeGUIActMenuFileTreeTarget(uint64(hit.generation), hit.id)
+			}
+			return
+		}
+		if press && mouse.Button == tea.MouseLeft {
+			for _, action := range actions {
+				if action.box.Contains(mouse.X, mouse.Y) {
+					claim.packet = protocol.EncodeGUIExecuteCommand(action.command)
+					return
+				}
+			}
+		}
+	}, stamp
 }
 
 type gitStatusHits struct {
@@ -964,28 +1051,6 @@ func (m Model) presentedGitStatusHandler(layers []*lipgloss.Layer) func(tea.Mous
 			}
 		}
 	}
-}
-
-func (m Model) sidebarMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	sidebars, ok := m.sidebars()
-	if !ok {
-		return nil, false
-	}
-	for _, item := range visibleSidebars(sidebars) {
-		zoneInfo := m.zones.Get(zoneIDSidebarItem(item.ID))
-		if zoneInfo == nil || !zoneInfo.InBounds(msg) {
-			continue
-		}
-		// Mirror the macOS primary action: "toggle" when the clicked sidebar is
-		// already the active one, "activate" otherwise (ActivityBar.swift:39,
-		// NativeSidebarRegistry.swift:64).
-		action := "activate"
-		if item.ID == sidebars.ActiveID {
-			action = "toggle"
-		}
-		return protocol.EncodeGUISidebarAction(item.ID, item.SemanticKind, action), true
-	}
-	return nil, false
 }
 
 type hoverActionHit struct {
@@ -1127,17 +1192,6 @@ func (m Model) modelineMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 	return nil, false
 }
 
-// emptyListMousePacket runs the command of the empty panel's next step under the pointer.
-func (m Model) emptyListMousePacket(empty generated.EmptyList, msg tea.MouseMsg) ([]byte, bool) {
-	for index, action := range empty.Actions {
-		zoneInfo := m.zones.Get(zoneIDEmptyListAction(index))
-		if zoneInfo != nil && zoneInfo.InBounds(msg) {
-			return protocol.EncodeGUIExecuteCommand(action.ID), true
-		}
-	}
-	return nil, false
-}
-
 // modePillMousePacket answers a click on the mode pill even while a picker is open: the pill opens the picker's own
 // keys over it (docs/design/surfaces.md, Mouse), so the click must not count as a click outside the picker.
 func (m Model) modePillMousePacket(msg tea.MouseMsg) ([]byte, bool) {
@@ -1165,23 +1219,6 @@ func (m Model) tabMousePacket(msg tea.MouseMsg) ([]byte, bool) {
 		zoneInfo := m.zones.Get(zoneIDTab(tab.ID))
 		if zoneInfo != nil && zoneInfo.InBounds(msg) {
 			return protocol.EncodeGUISelectTab(tab.ID), true
-		}
-	}
-	return nil, false
-}
-
-func (m Model) fileTreeMousePacket(msg tea.MouseMsg) ([]byte, bool) {
-	tree, ok := m.fileTree()
-	if !ok || !tree.Visible {
-		return nil, false
-	}
-	if tree.Empty != nil {
-		return m.emptyListMousePacket(*tree.Empty, msg)
-	}
-	for index := range tree.Rows {
-		zoneInfo := m.zones.Get(zoneIDFileTreeRow(index))
-		if zoneInfo != nil && zoneInfo.InBounds(msg) {
-			return protocol.EncodeGUISemanticItemActivate(byte(presentationFileTree), 1, tree.Generation, []byte(tree.Rows[index].ID)), true
 		}
 	}
 	return nil, false

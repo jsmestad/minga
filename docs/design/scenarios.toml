@@ -2150,7 +2150,7 @@ states = []
 frontends = ["macos", "tui"]
 status = "removed"
 exits = []
-notes = "Jobs move to SPC groups and drawers."
+notes = "The editor keeps its full width when no sidebar is open. SPC o s or mode pill → Open → Sidebars opens a registered panel on demand."
 
 [[scenario]]
 id = "removed.bottom_panel"

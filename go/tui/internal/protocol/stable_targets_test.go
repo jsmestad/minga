@@ -38,7 +38,6 @@ func TestGUISendersUseOnlyRemainingActions(t *testing.T) {
 		"GUIActionHoverOpenAction":            false,
 		"GUIActionGitOpenDiff":                false,
 		"GUIActionGitPullAndRetry":            false,
-		"GUIActionSidebarAction":              false,
 		"GUIActionNotificationDismiss":        false,
 		"GUIActionNotificationAction":         false,
 		"GUIActionObservatoryInspect":         false,

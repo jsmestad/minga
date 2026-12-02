@@ -39,15 +39,9 @@ func (h headerChrome) height() int {
 }
 
 func (m Model) headerLines() []string {
-	tree, hasTree := m.fileTree()
-	sidebarWidth := 0
-	if hasTree && tree.Visible && tree.Width > 0 && m.width >= 50 {
-		sidebarWidth = fileTreeWidth(m.width, tree)
-	}
-	mainWidth := m.width
-	if sidebarWidth > 0 {
-		mainWidth = max(m.width-sidebarWidth, 1)
-	}
+	tree, hasTree := m.presentedFileTree()
+	sidebarWidth := m.layout.header.X
+	mainWidth := max(m.width-sidebarWidth, 1)
 
 	header := m.headerChrome()
 	lines := make([]string, 0, header.height())
@@ -65,7 +59,7 @@ func (m Model) headerLines() []string {
 		lines = append(lines, lipgloss.NewStyle().Bold(true).Foreground(m.palette().Accent()).Background(m.palette().Surface()).Width(mainWidth).Render(fitStyled(title, mainWidth)))
 	}
 
-	if sidebarWidth > 0 {
+	if hasTree {
 		lines = m.compositeHeaderWithSidebar(lines, tree, sidebarWidth)
 	}
 	return lines

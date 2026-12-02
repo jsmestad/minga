@@ -41,7 +41,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
   alias MingaEditor.Commands.Agent, as: AgentCommands
   alias MingaEditor.Commands.AgentSubStates
   alias MingaEditor.Extension.EventWorkflow, as: ExtensionEventWorkflow
-  alias MingaEditor.Extension.Sidebar
   alias MingaEditor.Handlers.BufferRegistry
   alias MingaEditor.Layout
   alias MingaEditor.Input.Observatory
@@ -472,23 +471,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
 
   defp dispatch_action(state, {:toggle_panel, _panel}) do
     state
-  end
-
-  defp dispatch_action(state, {:sidebar_action, sidebar_id, kind, action}) do
-    sidebar_registry = state.extension_surfaces.sidebar_registry
-
-    case Sidebar.get(sidebar_registry, sidebar_id) do
-      nil when sidebar_id == "git_status" ->
-        state
-
-      # Startup registers the file tree and observatory, so every built-in
-      # sidebar has an entry and a missing id is an unsupported action.
-      nil ->
-        ignored_sidebar_action(state, sidebar_id, kind, action)
-
-      _sidebar ->
-        Sidebar.dispatch_action(sidebar_registry, state, sidebar_id, action, %{kind: kind})
-    end
   end
 
   defp dispatch_action(state, :new_tab) do
@@ -933,20 +915,6 @@ defmodule MingaEditor.Handlers.GuiActionHandler do
     else
       state
     end
-  end
-
-  @spec ignored_sidebar_action(EditorState.t(), String.t(), String.t(), String.t()) ::
-          EditorState.t()
-  defp ignored_sidebar_action(state, sidebar_id, kind, action) do
-    Minga.Log.warning(
-      :editor,
-      "Ignored sidebar action id=#{inspect(sidebar_id)} kind=#{inspect(kind)} action=#{inspect(action)}"
-    )
-
-    NoticeWorkflow.publish(
-      state,
-      "Unsupported sidebar action: #{kind}/#{action}"
-    )
   end
 
   # ── Git panel action helpers ────────────────────────────────────────
