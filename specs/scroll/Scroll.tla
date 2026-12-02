@@ -73,35 +73,59 @@
 (* on the same input in the same order (acceptance criterion 3). Each      *)
 (* frontend is still checked against every order of frames and input.     *)
 (*                                                                         *)
-(* Historical bugs, switched on by constants for specs/scroll/bugs/*.cfg:  *)
-(*   Bug3282: a Swift draw during a live gesture does not reconcile the    *)
-(*            unconfirmed lines against the frame it draws, so an          *)
+(* Today's rules and candidate fixes. Each counterexample the model found  *)
+(* against today's design is a constant: TRUE selects today's behaviour,   *)
+(* FALSE a corrected rule. Scroll.cfg sets every one to FALSE and checks   *)
+(* every rule; each specs/scroll/findings/*.cfg sets exactly one to TRUE   *)
+(* and fails. The corrected rules are candidate fixes the model shows are  *)
+(* sufficient at these bounds, not decisions.                              *)
+(*                                                                         *)
+(*   WheelReportIsRelative: a scroll_batch carries a line delta that the *)
+(*     editor adds to its own top. Around a jump the frontend made it      *)
+(*     against the view before the jump and the editor applies it after,   *)
+(*     and before the jump's render receipt returns the editor's top is    *)
+(*     the pre-jump one. Corrected: the report carries the absolute top    *)
+(*     the frontend shows after the move, as scroll_to_line already does,  *)
+(*     and the editor clamps it.                                           *)
+(*   GoZeroesOffsetOnEcho: Go's reconcileScroll zeroes the whole offset    *)
+(*     when the anchor moves and deletes an offset of zero. Corrected:     *)
+(*     the frame acknowledges vertical reports by sequence, as             *)
+(*     horizontal_pan_ack does, and Go draws the target of its newest      *)
+(*     report the frame has not acknowledged.                              *)
+(*   SwiftCountsUnconfirmedLines: Swift infers acknowledgement from anchor *)
+(*     movement (reconcileUnconfirmedLines with the sign-flip clamp in     *)
+(*     reconciledUnconfirmedLines, a settle that ends at zero, the rubber  *)
+(*     band and edge ticks that are sent but not counted). Corrected: as   *)
+(*     for Go.                                                             *)
+(*   NewGestureDropsLines: handleTrackpadScroll resets reconciliation when *)
+(*     a gesture starts on an unwrapped pane. Corrected: it keeps it.      *)
+(*   LayoutResetDropsLines: a new layout generation discards local motion  *)
+(*     still in flight (a resize mid-scroll snaps back). Corrected: keep   *)
+(*     unacknowledged reports; an unwrapped row-count change moves no row. *)
+(*   SwiftDropsGestureTail: after any reset Swift ignores the rest of the  *)
+(*     gesture while Go keeps scrolling. Corrected: keep the gesture.      *)
+(*   EditKeepsTopLine: #4548, an edit above the view keeps the top's line  *)
+(*     number, so the text slides. Corrected: shift the top, the cursor    *)
+(*     and the detachment point by the edit's line delta, and record the   *)
+(*     shifted top as an echo.                                             *)
+(*                                                                         *)
+(* Today's frontend rules (GoZeroesOffsetOnEcho,                           *)
+(* SwiftCountsUnconfirmedLines) exist only with today's relative reports,  *)
+(* so their findings configs also set WheelReportIsRelative. They always   *)
+(* discard local motion on a reset; LayoutResetDropsLines applies to the   *)
+(* corrected acknowledgement rule. Every frontend rule discards local       *)
+(* motion on an authoritative reset, which the rules allow.                *)
+(*                                                                         *)
+(* Historical bugs, switched on by constants for specs/scroll/bugs/*.cfg   *)
+(* on top of the corrected rules:                                          *)
+(*   Bug3282: a Swift draw during a live gesture keeps its local offset    *)
+(*            relative to the frame before the one it draws, so an         *)
 (*            acknowledged line is counted twice (fixed by #3397).         *)
 (*   Bug4669: the BEAM's wheel limit is the last full page while the       *)
 (*            frontends let the last line reach the top (fixed by #4680).  *)
 (*   Bug4419: an authoritative jump keeps the wheel's detachment, so a     *)
 (*            jump to a cursor that is already there does not follow it    *)
 (*            (fixed by #4420).                                            *)
-(*                                                                         *)
-(* Counterexamples against today's design (specs/scroll/findings/*.cfg):  *)
-(*   go-forgets-reports-in-flight: Go drops its whole offset on any        *)
-(*     anchor move and deletes it at zero, so reports still in flight are  *)
-(*     forgotten and the view steps back, then forward.                    *)
-(*   swift-loses-lines: the sign-flip clamp in reconciledUnconfirmedLines, *)
-(*     a settle or gesture end that stops at zero unconfirmed lines with   *)
-(*     reports in flight, and reports Swift sends without counting (the   *)
-(*     rubber band, a mouse tick at what it thinks is the edge).           *)
-(*   swift-new-gesture-drops-lines: a new trackpad gesture on an unwrapped *)
-(*     pane resets the unconfirmed lines still in flight.                  *)
-(*   reset-forgets-later-motion: a jump's scroll_seq reset also discards   *)
-(*     motion the user made after the jump.                                *)
-(*   beam-scrolls-unobserved-top: a wheel report handled before the        *)
-(*     render receipt of a jump moves the editor's pre-jump top.           *)
-(*   layout-reset-steps-back: a resize snaps a scrolling view back (the    *)
-(*     documented reset).                                                  *)
-(*   frontends-send-different-reports: Swift ignores the rest of a gesture *)
-(*     after a reset; Go keeps scrolling.                                  *)
-(*   4548-edit-slides-text: #4548, an edit above the view slides the text. *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, TLC
 
@@ -118,6 +142,11 @@ CONSTANTS
     MaxEdits,     \* edits above the view in a run
     MaxResizes,   \* resizes in a run
     MaxEvents,    \* jumps, edits and resizes together in a run
+    \* today's behaviour (TRUE) or the corrected rule (FALSE), one per finding
+    WheelReportIsRelative, GoZeroesOffsetOnEcho, SwiftCountsUnconfirmedLines,
+    NewGestureDropsLines, LayoutResetDropsLines, SwiftDropsGestureTail,
+    EditKeepsTopLine,
+    \* historical bugs
     Bug3282, Bug4669, Bug4419
 
 NONE == -1
@@ -159,9 +188,6 @@ RECURSIVE ApplyAll(_, _, _)
 ApplyAll(t, ds, lim) ==
     IF ds = <<>> THEN t ELSE ApplyAll(Clamp(t + Head(ds), 0, lim), Tail(ds), lim)
 
-RECURSIVE Sum(_)
-Sum(ds) == IF ds = <<>> THEN 0 ELSE Head(ds) + Sum(Tail(ds))
-
 InsertAt(s, i, x) == SubSeq(s, 1, i) \o <<x>> \o SubSeq(s, i + 1, Len(s))
 RemoveAt(s, i) == SubSeq(s, 1, i) \o SubSeq(s, i + 2, Len(s))
 
@@ -174,19 +200,24 @@ VARIABLES
     inbox, fq,
     \* each frontend's committed frame and drawn top line
     com, shown,
-    \* Swift: scrollUnconfirmedLines, scrollLastConfirmedAnchor, gesture phase
+    \* Swift today: scrollUnconfirmedLines, scrollLastConfirmedAnchor, phase
     unc, lastConf, phase, alive,
-    \* Go: presentationScroll.rowOffset
+    \* Go today: presentationScroll.rowOffset
     gOff,
+    \* corrected rule: each report's target as this frontend computed it, the
+    \* report before which local motion was discarded, and the acknowledgement
+    \* and frame top the last draw measured the target against
+    tgt, base, ackUsed, ackTop,
     \* user and checking state
-    ug, budget, wheelLog, dirF, backstep, layoutBackstep, textSlide, diverged, clamped, sDropped, gDropped, sLost, staleBase, rDropped
+    ug, budget, wheelLog, dirF, backstep, textSlide, diverged
 
 beamVars == <<buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget>>
 rendVars == <<snaps, lastAnchor, lastAuth, seq, lgen, lastRows, obs>>
 swiftVars == <<unc, lastConf, phase, alive>>
+ackVars == <<tgt, base, ackUsed, ackTop>>
 userVars == <<ug, budget, wheelLog>>
-checkVars == <<dirF, backstep, layoutBackstep, textSlide, diverged, clamped, sDropped, gDropped, sLost, staleBase, rDropped>>
-vars == <<beamVars, rendVars, inbox, fq, com, shown, swiftVars, gOff, userVars, checkVars>>
+checkVars == <<dirF, backstep, textSlide, diverged>>
+vars == <<beamVars, rendVars, inbox, fq, com, shown, swiftVars, gOff, ackVars, userVars, checkVars>>
 
 -----------------------------------------------------------------------------
 (* Displayed top line for each frontend.                                   *)
@@ -197,6 +228,28 @@ SwiftTop(f, u) == Clamp(f.top + u, 0, LastTop(Len(f.buf)))
 
 \* residentScroll.top: a committed anchor past the limit still paints there.
 GoTop(f, o) == Clamp(f.top + o, 0, Max(LastTop(Len(f.buf)), f.top))
+
+FeTop(fe, f, o) == IF fe = "swift" THEN SwiftTop(f, o) ELSE GoTop(f, o)
+
+\* The last top each frontend lets local motion reach (residentMaxTop, and Go's
+\* residentScroll.top, which keeps a committed anchor past it).
+FeLimit(fe, f) == IF fe = "swift" THEN LastTop(Len(f.buf)) ELSE Max(LastTop(Len(f.buf)), f.top)
+
+\* The corrected rule: the target of the newest report the frame has not
+\* acknowledged (a) and no reset discarded (b), or the committed top. at is
+\* the frame top the target is measured against; it is f.top except under
+\* Bug3282, which keeps the offset from an older frame (with relative reports
+\* Bug3282 replays reports the frame already acknowledged).
+\* With today's relative reports the corrected rule instead replays, on the
+\* committed top, the line deltas of those reports, clamping each step as the
+\* BEAM does.
+AckTop(fe, f, a, b, at) ==
+    LET k == Max(a, b)
+    IN IF WheelReportIsRelative
+       THEN ApplyAll(f.top, [i \in 1..(Len(wheelLog) - k) |-> wheelLog[k + i].d], FeLimit(fe, f))
+       ELSE IF Len(tgt[fe]) > k
+       THEN Clamp(f.top + tgt[fe][Len(tgt[fe])] - at, 0, FeLimit(fe, f))
+       ELSE f.top
 
 \* reconciledUnconfirmedLines: subtract, and clamp to 0 on a sign flip.
 Reconciled(cur, d) ==
@@ -210,13 +263,6 @@ Reconciled(cur, d) ==
 \* Without folds an anchor's visible rank is its line (wheelAnchorDelta).
 Reconcile(u, lc, a) ==
     IF lc = NONE \/ lc = a THEN <<u, a>> ELSE <<Reconciled(u, a - lc), a>>
-
-\* Whether reconciling against anchor a throws motion away: the sign-flip clamp
-\* in reconciledUnconfirmedLines forgets lines that are still in flight.
-\* Reports sent after frame f that f does not yet reflect.
-InFlight(f) == Len(wheelLog) > f.acked
-
-ClampHit(u, lc, a) == lc # NONE /\ lc # a /\ Reconcile(u, lc, a)[1] # u - (a - lc)
 
 -----------------------------------------------------------------------------
 (* Initial state: everything at rest, both frontends showing the frame.    *)
@@ -247,152 +293,127 @@ Init ==
     /\ shown = [fe \in FEs |-> top]
     /\ unc = 0 /\ lastConf = NONE /\ phase = "idle" /\ alive = FALSE
     /\ gOff = 0
+    /\ tgt = [fe \in FEs |-> <<>>]
+    /\ base = [fe \in FEs |-> 0]
+    /\ ackTop = [fe \in FEs |-> top]
+    /\ ackUsed = [fe \in FEs |-> 0]
     /\ ug = FALSE
     /\ budget = [wheel |-> 0, gesture |-> 0, jump |-> 0, edit |-> 0, resize |-> 0]
     /\ wheelLog = <<>>
     /\ dirF = [fe \in FEs |-> 0]
     /\ backstep = [fe \in FEs |-> FALSE]
-    /\ layoutBackstep = [fe \in FEs |-> FALSE]
     /\ textSlide = [fe \in FEs |-> FALSE]
     /\ diverged = FALSE
-    /\ clamped = FALSE
-    /\ sDropped = FALSE
-    /\ gDropped = FALSE
-    /\ sLost = FALSE
-    /\ staleBase = FALSE
-    /\ rDropped = FALSE
 
 -----------------------------------------------------------------------------
 (* The user. Every input reaches both frontends, so their rules are        *)
 (* compared on the same input.                                             *)
 
-\* Marks a move of fe's drawn top from old to new that goes against the user's
-\* last scroll direction.
-\* Where the line drawn at top line t of buffer b sits in buffer nb: an edit
-\* above the view renumbers lines without moving the text on screen.
-Rebased(b, nb, t) ==
-    LET id == b[t + 1]
-        at == {i \in 1..Len(nb) : nb[i] = id}
-    IN IF at = {} THEN t ELSE (CHOOSE i \in at : TRUE) - 1
-
 Events == budget.jump + budget.edit + budget.resize
 
+\* A move of fe's drawn top from old to new against the user's last direction.
 Against(fe, old, new) == (new - old) * dirF[fe] < 0
 
-\* A trackpad delta inside a gesture. Swift applies it only while its gesture
-\* is alive; a reset kills the gesture and Swift ignores the rest of it, while
-\* Go keeps scrolling (the two frontends then send different reports).
-UserWheel(d) ==
-    /\ ug /\ budget.wheel < MaxWheel
+\* One wheel report as each frontend handles it. trackpad: inside a gesture.
+\* Both frontends send the report; the model's one BEAM handles Go's copy.
+Wheel(d, trackpad) ==
     /\ budget' = [budget EXCEPT !.wheel = @ + 1]
-    /\ inbox' = Append(inbox, [kind |-> "wheel", d |-> d])
-    /\ wheelLog' = Append(wheelLog, d)
     /\ dirF' = [fe \in FEs |-> Sign(d)]
     /\ LET fs == com["swift"]
-           \* reconcile first, then count the sent lines as unconfirmed
-           r == Reconcile(unc, lastConf, fs.top)
-           \* presentationScrollTranslation: at an edge with no content beyond,
-           \* the rubber band takes the motion and zeroes the unconfirmed lines
-           elastic == (d > 0 /\ fs.top >= LastTop(Len(fs.buf))) \/ (d < 0 /\ fs.top <= 0)
-           u2 == IF elastic THEN 0 ELSE r[1] + d
            fg == com["go"]
-           g2 == GoTop(fg, GoTop(fg, gOff) - fg.top + d) - fg.top
-           shownBefore == fs.top + r[1]
-       IN /\ IF alive
-             THEN /\ unc' = u2 /\ lastConf' = r[2]
-                  /\ diverged' = diverged
-                  \* Swift forgets or over-predicts lines: the sign-flip clamp,
-                  \* the rubber band zeroing lines in flight, or lines counted
-                  \* past the first or last top
-                  /\ sLost' = (sLost \/ ClampHit(unc, lastConf, fs.top)
-                                \/ elastic
-                                \/ (~elastic /\ (shownBefore + d < 0 \/ shownBefore + d > LastTop(Len(fs.buf)))))
-             ELSE /\ UNCHANGED <<unc, lastConf, sLost>>
-                  /\ diverged' = TRUE
-          /\ gOff' = g2
-          \* Go deletes its offset at zero, forgetting reports still in flight, and
-          \* sends a report it clamped and did not show
-          /\ gDropped' = (gDropped \/ (g2 = 0 /\ Len(wheelLog) > fg.acked)
-                           \/ GoTop(fg, g2) - GoTop(fg, gOff) # d)
-          /\ shown' = [shown EXCEPT !["swift"] = IF alive THEN SwiftTop(fs, u2) ELSE @,
-                                    !["go"] = GoTop(fg, g2)]
-    /\ UNCHANGED <<beamVars, rendVars, fq, com, phase, alive, ug, backstep, layoutBackstep, textSlide, clamped, sDropped, staleBase, rDropped>>
-
-\* A mouse-wheel tick outside a trackpad gesture.
-UserTick(d) ==
-    /\ ~ug /\ budget.wheel < MaxWheel /\ d \in {-1, 1}
-    /\ budget' = [budget EXCEPT !.wheel = @ + 1]
-    /\ inbox' = Append(inbox, [kind |-> "wheel", d |-> d])
-    /\ wheelLog' = Append(wheelLog, d)
-    /\ dirF' = [fe \in FEs |-> Sign(d)]
-    /\ LET fs == com["swift"]
+           \* Swift's gesture is gone after a reset when it drops the tail.
+           sTakes == ~trackpad \/ alive
+           \* --- Swift today (applyVerticalTrackpadDelta, seedDiscreteScrollAnimation)
+           r == Reconcile(unc, lastConf, fs.top)
+           \* the rubber band takes motion at an edge and zeroes the count
+           elastic == (d > 0 /\ fs.top >= LastTop(Len(fs.buf))) \/ (d < 0 /\ fs.top <= 0)
            settling == phase = "settle"
-           \* a tick outside a running settle starts from no prediction
            u0 == IF settling THEN unc ELSE 0
            lc0 == IF settling THEN lastConf ELSE NONE
-           \* discreteTickSeedsPrediction against the committed frame
+           \* discreteTickSeedsPrediction reads the committed frame
            seeds == (d < 0 /\ fs.top > 0) \/ (d > 0 /\ fs.top < LastTop(Len(fs.buf)))
-           u1 == IF seeds THEN u0 + d ELSE u0
-           lc1 == IF seeds /\ lc0 = NONE THEN fs.top ELSE lc0
-           fg == com["go"]
+           sUnc == IF trackpad THEN (IF elastic THEN 0 ELSE r[1] + d)
+                   ELSE (IF seeds THEN u0 + d ELSE u0)
+           sLc == IF trackpad THEN r[2]
+                  ELSE (IF seeds /\ lc0 = NONE THEN fs.top ELSE lc0)
+           sPhase == IF trackpad THEN phase ELSE (IF seeds THEN "settle" ELSE phase)
+           \* --- Go today (previewVerticalScroll)
            g2 == GoTop(fg, GoTop(fg, gOff) - fg.top + d) - fg.top
-           pt == fs.top + u0 + d
-       IN /\ unc' = u1 /\ lastConf' = lc1
-          \* the tick's edge check reads the committed top, not the shown one
-          \* and a tick it does not count is still sent to the BEAM
-          /\ sLost' = (sLost \/ ~seeds \/ ~(0 <= pt /\ pt <= LastTop(Len(fs.buf))))
-          /\ gDropped' = (gDropped \/ (g2 = 0 /\ Len(wheelLog) > fg.acked)
-                           \/ GoTop(fg, g2) - GoTop(fg, gOff) # d)
-          /\ phase' = IF seeds THEN "settle" ELSE phase
-          /\ gOff' = g2
-          /\ shown' = [shown EXCEPT !["swift"] = SwiftTop(fs, u1), !["go"] = GoTop(fg, g2)]
-    /\ UNCHANGED <<beamVars, rendVars, fq, com, alive, ug, backstep, layoutBackstep, textSlide, diverged, clamped, sDropped, staleBase, rDropped>>
+           \* --- corrected rule: move on from the drawn top; that is the target
+           sNew == IF SwiftCountsUnconfirmedLines THEN SwiftTop(fs, sUnc)
+                   ELSE Clamp(AckTop("swift", fs, fs.acked, base["swift"], fs.top) + d, 0, FeLimit("swift", fs))
+           gNew == IF GoZeroesOffsetOnEcho THEN GoTop(fg, g2)
+                   ELSE Clamp(AckTop("go", fg, fg.acked, base["go"], fg.top) + d, 0, FeLimit("go", fg))
+       IN /\ inbox' = Append(inbox, [kind |-> "wheel", d |-> d, t |-> gNew])
+          /\ wheelLog' = Append(wheelLog, [d |-> d, t |-> gNew])
+          \* With absolute targets the two frontends must agree on the target.
+          /\ diverged' = (diverged \/ ~sTakes \/ (~WheelReportIsRelative /\ sNew # gNew))
+          /\ IF SwiftCountsUnconfirmedLines /\ sTakes
+             THEN /\ unc' = sUnc /\ lastConf' = sLc /\ phase' = sPhase
+             ELSE UNCHANGED <<unc, lastConf, phase>>
+          /\ gOff' = IF GoZeroesOffsetOnEcho THEN g2 ELSE gOff
+          /\ tgt' = [swift |-> Append(tgt["swift"], IF sTakes THEN sNew ELSE shown["swift"]),
+                     go |-> Append(tgt["go"], gNew)]
+          /\ ackUsed' = [swift |-> fs.acked, go |-> fg.acked]
+          /\ ackTop' = [swift |-> fs.top, go |-> fg.top]
+          /\ shown' = [swift |-> IF sTakes THEN sNew ELSE shown["swift"], go |-> gNew]
+    /\ UNCHANGED <<beamVars, rendVars, fq, com, alive, base, ug, backstep, textSlide>>
 
-\* Fingers touch the trackpad. For an unwrapped pane Swift starts the gesture
-\* from no prediction, even if earlier lines are still unconfirmed.
+UserWheel(d) == ug /\ budget.wheel < MaxWheel /\ Wheel(d, TRUE)
+
+\* A mouse-wheel tick outside a trackpad gesture.
+UserTick(d) == ~ug /\ budget.wheel < MaxWheel /\ d \in {-1, 1} /\ Wheel(d, FALSE)
+
+\* Fingers touch the trackpad.
 UserBegin ==
     /\ ~ug /\ budget.gesture < MaxGestures
     /\ budget' = [budget EXCEPT !.gesture = @ + 1]
     /\ ug' = TRUE
-    /\ unc' = 0 /\ lastConf' = NONE /\ phase' = "live" /\ alive' = TRUE
-    \* the dropped lines are still on their way to the BEAM
-    /\ sDropped' = (sDropped \/ InFlight(com["swift"]))
-    /\ shown' = [shown EXCEPT !["swift"] = SwiftTop(com["swift"], 0)]
-    /\ backstep' = [backstep EXCEPT !["swift"] =
-                        @ \/ Against("swift", shown["swift"], SwiftTop(com["swift"], 0))]
-    /\ UNCHANGED <<beamVars, rendVars, inbox, fq, com, gOff, wheelLog, dirF, layoutBackstep, textSlide, diverged, clamped, gDropped, sLost, staleBase, rDropped>>
+    /\ phase' = "live" /\ alive' = TRUE
+    /\ LET fs == com["swift"]
+           keepsToday == ~NewGestureDropsLines
+           \* today: resetScrollReconciliation for an unwrapped pane
+           u2 == IF keepsToday THEN unc ELSE 0
+           lc2 == IF keepsToday /\ lastConf # NONE THEN lastConf
+                  ELSE IF keepsToday THEN fs.top ELSE NONE
+           b2 == IF NewGestureDropsLines THEN Len(wheelLog) ELSE base["swift"]
+           new == IF SwiftCountsUnconfirmedLines THEN SwiftTop(fs, u2)
+                  ELSE AckTop("swift", fs, ackUsed["swift"], b2, ackTop["swift"])
+       IN /\ unc' = IF SwiftCountsUnconfirmedLines THEN u2 ELSE unc
+          /\ lastConf' = IF SwiftCountsUnconfirmedLines THEN lc2 ELSE lastConf
+          /\ base' = [base EXCEPT !["swift"] = b2]
+          /\ shown' = [shown EXCEPT !["swift"] = new]
+          /\ backstep' = [backstep EXCEPT !["swift"] = @ \/ Against("swift", shown["swift"], new)]
+    /\ UNCHANGED <<beamVars, rendVars, inbox, fq, com, gOff, tgt, ackUsed, ackTop, wheelLog, dirF, textSlide, diverged>>
 
 \* The gesture and its momentum end. Unconfirmed lines keep settling.
 UserEnd ==
     /\ ug
     /\ ug' = FALSE
-    /\ IF alive
+    /\ IF SwiftCountsUnconfirmedLines /\ alive
        THEN IF unc # 0
             THEN /\ phase' = "settle"
                  /\ lastConf' = IF lastConf = NONE THEN com["swift"].top ELSE lastConf
                  /\ unc' = unc
             ELSE /\ phase' = "idle" /\ lastConf' = NONE /\ unc' = 0
-       ELSE UNCHANGED <<phase, lastConf, unc>>
-    \* with no unconfirmed lines left Swift stops reconciling, even if a
-    \* reversal left reports in flight
-    /\ sLost' = (sLost \/ (alive /\ unc = 0 /\ InFlight(com["swift"])))
+       ELSE /\ phase' = IF SwiftCountsUnconfirmedLines THEN phase ELSE "idle"
+            /\ UNCHANGED <<lastConf, unc>>
     /\ alive' = FALSE
-    /\ UNCHANGED <<beamVars, rendVars, inbox, fq, com, shown, gOff, budget, wheelLog, dirF, backstep, layoutBackstep, textSlide, diverged, clamped,
-                   sDropped, gDropped, staleBase, rDropped>>
+    /\ UNCHANGED <<beamVars, rendVars, inbox, fq, com, shown, gOff, ackVars, budget, wheelLog, checkVars>>
 
 \* A keyboard jump: gg or G.
 UserJump(target) ==
     /\ budget.jump < MaxJumps /\ Events < MaxEvents
     /\ budget' = [budget EXCEPT !.jump = @ + 1]
     /\ inbox' = Append(inbox, [kind |-> "jump", d |-> target])
-    /\ UNCHANGED <<beamVars, rendVars, fq, com, shown, swiftVars, gOff, ug, wheelLog, checkVars>>
+    /\ UNCHANGED <<beamVars, rendVars, fq, com, shown, swiftVars, gOff, ackVars, ug, wheelLog, checkVars>>
 
 \* The frontend's row fit changes and it reports its grid.
 UserResize ==
     /\ budget.resize < MaxResizes /\ Events < MaxEvents
     /\ budget' = [budget EXCEPT !.resize = @ + 1]
     /\ inbox' = Append(inbox, [kind |-> "resize", d |-> 0])
-    /\ UNCHANGED <<beamVars, rendVars, fq, com, shown, swiftVars, gOff, ug, wheelLog, checkVars>>
+    /\ UNCHANGED <<beamVars, rendVars, fq, com, shown, swiftVars, gOff, ackVars, ug, wheelLog, checkVars>>
 
 -----------------------------------------------------------------------------
 (* The BEAM editor process. Every handled input submits a render.          *)
@@ -402,19 +423,21 @@ Submit(b, t, c, d, e, a, r, w, j) ==
     \* A newer render intent makes any receipt still on its way stale.
     /\ obs' = IF obs = NoObs THEN obs ELSE [obs EXCEPT !.fresh = FALSE]
 
+feVars == <<fq, com, shown, swiftVars, gOff, ackVars>>
+
 BeamWheel ==
     /\ inbox # <<>> /\ Head(inbox).kind = "wheel"
-    /\ LET d == Head(inbox).d
-           t == Clamp(top + d, 0, BeamLimit(Len(buf), rows))
+    /\ LET \* today the line delta moves the editor's own top, which a jump's
+           \* cursor follow reaches only through the render receipt
+           t == IF WheelReportIsRelative
+                THEN Clamp(top + Head(inbox).d, 0, BeamLimit(Len(buf), rows))
+                ELSE Clamp(Head(inbox).t, 0, BeamLimit(Len(buf), rows))
        IN /\ top' = t /\ echo' = t /\ detach' = cursor
-          /\ clamped' = (clamped \/ t # top + d)
-          \* the report moves a top the renderer has already moved (a receipt not yet back)
-          /\ staleBase' = (staleBase \/ top # lastAnchor)
           /\ wheelsDone' = wheelsDone + 1 /\ jumpTarget' = NONE
           /\ Submit(buf, t, cursor, cursor, t, auth, rows, wheelsDone + 1, NONE)
     /\ inbox' = Tail(inbox)
     /\ UNCHANGED <<buf, cursor, auth, rows, lastAnchor, lastAuth, seq, lgen, lastRows,
-                   fq, com, shown, swiftVars, gOff, userVars, dirF, backstep, layoutBackstep, textSlide, diverged, sDropped, gDropped, sLost, rDropped>>
+                   feVars, userVars, checkVars>>
 
 BeamJump ==
     /\ inbox # <<>> /\ Head(inbox).kind = "jump"
@@ -426,7 +449,7 @@ BeamJump ==
           /\ Submit(buf, top, c, d2, e2, auth + 1, rows, wheelsDone, c)
     /\ inbox' = Tail(inbox)
     /\ UNCHANGED <<buf, top, rows, wheelsDone, lastAnchor, lastAuth, seq, lgen, lastRows,
-                   fq, com, shown, swiftVars, gOff, userVars, checkVars>>
+                   feVars, userVars, checkVars>>
 
 BeamResize ==
     /\ inbox # <<>> /\ Head(inbox).kind = "resize"
@@ -436,21 +459,38 @@ BeamResize ==
     /\ inbox' = Tail(inbox)
     /\ UNCHANGED <<buf, top, cursor, detach, echo, auth, wheelsDone, jumpTarget,
                    lastAnchor, lastAuth, seq, lgen, lastRows,
-                   fq, com, shown, swiftVars, gOff, userVars, checkVars>>
+                   feVars, userVars, checkVars>>
 
-\* An edit made elsewhere inserts or deletes one line above the view. The
-\* cursor and the viewport keep their line numbers.
+\* An edit made elsewhere inserts or deletes one line above the view. Today
+\* the viewport and the cursor keep their line numbers, as in #4548's
+\* reproduction. The corrected rule shifts the top, the cursor and the wheel's
+\* detachment point with the text, and records the shifted top as an echo.
+\* jumpTarget is a checking ghost for the line a jump went to; it moves with
+\* its text.
 BeamEdit ==
-    /\ budget.edit < MaxEdits /\ Events < MaxEvents /\ top > 0
-    /\ \E p \in 0..(top - 1), insert \in BOOLEAN :
+    /\ budget.edit < MaxEdits /\ Events < MaxEvents
+    \* Above the view: above the editor's top, the top its next render resolves
+    \* to, and the top each frontend draws. An edit inside a view the user has
+    \* scrolled locally, or that a jump is about to show, is out of scope.
+    /\ \E p \in 0..(Min(Min(top, Resolve(Snapshot(buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget))),
+                         Min(shown["swift"], shown["go"])) - 1),
+          insert \in BOOLEAN :
         LET b == IF insert THEN InsertAt(buf, p, 100 + budget.edit) ELSE RemoveAt(buf, p)
-        IN /\ cursor < Len(b)
-           /\ buf' = b
-           /\ Submit(b, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget)
+            sh == IF insert THEN 1 ELSE -1
+            Shift(x) == IF EditKeepsTopLine \/ x = NONE \/ x < p THEN x ELSE Max(x + sh, 0)
+            t == Shift(top)
+            c == IF EditKeepsTopLine THEN cursor ELSE Min(Shift(cursor), Len(b) - 1)
+            d == Shift(detach)
+            j == IF jumpTarget = NONE THEN NONE ELSE Min(Shift(jumpTarget), Len(b) - 1)
+            e == IF EditKeepsTopLine \/ echo = NONE THEN echo ELSE t
+        IN /\ c < Len(b)
+           /\ buf' = b /\ top' = t /\ cursor' = c /\ detach' = d /\ echo' = e
+           /\ jumpTarget' = j
+           /\ Submit(b, t, c, d, e, auth, rows, wheelsDone, j)
     /\ budget' = [budget EXCEPT !.edit = @ + 1]
-    /\ UNCHANGED <<cursor, top, detach, echo, auth, rows, wheelsDone, jumpTarget,
+    /\ UNCHANGED <<auth, rows, wheelsDone,
                    lastAnchor, lastAuth, seq, lgen, lastRows, inbox,
-                   fq, com, shown, swiftVars, gOff, ug, wheelLog, checkVars>>
+                   feVars, ug, wheelLog, checkVars>>
 
 \* A render receipt writes the resolved viewport back unless a newer render
 \* intent was submitted after it.
@@ -460,7 +500,7 @@ Observe ==
     /\ obs' = NoObs
     /\ UNCHANGED <<buf, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget,
                    snaps, lastAnchor, lastAuth, seq, lgen, lastRows,
-                   inbox, fq, com, shown, swiftVars, gOff, userVars, checkVars>>
+                   inbox, feVars, userVars, checkVars>>
 
 -----------------------------------------------------------------------------
 (* The renderer.                                                           *)
@@ -481,21 +521,25 @@ Render ==
           \* Only the newest receipt can be fresh, so older ones need no queue.
           /\ obs' = [top |-> t, fresh |-> Len(snaps) = 1]
           /\ snaps' = Tail(snaps)
-    /\ UNCHANGED <<beamVars, inbox, com, shown, swiftVars, gOff, userVars, checkVars>>
+    /\ UNCHANGED <<beamVars, inbox, com, shown, swiftVars, gOff, ackVars, userVars, checkVars>>
 
 Coalesce ==
     /\ Len(snaps) > 1
     /\ snaps' = Tail(snaps)
     /\ UNCHANGED <<beamVars, lastAnchor, lastAuth, seq, lgen, lastRows, obs,
-                   inbox, fq, com, shown, swiftVars, gOff, userVars, checkVars>>
+                   inbox, feVars, userVars, checkVars>>
 
 -----------------------------------------------------------------------------
 (* The frontends receive and draw frames.                                  *)
 
 \* Whether the edit in frame f moved the text at fe's drawn top line without
 \* any acknowledged scroll or authoritative jump (#4548).
+\* #4548 is about a view at rest, so the frame must leave no report in flight:
+\* line-count reports cannot hold text still while the user scrolls into lines
+\* an edit just changed. A line the edit deleted cannot stay on screen.
 Slid(prev, f, oldTop, newTop) ==
-    /\ prev.buf # f.buf /\ prev.acked = f.acked
+    /\ prev.buf # f.buf /\ prev.acked = f.acked /\ f.acked = Len(wheelLog)
+    /\ \E i \in 1..Len(f.buf) : f.buf[i] = prev.buf[oldTop + 1]
     /\ prev.buf[oldTop + 1] # f.buf[newTop + 1]
 
 \* Both frontends draw each frame at the same moment, so they are compared on
@@ -505,49 +549,57 @@ Slid(prev, f, oldTop, newTop) ==
 Receive ==
     /\ fq # <<>>
     /\ LET f == Head(fq)
-           \* Swift: CommandDispatcher.shouldResetScrollPresentation, then the draw.
-           ps == com["swift"]
-           sAuth == f.seq > ps.seq
-           sLayout == f.lgen # ps.lgen
-           sReset == sAuth \/ sLayout
-           reconciles == phase \in {"live", "settle"} /\ ~(Bug3282 /\ phase = "live")
+           prev == com["swift"]
+           \* CommandDispatcher.shouldResetScrollPresentation and reconcileScroll
+           authReset == f.seq > prev.seq
+           layoutReset == f.lgen # prev.lgen
+           reset == authReset \/ layoutReset
+           \* the corrected rule discards local motion only where today's reset does
+           \* An authoritative reset discards local motion, as today; the rules allow
+           \* it because the jump is authoritative.
+           drops == authReset \/ (layoutReset /\ LayoutResetDropsLines)
+           \* Swift's gesture ends on a reset when it drops the tail
+           alive2 == IF reset /\ SwiftDropsGestureTail THEN FALSE ELSE alive
+           \* --- Swift today
+           reconciles == phase \in {"live", "settle"}
            r == IF reconciles THEN Reconcile(unc, lastConf, f.top) ELSE <<unc, lastConf>>
            settled == phase = "settle" /\ r[1] = 0
-           u2 == IF sReset THEN 0 ELSE r[1]
-           sNew == SwiftTop(f, u2)
-           sOld == shown["swift"]
-           \* Go: reconcileScroll drops the offset on any reset or a moved anchor.
-           pg == com["go"]
-           gAuth == f.seq > pg.seq
-           gLayout == f.lgen # pg.lgen
-           gReset == gAuth \/ gLayout
-           o2 == IF gOff = 0 \/ gReset \/ f.top # pg.top THEN 0 ELSE gOff
-           gNew == GoTop(f, o2)
-           gOld == shown["go"]
-       IN /\ unc' = u2
-          /\ lastConf' = IF sReset \/ settled THEN NONE ELSE r[2]
-          /\ phase' = IF sReset \/ settled THEN "idle" ELSE phase
-          /\ alive' = IF sReset THEN FALSE ELSE alive
-          /\ gOff' = o2
-          \* an echo of part of the offset drops the rest, which is still in flight
-          /\ sLost' = (sLost \/ (reconciles /\ ~sReset /\ ClampHit(unc, lastConf, f.top))
-                        \/ (settled /\ ~sReset /\ InFlight(f)))
-          /\ gDropped' = (gDropped \/ (~gReset /\ f.top # pg.top /\ InFlight(f)))
-          \* a reset forgets reports the user sent after the jump
-          /\ rDropped' = (rDropped \/ ((sReset \/ gReset) /\ InFlight(f)))
-          /\ shown' = [swift |-> sNew, go |-> gNew]
-          /\ dirF' = [swift |-> IF sAuth THEN 0 ELSE dirF["swift"],
-                      go |-> IF gAuth THEN 0 ELSE dirF["go"]]
-          /\ backstep' = [swift |-> backstep["swift"] \/ (~sReset /\ ps.buf = f.buf /\ Against("swift", sOld, sNew)),
-                          go |-> backstep["go"] \/ (~gReset /\ pg.buf = f.buf /\ Against("go", gOld, gNew))]
-          /\ layoutBackstep' =
-                [swift |-> layoutBackstep["swift"] \/ (sLayout /\ ~sAuth /\ Against("swift", Rebased(ps.buf, f.buf, sOld), sNew)),
-                 go |-> layoutBackstep["go"] \/ (gLayout /\ ~gAuth /\ Against("go", Rebased(pg.buf, f.buf, gOld), gNew))]
-          /\ textSlide' = [swift |-> textSlide["swift"] \/ (~sReset /\ Slid(ps, f, sOld, sNew)),
-                           go |-> textSlide["go"] \/ (~gReset /\ Slid(pg, f, gOld, gNew))]
+           u2 == IF reset THEN 0 ELSE r[1]
+           sPhase == IF reset THEN (IF alive2 THEN "live" ELSE "idle")
+                     ELSE IF settled THEN "idle" ELSE phase
+           \* --- corrected rule; Bug3282 draws a live gesture with the last acknowledgement
+           stale == Bug3282 /\ phase = "live"
+           sAck == IF stale THEN ackUsed["swift"] ELSE f.acked
+           sAt == IF stale THEN ackTop["swift"] ELSE f.top
+           sBase == IF drops THEN Len(wheelLog) ELSE base["swift"]
+           gBase == IF drops THEN Len(wheelLog) ELSE base["go"]
+           \* --- Go today: any reset or a moved anchor drops the offset
+           o2 == IF gOff = 0 \/ reset \/ f.top # prev.top THEN 0 ELSE gOff
+           sNew == IF SwiftCountsUnconfirmedLines THEN SwiftTop(f, u2)
+                   ELSE AckTop("swift", f, sAck, sBase, sAt)
+           gNew == IF GoZeroesOffsetOnEcho THEN GoTop(f, o2)
+                   ELSE AckTop("go", f, f.acked, gBase, f.top)
+           new == [swift |-> sNew, go |-> gNew]
+       IN /\ IF SwiftCountsUnconfirmedLines
+             THEN /\ unc' = u2
+                  /\ lastConf' = IF reset \/ settled THEN NONE ELSE r[2]
+                  /\ phase' = sPhase
+             ELSE UNCHANGED <<unc, lastConf, phase>>
+          /\ alive' = alive2
+          /\ gOff' = IF GoZeroesOffsetOnEcho THEN o2 ELSE gOff
+          /\ base' = [swift |-> sBase, go |-> gBase]
+          /\ ackUsed' = [swift |-> sAck, go |-> f.acked]
+          /\ ackTop' = [swift |-> sAt, go |-> f.top]
+          /\ shown' = new
+          /\ dirF' = [fe \in FEs |-> IF authReset THEN 0 ELSE dirF[fe]]
+          \* An authoritative jump may move the view anywhere; an edit is TextStays.
+          /\ backstep' = [fe \in FEs |-> backstep[fe] \/
+                             (~authReset /\ prev.buf = f.buf /\ Against(fe, shown[fe], new[fe]))]
+          /\ textSlide' = [fe \in FEs |-> textSlide[fe] \/
+                              (~authReset /\ Slid(prev, f, shown[fe], new[fe]))]
           /\ com' = [fe \in FEs |-> f]
           /\ fq' = Tail(fq)
-    /\ UNCHANGED <<beamVars, rendVars, inbox, userVars, diverged, clamped, sDropped, staleBase>>
+    /\ UNCHANGED <<beamVars, rendVars, inbox, tgt, userVars, diverged>>
 
 -----------------------------------------------------------------------------
 
@@ -571,31 +623,30 @@ Quiescent ==
     /\ inbox = <<>> /\ snaps = <<>> /\ obs = NoObs
     /\ fq = <<>>
 
-\* The top the BEAM will commit once it has handled the reports fe has sent
-\* past frame f.
+\* The top the BEAM will commit once it has handled the reports sent past frame f.
 Ideal(f) ==
-    ApplyAll(f.top, SubSeq(wheelLog, f.acked + 1, Len(wheelLog)), BeamLimit(Len(f.buf), f.rows))
+    LET rs == SubSeq(wheelLog, f.acked + 1, Len(wheelLog))
+        lim == BeamLimit(Len(f.buf), f.rows)
+    IN IF WheelReportIsRelative
+       THEN ApplyAll(f.top, [i \in 1..Len(rs) |-> rs[i].d], lim)
+       ELSE IF rs = <<>> THEN f.top ELSE Clamp(rs[Len(rs)].t, 0, lim)
 
-\* Swift checks hold only while Swift has sent the same reports as Go, because
-\* the model's one BEAM handles the reports Go sends.
-SwiftValid == ~diverged /\ ~sDropped /\ ~sLost /\ ~staleBase /\ ~rDropped
-GoValid == ~gDropped /\ ~staleBase /\ ~rDropped
+\* The model's one BEAM handles the reports Go sends. When Swift ignores a
+\* report (SwiftDropsGestureTail) the Swift rules no longer describe a real
+\* run, so they stop applying; SameReports reports that instead. In Scroll.cfg
+\* SameReports holds, so this never excludes a state there.
+SwiftSent == ~diverged
 
 \* 1. Once input stops and every frame has arrived, the frontend shows the
 \*    BEAM's committed top line.
-SettlesOnCommittedTop(fe) == Quiescent => shown[fe] = top
-SwiftSettles == SwiftValid => SettlesOnCommittedTop("swift")
-GoSettles == GoValid => SettlesOnCommittedTop("go")
+SwiftSettles == (SwiftSent /\ Quiescent) => shown["swift"] = top
+GoSettles == Quiescent => shown["go"] = top
 
 \* 2. The view never moves against the user's last scroll direction unless a
-\*    newer authoritative jump arrives. A layout reset is tracked separately,
-\*    and what an edit does to the text on screen is rule TextStays below.
-SwiftNoBackstep == SwiftValid => ~backstep["swift"]
-GoNoBackstep == GoValid => ~backstep["go"]
-\* A finding check, not one of the rules: a layout reset is the documented
-\* snap to the committed frame.
-SwiftNoLayoutBackstep == ~diverged => ~layoutBackstep["swift"]
-GoNoLayoutBackstep == ~layoutBackstep["go"]
+\*    newer authoritative jump arrives. What an edit does to the text on
+\*    screen is TextStays below.
+SwiftNoBackstep == SwiftSent => ~backstep["swift"]
+GoNoBackstep == ~backstep["go"]
 
 \* 3. No scroll movement is applied twice: the drawn top stays between the
 \*    committed top and the top the BEAM will reach for the reports in flight.
@@ -603,61 +654,29 @@ NotPast(fe) ==
     LET f == com[fe]
         i == Ideal(f)
     IN Min(f.top, i) <= shown[fe] /\ shown[fe] <= Max(f.top, i)
-\*    A report the BEAM clamps at the first or last top is tracked by the ghost
-\*    `clamped`; the rule covers movement the BEAM takes in full, which is
-\*    where an acknowledgement can be counted twice.
-InFull(f) ==
-    LET ds == SubSeq(wheelLog, f.acked + 1, Len(wheelLog))
-        lim == BeamLimit(Len(f.buf), f.rows)
-    IN /\ ~clamped
-       /\ \A k \in 0..Len(ds) :
-            LET t == f.top + Sum(SubSeq(ds, 1, k)) IN 0 <= t /\ t <= lim
-SwiftNoDoubleCount == (SwiftValid /\ InFull(com["swift"])) => NotPast("swift")
-GoNoDoubleCount == (GoValid /\ InFull(com["go"])) => NotPast("go")
+SwiftNoDoubleCount == SwiftSent => NotPast("swift")
+GoNoDoubleCount == NotPast("go")
 
 \* 4. The view at rest never sits outside the BEAM's valid range of top lines.
 InRange(fe) == Quiescent => 0 <= shown[fe] /\ shown[fe] <= BeamLimit(Len(buf), rows)
-SwiftInRange == SwiftValid => InRange("swift")
-GoInRange == GoValid => InRange("go")
+SwiftInRange == SwiftSent => InRange("swift")
+GoInRange == InRange("go")
 
 \* 5. An authoritative jump wins over earlier local movement: at rest the
 \*    jump's target line is on screen, unless a later wheel report moved on.
 JumpShown(fe) ==
     (Quiescent /\ jumpTarget # NONE) =>
         shown[fe] <= jumpTarget /\ jumpTarget < shown[fe] + rows
-SwiftJumpWins == SwiftValid => JumpShown("swift")
-GoJumpWins == GoValid => JumpShown("go")
+SwiftJumpWins == SwiftSent => JumpShown("swift")
+GoJumpWins == JumpShown("go")
 
 \* Acceptance criterion 3: for the same input, Swift and Go send the same
 \* reports and settle on the same top line.
 SameReports == ~diverged
-SameSettledTop == (Quiescent /\ SwiftValid /\ GoValid) => shown["swift"] = shown["go"]
-
-\* Counterexamples against today's design. Each has a ghost flag that marks
-\* the step where it happens and an invariant that fails on it, run by
-\* specs/scroll/findings/*.cfg. The rules above are checked past these flags,
-\* so Scroll.cfg passes and still finds any new way to break a rule. When the
-\* owner fixes one, drop its flag from SwiftValid or GoValid and move its
-\* config's invariant into Scroll.cfg.
-\* Swift: a new trackpad gesture on an unwrapped pane resets the unconfirmed
-\* lines that are still on their way to the BEAM.
-SwiftKeepsPendingOnNewGesture == ~sDropped
-\* Go: an echo that acknowledges part of the offset drops all of it.
-\* Go: an echo that acknowledges part of the offset drops all of it, and an
-\* offset that returns to zero is deleted while reports are in flight.
-GoKeepsPendingOnEcho == ~gDropped
-\* Swift: the sign-flip clamp, the rubber band, or a mouse tick's edge check
-\* throws away or invents lines the BEAM will apply differently.
-SwiftKeepsPendingLines == ~sLost
-\* BEAM: a wheel report handled before the previous render's receipt comes
-\* back moves the editor's old top, not the top the frontend was shown.
-BeamScrollsShownTop == ~staleBase
-\* Both: an authoritative reset discards local motion the user made after the
-\* jump, while its reports are still on their way.
-ResetKeepsLaterMotion == ~rDropped
+SameSettledTop == (Quiescent /\ SwiftSent) => shown["swift"] = shown["go"]
 
 \* #4548: an edit above the view keeps the view on the same text.
-SwiftTextStays == SwiftValid => ~textSlide["swift"]
-GoTextStays == GoValid => ~textSlide["go"]
+SwiftTextStays == SwiftSent => ~textSlide["swift"]
+GoTextStays == ~textSlide["go"]
 
 =============================================================================
