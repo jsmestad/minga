@@ -173,7 +173,6 @@ func chromeFrameScenarios() []chromeFrameScenario {
 			m.chrome[generated.OPGuiFocusOwner] = protocol.ChromePayload{FocusOwner: generated.GuiFocusOwnerFields{Surface: 18}}
 			m.output.apply(outputDrawerFixture())
 			return one(m.presentOutputDrawer().layer.GetContent())
-		}
 		}},
 		{"observatory", func(m Model) []string {
 			return m.renderObservatory(protocol.Observatory{Visible: true, Count: 2, Nodes: []protocol.ObservatoryNode{{PID: "<0.1.0>", Name: "Minga.Supervisor"}, {PID: "<0.2.0>", Name: "Minga.Buffer", Depth: 2}}})

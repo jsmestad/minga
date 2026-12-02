@@ -5,12 +5,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jsmestad/minga/go/tui/internal/generated"
+	"github.com/getminga/minga/go/tui/internal/generated"
 )
 
 const outputWireOffer = 0x0102030405060708
 const outputWireStream = 0x090a0b0c
 
+func appendWireU64(data []byte, value uint64) []byte {
+	return append(data,
+		byte(value>>56), byte(value>>48), byte(value>>40), byte(value>>32),
+		byte(value>>24), byte(value>>16), byte(value>>8), byte(value),
+	)
+}
 func outputWireRow(id uint32, level, subsystem, source byte, text string) []byte {
 	row := appendWireU32(nil, id)
 	row = append(row, level, subsystem)

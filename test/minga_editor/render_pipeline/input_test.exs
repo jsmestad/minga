@@ -55,7 +55,6 @@ defmodule MingaEditor.RenderPipeline.InputTest do
     test "exposes nested render input fields and rejects invalid render models", %{state: state} do
       input = Input.from_editor_state(state)
 
-
       for field <- [
             :theme,
             :capabilities,

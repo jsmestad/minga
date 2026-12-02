@@ -8,7 +8,6 @@ defmodule Minga.DebugLog do
   use GenServer
 
   alias Minga.Events
-  alias Minga.Events.BufferEvent
   alias Minga.Events.LogMessageEvent
 
   @default_flush_after 50
@@ -192,12 +191,6 @@ defmodule Minga.DebugLog do
     {:noreply, append_entry(state, format_event(event))}
   end
 
-  def handle_info(
-        {:minga_event, :buffer_saved, %BufferEvent{save_origin: :auto, path: path}},
-        state
-      ) do
-    {:noreply, append_entry(state, lines("Auto-saved: #{Path.relative_to_cwd(path)}", ""))}
-  end
 
   def handle_info(
         {:retry_registry_subscription, token},

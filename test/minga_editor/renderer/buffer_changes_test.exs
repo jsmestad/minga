@@ -94,7 +94,6 @@ defmodule MingaEditor.Renderer.BufferChangesTest do
 
     {_state, input} = BufferChanges.prepare(State.new([]), intent)
 
-
     for field <- [
           :theme,
           :capabilities,

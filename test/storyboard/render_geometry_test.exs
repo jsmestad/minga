@@ -43,7 +43,7 @@ defmodule Minga.Storyboard.RenderGeometryTest do
       {mac, [:tasks_drawer, :agent_chat], {179, 31}},
       {mac, [:output_drawer], {177, 34}},
       {tui, [:output_drawer], {tui.cols, tui.grid_rows}},
-      {mac, [:tasks_drawer, :minibuffer], {177, 28}}
+      {mac, [:tasks_drawer, :minibuffer], {177, 28}},
       {mac, [:task_review], {177, 45}},
       {mac, [:minibuffer, :task_review], {177, 40}},
       {tui, [:tasks_drawer, :minibuffer], {tui.cols, tui.grid_rows}}

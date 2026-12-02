@@ -27,7 +27,6 @@ defmodule MingaEditor.Handlers.FileEventHandler do
   alias MingaEditor.Shell.Traditional.SidebarWorkflow
   alias MingaEditor.Shell.Workflow
   alias MingaEditor.State, as: EditorState
-  alias MingaEditor.State.BufferLifecycle
   alias MingaEditor.State.LSP, as: LSPState
   alias MingaEditor.UI.Highlight
 
@@ -68,7 +67,6 @@ defmodule MingaEditor.Handlers.FileEventHandler do
         else: state
 
     handle_buffer_saved(state, buf, author)
-  end
   end
 
   def handle(
