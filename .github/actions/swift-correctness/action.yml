@@ -4,6 +4,9 @@ inputs:
   xcode-build:
     description: Verified Xcode build version for the compiler cache key
     required: true
+  macos-build:
+    description: macOS build version for the Zig helper cache key
+    required: true
   recovery:
     description: Run the recovery mutation and timing proof after ordinary native correctness
     required: true
@@ -59,23 +62,47 @@ runs:
         TIMEFORMAT='[timing] Native helper BEAM build: %3Rs'
         time env MIX_ENV=test mix compile || exit $?
 
+    - name: Restore built Zig helpers
+      id: zig-helpers
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          priv/minga-clone-tree
+          priv/minga-lsp-guard
+        key: swift-zig-helpers-v1-${{ runner.arch }}-${{ inputs.macos-build }}-${{ inputs.xcode-build }}-${{ hashFiles('zig/src/clone_tree_main.zig', 'zig/src/lsp_guard.c', '.github/actions/swift-correctness/action.yml') }}
+
     - uses: mlugg/setup-zig@v2
+      if: steps.zig-helpers.outputs.cache-hit != 'true'
       with:
         version: 0.17.1
+        use-cache: false
 
-    # Builds only the clone helper, the way `mix compile.minga_zig` does, instead of the whole native support set.
+    - name: Build the Zig helpers
+      if: steps.zig-helpers.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        (cd zig && zig build-exe src/clone_tree_main.zig -lc -femit-bin=../priv/minga-clone-tree)
+        zig cc -std=c11 -Wall -Wextra -Werror zig/src/lsp_guard.c -o priv/minga-lsp-guard
+
+    - name: Save built Zig helpers
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.zig-helpers.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          priv/minga-clone-tree
+          priv/minga-lsp-guard
+        key: ${{ steps.zig-helpers.outputs.cache-primary-key }}
+
     - name: Test real overlay clone helper against APFS
       shell: bash
       run: |
         set -euo pipefail
-        (cd zig && zig build-exe src/clone_tree_main.zig -lc -femit-bin=../priv/minga-clone-tree)
         codesign --force --sign - --identifier minga-clone-tree priv/minga-clone-tree
         mix test test/minga_agent/changeset/overlay_clone_test.exs --include overlay_clone
 
     - name: Verify language server cleanup on quit and SIGKILL
       shell: bash
       run: |
-        zig cc -std=c11 -Wall -Wextra -Werror zig/src/lsp_guard.c -o priv/minga-lsp-guard
         codesign --force --sign - --identifier minga-lsp-guard priv/minga-lsp-guard
         python3 test/scripts/lsp_process_cleanup_test.py
 
