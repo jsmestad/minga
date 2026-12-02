@@ -132,6 +132,12 @@
 (*   Bug4419: an authoritative jump keeps the wheel's detachment, so a     *)
 (*            jump to a cursor that is already there does not follow it    *)
 (*            (fixed by #4420).                                            *)
+(*                                                                         *)
+(* Guards for the model's own checks (specs/scroll/bugs/guard-*.cfg): each *)
+(* removes one piece of a candidate fix, so the rules must fail. The       *)
+(* direction and text checks exempt only frames a ghost marks as a user     *)
+(* jump (jn) or a resize that forces the top to follow the cursor, never    *)
+(* the renderer's own scroll_seq bump, so these guards stay meaningful.    *)
 (***************************************************************************)
 EXTENDS Integers, Sequences, TLC
 
@@ -153,7 +159,10 @@ CONSTANTS
     NewGestureDropsLines, LayoutResetDropsLines, SwiftDropsGestureTail,
     EditKeepsTopLine,
     \* historical bugs
-    Bug3282, Bug4669, Bug4419
+    Bug3282, Bug4669, Bug4419,
+    \* guards for the model's own checks: each removes one piece of a candidate
+    \* fix, and specs/scroll/bugs/guard-*.cfg asserts the rules then fail
+    GuardEditEchoNone, GuardSettleIgnoresEcho, GuardFrontendNoRebase, GuardBeamNoRebase
 
 NONE == -1
 NoObs == [top |-> NONE, fresh |-> FALSE]
@@ -207,6 +216,8 @@ RemoveAt(s, i) == SubSeq(s, 1, i) \o SubSeq(s, i + 2, Len(s))
 VARIABLES
     \* BEAM editor (MingaEditor.Window fields)
     buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget, edits,
+    \* ghost: user jumps the BEAM has handled
+    gj,
     \* renderer (WindowCache scroll_seq baselines, layout generation)
     snaps, lastAnchor, lastAuth, seq, lgen, lastRows, obs,
     \* channels: ordered input to the BEAM, frames to the frontends
@@ -224,7 +235,7 @@ VARIABLES
     \* user and checking state
     ug, budget, wheelLog, dirF, backstep, textSlide, diverged
 
-beamVars == <<buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget, edits>>
+beamVars == <<buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget, edits, gj>>
 rendVars == <<snaps, lastAnchor, lastAuth, seq, lgen, lastRows, obs>>
 swiftVars == <<unc, lastConf, phase, alive>>
 ackVars == <<tgt, base, ackUsed, ackTop>>
@@ -265,7 +276,7 @@ AckTop(fe, f, a, b, at) ==
        THEN ApplyAll(f.top, [i \in 1..(Len(wheelLog) - k) |-> wheelLog[k + i].d], FeLimit(fe, f))
        ELSE IF Len(tgt[fe]) > k
        THEN LET e == tgt[fe][Len(tgt[fe])]
-            IN Clamp(f.top + Rebase(e.t, e.v, f.ver) - at, 0, FeLimit(fe, f))
+            IN Clamp(f.top + (IF GuardFrontendNoRebase THEN e.t ELSE Rebase(e.t, e.v, f.ver)) - at, 0, FeLimit(fe, f))
        ELSE f.top
 
 \* reconciledUnconfirmedLines: subtract, and clamp to 0 on a sign flip.
@@ -284,9 +295,9 @@ Reconcile(u, lc, a) ==
 -----------------------------------------------------------------------------
 (* Initial state: everything at rest, both frontends showing the frame.    *)
 
-Snapshot(b, t, c, d, e, a, r, w, j, v) ==
+Snapshot(b, t, c, d, e, a, r, w, j, v, n) ==
     [buf |-> b, top |-> t, cursor |-> c, detach |-> d, echo |-> e,
-     auth |-> a, rows |-> r, acked |-> w, jt |-> j, ver |-> v]
+     auth |-> a, rows |-> r, acked |-> w, jt |-> j, ver |-> v, jn |-> n]
 
 Init ==
     /\ buf = [i \in 1..N0 |-> i]
@@ -306,8 +317,9 @@ Init ==
     /\ inbox = <<>>
     /\ fq = <<>>
     /\ com = [fe \in FEs |-> [top |-> top, seq |-> 0, lgen |-> 0, buf |-> buf,
-                               rows |-> RowsA, acked |-> 0, ver |-> 0]]
+                               rows |-> RowsA, acked |-> 0, ver |-> 0, jn |-> 0, cur |-> cursor]]
     /\ edits = <<>>
+    /\ gj = 0
     /\ shown = [fe \in FEs |-> top]
     /\ unc = 0 /\ lastConf = NONE /\ phase = "idle" /\ alive = FALSE
     /\ gOff = 0
@@ -436,8 +448,8 @@ UserResize ==
 -----------------------------------------------------------------------------
 (* The BEAM editor process. Every handled input submits a render.          *)
 
-Submit(b, t, c, d, e, a, r, w, j, v) ==
-    /\ snaps' = Append(snaps, Snapshot(b, t, c, d, e, a, r, w, j, v))
+Submit(b, t, c, d, e, a, r, w, j, v, n) ==
+    /\ snaps' = Append(snaps, Snapshot(b, t, c, d, e, a, r, w, j, v, n))
     \* A newer render intent makes any receipt still on its way stale.
     /\ obs' = IF obs = NoObs THEN obs ELSE [obs EXCEPT !.fresh = FALSE]
 
@@ -449,12 +461,13 @@ BeamWheel ==
            \* cursor follow reaches only through the render receipt
            t == IF WheelReportIsRelative
                 THEN Clamp(top + Head(inbox).d, 0, BeamLimit(Len(buf), rows))
-                ELSE Clamp(Rebase(Head(inbox).t, Head(inbox).v, Len(edits)), 0, BeamLimit(Len(buf), rows))
+                ELSE Clamp(IF GuardBeamNoRebase THEN Head(inbox).t ELSE Rebase(Head(inbox).t, Head(inbox).v, Len(edits)),
+                           0, BeamLimit(Len(buf), rows))
        IN /\ top' = t /\ echo' = t /\ detach' = cursor
           /\ wheelsDone' = wheelsDone + 1 /\ jumpTarget' = NONE
-          /\ Submit(buf, t, cursor, cursor, t, auth, rows, wheelsDone + 1, NONE, Len(edits))
+          /\ Submit(buf, t, cursor, cursor, t, auth, rows, wheelsDone + 1, NONE, Len(edits), gj)
     /\ inbox' = Tail(inbox)
-    /\ UNCHANGED <<edits, buf, cursor, auth, rows, lastAnchor, lastAuth, seq, lgen, lastRows,
+    /\ UNCHANGED <<gj, edits, buf, cursor, auth, rows, lastAnchor, lastAuth, seq, lgen, lastRows,
                    feVars, userVars, checkVars>>
 
 BeamJump ==
@@ -463,8 +476,8 @@ BeamJump ==
            d2 == IF Bug4419 THEN detach ELSE NONE
            e2 == IF Bug4419 THEN echo ELSE NONE
        IN /\ cursor' = c /\ auth' = auth + 1 /\ detach' = d2 /\ echo' = e2
-          /\ jumpTarget' = c
-          /\ Submit(buf, top, c, d2, e2, auth + 1, rows, wheelsDone, c, Len(edits))
+          /\ jumpTarget' = c /\ gj' = gj + 1
+          /\ Submit(buf, top, c, d2, e2, auth + 1, rows, wheelsDone, c, Len(edits), gj + 1)
     /\ inbox' = Tail(inbox)
     /\ UNCHANGED <<edits, buf, top, rows, wheelsDone, lastAnchor, lastAuth, seq, lgen, lastRows,
                    feVars, userVars, checkVars>>
@@ -473,9 +486,9 @@ BeamResize ==
     /\ inbox # <<>> /\ Head(inbox).kind = "resize"
     /\ LET r == IF rows = RowsA THEN RowsB ELSE RowsA
        IN /\ rows' = r
-          /\ Submit(buf, top, cursor, detach, echo, auth, r, wheelsDone, jumpTarget, Len(edits))
+          /\ Submit(buf, top, cursor, detach, echo, auth, r, wheelsDone, jumpTarget, Len(edits), gj)
     /\ inbox' = Tail(inbox)
-    /\ UNCHANGED <<edits, buf, top, cursor, detach, echo, auth, wheelsDone, jumpTarget,
+    /\ UNCHANGED <<gj, edits, buf, top, cursor, detach, echo, auth, wheelsDone, jumpTarget,
                    lastAnchor, lastAuth, seq, lgen, lastRows,
                    feVars, userVars, checkVars>>
 
@@ -490,7 +503,7 @@ BeamEdit ==
     \* Above the view: above the editor's top, the top its next render resolves
     \* to, and the top each frontend draws. An edit inside a view the user has
     \* scrolled locally, or that a jump is about to show, is out of scope.
-    /\ \E p \in 0..(Min(Min(top, Resolve(Snapshot(buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget, Len(edits)))),
+    /\ \E p \in 0..(Min(Min(top, Resolve(Snapshot(buf, top, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget, Len(edits), gj))),
                          Min(shown["swift"], shown["go"])) - 1),
           insert \in BOOLEAN :
         LET b == IF insert THEN InsertAt(buf, p, 100 + budget.edit) ELSE RemoveAt(buf, p)
@@ -500,14 +513,15 @@ BeamEdit ==
             c == IF EditKeepsTopLine THEN cursor ELSE Min(Shift(cursor), Len(b) - 1)
             d == Shift(detach)
             j == IF jumpTarget = NONE THEN NONE ELSE Min(Shift(jumpTarget), Len(b) - 1)
-            e == IF EditKeepsTopLine THEN echo ELSE t
+            \* GuardEditEchoNone restores the earlier guard that kept an unset echo.
+            e == IF EditKeepsTopLine \/ (GuardEditEchoNone /\ echo = NONE) THEN echo ELSE t
         IN /\ c < Len(b)
            /\ buf' = b /\ top' = t /\ cursor' = c /\ detach' = d /\ echo' = e
            /\ jumpTarget' = j
            /\ edits' = Append(edits, <<p, sh>>)
-           /\ Submit(b, t, c, d, e, auth, rows, wheelsDone, j, Len(edits) + 1)
+           /\ Submit(b, t, c, d, e, auth, rows, wheelsDone, j, Len(edits) + 1, gj)
     /\ budget' = [budget EXCEPT !.edit = @ + 1]
-    /\ UNCHANGED <<auth, rows, wheelsDone,
+    /\ UNCHANGED <<gj, auth, rows, wheelsDone,
                    lastAnchor, lastAuth, seq, lgen, lastRows, inbox,
                    feVars, ug, wheelLog, checkVars>>
 
@@ -517,7 +531,7 @@ Observe ==
     /\ obs # NoObs
     /\ top' = IF obs.fresh THEN obs.top ELSE top
     /\ obs' = NoObs
-    /\ UNCHANGED <<edits, buf, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget,
+    /\ UNCHANGED <<gj, edits, buf, cursor, detach, echo, auth, rows, wheelsDone, jumpTarget,
                    snaps, lastAnchor, lastAuth, seq, lgen, lastRows,
                    inbox, feVars, userVars, checkVars>>
 
@@ -529,11 +543,11 @@ Render ==
     /\ LET s == Head(snaps)
            t == Resolve(s)
            authMove == s.auth # lastAuth
-           anchorMove == lastAnchor # NONE /\ t # lastAnchor /\ t # s.echo
+           anchorMove == lastAnchor # NONE /\ t # lastAnchor /\ (GuardSettleIgnoresEcho \/ t # s.echo)
            seq2 == IF authMove \/ anchorMove THEN seq + 1 ELSE seq
            lgen2 == IF s.rows # lastRows THEN lgen + 1 ELSE lgen
            frame == [top |-> t, seq |-> seq2, lgen |-> lgen2, buf |-> s.buf,
-                     rows |-> s.rows, acked |-> s.acked, ver |-> s.ver]
+                     rows |-> s.rows, acked |-> s.acked, ver |-> s.ver, jn |-> s.jn, cur |-> s.cursor]
        IN /\ seq' = seq2 /\ lastAnchor' = t /\ lastAuth' = s.auth
           /\ lgen' = lgen2 /\ lastRows' = s.rows
           /\ fq' = Append(fq, frame)
@@ -577,6 +591,14 @@ Receive ==
            prev == com["swift"]
            \* CommandDispatcher.shouldResetScrollPresentation and reconcileScroll
            authReset == f.seq > prev.seq
+           \* ghost: this frame carries a user jump the previous one did not
+           jumpFrame == f.jn > prev.jn
+           \* ghost geometry: the user shrank the pane so the cursor must be followed.
+           \* A deliberate exemption for the documented resize-follows-cursor
+           \* behaviour. findings/layout-reset-steps-back.cfg already tracks resets
+           \* on resize and catches any widening of this to all resizes.
+           followFrame == f.rows # prev.rows /\ Follow(prev.top, f.cur, f.rows, Len(f.buf)) # prev.top
+           moveOK == jumpFrame \/ followFrame
            layoutReset == f.lgen # prev.lgen
            reset == authReset \/ layoutReset
            \* the corrected rule discards local motion only where today's reset does
@@ -616,15 +638,15 @@ Receive ==
           /\ ackUsed' = [swift |-> sAck, go |-> f.acked]
           /\ ackTop' = [swift |-> sAt, go |-> f.top]
           /\ shown' = new
-          /\ dirF' = [fe \in FEs |-> IF authReset THEN 0 ELSE dirF[fe]]
+          /\ dirF' = [fe \in FEs |-> IF moveOK THEN 0 ELSE dirF[fe]]
           \* An authoritative jump may move the view anywhere. Otherwise the view
           \* is measured in text: an edit may renumber the top line, and a top
           \* line the edit deleted has no text to keep.
           /\ backstep' = [fe \in FEs |-> backstep[fe] \/
-                             (~authReset /\ Survives(prev.buf, f.buf, shown[fe])
+                             (~moveOK /\ Survives(prev.buf, f.buf, shown[fe])
                               /\ Against(fe, Rebased(prev.buf, f.buf, shown[fe]), new[fe]))]
           /\ textSlide' = [fe \in FEs |-> textSlide[fe] \/
-                              (~authReset /\ Slid(prev, f, shown[fe], new[fe]))]
+                              (~moveOK /\ Slid(prev, f, shown[fe], new[fe]))]
           /\ com' = [fe \in FEs |-> f]
           /\ fq' = Tail(fq)
     /\ UNCHANGED <<beamVars, rendVars, inbox, tgt, userVars, diverged>>
