@@ -2,6 +2,7 @@
 import AppKit
 import MingaProtocol
 import ObjectiveC
+import os
 import MingaUI
 
 /// Performs `minga-drive` script actions on this instance's own editor window and the windows over it (#4656, #4742).
@@ -46,16 +47,15 @@ final class DriverSession {
     func perform(_ command: DriverCommand) async throws -> [String: Any] {
         switch command {
         case .key(let keys):
-            // A Command key can run a menu item that holds the main thread in a modal loop until it is answered: Quit asks the editor core, then shows the save prompt. So from the first Command key on, the keys go after this reply, as a run loop block rather than a main-queue block: the main queue cannot drain inside one of its own blocks, so later actions could not run inside that loop as they do for a user.
+            // A Command key can run a menu item that holds the main thread in a modal loop until it is answered: Quit asks the editor core, then shows the save prompt. So from the first Command key on, the keys go after this reply (`sendInTurns`).
             let split = keys.firstIndex { $0.modifiers.contains(.command) } ?? keys.endIndex
             for key in keys[..<split] { try sendKey(key) }
             let later = Array(keys[split...])
-            if !later.isEmpty {
-                // Common modes, so a Command key sent while Quit's modal loop runs is not held until it ends.
-                RunLoop.main.perform(inModes: [.common]) { [weak self] in
-                    MainActor.assumeIsolated {
-                        for key in later { try? self?.sendKey(key) }
-                    }
+            Self.sendInTurns(later) { [weak self] key in
+                do {
+                    try self?.sendKey(key)
+                } catch {
+                    Self.logger.error("driver could not send the deferred key \(String(describing: key), privacy: .public): \(String(describing: error), privacy: .public)")
                 }
             }
             return later.isEmpty ? ["keys": keys.count] : ["keys": keys.count, "deferred": later.count]
@@ -124,6 +124,22 @@ final class DriverSession {
             // terminateLater for Minga's quit prompt would then block the main queue, and later actions could not answer it.
             MainRunLoopAction { [quit] in quit() }.enqueue()
             return [:]
+        }
+    }
+
+    private static let logger = Logger(subsystem: "com.minga.editor", category: "driver")
+
+    /// Sends each item on its own later turn of the main run loop, in order.
+    ///
+    /// Each turn queues the next before it sends its own item, so when an item opens a modal loop (Quit's save prompt), the next item is sent inside that loop, in order, to whatever is key on its turn, rather than held until the loop ends. The turns are run loop blocks rather than main-queue blocks, because the main queue cannot drain inside one of its own blocks, and run in the common modes, which a modal loop also runs. Blocks queued together would not do: the run loop takes every queued block at once, so the ones after a modal item would wait until it closes.
+    static func sendInTurns<Item: Sendable>(_ items: [Item], send: @escaping @MainActor (Item) -> Void) {
+        guard let first = items.first else { return }
+        let rest = Array(items.dropFirst())
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                sendInTurns(rest, send: send)
+                send(first)
+            }
         }
     }
 
@@ -231,16 +247,19 @@ final class DriverSession {
         }
     }
 
-    /// Makes the view a press at `location` lands on accept the first mouse, and says whether it tracks the press in a loop of its own.
-    ///
-    /// An AppKit control (an alert's buttons, a slider) reads the rest of a press from the event queue until the button comes up, inside its `mouseDown`, so the events after the press go on the queue before the press is sent; sending them after it would leave the control waiting for a release that never comes.
+    /// Makes the view a press at `location` lands on accept the first mouse, and says whether it tracks the press in a loop of its own (`tracksOwnPress`), in which case the events after the press go on the queue before the press is sent.
     private func prepareHit(at location: NSPoint, in window: NSWindow) throws -> Bool {
         guard let content = window.contentView,
               let target = content.hitTest(content.superview?.convert(location, from: nil) ?? location) else {
             throw Failure.noEditorPane
         }
         Self.acceptFirstMouse(target)
-        return target is NSControl
+        return Self.tracksOwnPress(target)
+    }
+
+    /// Whether `view` reads the rest of a press from the event queue inside its `mouseDown`, as an AppKit control does until the button comes up, and as a text view (a sheet's field editor) does while it extends a selection. Sending such a view its release after the press would leave it waiting for one forever, holding the main thread.
+    static func tracksOwnPress(_ view: NSView) -> Bool {
+        view is NSControl || view is NSText
     }
 
     /// Presses at the drag's start, sends mouse-dragged events along the line to its end, and releases there, all to the window the press lands in, as AppKit sends a drag to the window it began in.

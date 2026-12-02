@@ -652,6 +652,8 @@ public struct ContentView<EditorSurface: View>: View {
                                     applyActiveSidebarPreferredWidth(input)
                                 }
                         }
+                        // The sidebar's resize handle straddles the boundary, so the sidebar draws and hit tests above the content column.
+                        .zIndex(1)
                         EditorColumnHost(input: shellInput) { input in
                             editorBody(
                                 input,
@@ -724,9 +726,9 @@ public struct ContentView<EditorSurface: View>: View {
                             Color.clear
                                 .frame(width: activityBarWidth)
 
-                            // +8 aligns with resize handle
+                            // The same widths as the sidebar body, whose resize handle takes no layout width, so the header ends where the tree ends.
                             sidebarHeaderContent(input)
-                                .frame(minWidth: SidebarSizing.narrowMinWidth + 8, idealWidth: sidebarWidth + 8, maxWidth: sidebarWidth + 8)
+                                .frame(minWidth: SidebarSizing.narrowMinWidth, idealWidth: sidebarWidth, maxWidth: sidebarWidth)
                         }
 
                         HStack(spacing: 0) {

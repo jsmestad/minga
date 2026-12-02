@@ -12,12 +12,14 @@ Each instance is a checkout's debug Minga.app, started through `bin/lib/minga-ma
         Must come first. Builds the project copy from repository files or folders ("copy") and inline text ("files": {"path": "contents"}), opens `open` in it (the project folder without it), and sizes the window. An optional "config" list holds lines for the instance's `config.exs`, such as "set :lsp_auto_start, false". An optional "agent" gives the instance a scripted stand-in agent: a list of turns, or the path of a JSON file holding one, relative to the checkout; see AGENT below.
     {"action": "assert", "capture": "NAME", "that": "topLine", "op": "==", "value": 10, "message": "..."}
         Checks the editor state of capture NAME. See ASSERTIONS below.
+    {"action": "assert", "that": "exited", "message": "..."}
+        Holds once the app has quit by itself, such as after a click on a quit prompt's Discard; it waits for the app to exit, up to the run's timeout.
 
 Instance actions: key (`keys` in Vim notation), text, wheel, scroll, click, hover, drag, resize, waitFrame, targets, capture (`name`; the runner adds the output path) and quit. A script that does not quit is quit at the end.
 
 Pointer actions (click, hover, wheel, scroll) aim at "target": a name such as "filetree/row:lib/ledger" or "picker/item:project_search.ex" that the targets action lists; or at "x" and "y" in window points (top-left origin); or at "row" and "col" in the active editor pane. A target resolves against the frame on screen when the action runs and gets a real mouse event at its centre; the action fails, sending nothing, when no target has the name or something else covers its centre.
 
-An alert, sheet or popover over the editor window is part of the window: its controls are targets such as "alert/button:Cancel", pointer actions over it go to its own window, keys go to an open sheet (or a popover that takes the keyboard), and capture draws it in place. A key with Command held goes to the menu bar first, as a keyboard's does, so "<D-q>" asks to quit.
+An alert, sheet or popover over the editor window is part of the window: its controls are targets such as "alert/button:Cancel", pointer actions over it go to its own window, keys go to an open sheet (or a popover that takes the keyboard), and capture draws it in place. A key with Command held goes to the menu bar first, as a keyboard's does, so "<D-q>" asks to quit. Keys after it in the same action go one at a time to whatever is key then; Quit's prompt appears only once the editor core answers, so send keys for it in a later action, after waitFrame.
 
     {"action": "drag", "from": {"target": "editor/divider:vertical"}, "by": {"dx": -200}}
         Presses at "from" (a target, x and y, or row and col), moves with the button held to "to" (the same forms) or by "by" (dx and dy in window points), and releases there. Optional: "button", "modifiers", "steps" (mouse-dragged events, default 10) and "intervalMs" between them (default 8). A split divider is the target editor/divider:vertical or editor/divider:horizontal.
@@ -487,6 +489,16 @@ class Driven:
     def running(self):
         return self.process is not None and self.process.poll() is None
 
+    def exited(self):
+        """None once the app has quit by itself, otherwise why not. Waits for it up to the timeout."""
+        if self.process is None:
+            return "the app never started"
+        try:
+            status = self.process.wait(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            return f"the app is still running {self.timeout:.0f} s later"
+        return None if status == 0 else f"the app exited with status {status}"
+
     def stop(self, force=False):
         """Quits the instance (asking first, then signalling; `force` signals at once), keeps its logs next to the captures and deletes its profile and project copy. Safe to call more than once, and from another thread while `start` runs.
 
@@ -691,7 +703,7 @@ class Instance:
             where = f"{self.script_name}:{number}"
             if kind == "assert":
                 self.assertions += 1
-                problem = check(action, captures, file_lines)
+                problem = driven.exited() if action.get("that") == "exited" else check(action, captures, file_lines)
                 driven.note({"assert": action, "problem": problem})
                 if problem is None:
                     self.passed += 1

@@ -32,8 +32,8 @@ defmodule Minga.Storyboard.RenderGeometryTest do
 
     cases = [
       {mac, [], {177, 45}},
-      {mac, [:file_tree], {145, 45}},
-      {mac, [:git_status], {145, 45}},
+      {mac, [:file_tree], {146, 45}},
+      {mac, [:git_status], {146, 45}},
       # The native home has no file tabs. The terminal keeps its one-row header.
       {mac, [:empty_state], {179, 45}},
       {tui, [:empty_state], {tui.cols, tui.rows - 1}},
