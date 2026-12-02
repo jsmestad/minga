@@ -1204,6 +1204,8 @@ input_seq:  u32   (nonzero input correlation sequence, from the same counter as 
 
 Frontend events reach the Editor in the order the frontend wrote them, so the Editor handles the barrier after every earlier event. It correlates `input_seq` as a key press does and renders, so the next `commit_frame` echoes `input_seq`, even when nothing changed on screen. A frame that echoes the sequence is the first frame that reflects all of the earlier input. The barrier changes no editor state.
 
+Holding input behind this barrier is not enough to keep keys that wait for the parser in order once those waits stop blocking the Editor, because macro replay and dot-repeat run inside the Editor and never pass through the frontend. The TLA+ model in `specs/parser-key-order/` shows the trace (#4723, for #4497).
+
 ### `0x62` terminal_report
 
 The terminal frontend's report of its host terminal's features. A frontend without a host terminal never sends it.
