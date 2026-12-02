@@ -7,6 +7,7 @@ defmodule MingaEditor.Frontend.Emit.Context do
 
   alias Minga.Editing.Completion
   alias MingaEditor.Layout
+  alias MingaEditor.RenderPipeline.FrameIntent
   alias MingaEditor.RenderPipeline.Input
   alias MingaEditor.RenderPipeline.Intent
   alias MingaEditor.RenderPipeline.WorkspaceIntent
@@ -77,12 +78,17 @@ defmodule MingaEditor.Frontend.Emit.Context do
       git_toast: git_toast(shell_state),
       frame_seq: input.frame_seq,
       prompt: input.prompt,
-      acknowledgement_required?: frame.backend != :headless and not is_nil(frame.port_manager),
+      acknowledgement_required?: acknowledgement_required?(frame),
       surface_placements: MingaEditor.Layout.SurfaceRegistry.wire_placements(input),
       gui?: gui?,
       link_cursor: gui? and input.workspace.cmd_hover_link != nil
     }
   end
+
+  @doc "Whether frame lineage must use an acknowledged base rather than the last emitted frame."
+  @spec acknowledgement_required?(FrameIntent.t()) :: boolean()
+  def acknowledgement_required?(%FrameIntent{} = frame),
+    do: frame.backend != :headless and not is_nil(frame.port_manager)
 
   @doc "Strict test/helper path from editor state through intent and renderer-local input."
   @spec from_editor_state(State.t() | Input.t()) :: t()

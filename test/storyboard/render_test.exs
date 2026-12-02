@@ -2,7 +2,7 @@ defmodule Minga.Storyboard.RenderTest do
   @moduledoc """
   The storyboard renders (#4036): every built scenario through the real render pipeline.
 
-  The text-grid snapshots here are the existing snapshot system's view of each scenario at every terminal size (`docs/SNAPSHOT_TESTING.md`). A theme changes colours, never the grid, so each size has one snapshot and every theme must match it.
+  The text-grid tests drive each scenario at every terminal size in every theme. A theme changes colours, never the grid, so every theme must draw the same grid. What the grid shows is judged by the render comparison against main (`docs/design/storyboard.md`, "Renders and baselines"), not by a committed snapshot, so an intended change never needs a baseline commit.
 
   The export tests write the packet transcripts the Go TUI and the macOS frontend replay. When `renders.py render --check` runs the suite, the text-grid tests export the TUI transcripts from the sessions they already drove.
   """
@@ -42,10 +42,6 @@ defmodule Minga.Storyboard.RenderTest do
             assert Session.highlight_span_count(session) > 0 or
                      not Session.highlight_expected?(session),
                    "#{@id} renders without syntax highlighting for a supported file type"
-
-            if theme == first do
-              assert_screen_snapshot(session.ctx, "#{@id}_#{@size}")
-            end
 
             if transcripts, do: Render.export_capture!(transcripts, @id, session, target)
             {theme, grid}

@@ -5,6 +5,7 @@ defmodule MingaEditor.Frontend.Emit do
   Encodes the composed frame as semantic render-model protocol commands, then handles shared title and window-background side channels.
   """
 
+  alias Minga.Frontend.Adapter.GUI.Caches, as: AdapterCaches
   alias MingaEditor.RenderModel.Builder, as: RenderModelBuilder
   alias MingaEditor.RenderPipeline.Chrome
   alias MingaEditor.RenderPipeline.ComposedFrame
@@ -33,38 +34,49 @@ defmodule MingaEditor.Frontend.Emit do
           {Caches.t(), FontRegistry.t(), MingaEditor.UI.Panel.MessageStore.t(),
            frame_admission() | nil}
   def emit(frame, ctx, chrome \\ nil, caches \\ %Caches{}) do
-    {caches, ctx, admission} = emit_semantic(frame, ctx, chrome, caches)
+    base =
+      frame_base(caches, ctx.intent.frame.force_keyframe?, ctx.acknowledgement_required?, fn id ->
+        Enum.any?(frame.windows, &(&1.window_id == id))
+      end)
+
+    emit(frame, ctx, chrome, caches, base)
+  end
+
+  @doc "Selects the eligible base before any resident pane can omit its full rows."
+  @spec frame_base(Caches.t(), boolean(), boolean(), (non_neg_integer() -> boolean())) ::
+          non_neg_integer()
+  def frame_base(_caches, true, _acknowledgement_required?, _present?), do: 0
+
+  def frame_base(caches, false, acknowledgement_required?, present?) do
+    base =
+      if acknowledgement_required?,
+        do: caches.last_acknowledged_frame_seq,
+        else: caches.last_emitted_frame_seq
+
+    if base == 0 or AdapterCaches.windows_removed?(caches.adapter_gui_caches, present?),
+      do: 0,
+      else: base
+  end
+
+  @doc "Emits a frame with the same base used to build its pane models."
+  @spec emit(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t(), non_neg_integer()) ::
+          {Caches.t(), FontRegistry.t(), MingaEditor.UI.Panel.MessageStore.t(),
+           frame_admission() | nil}
+  def emit(frame, ctx, chrome, caches, base_frame_seq) do
+    {caches, ctx, admission} = emit_semantic(frame, ctx, chrome, caches, base_frame_seq)
     {caches, ctx.font_registry, ctx.message_store, admission}
   end
 
-  @spec emit_semantic(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t()) ::
+  @spec emit_semantic(ComposedFrame.t(), ctx(), Chrome.t() | nil, Caches.t(), non_neg_integer()) ::
           {Caches.t(), ctx(), frame_admission() | nil}
-  defp emit_semantic(frame, ctx, chrome, caches) do
+  defp emit_semantic(frame, ctx, chrome, caches, base_frame_seq) do
     {render_model, ctx} =
       Telemetry.span([:minga, :render, :ui_model_build], %{}, fn ->
         RenderModelBuilder.build(frame, ctx, chrome)
       end)
 
-    # Frame transaction (#2219). frame_seq is the strictly monotonic global frame
-    # sequence (Renderer.Server's seq on the async path; a fresh monotonic value on
-    # sync/headless paths). Recovery, attach and pane removal require a complete
-    # replacement because delta transactions retain omitted window content.
-    # Reset adapter caches so every remaining window and chrome surface re-emits.
     frame_seq = frame_seq(ctx)
-
-    acknowledged_base =
-      if ctx.acknowledgement_required?,
-        do: caches.last_acknowledged_frame_seq,
-        else: caches.last_emitted_frame_seq
-
-    keyframe? =
-      ctx.intent.frame.force_keyframe? or acknowledged_base == 0 or
-        Minga.Frontend.Adapter.GUI.Caches.windows_removed?(
-          caches.adapter_gui_caches,
-          render_model.windows
-        )
-
-    base_frame_seq = if keyframe?, do: 0, else: acknowledged_base
+    keyframe? = base_frame_seq == 0
 
     caches =
       if keyframe? do
@@ -74,7 +86,7 @@ defmodule MingaEditor.Frontend.Emit do
         # them mid-session (mirrors Caches.reset_frontend_state/1) (#2219).
         %{
           caches
-          | adapter_gui_caches: Minga.Frontend.Adapter.GUI.Caches.new(),
+          | adapter_gui_caches: AdapterCaches.new(),
             last_title: nil,
             last_window_bg: nil,
             last_link_cursor: nil
