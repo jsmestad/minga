@@ -13,7 +13,7 @@ defmodule Minga.Buffer.UndoHistory do
 
   A step's group takes a new edit only when nothing changed the document and no group was opened since its last edit; otherwise the step continues in a new group under the same key. Every dependency between groups then points from an older group to a newer one: a later group that rewrote a group's text, or a group that edited inside a Minga group's replacement (text a step wrote in place of other text).
 
-  A reject (`reject_review/5`, `reject_task/4` and `undo_agent_session/3`) also takes out whitespace that a `:formatter` or `:save_transform` group of yours wrote against the rejected steps' text after them, so the text from before Minga comes back even when it was reformatted since (ADR-0012 decision 11; see `Minga.Buffer.Provenance.drop_layout/4`). Your typed text, and anything else those groups wrote, survives as usual. The sources live in your undo stack, so this holds until your edits leave it, at the latest when the file is reopened.
+  A reject (`reject_review/5`, `reject_task/4` and `undo_agent_session/3`) also takes out whitespace that a `:formatter` or `:save_transform` group of yours wrote inside the rejected steps' text after them, so the text from before Minga comes back even when it was reformatted since (ADR-0012 decision 11; see `Minga.Buffer.Provenance.drop_layout/4`). Your typed text, and anything else those groups wrote, survives as usual. The sources live in your undo stack, so this holds until your edits leave it, at the latest when the file is reopened.
 
   `reject_task/4` reverts all of a task's steps or nothing. A newer task that rewrote its text or a later edit inside one of its replacements can refuse the operation. `undo_agent_session/3` instead selects a jointly exact set. A user group can leave the undo stack only if none of its text is visible and reverting it with the selected steps does not revive text the user deleted. When several otherwise safe choices conflict in combination, all steps that require a contributor stay. Steps independent of the conflict can still revert.
 
@@ -2696,7 +2696,7 @@ defmodule Minga.Buffer.UndoHistory do
     end
   end
 
-  # Reverts groups in one pass, first taking out the whitespace your formatter or save transforms wrote against the
+  # Reverts groups in one pass, first taking out the whitespace your formatter or save transforms wrote inside the
   # reverting Minga steps' text after them (ADR-0012 decision 11). Your groups in `groups` revert whole as before.
   @spec revert_with_layout(t(), [Provenance.group_id()], Document.t(), boolean()) ::
           {:ok, Document.t(), non_neg_integer() | nil, Provenance.t()}

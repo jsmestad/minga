@@ -67,8 +67,56 @@ defmodule Minga.Buffer.UndoHistory.SaveTransformRejectTest do
         |> world()
         |> minga("a\nfoo\nb\n")
         |> edit(:user, 2, 0, "  ")
+        |> reformat(:formatter, "a\n  foo \nb\n")
+
+      assert UndoHistory.last_undo_source(world.history) == :formatter
+      assert text(reject(world)) == "a\n  b\n"
+      assert text(reject_session(world)) == "a\n  b\n"
+    end
+
+    test "the formatter's indentation of a line you typed below Minga's survives the reject" do
+      world =
+        "a\nb\n"
+        |> world()
+        |> minga("a\nfoo\nb\n")
+        |> edit(:user, 6, 0, "c\n")
+        |> reformat(:formatter, "a\nfoo\n  c\nb\n")
+
+      assert text(reject(world)) == "a\n  c\nb\n"
+      assert text(reject_session(world)) == "a\n  c\nb\n"
+    end
+
+    test "the formatter's indentation of a line from before Minga stays" do
+      world =
+        "a\nb\n"
+        |> world()
+        |> minga("a\nfoo\nb\n")
+        |> reformat(:formatter, "a\nfoo\n  b\n")
 
       assert text(reject(world)) == "a\n  b\n"
+    end
+
+    test "a blank line the formatter added after Minga's lines goes out with them" do
+      world =
+        "a\n\nb\n"
+        |> world()
+        |> minga("a\n\nx\nb\n")
+        |> reformat(:formatter, "a\n\nx\n\nb\n")
+
+      assert text(reject(world)) == "a\n\nb\n"
+    end
+
+    test "a formatter that rewrote more than whitespace of Minga's replacement still refuses the reject" do
+      world =
+        "a\nold\nb\n"
+        |> world()
+        |> minga("a\nnew x\nb\n")
+        |> edit(:formatter, 5, 2, "")
+
+      {:ok, target} = UndoHistory.prepare_review(world.history, :latest)
+
+      assert {:blocked, {:overlaps, :you}} =
+               UndoHistory.reject_review(world.history, target, world.doc, <<0::128>>)
     end
 
     test "formatting from before Minga's change stays" do

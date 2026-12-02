@@ -884,9 +884,11 @@ defmodule Minga.Buffer.Provenance do
         prov |> set_applied_all(ids, false, document, preserve_cursor?) |> traced_flip(ids, false)
 
   @doc """
-  Takes out, as an untracked change, the whitespace that a newer `layout` group wrote against the text of the `targets` groups.
+  Takes out, as an untracked change, the whitespace that a newer `layout` group wrote inside the text of the `targets` groups.
 
-  This is how a reject takes a save transform's or a formatter's whitespace out with the Minga change it reformatted (ADR-0012 decision 11), before the targets revert. A run qualifies when it is live, every byte of it is ASCII whitespace (space, tab, line feed, carriage return, vertical tab, form feed), its group is in `layout` and is newer than a target group it touches. A run touches a target group when nothing but deleted text and other qualifying whitespace stands between it and a run that group wrote, live or deleted. So whitespace inside, before or after Minga's text goes out with it, and whitespace with any other live text between it and Minga's stays.
+  This is how a reject takes a save transform's or a formatter's whitespace out with the Minga change it reformatted (ADR-0012 decision 11), before the targets revert. A run qualifies when it is live, every byte of it is ASCII whitespace (space, tab, line feed, carriage return, vertical tab, form feed), and its group is in `layout`. Qualifying runs with nothing but deleted text between them form a stretch. A stretch's run goes out when its group is newer than a target group whose text, live or deleted, borders the stretch on one side, and the other side is target text too, the edge of the file, or a line break (the stretch starts or ends with one, or the text beyond it ends or starts with one).
+
+  So whitespace between Minga's words, the indentation of a line Minga wrote, trailing whitespace before a line break, or a final newline after Minga's text goes out with it. Whitespace that shares a line with your text or text from before Minga on the side away from Minga's stays, so a formatter's indentation of a line you typed below Minga's survives the reject.
 
   Returns the document without those runs, its cursor carried across them, and the first offset removed, or `nil` when no run qualified. The removed text is forgotten: an untracked change cannot be taken back, so undoing or redoing a `layout` group afterwards leaves it out.
   """
@@ -898,16 +900,15 @@ defmodule Minga.Buffer.Provenance do
       {:ok, document, nil, prov}
     else
       content = Document.content(document)
-      oldest = Enum.min(targets)
       targets = MapSet.new(targets)
-      classify = &layout_role(&1, &2, {targets, layout, oldest}, content)
+      classify = &layout_role(&1, &2, {targets, layout}, content)
 
       ranges =
         prov.tree
         |> RunTree.reduce({:edge, [], []}, fn run, offset, acc ->
-          take_layout(classify.(run, offset), acc)
+          take_layout(classify.(run, offset), acc, content)
         end)
-        |> finish_layout()
+        |> finish_layout(content)
 
       drop_layout_ranges(prov, ranges, content, document)
     end
@@ -927,23 +928,27 @@ defmodule Minga.Buffer.Provenance do
     end
   end
 
+  @typep layout_boundary :: :edge | {:target, group_id()} | {:text, byte(), byte()}
+
   @typep layout_role ::
-           {:target, group_id()}
+           layout_boundary()
            | {:layout, group_id(), non_neg_integer(), pos_integer()}
-           | :text
            | :skip
 
+  @typep layout_run :: {group_id(), non_neg_integer(), pos_integer()}
+
   # What one run is to `drop_layout/4`: text a target group wrote, live or deleted; qualifying whitespace; other live
-  # text, which ends a stretch; or nothing that stands between (deleted text of anyone else, and empty anchors).
+  # text, with its first and last byte, which ends a stretch; or nothing that stands between (deleted text of anyone
+  # else, and empty anchors).
   @spec layout_role(
           Run.t(),
           non_neg_integer(),
-          {MapSet.t(group_id()), MapSet.t(group_id()), group_id()},
+          {MapSet.t(group_id()), MapSet.t(group_id())},
           binary()
         ) :: layout_role()
   defp layout_role(%Run{bytes: 0}, _offset, _sets, _content), do: :skip
 
-  defp layout_role(%Run{group: group} = run, offset, {targets, layout, oldest}, content) do
+  defp layout_role(%Run{group: group} = run, offset, {targets, layout}, content) do
     cond do
       group != nil and MapSet.member?(targets, group) ->
         {:target, group}
@@ -951,23 +956,18 @@ defmodule Minga.Buffer.Provenance do
       not run.live ->
         :skip
 
-      layout_whitespace?(run, offset, {layout, oldest}, content) ->
+      layout_whitespace?(run, offset, layout, content) ->
         {:layout, group, offset, run.bytes}
 
       true ->
-        :text
+        {:text, :binary.at(content, offset), :binary.at(content, offset + run.bytes - 1)}
     end
   end
 
-  @spec layout_whitespace?(
-          Run.t(),
-          non_neg_integer(),
-          {MapSet.t(group_id()), group_id()},
-          binary()
-        ) ::
+  @spec layout_whitespace?(Run.t(), non_neg_integer(), MapSet.t(group_id()), binary()) ::
           boolean()
-  defp layout_whitespace?(%Run{group: group, bytes: bytes}, offset, {layout, oldest}, content) do
-    is_integer(group) and group > oldest and MapSet.member?(layout, group) and
+  defp layout_whitespace?(%Run{group: group, bytes: bytes}, offset, layout, content) do
+    is_integer(group) and MapSet.member?(layout, group) and
       ascii_whitespace?(binary_part(content, offset, bytes))
   end
 
@@ -978,48 +978,62 @@ defmodule Minga.Buffer.Provenance do
   defp ascii_whitespace?(<<>>), do: true
   defp ascii_whitespace?(_other), do: false
 
-  # Collects whitespace runs between two boundaries, then keeps those newer than a target on either side.
-  # The accumulator holds the boundary before the stretch, the stretch's whitespace runs (last first) and the byte
-  # ranges kept so far, newest first.
+  # Collects a stretch of whitespace runs between two boundaries, then keeps the runs that go out with a target.
+  # The accumulator holds the boundary before the stretch, the stretch's runs (last first) and the byte ranges kept so
+  # far, last first.
   @typep layout_acc ::
-           {:edge | :text | {:target, group_id()},
-            [{group_id(), non_neg_integer(), pos_integer()}],
-            [{non_neg_integer(), pos_integer()}]}
+           {layout_boundary(), [layout_run()], [{non_neg_integer(), pos_integer()}]}
 
-  @spec take_layout(layout_role(), layout_acc()) :: layout_acc()
-  defp take_layout(:skip, acc), do: acc
+  @spec take_layout(layout_role(), layout_acc(), binary()) :: layout_acc()
+  defp take_layout(:skip, acc, _content), do: acc
 
-  defp take_layout({:layout, group, offset, bytes}, {before, stretch, kept}),
+  defp take_layout({:layout, group, offset, bytes}, {before, stretch, kept}, _content),
     do: {before, [{group, offset, bytes} | stretch], kept}
 
-  defp take_layout(boundary, {before, stretch, kept}),
-    do: {boundary, [], keep_layout(stretch, before, boundary, kept)}
+  defp take_layout(boundary, {before, stretch, kept}, content),
+    do: {boundary, [], keep_layout(stretch, {before, boundary}, kept, content)}
 
-  @spec finish_layout(layout_acc()) :: [{non_neg_integer(), pos_integer()}]
-  defp finish_layout({before, stretch, kept}) do
+  @spec finish_layout(layout_acc(), binary()) :: [{non_neg_integer(), pos_integer()}]
+  defp finish_layout({before, stretch, kept}, content) do
     stretch
-    |> keep_layout(before, :edge, kept)
+    |> keep_layout({before, :edge}, kept, content)
     |> Enum.reverse()
     |> join_layout_ranges()
   end
 
+  # `stretch` is last first, as `take_layout/3` collects it.
   @spec keep_layout(
-          [{group_id(), non_neg_integer(), pos_integer()}],
-          :edge | :text | {:target, group_id()},
-          :edge | :text | {:target, group_id()},
-          [{non_neg_integer(), pos_integer()}]
+          [layout_run()],
+          {layout_boundary(), layout_boundary()},
+          [{non_neg_integer(), pos_integer()}],
+          binary()
         ) :: [{non_neg_integer(), pos_integer()}]
-  defp keep_layout(stretch, before, after_, kept) do
-    stretch
-    |> Enum.reverse()
-    |> Enum.reduce(kept, fn {group, offset, bytes}, kept ->
-      if newer_than_target?(group, before) or newer_than_target?(group, after_),
-        do: [{offset, bytes} | kept],
-        else: kept
+  defp keep_layout([], _sides, kept, _content), do: kept
+
+  defp keep_layout([{_group, last, last_bytes} | _] = reversed, {before, after_}, kept, content) do
+    [{_group, first, _bytes} | _] = stretch = Enum.reverse(reversed)
+    left_closed? = closed_before?(before, :binary.at(content, first))
+    right_closed? = closed_after?(after_, :binary.at(content, last + last_bytes - 1))
+
+    Enum.reduce(stretch, kept, fn {group, offset, bytes}, kept ->
+      if (newer_than_target?(group, before) and right_closed?) or
+           (newer_than_target?(group, after_) and left_closed?),
+         do: [{offset, bytes} | kept],
+         else: kept
     end)
   end
 
-  @spec newer_than_target?(group_id(), :edge | :text | {:target, group_id()}) :: boolean()
+  # Whether the side before a stretch whose first byte is `first` cannot be your text or older text on the same line.
+  @spec closed_before?(layout_boundary(), byte()) :: boolean()
+  defp closed_before?({:text, _first, last}, first), do: last == ?\n or first == ?\n
+  defp closed_before?(_target_or_edge, _first), do: true
+
+  # Whether the side after a stretch whose last byte is `last` cannot be your text or older text on the same line.
+  @spec closed_after?(layout_boundary(), byte()) :: boolean()
+  defp closed_after?({:text, first, _last}, last), do: first == ?\n or last == ?\n
+  defp closed_after?(_target_or_edge, _last), do: true
+
+  @spec newer_than_target?(group_id(), layout_boundary()) :: boolean()
   defp newer_than_target?(group, {:target, target}), do: group > target
   defp newer_than_target?(_group, _boundary), do: false
 
@@ -1223,18 +1237,33 @@ defmodule Minga.Buffer.Provenance do
 
   # Whether every run of the `selected` groups that `group` deleted is ASCII whitespace.
   @spec whitespace_deleter?(t(), MapSet.t(group_id()), group_id()) :: boolean()
+  # It must have deleted at least one such run: a group that deleted none of that text (an overlap kept only on the
+  # group after its runs were dropped) proves nothing, so it still conflicts.
   defp whitespace_deleter?(%__MODULE__{groups: groups, tree: tree}, selected, group) do
     case Map.fetch(groups, group) do
       {:ok, %Group{runs: runs}} ->
         runs
         |> :gb_sets.to_list()
-        |> Enum.all?(fn run_id ->
-          {:ok, run, _offset} = RunTree.fetch(tree, run_id)
-          not deleted_from?(run, selected, group) or whitespace_tombstone?(run)
-        end)
+        |> Enum.reduce_while(:none, &deleted_kind(&1, &2, {tree, selected, group}))
+        |> Kernel.==(:whitespace)
 
       :error ->
         false
+    end
+  end
+
+  @spec deleted_kind(
+          Locator.t(),
+          :none | :whitespace,
+          {RunTree.t(), MapSet.t(group_id()), group_id()}
+        ) :: {:cont, :none | :whitespace} | {:halt, :other}
+  defp deleted_kind(run_id, found, {tree, selected, group}) do
+    {:ok, run, _offset} = RunTree.fetch(tree, run_id)
+
+    cond do
+      not deleted_from?(run, selected, group) -> {:cont, found}
+      whitespace_tombstone?(run) -> {:cont, :whitespace}
+      true -> {:halt, :other}
     end
   end
 
