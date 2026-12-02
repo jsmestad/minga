@@ -299,20 +299,120 @@ defmodule Minga.Session.Swap.Recovery do
           integer(),
           owner_check()
         ) :: {Swap.metadata(), binary()} | nil
-  defp latest_review(swap_path, path, previous, own_pid, owner_alive?) do
-    case Swap.read(swap_path) do
-      {:ok, %{held?: true, kind: :dirty}, _content} ->
-        previous
+  defp latest_review(swap_path, path, previous, own_pid, owner_alive?),
+    do: newer_record(Swap.read(swap_path), path, previous, own_pid, owner_alive?)
 
-      {:ok, %{path: ^path, revision: {_, _, _}, os_pid: pid} = meta, content} ->
-        if (pid == own_pid or not owner_alive?.(meta)) and newer_review?(meta, previous),
-          do: {meta, content},
-          else: previous
+  # A record this run wrote, or one of a run that has ended, replaces `previous` when it was written later.
+  @spec newer_record(
+          {:ok, Swap.metadata(), binary()} | {:error, term()},
+          String.t(),
+          {Swap.metadata(), binary()} | nil,
+          integer(),
+          owner_check()
+        ) :: {Swap.metadata(), binary()} | nil
+  defp newer_record(
+         {:ok, %{held?: true, kind: :dirty}, _content},
+         _path,
+         previous,
+         _own,
+         _alive?
+       ),
+       do: previous
 
-      _legacy_or_unavailable ->
-        previous
+  defp newer_record(
+         {:ok, %{path: path, revision: {_, _, _}, os_pid: pid} = meta, content},
+         path,
+         previous,
+         own_pid,
+         owner_alive?
+       ) do
+    if (pid == own_pid or not owner_alive?.(meta)) and newer_review?(meta, previous),
+      do: {meta, content},
+      else: previous
+  end
+
+  defp newer_record(_legacy_or_unavailable, _path, previous, _own_pid, _owner_alive?),
+    do: previous
+
+  @doc """
+  The files whose latest review record says Minga's changes in them are unreviewed, sorted.
+
+  This is what a project's index of unreviewed files is rebuilt from (`Minga.Session.ReviewIndex`). A record counts when this run wrote it or its run has ended, and the latest such record for a file decides, as it does when the file is opened (`clean_for/3`). `:scope` limits the files, as in `scan/1`. Records moved aside because they could not be read do not count.
+  """
+  @spec unreviewed_files([option()]) :: [String.t()]
+  def unreviewed_files(opts \\ []) do
+    dir = Swap.swap_dir(opts)
+    own_pid = Swap.os_pid()
+    owner_alive? = owner_check(opts)
+    scope = Keyword.get(opts, :scope, :all)
+
+    case File.ls(dir) do
+      {:ok, names} ->
+        names
+        |> Enum.filter(&String.ends_with?(&1, ".swap"))
+        |> Enum.reduce(
+          %{},
+          &latest_in_scope(Path.join(dir, &1), &2, own_pid, owner_alive?, scope)
+        )
+        |> Enum.flat_map(&unreviewed_path/1)
+        |> Enum.sort()
+
+      {:error, _reason} ->
+        []
     end
   end
+
+  @doc "Whether `path` is inside the project at `root`, both resolved through symlinks, as a `{:project, root}` scope decides."
+  @spec in_project?(String.t(), String.t()) :: boolean()
+  def in_project?(path, root) when is_binary(path) and is_binary(root),
+    do: in_scope?(path, {:project, root})
+
+  @spec unreviewed_path({String.t(), {Swap.metadata(), binary()}}) :: [String.t()]
+  defp unreviewed_path({path, {meta, _no_text}}),
+    do: if(unreviewed_meta?(meta), do: [path], else: [])
+
+  @doc "Whether the latest review record of `path` says Minga's changes in it are unreviewed, by the rules of `unreviewed_files/1`."
+  @spec unreviewed_file?(String.t(), [option()]) :: boolean()
+  def unreviewed_file?(path, opts \\ []) when is_binary(path) do
+    own_pid = Swap.os_pid()
+    owner_alive? = owner_check(opts)
+
+    path
+    |> Swap.paths_for_file(opts)
+    |> Enum.reduce(nil, &latest_review(&1, path, &2, own_pid, owner_alive?))
+    |> case do
+      {meta, _content} -> unreviewed_meta?(meta)
+      nil -> false
+    end
+  end
+
+  # Keeps only the metadata: a scan of every record must not hold every file's text at once.
+  @spec latest_in_scope(String.t(), map(), integer(), owner_check(), scope()) :: map()
+  defp latest_in_scope(swap_path, latest, own_pid, owner_alive?, scope) do
+    case Swap.read(swap_path) do
+      {:ok, %{path: path} = meta, content} ->
+        if in_scope?(path, scope),
+          do: keep_newer(latest, path, {:ok, meta, content}, own_pid, owner_alive?),
+          else: latest
+
+      _unreadable ->
+        latest
+    end
+  end
+
+  @spec keep_newer(map(), String.t(), {:ok, Swap.metadata(), binary()}, integer(), owner_check()) ::
+          map()
+  defp keep_newer(latest, path, {:ok, meta, _content} = read, own_pid, owner_alive?) do
+    case newer_record(read, path, latest[path], own_pid, owner_alive?) do
+      {^meta, _content} -> Map.put(latest, path, {meta, ""})
+      _previous -> latest
+    end
+  end
+
+  @spec unreviewed_meta?(Swap.metadata()) :: boolean()
+  defp unreviewed_meta?(%{held?: true}), do: false
+  defp unreviewed_meta?(%{review: %{} = review}), do: unreviewed_record?(review)
+  defp unreviewed_meta?(_no_review), do: false
 
   @spec newer_review?(Swap.metadata(), {Swap.metadata(), binary()} | nil) :: boolean()
   defp newer_review?(_meta, nil), do: true
