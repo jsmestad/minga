@@ -96,6 +96,11 @@ defmodule MingaEditor.Agent.QueueSurface do
 
   def finish_edit(%__MODULE__{}, _ref), do: :stale
 
+  @doc "Whether the last read of the queue found nothing waiting in it."
+  @spec empty?(t()) :: boolean()
+  def empty?(%__MODULE__{contents: %{pending: []}}), do: true
+  def empty?(%__MODULE__{}), do: false
+
   @spec focused?(t()) :: boolean()
   def focused?(%__MODULE__{focus: {:focused, _}}), do: true
   def focused?(%__MODULE__{focus: :unfocused}), do: false
